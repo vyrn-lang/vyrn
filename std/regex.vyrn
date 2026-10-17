@@ -52,6 +52,10 @@ export type Regex = {
     // most `c`, so a `UInt8` holds it.
     classOf: Array<UInt8>,
     classCount: Int64,
+    // The most bytes any match makes, or -1 when a repeat leaves it unbounded.
+    // It is an upper bound, never less than a real match: `nextMatch` relies on
+    // that.
+    window: Int64,
 }
 
 /// One match: a half-open byte range of the haystack.
@@ -348,6 +352,70 @@ fn byteClasses(bd: Builder) -> Array<UInt8> {
     return of
 }
 
+/// The length `memo` holds for `pc` as a successor: 0 outside the program, -1
+/// while `pc` is open, since a successor still open is a loop.
+fn successorLen(memo: Array<Int64>, pc: Int64) -> Int64 {
+    if pc < 0 || pc >= memo.length {
+        return 0
+    }
+    return if memo[pc] == 0 - 3 { 0 - 1 } else { memo[pc] }
+}
+
+fn pushUnseen(memo: Array<Int64>, stack: modify Array<Int64>, pc: Int64) {
+    if pc >= 0 && pc < memo.length && memo[pc] == 0 - 2 {
+        stack.push(pc)
+    }
+}
+
+/// The most bytes a match from `start` can make, or -1 when a loop makes it
+/// unbounded.
+///
+/// A depth-first walk with an explicit stack, because a long literal is a chain
+/// as long as the pattern. `memo[pc]` is -2 before the first visit, -3 while
+/// `pc` waits for its successors, and the answer after. An iteration either
+/// opens an unseen `pc`, which pushes at most two, or pops one, so the walk ends
+/// within 3 * `bd.op.length` iterations.
+fn longestMatch(bd: Builder, start: Int64) -> Int64 {
+    let mut memo: Array<Int64> = []
+    while memo.length < bd.op.length {
+        memo.push(0 - 2)
+    }
+    let mut stack: Array<Int64> = []
+    pushUnseen(memo, stack, start)
+    while stack.length > 0 {
+        let pc = stack[stack.length - 1]
+        if memo[pc] == 0 - 2 {
+            memo[pc] = 0 - 3
+            if bd.op[pc] == opSplit {
+                pushUnseen(memo, stack, bd.a[pc])
+                pushUnseen(memo, stack, bd.b[pc])
+            } else if bd.op[pc] == opClass {
+                pushUnseen(memo, stack, bd.b[pc])
+                pushUnseen(memo, stack, bd.a[pc])
+            }
+        } else {
+            stack.pop()
+            // A pc pushed twice is closed by the first pop and skipped by the second.
+            if memo[pc] == 0 - 3 {
+                let mut r = 0
+                if bd.op[pc] == opSplit {
+                    let x = successorLen(memo, bd.a[pc])
+                    let y = successorLen(memo, bd.b[pc])
+                    r = if x < 0 || y < 0 { 0 - 1 } else if x > y { x } else { y }
+                } else if bd.op[pc] == opClass {
+                    // `b` takes one byte; `a` takes a lead byte and then the rest
+                    // of the character, and is -1 when a lead byte goes to `b`.
+                    let x = successorLen(memo, bd.b[pc])
+                    let y = if bd.a[pc] >= 0 { successorLen(memo, bd.a[pc]) } else { 0 }
+                    r = if x < 0 || y < 0 { 0 - 1 } else if x > y { x + 1 } else { y + 1 }
+                }
+                memo[pc] = r
+            }
+        }
+    }
+    return successorLen(memo, start)
+}
+
 /// Compiles `pattern`, or says what is wrong with it. Compile once and search
 /// often: the whole cost of a pattern is paid here.
 export fn compile(pattern: String) -> Result<Regex, String> {
@@ -373,9 +441,10 @@ export fn compile(pattern: String) -> Result<Regex, String> {
     }
     let m = emit(bd, opMatch, 0, 0, noBytes())
     patch(bd, f.holes, m)
-    // Read the classes before the builder gives its arrays up, so nothing is
-    // copied.
+    // Read the classes and the window before the builder gives its arrays up,
+    // so nothing is copied.
     let classOf = byteClasses(bd)
+    let window = longestMatch(bd, f.start)
     return Ok(Regex {
         op: consume bd.op,
         a: consume bd.a,
@@ -384,6 +453,7 @@ export fn compile(pattern: String) -> Result<Regex, String> {
         start: f.start,
         classCount: Int64(classOf[255]) + 1,
         classOf: classOf,
+        window: window,
     })
 }
 
@@ -464,6 +534,9 @@ let dfaCap = 262144
 
 /// One search's lazy DFA, and the marks both engines build pc sets with.
 ///
+/// A `float` scan adds `re.start` to every state: it finds a match that starts
+/// anywhere, and so has no dead state.
+///
 /// A state is the offset of its row in `next`: the start state's row is at 0.
 /// A row holds `classCount` entries, and the table holds 256 entries past
 /// every row's offset, so a byte's class reads its row with no check.
@@ -482,6 +555,7 @@ type Scan = {
     // The state of the empty set, where every match has ended.
     dead: Int64,
     cap: Int64,
+    float: Bool,
     mark: Array<Int64>,
     gen: Int64,
 }
@@ -522,14 +596,14 @@ fn intern(re: Regex, sc: modify Scan) -> Int64 {
 }
 
 /// A search with no edges built, which may add `cap` table entries.
-fn newScan(re: Regex, cap: Int64) -> Scan {
+fn newScan(re: Regex, cap: Int64, float: Bool) -> Scan {
     let mut mark: Array<Int64> = []
     let mut i = 0
     while i < re.op.length {
         mark.push(0)
         i = i + 1
     }
-    let mut sc = Scan { sets: [], ids: [:], next: [], accepts: [], dead: 0, cap: 256 + 2 * re.classCount + cap, mark: mark, gen: 1 }
+    let mut sc = Scan { sets: [], ids: [:], next: [], accepts: [], dead: 0, cap: 256 + 2 * re.classCount + cap, float: float, mark: mark, gen: 1 }
     // The 256 entries past the start state's row, which `intern` makes first.
     while sc.next.length < 256 {
         sc.next.push(0 - 256)
@@ -543,8 +617,80 @@ fn newScan(re: Regex, cap: Int64) -> Scan {
     return sc
 }
 
+/// The state after byte `c` from the state at `s`, built and cached in
+/// `sc.next`, or -1 when the table is full.
+fn fill(re: Regex, sc: modify Scan, s: Int64, c: Int64) -> Int64 {
+    sc.gen = sc.gen + 1
+    let mut scratch: Array<Int64> = []
+    let set = s / re.classCount
+    let mut j = 0
+    while j < sc.sets[set].length {
+        let next = follow(re, sc.sets[set][j], c)
+        addThread(re, scratch, sc, next)
+        j = j + 1
+    }
+    if sc.float {
+        addThread(re, scratch, sc, re.start)
+    }
+    let t = intern(re, sc)
+    // A state is 256 entries before the table's end; the walk cannot see that
+    // through `ids`, so the test states it.
+    if t < 0 || t > sc.next.length - 256 {
+        return 0 - 1
+    }
+    sc.next[s + Int64(re.classOf[c])] = t
+    return t
+}
+
+/// The end of the first match that starts at or after `from`, ending earliest;
+/// -1 for no match, or -2 when `fl`'s table is full. `fl` is a `float` scan.
+///
+/// A state that accepts is checked after a byte, so an empty match at `from`
+/// is not seen: `nextMatch` calls this only for a pattern with none.
+fn firstEnd(re: Regex, hay: Array<UInt8>, from: Int64, fl: modify Scan) -> Int64 {
+    let mut s = 0
+    let mut i = from
+    while i < hay.length {
+        let c = Int64(hay[i])
+        let mut t = fl.next[s + Int64(re.classOf[c])]
+        if t < 0 {
+            t = fill(re, fl, s, c)
+            if t < 0 {
+                return 0 - 2
+            }
+        }
+        i = i + 1
+        if fl.accepts[t] {
+            return i
+        }
+        s = t
+    }
+    return 0 - 1
+}
+
 /// The leftmost-longest match that starts at or after `from`, or `None`.
-fn nextMatch(re: Regex, hay: Array<UInt8>, from: Int64 where value >= 0, sc: modify Scan) -> Option<Match> {
+///
+/// Window invariant: no match is longer than `re.window` bytes. If `e` is the
+/// end of the earliest-ending match, a match that starts before `e - window`
+/// ends before `e`, so none exists. The leftmost match starts in
+/// `[e - window, e]`, and the anchored search starts at the low end. A pattern
+/// with no window, or one that matches the empty string, searches from `from`.
+/// `fl` is a `float` scan of `re`; `sc` is not.
+fn nextMatch(re: Regex, hay: Array<UInt8>, from: Int64 where value >= 0, sc: modify Scan, fl: modify Scan) -> Option<Match> {
+    if re.window >= 0 && !sc.accepts[0] {
+        let e = firstEnd(re, hay, from, fl)
+        if e == 0 - 1 {
+            return None
+        }
+        if e >= 0 {
+            return anchoredMatch(re, hay, if e - re.window > from { e - re.window } else { from }, sc)
+        }
+    }
+    return anchoredMatch(re, hay, from, sc)
+}
+
+/// The leftmost-longest match that starts at or after `from`, or `None`.
+fn anchoredMatch(re: Regex, hay: Array<UInt8>, from: Int64 where value >= 0, sc: modify Scan) -> Option<Match> {
     let dead = sc.dead
     let mut at = from
     while at <= hay.length {
@@ -553,26 +699,13 @@ fn nextMatch(re: Regex, hay: Array<UInt8>, from: Int64 where value >= 0, sc: mod
         let mut i = at
         while i < hay.length {
             let c = Int64(hay[i])
-            let edge = s + Int64(re.classOf[c])
-            let mut t = sc.next[edge]
+            let mut t = sc.next[s + Int64(re.classOf[c])]
             if t < 0 {
-                sc.gen = sc.gen + 1
-                let mut scratch: Array<Int64> = []
-                let set = s / re.classCount
-                let mut j = 0
-                while j < sc.sets[set].length {
-                    let next = follow(re, sc.sets[set][j], c)
-                    addThread(re, scratch, sc, next)
-                    j = j + 1
-                }
-                t = intern(re, sc)
-                // A state is 256 entries before the table's end; the walk
-                // cannot see that through `ids`, so the test states it.
-                if t < 0 || t > sc.next.length - 256 {
+                t = fill(re, sc, s, c)
+                if t < 0 {
                     best = nfaMatchAt(re, hay, at, sc)
                     break
                 }
-                sc.next[edge] = t
             }
             if t == dead {
                 break
@@ -593,18 +726,20 @@ fn nextMatch(re: Regex, hay: Array<UInt8>, from: Int64 where value >= 0, sc: mod
 
 /// The first match at or after `from`, or `None`.
 export fn find(re: Regex, hay: String, from: Int64) -> Option<Match> {
-    let mut sc = newScan(re, dfaCap)
-    return nextMatch(re, bytes(hay), from, sc)
+    let mut sc = newScan(re, dfaCap, false)
+    let mut fl = newScan(re, dfaCap, true)
+    return nextMatch(re, bytes(hay), from, sc, fl)
 }
 
 /// How many non-overlapping matches `re` has in `hay`: `aa` in `aaa` is one. An
 /// empty match advances by one byte.
 export fn countMatches(re: Regex, hay: String) -> Int64 {
     let raw = bytes(hay)
-    let mut sc = newScan(re, dfaCap)
+    let mut sc = newScan(re, dfaCap, false)
+    let mut fl = newScan(re, dfaCap, true)
     let mut n = 0
     let mut i = 0
-    while let Some(m) = nextMatch(re, raw, i, sc) {
+    while let Some(m) = nextMatch(re, raw, i, sc, fl) {
         n = n + 1
         i = if m.end > m.at { m.end } else { m.at + 1 }
     }
@@ -615,11 +750,12 @@ export fn countMatches(re: Regex, hay: String) -> Int64 {
 /// there are no captures, so no `$1`.
 export fn replaceAll(re: Regex, hay: String, with: String) -> String {
     let raw = bytes(hay)
-    let mut sc = newScan(re, dfaCap)
+    let mut sc = newScan(re, dfaCap, false)
+    let mut fl = newScan(re, dfaCap, true)
     let mut out = ""
     let mut kept = 0
     let mut i = 0
-    while let Some(m) = nextMatch(re, raw, i, sc) {
+    while let Some(m) = nextMatch(re, raw, i, sc, fl) {
         out = out + substring(hay, kept, m.at) + with
         kept = m.end
         i = if m.end > m.at { m.end } else { m.at + 1 }
@@ -770,6 +906,97 @@ test "find says where, and searching from there finds the next" {
     }
 }
 
+test "a bounded pattern has a window and a repeat removes it" {
+    let ab = match compile("ab|cde") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    assertEq(ab.window, 3)
+    let opt = match compile("a?b") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    assertEq(opt.window, 2)
+    let dot = match compile(".") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    // The continuation bytes of a whole character loop, so a `.` has no window.
+    assertEq(dot.window, 0 - 1)
+    let star = match compile("ab*") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    assertEq(star.window, 0 - 1)
+    let group = match compile("(ab)+") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    assertEq(group.window, 0 - 1)
+}
+
+test "the window search finds a match at the start, at the end and before a shorter one" {
+    let re = match compile("abcd|bc") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    // `bc` ends first, but `abcd` starts earlier and wins.
+    if let Some(m) = find(re, "xabcd", 0) {
+        assertEq(m.at, 1)
+        assertEq(m.end, 5)
+    } else {
+        panic("abcd is at 1")
+    }
+    if let Some(m) = find(re, "abcd", 0) {
+        assertEq(m.at, 0)
+        assertEq(m.end, 4)
+    } else {
+        panic("abcd is at 0")
+    }
+    if let Some(m) = find(re, "xxbc", 0) {
+        assertEq(m.at, 2)
+        assertEq(m.end, 4)
+    } else {
+        panic("bc ends the input")
+    }
+    // The window may not reach back past `from`: `abcd` at 0 is out of range.
+    if let Some(m) = find(re, "abcd bc", 1) {
+        assertEq(m.at, 1)
+        assertEq(m.end, 3)
+    } else {
+        panic("the match from 1 is bc at 1")
+    }
+    if let Some(m) = find(re, "abcd bc", 2) {
+        assertEq(m.at, 5)
+    } else {
+        panic("the match from 2 is bc at 5")
+    }
+    assertEq(countMatches(re, "abcdbcxabcd"), 3)
+    assertEq(countMatches(re, ""), 0)
+    assertEq(countMatches(re, "abc"), 1)
+}
+
+test "an unbounded pattern finds a match at the start and at the end" {
+    let re = match compile("ab+") {
+        Ok(r) => r,
+        Err(w) => panic("compile: \{w}"),
+    }
+    assertEq(re.window, 0 - 1)
+    if let Some(m) = find(re, "abbbx", 0) {
+        assertEq(m.at, 0)
+        assertEq(m.end, 4)
+    } else {
+        panic("abbb is at 0")
+    }
+    if let Some(m) = find(re, "xxabb", 0) {
+        assertEq(m.at, 2)
+        assertEq(m.end, 5)
+    } else {
+        panic("abb ends the input")
+    }
+    assertEq(countMatches(re, "ab abb"), 2)
+}
+
 test "what it refuses, it refuses by name" {
     match compile("a(b") {
         Ok(r) => panic("an unbalanced group compiled"),
@@ -851,7 +1078,7 @@ test "the lazy DFA finds every match the Thompson simulation finds" {
             hay = hay + pieces[draw(seed, pieces.length)]
         }
         let raw = bytes(hay)
-        let mut oracle = newScan(re, 0)
+        let mut oracle = newScan(re, 0, false)
         let mut ends: Array<Int64> = []
         let mut i = 0
         while i <= raw.length {
@@ -863,14 +1090,15 @@ test "the lazy DFA finds every match the Thompson simulation finds" {
         let caps = [dfaCap, 0, re.classCount]
         let mut k = 0
         while k < caps.length {
-            let mut sc = newScan(re, caps[k])
+            let mut sc = newScan(re, caps[k], false)
+            let mut fl = newScan(re, caps[k], true)
             let mut from = 0
             while from <= raw.length {
                 let mut at = from
                 while at <= raw.length && ends[at] < 0 {
                     at = at + 1
                 }
-                if let Some(m) = nextMatch(re, raw, from, sc) {
+                if let Some(m) = nextMatch(re, raw, from, sc, fl) {
                     if at > raw.length || m.at != at || m.end != ends[at] {
                         panic("`\{pattern}` on `\{hay}` from \{from}: found \{m.at}..\{m.end}")
                     }
