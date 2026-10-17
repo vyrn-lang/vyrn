@@ -993,9 +993,9 @@ pub const HEAP_BASE: u32 = 1;
 /// ([`Module::profile`]). [`NESTING_EXPORT`]'s global follows it when both exist.
 pub const SITE: u32 = 2;
 
-/// The most bytes [`Frame::copy`] moves as words instead of `memory.copy`: two `i64`s, a
-/// two-word sum such as `Option<Int64>`.
-const WORD_COPY_LIMIT: u32 = 16;
+/// The most bytes [`Frame::copy`] moves as words instead of `memory.copy`: four `i64`s, which
+/// covers an `Array` header (24 bytes) and a two-word sum such as `Option<Int64>`.
+const WORD_COPY_LIMIT: u32 = 32;
 
 /// `memory.copy` within the one memory: pops the length, the source and the destination.
 pub const MEMORY_COPY: Instruction<'static> = Instruction::MemoryCopy {
