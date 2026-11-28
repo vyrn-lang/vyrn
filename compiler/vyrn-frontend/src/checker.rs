@@ -310,6 +310,12 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
+/// The parameters a call to `f` writes: all but the caller's line
+/// ([`Function::caller_line`]).
+fn written_params(f: &Function) -> impl Iterator<Item = &Param> {
+    f.params[..f.params.len() - usize::from(f.caller_line)].iter()
+}
+
 /// Names the compiler owns: builtin functions, builtin type names and the sum
 /// constructors. A top-level declaration may not take one. The loader reads it
 /// too, so a user `fn at` does not claim the builtin `at` in every `std/` module.
@@ -650,11 +656,12 @@ fn check_accum_inner(
         }
     }
 
-    // 2. Collect function signatures (forward references allowed).
+    // 2. Collect function signatures (forward references allowed). A call
+    // writes no caller's line ([`Function::caller_line`]).
     let sigs: Vec<(Vec<Type>, Type)> = (program.functions.iter())
         .map(|f| {
             (
-                f.params.iter().map(|p| p.ty.clone()).collect(),
+                written_params(f).map(|p| p.ty.clone()).collect(),
                 f.ret.clone(),
             )
         })
@@ -7319,7 +7326,7 @@ impl<'a> Checker<'a> {
     /// The parameter capabilities of the function named `name`.
     fn caps(&self, name: &str) -> Option<Vec<Capability>> {
         let f = &self.functions[self.resolve_fn(name)?.index()];
-        Some(f.params.iter().map(|p| p.capability).collect())
+        Some(written_params(f).map(|p| p.capability).collect())
     }
 
     /// The type parameters of the generic function named `name`.

@@ -7568,6 +7568,13 @@ impl<'a> Builder<'a> {
                 false => vs.push((Arg::Val(v), *cap)),
             }
         }
+        // The caller's line, which the call does not write
+        // ([`vyrn_frontend::ast::Function::caller_line`]).
+        if let Callee::Fn(id) = kind {
+            if self.program.functions[id.index()].caller_line {
+                vs.push((Arg::Val(Val::Lit(Lit::Int(line as i64))), Capability::Read));
+            }
+        }
         vs.extend(forwarded);
         if drains {
             self.frame.drain -= 1;

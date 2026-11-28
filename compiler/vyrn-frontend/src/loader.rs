@@ -6989,6 +6989,12 @@ fn link(
             .into_iter()
             .filter(|f| !(once(f) && !seen.insert(f.name.clone()))),
     );
+    for f in &mut program.functions {
+        let last = f.params.last();
+        f.caller_line = last
+            .is_some_and(|p| p.name == crate::ast::CALLER_LINE && p.ty == Type::Int)
+            && f.module.as_deref().is_some_and(|k| in_std(k, opts));
+    }
     program.protocols.extend(extra_protocols);
     program.contracts.extend(extra_contracts);
     program.impls.extend(extra_impls);

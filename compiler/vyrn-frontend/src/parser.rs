@@ -1356,6 +1356,7 @@ impl<'a> Build<'a> {
                 is_export_extern: false,
                 is_gen: false,
                 is_mut: false,
+                caller_line: false,
             },
             result_cap,
         )
@@ -1689,6 +1690,7 @@ impl<'a> Build<'a> {
             is_gen,
             // The caller sets this when `mut` preceded `fn`.
             is_mut: false,
+            caller_line: false,
         }
     }
 
@@ -1736,6 +1738,7 @@ impl<'a> Build<'a> {
             is_export_extern: exported,
             is_gen: false,
             is_mut: false,
+            caller_line: false,
         }
     }
 
