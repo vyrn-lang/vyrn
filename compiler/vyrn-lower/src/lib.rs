@@ -898,15 +898,10 @@ fn build<'a>(
     let decls = ownership.proto.types();
 
     // The roots are every non-generic function with a body, given or
-    // written. A `std/mem` primitive, like an `extern`, has none: it lowers
-    // to one instruction at each call.
+    // written. An `extern` has none.
     let mut queue: VecDeque<(FnId, &Function, Vec<Type>)> = (program.functions.iter())
         .enumerate()
-        .filter(|(_, f)| {
-            f.type_params.is_empty()
-                && !f.is_extern
-                && !f.name.starts_with(vyrn_frontend::loader::MEM_PREFIX)
-        })
+        .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern)
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
     let mut seen: Vec<(String, String)> = queue
@@ -1164,11 +1159,7 @@ pub fn as_written<'a>(
 ) -> Vec<Instance<'a>> {
     let recorded = &ownership.record;
     (program.functions.iter().enumerate())
-        .filter(|(_, f)| {
-            !f.type_params.is_empty()
-                && !f.is_extern
-                && !f.name.starts_with(vyrn_frontend::loader::MEM_PREFIX)
-        })
+        .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern)
         .map(|(i, func)| {
             let func_id = FnId::nth(i);
             let type_args: Vec<Type> = func.type_params.iter().cloned().map(Type::Param).collect();
@@ -1325,14 +1316,9 @@ fn follow<'a>(
                 why,
             })
         };
-        // A `std/mem` primitive has no body at any instance: `addr<T>` and
-        // `adopt<T, U>` are generic and still one sequence at each call.
-        if callee.starts_with(vyrn_frontend::loader::MEM_PREFIX) {
-            continue;
-        }
         let Some(&(id, target)) = by_name.get(callee) else {
             // A generic seeded builtin (`@join`, `close`, `fromArray`) or
-            // intrinsic (`print`) records a solution like a user call, but
+            // intrinsic (`print`, `std/mem`'s `adopt`) records a solution like a user call, but
             // its row is a signature with no body to instantiate.
             if vyrn_frontend::prelude::signature(callee).is_some()
                 || intrinsics.iter().any(|f| f.name == callee)

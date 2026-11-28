@@ -339,7 +339,16 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let mut higher_order: HashMap<String, &Function> = HashMap::new();
     let mut user: Vec<&Function> = Vec::new();
     let mut skipped = std::collections::HashSet::new();
-    let mut mem = HashMap::new();
+    // A `std/mem` intrinsic is its instructions, never a call: [`mem_ins`] lowers each, by the
+    // name its declaration spells.
+    let mem = (program.intrinsics().iter())
+        .filter_map(|f| {
+            Some((
+                f.name.as_str(),
+                (f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?, f),
+            ))
+        })
+        .collect();
     for f in &program.functions {
         // An `extern` is an import (declared above); a `gen fn` runs
         // only in the compiler's own interpreter and may use builtins with no
@@ -352,11 +361,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         let entry = f.name == "main" || f.exported || f.is_export_extern;
         if gen_reach.contains(&f.name) && !entry {
             skipped.insert(f.name.clone());
-            continue;
-        }
-        // A `std/mem` declaration has no body here; [`mem_ins`] lowers each call.
-        if let Some(prim) = f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX) {
-            mem.insert(prim, f);
             continue;
         }
         // A function with a `fn`-typed parameter exists only as specializations; the
@@ -1859,8 +1863,9 @@ struct Base<'a> {
     /// The functions [`gen_reach`] leaves out of the module. A call to one
     /// refuses at its own site, naming it.
     skipped: std::collections::HashSet<String>,
-    /// The `std/mem` declarations by primitive name: each states the types [`mem_ins`] lowers.
-    mem: HashMap<&'a str, &'a Function>,
+    /// The `std/mem` intrinsics by linked name: the primitive [`mem_ins`] lowers, and the
+    /// declaration that states its types.
+    mem: HashMap<&'a str, (&'a str, &'a Function)>,
     /// The program's analysis: the release steps placed per function, the `Owned` table they
     /// were decided with, the checker's record (a module-state initializer's type),
     /// and the core's bodies and facts, the only source of the releases this emitter emits.
@@ -6106,7 +6111,10 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::I32Const(key as i32));
             // The boundary returns an `i64`; any other declared return would read wrong bytes.
             if self.cx.repr(&ext.ret, line)? != Repr::Scalar(ValType::I64) {
-                return unsupported(&format!("`{name}` declared as returning `{}`", ext.ret), line);
+                return unsupported(
+                    &format!("`{name}` declared as returning `{}`", ext.ret),
+                    line,
+                );
             }
             b.ins(&Instruction::Call(f));
             return Ok(ext.ret);
@@ -6203,11 +6211,13 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Emits a `std/mem` primitive from a core row, by [`mem_ins`]'s table.
+    #[allow(clippy::too_many_arguments)]
     fn core_mem(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
         prim: &str,
+        decl: &Function,
         args: &[(Val, vyrn_frontend::ast::Capability)],
         at: Option<&Type>,
         line: usize,
@@ -6223,9 +6233,7 @@ impl<'p> Fn_<'_, 'p> {
                 _ => unsupported("an `adopt` the checker did not type", line),
             };
         }
-        let (Some(decl), Some((under, after))) =
-            (self.cx.mem.get(prim).copied(), mem_ins(self.cx, prim))
-        else {
+        let Some((under, after)) = mem_ins(self.cx, prim) else {
             return unsupported(&format!("the `std/mem` primitive `{prim}`"), line);
         };
         if args.len() != decl.params.len() {
@@ -13030,9 +13038,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let body = self.body();
-        // A `std/mem` primitive is its instructions, never a call; [`mem_ins`] holds the table.
-        if let Some(prim) = callee.strip_prefix(vyrn_frontend::loader::MEM_PREFIX) {
-            return self.core_mem(m, b, prim, args, ret, line);
+        // A `std/mem` intrinsic is its instructions, never a call; [`mem_ins`] holds the table.
+        if let Some(&(prim, decl)) = self.cx.mem.get(callee) {
+            return self.core_mem(m, b, prim, decl, args, ret, line);
         }
         // Every [`Spec`] kind is answered here, so a kind added to it fails to compile
         // until this match handles it.
@@ -15729,13 +15737,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// The result of a `std/mem` primitive call; `None` for another callee or an arity the
     /// table does not state.
     fn core_mem_ty(&self, callee: &str, args: usize) -> Option<Type> {
-        let prim = callee.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?;
+        let &(prim, decl) = self.cx.mem.get(callee)?;
         match (prim, args) {
             ("addr", 1) => return Some(INT32),
             ("adopt", 1) => return Some(Type::Param("T".into())),
             _ => {}
         }
-        let decl = self.cx.mem.get(prim)?;
         mem_ins(self.cx, prim)?;
         (decl.params.len() == args).then(|| decl.ret.clone())
     }
@@ -16124,8 +16131,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             }
                             // `std/mem`'s `adopt` hands its operand's slot on.
                             _ => {
-                                callee.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)
-                                    == Some("adopt")
+                                self.cx
+                                    .mem
+                                    .get(callee.as_str())
+                                    .is_some_and(|(p, _)| *p == "adopt")
                                     && ret.as_ref().is_some_and(|t| {
                                         matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))
                                     })
@@ -16180,7 +16189,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             None | Some(Spec::Routes(_))
         ) && self.core_named(callee, kind).is_none()
             && !(kind.direct() && self.is_extern(callee))
-            && !callee.starts_with(vyrn_frontend::loader::MEM_PREFIX)
+            && !self.cx.mem.contains_key(callee)
     }
 
     /// Whether a row removes from a receiver, a name or a place
@@ -17041,7 +17050,7 @@ mod tests {
     fn every_mem_declaration_has_a_row() {
         let program = linked("fn main() -> Int64 {\n    return 0\n}\n").unwrap();
         let c = cx();
-        for f in program.functions.iter().filter(|f| f.exported) {
+        for f in program.intrinsics() {
             if let Some(prim) = f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX) {
                 let emits = mem_ins(&c, prim).is_some();
                 assert_eq!(emits, !matches!(prim, "addr" | "adopt"), "`std/mem.{prim}`");

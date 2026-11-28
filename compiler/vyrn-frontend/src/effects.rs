@@ -174,9 +174,7 @@ impl std::fmt::Display for Effects {
 /// declaration and asks [`declared`].
 const RUNTIME_ATOMS: &[(&str, Effect)] = &[
     ("runtime$malloc", Effect::Alloc),
-    ("mem$grow", Effect::Alloc),
     ("runtime$trap", Effect::Trap),
-    ("mem$trap", Effect::Trap),
 ];
 
 /// Every atom and its effect.

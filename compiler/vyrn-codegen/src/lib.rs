@@ -1200,16 +1200,17 @@ mod tests {
                         .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
                 });
             }
-            let Some(sig) = line.strip_prefix("export fn ") else {
+            let Some(sig) = line.strip_prefix("export intrinsic fn ") else {
                 continue;
             };
+            let sig = sig.trim_end_matches(" effects trap");
             let Some(wasi) = doc.take() else { continue };
             let (name, sig) = sig.split_once('(').expect("a signature");
             let (params, ret) = sig.split_once(')').expect("a signature");
             assert_eq!(wasi_snake(name), wasi, "`{name}` is documented as `{wasi}`");
             let params = params.split(',').filter(|p| !p.is_empty());
             let params = params.map(|p| ty(p.split_once(':').expect("a parameter").1));
-            let ret = ret.trim_end_matches(" {").strip_prefix(" -> ").map(ty);
+            let ret = ret.strip_prefix(" -> ").map(ty);
             declared.insert(
                 wasi.to_string(),
                 (params.collect(), ret.into_iter().collect()),

@@ -452,9 +452,8 @@ impl Entry {
         let fenced = vyrn_frontend::checker::fenced(&program, &world.ownership.record);
         let mut rows = BTreeMap::new();
         let mut closed = Vec::new();
-        let gives = loader::Gives::of(root, opts);
         for (i, f) in (0..).zip(&program.functions) {
-            let Some(k) = home(f, root).filter(|_| loader::is_given(f, gives)) else {
+            let Some(k) = home(f, root).filter(|_| loader::is_given(f)) else {
                 continue;
             };
             let at = program.source_id(vyrn_frontend::ast::SourceBody::Fn(i));

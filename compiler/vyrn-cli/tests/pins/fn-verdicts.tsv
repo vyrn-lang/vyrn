@@ -2888,102 +2888,102 @@ std/rpc.vyrn	client	no, it calls `rpcDirForm`, which is not trap-free	no, its ef
 std/rpc.vyrn	rpcDirClient	no, it calls `rpcQualified`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/rpc.vyrn	clientInProcess	no, it calls `rpcScan`, which is not trap-free	no, its effect set is alloc, fs-list, trap, gen-only
 std/rpc.vyrn	rpcDirInProcess	no, it calls `rpcDirImports`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/runtime.vyrn	runtime$strLen	no, it calls `load8`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$strCmp	no, it calls `load8`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$starts	no, it calls `load8`, which has no body to judge	no, it is not trap-free
+std/runtime.vyrn	runtime$strLen	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	runtime$strCmp	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	runtime$starts	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	runtime$intStr	no, it calls `panic`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$strI64	no, it calls `load8`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$utf8Valid	no, it calls `load64`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$regexRun	no, it calls `load8`, which has no body to judge	no, it is not trap-free
+std/runtime.vyrn	runtime$strI64	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	runtime$utf8Valid	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$regexRun	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	runtime$malloc	no, it calls `panic`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$free	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
+std/runtime.vyrn	runtime$free	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	runtime$classSize	no, it keeps a shift check	no, it is not trap-free
-std/runtime.vyrn	runtime$auditInit	no, it calls `store32`, which has no body to judge	no, its effect set is alloc
+std/runtime.vyrn	runtime$auditInit	no, it calls `store32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$auditBirthNew	yes	no, the result is Unit, not an integer, Bool or a read array of one
-std/runtime.vyrn	runtime$auditBirth	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$auditDeath	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$auditForget	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$auditFail	no, it calls `load32`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$auditExit	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
+std/runtime.vyrn	runtime$auditBirth	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$auditDeath	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$auditForget	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$auditFail	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$auditExit	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	runtime$arenaAlloc	no, it calls `panic`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$regionEnter	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$regionExit	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$arenaSwap	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$strNew	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$strConcat	no, it calls `load32`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$strAppend	no, it calls `load32`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$strFromBytes	no, it calls `copy`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$mapHash	no, it calls `load8`, which has no body to judge	no, it is not trap-free
+std/runtime.vyrn	runtime$regionEnter	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$regionExit	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$arenaSwap	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$strNew	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$strConcat	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$strAppend	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$mapHash	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	runtime$mapKeyStride	yes	yes, native
-std/runtime.vyrn	runtime$mapBytesEq	no, it calls `load8`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapKeyEq	no, it calls `load32`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapSlotI64	no, it calls `load64`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapSlotBytes	no, it calls `load64`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapFind	no, it calls `load64`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapPut	no, it calls `load64`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapReindex	no, it calls `fill`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapReserve	no, it calls `load64`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$mapRemoveAt	no, it calls `load64`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$mapKeysCopy	no, it calls `load64`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$arrPush	no, it calls `load32`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$saPush	no, it calls `load64`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$arrReserve	no, it calls `load32`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrAppend	no, it calls `load32`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$arrCopyFrom	no, it calls `load32`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$arrClear	no, it calls `copy`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$bytesOf	no, it calls `store32`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$strOf	no, it calls `load32`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$drain	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$writeAll	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$printStr	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$envGet	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$injected	no, it calls `load8`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$nowMillis	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$monoNanos	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$randomSeedV	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$argsAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$argsV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readLineV	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$openAt	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$readAll	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc
+std/runtime.vyrn	runtime$mapBytesEq	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapKeyEq	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapSlotI64	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapSlotBytes	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapFind	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapPut	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapReindex	no, it calls `fill`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$mapRemoveAt	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrPush	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$saPush	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrReserve	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrAppend	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrCopyFrom	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrClear	no, it calls `copy`	no, its effect set is trap
+std/runtime.vyrn	runtime$bytesOf	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$strOf	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$drain	no, it calls `store32`	no, its effect set is trap
+std/runtime.vyrn	runtime$writeAll	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$printStr	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$envGet	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$injected	no, it calls `load8`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$nowMillis	no, it calls `clockTimeGet`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$monoNanos	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$randomSeedV	no, it calls `store64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$argsAt	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$argsV	no, it calls `argsAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readLineV	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$openAt	no, it calls `fdPrestatGet`	no, its effect set is trap
+std/runtime.vyrn	runtime$readAll	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$err3	no, it calls `strConcat`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$ioErr	no, it calls `ioTable`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$slurpFile	no, it calls `fdClose`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$slurpGen	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$genErr	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileFrom	no, it calls `load8`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileGenAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$bytesBox	no, it calls `store32`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$readFileBytesAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileBytesGenAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$writeBytesAt	no, it calls `fdClose`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$writeFileBytesV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$writeFileV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$writeStdoutV	no, it calls `addr`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$renameAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$fsyncAt	no, it calls `fdSync`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readdirBlob	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc
-std/runtime.vyrn	runtime$strCopy	no, it calls `copy`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$splitNames	no, it calls `load8`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$listDirAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$listDirGenAt	no, it calls `heapBase`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileGenV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileBytesV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$readFileBytesGenV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$renameFileV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$fsyncFileV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$listDirV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$listDirKindsV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$listDirGenV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$listDirKindsGenV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$appPathGenV	no, it calls `addr`, which has no body to judge	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$digitsAt	no, it calls `store8`, which has no body to judge	no, it is not trap-free
-std/runtime.vyrn	runtime$printI64	no, it calls `heapBase`, which has no body to judge	no, it is not trap-free
+std/runtime.vyrn	runtime$ioErr	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$slurpFile	no, it calls `fdClose`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$slurpGen	no, it calls `genRead`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$genErr	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileFrom	no, it calls `load8`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileGenAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$bytesBox	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileBytesAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileBytesGenAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$writeBytesAt	no, it calls `fdClose`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$writeFileBytesV	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$writeFileV	no, it calls `strLen`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$writeStdoutV	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$renameAt	no, it calls `fdPrestatGet`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$fsyncAt	no, it calls `fdSync`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readdirBlob	no, it calls `fdReaddir`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$strCopy	no, it calls `copy`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$splitNames	no, it calls `load8`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$listDirAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$listDirGenAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileV	no, it calls `readFileAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileGenV	no, it calls `readFileGenAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileBytesV	no, it calls `readFileBytesAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$readFileBytesGenV	no, it calls `readFileBytesGenAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$renameFileV	no, it calls `renameAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$fsyncFileV	no, it calls `fsyncAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$listDirV	no, it calls `listDirAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$listDirKindsV	no, it calls `listDirAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$listDirGenV	no, it calls `listDirGenAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$listDirKindsGenV	no, it calls `listDirGenAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$appPathGenV	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$digitsAt	no, it calls `store8`	no, its effect set is trap
+std/runtime.vyrn	runtime$printI64	no, it calls `store8`	no, its effect set is trap
 std/runtime.vyrn	runtime$boolStr	yes	yes, native
 std/runtime.vyrn	runtime$trapV	no, it calls `trap`	no, its effect set is trap
-std/runtime.vyrn	runtime$trapAt	no, it calls `load32`, which has no body to judge	no, its effect set is trap
+std/runtime.vyrn	runtime$trapAt	no, it calls `load32`	no, its effect set is trap
 std/scan.vyrn	newScanner	yes	no, its effect set is alloc
 std/scan.vyrn	cssScanner	yes	no, its effect set is alloc
 std/scan.vyrn	scanner	yes	no, its effect set is alloc
@@ -3101,9 +3101,9 @@ std/task.vyrn	task$deliver	no, it keeps an index check	no, its effect set is all
 std/task.vyrn	task$drain	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/task.vyrn	task$taskTrapped	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/task.vyrn	task$releaseHeld	no, it keeps an index check	no, its effect set is module-state, trap
-std/task.vyrn	task$regionSwap	no, it calls `arenaSwap`, which is not trap-free	no, it is not trap-free
-std/task.vyrn	task$regionClose	no, it calls `regionExit`, which is not trap-free	no, it is not trap-free
-std/task.vyrn	task$regionCarry	no, it calls `arenaSwap`, which is not trap-free	no, it is not trap-free
+std/task.vyrn	task$regionSwap	no, it calls `arenaSwap`, which is not trap-free	no, its effect set is trap
+std/task.vyrn	task$regionClose	no, it calls `regionExit`, which is not trap-free	no, its effect set is trap
+std/task.vyrn	task$regionCarry	no, it calls `arenaSwap`, which is not trap-free	no, its effect set is trap
 std/text.vyrn	text$decodeUtf8	yes	no, its effect set is alloc
 std/text.vyrn	text$utf8Width	yes	yes, emulated Int64
 std/text.vyrn	text$stringFault	yes	no, the loop is no counter loop

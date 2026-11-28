@@ -1213,8 +1213,11 @@ pub const MEM_SPEC: &str = "std/mem";
 /// Listings for readers (`vyrn doc --std`, the site's reference) leave these
 /// modules out; one predicate keeps the fence and the listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
-    spec == MEM_SPEC || spec == RUNTIME_SPEC || spec == "std/methods"
+    spec == MEM_SPEC || spec == RUNTIME_SPEC || spec == METHODS_SPEC
 }
+
+/// The module of the builtins' method declarations ([`is_fenced`]).
+const METHODS_SPEC: &str = "std/methods";
 
 /// Returns the one std module that exports the function `name` to every
 /// importer, as an import specifier: the export index, read from the modules the
@@ -2889,23 +2892,12 @@ fn gives_unrun(opts: &LoadOptions) -> bool {
         && !gen_cache_off()
 }
 
-/// Whether `f`, a top-level function of an imported std module whose
-/// functions `module` says may be given, may be given: one body for every
-/// program. A generic is judged per instance, and an `extern` has no body.
-/// [`Interface::of`] gives it unless its body names its module's mutable state.
-pub fn is_given(f: &Function, module: Gives) -> bool {
-    module.0 && f.type_params.is_empty() && !f.is_extern
-}
-
-/// Whether a std module's functions may be given ([`is_given`]): every
-/// module's but `std/mem`'s, whose primitives have no body.
-#[derive(Clone, Copy)]
-pub struct Gives(bool);
-
-impl Gives {
-    pub fn of(key: &str, opts: &LoadOptions) -> Gives {
-        Gives(import_specifier("", key, opts.std_root.as_deref()) != MEM_SPEC)
-    }
+/// Whether `f`, a top-level function of an imported std module, may be given:
+/// one body for every program. A generic is judged per instance, and an
+/// `extern` or `intrinsic fn` has no body. [`Interface::of`] gives it unless
+/// its body names its module's mutable state.
+pub fn is_given(f: &Function) -> bool {
+    f.type_params.is_empty() && !f.is_extern && !f.is_intrinsic
 }
 
 /// The options of std module `m`'s own load, which writes its stored rows
@@ -3087,8 +3079,6 @@ fn interface_parse(
     };
     program.imports.retain(kept);
     let mut rows = Row::table(&interface.rows, text).ok_or_else(mismatch)?;
-    let owner = generated_importer(key).unwrap_or(key);
-    let gives = Gives::of(owner, opts);
     // One line per given function, rows first, then the flattened impl
     // methods the parse holds, each in source order: its name, then each name
     // its body spells, each followed by a space.
@@ -3105,13 +3095,13 @@ fn interface_parse(
     // ([`Interface::of`]).
     for r in &mut rows {
         let names = &interface.rows[r.names.clone()];
-        if gives.0 && !names.contains(' ') {
+        if !names.contains(' ') {
             r.given = next(names);
             r.stateful = interface.stateful.contains(names);
         }
     }
     let mut given = Vec::new();
-    for (fi, f) in (program.functions.iter().enumerate()).filter(|(_, f)| is_given(f, gives)) {
+    for (fi, f) in (program.functions.iter().enumerate()).filter(|(_, f)| is_given(f)) {
         given.extend(next(&f.name).map(|names| (fi, names)));
     }
     if at != spells.len() {
@@ -3169,20 +3159,18 @@ impl Interface {
     ) -> Result<Interface, Vec<Diagnostic>> {
         let full = module_parse(key, text, hash, root_key, opts)?;
         let b = (full.bodies.as_ref()).expect("an imported std module's parse skims");
-        let owner = generated_importer(key).unwrap_or(key);
         let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
             ds.into_iter()
                 .map(|d| in_module(d, key, root_key))
                 .collect()
         };
         let mut spells = String::new();
-        let gives = Gives::of(owner, opts);
         let state: HashSet<&str> = (full.program.globals.iter())
             .filter(|g| g.mutable)
             .map(|g| g.name.as_str())
             .collect();
         // The rows' given functions, then the flattened methods'.
-        let given = (full.program.functions.iter()).filter(|f| is_given(f, gives));
+        let given = (full.program.functions.iter()).filter(|f| is_given(f));
         let (cut, flat): (Vec<&Function>, Vec<&Function>) = given.partition(|f| b.row(f).is_some());
         let mut stateful = HashSet::new();
         for f in cut.into_iter().chain(flat) {
@@ -6539,7 +6527,13 @@ fn link(
     let mut errors: Vec<Diagnostic> = Vec::new();
     // A builtin's declaration states what its row's calls assume, read from the
     // compiler's table ([`crate::prelude::resizes`]); no program calls it by name.
-    for m in &mut modules {
+    // Only `std/methods` holds them: an intrinsic elsewhere (`std/mem`'s `copy`)
+    // may share a method's name.
+    let methods = resolve_spec(METHODS_SPEC, root_key, opts).ok();
+    for m in modules
+        .iter_mut()
+        .filter(|m| Some(&m.key) == methods.as_ref())
+    {
         (m.program.functions).retain(|f| !crate::prelude::declares_method(f));
     }
     // An import whose target no edge loaded ([`unlinked_import`]) holds nothing
