@@ -34,7 +34,7 @@ fn a_reserved_top_level_name_is_reported_once_at_its_declaration() {
         // builtin is what triggers the flood.
         let src = format!(
             "fn {name}(v: Int64) -> Int64 {{ return v }}\n\
-             fn main() -> Int64 {{ print({name}(1)) return 0 }}\n"
+             fn main() -> Int64 {{ print({name}(1)) return 0 }}\nimport {{ print }} from \"std/io\"\n"
         );
         let got = check_in(name, &src);
         let first = got.lines().next().unwrap_or("");
@@ -62,7 +62,7 @@ fn a_name_the_compiler_gave_back_may_be_declared() {
     for name in ["slice", "contains", "chars", "hexEncode", "at", "toString"] {
         let src = format!(
             "fn {name}(v: Int64) -> Int64 {{ return v }}\n\
-             fn main() -> Int64 {{ print({name}(1)) return 0 }}\n"
+             fn main() -> Int64 {{ print({name}(1)) return 0 }}\nimport {{ print }} from \"std/io\"\n"
         );
         let got = check_in(name, &src);
         assert_eq!(got.trim(), "ok", "`{name}` must be declarable, got:\n{got}");

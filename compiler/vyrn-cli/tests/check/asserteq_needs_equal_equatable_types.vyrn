@@ -1,2 +1,3 @@
 // Mismatched types on the two sides.
 test "t" { assertEq(1, true) }
+import { assertEq } from "std/assert"

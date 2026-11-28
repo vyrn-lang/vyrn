@@ -1,5 +1,7 @@
 // Module state and the host-driven event loop.
 
+import { print } from "std/io"
+
 let mut hits: Int64 = 0
 let mut total: Int64 = 0
 let banner = "vyrn counter"

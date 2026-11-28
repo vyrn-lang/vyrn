@@ -3,6 +3,8 @@ import { el, text, toHtmlString } from "std/html"
 import { tw } from "std/tw"
 import * as theme from tw("./twdemo/theme.json")
 import { contains } from "std/strpred"
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
 
 fn badge(label: consume String) -> String {
     let node = el("span", [theme.cls("px-2 rounded bg-brand-500 text-white md:hover:bg-brand-600")], [text(label)])

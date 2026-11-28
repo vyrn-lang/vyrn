@@ -8,3 +8,4 @@ fn main() -> Int64 {
     print(out.length + d.id)
     return 0
 }
+import { print } from "std/io"

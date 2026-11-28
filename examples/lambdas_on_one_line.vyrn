@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 let mut names: Array<String> = []
 
 type Fns = { inc: fn(Int64) -> Int64, wipe: fn() -> Int64 }

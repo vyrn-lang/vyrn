@@ -5,6 +5,8 @@
 /// agrees bit for bit. It is not collision-resistant against an adversary: use
 /// it for hash tables, content-addressed ids and checksums, not for security.
 
+import { assert, assertEq } from "std/assert"
+
 /// The FNV-1a-64 hash of a byte array.
 export fn fnv1a(data: Array<UInt8>) -> UInt64 {
     let offset: UInt64 = 14695981039346656037 // 0xCBF29CE484222325

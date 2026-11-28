@@ -1,5 +1,7 @@
 // break/continue, if-let/while-let and `%`, with owned locals on every exit.
 
+import { print } from "std/io"
+
 let mut remaining: Int64 = 4
 
 fn nextDown() -> Option<Int64> {

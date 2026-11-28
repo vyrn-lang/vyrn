@@ -10,3 +10,4 @@ fn main() -> Int64 {
     print(below(7, 5).toString())
     return 0
 }
+import { print } from "std/io"

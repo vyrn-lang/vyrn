@@ -3,6 +3,8 @@ import { graphqlServer, gqlAnswer } from "std/graphql"
 import { graphqlHandle } from graphqlServer("./shelf/server/api/books")
 import { Json, JsonField } from "std/json"
 import { contains } from "std/strpred"
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
 
 fn ask(label: String, body: String) {
     let req = Request { method: "POST", path: "/graphql", headers: [:], body: body.copy() }

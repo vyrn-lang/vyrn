@@ -112,7 +112,7 @@ examples/bitcount.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bits.vyrn	dynamicWidth	yes	yes, emulated Int64
 examples/bits.vyrn	main	no, it keeps a shift check	no, its effect set is write-output
 examples/blockarms.vyrn	toss	yes	no, `s` is Shape, not an integer, Bool or a read array of one
-examples/blockarms.vyrn	maybe	yes	no, the value of line 19 is Option<Int64>, not an integer, Bool or a read array of one
+examples/blockarms.vyrn	maybe	yes	no, the value of line 21 is Option<Int64>, not an integer, Bool or a read array of one
 examples/blockarms.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/blockvalarm.vyrn		does not check	does not check
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	mk	yes	no, its effect set is alloc
@@ -124,7 +124,7 @@ examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	Pb$P$keep	yes	
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	eats	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	keeps	yes	no, `x` is P, not an integer, Bool or a read array of one
 examples/branchtypes.vyrn	addOne	yes	yes, emulated Int64
-examples/branchtypes.vyrn	first	yes	no, the value of line 10 is Option<Int64>, not an integer, Bool or a read array of one
+examples/branchtypes.vyrn	first	yes	no, the value of line 12 is Option<Int64>, not an integer, Bool or a read array of one
 examples/branchtypes.vyrn	head	yes	no, `pick` is Option<Int64>, not an integer, Bool or a read array of one
 examples/branchtypes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/branchtypes.vyrn	where$pAge	yes	yes, emulated Int64
@@ -224,7 +224,7 @@ examples/contractquery.vyrn	ensure	yes	no, its effect set is alloc, module-state
 examples/contractquery.vyrn	main	no, it calls `matchedMember`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/controlflow.vyrn	nextDown	yes	no, its effect set is module-state
 examples/controlflow.vyrn	firstMultiple	yes	no, the loop is no counter loop
-examples/controlflow.vyrn	positive	yes	no, the value of line 26 is Option<Int64>, not an integer, Bool or a read array of one
+examples/controlflow.vyrn	positive	yes	no, the value of line 28 is Option<Int64>, not an integer, Bool or a read array of one
 examples/controlflow.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/copy.vyrn	built	yes	no, its effect set is alloc
 examples/copy.vyrn	render	yes	no, its effect set is alloc
@@ -365,8 +365,8 @@ examples/finitekeys.vyrn	where$pSection	yes	no, `value` is String, not an intege
 examples/finitekeys.vyrn	where$cSection	no, it calls `panic`	no, its effect set is trap
 examples/finitekeys.vyrn	where$pTransKey	yes	no, `value` is String, not an integer, Bool or a read array of one
 examples/finitekeys.vyrn	where$cTransKey	no, it calls `panic`	no, its effect set is trap
-examples/floatbits.vyrn	trip32	yes	no, the value of line 8 is Float32, and a kernel computes only integers and Bool
-examples/floatbits.vyrn	trip64	yes	no, the value of line 12 is Float64, and WGSL has no 64-bit float
+examples/floatbits.vyrn	trip32	yes	no, the value of line 10 is Float32, and a kernel computes only integers and Bool
+examples/floatbits.vyrn	trip64	yes	no, the value of line 14 is Float64, and WGSL has no 64-bit float
 examples/floatbits.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/floatkey.vyrn		does not check	does not check
 examples/floatmath.vyrn	show	yes	no, its effect set is write-output
@@ -791,7 +791,7 @@ examples/namedplace.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/namespace.vyrn	colorName	yes	no, `c` is Color, not an integer, Bool or a read array of one
 examples/namespace.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$td626a623af1d62f2`, which is not trap-free	no, its effect set is alloc, write-output
 examples/nbody.vyrn	fixed9	yes	no, its effect set is alloc
-examples/nbody.vyrn	solarMass	yes	no, the value of line 34 is Float64, and WGSL has no 64-bit float
+examples/nbody.vyrn	solarMass	yes	no, the value of line 36 is Float64, and WGSL has no 64-bit float
 examples/nbody.vyrn	daysPerYear	yes	no, the result is Float64, and WGSL has no 64-bit float
 examples/nbody.vyrn	system	yes	no, its effect set is alloc
 examples/nbody.vyrn	offsetMomentum	no, it keeps an index check	no, it is not trap-free
@@ -800,7 +800,7 @@ examples/nbody.vyrn	advance	yes	no, `bodies` is Array<Body>, not an integer, Boo
 examples/nbody.vyrn	integrate	no, it calls `offsetMomentum`, which is not trap-free	no, its effect set is alloc
 examples/nbody.vyrn	main	no, it calls `offsetMomentum`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/nbodycols.vyrn	fixed9	yes	no, its effect set is alloc
-examples/nbodycols.vyrn	solarMass	yes	no, the value of line 24 is Float64, and WGSL has no 64-bit float
+examples/nbodycols.vyrn	solarMass	yes	no, the value of line 25 is Float64, and WGSL has no 64-bit float
 examples/nbodycols.vyrn	system	no, it calls `bodyColumns`, which is not trap-free	no, its effect set is alloc
 examples/nbodycols.vyrn	offsetMomentum	no, it keeps an index check	no, it is not trap-free
 examples/nbodycols.vyrn	energy	yes	no, `b` is BodyColumns, not an integer, Bool or a read array of one
@@ -822,10 +822,10 @@ examples/numbytes.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/numparse.vyrn	bitsOf	yes	no, its effect set is alloc
 examples/numparse.vyrn	shown	yes	no, its effect set is alloc
 examples/numparse.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/option.vyrn	safeDiv	yes	no, the value of line 7 is Option<Int64>, not an integer, Bool or a read array of one
+examples/option.vyrn	safeDiv	yes	no, the value of line 9 is Option<Int64>, not an integer, Bool or a read array of one
 examples/option.vyrn	unwrapOr	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
-examples/option.vyrn	parseAge	yes	no, the value of line 21 is Result<Age, Int64>, not an integer, Bool or a read array of one
-examples/option.vyrn	agePlus	yes	no, the value of line 27 is Result<Age, Int64>, not an integer, Bool or a read array of one
+examples/option.vyrn	parseAge	yes	no, the value of line 23 is Result<Age, Int64>, not an integer, Bool or a read array of one
+examples/option.vyrn	agePlus	yes	no, the value of line 29 is Result<Age, Int64>, not an integer, Bool or a read array of one
 examples/option.vyrn	main	yes	no, its effect set is write-output
 examples/option.vyrn	where$pAge	yes	yes, emulated Int64
 examples/option.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
@@ -878,7 +878,7 @@ examples/placeorder.vyrn	peek	no, it keeps an index check	no, its effect set is 
 examples/placeorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/polyrecursion.vyrn	main	no, it calls `f`, which is not trap-free	no, its effect set is alloc, write-output
 examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, its effect set is alloc
-examples/polyrecursion.vyrn	mk	yes	no, the value of line 5 is P<Int64>, not an integer, Bool or a read array of one
+examples/polyrecursion.vyrn	mk	yes	no, the value of line 7 is P<Int64>, not an integer, Bool or a read array of one
 examples/projection.vyrn	build	yes	no, its effect set is alloc
 examples/projection.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/projection_generator_site.vyrn	probe__from1	yes	no, `q` is Q, not an integer, Bool or a read array of one
@@ -939,7 +939,7 @@ examples/recordorder.vyrn	arrays	yes	no, `xs` is Array<A>, not an integer, Bool 
 examples/recordorder.vyrn	first	yes	no, `bs` is Array<B>, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	lookup	yes	no, `m` is Map<String, B>, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	firstKey	yes	no, its effect set is alloc
-examples/recordorder.vyrn	make	yes	no, the value of line 83 is A, not an integer, Bool or a read array of one
+examples/recordorder.vyrn	make	yes	no, the value of line 84 is A, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	callMake	no, it calls a function value	no, it is not trap-free
 examples/recordorder.vyrn	callShow	no, it calls a function value	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	showInt	yes	no, its effect set is alloc, write-output
@@ -998,7 +998,7 @@ examples/releaseacrossexit.vyrn	overReturn	yes	no, its effect set is alloc, writ
 examples/releaseacrossexit.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/releaseacrossexit.vyrn	Owned$Ring$release	yes	no, its effect set is alloc, write-output
 examples/releaseacrosstry.vyrn	ringOf	yes	no, its effect set is alloc, write-output
-examples/releaseacrosstry.vyrn	missing	yes	no, the value of line 24 is Option<Int64>, not an integer, Bool or a read array of one
+examples/releaseacrosstry.vyrn	missing	yes	no, the value of line 26 is Option<Int64>, not an integer, Bool or a read array of one
 examples/releaseacrosstry.vyrn	failing	yes	no, its effect set is alloc
 examples/releaseacrosstry.vyrn	overOption	yes	no, its effect set is alloc, write-output
 examples/releaseacrosstry.vyrn	overResult	yes	no, its effect set is alloc, write-output
@@ -1242,7 +1242,7 @@ examples/sparseset.vyrn	insert	yes	no, `s` is SparseSet, not an integer, Bool or
 examples/sparseset.vyrn	remove	no, it keeps an index check	no, it is not trap-free
 examples/sparseset.vyrn	main	no, it calls `remove`, which is not trap-free	no, its effect set is alloc, write-output
 examples/spectralnorm.vyrn	fixed9	yes	no, its effect set is alloc
-examples/spectralnorm.vyrn	cell	yes	no, the value of line 24 is Float64, and WGSL has no 64-bit float
+examples/spectralnorm.vyrn	cell	yes	no, the value of line 26 is Float64, and WGSL has no 64-bit float
 examples/spectralnorm.vyrn	multiplyAv	yes	no, `v` is Array<Float64>, and WGSL has no 64-bit float
 examples/spectralnorm.vyrn	multiplyAtv	yes	no, `v` is Array<Float64>, and WGSL has no 64-bit float
 examples/spectralnorm.vyrn	filled	yes	no, its effect set is alloc
@@ -1405,7 +1405,7 @@ examples/utility.vyrn	showPublic	yes	no, `p` is Public, not an integer, Bool or 
 examples/utility.vyrn	showId	yes	no, `v` is Id, not an integer, Bool or a read array of one
 examples/utility.vyrn	main	yes	no, its effect set is write-output
 examples/validate.vyrn	checkedAge	no, it keeps a where rule check	no, it is not trap-free
-examples/validate.vyrn	make	yes	no, the value of line 11 is Option<Age>, not an integer, Bool or a read array of one
+examples/validate.vyrn	make	yes	no, the value of line 13 is Option<Age>, not an integer, Bool or a read array of one
 examples/validate.vyrn	main	no, it calls `checkedAge`, which is not trap-free	no, its effect set is write-output
 examples/validate.vyrn	where$pAge	yes	yes, emulated Int64
 examples/validate.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
@@ -1927,6 +1927,7 @@ std/args.vyrn	opt	no, it keeps an index check	no, its effect set is alloc, trap
 std/args.vyrn	positionals	no, it keeps an index check	no, its effect set is alloc
 std/args.vyrn	rest	yes	no, its effect set is alloc
 std/arrays.vyrn	includes	yes	no, `xs` is Array<String>, not an integer, Bool or a read array of one
+std/assert.vyrn	assert	no, it calls `panic`	no, its effect set is alloc, trap
 std/bench.vyrn	minOf	no, it keeps an index check	no, it is not trap-free
 std/bench.vyrn	mean	no, it keeps a division check	no, it is not trap-free
 std/bench.vyrn	sortedCopy	no, it keeps an index check	no, its effect set is alloc
@@ -2176,7 +2177,7 @@ std/hints.vyrn	reportText	no, it calls `earned`, which is not trap-free	no, its 
 std/html.vyrn	copyHtmlArray	yes	no, its effect set is alloc
 std/html.vyrn	el	yes	no, its effect set is alloc
 std/html.vyrn	text	yes	no, its effect set is alloc
-std/html.vyrn	empty	yes	no, the value of line 83 is Html, not an integer, Bool or a read array of one
+std/html.vyrn	empty	yes	no, the value of line 84 is Html, not an integer, Bool or a read array of one
 std/html.vyrn	cls	yes	no, its effect set is alloc
 std/html.vyrn	attr	yes	no, its effect set is alloc
 std/html.vyrn	on	yes	no, its effect set is alloc
@@ -2494,7 +2495,7 @@ std/jsondec.vyrn	jsondec$pathAt	yes	no, its effect set is alloc
 std/jsondec.vyrn	jsondec$openDoc	yes	no, its effect set is alloc
 std/jsondec.vyrn	jsondec$closeDoc	yes	no, its effect set is alloc
 std/jsondec.vyrn	jsondec$kindAt	yes	no, `p` is JsonReader, not an integer, Bool or a read array of one
-std/jsondec.vyrn	jsondec$kindName	yes	no, the value of line 178 is String, not an integer, Bool or a read array of one
+std/jsondec.vyrn	jsondec$kindName	yes	no, the value of line 179 is String, not an integer, Bool or a read array of one
 std/jsondec.vyrn	jsondec$expect	no, it calls `skipJsonValue`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	jsondec$readNull	yes	no, its effect set is alloc
 std/jsondec.vyrn	jsondec$readString	yes	no, its effect set is alloc
@@ -2603,18 +2604,18 @@ std/math.vyrn	loWord	yes	no, `x` is Float64, and WGSL has no 64-bit float
 std/math.vyrn	zeroLo	yes	no, `x` is Float64, and WGSL has no 64-bit float
 std/math.vyrn	withHi	yes	no, `x` is Float64, and WGSL has no 64-bit float
 std/math.vyrn	absF	yes	no, `x` is Float64, and WGSL has no 64-bit float
-std/math.vyrn	infinity	yes	no, the value of line 752 is Float64, and WGSL has no 64-bit float
-std/math.vyrn	notANumber	yes	no, the value of line 756 is Float64, and WGSL has no 64-bit float
+std/math.vyrn	infinity	yes	no, the value of line 754 is Float64, and WGSL has no 64-bit float
+std/math.vyrn	notANumber	yes	no, the value of line 758 is Float64, and WGSL has no 64-bit float
 std/math.vyrn	scalbn	yes	no, `x` is Float64, and WGSL has no 64-bit float
 std/math.vyrn	ulpsApart	yes	no, `a` is Float64, and WGSL has no 64-bit float
-std/narrow.vyrn	f16	yes	no, the value of line 23 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	bf16	yes	no, the value of line 24 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	e4m3	yes	no, the value of line 25 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	e5m2	yes	no, the value of line 26 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	e3m2	yes	no, the value of line 27 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	e2m3	yes	no, the value of line 28 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	e2m1	yes	no, the value of line 29 is Format, not an integer, Bool or a read array of one
-std/narrow.vyrn	int8	yes	no, the value of line 32 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	f16	yes	no, the value of line 24 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	bf16	yes	no, the value of line 25 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	e4m3	yes	no, the value of line 26 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	e5m2	yes	no, the value of line 27 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	e3m2	yes	no, the value of line 28 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	e2m3	yes	no, the value of line 29 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	e2m1	yes	no, the value of line 30 is Format, not an integer, Bool or a read array of one
+std/narrow.vyrn	int8	yes	no, the value of line 33 is Format, not an integer, Bool or a read array of one
 std/narrow.vyrn	over	yes	no, `f` is Format, not an integer, Bool or a read array of one
 std/narrow.vyrn	narrow	no, it keeps a shift check	no, it is not trap-free
 std/narrow.vyrn	widen	no, it keeps a shift check	no, it is not trap-free
@@ -2664,11 +2665,11 @@ std/num.vyrn	num$halveBy	yes	no, its effect set is alloc
 std/num.vyrn	num$twiceBy	yes	no, its effect set is alloc
 std/num.vyrn	num$scan	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/num.vyrn	num$digitsOf	yes	no, its effect set is alloc
-std/num.vyrn	num$ldexp	yes	no, the value of line 248 is Float64, and WGSL has no 64-bit float
+std/num.vyrn	num$ldexp	yes	no, the value of line 250 is Float64, and WGSL has no 64-bit float
 std/num.vyrn	num$pow5	yes	no, the loop is no counter loop
-std/num.vyrn	num$mul128	yes	no, the value of line 307 is U128, not an integer, Bool or a read array of one
+std/num.vyrn	num$mul128	yes	no, the value of line 309 is U128, not an integer, Bool or a read array of one
 std/num.vyrn	num$normalize	yes	no, `x` is U128, not an integer, Bool or a read array of one
-std/num.vyrn	num$exactInt	yes	no, the value of line 344 is U128, not an integer, Bool or a read array of one
+std/num.vyrn	num$exactInt	yes	no, the value of line 346 is U128, not an integer, Bool or a read array of one
 std/num.vyrn	num$pow10Exact	yes	no, `v` is Float64, and WGSL has no 64-bit float
 std/num.vyrn	num$toFloat	yes	no, its effect set is alloc
 std/num.vyrn	num$parseFloat64	yes	no, its effect set is alloc
@@ -2691,11 +2692,11 @@ std/openapi.vyrn	oaPathValue	yes	no, its effect set is alloc
 std/openapi.vyrn	oaTypeNames	yes	no, its effect set is alloc
 std/openapi.vyrn	openapi	yes	no, its effect set is alloc, gen-only
 std/random.vyrn	randomSeed	yes	no, its effect set is random
-std/random.vyrn	seededRng	yes	no, the value of line 27 is Rng, not an integer, Bool or a read array of one
+std/random.vyrn	seededRng	yes	no, the value of line 29 is Rng, not an integer, Bool or a read array of one
 std/random.vyrn	nextInt	yes	no, `rng` is Rng, not an integer, Bool or a read array of one
 std/random.vyrn	nextInRange	no, it keeps a division check	no, it is not trap-free
 std/random.vyrn	int64Min	yes	yes, emulated UInt64
-std/regex.vyrn	noBytes	yes	no, the value of line 149 is ByteSet, not an integer, Bool or a read array of one
+std/regex.vyrn	noBytes	yes	no, the value of line 150 is ByteSet, not an integer, Bool or a read array of one
 std/regex.vyrn	addByte	yes	no, `s` is ByteSet, not an integer, Bool or a read array of one
 std/regex.vyrn	hasByte	yes	no, `s` is ByteSet, not an integer, Bool or a read array of one
 std/regex.vyrn	regexSay	yes	no, its effect set is alloc
@@ -2779,7 +2780,7 @@ std/regex.vyrn	byteClasses	yes	no, its effect set is alloc
 std/regex.vyrn	compile	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/regex.vyrn	newBuilder	yes	no, its effect set is alloc
 std/regex.vyrn	build	no, it keeps an index check	no, its effect set is alloc, module-state, trap
-std/regex.vyrn	allBytes	yes	no, the value of line 1559 is ByteSet, not an integer, Bool or a read array of one
+std/regex.vyrn	allBytes	yes	no, the value of line 1560 is ByteSet, not an integer, Bool or a read array of one
 std/regex.vyrn	reverse	no, it keeps an index check	no, its effect set is alloc, module-state
 std/regex.vyrn	holdsPc	yes	yes, emulated Int64
 std/regex.vyrn	follow	no, it keeps an index check	no, its effect set is module-state
@@ -3108,12 +3109,12 @@ std/text.vyrn	text$colAt	yes	no, the loop is no counter loop
 std/text.vyrn	text$showCps	yes	no, its effect set is alloc
 std/tile.vyrn	mmaInt8	no, it calls `mmaWith`, which is not trap-free	no, it is not trap-free
 std/tile.vyrn	mmaUInt8	no, it calls `mmaWith`, which is not trap-free	no, it is not trap-free
-std/tile.vyrn	probeInt8A	yes	no, the value of line 48 is Array<Int8, 512>, not an integer, Bool or a read array of one
-std/tile.vyrn	probeInt8B	yes	no, the value of line 52 is Array<Int8, 512>, not an integer, Bool or a read array of one
-std/tile.vyrn	probeInt8C	yes	no, the value of line 56 is Array<Int32, 256>, not an integer, Bool or a read array of one
-std/tile.vyrn	probeUInt8A	yes	no, the value of line 60 is Array<UInt8, 512>, not an integer, Bool or a read array of one
-std/tile.vyrn	probeUInt8B	yes	no, the value of line 64 is Array<UInt8, 512>, not an integer, Bool or a read array of one
-std/tile.vyrn	probeUInt8C	yes	no, the value of line 68 is Array<Int32, 256>, not an integer, Bool or a read array of one
+std/tile.vyrn	probeInt8A	yes	no, the value of line 50 is Array<Int8, 512>, not an integer, Bool or a read array of one
+std/tile.vyrn	probeInt8B	yes	no, the value of line 54 is Array<Int8, 512>, not an integer, Bool or a read array of one
+std/tile.vyrn	probeInt8C	yes	no, the value of line 58 is Array<Int32, 256>, not an integer, Bool or a read array of one
+std/tile.vyrn	probeUInt8A	yes	no, the value of line 62 is Array<UInt8, 512>, not an integer, Bool or a read array of one
+std/tile.vyrn	probeUInt8B	yes	no, the value of line 66 is Array<UInt8, 512>, not an integer, Bool or a read array of one
+std/tile.vyrn	probeUInt8C	yes	no, the value of line 70 is Array<Int32, 256>, not an integer, Bool or a read array of one
 std/tile.vyrn	tileHash	yes	no, `d` is Array<Int32, 256>, not an integer, Bool or a read array of one
 std/tile.vyrn	filled8	yes	no, `xs` is Array<Int8, 512>, not an integer, Bool or a read array of one
 std/tile.vyrn	filled32	yes	no, `xs` is Array<Int32, 256>, not an integer, Bool or a read array of one
@@ -3205,7 +3206,7 @@ std/ui.vyrn	headHtml	yes	no, its effect set is alloc
 std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Bool or a read array of one
-std/ui.vyrn	uiNoView	yes	no, the value of line 238 is Html, not an integer, Bool or a read array of one
+std/ui.vyrn	uiNoView	yes	no, the value of line 239 is Html, not an integer, Bool or a read array of one
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc

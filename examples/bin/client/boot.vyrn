@@ -13,6 +13,7 @@ import { Html, toHtmlString, diff } from "std/html"
 import { pagesClientThemed } from "std/ui"
 import { renderPage, resolvePage } from pagesClientThemed("../app/routes", "../theme.json")
 import { contains } from "std/strpred"
+import { assert, assertEq } from "std/assert"
 
 /// An unvalidated mirror of CreateReq — constructing it never traps, so a bad
 /// draft can be encoded and run through fromJson to surface Issues instead.

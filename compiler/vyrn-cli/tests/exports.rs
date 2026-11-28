@@ -125,6 +125,7 @@ fn main() -> Int64 {
     print(openapiJson())
     return 0
 }
+import { print } from "std/io"
 "#;
 
 const GQL_ROOT: &str = r#"import { sdl } from "std/graphql"
@@ -133,6 +134,7 @@ fn main() -> Int64 {
     print(sdlText())
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]

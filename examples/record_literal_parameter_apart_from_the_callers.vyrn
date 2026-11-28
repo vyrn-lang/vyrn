@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 type Box<T> = { items: Array<T>, first: T }
 
 fn mk<T>(x: Int64, y: T) -> Int64 {

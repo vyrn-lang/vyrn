@@ -125,6 +125,7 @@ fn main() -> Int64 {
     print(trim(" a "))
     return helper(n())
 }
+import { print } from "std/io"
 "#;
 
 const OTHER: &str = "export fn helper(x: Int64) -> Int64 {\n    return x + 1\n}\n";

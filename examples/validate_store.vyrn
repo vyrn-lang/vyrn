@@ -1,5 +1,7 @@
 // Validation at a field store.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 type Roster = { ages: Array<Age> }

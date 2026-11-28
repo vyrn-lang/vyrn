@@ -3,6 +3,7 @@
 // its region first and writes a long line in a new one; with one arena, that
 // line would land on the bytes of `y`'s strings, which `y` prints later.
 import { both, sleep } from "std/task"
+import { print } from "std/io"
 
 fn worker(name: String, ms: Int64) -> Int64 {
     region {

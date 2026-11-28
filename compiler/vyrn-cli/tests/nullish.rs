@@ -49,7 +49,7 @@ fn loud(n: Int64) -> Int64 {
     print(\"loud\")
     return n
 }
-";
+import { print } from \"std/io\"\n";
 
 /// Runs `PRELUDE` plus a `main` printing each expression, and returns stdout.
 fn prints(name: &str, exprs: &[&str]) -> String {

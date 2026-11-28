@@ -1,5 +1,7 @@
 // Option, Result and `?`.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 fn safeDiv(a: Int64, b: Int64) -> Option<Int64> {

@@ -21,6 +21,7 @@ import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
 import { parseInt64, parseFloat32Range, parseFloat64Range, parseInt64Range, parseUInt64Range } from "std/num"
 import { arm, ifChain, ifChainOr } from "std/code"
+import { assertEq } from "std/assert"
 
 /// An object's fields in document order, or `[]` for anything else.
 export fn fieldsOf(v: Json) -> Array<JsonField> {

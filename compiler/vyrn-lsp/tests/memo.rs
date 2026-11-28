@@ -86,7 +86,7 @@ fn drift(dir: &Path, turns: &str, steps: &[&[(&str, &str)]]) -> Option<String> {
 const ROOT_STATE: &str = "import { apply } from \"./b\"\n\
     let mut g: Array<Int64> = [1, 2, 3]\n\
     fn fill() -> Int64 {\n  g.push(4)\n  return 0\n}\n\
-    fn main() -> Int64 {\n  print(apply(fill, g))\n  return 0\n}\n";
+    fn main() -> Int64 {\n  print(apply(fill, g))\n  return 0\n}\nimport { print } from \"std/io\"\n";
 
 const CALLS_F: &str = "export fn apply(f: fn() -> Int64, xs: Array<Int64>) -> Int64 {\n  \
     let n = f()\n  return xs[0] + n\n}\n";
@@ -137,7 +137,7 @@ const A_STATE: &str = "import { apply } from \"./b\"\n\
     export fn run() -> Int64 {\n  return apply(fill, g)\n}\n";
 
 const ROOT_RUNS_A: &str =
-    "import { run } from \"./a\"\nfn main() -> Int64 {\n  print(run())\n  return 0\n}\n";
+    "import { run } from \"./a\"\nfn main() -> Int64 {\n  print(run())\n  return 0\n}\nimport { print } from \"std/io\"\n";
 
 /// `a`'s verdict reads `apply`'s body in `b`, which neither `a`'s hash nor
 /// the declaration fingerprint covers.
@@ -172,7 +172,7 @@ fn root_pokes(body: &str, aux: &str) -> String {
     format!(
         "import {{ bump, run }} from \"./a\"\nfn poke() -> Int64 {{\n  return {body}\n}}\n\
          fn aux(x: {aux}) -> {aux} {{\n  return x\n}}\n\
-         fn main() -> Int64 {{\n  print(run(poke))\n  return 0\n}}\n"
+         fn main() -> Int64 {{\n  print(run(poke))\n  return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     )
 }
 
@@ -226,7 +226,7 @@ fn txn(must: bool) -> String {
     format!(
         "import {{ ignore }} from \"./b\"\n\
          type Txn = {{ id: Int64 }}\n{imp}\
-         fn main() -> Int64 {{\n  print(ignore(Txn {{ id: 1 }}))\n  return 0\n}}\n"
+         fn main() -> Int64 {{\n  print(ignore(Txn {{ id: 1 }}))\n  return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     )
 }
 
@@ -308,7 +308,7 @@ const A_SEARCHES: &str = "import { Asc, lowerBound } from \"std/order\"\n\
     export fn find(xs: Array<Int64>) -> Int64 {\n  return lowerBound<Asc<Int64>>(xs, 3)\n}\n";
 
 const ROOT_FINDS: &str = "import { find } from \"./a\"\n\
-    fn main() -> Int64 {\n  print(find([3, 1, 2]))\n  return 0\n}\n";
+    fn main() -> Int64 {\n  print(find([3, 1, 2]))\n  return 0\n}\nimport { print } from \"std/io\"\n";
 
 /// A root keystroke serves `find` out of the memo, with its fact refusal.
 #[test]

@@ -1,5 +1,7 @@
 // `for x in consume xs`: moving elements out of a container.
 
+import { print } from "std/io"
+
 fn spliced(a: consume Array<String>, b: consume Array<String>) -> Array<String> {
     let mut out: Array<String> = []
     for x in consume a {

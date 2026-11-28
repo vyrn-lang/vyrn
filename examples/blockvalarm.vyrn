@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // Refused on purpose: a block arm in a `match` used as a value.
 fn main() -> Int64 {
     let x = match Some(1) {

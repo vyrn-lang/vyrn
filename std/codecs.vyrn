@@ -5,6 +5,8 @@
 /// A decoder whose bytes contain `0x00` returns `None`: a Vyrn `String` cannot
 /// hold a NUL, and `stringFromBytes` enforces it.
 
+import { assertEq } from "std/assert"
+
 fn hexDigit(n: UInt8) -> UInt8 {
     if n < 10 {
         return '0' + n

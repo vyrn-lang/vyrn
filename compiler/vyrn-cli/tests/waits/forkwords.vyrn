@@ -28,3 +28,4 @@ fn main() -> Int64 {
     print("\{p.a} \{p.b} \{p.s} \{q.a} \{q.b} \{m}")
     return 0
 }
+import { print } from "std/io"

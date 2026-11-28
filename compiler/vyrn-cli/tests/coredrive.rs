@@ -125,7 +125,7 @@ fn shapes() -> Vec<Shape> {
 
 /// The wrapper `semantics.rs`'s `run` puts around a shape; keep the two equal.
 /// Printing the answer puts a String and its release in the loop's frame.
-const WRAP: &str = "fn main() -> Int64 { print(vyrnTestMain().toString()) return 0 }";
+const WRAP: &str = "fn main() -> Int64 { print(vyrnTestMain().toString()) return 0 }\nimport { print } from \"std/io\"\n";
 
 /// The types `Fn_::core_walkable` admits a name of; keep the two equal.
 fn scalar(t: &vyrn_frontend::ast::Type) -> bool {
@@ -250,7 +250,7 @@ fn run() {
         .filter_map(|(i, s)| mine(i).then_some(s))
     {
         let root = repo_root().join("examples/@shape.vyrn");
-        let src = format!("{src}\n{WRAP}\n");
+        let src = common::with_imports(&format!("{src}\n{WRAP}\n"));
         let program = match load_src(&src, &root.to_string_lossy().replace('\\', "/")) {
             Ok(p) => p,
             Err(e) => panic!("{what} does not load: {e}"),

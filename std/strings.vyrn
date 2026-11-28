@@ -7,6 +7,7 @@
 /// character boundary; `grep -n "?? panic"` lists these claims. `substring`,
 /// `padStart` and `padEnd` can receive a bad range and say so.
 import { SliceError, contains, endsWith, findPlain, findSkipping, skipTable, slice, startsWith, worthPreparing } from "std/strpred"
+import { panic, assertEq } from "std/assert"
 
 /// `stringFromBytes(b)` for bytes known to be valid UTF-8, such as an ASCII
 /// transform of valid text. `fallback` exists only to keep the function total.

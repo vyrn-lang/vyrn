@@ -16,3 +16,4 @@ fn main() -> Int64 {
     let r = R { s: "a" + "b" }
     return 0
 }
+import { print } from "std/io"

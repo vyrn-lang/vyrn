@@ -16,3 +16,4 @@ fn main() -> Int64 {
     print(apply(grow, e))
     return 0
 }
+import { print } from "std/io"

@@ -1163,7 +1163,7 @@ fn program(ty: Ty, shapes: &[(usize, &Shape)]) -> String {
         out += &format!("    print(\"{}: \" + sh{nth}())\n", sh.id);
     }
     out += "    return 0\n}\n";
-    out
+    common::with_imports(&out)
 }
 
 fn expected_out(shapes: &[(usize, &Shape)]) -> String {
@@ -2049,7 +2049,7 @@ fn waiter() {
     print(\"wt\")
 }
 
-";
+import { print } from \"std/io\"\n";
 
 fn fn_program(shapes: &[(usize, &FnShape)]) -> String {
     let mut out = FN_PRELUDE.to_string();

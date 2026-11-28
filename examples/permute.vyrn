@@ -1,5 +1,7 @@
 // A permutation as a bare array: shuffle, apply, invert, count cycles.
 
+import { print } from "std/io"
+
 fn iota(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     let mut i = 0

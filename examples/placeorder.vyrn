@@ -1,5 +1,8 @@
 // What an index assignment through a place may observe.
 
+import { print } from "std/io"
+import { assertEq } from "std/assert"
+
 type T = { xs: Array<Int64> }
 
 type Grid = { rows: Array<Array<Int64>> }

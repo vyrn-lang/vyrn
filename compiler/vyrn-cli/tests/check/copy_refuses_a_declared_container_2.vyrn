@@ -5,3 +5,4 @@ type Holder = { r: Ring }
 fn main() -> Int64 { let h = Holder { r: Ring { buf: [] } }
     let q = h.copy()
     return 0 }
+import { print } from "std/io"

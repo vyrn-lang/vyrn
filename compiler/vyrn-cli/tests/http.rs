@@ -187,7 +187,7 @@ fn main() -> Int64 {
     print(hit(\"GET\", \"/elsewhere\"))
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 #[test]
 fn mount_resolves_groups_in_order_and_the_first_match_wins() {
@@ -391,7 +391,7 @@ fn main() -> Int64 {
     show(\"created\", hit(\"POST\", \"/notes\", \"{\\\"id\\\":5}\", [:]))
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 /// The full cache and validator chain over one fallible, timestamped procedure.
 fn m2_project(tag: &str) -> PathBuf {
@@ -633,6 +633,7 @@ fn main() -> Int64 {
     hit("locplain", "POST", "/tags", "{\"name\":\"ab\"}")
     return 0
 }
+import { print } from "std/io"
 "#,
     );
     let (ok, out) = run(&dir, "root.vyrn");
@@ -728,7 +729,7 @@ fn main() -> Int64 {
     print(hit(\"/notes\", \"\"))
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 #[test]
 fn a_stream_carries_its_own_vocabulary_and_never_policys() {
@@ -884,6 +885,7 @@ fn main() -> Int64 {
     print(event("\r\n\r", "trimmed", "z"))
     return 0
 }
+import { print } from "std/io"
 "#,
     );
     let (ok, out) = run(&dir, "frames.vyrn");

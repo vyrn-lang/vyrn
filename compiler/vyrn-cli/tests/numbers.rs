@@ -134,7 +134,7 @@ fn f64str_is_byte_identical_to_rusts_own_formatter() {
         .map(|b| format!("    print(f64Str(float64FromBits({b})))\n"))
         .collect();
     let src = format!(
-        "import {{ f64Str }} from \"std/num\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
+        "import {{ f64Str }} from \"std/num\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
     );
     let dir = common::scratch("m1-f64str");
     let file = dir.join("f64str.vyrn");
@@ -338,7 +338,7 @@ fn parsefloat_is_bit_identical_to_rusts_own_parser() {
         })
         .collect();
     let src = format!(
-        "import {{ parseFloat32, parseFloat64 }} from \"std/num\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
+        "import {{ parseFloat32, parseFloat64 }} from \"std/num\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
     );
 
     let dir = common::scratch("m4a-strtod");

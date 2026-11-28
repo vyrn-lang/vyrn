@@ -1,5 +1,8 @@
 // The exact bytes every number conversion produces.
 
+import { print } from "std/io"
+import { assertEq } from "std/assert"
+
 fn opaque(x: Float64) -> Float64 {
     return x
 }

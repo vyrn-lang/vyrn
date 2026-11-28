@@ -2,6 +2,8 @@
 // in a generic body bounded by `Show`, which takes a number, a `String` and a
 // `Bool` as it takes a type with an `impl Show`.
 
+import { print } from "std/io"
+
 type Point = { x: Int64, y: Int64 }
 
 impl Show for Point {

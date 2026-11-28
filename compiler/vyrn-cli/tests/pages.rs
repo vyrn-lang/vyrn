@@ -184,7 +184,7 @@ fn a_page_shadowed_by_an_earlier_group_is_a_startup_error() {
          \x20       None => print(\"none\"),\n\
          \x20   }\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -330,7 +330,7 @@ fn string_segment_and_respond_route_end_to_end() {
          let b = h(\"/raw/cafe\")\n\
          print(\"R:\\{b.status}:\\{b.contentType}:\\{b.body}\")\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -392,7 +392,7 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
          wire(\"badhex\", \"/t/a%zzb\")\n\
          wire(\"truncated\", \"/t/a%4\")\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -471,7 +471,7 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
          let c = h(\"/book/notint\")\n\
          print(\"badid:\\{c.status}\")\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -564,7 +564,7 @@ fn imported_params_type_works_via_the_closure() {
              let r = route(Request { method: \"GET\", path: \"/users/7\", headers: [:], body: \"\" })\n\
              print(\"\\{r.status}\")\n\
              return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -672,7 +672,7 @@ fn layout_head_and_error_pages_route_end_to_end() {
          let e = h(\"/solo\")\n\
          print(\"solo:\\{e.status}:\\{e.body.contains(\"class=\\\"shell\\\"\")}:\\{e.body.contains(\"Solo\")}\")\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -762,7 +762,7 @@ fn the_page_contract_members_route_end_to_end() {
          let a = h(\"/\")\n\
          print(\"new:\\{a.status}:\\{a.body.contains(\"<title>Home</title>\")}:\\{a.body.contains(\"/style.css\")}:\\{a.body.contains(\"<h1>2</h1>\")}\")\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -1175,7 +1175,7 @@ fn a_layout_head_block_still_works() {
          let r = route(Request { method: \"GET\", path: \"/\", headers: [:], body: \"\" })\n\
          print(\"lay:\\{r.status}:\\{r.body.contains(\"<title>Shell</title>\")}:\\{r.body.contains(\"/theme.css\")}\")\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -1316,7 +1316,7 @@ const SHEET_APP: &str = "import { pages } from \"std/ui\"\n\
      print(\"sheet:\\{css.status}:\\{css.contentType}\")\n\
      print(css.body)\n\
      return 0\n\
-     }\n";
+     }\nimport { print } from \"std/io\"\n";
 
 /// The router serves the scoped rules of every `.vyx` module its pages reach at
 /// `/vyx.css`, each component once, and links the sheet from every document; a

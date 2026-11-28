@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 type Pt = { x: Int64, y: Int64 }
 type Pin = { p: Pt, n: Int64 }
 type Line = { pts: Array<Pt> }

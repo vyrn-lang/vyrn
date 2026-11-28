@@ -3,3 +3,4 @@ fn main() -> Int64 {
     print(emit(Json.JNull))
     return 0
 }
+import { print } from "std/io"

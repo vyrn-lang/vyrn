@@ -1,4 +1,5 @@
 import { checkContract, matchedMember, suppliesMember } from "std/contract"
+import { print } from "std/io"
 
 fn noSchema() -> Schema {
     return Schema {

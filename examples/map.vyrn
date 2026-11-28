@@ -1,5 +1,7 @@
 // An integer-keyed map written in Vyrn over an `Array` of records.
 
+import { print } from "std/io"
+
 type Entry = { key: Int64, value: Int64 }
 
 fn scan(a: Array<Entry>, k: Int64, i: Int64) -> Option<Int64> {

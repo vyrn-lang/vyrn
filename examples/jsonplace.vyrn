@@ -2,6 +2,7 @@
 
 import { Json, JsonField } from "std/json"
 import { elemAt, fieldAt } from "std/jsondec"
+import { print } from "std/io"
 
 fn smallDoc() -> Json {
     return JObj([

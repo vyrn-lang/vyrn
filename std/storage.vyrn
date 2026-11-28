@@ -14,6 +14,7 @@
 /// `fsyncFile` yourself (fsync temp, rename, fsync dir); an fsync per save is a
 /// latency cost most programs do not want.
 import { randomSeed } from "std/random"
+import { assert, assertEq } from "std/assert"
 
 /// Writes `content` to `path` atomically, through a temp in the same directory.
 /// A failed write leaves `path` untouched. A host effect, so generators and

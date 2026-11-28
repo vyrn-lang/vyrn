@@ -3,6 +3,8 @@
 import { toUpper } from "std/strings"
 import { startsWith } from "std/strpred"
 import { Asc, Desc, Then, sort } from "std/order"
+import { print } from "std/io"
+import { panic } from "std/assert"
 
 let benchOrder = 200000
 

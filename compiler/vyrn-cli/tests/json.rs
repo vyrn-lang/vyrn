@@ -38,7 +38,7 @@ fn emit_refuses_a_jnum_that_is_not_a_json_number() {
             &file,
             format!(
                 "import {{ Json, emit }} from \"std/json\"\n\
-                 fn main() -> Int64 {{\n    print(emit(JNum(\"{raw}\")))\n    return 0\n}}\n"
+                 fn main() -> Int64 {{\n    print(emit(JNum(\"{raw}\")))\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
         )
         .unwrap();
@@ -77,7 +77,7 @@ fn an_injected_runtime_module_cannot_collide_with_the_users_names() {
          print(match JStr(\"v\") { Mine => \"mine\", JStr(s) => s })\n\
          print(toJson(P { n: 5 }))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
@@ -131,7 +131,7 @@ fn the_json_writer_does_not_copy_once_per_element() {
              while i < {n} {{ a.push(i)  i = i + 1 }}\n\
              print(toJson(a).byteLength)\n\
              return 0\n\
-             }}\n"
+             }}\nimport {{ print }} from \"std/io\"\n"
         );
         let file = dir.join(format!("{name}.vyrn"));
         std::fs::write(&file, src).unwrap();
@@ -203,6 +203,7 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"
 "#,
     )
     .unwrap();
@@ -234,7 +235,7 @@ fn a_declared_impl_in_an_injected_module_is_reached_in_both_link_modes() {
              print(emit(v.copy()))\n\
              print(emit(v))\n\
              return 0\n\
-             }\n",
+             }\nimport { print } from \"std/io\"\n",
         ),
         (
             "both.vyrn",
@@ -246,7 +247,7 @@ fn a_declared_impl_in_an_injected_module_is_reached_in_both_link_modes() {
              print(emit(v))\n\
              print(toJson(P { n: 5 }))\n\
              return 0\n\
-             }\n",
+             }\nimport { print } from \"std/io\"\n",
         ),
     ];
     for (name, src) in cases {

@@ -10,6 +10,7 @@
 /// digits); quote any other key.
 
 import { Json, JsonField, emit, jsonEq } from "std/json"
+import { assert, assertEq } from "std/assert"
 
 type P5 = { src: Array<UInt8>, n: Int64, pos: Int64, line: Int64, col: Int64 }
 

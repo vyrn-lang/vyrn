@@ -3,6 +3,7 @@
 // result, and the task runs on: `main`'s exit waits for it.
 
 import { sleep, join, cancel, group, room, add, joinGroup, Group } from "std/task"
+import { print } from "std/io"
 
 fn pause(label: String, ms: Int64) -> Int64 {
     print("start \{label}")

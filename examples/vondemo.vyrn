@@ -1,6 +1,7 @@
 // Vyrn Object Notation.
 import { vonModule } from "./lib/gen_von"
 import { configTypeName, configFieldNames, configText } from vonModule("./vondemo.von")
+import { print } from "std/io"
 
 export type Port = Int64 where value >= 1 && value <= 65535
 

@@ -1,5 +1,7 @@
 // A validation failure at run time.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 fn checked(n: Int64) -> Age {

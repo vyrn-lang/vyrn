@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 fn at(xs: Array<Int64>, i: Int64) -> Int64 {
     return 9
 }

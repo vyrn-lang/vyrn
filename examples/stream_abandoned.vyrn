@@ -1,5 +1,7 @@
 // Refused on purpose: a stream that is never disposed.
 
+import { print } from "std/io"
+
 fn feed() -> Stream<Int64> {
     let xs: Array<Int64> = [1, 2, 3]
     return fromArray(xs)

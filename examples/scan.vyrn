@@ -12,6 +12,7 @@ import {
     quotedString,
     peek,
 } from "std/scan"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     let mut a = newScanner("   hello(world)")

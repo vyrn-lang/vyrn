@@ -3,6 +3,7 @@ import { mount, surface, Route } from "std/http"
 import * as usersHttp from "./fullstack/server/api/users.http"
 import { rpc } from "std/rpc"
 import { rpcHandle } from rpc("./fullstack/server/api")
+import { print } from "std/io"
 
 fn handle(req: Request) -> Response {
     return match mount(req, [[surface("/_", rpcHandle)], usersHttp.routes()], [], []) {

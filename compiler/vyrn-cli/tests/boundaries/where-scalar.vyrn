@@ -16,3 +16,4 @@ fn main() -> Int64 {
     print(greet(raw(5)))
     return 0
 }
+import { print } from "std/io"

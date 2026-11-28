@@ -1,5 +1,7 @@
 // The container protocols `Copy` and `Iterate`.
 
+import { print } from "std/io"
+
 type Window = { data: Array<Int64>, start: Int64 }
 
 impl Iterate for Window {

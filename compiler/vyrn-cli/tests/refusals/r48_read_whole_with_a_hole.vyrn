@@ -10,3 +10,4 @@ fn main() -> Int64 {
     print(show(p))
     return 0
 }
+import { print } from "std/io"

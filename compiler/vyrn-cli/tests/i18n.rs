@@ -138,7 +138,7 @@ fn namespace_access_reads_unprefixed_keys() {
          print(t.appTitle())\n\
          print(t.greeting(\"Bob\"))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -268,7 +268,7 @@ fn a_lone_apostrophe_is_literal_and_keeps_the_placeholder() {
         &dir.join("app.vyrn"),
         "import { i18n } from \"std/i18n\"\n\
          import { tGreet } from i18n(\"./locales\")\n\
-         fn main() -> Int64 { print(tGreet(\"Bob\")) return 0 }\n",
+         fn main() -> Int64 { print(tGreet(\"Bob\")) return 0 }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -299,7 +299,7 @@ fn an_apostrophe_is_text_and_a_backslash_escapes_a_brace() {
         &dir.join("app.vyrn"),
         "import { i18n } from \"std/i18n\"\n\
          import { tA, tD } from i18n(\"./locales\")\n\
-         fn main() -> Int64 { print(tA()) print(tD()) return 0 }\n",
+         fn main() -> Int64 { print(tA()) print(tD()) return 0 }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -442,7 +442,7 @@ fn a_catalogue_links_beside_a_program_s_own_i18n() {
         "import { i18n, catalogue } from \"std/i18n\"\n\
          import * as t from i18n(\"./locales\")\n\
          import * as say from catalogue(\"./errors\")\n\
-         fn main() -> Int64 { print(t.tHi()) print(say.tBad__En(\"row\")) return 0 }\n",
+         fn main() -> Int64 { print(t.tHi()) print(say.tBad__En(\"row\")) return 0 }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")

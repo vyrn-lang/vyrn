@@ -1,6 +1,8 @@
 // A release takes every payload of a recursive enum: one word with no heap,
 // a wide record with no heap, a record with heap, itself and an array of itself.
 
+import { print } from "std/io"
+
 type Small = { x: Int64 }
 type Wide = { x: Int64, y: Int64, z: Int64 }
 type Named = { s: String, n: Int64, m: Int64 }

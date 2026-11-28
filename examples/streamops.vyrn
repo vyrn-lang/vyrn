@@ -1,5 +1,6 @@
 // The `std/stream` combinators.
 import { map, filter, take, merge } from "std/stream"
+import { print } from "std/io"
 
 fn feed(from: Int64, count: Int64) -> Stream<Int64> {
     let mut xs: Array<Int64> = []

@@ -1,5 +1,7 @@
 // nbody, from the Computer Language Benchmarks Game.
 
+import { print } from "std/io"
+
 let steps = 1000
 
 let benchSteps = 50000

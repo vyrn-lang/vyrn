@@ -20,6 +20,7 @@
 import { Json, JsonField, JsonReader, emit, emitPretty, jsonEq } from "std/json"
 import { fnv1aStr } from "std/hash"
 import { slice } from "std/strpred"
+import { assert, assertEq } from "std/assert"
 
 /// The deepest nesting the reader accepts. Past the engine's call cap the
 /// recursion traps, which no `Err` arm catches. Each level costs about two

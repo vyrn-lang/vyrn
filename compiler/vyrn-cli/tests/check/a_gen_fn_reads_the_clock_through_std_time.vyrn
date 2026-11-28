@@ -12,3 +12,5 @@ fn main() -> Int64 {
 test "g" {
     assert(g() == g())
 }
+import { print } from "std/io"
+import { assert } from "std/assert"

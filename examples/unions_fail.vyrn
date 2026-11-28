@@ -1,5 +1,7 @@
 // A raw value that satisfies no member of a union traps at the boundary.
 
+import { print } from "std/io"
+
 type Port = Int64 where value >= 1 && value <= 65535
 type Age = Int64 where value >= 18 && value <= 150
 

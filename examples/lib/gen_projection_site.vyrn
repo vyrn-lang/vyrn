@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 /// Its `probe` sits on the node and line of `projection_generator_site`'s.
 fn d1() -> Int64 {
     print(1)

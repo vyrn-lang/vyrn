@@ -8,6 +8,7 @@ bytes, and a misspelled glyph fails the build with the nearest name.
 import { icons } from "std/icons"
 import * as ic from icons("icons", "github rss circle-check")
 import { toHtmlString } from "std/html"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     print(toHtmlString(ic.github()))

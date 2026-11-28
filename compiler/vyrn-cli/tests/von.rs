@@ -101,7 +101,7 @@ fn a_malformed_document_fails_the_build_in_the_von_file() {
         dir.join("app.vyrn"),
         "import { vonModule } from \"./gen_von\"\n\
          import { configTypeName } from vonModule(\"./bad.von\")\n\n\
-         fn main() -> Int64 {\n    print(configTypeName())\n    return 0\n}\n",
+         fn main() -> Int64 {\n    print(configTypeName())\n    return 0\n}\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn()
@@ -263,7 +263,7 @@ fn the_writer_round_trips_the_awkward_keys_and_values() {
         dir.join("app.vyrn"),
         "import { vonModule } from \"./gen_von\"\n\
          import { configText } from vonModule(\"./awkward.von\")\n\n\
-         fn main() -> Int64 {\n    print(configText())\n    return 0\n}\n",
+         fn main() -> Int64 {\n    print(configText())\n    return 0\n}\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let run = vyrn()
@@ -341,7 +341,7 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
             &file,
             format!(
                 "import {{ Von, VonField, emitVon }} from \"std/von\"\n\
-                 fn main() -> Int64 {{\n    print(emitVon({value}))\n    return 0\n}}\n"
+                 fn main() -> Int64 {{\n    print(emitVon({value}))\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
         )
         .unwrap();

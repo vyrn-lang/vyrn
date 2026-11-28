@@ -15,6 +15,8 @@
 /// significant digits are kept; a dropped nonzero digit sets a sticky flag
 /// that turns an exact tie into a round-up.
 
+import { panic, assertEq } from "std/assert"
+
 /// A decimal significand and exponent: the value is
 /// `0.d[0]d[1]...d[n-1] * 10^dp`, sign carried separately. `trunc` means nonzero digits were dropped,
 /// so the true value is strictly greater.

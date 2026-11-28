@@ -22,6 +22,7 @@ import { tw } from "std/tw"
 import * as theme from tw("./theme.json")
 import { mount, surface } from "std/http"
 import * as pastesHttp from "./server/api/pastes.http"
+import { print } from "std/io"
 
 /// A middleware may answer a request outright (`Some`) or pass it along (`None`);
 /// the chain runs in registration order in front of routing.

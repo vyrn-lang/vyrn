@@ -33,3 +33,4 @@ export fn kid(name: consume String) -> Kid {
 export fn full(s: consume String) -> Slot {
     return Full(s)
 }
+import { print } from "std/io"

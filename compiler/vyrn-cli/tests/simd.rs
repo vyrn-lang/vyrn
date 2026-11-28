@@ -26,7 +26,7 @@ const PROLOGUE: &str = "fn main() -> Int64 {\n\
                         let xs: Array<Float32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
                         print(read(xs, 0))\n\
                         return 0\n\
-                        }\n";
+                        }\nimport { print } from \"std/io\"\n";
 
 /// The load holds `bounds_check_span`'s single branch (the signed pair
 /// `i < 0 || i > len - 4` joined by `i32.or`), no scalar `i64.ge_u`, and one
@@ -109,7 +109,7 @@ fn a_vector_store_is_bounds_checked_once_and_not_per_lane() {
          write(xs, 0)\n\
          print(xs[0])\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "v128.store",
     );
     assert_eq!(
@@ -141,7 +141,7 @@ fn min_and_max_lower_to_the_nan_propagating_opcode() {
          fn main() -> Int64 {\n\
          print(both(F32x4.splat(1.0), F32x4.splat(2.0)))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "f32x4.min",
     );
     assert_eq!(body.matches("f32x4.min").count(), 1, "not min:\n{body}");
@@ -166,7 +166,7 @@ fn nearest_lowers_to_ties_to_even_and_not_to_ties_away() {
          fn main() -> Int64 {\n\
          print(four(F32x4.splat(2.5)))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "f32x4.nearest",
     );
     assert!(body.contains("f32x4.ceil"), "not ceil:\n{body}");
@@ -198,7 +198,7 @@ fn integer_lane_compare_is_signed_and_the_add_wraps() {
          fn main() -> Int64 {\n\
          print(both(I32x4.splat(1), I32x4.splat(2)))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "i32x4.lt_s",
     );
     assert!(
@@ -229,7 +229,7 @@ fn the_wide_load_spans_two_elements_and_is_still_checked_once() {
          let xs: Array<Float64> = [1.0, 2.0, 3.0, 4.0]\n\
          print(read(xs, 0))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "v128.load",
     );
     assert_eq!(
@@ -272,7 +272,7 @@ fn the_mask_reductions_are_one_reduce_and_not_four_lane_reads() {
          fn main() -> Int64 {\n\
          print(both(F32x4.splat(1.0), F32x4.splat(2.0)))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "v128.any_true",
     );
     assert_eq!(

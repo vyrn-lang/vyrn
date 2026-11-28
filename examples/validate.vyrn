@@ -1,5 +1,7 @@
 // Refinement types.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 type Port = Int64 where value >= 1 && value <= 65535
 

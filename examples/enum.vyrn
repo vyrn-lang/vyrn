@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 type Shape = enum {
     Circle(Int64),
     Rect(Int64, Int64), // a variant can carry more than one payload

@@ -9,6 +9,7 @@
 
 import { indexOf, substring } from "std/strings"
 import { contains, startsWith } from "std/strpred"
+import { assert, assertEq } from "std/assert"
 
 /// The command-line arguments after the program name.
 export type Args = { argv: Array<String> }

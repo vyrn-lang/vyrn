@@ -11,6 +11,7 @@
 /// rounded to its upper 16 bits, subnormals kept.
 
 import { clamp, max, min } from "std/math"
+import { assertEq } from "std/assert"
 
 // A float element's code is a sign bit above a magnitude, and the magnitude is
 // the exponent field above `m` mantissa bits.

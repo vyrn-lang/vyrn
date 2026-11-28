@@ -128,7 +128,7 @@ fn a_lambda_capture_reclaims() {
                    let tag = \"t\" + \"g\"\n\
                    keep(n -> print(\"\\{tag}:\\{n}\"))\n\
                    return 0\n\
-               }";
+               }\nimport { print } from \"std/io\"\n";
     let fs = kepts(src, "main");
     assert_eq!(fs.len(), 1, "one binding: tag");
     assert!(
@@ -194,7 +194,7 @@ fn an_inner_let_shadowing_a_string_is_not_a_string() {
     // `s + 1` under `let s = 1` is an integer add. Reading the outer `s` makes
     // `t` droppable, and the backend frees the integer 2.
     let src = "fn main() -> Int64 { let s = \"x\"; print(s); \
-               if true { let s = 1; let t = s + 1; print(t); } return 0; }";
+               if true { let s = 1; let t = s + 1; print(t); } return 0; }\nimport { print } from \"std/io\"\n";
     assert_eq!(drop_count(src, "main"), 0);
 }
 
@@ -202,7 +202,7 @@ fn an_inner_let_shadowing_a_string_is_not_a_string() {
 fn a_loop_binder_shadowing_a_string_is_not_a_string() {
     let src = "fn main() -> Int64 { let s = \"x\"; print(s); \
                let ns: Array<Int64> = []; \
-               for s in ns { let t = s + 1; print(t); } return 0; }";
+               for s in ns { let t = s + 1; print(t); } return 0; }\nimport { print } from \"std/io\"\n";
     // The array only: `s` is a literal, and `t` is an integer add.
     assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr]);
 }
@@ -211,7 +211,7 @@ fn a_loop_binder_shadowing_a_string_is_not_a_string() {
 fn a_pattern_binder_shadowing_a_string_is_not_a_string() {
     let src = "fn main() -> Int64 { let s = \"x\"; print(s); \
                let o: Option<Int64> = Some(1); \
-               if let Some(s) = o { let t = s + 1; print(t); } return 0; }";
+               if let Some(s) = o { let t = s + 1; print(t); } return 0; }\nimport { print } from \"std/io\"\n";
     assert_eq!(drop_count(src, "main"), 0);
 }
 
@@ -219,7 +219,7 @@ fn a_pattern_binder_shadowing_a_string_is_not_a_string() {
 fn a_lambda_parameter_shadowing_a_string_is_not_a_string() {
     let src = "fn apply(f: fn(Int64) -> Int64, x: Int64) -> Int64 { return f(x); } \
                fn main() -> Int64 { let s = \"x\"; print(s); \
-               return apply(s -> { let t = s + 1; print(t); return t + 1; }, 2); }";
+               return apply(s -> { let t = s + 1; print(t); return t + 1; }, 2); }\nimport { print } from \"std/io\"\n";
     assert_eq!(drop_count(src, "main"), 0);
 }
 
@@ -229,7 +229,7 @@ fn a_shadowed_string_is_still_freed() {
     // turn the miscompile into a leak.
     let src = "fn main() -> Int64 { let a = \"x\"; \
                let s = a + \"y\"; print(s); \
-               if true { let s = a + \"z\"; print(s); } return 0; }";
+               if true { let s = a + \"z\"; print(s); } return 0; }\nimport { print } from \"std/io\"\n";
     assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr; 2]);
 }
 
@@ -238,7 +238,7 @@ fn an_inner_let_shadowing_a_non_string_is_a_string() {
     // The innermost binding answers, so an inner String under an outer
     // integer concatenates.
     let src = "fn main() -> Int64 { let s = 1; print(s); \
-               if true { let s = \"a\"; let t = s + \"b\"; print(t); } return 0; }";
+               if true { let s = \"a\"; let t = s + \"b\"; print(t); } return 0; }\nimport { print } from \"std/io\"\n";
     assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr]);
 }
 
@@ -247,7 +247,7 @@ fn an_inner_let_shadowing_a_non_string_is_a_string() {
 #[test]
 fn copy_transfers_and_leaves_the_receiver_owned() {
     let src = "fn main() -> Int64 { let a = \"x\" + \"y\"; let b = a.copy(); \
-               print(a); print(b); return 0; }";
+               print(a); print(b); return 0; }\nimport { print } from \"std/io\"\n";
     assert_eq!(drop_count(src, "main"), 2);
 }
 

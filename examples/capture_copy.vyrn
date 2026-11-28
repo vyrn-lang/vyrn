@@ -1,5 +1,7 @@
 // A `fn` parameter bound to a capturing lambda, copied out of the call.
 
+import { print } from "std/io"
+
 let mut pending: Array<fn(Int64)> = []
 
 fn keep(cb: fn(Int64)) -> fn(Int64) {

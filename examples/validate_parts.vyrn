@@ -1,6 +1,8 @@
 // A literal of a record refinement type written as a part of its parent is built in the
 // parent's storage and checked there, as a bound one is.
 
+import { print } from "std/io"
+
 type Span = { lo: Int64, hi: Int64 } where lo < hi
 type Tag = { name: String, n: Int64 } where n > 0
 type Pair = { s: Span, k: Int64 }

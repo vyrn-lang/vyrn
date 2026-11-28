@@ -1,5 +1,7 @@
 // A CSR graph built by pushes, walked breadth first.
 
+import { print } from "std/io"
+
 type Graph = { offsets: Array<Int64>, targets: Array<Int64> }
 
 fn build(n: Int64, src: Array<Int64>, dst: Array<Int64>) -> Graph {

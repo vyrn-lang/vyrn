@@ -63,7 +63,7 @@ fn say(h: Http) -> String {
         ServerError(m) => \"server error: \" + m,
     }
 }
-";
+import { panic } from \"std/assert\"\n";
 
 fn run(name: &str, src: &str) -> String {
     let (_dir, path) = write(name, src);
@@ -108,7 +108,7 @@ fn main() -> Int64 {{
     print(say(pass(ServerError(\"upstream\"))))
     return 0
 }}
-"
+import {{ print }} from \"std/io\"\n"
     );
     assert_eq!(
         run("payload", &src),
@@ -159,7 +159,7 @@ fn main() -> Int64 {
     print(match shout(Gone(\"bye\")) { Full(v) => v, Gone(m) => \"gone \" + m })
     return 0
 }
-";
+import { print } from \"std/io\"\nimport { panic } from \"std/assert\"\n";
     assert_eq!(run("generic", src), "42\ngone nope\nhi!\ngone bye\n");
 }
 
@@ -178,7 +178,7 @@ fn main() -> Int64 {{
     print(takes(NotFound))
     return 0
 }}
-"
+import {{ print }} from \"std/io\"\n"
     );
     rejects(
         "same_type",
@@ -217,7 +217,7 @@ fn main() -> Int64 {{
     print(h ?? \"fallback\")
     return 0
 }}
-"
+import {{ print }} from \"std/io\"\n"
     );
     rejects(
         "nullish",

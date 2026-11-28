@@ -15,7 +15,7 @@ use common::{scratch, vyrn};
 const ROOT: &str = "import { sleep } from \"std/task\"\n\
                     import { joinWith } from \"std/strings\"\n\
                     fn nap() {\n    await sleep(5)\n}\n\
-                    fn main() -> Int64 {\n    await nap()\n    print(joinWith([\"a\"], \",\"))\n    return 0\n}\n";
+                    fn main() -> Int64 {\n    await nap()\n    print(joinWith([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("create");
@@ -50,7 +50,7 @@ fn tree_of(tag: &str, root_text: &str) -> Tree {
         &std,
     );
     let root = dir.join("main.vyrn");
-    std::fs::write(&root, root_text).expect("write root");
+    std::fs::write(&root, common::with_imports(&root_text)).expect("write root");
     Tree {
         std,
         cache: dir.join("cache"),
@@ -237,10 +237,10 @@ fn unstamped(text: &str) -> String {
 #[test]
 fn a_cold_fill_writes_each_entry_alike_in_any_order() {
     let strings_first = "import { joinWith } from \"std/strings\"\n\
-                         fn main() -> Int64 {\n    print(joinWith([\"a\"], \",\"))\n    return 0\n}\n";
+                         fn main() -> Int64 {\n    print(joinWith([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let json_first = "import { Json, emit } from \"std/json\"\n\
                       import { joinWith } from \"std/strings\"\n\
-                      fn main() -> Int64 {\n    print(emit(JNull))\n    print(joinWith([\"a\"], \",\"))\n    return 0\n}\n";
+                      fn main() -> Int64 {\n    print(emit(JNull))\n    print(joinWith([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let a = tree_of("stdrows-order-a", strings_first);
     let mut b = tree_of("stdrows-order-b", json_first);
     b.std = a.std.clone();

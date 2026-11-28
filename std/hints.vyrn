@@ -43,6 +43,7 @@ import { parseJson } from "std/jsonread"
 import { fieldsOf, tagOf } from "std/jsondec"
 import { contains } from "std/strpred"
 import { substring } from "std/strings"
+import { assert, assertEq } from "std/assert"
 
 /// Per-code severity overrides, as parallel arrays (a code and its level word).
 export type HintPolicy = { codes: Array<String>, levels: Array<String> }

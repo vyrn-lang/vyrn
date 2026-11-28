@@ -2,6 +2,7 @@
 // in a loop inside an `if`, in a `match` arm, in a `while` that builds an
 // array, and around owned values that a cancellation releases.
 import { sleep } from "std/task"
+import { print } from "std/io"
 
 type Pt = { x: Int64, y: Int64 }
 

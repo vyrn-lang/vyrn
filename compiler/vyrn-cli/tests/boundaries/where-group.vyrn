@@ -15,3 +15,4 @@ fn main() -> Int64 {
     print(c.a.length)
     return 0
 }
+import { print } from "std/io"

@@ -5,6 +5,7 @@ import { contains } from "std/strpred"
 import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
 import { Html, Markup, markupString, toMarkup } from "std/html"
 import { icons, iconAttrs } from "std/icons"
+import { assert, assertEq } from "std/assert"
 
 export type TreeRow = { href: String, label: String, here: String }
 

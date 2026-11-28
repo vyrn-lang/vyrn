@@ -18,3 +18,4 @@ fn main() -> Int64 {
     }
     return rs[0].xs.length + n
 }
+import { print } from "std/io"

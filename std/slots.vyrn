@@ -18,6 +18,8 @@
 /// place, so iteration order is not insertion order; iterate `handles` if the
 /// order matters.
 
+import { panic, assert } from "std/assert"
+
 /// A handle into a `Slots<T>`. `T` only brands it, so the compiler refuses a
 /// `Handle<Order>` where a `Handle<Person>` belongs.
 export type Handle<T> = { slot: Int64, gen: Int64, owner: Int64 }

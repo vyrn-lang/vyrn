@@ -1,5 +1,7 @@
 // `clear` keeps the buffer, so the next fill reuses it.
 
+import { print } from "std/io"
+
 fn fill(xs: consume Array<UInt8>, from: Int64, n: Int64) -> Array<UInt8> {
     let mut out = xs
     let mut i = 0

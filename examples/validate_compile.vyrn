@@ -1,5 +1,7 @@
 // Refused on purpose: a constant that fails its refinement type.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 fn main() -> Int64 {

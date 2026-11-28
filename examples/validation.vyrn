@@ -1,5 +1,7 @@
 // The accumulating `Validation<T>`.
 
+import { print } from "std/io"
+
 type Person = { name: String, age: Int64 }
 
 fn validatePerson(name: String, age: Int64) -> Validation<Person> {

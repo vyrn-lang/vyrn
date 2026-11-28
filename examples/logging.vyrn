@@ -1,5 +1,7 @@
 // A leveled console logger with a threshold.
 
+import { print } from "std/io"
+
 logging { level: debug, sink: stderr }
 
 fn factorial(n: Int64) -> Int64 {

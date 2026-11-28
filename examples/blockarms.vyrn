@@ -1,5 +1,7 @@
 // Block-bodied match arms in statement position.
 
+import { print } from "std/io"
+
 type Shape = enum {
     Dot,
     Wide(String, String) }

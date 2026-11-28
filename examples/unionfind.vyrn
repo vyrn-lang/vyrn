@@ -1,5 +1,7 @@
 // Union-find with path halving and union by size.
 
+import { print } from "std/io"
+
 type Forest = { parent: Array<Int64>, size: Array<Int64> }
 
 fn forest(n: Int64) -> Forest {

@@ -1,5 +1,7 @@
 // Refused on purpose: a protocol impl for a scalar refinement type.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 protocol Show {

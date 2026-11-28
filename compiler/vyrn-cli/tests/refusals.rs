@@ -1522,7 +1522,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let xs: Array<Attr> = [Key(\"a\" + \"b\")]\n\
                      \x20 match attrKey(xs) { Some(s) => print(s), None => print(\"none\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`k` may not be put into `Some(..)`: it is read out of a place that owns it",
         },
         // The same wrap at the `return` itself, over a loop element.
@@ -1541,7 +1541,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let xs: Array<Attr> = [Key(\"a\" + \"b\")]\n\
                      \x20 match firstKey(xs) { Some(s) => print(s), None => print(\"n\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`k` may not be put into `Some(..)`: it is read out of a place that owns it",
         },
         // A `read` parameter's field, wrapped in a constructor at the return:
@@ -1555,7 +1555,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let p = Pack { j: \"a\" + \"b\" }\n\
                      \x20 match f1(p) { Some(s) => print(s), None => print(\"n\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`p.j` may not be put into `Some(..)`: it is a `read` parameter",
         },
         // A struct literal at the return.
@@ -1569,7 +1569,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      \x20 let p = Pack { j: \"a\" + \"b\" }\n\
                      \x20 let w = f2(p)\n\
                      \x20 print(w.s)\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`p.j` may not be stored into the field `Wrap.s`: it is a `read` parameter",
         },
         // Through an `if` arm.
@@ -1582,7 +1582,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let p = Pack { j: \"a\" + \"b\" }\n\
                      \x20 match f3(p, true) { Some(s) => print(s), None => print(\"n\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`p.j` may not be put into `Some(..)`: it is a `read` parameter",
         },
         // A projection of a locally built record.
@@ -1595,7 +1595,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      \x20 return Some(d.title)\n}\n\n\
                      fn main() -> Int64 {\n\
                      \x20 match pick() { Some(s) => print(s), None => print(\"n\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`d.title` may not be put into `Some(..)`: it is read out of a place that owns it",
         },
         // The same, stored into a local aggregate rather than returned.
@@ -1610,7 +1610,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let b = pick()\n\
                      \x20 print(b.v)\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`d.title` may not be stored into the field `Box.v`: it is read out of a place that owns it",
         },
         // A payload binder handed straight back into its own constructor.
@@ -1626,7 +1626,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let b = One([\"a\" + \"b\"])\n\
                      \x20 match take(b) { One(xs) => print(\"\\{xs.length}\"), Nil => print(\"n\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`xs` may not be put into `One(..)`: it is a second name for the `read` parameter `b`",
         },
         // An array literal.
@@ -1640,7 +1640,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      \x20 let p = Pack { j: \"a\" + \"b\" }\n\
                      \x20 let a = wrap(p)\n\
                      \x20 print(\"\\{a.length}\")\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`p.j` may not be stored into the literal: it is a `read` parameter",
         },
         // A doubly wrapped borrow is refused at the inner constructor.
@@ -1658,7 +1658,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                        match f4(p) { Some(o) => print(\"s\"), None => print(\"n\") }
                        return 0
 }
-",
+import { print } from \"std/io\"\n",
             says: "`p.j` may not be put into `Some(..)`: it is a `read` parameter",
         },
         // A generic container's field, whose type is a parameter.
@@ -1671,7 +1671,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
                      fn main() -> Int64 {\n\
                      \x20 let c = Cell { v: \"a\" + \"b\" }\n\
                      \x20 match get(c) { Some(s) => print(s), None => print(\"n\") }\n\
-                     \x20 return 0\n}\n",
+                     \x20 return 0\n}\nimport { print } from \"std/io\"\n",
             says: "`c.v` may not be put into `Some(..)`: it is a `read` parameter",
         },
     ]
@@ -1809,7 +1809,7 @@ fn a_store_over_the_container_a_for_walks_is_refused() {
             "a store over the name",
             "fn main() -> Int64 {\n  let mut ys: Array<Int64> = [1, 2, 3]\n  let mut s = 0\n  \
              for y in ys {\n    ys = []\n    let zs: Array<Int64> = [100, 200, 300]\n    \
-             s = s + y + zs.length - 3\n  }\n  print(s.toString())\n  return 0\n}\n",
+             s = s + y + zs.length - 3\n  }\n  print(s.toString())\n  return 0\n}\nimport { print } from \"std/io\"\n",
         ),
         (
             "a push onto the name",
@@ -1853,7 +1853,7 @@ fn a_store_over_the_container_a_for_walks_is_refused() {
     }
     // The way out the menu names: the loop walks a copy of its own.
     let fixed = cases[0].1.replace("for y in ys {", "for y in ys.copy() {");
-    std::fs::write(dir.join("copy.vyrn"), fixed).expect("write the program");
+    std::fs::write(dir.join("copy.vyrn"), common::with_imports(&fixed)).expect("write the program");
     let out = vyrn()
         .current_dir(&dir)
         .args(["run", "copy.vyrn"])
@@ -1888,7 +1888,7 @@ fn a_take_of_the_place_a_read_binding_reads_is_refused() {
              let xs = b.items\n  {tail}\n  return 0\n}}\n"
         );
         let name = format!("{}.vyrn", what.replace(' ', "_"));
-        std::fs::write(dir.join(&name), &src).expect("write the program");
+        std::fs::write(dir.join(&name), common::with_imports(&src)).expect("write the program");
         let (ok, text) = refusal_in(dir.to_path_buf(), &name, false);
         if ok || !text.lines().next().is_some_and(|l| l.ends_with(want)) {
             bad.push(format!("{what}: `check` said {text}"));
@@ -1907,7 +1907,7 @@ fn a_take_of_the_place_a_read_binding_reads_is_refused() {
         "{head}fn main() -> Int64 {{\n  let b = Bag {{ items: [1, 2, 3], n: 3 }}\n  \
          let xs = b.items.copy()\n  let k = eat(b)\n  print(xs[0] + k)\n  return 0\n}}\n"
     );
-    std::fs::write(dir.join("copy.vyrn"), fixed).expect("write the program");
+    std::fs::write(dir.join("copy.vyrn"), common::with_imports(&fixed)).expect("write the program");
     let out = vyrn()
         .current_dir(&dir)
         .args(["run", "copy.vyrn"])
@@ -1930,7 +1930,7 @@ fn a_modify_of_the_place_a_read_binding_reads_is_refused() {
     let src = "type Bag = { items: Array<Int64>, n: Int64 }\n\
                fn reset(b: modify Bag) { b.items = [9, 9, 9] }\n\
                fn main() -> Int64 {\n  let mut b = Bag { items: [1, 2, 3], n: 3 }\n  \
-               let xs = b.items\n  reset(b)\n  print(xs[0])\n  return 0\n}\n";
+               let xs = b.items\n  reset(b)\n  print(xs[0])\n  return 0\n}\nimport { print } from \"std/io\"\n";
     let dir = common::scratch("alias-modify");
     let want = "`b` is written here while `xs` still reads out of it";
     let mut bad: Vec<String> = Vec::new();
@@ -1955,7 +1955,7 @@ fn a_modify_of_the_place_a_read_binding_reads_is_refused() {
     }
     // The way out the menu names: `xs` is a value of its own.
     let fixed = src.replace("let xs = b.items\n", "let xs = b.items.copy()\n");
-    std::fs::write(dir.join("copy.vyrn"), fixed).expect("write the program");
+    std::fs::write(dir.join("copy.vyrn"), common::with_imports(&fixed)).expect("write the program");
     let out = vyrn()
         .current_dir(&dir)
         .args(["run", "copy.vyrn"])
@@ -1987,7 +1987,7 @@ fn a_call_through_a_fn_value_after_a_modify_of_its_root_is_refused() {
   print(g(5))
   return 0
 }
-";
+import { print } from \"std/io\"\n";
     let dir = common::scratch("fnval-modify");
     let want = "`h` is written here while `g` still reads out of it";
     let mut bad: Vec<String> = Vec::new();
@@ -2012,7 +2012,7 @@ fn a_call_through_a_fn_value_after_a_modify_of_its_root_is_refused() {
         "let g = h.f.copy()
 ",
     );
-    std::fs::write(dir.join("copy.vyrn"), fixed).expect("write the program");
+    std::fs::write(dir.join("copy.vyrn"), common::with_imports(&fixed)).expect("write the program");
     let out = vyrn()
         .current_dir(&dir)
         .args(["run", "copy.vyrn"])
@@ -2046,7 +2046,7 @@ fn a_write_to_the_scrutinee_a_payload_binder_reads_is_refused() {
             "store",
             "fn main() -> Int64 {\n  let mut o: Option<Array<Int64>> = Some([1, 2, 3])\n  \
              let mut t = 0\n  match o {\n    Some(xs) => {\n      o = Some([7, 8, 9, 10])\n      \
-             t = xs[0] + xs.length\n    }\n    None => {}\n  }\n  print(t)\n  return 0\n}\n",
+             t = xs[0] + xs.length\n    }\n    None => {}\n  }\n  print(t)\n  return 0\n}\nimport { print } from \"std/io\"\n",
             "`o` is written here while `xs` still reads out of it",
             "match o {",
             "match o.copy() {",
@@ -2058,7 +2058,7 @@ fn a_write_to_the_scrutinee_a_payload_binder_reads_is_refused() {
              fn reset(o: modify Option<P>) { o = Some(P { x: 50, y: 0 }) }\n\
              fn main() -> Int64 {\n  let mut o: Option<P> = Some(P { x: 1, y: 0 })\n  \
              let mut t = 0\n  if let Some(p) = o {\n    reset(o)\n    t = p.x\n  }\n  \
-             if let Some(q) = o { t = t + q.x * 100 }\n  print(t)\n  return 0\n}\n",
+             if let Some(q) = o { t = t + q.x * 100 }\n  print(t)\n  return 0\n}\nimport { print } from \"std/io\"\n",
             "`o` is written here while `p` still reads out of it",
             "if let Some(p) = o {",
             "if let Some(p) = o.copy() {",
@@ -2110,7 +2110,7 @@ fn a_call_that_writes_module_state_ends_its_borrows() {
     let src = "let mut xs: Array<Int64> = [1, 2, 3]\n\
                fn reset() { xs = [7, 8, 9, 10] }\n\
                fn main() -> Int64 {\n  let a = xs\n  reset()\n  print(a.length)\n  \
-               print(a[0])\n  return 0\n}\n";
+               print(a[0])\n  return 0\n}\nimport { print } from \"std/io\"\n";
     let want = "`xs` is written here while `a` still reads out of it";
     let dir = common::scratch("state-write");
     let mut bad: Vec<String> = Vec::new();
@@ -2125,7 +2125,7 @@ fn a_call_that_writes_module_state_ends_its_borrows() {
                   fn reset() { xs = [7, 8, 9, 10] }\n\
                   fn main() -> Int64 {\n  let a = xs\n  let mut i = 0\n  \
                   while i < a.length {\n    reset()\n    print(a[i])\n    i = i + 1\n  }\n  \
-                  return 0\n}\n";
+                  return 0\n}\nimport { print } from \"std/io\"\n";
     std::fs::write(dir.join("walked.vyrn"), walked).expect("write the program");
     let out = vyrn()
         .current_dir(&dir)
@@ -2178,7 +2178,7 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
             format!(
                 "let mut g: Array<Int64> = [1, 2, 3]\n{push}\
                  fn f(xs: Array<Int64>) -> Int64 {{\n  fill()\n  return xs[0] + xs[2]\n}}\n\
-                 fn main() -> Int64 {{\n  print(f(g))\n  return 0\n}}\n"
+                 fn main() -> Int64 {{\n  print(f(g))\n  return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
             "`g` is written here while `g` still reads out of it",
             Some(("f(g)", "f(g.copy())", "4")),
@@ -2188,7 +2188,7 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
             format!(
                 "let mut g: Array<Int64> = [1, 2, 3]\n{push}\
                  fn f(xs: Array<Int64>) -> Int64 {{\n  fill()\n  return xs[0] + xs[2]\n}}\n\
-                 fn main() -> Int64 {{\n  let a = g\n  print(f(a))\n  return 0\n}}\n"
+                 fn main() -> Int64 {{\n  let a = g\n  print(f(a))\n  return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
             "`g` is written here while `a` still reads out of it",
             Some(("let a = g", "let a = g.copy()", "4")),
@@ -2199,7 +2199,7 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
              let mut g: R = R { xs: [1, 2, 3], n: 3 }\n\
              fn grow() { g.xs = [4, 5, 6, 7] }\n\
              fn f(xs: Array<Int64>) -> Int64 {\n  grow()\n  return xs[0]\n}\n\
-             fn main() -> Int64 {\n  print(f(g.xs))\n  return 0\n}\n"
+             fn main() -> Int64 {\n  print(f(g.xs))\n  return 0\n}\nimport { print } from \"std/io\"\n"
                 .to_string(),
             "`g` is written here while `g.xs` still reads out of it",
             Some(("f(g.xs)", "f(g.xs.copy())", "1")),
@@ -2209,7 +2209,7 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
             format!(
                 "let mut g: Array<Int64> = [1, 2, 3]\n{push}\
                  fn f(xs: modify Array<Int64>) {{\n  fill()\n  xs.push(9)\n}}\n\
-                 fn main() -> Int64 {{\n  f(g)\n  print(g.length)\n  return 0\n}}\n"
+                 fn main() -> Int64 {{\n  f(g)\n  print(g.length)\n  return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
             "`g` is written here while `g` still reads out of it",
             None,
@@ -2222,7 +2222,7 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
              fn main() -> Int64 {\n  let name = \"a\" + \"b\"\n  \
              pending[\"k\"] = x -> print(name + x.toString())\n  \
              match pending[\"k\"] {\n    Some(cb) => deliver(\"k\", cb, 7),\n    \
-             None => {}\n  }\n  return 0\n}\n"
+             None => {}\n  }\n  return 0\n}\nimport { print } from \"std/io\"\n"
                 .to_string(),
             "`pending` is written here while `cb` still reads out of it",
             Some((
@@ -2288,7 +2288,7 @@ fn a_payload_of_a_type_that_declares_release_is_handed_on_only_at_home() {
                Elem(tag, kids) => One { node: Text(\"x\"), k: sum(kids) },\n    \
                Text(s) => One { node: n, k: 0 },\n  }\n}\n\
                fn main() -> Int64 {\n  let a = f(Elem(\"a\", [1, 2, 3]))\n  \
-               let b = f(Text(\"b\"))\n  print(a.k + b.k)\n  return 0\n}\n";
+               let b = f(Text(\"b\"))\n  print(a.k + b.k)\n  return 0\n}\nimport { print } from \"std/io\"\n";
     let want = "handing `kids` on takes apart a `Node`, and another module declares the \
                 release of `Node`";
     let dir = common::scratch("sealed-payload");
@@ -2364,7 +2364,7 @@ fn a_failed_generator_says_its_typed_refusal_cold_and_warm() {
          \x20   n = 2\n\
          \x20   panic(\"stop\")\n\
          \x20   return vyrn\"export fn f() -> Int64 { return 1 }\"\n\
-         }\n",
+         }\nimport { panic } from \"std/assert\"\n",
     )
     .expect("write lib.vyrn");
     std::fs::write(
@@ -2441,7 +2441,8 @@ fn a_wildcard_over_a_must_use_value_names_a_fix_that_binds_a_name() {
     let arms = "    let o: Option<Tok> = Some(Tok { n: 1 })\n    match consume o {\n\
                 \x20       Some(_) => print(\"s\"),\n        None => print(\"n\"),\n    }\n";
     for (file, body, line) in [("f.vyrn", loops, 7), ("m.vyrn", arms, 8)] {
-        std::fs::write(dir.join(file), format!("{head}{body}    return 0\n}}\n")).expect("write");
+        let src = format!("{head}{body}    return 0\n}}\n");
+        std::fs::write(dir.join(file), common::with_imports(&src)).expect("write");
         let out = vyrn()
             .current_dir(&dir)
             .args(["check", file])
@@ -2912,7 +2913,7 @@ fn a_scope_exit_whose_release_writes_the_iterated_global_is_refused() {
     }
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     release_refused("release-exit", rest, 13);
 }
 
@@ -2941,7 +2942,7 @@ fn main() -> Int64 {
     }
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     release_refused("release-nested", rest, 14);
 }
 
@@ -2959,7 +2960,7 @@ fn main() -> Int64 {
     }
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     release_refused("release-callee", rest, 16);
 }
 
@@ -2982,7 +2983,7 @@ fn main() -> Int64 {
     }
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     release_refused("release-generic", rest, 21);
 }
 
@@ -3022,7 +3023,7 @@ fn a_std_modules_own_refusal_names_its_file() {
     let bad = format!("{}    let bad: Int64 = \"x\"\n{}", &text[..at], &text[at..]);
     std::fs::write(&strings, bad).expect("write strings.vyrn");
     let main = "import { repeat } from \"std/strings\"\nfn main() -> Int64 {\n    \
-                print(repeat(\"a\", 2))\n    return 0\n}\n";
+                print(repeat(\"a\", 2))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     std::fs::write(dir.join("main.vyrn"), main).expect("write main.vyrn");
     let out = vyrn()
         .current_dir(&*dir)
@@ -3093,7 +3094,7 @@ fn a_std_impl_method_of_a_renamed_type_reads_its_row() {
     print(both(\"hi\"))
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     std::fs::write(dir.join("main.vyrn"), main).expect("write main.vyrn");
     let out = vyrn()
         .current_dir(&*dir)
@@ -3125,7 +3126,7 @@ fn refused_src(tag: &str, src: &str) -> String {
 #[test]
 fn a_checker_refusal_hides_no_typed_refusal_before_it() {
     let src = "fn f(s: String) -> Int64 {\n    return 1\n}\n\nfn main() -> Int64 {\n    \
-               print(f(3))\n    print(g(3))\n    return 0\n}\n";
+               print(f(3))\n    print(g(3))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     assert_eq!(
         refused_src("trap-b8", src),
         "main.vyrn:6:11: `f` argument 1 expects String, found Int64\n\
@@ -3137,7 +3138,7 @@ fn a_checker_refusal_hides_no_typed_refusal_before_it() {
 fn a_protocol_refusal_hides_no_typed_refusal_of_its_body() {
     let src = "protocol Sized {\n    fn len(read self) -> Int64\n}\n\n\
                fn f(s: String) -> Int64 {\n    return 1\n}\n\nfn main() -> Int64 {\n    \
-               print(f(3))\n    print(\"abcd\".len())\n    return 0\n}\n";
+               print(f(3))\n    print(\"abcd\".len())\n    return 0\n}\nimport { print } from \"std/io\"\n";
     assert_eq!(
         refused_src("trap-base6", src),
         "main.vyrn:10:11: `f` argument 1 expects String, found Int64\n\
@@ -3149,7 +3150,7 @@ fn a_protocol_refusal_hides_no_typed_refusal_of_its_body() {
 fn a_use_of_a_refused_binding_states_nothing() {
     let src = "fn f(s: String) -> Int64 {\n    return 1\n}\n\nfn main() -> Int64 {\n    \
                let x = g(3)\n    print(x + 1)\n    let y = f(x)\n    let h = x(y)\n    \
-               print(h)\n    print(f(4))\n    return 0\n}\n";
+               print(h)\n    print(f(4))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     assert_eq!(
         refused_src("trap-err-uses", src),
         "main.vyrn:6:13: call to unknown function `g`\n\
@@ -3159,7 +3160,7 @@ fn a_use_of_a_refused_binding_states_nothing() {
 
 #[test]
 fn a_statement_after_a_refused_one_is_judged() {
-    let src = "fn main() -> Int64 {\n    print(g(1))\n    let x = 1\n    x = 2\n    return x\n}\n";
+    let src = "fn main() -> Int64 {\n    print(g(1))\n    let x = 1\n    x = 2\n    return x\n}\nimport { print } from \"std/io\"\n";
     assert_eq!(
         refused_src("trap-after", src),
         "main.vyrn:2:11: call to unknown function `g`\n\
@@ -3196,7 +3197,7 @@ fn an_impl_of_what_the_language_defines_is_refused() {
 /// grammar's row.
 #[test]
 fn a_pattern_the_grammar_refuses_is_refused_without_a_std_root() {
-    let src = "fn main() -> Int64 {\n    if \"abc\" =~ \"a(b\" {\n        print(\"y\")\n    }\n    return 0\n}\n";
+    let src = "fn main() -> Int64 {\n    if \"abc\" =~ \"a(b\" {\n        return 1\n    }\n    return 0\n}\n";
     let opts = vyrn_frontend::loader::LoadOptions::default();
     let resolver = vyrn_frontend::loader::DiskResolver;
     let said: Vec<String> = match vyrn_lower::load(src, "main.vyrn", &opts, &resolver, None) {

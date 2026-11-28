@@ -37,6 +37,7 @@ import { parseInt64 } from "std/num"
 import { syntax } from "std/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as mf from syntax("./i18n.syntax")
+import { assert, assertEq } from "std/assert"
 
 gen fn upperFirst(s: String) -> String {
     let ba = bytes(s)

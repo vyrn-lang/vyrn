@@ -1,5 +1,7 @@
 // The patch protocol.
 import { el, text, cls, attr, on, keyed, empty, Html, diff } from "std/html"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn row(id: consume String, label: consume String) -> Html {
     return keyed(id, el("li", [cls("row")], [text(label)]))

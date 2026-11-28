@@ -1,5 +1,7 @@
 // An Entity-Component-System, Structure-of-Arrays style.
 
+import { print } from "std/io"
+
 fn main() -> Int64 {
     let mut xs: Array<Int64> = [] // position x
     let mut ys: Array<Int64> = [] // position y

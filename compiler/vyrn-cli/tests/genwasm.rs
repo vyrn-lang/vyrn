@@ -130,7 +130,7 @@ fn the_reflected_type_closure_is_a_cache_input() {
         dir.join("main.vyrn"),
         "import { stub } from \"./gen\"\n\
          import { pingArity } from stub(\"./api\")\n\
-         fn main() -> Int64 { print(pingArity()) return 0 }\n",
+         fn main() -> Int64 { print(pingArity()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -236,7 +236,7 @@ fn a_splice_with_no_rule_traps() {
         dir.join("main.vyrn"),
         "import { mk } from \"./gen\"\n\
          import { badName } from mk(\"bad-name\")\n\
-         fn main() -> Int64 { print(badName()) return 0 }\n",
+         fn main() -> Int64 { print(badName()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -285,7 +285,7 @@ fn an_accumulator_seeded_by_a_call_does_not_grow_a_literal_in_place() {
         dir.join("main.vyrn"),
         "import { mk } from \"./gen\"\n\
          import { text } from mk(\"quiet\")\n\
-         fn main() -> Int64 { print(text()) return 0 }\n",
+         fn main() -> Int64 { print(text()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -354,7 +354,7 @@ fn a_read_outside_the_declared_inputs_traps() {
         dir.join("main.vyrn"),
         "import { peek } from \"./gen\"\n\
          import { n } from peek(\"./data\")\n\
-         fn main() -> Int64 { print(n()) return 0 }\n",
+         fn main() -> Int64 { print(n()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -414,7 +414,7 @@ fn a_generator_trap_reads_with_the_language_wording() {
             format!(
                 "import {{ {g} }} from \"./gen\"\n\
                  import {{ n }} from {g}(\"x\")\n\
-                 fn main() -> Int64 {{ print(n()) return 0 }}\n"
+                 fn main() -> Int64 {{ print(n()) return 0 }}\nimport {{ print }} from \"std/io\"\n"
             ),
         )
         .unwrap();
@@ -458,7 +458,7 @@ fn a_runaway_generator_is_killed() {
         &main,
         "import { spin } from \"./gen\"\n\
          import { n } from spin(\"x\")\n\
-         fn main() -> Int64 { print(n()) return 0 }\n",
+         fn main() -> Int64 { print(n()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -498,7 +498,7 @@ fn editing_a_generator_recompiles_its_artifact() {
         &main,
         "import { mk } from \"./gen\"\n\
          import { n } from mk(\"x\")\n\
-         fn main() -> Int64 { print(n()) return 0 }\n",
+         fn main() -> Int64 { print(n()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -554,7 +554,7 @@ fn a_generator_that_holds_a_generated_module_is_cached_under_its_inputs() {
         &main,
         "import { mk } from \"./gen\"\n\
          import { n } from mk()\n\
-         fn main() -> Int64 { print(n()) return 0 }\n",
+         fn main() -> Int64 { print(n()) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let run = |output_cache: bool| {
@@ -700,7 +700,7 @@ impl StdTool {
          }\n";
     const MAIN: &'static str = "import { mk } from \"std/tool\"\n\
          import { n, tag } from mk(\"x\")\n\
-         fn main() -> Int64 { print(n()) print(tag()) return 0 }\n";
+         fn main() -> Int64 { print(n()) print(tag()) return 0 }\nimport { print } from \"std/io\"\n";
 
     fn new(test: &str) -> Self {
         fn copy(from: &Path, to: &Path) {

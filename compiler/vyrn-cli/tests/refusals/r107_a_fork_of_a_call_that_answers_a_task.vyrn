@@ -16,3 +16,4 @@ fn main() -> Int64 {
     print("\{await join(inner)}")
     return 0
 }
+import { print } from "std/io"

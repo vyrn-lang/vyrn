@@ -266,7 +266,7 @@ fn a_fork_over_any_two_result_types_runs_on_both_engines() {
     for form in ["both", "race"] {
         let (src, want) = fork_family(form);
         let file = dir.join(format!("{form}.vyrn"));
-        std::fs::write(&file, &src).unwrap();
+        std::fs::write(&file, common::with_imports(&src)).unwrap();
         let engine = vyrn()
             .env("VYRN_LEAK_CHECK", "1")
             .arg("run")

@@ -14,3 +14,4 @@ fn main() -> Int64 {
     pool.push(Txn { label: "b" })
     return run()
 }
+import { print } from "std/io"

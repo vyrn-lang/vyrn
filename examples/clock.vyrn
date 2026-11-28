@@ -15,6 +15,7 @@ import {
     Instant,
 } from "std/time"
 import { seededRng, nextInt, nextInRange, randomSeed, Rng, Draw } from "std/random"
+import { print } from "std/io"
 
 fn showFields(label: String, i: Instant) {
     print("\{label}: \{formatIso(i)}")

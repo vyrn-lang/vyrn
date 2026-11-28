@@ -54,6 +54,7 @@ fn main() -> Int64 {
     print("\{alpha}\{beta}\{gamma}\{apply(twice, 3)}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// Writes `SRC` in a scratch directory; the guard owns it and the path names the file.
@@ -253,8 +254,8 @@ fn a_helper_thread_carries_nothing_from_one_compile_to_the_next() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = common::scratch("helpers");
     let (a, b) = (dir.join("a.vyrn"), dir.join("b.vyrn"));
-    std::fs::write(&a, many(false)).unwrap();
-    std::fs::write(&b, many(true)).unwrap();
+    std::fs::write(&a, common::with_imports(&many(false))).unwrap();
+    std::fs::write(&b, common::with_imports(&many(true))).unwrap();
     let build = |path: &PathBuf| -> Vec<u8> {
         let src = std::fs::read_to_string(path).expect("the root reads");
         let key = path.to_string_lossy().replace('\\', "/");

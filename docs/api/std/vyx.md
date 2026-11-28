@@ -184,6 +184,7 @@ A program that prints `ul:11` and `li:18 :class`:
 
 ```vyrn
 import { outline } from "./outline"
+import { print } from "std/io"
 import { outlineOf } from outline("<template>\n<ul>\n  <li :class=\"c\">{{ x }}</li>\n</ul>\n</template>")
 
 fn main() -> Int64 {

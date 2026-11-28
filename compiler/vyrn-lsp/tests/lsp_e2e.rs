@@ -237,7 +237,7 @@ fn hover_definition_completion_on_enum_vyrn() {
     let mut client = open_enum();
     let mut ids = Ids::new();
 
-    // `Circle` at the call site: 1-based line 15, cols 18-23.
+    // `Circle` at the call site: 1-based line 17, cols 18-23.
     let hover_id = ids.next();
     client.send(&serde_json::json!({
         "jsonrpc": "2.0",
@@ -245,7 +245,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         "method": "textDocument/hover",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 14, "character": 17 }
+            "position": { "line": 16, "character": 17 }
         }
     }));
     let hover_resp = client.read_response(&hover_id);
@@ -264,7 +264,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         "hover carries the payload: {value}"
     );
 
-    // `area` at the call site: 1-based line 15, cols 13-16.
+    // `area` at the call site: 1-based line 17, cols 13-16.
     let def_id = ids.next();
     client.send(&serde_json::json!({
         "jsonrpc": "2.0",
@@ -272,12 +272,12 @@ fn hover_definition_completion_on_enum_vyrn() {
         "method": "textDocument/definition",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 14, "character": 12 }
+            "position": { "line": 16, "character": 12 }
         }
     }));
     let def_resp = client.read_response(&def_id);
     let loc = def_resp.get("result").expect("definition result");
-    // `fn area`: 1-based line 6, name cols 4-7.
+    // `fn area`: 1-based line 8, name cols 4-7.
     let start_line = loc
         .pointer("/range/start/line")
         .and_then(|v| v.as_i64())
@@ -287,7 +287,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         .and_then(|v| v.as_i64())
         .expect("range.start.character");
     assert_eq!(
-        start_line, 5,
+        start_line, 7,
         "definition lands on the fn area declaration line"
     );
     assert_eq!(
@@ -303,7 +303,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         "method": "textDocument/completion",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 14, "character": 1 }
+            "position": { "line": 16, "character": 1 }
         }
     }));
     let comp_resp = client.read_response(&comp_id);
@@ -383,10 +383,10 @@ fn document_symbol_lists_top_level_declarations() {
             "documentSymbol missing {expected}: {by_name:?}"
         );
     }
-    assert_eq!(by_name["Shape"].0, 0, "Shape declared on 0-based line 0");
-    assert_eq!(by_name["Circle"].0, 1, "Circle variant on 0-based line 1");
-    assert_eq!(by_name["area"].0, 5, "area declared on 0-based line 5");
-    assert_eq!(by_name["main"].0, 13, "main declared on 0-based line 13");
+    assert_eq!(by_name["Shape"].0, 2, "Shape declared on 0-based line 2");
+    assert_eq!(by_name["Circle"].0, 3, "Circle variant on 0-based line 3");
+    assert_eq!(by_name["area"].0, 7, "area declared on 0-based line 7");
+    assert_eq!(by_name["main"].0, 15, "main declared on 0-based line 15");
     assert_eq!(by_name["Shape"].1, 23, "type → Struct(23)");
     assert_eq!(by_name["Circle"].1, 22, "variant → EnumMember(22)");
     assert_eq!(by_name["area"].1, 12, "function → Function(12)");
@@ -414,7 +414,7 @@ fn hover_off_identifier_returns_null_result() {
         "method": "textDocument/hover",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 9, "character": 0 }
+            "position": { "line": 11, "character": 0 }
         }
     }));
     let resp = client.read_response(&hover_id);
@@ -440,7 +440,7 @@ fn hover_off_identifier_returns_null_result() {
         "method": "textDocument/definition",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 9, "character": 0 }
+            "position": { "line": 11, "character": 0 }
         }
     }));
     let dresp = client.read_response(&def_id);
@@ -625,7 +625,7 @@ fn main() -> Int64 {
                    print(g(1).toString())
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     client.send(&serde_json::json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",
@@ -868,7 +868,7 @@ fn main() -> Int64 {
     print(1)
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
@@ -2447,7 +2447,7 @@ fn hover_on_a_generator_shows_its_signature_in_the_import_and_the_annotation() {
         @cli\n\
         type Opts = { port: Int64 }\n\
         \n\
-        fn main() -> Int64 {\n    print(helpOpts())\n    return 0\n}\n";
+        fn main() -> Int64 {\n    print(helpOpts())\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let root_path = dir.join("main.vyrn");
     std::fs::write(&root_path, main_src).unwrap();
     let uri = format!("file:///{}", root_path.to_string_lossy().replace('\\', "/"));
@@ -3332,7 +3332,7 @@ fn a_binding_ends_with_its_block() {
     }
     return x
 }
-";
+import { print } from \"std/io\"\n";
     let dir = std::env::temp_dir().join(format!("vyrn-lsp-block-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3872,7 +3872,8 @@ fn is_dev_entry_positive_and_negative() {
         "an rpc client is NOT a dev entry"
     );
 
-    let lib_src = "fn main() -> Int64 { print(\"hi\") return 0 }\n";
+    let lib_src =
+        "fn main() -> Int64 { print(\"hi\") return 0 }\nimport { print } from \"std/io\"\n";
     let lib_uri = "file:///n%3A/lang/scratch/lib.vyrn";
     did_open(&mut client, lib_uri, "vyrn", lib_src);
     assert!(
@@ -3909,7 +3910,7 @@ const WARN_LEGACY: &str = "// A module on the old form.\nfn old() -> Int64 {\n  
 
 const WARN_APP: &str = "import { legacy } from \"./gen\"\n\
     import { greeting } from legacy(\"./legacy.vyrn\")\n\
-    fn main() -> Int64 { print(greeting()) return 0 }\n";
+    fn main() -> Int64 { print(greeting()) return 0 }\nimport { print } from \"std/io\"\n";
 
 /// Into the buffer and line its origin names, with warning severity, on a
 /// project that compiles.
@@ -5107,7 +5108,7 @@ fn rename_in_a_root_with_hundreds_of_unrelated_files_reaches_its_importer() {
 fn main() {
     print(total())
 }
-";
+import { print } from \"std/io\"\n";
     std::fs::write(dir.join("app/lib.vyrn"), decl).unwrap();
     std::fs::write(dir.join("app/user.vyrn"), user).unwrap();
     for i in 0..520 {
@@ -5264,7 +5265,7 @@ fn main() -> Int64 {
     print(b)
     return n
 }
-";
+import { print } from \"std/io\"\n";
     client.send(&serde_json::json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",
@@ -5565,7 +5566,7 @@ fn main() {
     let xs = make()
     print(xs.length.toString())
 }
-";
+import { print } from \"std/io\"\n";
     let uri = "file:///typeparts.vyrn";
     let mut client = spawn_client();
     did_open(&mut client, uri, "vyrn", src);
@@ -5663,7 +5664,7 @@ fn main() -> Int64 {
     if flag { print(\"y\") }
     return annotated + record.x + number + list[0] + called.y
 }
-";
+import { print } from \"std/io\"\n";
     let path = dir.join("hints.vyrn");
     std::fs::write(&path, src).unwrap();
     let uri = file_uri(&path);
@@ -5919,7 +5920,7 @@ fn bad_gen(ret: &str) -> String {
 
 const BAD_MAIN: &str = "import { bad } from \"./gen\"\n\n@bad\ntype P = { x: Int64 }\n\n\
                         fn main() -> Int64 {\n    print(badP(P { x: 1 }))\n    \
-                        return 0\n}\n";
+                        return 0\n}\nimport { print } from \"std/io\"\n";
 
 /// A function an annotation writes is checked as `vyrn check` checks it.
 #[test]
@@ -6005,7 +6006,7 @@ fn the_editor_shows_a_typed_refusal_beside_a_type_error() {
 fn the_editor_makes_the_floor_decision() {
     let manifest = "{ \"name\": \"p\", \"artifacts\": { \"app\": \
                     { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n";
-    let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\n";
+    let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let said = project_diagnostics(
         "floor",
         &[("vyrn.json", manifest), ("client/boot.vyrn", boot)],
@@ -6041,7 +6042,7 @@ fn hover_and_hints_name_a_renamed_type_as_its_module_wrote_it() {
     .unwrap();
     let root = "import { make, read, wrap, Wrap } from \"./cfg.vyrn\"\n\
                 type Cfg = { n: Int64 }\n\
-                fn main() -> Int64 {\n    let c = make()\n    let d = read(c)\n    let mine = Cfg { n: 1 }\n    let w = wrap()\n    let z = w.inner\n    print(d)\n    return mine.n\n}\n";
+                fn main() -> Int64 {\n    let c = make()\n    let d = read(c)\n    let mine = Cfg { n: 1 }\n    let w = wrap()\n    let z = w.inner\n    print(d)\n    return mine.n\n}\nimport { print } from \"std/io\"\n";
     let path = dir.join("main.vyrn");
     std::fs::write(&path, root).unwrap();
     let uri = file_uri(&path);
@@ -6384,7 +6385,7 @@ fn a_kept_check_hint_says_why_it_stays() {
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 92, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 72, "character": 0 }, "end": { "line": 73, "character": 0 } } }
+            "start": { "line": 74, "character": 0 }, "end": { "line": 75, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(92));
     let hint = &resp["result"].as_array().expect("hints")[0];
@@ -6392,7 +6393,7 @@ fn a_kept_check_hint_says_why_it_stays() {
     assert_eq!(hint["tooltip"]["kind"], "markdown");
     let tip = hint["tooltip"]["value"].as_str().unwrap();
     assert!(
-        tip.contains("the result of `modulusOf(..)` at line 71"),
+        tip.contains("the result of `modulusOf(..)` at line 73"),
         "{tip}"
     );
 }
@@ -6414,6 +6415,7 @@ fn main() -> Int64 {
     print(word(7))
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// Saves a profile of `WORD` at `path`, as `vyrn run --profile` would, stamped with `text`.
@@ -6542,12 +6544,12 @@ fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 94, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 72, "character": 0 }, "end": { "line": 73, "character": 0 } } }
+            "start": { "line": 74, "character": 0 }, "end": { "line": 75, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(94));
     let hints = resp["result"].as_array().expect("hints");
     let proofs: Vec<&serde_json::Value> = (hints.iter())
-        .filter(|h| h["position"]["line"] == 72 && !h["data"].is_null())
+        .filter(|h| h["position"]["line"] == 74 && !h["data"].is_null())
         .collect();
     assert!(!proofs.is_empty(), "{hints:?}");
     let hint = proofs[0].clone();
@@ -6555,13 +6557,13 @@ fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
         hint["label"].as_str().unwrap().contains('\u{21d2}'),
         "{hint}"
     );
-    assert_eq!(hint["data"]["line"], 73);
+    assert_eq!(hint["data"]["line"], 75);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 95, "method": "inlayHint/resolve", "params": hint
     }));
     let resolved = client.read_response(&serde_json::json!(95));
     let tip = resolved["result"]["tooltip"]["value"].as_str().unwrap();
-    assert!(tip.starts_with("```\n   73  division check: "), "{tip}");
+    assert!(tip.starts_with("```\n   75  division check: "), "{tip}");
 }
 
 /// Each expression a fact is about has its own hint after it, whose hover holds the facts that
@@ -6572,7 +6574,7 @@ fn each_costly_expression_has_its_own_hint() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     let hints = compact_hints(&mut client, &uri);
-    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == 73).collect();
+    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == 75).collect();
     let labels: Vec<&str> = line.iter().map(|h| h.1.as_str()).collect();
     assert_eq!(
         labels,
@@ -6614,13 +6616,13 @@ fn knucleotide_line_hovers_hold_their_pin() {
 fn a_hover_on_a_costly_expression_answers_its_row_with_its_range() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_with_style(&path, &text, "compact");
-    let line = text.lines().nth(72).unwrap();
+    let line = text.lines().nth(74).unwrap();
     let mut answer = |needle: &str| {
         let ch = line.find(needle).unwrap() as u32;
         let id = serde_json::json!(format!("cost-hover-{ch}"));
         client.send(&serde_json::json!({
             "jsonrpc": "2.0", "id": id, "method": "textDocument/hover",
-            "params": { "textDocument": { "uri": uri }, "position": { "line": 72, "character": ch } }
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 74, "character": ch } }
         }));
         let resp = client.read_response(&id);
         let range = &resp["result"]["range"];
@@ -6693,11 +6695,11 @@ fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
     assert_eq!(compact_hints(&mut client, &uri), Vec::new());
     let rows = cost_rows(&mut client, &uri);
     let row = (rows.iter())
-        .find(|r| r["line"] == 72 && r["glyph"] == "?")
+        .find(|r| r["line"] == 74 && r["glyph"] == "?")
         .expect("the kept check");
     assert_eq!(row["count"], 1);
     let span = &row["spans"][0];
-    let line = text.lines().nth(72).unwrap();
+    let line = text.lines().nth(74).unwrap();
     let (a, b) = (
         span["start"]["character"].as_u64().unwrap(),
         span["end"]["character"].as_u64().unwrap(),

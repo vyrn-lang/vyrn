@@ -9,3 +9,4 @@ fn main() -> Int64 {
     print(xs[2])
     return 0
 }
+import { print } from "std/io"

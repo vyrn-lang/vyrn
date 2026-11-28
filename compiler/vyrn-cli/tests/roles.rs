@@ -264,7 +264,7 @@ fn a_unit_return_is_serializable() {
     write(
         &dir,
         "api.vyrn",
-        "export type Req = { id: Int64 }\nexport fn go(req: Req) {\n    print(\"\\{req.id}\")\n}\n",
+        "export type Req = { id: Int64 }\nexport fn go(req: Req) {\n    print(\"\\{req.id}\")\n}\nimport { print } from \"std/io\"\n",
     );
     write(
         &dir,

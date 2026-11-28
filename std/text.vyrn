@@ -10,6 +10,8 @@
 /// NUL-terminated, so the two differ in what a `String` can hold, not in
 /// what UTF-8 means.
 
+import { assertEq } from "std/assert"
+
 /// The Unicode scalar values of `b`, or `None` if `b` is not valid UTF-8 as Rust's
 /// `String::from_utf8` defines it.
 export fn decodeUtf8(b: Array<UInt8>) -> Option<Array<UInt32>> {

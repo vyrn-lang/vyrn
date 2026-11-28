@@ -1,5 +1,7 @@
 // The two ways that run for the shapes `region_consume.vyrn` refuses.
 
+import { print } from "std/io"
+
 type Label = { text: String, size: Int64 }
 
 let mut taken: Array<String> = []

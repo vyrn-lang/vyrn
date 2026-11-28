@@ -1,5 +1,7 @@
 // Union-find that tests every index a caller passes.
 
+import { print } from "std/io"
+
 type Forest = { parent: Array<Int64>, size: Array<Int64> }
 
 fn forest(n: Int64) -> Forest {

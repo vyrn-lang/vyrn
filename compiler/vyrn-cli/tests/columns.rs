@@ -143,7 +143,7 @@ fn main() -> Int64 {
     }
     return 0;
 }
-";
+import { print } from \"std/io\"\n";
     let d = first(src).expect("an if-condition diagnostic");
     // `    if 5 {`: `5` at col 8.
     assert_eq!((d.line, d.col), (2, 8));

@@ -1,5 +1,8 @@
 // A served module with state.
 
+import { print } from "std/io"
+import { assertEq } from "std/assert"
+
 let mut hits: Int64 = 0
 
 fn main() -> Int64 {

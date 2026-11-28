@@ -2,6 +2,8 @@
 
 import { Particle, ParticleColumns, particleColumns, pushParticle, particleAt } from "./lib/bodies"
 import { parseInt64 } from "std/num"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn particle(i: Int64) -> Particle {
     let f = Float64(i % 1000)

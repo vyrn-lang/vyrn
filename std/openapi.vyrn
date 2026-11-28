@@ -17,6 +17,7 @@ import { includes } from "std/arrays"
 import { importBlock, procImports } from "std/imports"
 import { fromBytesOr } from "std/strings"
 import { endsWith } from "std/strpred"
+import { assertEq } from "std/assert"
 
 /// The module base name of a specifier, for `info.title` (`"./contract"` =>
 /// `contract`, `"std/shelf.vyrn"` => `shelf`).

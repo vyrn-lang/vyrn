@@ -1,5 +1,7 @@
 // Structural records.
 
+import { print } from "std/io"
+
 type Named = { name: Int64 }
 type User = { name: Int64, age: Int64 }
 type Account = { balance: Int64, count: Int64 }

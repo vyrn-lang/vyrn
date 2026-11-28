@@ -1,5 +1,7 @@
 // A projection declared in a protocol.
 
+import { print } from "std/io"
+
 protocol Shelf {
     fn size(self) -> Int64
     fn tag(read self, i: Int64) -> read String

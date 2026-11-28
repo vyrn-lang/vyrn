@@ -74,3 +74,4 @@ test "repeated traps leave no handle held" {
     }
     assertEq(freed, 50)
 }
+import { panic, assertEq } from "std/assert"

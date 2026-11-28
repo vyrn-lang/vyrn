@@ -19,7 +19,7 @@ fn run(src: &str) -> Result<(), String> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hash::hash(src, &mut h);
     let path = dir.join(format!("p{:016x}.vyrn", std::hash::Hasher::finish(&h)));
-    std::fs::write(&path, src).expect("write the program");
+    std::fs::write(&path, common::with_imports(src)).expect("write the program");
     verdict(vyrn().arg("check").arg(&path))
 }
 
@@ -474,7 +474,7 @@ fn judged<const N: usize>(scratch: &str, cases: [(&str, String, Result<&str, &st
     let mut bad = Vec::new();
     for (name, src, want) in cases {
         let file = dir.join(format!("{name}.vyrn"));
-        std::fs::write(&file, &src).expect("write the program");
+        std::fs::write(&file, common::with_imports(&src)).expect("write the program");
         let checked = verdict(vyrn().arg("check").arg(&file));
         match (want, checked) {
             (Err(says), Err(e)) if e.lines().next().is_some_and(|l| l.ends_with(says)) => {}
@@ -523,7 +523,7 @@ fn a_must_use_value_is_dropped_whatever_it_holds() {
     ];
     for (name, src, prints) in cases {
         let file = dir.join(format!("{name}.vyrn"));
-        std::fs::write(&file, src).expect("write the program");
+        std::fs::write(&file, common::with_imports(src)).expect("write the program");
         let out = vyrn()
             .env("VYRN_LEAK_CHECK", "1")
             .arg("run")

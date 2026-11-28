@@ -41,6 +41,7 @@ const RT_FILES: &[(&str, &str)] = &[
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
+    ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
 ];
 
 #[cfg(test)]
@@ -191,7 +192,7 @@ mod tests {
         let root = "fn raw(s: String) -> String { return \"raw:\" + s }
                     fn main() -> Int64 { print(raw(\"main\")) return 0 }
                     test \"own raw\" { assertEq(raw(\"t\"), \"raw:t\") }
-";
+import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         let program = load(root, "main.vyrn", &opts(), &map(&[]), None).expect("the root loads");
         let last = program
             .functions
@@ -1738,7 +1739,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         files.insert("std/json.vyrn".to_string(), wrote);
-        let root = "fn main() -> Int64 {\n    print(toJson(1))\n    return 0\n}\n";
+        let root = "fn main() -> Int64 {\n    print(toJson(1))\n    return 0\n}\nimport { print } from \"std/io\"\n";
         let ds = vyrn_lower::load(
             root,
             "main.vyrn",

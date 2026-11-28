@@ -1,5 +1,7 @@
 // Tagged templates.
 
+import { print } from "std/io"
+
 fn sql(parts: Array<String>, values: Array<Value>) -> String {
     let mut out = ""
     let mut i = 0

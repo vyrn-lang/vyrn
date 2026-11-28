@@ -11,3 +11,4 @@ export fn run() -> Int64 {
     grow(ys)
     return helper(Cfg { n: 1 }.n)
 }
+import { print } from "std/io"

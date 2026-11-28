@@ -1,5 +1,7 @@
 // Inline field refinements beside a record-level `where`.
 
+import { print } from "std/io"
+
 type User = {
     name: String where value.byteLength >= 3,
     age: Int64 where value >= 18,

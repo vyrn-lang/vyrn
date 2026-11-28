@@ -1,5 +1,7 @@
 // A type alias resolves wherever an annotation is read.
 
+import { print } from "std/io"
+
 type IntMap = Map<String, Int64>
 
 type Nums = Array<Int64>

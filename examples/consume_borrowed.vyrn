@@ -1,5 +1,7 @@
 // Refused on purpose: a borrowed value passed to a `consume` parameter.
 
+import { print } from "std/io"
+
 fn take(xs: consume Array<Int64>) -> Int64 {
     let n = xs.length
     drop xs

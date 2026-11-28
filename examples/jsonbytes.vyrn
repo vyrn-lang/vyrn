@@ -1,5 +1,8 @@
 // The exact bytes `toJson` produces.
 
+import { print } from "std/io"
+import { assertEq } from "std/assert"
+
 type Esc = { s: String }
 
 type Nums = {

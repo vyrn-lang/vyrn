@@ -17,3 +17,4 @@ let present = m.has(Point { x: 1, y: 2 })
 let gone = m.remove(Point { x: 1, y: 2 })
 for k in m.keys() { print("\{k.x}") }
 return hit + m.length }
+import { print } from "std/io"

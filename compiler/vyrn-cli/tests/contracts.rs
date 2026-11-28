@@ -116,6 +116,7 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// Builds the fixture tree, runs it, and returns stdout.
@@ -267,6 +268,7 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"
 "#,
     )
     .unwrap();
@@ -376,7 +378,7 @@ fn contract_of_is_comptime_only_and_has_no_native_lowering() {
          let c = contractOf(P)\n\
          print(c.name)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn()
@@ -436,6 +438,7 @@ fn main() -> Int64 {
     print("matched=" + shapedMatch().toString())
     return 0
 }
+import { print } from "std/io"
 "#;
 
 fn run_alt(tag: &str, module: &str) -> String {

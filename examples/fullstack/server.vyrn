@@ -13,6 +13,7 @@ import { rpc } from "std/rpc"
 import { rpcHandle } from rpc("./server/api")
 import { pages } from "std/ui"
 import { route } from pages("./server/pages")
+import { print } from "std/io"
 
 fn handle(req: Request) -> Response {
     return match rpcHandle(req) {

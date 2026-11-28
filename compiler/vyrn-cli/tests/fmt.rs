@@ -165,7 +165,7 @@ fn a_brace_inside_an_open_bracket_indents_one_level() {
     let dir = scratch("brace-in-bracket");
     let file = dir.join("a.vyrn");
     let src =
-        "fn main() -> Int64 {\n    print(match 1 {\n        _ => \"x\",\n    })\n    return 0\n}\n";
+        "fn main() -> Int64 {\n    print(match 1 {\n        _ => \"x\",\n    })\n    return 0\n}\nimport { print } from \"std/io\"\n";
     std::fs::write(&file, src).unwrap();
     let out = vyrn()
         .arg("fmt")

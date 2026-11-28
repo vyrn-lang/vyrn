@@ -1,6 +1,8 @@
 // The string predicates and `slice`.
 
 import { byteLengthV, SliceError, contains, endsWith, slice, startsWith } from "std/strpred"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn bit(b: Bool) -> String {
     return if b { "1" } else { "0" }

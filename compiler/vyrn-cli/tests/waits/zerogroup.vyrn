@@ -13,3 +13,4 @@ fn main() -> Int64 {
     print("done")
     return rs.length
 }
+import { print } from "std/io"

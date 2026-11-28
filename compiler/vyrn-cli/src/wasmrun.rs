@@ -1208,6 +1208,14 @@ fn main() -> Int64 {
                     "std/hash.vyrn".to_string(),
                     include_str!("../../../std/hash.vyrn").to_string(),
                 ),
+                (
+                    "std/assert.vyrn".to_string(),
+                    include_str!("../../../std/assert.vyrn").to_string(),
+                ),
+                (
+                    "std/io.vyrn".to_string(),
+                    include_str!("../../../std/io.vyrn").to_string(),
+                ),
             ]
             .into_iter()
             .collect(),

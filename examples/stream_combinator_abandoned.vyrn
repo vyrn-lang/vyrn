@@ -1,5 +1,6 @@
 // Refused on purpose: a stream passed through a combinator and never disposed.
 import { map, filter, take } from "std/stream"
+import { print } from "std/io"
 
 fn feed() -> Stream<Int64> {
     let xs: Array<Int64> = [1, 2, 3]

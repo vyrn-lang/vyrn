@@ -16,3 +16,4 @@ fn via(cb: fn() -> Unit) -> Int64 {
 fn main() -> Int64 {
     return via(named)
 }
+import { print } from "std/io"

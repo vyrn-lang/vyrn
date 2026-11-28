@@ -22,3 +22,4 @@ test "a trap in a holder leaves its held task running" {
     await sleep(30)
     assert(ran)
 }
+import { panic, assert } from "std/assert"

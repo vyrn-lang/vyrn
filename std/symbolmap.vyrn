@@ -18,6 +18,7 @@
 
 import { Json, JsonField, copyJsonFields, emit } from "std/json"
 import { fnv1aStr } from "std/hash"
+import { assert, assertEq } from "std/assert"
 
 /// One mapped symbol. `origin` is the `Origin` reflection handed the generator,
 /// not one the generator reconstructed.

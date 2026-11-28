@@ -1,5 +1,8 @@
 // A `lazy` record field.
 
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
+
 let mut loads = 0
 
 type Book = { title: String, body: lazy String }

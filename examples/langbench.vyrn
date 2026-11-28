@@ -3,6 +3,7 @@
 import { joinWith, split } from "std/strings"
 import { Json, JsonField, emit } from "std/json"
 import { parseJson } from "std/jsonread"
+import { print } from "std/io"
 
 fn keyList(n: Int64, prefix: String) -> Array<String> {
     let mut out: Array<String> = []

@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // Two protocols declare `area`, so `s.area()` on a `Square` is ambiguous.
 // `s::P.area()` names the protocol whose method it calls, with that
 // protocol's capabilities: `Solid` consumes its tag and `Named` reads it.

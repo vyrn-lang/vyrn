@@ -7,6 +7,7 @@ import { hrefOf } from "./nav"
 import { blob } from "./repo"
 import { blurbFrom } from "./meta"
 import { Markup, markupString } from "std/html"
+import { assert, assertEq } from "std/assert"
 
 export type ApiEntry = { name: String, kind: String, sig: Markup, prose: Markup, line: Int64 }
 

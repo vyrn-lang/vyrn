@@ -12,6 +12,7 @@ import { BookView, TagCount, Labels } from "../shared/types"
 import { componentsThemed } from "std/vyx"
 import { shelfApp, bookCard } from componentsThemed("../app/widgets", "../theme.json")
 import { Html, toHtmlString, diff } from "std/html"
+import { assertEq } from "std/assert"
 
 /// An unvalidated mirror of AddBookReq — constructing it never traps, so a bad
 /// draft can be encoded and run through fromJson to surface Issues instead.

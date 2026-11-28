@@ -1,5 +1,7 @@
 // The `modify` capability.
 
+import { print } from "std/io"
+
 type Counter = { value: Int64, hits: Int64 }
 
 fn bump(c: modify Counter, by: Int64) {

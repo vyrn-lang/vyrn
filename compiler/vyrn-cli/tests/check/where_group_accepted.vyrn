@@ -27,3 +27,4 @@ fn main() -> Int64 {
     print(exitOwned(Some(3)) ?? 0)
     return 0
 }
+import { print } from "std/io"

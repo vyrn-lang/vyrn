@@ -30,7 +30,7 @@ fn runs_passing_and_failing_tests_with_exact_output() {
          }\n\
          test \"mismatch message\" {\n\
          \x20   assertEq(3 + 4, 8)\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\nimport { assert, assertEq } from \"std/assert\"\n",
     )
     .unwrap();
     let out = vyrn().arg("test").arg(&file).output().unwrap();
@@ -51,7 +51,7 @@ fn all_passing_exits_zero() {
     let file = dir.join("t.vyrn");
     std::fs::write(
         &file,
-        "test \"a\" { assert(true) }\ntest \"b\" { assertEq(2, 2) }\n",
+        "test \"a\" { assert(true) }\ntest \"b\" { assertEq(2, 2) }\nimport { assert, assertEq } from \"std/assert\"\n",
     )
     .unwrap();
     let out = vyrn().arg("test").arg(&file).output().unwrap();
@@ -71,7 +71,7 @@ fn name_filter_selects_a_subset() {
         &file,
         "test \"alpha\" { assert(true) }\n\
          test \"beta\" { assert(true) }\n\
-         test \"alphabet\" { assert(true) }\n",
+         test \"alphabet\" { assert(true) }\nimport { assert } from \"std/assert\"\n",
     )
     .unwrap();
     let out = vyrn()
@@ -92,7 +92,11 @@ fn name_filter_selects_a_subset() {
 fn a_name_filter_that_selects_nothing_prints_no_tests() {
     let dir = scratch("filter-none");
     let file = dir.join("t.vyrn");
-    std::fs::write(&file, "test \"a\" { assert(true) }\n").unwrap();
+    std::fs::write(
+        &file,
+        "test \"a\" { assert(true) }\nimport { assert } from \"std/assert\"\n",
+    )
+    .unwrap();
     let out = vyrn()
         .arg("test")
         .arg(&file)
@@ -120,7 +124,7 @@ fn a_file_may_have_both_tests_and_a_main() {
     std::fs::write(
         &file,
         "test \"t\" { assertEq(6 * 7, 42) }\n\
-         fn main() -> Int64 { print(99) return 0 }\n",
+         fn main() -> Int64 { print(99) return 0 }\nimport { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n",
     )
     .unwrap();
     let run = vyrn().arg("run").arg(&file).output().unwrap();
@@ -141,7 +145,7 @@ fn test_bodies_are_stripped_from_emitted_ir() {
     std::fs::write(
         &file,
         "test \"UNIQUE_TEST_MARKER\" { let s = \"SECRET_IN_TEST_BODY\" print(s.byteLength) }\n\
-         fn main() -> Int64 { print(1) return 0 }\n",
+         fn main() -> Int64 { print(1) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn().arg("emit-wat").arg(&file).output().unwrap();
@@ -174,7 +178,7 @@ fn an_imported_modules_tests_belong_to_that_module() {
         &main,
         "import { two } from \"./lib\"\n\
          fn main() -> Int64 { return two() }\n\
-         test \"two\" { assertEq(two(), 2) }\n",
+         test \"two\" { assertEq(two(), 2) }\nimport { assertEq } from \"std/assert\"\n",
     )
     .unwrap();
 
@@ -212,6 +216,7 @@ fn a_gen_fn_that_calls_a_generator_does_not_fail_the_build() {
              print(\"ok\")
              return 0
          }
+import { print } from \"std/io\"
 ",
     )
     .unwrap();
@@ -240,6 +245,7 @@ fn a_gen_fn_that_calls_a_generator_does_not_fail_the_build() {
              print(viaHelper())
              return 0
          }
+import { print } from \"std/io\"
 ",
     )
     .unwrap();

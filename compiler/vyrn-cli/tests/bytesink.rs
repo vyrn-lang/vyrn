@@ -28,7 +28,11 @@ fn hostile_program(sink: &str) -> String {
 fn write_stdout_carries_every_byte() {
     let dir = scratch("bytesink-stdout");
     let src = dir.join("hostile.vyrn");
-    std::fs::write(&src, hostile_program("writeStdout(raw)")).unwrap();
+    std::fs::write(
+        &src,
+        common::with_imports(&hostile_program("writeStdout(raw)")),
+    )
+    .unwrap();
 
     let out = vyrn()
         .args(["run", src.to_str().unwrap()])
@@ -52,7 +56,7 @@ fn write_file_bytes_carries_every_byte() {
     // working directory, so it refuses an absolute path.
     let sink = "match writeFileBytes(\"hostile.bin\", raw) \
                 { Ok(d) => print(\"wrote\"), Err(w) => print(w) }";
-    std::fs::write(&src, hostile_program(sink)).unwrap();
+    std::fs::write(&src, common::with_imports(&hostile_program(sink))).unwrap();
 
     let out = vyrn()
         .current_dir(&*dir)
@@ -84,7 +88,7 @@ fn a_byte_write_does_not_change_what_print_does_after_it() {
          print(\"before\")\n    \
          writeStdout(mid)\n    \
          print(\"after\")\n    \
-         return 0\n}\n",
+         return 0\n}\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 

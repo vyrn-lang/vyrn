@@ -2,6 +2,7 @@
 
 import { wantsHelp } from "std/cli"
 import { parseServe, helpServe } from "./lib/serve"
+import { print } from "std/io"
 
 logging { level: error, sink: stderr }
 

@@ -1,6 +1,8 @@
 // A literal of a record refinement type that fails its `where` clause as a part of a
 // heap array traps with the same words as a bound one.
 
+import { print } from "std/io"
+
 type Tag = { name: String, n: Int64 } where n > 0
 
 fn rt(n: Int64) -> Int64 {

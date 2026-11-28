@@ -5,5 +5,5 @@
 
 /// Writes `x` and a newline to standard output: a number, a `Bool`, a
 /// `String`, or a value whose type has `impl Show`.
-export fn print<T: Show>(x: T) {
+export fn print<T>(x: T) {
 }

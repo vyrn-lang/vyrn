@@ -1,6 +1,8 @@
 // A `consume` parameter taken apart on one path out of a `for` loop: the exit
 // edge and each `break` that did not take `g.x` release it, as an `if` arm would.
 
+import { print } from "std/io"
+
 type Parts = { x: String, z: String }
 
 fn eat(v: consume String) -> Int64 {

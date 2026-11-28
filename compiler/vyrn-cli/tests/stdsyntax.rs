@@ -62,6 +62,7 @@ fn main() -> Int64 {
     print(say("syntax S // c\nexpect ^E\n"))
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]

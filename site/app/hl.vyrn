@@ -1,6 +1,7 @@
 import { substring, split } from "std/strings"
 import { escapeHtml } from "./code"
 import { quotedList, branch, lookup } from "./gensrc"
+import { assertEq } from "std/assert"
 
 type Piece = { id: String, src: String }
 

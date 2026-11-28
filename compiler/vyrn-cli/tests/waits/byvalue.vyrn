@@ -20,3 +20,4 @@ fn main() -> Int64 {
     print(await pair(x -> x * 10))
     return 0
 }
+import { print } from "std/io"

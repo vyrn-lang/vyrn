@@ -76,7 +76,7 @@ test("a floating box's classes are styled only under .intel, so no shell rule re
   assert.deepEqual(leaks, []);
 });
 
-const PUSHED = 'fn main() -> Int64 {\n    print("hello")\n    let xs = [1, 2]\n    xs.push(3)\n    return 0\n}\n';
+const PUSHED = 'fn main() -> Int64 {\n    print("hello")\n    let xs = [1, 2]\n    xs.push(3)\n    return 0\n}\nimport { print } from "std/io"\n';
 
 test("the hover box shows each name of the buffer that resolves, a builtin function included", () => {
   assert.match(hoverHtml(play, PUSHED, 1, 4, []), /<pre class="sig">.*main/);

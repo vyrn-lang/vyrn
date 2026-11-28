@@ -1,5 +1,7 @@
 // fannkuch-redux with the permutation in a record.
 
+import { print } from "std/io"
+
 let order = 7
 
 type Fold = { checksum: Int64, maxflips: Int64 }

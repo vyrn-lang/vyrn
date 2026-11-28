@@ -24,14 +24,14 @@ fn a_negated_literal_gets_the_expected_type_its_positive_does() {
     for ty in ["Float32", "Float64", "Int64", "Int32", "Int16", "Int8"] {
         let lit = if ty.starts_with("Float") { "0.5" } else { "7" };
         let pos = check(&format!(
-            "fn main() -> Int64 {{ let a: {ty} = {lit}  print(a) return 0 }}\n"
+            "fn main() -> Int64 {{ let a: {ty} = {lit}  print(a) return 0 }}\nimport {{ print }} from \"std/io\"\n"
         ));
         assert!(
             pos.trim() == "ok" || pos.trim().is_empty(),
             "{ty}: the POSITIVE literal should check — if this fails the test proves nothing:\n{pos}"
         );
         let neg = check(&format!(
-            "fn main() -> Int64 {{ let a: {ty} = -{lit}  print(a) return 0 }}\n"
+            "fn main() -> Int64 {{ let a: {ty} = -{lit}  print(a) return 0 }}\nimport {{ print }} from \"std/io\"\n"
         ));
         assert!(
             !neg.contains("declared") && !neg.contains("but initializer is"),

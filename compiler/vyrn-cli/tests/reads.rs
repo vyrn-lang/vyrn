@@ -33,7 +33,7 @@ fn main() -> Int64 {
     return 0
 }
 test \"a doubles\" { assertEq(a(), 2) }
-";
+import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
 
 /// The edit to the root: it declares `half`.
 const HALF: &str = "fn half(x: Int64) -> Int64 { return x / 2 }\n";

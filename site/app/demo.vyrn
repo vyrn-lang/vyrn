@@ -1,5 +1,6 @@
 import { fieldsOf, itemsOf, fieldAt, tagOf } from "std/jsondec"
 import { readData } from "./history"
+import { assert, assertEq } from "std/assert"
 
 export type DemoStep = { id: String, title: String, cmd: String, out: String, note: String }
 

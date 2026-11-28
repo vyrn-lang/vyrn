@@ -1,6 +1,8 @@
 // Typed translations on generator imports.
 import { i18n } from "std/i18n"
 import { t, transKey, setLocale, Locale, TransKey, tCartItems, tGreeting, tStatus } from i18n("./locales")
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 type NavSection = String where value =~ "home|settings"
 

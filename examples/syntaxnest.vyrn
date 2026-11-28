@@ -3,6 +3,7 @@
 
 import { syntax } from "std/syntax"
 import { parseDocument, Nest, Sum } from syntax("./syntaxnest.syntax")
+import { print } from "std/io"
 
 /// A sum as the text it came from, with no trivia.
 fn sum(s: Sum) -> String {

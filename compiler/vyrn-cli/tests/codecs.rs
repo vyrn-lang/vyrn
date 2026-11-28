@@ -287,6 +287,7 @@ fn dec(x: String, label: String) {
     print(label + " b64D " + opt(base64Decode(x)))
     print(label + " urlD " + opt(urlDecode(x)))
 }
+import { print } from "std/io"
 "#;
 
 fn corpus_program(enc: &[String], dec: &[String]) -> String {
@@ -454,6 +455,7 @@ fn main() -> Int64 {
     print(startsWith("hello", "he"))
     return 0
 }
+import { print } from "std/io"
 "#;
     let dir = common::scratch("m4c-collide");
     let file = dir.join("main.vyrn");

@@ -1,5 +1,7 @@
 // A sum inside a sum.
 
+import { print } from "std/io"
+
 fn wrapOpt(x: consume Option<String>) -> Option<Option<String>> {
     return Some(x)
 }

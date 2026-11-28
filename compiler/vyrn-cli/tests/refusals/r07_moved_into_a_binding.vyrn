@@ -5,3 +5,4 @@ fn main() -> Int64 {
     print(s.byteLength + t.byteLength)
     return 0
 }
+import { print } from "std/io"

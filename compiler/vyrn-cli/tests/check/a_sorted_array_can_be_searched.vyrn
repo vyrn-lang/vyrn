@@ -11,3 +11,4 @@ fn main() -> Int64 {
     print(older[0].name)
     return lowerBound<ByAge>(sort<ByAge>(ps), p) + lowerBound<ByAge>(byAgeThenName, p)
 }
+import { print } from "std/io"

@@ -1,6 +1,8 @@
 // `?` on a user type through the `Fallible` protocol.
 
 import { Fallible } from "std/fallible"
+import { print } from "std/io"
+import { panic } from "std/assert"
 
 type Http = enum {
     Body(String),

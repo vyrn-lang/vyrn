@@ -1,5 +1,7 @@
 // Refused on purpose: an impl method the protocol does not declare.
 
+import { print } from "std/io"
+
 type Sq = { side: Int64 }
 
 protocol Shape {

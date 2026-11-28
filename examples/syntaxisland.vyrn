@@ -3,6 +3,7 @@
 
 import { syntax } from "std/syntax"
 import { Block, Item, Row, parseDocument } from syntax("./syntaxisland.syntax")
+import { print } from "std/io"
 
 fn say(row: Row) -> String {
     return match row {

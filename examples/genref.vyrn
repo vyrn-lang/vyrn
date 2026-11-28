@@ -1,6 +1,7 @@
 // Generational handles from `std/slots`.
 
 import { Slots, Handle, newSlots, insert, remove, get, alive } from "std/slots"
+import { print } from "std/io"
 
 fn bump(nums: modify Slots<Int64>, h: Handle<Int64>) -> Int64 {
     nums[h] = nums[h] + 1 // mutate through a handle passed by value

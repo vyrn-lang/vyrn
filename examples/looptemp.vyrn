@@ -1,5 +1,7 @@
 // A `for` over an unnamed temporary, twice in one body.
 
+import { print } from "std/io"
+
 fn mk(t: String) -> Array<String> {
     return [t.copy(), t.copy()]
 }

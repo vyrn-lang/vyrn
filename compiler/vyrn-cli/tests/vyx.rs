@@ -868,7 +868,7 @@ export gen fn Glyph(attrs: String, file: String, line: Int64, col: Int64) -> Cod
 const BADGE_APP: &str = "import { components } from \"std/vyx\"\n\
      import { badge } from components(\"./comp\")\n\
      import { toHtmlString } from \"std/html\"\n\
-     fn main() -> Int64 { print(toHtmlString(badge())) return 0 }\n";
+     fn main() -> Int64 { print(toHtmlString(badge())) return 0 }\nimport { print } from \"std/io\"\n";
 
 /// A scratch project with the toy provider and one `Badge.vyx` template body.
 fn provider_project(tag: &str, template: &str) -> PathBuf {
@@ -1368,7 +1368,7 @@ const STYLED_APP: &str = "import { components } from \"std/vyx\"\n\
      print(joinWith(vyxCss(), \"\"))\n\
      print(toHtmlString(widget()))\n\
      return 0\n\
-     }\n";
+     }\nimport { print } from \"std/io\"\n";
 
 #[test]
 fn a_style_block_scopes_its_rules_and_its_elements() {

@@ -5,6 +5,8 @@
 import { monotonic } from "std/time"
 import { Json, JsonField, emit } from "std/json"
 import { parseJson } from "std/jsonread"
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
 
 /// The minimum of a non-empty sample array.
 export fn minOf(xs: Array<Int64>) -> Int64 {

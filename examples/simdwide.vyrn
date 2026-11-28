@@ -1,5 +1,7 @@
 // `F64x2`.
 
+import { print } from "std/io"
+
 fn lanes(v: F64x2) {
     print(v.lane(0))
     print(v.lane(1))

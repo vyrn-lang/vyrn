@@ -129,6 +129,7 @@ import { lineAt } from "std/text"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as vx from syntax("./vyx.syntax")
 import * as say from catalogue("./vyx.errors")
+import { assert, assertEq } from "std/assert"
 
 /// What a components module exports: one view per component, each returning
 /// `Html`. View names are the application's, so the contract is open. Every
@@ -1200,6 +1201,7 @@ export type VyxTemplate = { nodes: Array<vx.VyxNode>, err: String }
 ///
 /// ```vyrn
 /// import { outline } from "./outline"
+/// import { print } from "std/io"
 /// import { outlineOf } from outline("<template>\n<ul>\n  <li :class=\"c\">{{ x }}</li>\n</ul>\n</template>")
 ///
 /// fn main() -> Int64 {

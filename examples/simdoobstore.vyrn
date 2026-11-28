@@ -1,5 +1,7 @@
 // A vector store at a negative index traps.
 
+import { print } from "std/io"
+
 fn idx(n: Int64) -> Int64 {
     return n
 }

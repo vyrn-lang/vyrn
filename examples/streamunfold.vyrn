@@ -1,5 +1,6 @@
 // The pull representation of a stream.
 import { Cursor, cursorGet, cursorSet, unfold, map, filter, take } from "std/stream"
+import { print } from "std/io"
 
 let mut steps = 0
 

@@ -3,6 +3,7 @@
 
 import { syntax, SyntaxError } from "std/syntax"
 import { parseDocument, Document, Json, Member, Row } from syntax("./syntaxjson.syntax")
+import { print } from "std/io"
 
 fn say(row: Row) -> String {
     return match row {

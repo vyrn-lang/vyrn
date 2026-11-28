@@ -1,5 +1,6 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
 import { el, text, cls, attr, on, keyed, empty, toHtmlString, Html, Attr, Sub } from "std/html"
+import { print } from "std/io"
 
 let mut count: Int64 = 0
 let mut ticks: Int64 = 0

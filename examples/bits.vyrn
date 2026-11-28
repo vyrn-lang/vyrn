@@ -1,5 +1,7 @@
 // Bitwise operators on the sized integer types.
 
+import { print } from "std/io"
+
 fn dynamicWidth() -> Int64 {
     return 64
 }

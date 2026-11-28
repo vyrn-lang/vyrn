@@ -146,7 +146,7 @@ fn main() -> Int64 {
     print(word(7))
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 /// An edit to the source after the run makes the profile stale: one line says so, and no row
 /// carries a count.

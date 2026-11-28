@@ -1,6 +1,7 @@
 // A lambda that captures a `fn`-typed parameter.
 
 import { map } from "std/arrays"
+import { print } from "std/io"
 
 fn twice(n: Int64) -> Int64 {
     return n * 2

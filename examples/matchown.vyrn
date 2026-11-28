@@ -1,5 +1,7 @@
 // Who owns a payload that leaves its arm, and a scrutinee no arm kept.
 
+import { print } from "std/io"
+
 type Node = enum {
     Leaf(Int64),
     Bunch(Array<Int64>, String) }

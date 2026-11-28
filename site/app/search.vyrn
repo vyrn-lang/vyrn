@@ -7,6 +7,7 @@ import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
 import { hrefOf } from "./nav"
 import { substring, replace } from "std/strings"
 import { startsWith, contains } from "std/strpred"
+import { assert, assertEq } from "std/assert"
 
 /// One-byte keys keep the index small; `widgets.js` is the only reader.
 export type FindRow = { s: String, t: String, u: String, d: String }

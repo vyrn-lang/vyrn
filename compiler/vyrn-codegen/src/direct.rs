@@ -16952,6 +16952,9 @@ mod tests {
                 // The runtime's `intStr` makes a `String` from bytes, whose check is
                 // `std/text`'s, so every linked program needs the module.
                 ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
+                // The runtime imports `panic`, and a program imports `print`.
+                ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
+                ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))

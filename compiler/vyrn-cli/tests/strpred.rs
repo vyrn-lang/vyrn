@@ -58,35 +58,35 @@ fn substring_names_the_offset_it_refused() {
             "hello",
             "3",
             "2",
-            "error: substring: byte offset 2 is out of range for a String of 5 bytes (std/strings.vyrn:54)",
+            "error: substring: byte offset 2 is out of range for a String of 5 bytes (std/strings.vyrn:55)",
         ),
         (
             "oob_end_past_len",
             "hello",
             "0",
             "6",
-            "error: substring: byte offset 6 is out of range for a String of 5 bytes (std/strings.vyrn:54)",
+            "error: substring: byte offset 6 is out of range for a String of 5 bytes (std/strings.vyrn:55)",
         ),
         (
             "oob_negative_start",
             "hello",
             "-1",
             "2",
-            "error: substring: byte offset -1 is out of range for a String of 5 bytes (std/strings.vyrn:54)",
+            "error: substring: byte offset -1 is out of range for a String of 5 bytes (std/strings.vyrn:55)",
         ),
         (
             "split_end_in_2byte",
             "héllo",
             "0",
             "2",
-            "error: substring: byte offset 2 is inside a multi-byte UTF-8 character (std/strings.vyrn:57)",
+            "error: substring: byte offset 2 is inside a multi-byte UTF-8 character (std/strings.vyrn:58)",
         ),
         (
             "split_both_in_3byte",
             "日本語",
             "1",
             "2",
-            "error: substring: byte offset 1 is inside a multi-byte UTF-8 character (std/strings.vyrn:57)",
+            "error: substring: byte offset 1 is inside a multi-byte UTF-8 character (std/strings.vyrn:58)",
         ),
     ] {
         let path = dir.join(format!("{name}.vyrn"));
@@ -96,7 +96,7 @@ fn substring_names_the_offset_it_refused() {
              \x20   print(\"before\")\n\
              \x20   print(substring(\"{literal}\", {start}, {end}))\n\
              \x20   return 0\n\
-             }}\n"
+             }}\nimport {{ print }} from \"std/io\"\n"
         );
         std::fs::write(&path, src).unwrap();
         let out = vyrn().arg("run").arg(&path).output().expect("vyrn run");

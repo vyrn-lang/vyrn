@@ -2,6 +2,8 @@
 // a positive width by the width and by the array's length, and `mid` states
 // that its `lo` is in range, so `lo + q` is an exact sum the prover reads.
 
+import { print } from "std/io"
+
 fn half(d: Int64 where value >= 1, n: Int64 where value >= d) -> Int64 where value >= 0 && value < d && value < n {
     return d / 2
 }

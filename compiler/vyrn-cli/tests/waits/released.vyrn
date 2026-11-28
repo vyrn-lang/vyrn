@@ -12,3 +12,4 @@ fn main() -> Int64 {
     print("main ends")
     return 3
 }
+import { print } from "std/io"

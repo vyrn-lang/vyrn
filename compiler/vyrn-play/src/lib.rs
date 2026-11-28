@@ -997,7 +997,7 @@ mod tests {
     #[test]
     fn a_program_that_calls_the_standard_library_compiles_to_a_module() {
         let bytes = compile_result(
-            "import { joinWith } from \"std/strings\"\n\
+            "import { joinWith } from \"std/strings\"\nimport { print } from \"std/io\"\n\
              fn main() -> Int64 {\n    print(joinWith([\"a\", \"b\"], \"-\"))\n    return 0\n}\n",
             &Project::default(),
         );
@@ -1065,7 +1065,8 @@ mod tests {
     }
 
     /// The `main` that `site/app/guidecode.vyrn` appends to every block.
-    const MAIN_TAIL: &str = "\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n";
+    const MAIN_TAIL: &str =
+        "\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n";
 
     /// Every guide program with [`MAIN_TAIL`] appended, skipping what
     /// `guidePlayable` skips: a block importing a sibling, and one with no `demo`.

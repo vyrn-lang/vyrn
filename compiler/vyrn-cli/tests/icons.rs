@@ -76,7 +76,7 @@ fn a_generator_reads_a_manifest_aliased_collection() {
         "import { icons } from \"std/icons\"\n\
          import * as ic from icons(\"coll\", \"mark\")\n\
          import { toHtmlString } from \"std/html\"\n\
-         fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\n",
+         fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\nimport { print } from \"std/io\"\n",
     );
     let out = run_ok(&dir, &["run"]);
     assert_eq!(
@@ -156,7 +156,7 @@ fn re_pinning_a_collection_misses_the_generator_cache() {
         "import { icons } from \"std/icons\"\n\
          import * as ic from icons(\"coll\", \"mark\")\n\
          import { toHtmlString } from \"std/html\"\n\
-         fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\n",
+         fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\nimport { print } from \"std/io\"\n",
     );
 
     let manifest = |target: &str| {
@@ -212,7 +212,7 @@ fn a_pinned_remote_collection_reads_offline_from_the_vendor() {
         "import { icons } from \"std/icons\"\n\
          import * as ic from icons(\"coll\", \"mark\")\n\
          import { toHtmlString } from \"std/html\"\n\
-         fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\n",
+         fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\nimport { print } from \"std/io\"\n",
     );
     let out = run_ok(&dir, &["run", "--offline"]);
     assert!(out.contains("<a/>"), "{out}");
@@ -262,7 +262,7 @@ fn two_collections_in_one_program_and_a_misspelled_glyph() {
          \x20   print(toHtmlString(a.mark()))\n\
          \x20   print(toHtmlString(b.mark()))\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = run_ok(&dir, &["run"]);
     assert!(out.contains("<a/>") && out.contains("<b/>"), "{out}");

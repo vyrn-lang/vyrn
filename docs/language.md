@@ -7,6 +7,8 @@ This is the reference for writing Vyrn. It states each rule once, with a short e
 A program is a `.vyrn` file with a `main` that returns the exit code. `print`, which a program imports from `std/io`, writes one line to standard output.
 
 ```vyrn
+import { print } from "std/io"
+
 fn main() -> Int64 {
     print("hello, world")
     return 0
@@ -78,6 +80,7 @@ An annotation whose name is an imported `gen fn g(t: TypeCode, iface: ModuleInte
 
 ```vyrn
 import { describe } from "./describe"
+import { print } from "std/io"
 
 @describe("pt")
 type Point = { x: Int64, y: Int64 }
@@ -151,6 +154,8 @@ Offsets in every string function are byte offsets. [std/strings](std.md#text) ho
 `\{expr}` inside a string literal inserts the rendered value. `{` and `}` on their own are ordinary characters.
 
 ```vyrn
+import { print } from "std/io"
+
 print("\{w} by \{h} is \{w * h}")
 ```
 
@@ -417,6 +422,8 @@ fn makeAdder(n: Int64) -> Transform {
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
 
 ```vyrn
+import { print } from "std/io"
+
 type Book = { title: String, body: lazy String }
 let b = Book { title: "Dune", body: () -> loadBody(1) }
 print(b.body)   // runs loadBody here
@@ -533,6 +540,8 @@ let text = match s {
 `if let` reads one variant and ignores the others. `while let` loops while the pattern matches, and evaluates its scrutinee once per turn.
 
 ```vyrn
+import { print } from "std/io"
+
 if let Some(at) = indexOf(haystack, needle) {
     print("found at \{at}")
 } else {
@@ -849,6 +858,8 @@ A call below the threshold is removed at compile time. The default threshold is 
 A `test` block sits beside the code it tests. `vyrn test` runs the root module's blocks; `vyrn run` and `vyrn build` check them and then strip them, so a shipped program contains none.
 
 ```vyrn
+import { assert, assertEq } from "std/assert"
+
 test "clamp holds the bounds" {
     assertEq(clamp(99, 0, 10), 10)
     assert(clamp(7, 0, 10) == 7)

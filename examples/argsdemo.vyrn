@@ -1,6 +1,7 @@
 // Every rule of std/args.
 
 import { cli, flag, opt, positionals, rest } from "std/args"
+import { print } from "std/io"
 
 fn showOpt(name: String, v: Option<String>) -> Int64 {
     if let Some(s) = v {

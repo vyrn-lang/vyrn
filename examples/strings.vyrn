@@ -20,6 +20,7 @@ import {
     joinWith,
     toHex,
 } from "std/strings"
+import { print } from "std/io"
 
 fn showIdx(label: String, o: Option<Int64>) -> Int64 {
     print(match o {

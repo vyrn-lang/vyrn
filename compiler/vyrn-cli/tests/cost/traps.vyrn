@@ -54,3 +54,5 @@ fn main() -> Int64 {
     print(doubled("a-a"))
     return 0
 }
+import { print } from "std/io"
+import { panic } from "std/assert"

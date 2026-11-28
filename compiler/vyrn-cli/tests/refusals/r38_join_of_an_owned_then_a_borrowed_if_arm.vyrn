@@ -8,3 +8,4 @@ fn main() -> Int64 {
     print(f(xs, false, 3))
     return 0
 }
+import { print } from "std/io"

@@ -1,5 +1,7 @@
 // Growable `Array<T>` and fixed-size `Array<T, N>`.
 
+import { print } from "std/io"
+
 fn weekdayLetters() -> Array<String, 3> {
     return ["Mon", "Tue", "Wed"]
 }

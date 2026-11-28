@@ -8,3 +8,4 @@ fn main() -> Int64 {
     let n = m.length
     for k in m.keys() { print(k) }
     return hit + n }
+import { print } from "std/io"

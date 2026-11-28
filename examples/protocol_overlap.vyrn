@@ -1,5 +1,7 @@
 // Refused on purpose: overlapping impls.
 
+import { print } from "std/io"
+
 protocol Show {
     fn show(self) -> String
 }

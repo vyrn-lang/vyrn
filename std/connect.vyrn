@@ -21,6 +21,7 @@ import { importBlock, procImports } from "std/imports"
 import { endsWith, startsWith } from "std/strpred"
 
 import { reportHere, Severity } from "std/diag"
+import { assertEq } from "std/assert"
 
 /// Uppercases the first ASCII byte: `getBook` gives `onGetBook` and `connectDoneGetBook`.
 fn connectCapFirst(s: String) -> String {

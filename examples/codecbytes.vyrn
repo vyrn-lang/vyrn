@@ -1,6 +1,8 @@
 // The codec builtins of `std/codecs`.
 
 import { base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode } from "std/codecs"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn asciiSweep() -> String {
     let mut b: Array<UInt8> = []

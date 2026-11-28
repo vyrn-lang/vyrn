@@ -1,6 +1,8 @@
 // The bit counts at both widths, signed and unsigned, on zero, one, the
 // extremes and a mixed pattern.
 
+import { print } from "std/io"
+
 fn main() -> Int64 {
     let z32: UInt32 = 0
     let one32: UInt32 = 1

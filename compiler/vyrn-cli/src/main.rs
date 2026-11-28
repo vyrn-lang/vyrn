@@ -970,7 +970,7 @@ fn scaffold(call: &Call) -> Outcome {
         "{{\n    \"name\": \"{name}\",\n    \"main\": \"src/main.vyrn\",\n    \"dependencies\": {{}}\n}}\n"
     );
     let main_vyrn =
-        format!("fn main() -> Int64 {{\n    print(\"hello from {name}\")\n    return 0\n}}\n");
+        format!("import {{ print }} from \"std/io\"\n\nfn main() -> Int64 {{\n    print(\"hello from {name}\")\n    return 0\n}}\n");
     let files: &[(&str, &str)] = &[
         ("vyrn.json", &manifest),
         ("src/main.vyrn", &main_vyrn),
@@ -1225,6 +1225,7 @@ struct ContractVerdict {
 /// The program [`contract_verdict`] compiles. Each stub's body is replaced by a
 /// reflection literal before the compile.
 const WHY_CONTRACT_SRC: &str = r#"import { checkContract, matchedMember } from "std/contract"
+import { print } from "std/io"
 
 fn whyContract() -> ContractInfo {
     return whyContract()
@@ -2559,6 +2560,8 @@ fn fmt_cmd(call: &Call) -> Outcome {
 const FROM_JSON_SRC: &str = r#"import { parseJson } from "std/jsonread"
 import { jsonToVon } from "std/von"
 import { substring } from "std/strings"
+import { print } from "std/io"
+import { panic } from "std/assert"
 
 fn convert(src: String, name: String, module: String) -> Result<String, String> {
     let j = parseJson(src)?
@@ -4110,6 +4113,7 @@ enum ServeAnswer {
 ///   [`serve_rewrite`] turns it into `vyrnServePark`, which boxes the producer
 ///   into module state for the host to pull a frame at a time.
 const SERVE_SHIM: &str = r#"
+import { panic as vyrnServePanic } from "std/assert"
 // ---- `vyrn serve`, appended by the CLI -------
 
 let mut vyrnServeMethod: String = ""
@@ -4144,7 +4148,7 @@ fn vyrnServeUnbox(a: Int64) -> Stream<String> {
 /// this.
 fn vyrnServePark(s: consume Stream<String>) {
     if vyrnServeLive != 0 {
-        panic("serveStream: this request already opened a stream")
+        vyrnServePanic("serveStream: this request already opened a stream")
     }
     vyrnServeLive = vyrnServeBox(s)
 }

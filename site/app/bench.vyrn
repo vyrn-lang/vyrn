@@ -4,6 +4,7 @@ import { contains } from "std/strpred"
 import { sortBy } from "std/arrays"
 import { parseFloat64 } from "std/num"
 import { ghBlob } from "./github"
+import { assert, assertEq } from "std/assert"
 
 /// Times in integer microseconds; -1 marks a field the reader could not cut.
 export type Measure = {

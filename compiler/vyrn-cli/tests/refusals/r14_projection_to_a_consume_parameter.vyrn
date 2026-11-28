@@ -10,3 +10,4 @@ fn main() -> Int64 {
     print(n + d.id)
     return 0
 }
+import { print } from "std/io"

@@ -223,6 +223,7 @@ jobs:
           vyrn="$PWD/$stage/${{ matrix.bin }}"
           "$vyrn" --version
           cat > hello.vyrn <<'EOF'
+          import { print } from "std/io"
           import { toUpper } from "std/strings"
 
           fn main() -> Int64 {

@@ -9,3 +9,4 @@ fn main() -> Int64 {
     print(Int64(s[idx(9)]))
     return 0
 }
+import { print } from "std/io"

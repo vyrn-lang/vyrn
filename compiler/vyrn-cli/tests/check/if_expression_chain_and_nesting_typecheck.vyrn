@@ -4,3 +4,4 @@ fn main() -> Int64 {
     let n = if true { if false { 1 } else { 2 } } else { 3 }
     print(tier(n))
     return n }
+import { print } from "std/io"

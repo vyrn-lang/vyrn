@@ -1,6 +1,7 @@
 // Refused on purpose: a generator reports an error.
 import { table } from "./lib/gen_table"
 import { columnCount } from table("./data/dupe.tbl")
+import { print } from "std/io"
 
 fn main() -> Int64 {
     print(columnCount())

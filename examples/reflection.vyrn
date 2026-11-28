@@ -1,5 +1,7 @@
 // `schemaOf<T>()` reads a `where` back.
 
+import { print } from "std/io"
+
 /// Age of an adult account holder.
 type Age = Int64 where value >= 18
 type Port = Int64 where value >= 1 && value <= 65535

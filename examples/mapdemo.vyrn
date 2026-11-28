@@ -1,5 +1,7 @@
 // `Map<String, V>`.
 
+import { print } from "std/io"
+
 type Count = Int64 where value >= 0
 
 type IntMap = Map<String, Int64>

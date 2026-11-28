@@ -7,6 +7,7 @@ import { ghBlob, ghRaw } from "./github"
 import { escapeHtml } from "./code"
 import { substring, indexOf, lastIndexOf, trim, lines, split, joinWith } from "std/strings"
 import { startsWith, contains } from "std/strpred"
+import { assertEq } from "std/assert"
 
 /// Returns `md` as HTML. `dir` is the README's directory from the repository
 /// root: a relative link resolves to the file's GitHub page, a relative image

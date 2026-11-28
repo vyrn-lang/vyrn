@@ -1,5 +1,7 @@
 // SHA-1 against the RFC 3174 vectors.
 import { sha1Hex } from "std/hash"
+import { print } from "std/io"
+import { panic } from "std/assert"
 
 fn check(name: String, msg: String, want: String) {
     let got = sha1Hex(msg)

@@ -1,6 +1,7 @@
 import { scale, Percent } from "./lib/mathutil"
 import { clamp } from "std/math"
 import { repeat, joinWith } from "std/strings"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     let half: Percent = 50

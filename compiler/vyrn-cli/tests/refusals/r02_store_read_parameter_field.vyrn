@@ -14,3 +14,4 @@ fn main() -> Int64 {
     print(n + out.length)
     return 0
 }
+import { print } from "std/io"

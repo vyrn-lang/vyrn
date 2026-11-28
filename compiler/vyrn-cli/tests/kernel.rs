@@ -526,7 +526,7 @@ fn copies(n: usize) -> String {
              }}\n    }}\n"
         );
     }
-    src + "    return acc\n}\n\nfn main() -> Int64 {\n    print(\"\\{f(true)}\")\n    return 0\n}\n"
+    src + "    return acc\n}\n\nfn main() -> Int64 {\n    print(\"\\{f(true)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n"
 }
 
 /// The kernel's row of `vyrn check --profile <file>`, in seconds.

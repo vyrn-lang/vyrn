@@ -1,6 +1,7 @@
 // Two record types with the same fields in different orders are interchangeable.
 
 import { Hashable } from "std/hash"
+import { print } from "std/io"
 
 type A = { x: Int64, y: Int64 }
 type B = { y: Int64, x: Int64 }

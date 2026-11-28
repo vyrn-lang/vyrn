@@ -1,6 +1,8 @@
 // The website hero's luminance field.
 import { sin, cos, floor } from "std/math"
 import { substring } from "std/strings"
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
 
 fn ramp() -> String {
     return ".:+=VYRN#$&"

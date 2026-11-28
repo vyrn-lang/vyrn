@@ -1,5 +1,6 @@
 import { startsWith, endsWith, contains } from "std/strpred"
 import { substring, indexOf, replace, trimEnd } from "std/strings"
+import { assert, assertEq } from "std/assert"
 
 export type PageMeta = { path: String, title: String, blurb: String }
 

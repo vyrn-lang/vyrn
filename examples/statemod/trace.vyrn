@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 /// A stateless leaf module: a `print` helper the stateful modules call from
 /// their initializers to make INIT ORDER observable. Being a leaf,
 /// `trace` initializes first — but it holds no state, so nothing prints for it.

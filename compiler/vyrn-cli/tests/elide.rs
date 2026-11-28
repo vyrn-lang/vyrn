@@ -14,7 +14,7 @@ fn program(src: &str, calls: &str) -> (Scratch, std::path::PathBuf) {
         "fn main() -> Int64 {{\n    let mut xs: Array<Int64> = []\n    xs.push(10)\n    \
          xs.push(20)\n    xs.push(30)\n{calls}\n    return 0\n}}\n"
     );
-    std::fs::write(&file, format!("{src}\n{main}")).unwrap();
+    std::fs::write(&file, common::with_imports(&format!("{src}\n{main}"))).unwrap();
     (dir, file)
 }
 
@@ -1987,7 +1987,7 @@ export fn pickAt(xs: Array<Int64>, i: Int64) -> Int64 {{
         let file = dir.join("p.vyrn");
         std::fs::write(
             &file,
-            format!(
+            common::with_imports(&format!(
                 "import {{ pickAt }} from \"std/text\"
 fn main() -> Int64 {{
     let xs: Array<Int64> = [10, 20, 30]
@@ -1995,7 +1995,7 @@ fn main() -> Int64 {{
     return 0
 }}
 "
-            ),
+            )),
         )
         .unwrap();
         let log = dir.join("counts.tsv");
@@ -4148,10 +4148,10 @@ fn chain(depth: usize, last: &str) -> String {
 fn modules(root: &str, files: &[(&str, &str)]) -> (Scratch, std::path::PathBuf) {
     let dir = scratch("elide");
     for (name, src) in files {
-        std::fs::write(dir.join(name), src).unwrap();
+        std::fs::write(dir.join(name), common::with_imports(src)).unwrap();
     }
     let file = dir.join("p.vyrn");
-    std::fs::write(&file, root).unwrap();
+    std::fs::write(&file, common::with_imports(root)).unwrap();
     (dir, file)
 }
 
@@ -8186,8 +8186,8 @@ fn why_proofs_names_the_source_of_each_premise() {
     let out = norm(&why.stdout);
     let lines = [
         "         d <= n                   parameter clause of `n`\n",
-        "         q < the value of line 10 result clause of `half`, at the call on line 10\n",
-        "         lo < hi                  test on line 17, true\n",
+        "         q < the value of line 12 result clause of `half`, at the call on line 12\n",
+        "         lo < hi                  test on line 19, true\n",
         "         hi <= xs.length          invariant the loop head inferred\n",
         "summary: 9 checks removed, 1 resting on an inferred fact\n",
     ];
@@ -8207,7 +8207,7 @@ fn why_proofs_uses_lists_the_checks_a_clause_pays_for() {
     };
     let half = uses("half");
     assert!(
-        norm(&half.stdout).contains("  mid  `lo + q < hi`  rests on q < the value of line 10\n")
+        norm(&half.stdout).contains("  mid  `lo + q < hi`  rests on q < the value of line 12\n")
     );
     let none = uses("nope");
     assert_eq!(none.status.code(), Some(1));
@@ -8328,7 +8328,7 @@ fn a_user_field_that_shares_a_name_leaves_the_reader_its_facts() {
              Valid(r) => print(r.a.toString()),\n        Invalid(e) => print(\"refused\"),\n    \
              }}\n    print(make().{field}.toString())\n    return 0\n}}\n"
         );
-        std::fs::write(&file, src).unwrap();
+        std::fs::write(&file, common::with_imports(&src)).unwrap();
         let log = dir.join("counts.tsv");
         let out = vyrn()
             .arg("run")
@@ -8419,7 +8419,7 @@ fn main() -> Int64 {
         let dir = scratch("elide");
         let file = dir.join("p.vyrn");
         let src = format!("{ty}\n{decl}\n{head}{body}    return 0\n}}\n");
-        std::fs::write(&file, &src).unwrap();
+        std::fs::write(&file, common::with_imports(&src)).unwrap();
         let (err, _) = run_oracle(&dir, &file, "peek");
         assert_eq!(err, "error: array index -1 out of bounds\n", "{src}");
     }

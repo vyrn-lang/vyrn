@@ -1,6 +1,7 @@
 // A binary tree over `std/slots`.
 
 import { Slots, Handle, newSlots, insert, remove } from "std/slots"
+import { print } from "std/io"
 
 type Tree = { value: Int64, left: Option<Handle<Tree>>, right: Option<Handle<Tree>> }
 

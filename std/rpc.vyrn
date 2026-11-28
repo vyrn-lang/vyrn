@@ -22,6 +22,7 @@ import { report, reportHere, Severity } from "std/diag"
 // content-hash cache invalidates the map with the code it describes.
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { contains, endsWith, slice, startsWith } from "std/strpred"
+import { panic, assert, assertEq } from "std/assert"
 
 /// What a procedure module may export. Open: procedure names are the
 /// application's vocabulary. The rule constrains only the return, and the rest

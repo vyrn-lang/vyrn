@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // `x.copy()` passed beside `x` as `modify`.
 fn append(a: modify Array<Int64>, b: Array<Int64>) {
     a.push(b.length)

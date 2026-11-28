@@ -1,6 +1,7 @@
 // A generator reports a diagnostic.
 import { table } from "./lib/gen_table"
 import { columnCount, columnNames } from table("./data/users.tbl")
+import { print } from "std/io"
 
 fn main() -> Int64 {
     print(columnCount())

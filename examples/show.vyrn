@@ -1,5 +1,7 @@
 // User types are interpolable.
 
+import { print } from "std/io"
+
 protocol Show {
     fn show(self) -> String
 }

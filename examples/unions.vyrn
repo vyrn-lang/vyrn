@@ -1,5 +1,7 @@
 // A union of refinement types written in source: the base, where one member's rule holds.
 
+import { print } from "std/io"
+
 type Port = Int64 where value >= 1 && value <= 65535
 type Age = Int64 where value >= 18 && value <= 150
 type Open = Port | Age

@@ -1,5 +1,7 @@
 // An Int64-keyed Map and a rolling-key counting loop.
 
+import { print } from "std/io"
+
 fn countRolling(seq: Array<UInt8>, k: Int64) -> Map<Int64, Int64> {
     let mut m: Map<Int64, Int64> = [:]
     if seq.length < k {

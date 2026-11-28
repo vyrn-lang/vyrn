@@ -19,3 +19,4 @@ fn main() -> Int64 {
     print("other: \{led.other(o)}")
     return 0
 }
+import { print } from "std/io"

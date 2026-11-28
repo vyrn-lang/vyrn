@@ -6,7 +6,7 @@ use vyrn_frontend::diagnostics;
 
 #[test]
 fn valid_program_is_clean() {
-    let src = "fn main() -> Int64 { let x = 2 + 3; print(x); return x; }";
+    let src = "fn main() -> Int64 { let x = 2 + 3; print(x); return x; }\nimport { print } from \"std/io\"\n";
     assert!(diagnostics(src).is_empty(), "{:?}", diagnostics(src));
 }
 

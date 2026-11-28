@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 fn areaOfCircle(r: Float64) -> Float64 {
     return 3.14159 * r * r
 }

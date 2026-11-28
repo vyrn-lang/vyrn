@@ -47,31 +47,31 @@ fn symbols_have_precise_name_columns() {
     let a = analyze(&enum_vyrn());
     let by_name: std::collections::HashMap<&str, &vyrn_frontend::Symbol> =
         a.symbols.iter().map(|s| (s.name.as_str(), s)).collect();
-    // `type Shape = enum {` on line 1: "type" cols 1-4, space 5, "Shape" cols 6-10.
+    // `type Shape = enum {` on line 3: "type" cols 1-4, space 5, "Shape" cols 6-10.
     let shape = by_name["Shape"];
     assert_eq!(shape.kind, SymbolKind::Type);
-    assert_eq!(shape.line, 1);
+    assert_eq!(shape.line, 3);
     assert_eq!(shape.col, 6);
-    // `    Circle(Int64),` on line 2: "Circle" cols 5-10.
+    // `    Circle(Int64),` on line 4: "Circle" cols 5-10.
     let circle = by_name["Circle"];
     assert_eq!(circle.kind, SymbolKind::Variant);
-    assert_eq!(circle.line, 2);
+    assert_eq!(circle.line, 4);
     assert_eq!(circle.col, 5);
-    // `fn area(...)` on line 6: "fn " then "area" cols 4-7.
+    // `fn area(...)` on line 8: "fn " then "area" cols 4-7.
     let area = by_name["area"];
     assert_eq!(area.kind, SymbolKind::Function);
-    assert_eq!(area.line, 6);
+    assert_eq!(area.line, 8);
     assert_eq!(area.col, 4);
 }
 
 #[test]
 fn resolve_variant_at_call_site() {
     let a = analyze(&enum_vyrn());
-    // Line 15: `    let a = area(Circle(2));`, `Circle` cols 18-23.
-    let r = resolve(&a, 15, 18).expect("Circle at (15,18) should resolve");
+    // Line 17: `    let a = area(Circle(2));`, `Circle` cols 18-23.
+    let r = resolve(&a, 17, 18).expect("Circle at (17,18) should resolve");
     assert_eq!(r.kind, SymbolKind::Variant);
     assert_eq!(r.name, "Circle");
-    assert_eq!(r.target_line, 2);
+    assert_eq!(r.target_line, 4);
     assert_eq!(r.target_col, 5);
     assert_eq!(r.hover, "variant of Shape: Circle(Int64)");
 }
@@ -79,10 +79,10 @@ fn resolve_variant_at_call_site() {
 #[test]
 fn resolve_function_at_call_site() {
     let a = analyze(&enum_vyrn());
-    // Line 15: `area` cols 13-16.
-    let r = resolve(&a, 15, 13).expect("area at (15,13) should resolve");
+    // Line 17: `area` cols 13-16.
+    let r = resolve(&a, 17, 13).expect("area at (17,13) should resolve");
     assert_eq!(r.kind, SymbolKind::Function);
-    assert_eq!(r.target_line, 6);
+    assert_eq!(r.target_line, 8);
     assert_eq!(r.target_col, 4);
     assert_eq!(r.hover, "fn area(s: Shape) -> Int64");
 }
@@ -90,10 +90,10 @@ fn resolve_function_at_call_site() {
 #[test]
 fn resolve_type_at_annotation() {
     let a = analyze(&enum_vyrn());
-    // Line 6: `fn area(s: Shape) -> Int {`, `Shape` cols 12-16.
-    let r = resolve(&a, 6, 12).expect("Shape at (6,12) should resolve");
+    // Line 8: `fn area(s: Shape) -> Int {`, `Shape` cols 12-16.
+    let r = resolve(&a, 8, 12).expect("Shape at (8,12) should resolve");
     assert_eq!(r.kind, SymbolKind::Type);
-    assert_eq!(r.target_line, 1);
+    assert_eq!(r.target_line, 3);
     assert_eq!(r.target_col, 6);
     assert_eq!(
         r.hover,
@@ -104,8 +104,8 @@ fn resolve_type_at_annotation() {
 #[test]
 fn resolve_returns_none_off_identifier() {
     let a = analyze(&enum_vyrn());
-    // Line 6, col 1 is the `f` of the keyword `fn`; no `TokenInfo` covers it.
-    assert!(resolve(&a, 6, 1).is_none());
+    // Line 8, col 1 is the `f` of the keyword `fn`; no `TokenInfo` covers it.
+    assert!(resolve(&a, 8, 1).is_none());
 }
 
 /// The client filters by prefix.
@@ -235,12 +235,12 @@ fn foreach_vyrn() -> String {
 #[test]
 fn resolve_param_at_use_site() {
     let a = analyze(&enum_vyrn());
-    // Line 7: `    return match s {`, `s` at col 18.
-    let r = resolve(&a, 7, 18).expect("param s at (7,18) should resolve");
+    // Line 9: `    return match s {`, `s` at col 18.
+    let r = resolve(&a, 9, 18).expect("param s at (9,18) should resolve");
     assert_eq!(r.kind, SymbolKind::Param);
     assert_eq!(r.name, "s");
-    // `fn area(s: Shape)` is on line 6; `s` at col 9.
-    assert_eq!(r.target_line, 6);
+    // `fn area(s: Shape)` is on line 8; `s` at col 9.
+    assert_eq!(r.target_line, 8);
     assert_eq!(r.target_col, 9);
     // A value of a user type also shows that type's shape.
     assert_eq!(
@@ -261,36 +261,36 @@ fn resolve_annotated_let() {
         "foreach.vyrn should be clean: {:?}",
         a.diagnostics
     );
-    // Line 4: `    for s in squares {`, `squares` at col 14.
-    let r = resolve(&a, 4, 14).expect("squares at (4,14) should resolve");
+    // Line 6: `    for s in squares {`, `squares` at col 14.
+    let r = resolve(&a, 6, 14).expect("squares at (6,14) should resolve");
     assert_eq!(r.kind, SymbolKind::Local);
     assert_eq!(r.name, "squares");
-    // `let squares: Array<Int, 5> = ..` is on line 2.
-    assert_eq!(r.target_line, 2);
+    // `let squares: Array<Int, 5> = ..` is on line 4.
+    assert_eq!(r.target_line, 4);
     assert_eq!(r.hover, "let squares: Array<Int64, 5>");
 }
 
 #[test]
 fn resolve_mutable_unannotated_let() {
     let a = analyze(&foreach_vyrn());
-    // Line 5: `        total = total + s;`, the first `total` at col 9.
-    let r = resolve(&a, 5, 9).expect("total at (5,9) should resolve");
+    // Line 7: `        total = total + s;`, the first `total` at col 9.
+    let r = resolve(&a, 7, 9).expect("total at (7,9) should resolve");
     assert_eq!(r.kind, SymbolKind::Local);
     assert_eq!(r.name, "total");
-    // `let mut total = 0;` is on line 3.
-    assert_eq!(r.target_line, 3);
+    // `let mut total = 0;` is on line 5.
+    assert_eq!(r.target_line, 5);
     assert_eq!(r.hover, "let mut total: Int64");
 }
 
 #[test]
 fn resolve_for_var() {
     let a = analyze(&foreach_vyrn());
-    // Line 5: `        total = total + s;`, the loop var `s` at col 25.
-    let r = resolve(&a, 5, 25).expect("for-var s at (5,25) should resolve");
+    // Line 7: `        total = total + s;`, the loop var `s` at col 25.
+    let r = resolve(&a, 7, 25).expect("for-var s at (7,25) should resolve");
     assert_eq!(r.kind, SymbolKind::Local);
     assert_eq!(r.name, "s");
-    // `for s in squares {` is on line 4; `s` is at col 9.
-    assert_eq!(r.target_line, 4);
+    // `for s in squares {` is on line 6; `s` is at col 9.
+    assert_eq!(r.target_line, 6);
     assert_eq!(r.hover, "for s: Int64");
 }
 
@@ -302,7 +302,7 @@ fn main() -> Int64 {
     print(s);
     return 0;
 }
-";
+import { print } from \"std/io\"\n";
     let a = analyze(src);
     assert!(
         a.diagnostics.is_empty(),
@@ -792,7 +792,7 @@ fn main() -> Int64 {
     print(s)
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     let a = analyze(src);
     assert!(
         a.diagnostics.is_empty(),
@@ -978,7 +978,7 @@ fn main() -> Int64 {
     print(1)
     return 0
 }
-";
+import { print } from \"std/io\"\n";
     let r = resolve(&analyze(src), 2, 6).expect("print resolves");
     assert_eq!(r.kind, SymbolKind::Function);
     assert_eq!(r.builtin, vyrn_frontend::prelude::row_of("print"));

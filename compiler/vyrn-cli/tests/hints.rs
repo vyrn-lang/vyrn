@@ -91,6 +91,7 @@ fn main() -> Int64 {
     print(hints.vyxHintsChecked())
     return 0
 }
+import { print } from "std/io"
 "#;
 
 const APP_CONFIGURED: &str = r#"import { vyxHintsConfigured } from "std/vyx-hints"
@@ -100,6 +101,7 @@ fn main() -> Int64 {
     print(hints.vyxHintsChecked())
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// A project: one widget, and the root that runs the checks over it.
@@ -331,6 +333,7 @@ fn main() -> Int64 {
     print(sqlChecked())
     return 0
 }
+import { print } from "std/io"
 "#;
 
 fn sql_project(tag: &str, sql: &str, manifest: &str) -> PathBuf {
