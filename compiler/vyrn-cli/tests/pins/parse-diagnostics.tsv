@@ -380,6 +380,8 @@ compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fie
 compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fields_5.vyrn	0	cbf29ce484222325	20	18	da92dc086a190d42
 compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fields_6.vyrn	0	cbf29ce484222325	20	19	9dcc6cf7d17f9443
 compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fields_7.vyrn	0	cbf29ce484222325	20	19	6cead80fb3e7c51d
+compiler/vyrn-cli/tests/check/an_unknown_name_one_std_module_exports_names_its_import.vyrn	0	cbf29ce484222325	20	20	9a749c5dc75c99db
+compiler/vyrn-cli/tests/check/an_unknown_name_several_std_modules_export_names_none.vyrn	0	cbf29ce484222325	20	20	ead378da59b6b4d4
 compiler/vyrn-cli/tests/check/an_unknown_root_of_a_nested_store_is_refused_once.vyrn	0	cbf29ce484222325	20	14	841565401b87f38a
 compiler/vyrn-cli/tests/check/an_unsolved_parameter_in_a_stored_fn_type_names_the_annotation_1.vyrn	0	cbf29ce484222325	20	17	e247327bc879a156
 compiler/vyrn-cli/tests/check/an_unsolved_parameter_in_a_stored_fn_type_names_the_annotation_2.vyrn	0	cbf29ce484222325	20	16	6319d284b7974b6f

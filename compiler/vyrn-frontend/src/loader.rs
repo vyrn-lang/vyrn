@@ -1215,6 +1215,69 @@ pub fn is_fenced(spec: &str) -> bool {
     spec == MEM_SPEC || spec == RUNTIME_SPEC
 }
 
+/// Returns the one std module that exports the function `name` to every
+/// importer, as an import specifier: the export index, read from the modules the
+/// resolver lists under the std root. `None` with no listable std root, and when
+/// no module or several export the name, because a hint that picks one of
+/// several misleads. Only a refusal reads it, so it parses only the modules
+/// whose text spells `fn name`.
+pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -> Option<String> {
+    let root = normalize(opts.std_root.as_deref()?);
+    let mut entries = resolver.list_kinds(&root).ok()?;
+    entries.sort();
+    let spelled = format!("fn {name}");
+    let mut homes = (entries.iter())
+        .filter_map(|e| Some((e, format!("std/{}", e.strip_suffix(".vyrn")?))))
+        .filter(|(_, spec)| !is_fenced(spec))
+        .filter(|(e, _)| {
+            let Ok(src) = resolver.read(&format!("{root}/{e}")) else {
+                return false;
+            };
+            if !src.contains(&spelled) {
+                return false;
+            }
+            let Ok(tokens) = crate::lexer::lex(&src) else {
+                return false;
+            };
+            let (program, ..) = crate::parser::parse_imported(tokens, true);
+            (program.functions.iter())
+                .any(|f| f.name == name && f.exported && f.export_to.is_empty())
+        })
+        .map(|(_, spec)| spec);
+    let home = homes.next()?;
+    homes.next().is_none().then_some(home)
+}
+
+/// Turns each refusal of an unknown function that one std module exports into
+/// the refusal that names its import ([`std_home`]). A name the parser's
+/// `save` sugar writes names the sugar too.
+pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &dyn ModuleResolver) {
+    for d in diags {
+        let Some(crate::rules::Rule::UnknownFunction {
+            name: crate::rules::Hole::Decl(name),
+        }) = &d.rule
+        else {
+            continue;
+        };
+        let Some(module) = std_home(name, opts, resolver) else {
+            continue;
+        };
+        let rule = match name.as_str() {
+            crate::parser::SAVE_TARGET => {
+                rule!(
+                    GoneDesugared,
+                    name,
+                    module,
+                    sugar = crate::parser::SAVE_SUGAR
+                )
+            }
+            _ => rule!(GoneModule, name, module),
+        };
+        d.message = rule.render();
+        d.rule = Some(rule);
+    }
+}
+
 /// The reserved prefix of every `std/mem` declaration. The emitter lowers a call
 /// to one of them to one instruction, not a `call`.
 pub const MEM_PREFIX: &str = "mem$";

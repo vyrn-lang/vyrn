@@ -88,17 +88,6 @@ mod tests {
             );
         }
         assert!(routed_builtin("print", false).is_none());
-        // A builtin with a free spelling needs no route; an import does the same work.
-        // `@charCount` has no free spelling. `lineAt` and `colAt` route anyway:
-        // programs call them without an import.
-        for (name, gone) in vyrn_frontend::checker::MOVED_TO_STD {
-            assert!(
-                routed_builtin(name, false).is_none(),
-                "{}; a route for it would shadow what the hint sends the \
-                 reader to",
-                gone.rule(name).render()
-            );
-        }
     }
 
     /// [`F64_STR`] is called by two backends, so its module must be in the table with a

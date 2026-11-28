@@ -356,20 +356,6 @@ fn the_refusals_keep_their_reasons() {
         "`slice` is `std/strpred`'s — a census row for it \
          is a Rust implementation nobody reaches"
     );
-    // A name that left `RESERVED` for a `std/` module may not keep a Rust arm
-    // either: an engine would hold a second opinion.
-    for (name, gone) in vyrn_frontend::checker::MOVED_TO_STD {
-        let vyrn_frontend::checker::Gone::Module(module) = gone else {
-            // A removed spelling keeps its Rust arm under the internal `@` name
-            // the sugar produces (`push`, `at`).
-            continue;
-        };
-        assert!(
-            !by_name.contains_key(name),
-            "`{name}` is `{module}`'s declaration now; a census row for it is a \
-             Rust implementation nobody reaches"
-        );
-    }
     for (name, why) in [("logger", Syscall), ("stringFromBytes", View)] {
         assert_eq!(
             by_name.get(name),

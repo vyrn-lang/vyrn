@@ -17,6 +17,13 @@ use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
 
+/// The function the `save(path, value)` sugar calls, which its module imports
+/// from `std/storage` (`Build::storage_desugar`).
+pub const SAVE_TARGET: &str = "writeAtomic";
+
+/// How a refusal names the sugar that writes [`SAVE_TARGET`].
+pub const SAVE_SUGAR: &str = "save(path, value)";
+
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
 /// `T1`). The narrow rule keeps a typo such as `Haed` a named type the checker
@@ -3078,7 +3085,7 @@ impl<'a> Build<'a> {
         let var = |n: &str| Expr::var(n, line);
         match (name, args.len()) {
             ("save", 2) => Some(call(
-                "writeAtomic",
+                SAVE_TARGET,
                 vec![args[0].clone(), call("toJson", vec![args[1].clone()])],
             )),
             ("load", 2) => {
