@@ -15,7 +15,9 @@ gen fn offsetOf(starts: Array<Int64>, t: Token) -> Int64 {
     return starts[t.line - 1] + t.col - 1
 }
 
-/// The brace rule goes first: a record's closing `}` is itself in column 1.
+/// The brace rule goes first: a record's closing `}` is itself in column 1. A
+/// signature with no body, an `intrinsic fn`'s, ends at the next line that
+/// starts in column 1.
 gen fn sigEnd(toks: Array<Token>, from: Int64, head: String) -> Int64 {
     let mut depth = 0
     let mut i = from
@@ -33,7 +35,7 @@ gen fn sigEnd(toks: Array<Token>, from: Int64, head: String) -> Int64 {
                 return i + 1
             }
         }
-        if head == "type" && depth == 0 && i > from && t.col == 1 {
+        if depth == 0 && i > from && t.col == 1 && (head == "type" || head == "fn" && t.kind != "punct") {
             return i
         }
         i = i + 1
@@ -69,7 +71,7 @@ gen fn declAt(src: String, toks: Array<Token>, starts: Array<Int64>, i: Int64, d
     }
     let first = i + 1
     let mut j = first
-    if toks[j].text == "gen" {
+    if toks[j].text == "gen" || toks[j].text == "intrinsic" {
         j = j + 1
     }
     let head = toks[j].text.copy()

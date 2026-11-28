@@ -1188,8 +1188,18 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
                         nowhere(&tok.text, SymbolKind::Function, hover),
                     ))
                 }
-                None => builtin_type_or_ctor(&tok.text)
-                    .map(|(kind, hover)| nowhere(&tok.text, kind, hover_of(&hover, &[]))),
+                None => match crate::prelude::intrinsics()
+                    .iter()
+                    .find(|f| f.name == tok.text)
+                {
+                    Some(f) => {
+                        let detail = function_detail(f, &analysis.spellings);
+                        let hover = hover_of(&detail, &[doc_piece(&f.doc)]);
+                        Some(nowhere(&tok.text, SymbolKind::Function, hover))
+                    }
+                    None => builtin_type_or_ctor(&tok.text)
+                        .map(|(kind, hover)| nowhere(&tok.text, kind, hover_of(&hover, &[]))),
+                },
             },
         },
     }
@@ -1388,7 +1398,16 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             });
         }
     }
-    // A builtin a call names bare (`print`, `assert`), by the contract hover
+    // An intrinsic a call names bare (`print`), by its declaration.
+    for f in crate::prelude::intrinsics() {
+        out.push(Completion {
+            label: f.name.clone(),
+            kind: SymbolKind::Function,
+            detail: function_detail(f, &analysis.spellings),
+            doc: f.doc.clone(),
+        });
+    }
+    // A builtin a call names bare (`toJson`, `args`), by the contract hover
     // shows. One with a home is left out, as an `export to` is.
     for b in crate::prelude::builtins()
         .iter()

@@ -527,7 +527,7 @@ fn wrapper_program(program: &Program) -> Option<Program> {
     // Unreachable: `run` checks the target first. Falling off the chain would
     // emit an empty module, so read past the end of `args()` and trap instead.
     body.push(Stmt::expr(Expr::call(
-        GEN_HOST.print,
+        GEN_HOST.print.1,
         vec![argv(1_000_000_000)],
         0,
     )));

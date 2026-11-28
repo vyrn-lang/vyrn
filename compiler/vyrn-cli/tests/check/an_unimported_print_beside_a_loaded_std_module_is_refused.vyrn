@@ -1,0 +1,2 @@
+import { benchOne } from "std/bench"
+fn main() -> Int64 { print(1) return 0 }

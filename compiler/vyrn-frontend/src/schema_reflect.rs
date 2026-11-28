@@ -101,8 +101,8 @@ impl Origins {
     }
 }
 
-/// Whether `f` is a root of a reflection: an exported function of the
-/// reflected module. A body-less `extern` has no surface.
+/// Whether `f` is a root of a reflection: an exported function or intrinsic
+/// of the reflected module. A body-less `extern` has no surface.
 fn is_root_fn(f: &Function) -> bool {
     f.exported && !f.is_extern && f.module.is_none()
 }
@@ -118,7 +118,11 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
     // Seed the closure from the roots' signatures, then walk declarations.
     let mut reachable: HashSet<String> = HashSet::new();
     let mut work: Vec<String> = Vec::new();
-    for f in &program.functions {
+    for f in program
+        .functions
+        .iter()
+        .chain(program.intrinsics.iter().flatten())
+    {
         if is_root_fn(f) {
             for p in &f.params {
                 crate::loader::type_heads(&p.ty, &mut |n| work.push(n.clone()));
@@ -169,7 +173,10 @@ pub fn module_lit(
         .map(|t| (t.name.clone(), t.clone()))
         .collect();
 
-    let roots: Vec<&Function> = program.functions.iter().filter(|f| is_root_fn(f)).collect();
+    let roots: Vec<&Function> = (program.functions.iter())
+        .chain(program.intrinsics.iter().flatten())
+        .filter(|f| is_root_fn(f))
+        .collect();
     let params: Vec<Vec<Expr>> = roots
         .iter()
         .map(|f| f.params.iter().map(|p| param_info_lit(p, &types)).collect())

@@ -988,6 +988,7 @@ fn check_accum_inner(
     let cx = Cx {
         host: program.host,
         functions: &program.functions,
+        intrinsics: program.intrinsics(),
         fn_decls: &fn_decls,
         sigs: &sigs,
         types: &types,
@@ -1689,6 +1690,9 @@ pub fn with_uses<T>(f: impl FnOnce() -> T) -> T {
 /// of [`check_accum_inner`] build. Shared by the threads that type bodies.
 struct Cx<'a> {
     functions: &'a [Function],
+    /// The `intrinsic fn` declarations, each a call's contract as a prelude
+    /// row's signature is ([`Program::intrinsics`]).
+    intrinsics: &'a [Function],
     /// The first function declared under each name that the checker accepts;
     /// [`Checker::resolve_fn`] reads it.
     fn_decls: &'a HashMap<&'a str, DeclId>,
@@ -6223,7 +6227,8 @@ impl<'a> Checker<'a> {
         // arm above holds that name. A user declaration shadows the row.
         let seeded = match self.sig(name).is_some() {
             true => None,
-            false => crate::prelude::checkable(name),
+            false => (self.cx.intrinsics.iter().find(|f| f.name == name))
+                .or_else(|| crate::prelude::checkable(name)),
         };
         let seeded_sig = seeded.map(|f| {
             (
@@ -7630,8 +7635,8 @@ impl<'p> FenceCx<'p> {
             impls_called.entry(from).or_default().push(to.clone());
         }
         FenceCx {
-            extern_refusals: (program.functions.iter())
-                .filter_map(|f| Some((f.name.as_str(), crate::effects::extern_gen_refusal(f)?)))
+            extern_refusals: (program.functions.iter().chain(program.intrinsics()))
+                .filter_map(|f| Some((f.name.as_str(), crate::effects::decl_gen_refusal(f)?)))
                 .collect(),
             globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,

@@ -150,8 +150,8 @@ Close = split '>'
 
 Module = many Item until eof recover decl ItemStart
 ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 'logging'
-          / 'mut' 'fn' / 'extern' 'fn' / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr / ContractHead
-          / '@'
+          / 'mut' 'fn' / 'extern' 'fn' / 'intrinsic' 'fn' / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
+          / ContractHead / '@'
 ContractHead = 'contract' ident '{'
 Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
 
@@ -162,12 +162,12 @@ Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
 ExportTo = &('to' plainStr) 'to' plainStr (&(',' plainStr) ',' plainStr)*
-ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'gen' 'fn' / ContractHead / 'mut' 'fn') Decl
+ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' 'fn' / 'gen' 'fn' / ContractHead / 'mut' 'fn') Decl
              / &'let' ^ModuleStateExport
              / ^ExportNeedsDecl
 
 Decl = Import / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / Extern / Test / Bench / Logging / ~^TopLevelExpected(found=found)
+     / Extern / Intrinsic / Test / Bench / Logging / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
@@ -203,6 +203,9 @@ Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
 
 Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
          ( ?exported (&'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
+// A function the machine supplies: a signature, a doc and the effects a call has.
+Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:DeclName TypeBinder? Params Ret? Effects? ';'?
+Effects = &('effects' ident) 'effects' Ident (&(',' ident) ',' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody
 

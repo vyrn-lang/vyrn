@@ -46,7 +46,7 @@ A file holds these top-level forms, in any order:
 | Form | Purpose |
 |---|---|
 | `import ...` | Takes names from another module. |
-| `fn`, `gen fn`, `mut fn`, `extern fn`, `export extern fn` | Functions. |
+| `fn`, `gen fn`, `mut fn`, `extern fn`, `export extern fn`, `intrinsic fn` | Functions. |
 | `type` | A record, an enum, a refinement type or an alias. |
 | `protocol`, `impl` | Named method sets and their implementations. |
 | `contract` | The exports a module may have, read by generators. |
@@ -823,6 +823,8 @@ export contract Page {
 `export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it.
 
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool` and `String`. Any other type is refused at the declaration.
+
+`intrinsic fn name<T>(..) -> R effects a, b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return.
 
 ## Input and output
 

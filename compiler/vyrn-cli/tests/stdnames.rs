@@ -5,7 +5,7 @@
 //! is a name some `std/*.vyrn` module exports (after an `@` and up to a route's
 //! last `$`: `"@push"`, `"runtime$readFileV"`) or when it holds a `std/` path.
 //! `tests/pins/std-names.tsv` counts those literals per crate. A postulate is a
-//! function with no Vyrn body: a prelude row, an `extern fn`,
+//! function with no Vyrn body: a prelude row, an `intrinsic fn`, an `extern fn`,
 //! or a std body that is empty or starts with the `noBody()` stub.
 //! `tests/pins/postulates.tsv` counts them per kind.
 //!
@@ -290,7 +290,7 @@ fn the_std_name_census_only_shrinks() {
 fn the_postulate_census_only_shrinks() {
     let mut files = Vec::new();
     files_with(&repo_root().join("std"), "vyrn", &mut files);
-    let (mut externs, mut empty, mut stubs) = (0, 0, 0);
+    let (mut externs, mut intrinsics, mut empty, mut stubs) = (Vec::new(), Vec::new(), 0, 0);
     for f in &files {
         let src = read(f);
         let tokens = vyrn_frontend::lexer::lex(&src)
@@ -301,7 +301,9 @@ fn the_postulate_census_only_shrinks() {
                 continue;
             };
             if func.is_extern {
-                externs += 1;
+                externs.push(func.name.clone());
+            } else if func.is_intrinsic {
+                intrinsics.push(func.name.clone());
             } else if block.stmts.is_empty() {
                 empty += 1;
             } else if matches!(block.stmts.first(),
@@ -317,7 +319,8 @@ fn the_postulate_census_only_shrinks() {
             "prelude row".to_string(),
             vec![vyrn_frontend::prelude::builtins().len()],
         ),
-        ("extern fn".to_string(), vec![externs]),
+        ("intrinsic fn".to_string(), vec![intrinsics.len()]),
+        ("extern fn".to_string(), vec![externs.len()]),
         ("empty std body".to_string(), vec![empty]),
         ("noBody stub".to_string(), vec![stubs]),
     ];

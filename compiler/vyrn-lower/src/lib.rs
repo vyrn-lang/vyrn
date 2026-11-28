@@ -983,6 +983,7 @@ fn build<'a>(
         "<module state>",
         &gw.calls,
         &by_name,
+        program.intrinsics(),
         decls,
         &mut seen,
         &mut queue,
@@ -1018,6 +1019,7 @@ fn build<'a>(
             "<teardown>",
             &teardown_calls,
             &by_name,
+            program.intrinsics(),
             decls,
             &mut seen,
             &mut queue,
@@ -1111,6 +1113,7 @@ fn build<'a>(
             &func.name,
             &calls,
             &by_name,
+            program.intrinsics(),
             decls,
             &mut seen,
             &mut queue,
@@ -1298,6 +1301,7 @@ fn follow<'a>(
     caller: &str,
     calls: &[(String, HashMap<String, Type>)],
     by_name: &HashMap<&str, (FnId, &'a Function)>,
+    intrinsics: &[Function],
     decls: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
     seen: &mut Vec<(String, String)>,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Type>)>,
@@ -1327,10 +1331,12 @@ fn follow<'a>(
             continue;
         }
         let Some(&(id, target)) = by_name.get(callee) else {
-            // A generic seeded builtin (`@join`, `close`, `fromArray`) records
-            // a solution like a user call, but its row is a signature with no
-            // body to instantiate.
-            if vyrn_frontend::prelude::signature(callee).is_some() {
+            // A generic seeded builtin (`@join`, `close`, `fromArray`) or
+            // intrinsic (`print`) records a solution like a user call, but
+            // its row is a signature with no body to instantiate.
+            if vyrn_frontend::prelude::signature(callee).is_some()
+                || intrinsics.iter().any(|f| f.name == callee)
+            {
                 continue;
             }
             stop(Why::NotAFunction, 0, Vec::new());

@@ -149,6 +149,12 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
+                (me.word("intrinsic")
+                    && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
                 (me.word("gen")
                     && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
                 || { me.back(p0); false }
@@ -337,6 +343,12 @@ impl Recognizer<'_> {
                     })
                     || ({
                         let p0 = me.save();
+                        (me.word("intrinsic")
+                            && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
+                        || { me.back(p0); false }
+                    })
+                    || ({
+                        let p0 = me.save();
                         (me.word("gen")
                             && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
                         || { me.back(p0); false }
@@ -374,6 +386,7 @@ impl Recognizer<'_> {
             || me._impl()?
             || me._global()?
             || me._extern()?
+            || me._intrinsic()?
             || me._test()?
             || me._bench()?
             || me._logging()?
@@ -856,6 +869,43 @@ impl Recognizer<'_> {
                 })
                 || ({ let _ = me.eat(&Tok::Semi); true })
             ) || (me.committed(p0) && me.expected("\"\"")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _intrinsic(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "intrinsic") && matches!(me.ahead(1), Tok::Fn))
+                && (me.word("intrinsic") || (me.committed(p0) && me.expected("\"intrinsic\"")?))
+                && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?))
+                && ({ let from = me.cur; (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
+                ({ let _ = me._type_binder()?; true })
+                && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
+                && ({ let _ = me._ret(l_name)?; true })
+                && ({ let _ = me._effects()?; true })
+                && ({ let _ = me.eat(&Tok::Semi); true }) }) }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _effects(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "effects") && matches!(me.ahead(1), Tok::Ident(_)))
+                && (me.word("effects") || (me.committed(p0) && me.expected("\"effects\"")?))
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ loop { let p = me.cur; if !({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Comma) && matches!(me.ahead(1), Tok::Ident(_)))
+                    && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
+                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }) || me.cur == p { break; } } true }))
             || { me.back(p0); false }
         });
         Ok(hit)

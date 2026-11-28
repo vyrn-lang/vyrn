@@ -350,6 +350,11 @@ pub struct Program {
     pub imports: Vec<ImportDecl>,
     pub type_decls: Vec<TypeDecl>,
     pub functions: Vec<Function>,
+    /// The `intrinsic fn` declarations the link bound
+    /// ([`Function::is_intrinsic`]); `None` for a program no link bound, which
+    /// reads the compiler's copy ([`Program::intrinsics`]). No pass lowers or
+    /// emits one.
+    pub intrinsics: Option<Vec<Function>>,
     pub protocols: Vec<ProtocolDecl>,
     /// Comptime-only: a contract reaches the emitted program only through the
     /// `contractOf(Name)` reflection literal.
@@ -1034,6 +1039,13 @@ pub struct Function {
     /// the core passes the call's line, so a std function that fails on its
     /// caller's behalf names the caller's line. Set by the link.
     pub caller_line: bool,
+    /// `intrinsic fn`: a std declaration with no body, whose call the machine
+    /// supplies. The link moves it to [`Program::intrinsics`]; a call to it is
+    /// typed by this signature and emitted from the emitter's one table.
+    pub is_intrinsic: bool,
+    /// The words of the `effects` clause, as written; empty without one.
+    /// [`crate::effects::declared`] reads them.
+    pub effects: Vec<String>,
 }
 
 /// A function's body as the load holds it.
@@ -1143,6 +1155,8 @@ impl Function {
             is_gen: false,
             is_mut: false,
             caller_line: false,
+            is_intrinsic: false,
+            effects: Vec::new(),
         }
     }
 
@@ -2513,6 +2527,15 @@ impl Binder {
 }
 
 impl Program {
+    /// The `intrinsic fn` declarations a call resolves to: the ones the link
+    /// bound, or for a program no link bound, the std declarations the
+    /// compiler embeds ([`crate::prelude::intrinsics`]), so a bare file types
+    /// `print` as a linked one does.
+    pub fn intrinsics(&self) -> &[Function] {
+        self.intrinsics
+            .as_deref()
+            .unwrap_or_else(|| crate::prelude::intrinsics())
+    }
     /// The linked name of the function `name` that the home of language type
     /// `ty` exports to every module ([`Program::homes`]); `None` where the
     /// load linked no such home or it exports no `name`.

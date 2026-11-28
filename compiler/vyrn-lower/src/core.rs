@@ -384,7 +384,7 @@ fn refused<T>(d: Diagnostic) -> Result<T, Gap> {
 
 /// Every builtin the row specifies, by name: each
 /// [`vyrn_frontend::prelude::Builtin::spec`], then a [`Spec::Routes`] row per
-/// route.
+/// route, then each intrinsic's operation ([`prelude::intrinsic_ops`]).
 ///
 /// The emitter answers each from the row alone
 /// (`vyrn_codegen::direct::Fn_::core_call`), so a name added here needs an
@@ -401,7 +401,10 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
                 .chain(&b.gen_route)
                 .map(|f| (b.name, Spec::Routes(*f)))
         });
-        specs.chain(routes).collect()
+        specs
+            .chain(routes)
+            .chain(prelude::intrinsic_ops())
+            .collect()
     })
 }
 
@@ -907,19 +910,20 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
 }
 
 /// The calls in `facts` whose solved type argument fails a bound of the
-/// callee's seeded row: `@Decodable` (`fromJson`) and `Show` (`print`,
-/// `toString`). A type parameter of the body satisfies `Show` where `outer`,
+/// callee's seeded row or intrinsic: `@Decodable` (`fromJson`) and `Show`
+/// (`print`, `toString`). A type parameter of the body satisfies `Show` where `outer`,
 /// the body's bounds, gives it. A type argument that fails as written (`Array<T>`) is named as
 /// written, so every instance gives one sentence.
 fn unbound(
     facts: &NodeTypes<'_>,
     own: &Ownership,
-    impls: &vyrn_frontend::types::Impls,
+    program: &Program,
     outer: &HashMap<String, Vec<String>>,
     sp: &Speech,
 ) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
     use vyrn_frontend::types::{self, SHOW};
+    let impls = &program.impls;
     let decls = own.proto.types();
     let fails = |t: &Type, bound: &str| {
         let base = types::resolved(t, decls);
@@ -950,7 +954,8 @@ fn unbound(
             let Expr::Call { name, .. } = e else {
                 return None;
             };
-            let bounds = &signature(name)?.type_bounds;
+            let intrinsic = program.intrinsics().iter().find(|f| f.name == *name);
+            let bounds = &intrinsic.or_else(|| signature(name))?.type_bounds;
             let written = node_solved(own, e.id()).unwrap_or_default();
             let shown = prelude::method_surface(name).trim_start_matches('@');
             let solved = facts.solved.get(&e.id())?;
@@ -1585,7 +1590,7 @@ impl<'a> Builder<'a> {
         let sp = program.spellings.speech(&file);
         let none = HashMap::new();
         let (refused, mistyped) = (
-            unbound(facts, own, &program.impls, bounds.unwrap_or(&none), &sp),
+            unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
             judged(facts, own, &sp, islanded(program)),
         );
         Builder {
@@ -6588,7 +6593,7 @@ impl<'a> Builder<'a> {
                 line,
                 type_args: _,
                 id: _,
-            } if prelude::builtin(name).is_some_and(|b| b.spec == Some(Spec::Traps)) => {
+            } if builtin_row(name, false) == Some(&Spec::Traps) => {
                 let r = self.call(name, args, *line, self.produced(e), None, out)?;
                 out.push(St::Do {
                     rhs: r,
@@ -7369,6 +7374,9 @@ impl<'a> Builder<'a> {
                 caps[0] = Capability::Consume;
             }
             caps
+        } else if let Some(f) = self.program.intrinsics().iter().find(|f| f.name == name) {
+            kind = Callee::Builtin;
+            f.params.iter().map(|p| p.capability).collect()
         } else if let Some((id, ..)) = method {
             kind = Callee::Method;
             let m = &self.program.functions[id.index()];

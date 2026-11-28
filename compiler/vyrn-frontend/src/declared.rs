@@ -564,6 +564,8 @@ pub enum CapsOf {
     Method(MethodId),
     /// A seeded builtin's row ([`crate::prelude::signature`]).
     Builtin(&'static Function),
+    /// An `intrinsic fn`, by its index in [`Program::intrinsics`].
+    Intrinsic(usize),
     /// No row: a call through a value, a constructor, a reserved name.
     None,
 }
@@ -577,6 +579,8 @@ pub struct ArgCaps {
     fns: Vec<Vec<Capability>>,
     /// By [`MethodId`]: protocol, then member.
     methods: Vec<Vec<Vec<Capability>>>,
+    /// By index in [`Program::intrinsics`].
+    intrinsics: Vec<Vec<Capability>>,
     /// The first function under each name ([`ArgCaps::named`]). A protocol
     /// member is not here: the core names the member it resolved.
     names: HashMap<String, CapsOf>,
@@ -598,13 +602,19 @@ impl ArgCaps {
                     .collect()
             })
             .collect();
+        let caps = |f: &Function| f.params.iter().map(|p| p.capability).collect();
+        let intrinsics = program.intrinsics().iter().map(caps).collect();
         let mut names = HashMap::new();
+        for (i, f) in program.intrinsics().iter().enumerate() {
+            names.insert(f.name.clone(), CapsOf::Intrinsic(i));
+        }
         for (i, f) in program.functions.iter().enumerate().rev() {
             names.insert(f.name.clone(), CapsOf::Fn(FnId::nth(i)));
         }
         ArgCaps {
             fns,
             methods,
+            intrinsics,
             names,
         }
     }
@@ -627,6 +637,7 @@ impl ArgCaps {
                 .get(ix)
                 .copied(),
             CapsOf::Builtin(f) => f.params.get(ix).map(|p| p.capability),
+            CapsOf::Intrinsic(i) => self.intrinsics[i].get(ix).copied(),
             CapsOf::None => None,
         }
     }

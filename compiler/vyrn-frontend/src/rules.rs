@@ -984,6 +984,11 @@ rules! {
     ExportedExternBody {}
         "an exported extern needs a body: a body-less `extern fn` is an import";
     ExternBody {} "an `extern fn` has no body";
+    IntrinsicOutsideStd { name }
+        "`intrinsic fn {name}` is declared outside std: only a std module may \
+        declare a function the machine supplies"
+        fix "declare `{name}` with a body";
+    UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
     IntUnsized {}
         "`Int` has no size; write `Int64` (or `Int8`/`Int16`/`Int32`, \
         `UInt8`..`UInt64`)";

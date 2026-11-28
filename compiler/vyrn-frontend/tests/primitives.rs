@@ -217,6 +217,7 @@ fn the_direct_backend_carries_the_census_too() {
         direct.contains(&format!("{n:?}"))
             || alias(n).is_some_and(|a| direct.contains(a))
             || vyrn_frontend::prelude::builtin(n).is_some_and(|b| b.spec.is_some())
+            || (vyrn_frontend::prelude::intrinsic_ops().iter()).any(|(i, _)| *i == n)
     };
     let missing: Vec<&str> = CENSUS
         .iter()

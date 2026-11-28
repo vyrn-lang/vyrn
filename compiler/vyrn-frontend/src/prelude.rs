@@ -893,13 +893,6 @@ fn table() -> Vec<Builtin> {
         b("logger")
             .sig(row("logger", &[], &[("name", Read, Str)], Type::Logger, &[]))
             .spec(Spec::Logs),
-        // `panic` diverges; with no `Never` type the return is spelled `Unit`.
-        b("panic")
-            .sig(row("panic", &[], &[("m", Read, Str)], Unit, &[]))
-            .spec(Spec::Traps)
-            .effect(Trap)
-            .takes(&[1], panic_arity)
-            .typed(vec![Str], Type::Never, Some(panic_type)),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
         // with the message alone, for the loader to stamp.
@@ -1081,14 +1074,6 @@ fn table() -> Vec<Builtin> {
             Str,
             &[],
         )),
-        b("print")
-            .sig(bounded(
-                row("print", &["T"], &[("x", Read, t())], Unit, &[]),
-                "T",
-                crate::types::SHOW,
-            ))
-            .spec(Spec::Renders(Unit))
-            .effect(WriteOutput),
         // Every allocating builtin needs a row, or an unannotated binding to its
         // result has no type and leaks. `toJson`'s parameter is a union: inert.
         b("toJson")
@@ -1327,6 +1312,34 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
     rows
+}
+
+/// The `intrinsic fn` declarations of the std modules that declare one, parsed
+/// once from the copies the compiler embeds. Only a program no link bound
+/// reads them ([`Program::intrinsics`]); a linked program reads the ones its
+/// imports bound.
+pub fn intrinsics() -> &'static [Function] {
+    static INTRINSICS: OnceLock<Vec<Function>> = OnceLock::new();
+    INTRINSICS.get_or_init(|| {
+        let sources = [
+            include_str!("../../../std/io.vyrn"),
+            include_str!("../../../std/assert.vyrn"),
+        ];
+        (sources.iter())
+            .flat_map(|src| {
+                let tokens = crate::lexer::lex(src).expect("a std module lexes");
+                crate::parser::parse_accum(tokens).0.functions
+            })
+            .filter(|f| f.is_intrinsic)
+            .collect()
+    })
+}
+
+/// The machine operation of each `intrinsic fn`, by its name: the emitter's
+/// one table of them (`vyrn_lower::core::builtin_rows`). The std declaration
+/// is the call's signature, doc and effects; the row is what the call emits.
+pub fn intrinsic_ops() -> [(&'static str, Spec); 2] {
+    [("print", Spec::Renders(Type::Unit)), ("panic", Spec::Traps)]
 }
 
 /// Every builtin, in [`table`]'s order.

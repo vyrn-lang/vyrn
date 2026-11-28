@@ -381,7 +381,7 @@ fn panic_locals(program: &Program) -> HashSet<String> {
 ///   `@panicAt(msg)`. None in the runtime module: its `panic` is a fixed
 ///   `trap.rs` wording (`malloc`'s `out of memory`), printed without a site.
 ///   None in [`ASSERT_SPEC`] either: its message names the caller's line. An
-///   unimported `panic` stays, for the link to refuse ([`FROM_STD`]).
+///   unimported `panic` stays, an unknown name to the checker.
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
 fn site_stamp<'a>(
     file: &'a str,
@@ -1293,7 +1293,9 @@ pub const RUNTIME_PREFIX: &str = "runtime$";
 pub struct GenHost {
     pub args: &'static str,
     pub at: &'static str,
-    pub print: &'static str,
+    /// The module and name of the function the engine prints the result
+    /// through: a generator's own load links the module unmentioned.
+    pub print: (&'static str, &'static str),
     pub push: &'static str,
     /// The member of a language type's home that reads an `Int64` argument:
     /// a generator's own load links that home unmentioned, and the engine
@@ -1305,7 +1307,7 @@ pub struct GenHost {
 pub const GEN_HOST: GenHost = GenHost {
     args: "args",
     at: "@at",
-    print: "print",
+    print: ("std/io", "print"),
     push: "@push",
     parse: ("Int64", "parse"),
 };
@@ -1321,7 +1323,7 @@ impl GenHost {
             push,
             parse: _,
         } = self;
-        [args, at, print, push]
+        [args, at, print.1, push]
     }
 }
 
@@ -1446,19 +1448,6 @@ runtime_calls! {
 
 /// The module of `panic`, `assert` and `assertEq`.
 pub const ASSERT_SPEC: &str = "std/assert";
-
-/// The module of `print`.
-pub const IO_SPEC: &str = "std/io";
-
-/// The names a module calls only after it imports them from their std module.
-/// `print` and `panic` are prelude rows: their declarations in their modules
-/// are the import targets and the docs, and the link drops them.
-pub const FROM_STD: &[(&str, &str)] = &[
-    ("print", IO_SPEC),
-    ("panic", ASSERT_SPEC),
-    ("assert", ASSERT_SPEC),
-    ("assertEq", ASSERT_SPEC),
-];
 
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
@@ -2044,6 +2033,7 @@ fn load_modules(
                     imports: Vec::new(),
                     type_decls: decls,
                     functions: Vec::new(),
+                    intrinsics: None,
                     protocols: Vec::new(),
                     contracts: Vec::new(),
                     impls: Default::default(),
@@ -2410,6 +2400,20 @@ fn load_modules(
     let root = w.modules.iter().find(|m| m.key == root_key);
     if opts.nest.gen.is_some() && root.is_some_and(|m| m.program.functions.iter().any(takes_int)) {
         heads.push(GEN_HOST.parse.0);
+    }
+    if opts.nest.gen.is_some() {
+        if let Ok(target) = resolve_spec(GEN_HOST.print.0, &root_key, opts) {
+            if !w.states.contains_key(&target) {
+                if let Ok(text) = resolver.read(&target) {
+                    let text = Some(text.as_str());
+                    if let Err(diags) = visit(
+                        &target, text, None, opts, resolver, engine, &mut w, &root_key,
+                    ) {
+                        return Err(failed(diags, w.origins));
+                    }
+                }
+            }
+        }
     }
     for (ty, spec) in crate::prelude::HOMES {
         if !heads.contains(ty) && orphans.is_empty() {
@@ -2849,6 +2853,17 @@ fn text_hash(text: &str) -> String {
 /// Whether `key` is a module of the std tree.
 pub fn in_std(key: &str, opts: &LoadOptions) -> bool {
     import_specifier("", key, opts.std_root.as_deref()).starts_with("std/")
+}
+
+/// Whether the file `key` names is a std module's, under whatever spelling: a
+/// std file checked as its own root has a key outside the std root.
+fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
+    let file = std::path::Path::new(key)
+        .file_stem()
+        .and_then(|f| f.to_str());
+    let spec = file.map(|f| format!("std/{f}"));
+    (spec.and_then(|s| resolve_spec(&s, key, opts).ok()))
+        .is_some_and(|k| same_file(key, &k, opts, &mut HashMap::new()))
 }
 
 /// Whether this load gives each non-generic function of an imported std
@@ -6610,19 +6625,40 @@ fn link(
         .map(|(name, _)| name)
         .collect();
 
+    // Only std declares an `intrinsic fn`, and each word of its `effects`
+    // clause names an effect.
+    let mut intrinsic_names: HashSet<&str> = HashSet::new();
+    for m in &modules {
+        for f in m.program.functions.iter().filter(|f| f.is_intrinsic) {
+            if !in_std(&m.key, opts) && !is_std_file(&m.key, opts) {
+                let rule = rule!(IntrinsicOutsideStd, name = f.name);
+                errors.push(load_error(&m.key, root_key, f.line, rule));
+            }
+            for w in f
+                .effects
+                .iter()
+                .filter(|w| crate::effects::Effect::of_word(w).is_none())
+            {
+                let rule = rule!(UnknownEffect, name = f.name, word = w);
+                errors.push(load_error(&m.key, root_key, f.line, rule));
+            }
+            intrinsic_names.insert(&f.name);
+        }
+    }
     let mut register =
         |name: &str, module: &str, exported: bool, clashes: &mut Vec<(String, String, String)>| {
             // A reserved name never enters the flat namespace. `owner` decides
             // whether a use is a foreign reference, so registering one made every
             // use of the builtin in a linked `std/` module look unimported. The
-            // checker's `RESERVED` guard reports the declaration, once. A
-            // [`FROM_STD`] row's declaration enters, for its importers.
-            if crate::checker::RESERVED.contains(&name) && !FROM_STD.iter().any(|(n, _)| *n == name)
-            {
+            // checker's `RESERVED` guard reports the declaration, once. An
+            // intrinsic's declaration enters, for its importers.
+            if crate::checker::RESERVED.contains(&name) && !intrinsic_names.contains(name) {
                 return;
             }
+            // Two declarations of one intrinsic name one machine operation:
+            // a std file checked as its own root is also its imported module.
             if let Some((prev, _)) = owner.get(name) {
-                if prev != module {
+                if prev != module && !intrinsic_names.contains(name) {
                     clashes.push((name.to_string(), prev.clone(), module.to_string()));
                 }
                 return;
@@ -6897,15 +6933,6 @@ fn link(
             {
                 return;
             }
-            if let Some((_, module)) = FROM_STD.iter().find(|(n, _)| *n == name) {
-                errors.push(load_error(
-                    &m.key,
-                    root_key,
-                    line,
-                    rule!(GoneModule, name, module),
-                ));
-                return;
-            }
             // A surface builtin this module has not declared or
             // imported means the builtin, whatever another module declared.
             if crate::ast::is_surface_builtin(name) {
@@ -7117,11 +7144,9 @@ fn link(
             .into_iter()
             .filter(|f| !(once(f) && !seen.insert(f.name.clone()))),
     );
-    // A row's declaration in its module is its import target alone.
-    program.functions.retain(|f| {
-        !(crate::checker::RESERVED.contains(&f.name.as_str())
-            && FROM_STD.iter().any(|(n, _)| *n == f.name))
-    });
+    // An intrinsic's declaration types its calls; no pass lowers it.
+    let (intrinsics, functions) = (program.functions.drain(..)).partition(|f| f.is_intrinsic);
+    (program.intrinsics, program.functions) = (Some(intrinsics), functions);
     for f in &mut program.functions {
         let last = f.params.last();
         f.caller_line = last
