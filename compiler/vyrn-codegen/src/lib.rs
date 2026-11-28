@@ -32,10 +32,6 @@ pub(crate) fn two_way(tags: &[Option<usize>]) -> Option<(usize, usize)> {
 /// [`vyrn_frontend::trap::IO`] so every engine reads one copy.
 pub use vyrn_frontend::trap::{io as io_message, IO as IO_MESSAGES};
 
-/// The time and randomness externs, which lower to a runtime call
-/// at each use site, not to a host import.
-pub use vyrn_frontend::trap::host_boundary_extern;
-
 /// The wasm type one `extern` parameter or result crosses as: its leaf's
 /// [`layout::Leaf::val_type`], or `None` for `Unit`. A `String` parameter
 /// crosses as a `(ptr, len)` pair and is handled apart.

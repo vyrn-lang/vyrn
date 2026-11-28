@@ -159,17 +159,17 @@ pub struct Carried {
     pub judged: bool,
 }
 
-/// Returns the host imports `program` declares: each `extern fn` that is not a
-/// host-boundary extern.
+/// Returns the host imports `program` declares: each `extern fn` without an
+/// `effects` clause.
 ///
-/// `hostNowMillis` and its neighbours are no host imports: the runtime
-/// implements them on every target. An `export extern fn` has a body and is
-/// an ordinary function a page may also call.
+/// A std extern that declares its effects (`hostNowMillis`) is no host import:
+/// the runtime implements it on every target. An `export extern fn` has a
+/// body and is an ordinary function a page may also call.
 pub fn extern_imports(program: &Program) -> std::collections::HashSet<String> {
     program
         .functions
         .iter()
-        .filter(|f| crate::effects::extern_effect(f) == Some(crate::effects::Effect::Extern))
+        .filter(|f| f.is_extern && f.effects.is_empty())
         .map(|f| f.name.clone())
         .collect()
 }

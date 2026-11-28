@@ -20,8 +20,8 @@ use vyrn_frontend::rules::{rule, DeclName, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, extern_effect, gen_allows, gen_refusal, Call, Effect, Effects, Mark,
-    Walked, GEN_ATOM_OVERRIDES,
+    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Mark, Walked,
+    GEN_ATOM_OVERRIDES,
 };
 
 /// The callee names with no effect of their own and no body to judge: a
@@ -49,7 +49,6 @@ impl<'a> PureNames<'a> {
         vyrn_frontend::prelude::builtin(name).is_some()
             || vyrn_frontend::checker::RESERVED.contains(&name)
             || name.starts_with('@')
-            || name.starts_with(vyrn_frontend::loader::MEM_PREFIX)
             || name.starts_with(vyrn_frontend::loader::RUNTIME_PREFIX)
             || self.variants.contains(name)
             || self.decls.contains_key(name)
@@ -1010,8 +1009,8 @@ pub(crate) fn judge_built<R>(
     let decls = own.proto.types();
     let pure = PureNames::new(decls);
     let externs: std::collections::BTreeMap<&str, Effects> = (program.functions.iter())
-        .filter_map(|f| Some((f.name.as_str(), extern_effect(f)?.set())))
-        .chain((program.intrinsics().iter()).filter_map(|f| Some((f.name.as_str(), declared(f)?))))
+        .chain(program.intrinsics())
+        .filter_map(|f| Some((f.name.as_str(), declared(f)?)))
         .collect();
     let mut resolve = |name: &str| -> Callee {
         // A surface builtin is a word a program may declare: `fn at` is the

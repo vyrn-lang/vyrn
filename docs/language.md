@@ -818,7 +818,7 @@ export contract Page {
 
 ## Host interop
 
-`extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``.
+`extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. A std extern may end with an `effects` clause, as an `intrinsic fn` does: the runtime then serves it on every target, and the clause is its effect (`hostNowMillis` in `std/time` reads the clock). An `effects` clause on an extern outside std is refused, so only std reads the clock or entropy.
 
 `export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it.
 

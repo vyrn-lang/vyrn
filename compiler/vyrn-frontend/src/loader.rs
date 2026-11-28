@@ -6631,13 +6631,16 @@ fn link(
         .map(|(name, _)| name)
         .collect();
 
-    // Only std declares an `intrinsic fn`, and each word of its `effects`
-    // clause names an effect.
+    // Only std declares an `intrinsic fn` or an `effects` clause, and each
+    // word of the clause names an effect.
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
     for m in &modules {
-        for f in m.program.functions.iter().filter(|f| f.is_intrinsic) {
+        for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic || !f.effects.is_empty()) {
             if !in_std(&m.key, opts) && !is_std_file(&m.key, opts) {
-                let rule = rule!(IntrinsicOutsideStd, name = f.name);
+                let rule = match f.is_intrinsic {
+                    true => rule!(IntrinsicOutsideStd, name = f.name),
+                    false => rule!(EffectsOutsideStd, name = f.name),
+                };
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
             for w in f
@@ -6648,7 +6651,9 @@ fn link(
                 let rule = rule!(UnknownEffect, name = f.name, word = w);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
-            intrinsic_names.insert(&f.name);
+            if f.is_intrinsic {
+                intrinsic_names.insert(&f.name);
+            }
         }
     }
     let mut register =

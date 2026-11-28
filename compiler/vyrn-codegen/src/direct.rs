@@ -160,12 +160,12 @@ fn gen_imports(m: &mut Module) -> Gen {
     }
 }
 
-/// An `extern fn`: a host import from the `vyrn` namespace, or one of the
-/// host-boundary names (`trap::HOST_EXTERNS`).
+/// An `extern fn`: a host import from the `vyrn` namespace, or a std extern
+/// that declares its effects, which the emitted runtime serves.
 #[derive(Clone)]
 struct Ext {
-    /// The import's function index, or `None` for a host-boundary name, which the emitted runtime
-    /// serves from WASI.
+    /// The import's function index, or `None` for an extern that declares its effects, which the
+    /// emitted runtime serves from WASI.
     index: Option<u32>,
     params: Vec<Type>,
     ret: Type,
@@ -276,8 +276,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // and `Module::sweep` drops the ones a program never calls.
     let mut externs: HashMap<String, Ext> = HashMap::new();
     for f in program.functions.iter().filter(|f| f.is_extern) {
-        // The host-boundary names are not host imports on any target; see their call site.
-        let index = if crate::host_boundary_extern(&f.name).is_some() {
+        // An extern that declares its effects is no host import on any target; see its call site.
+        let index = if !f.effects.is_empty() {
             None
         } else {
             let (params, results) = extern_abi_sig(f);
@@ -1143,12 +1143,12 @@ fn abi_section(
         }
     }
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
-    // The three host-boundary names are lowered in place on every target,
-    // so they are not `vyrn.*` imports and the page never supplies them.
+    // An extern that declares its effects is lowered in place on every target,
+    // so it is no `vyrn.*` import and the page never supplies it.
     let imports: Vec<&Function> = program
         .functions
         .iter()
-        .filter(|f| f.is_extern && crate::host_boundary_extern(&f.name).is_none())
+        .filter(|f| f.is_extern && f.effects.is_empty())
         .collect();
     if exports.is_empty() && imports.is_empty() {
         return;
@@ -6087,63 +6087,54 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        // The host boundary is not a `vyrn` import: the emitted runtime reads WASI's
-        // clock, random and environ calls, and honours `VYRN_FIXED_TIME`/`VYRN_FIXED_SEED`.
-        if let Some(sym) = crate::host_boundary_extern(name) {
-            // Each reader takes the interned key of its fixing variable.
-            let (f, key) = match sym {
-                "__vyrn_now_millis" => (self.cx.rt.now_millis, self.cx.rt.fixed_time),
-                "__vyrn_monotonic_nanos" => (self.cx.rt.mono_nanos, self.cx.rt.fixed_time),
-                _ => (self.cx.rt.random_seed, self.cx.rt.fixed_seed),
+        let Some(ext) = self.cx.externs.get(name).cloned() else {
+            return unsupported(&format!("the call `{name}`"), line);
+        };
+        // An extern that declares its effects is no `vyrn` import: the emitted runtime reads
+        // WASI's clock and random calls, and honours `VYRN_FIXED_TIME`/`VYRN_FIXED_SEED`. Each
+        // reader takes the interned key of its fixing variable.
+        let Some(index) = ext.index else {
+            let (f, key) = match name {
+                "hostNowMillis" => (self.cx.rt.now_millis, self.cx.rt.fixed_time),
+                "hostMonotonicNanos" => (self.cx.rt.mono_nanos, self.cx.rt.fixed_time),
+                "hostRandomSeed" => (self.cx.rt.random_seed, self.cx.rt.fixed_seed),
+                _ => return unsupported(&format!("the call `{name}`"), line),
             };
             if !args.is_empty() {
                 return unsupported(&format!("the call `{name}` at this arity"), line);
             }
             b.ins(&Instruction::I32Const(key as i32));
             // The boundary returns an `i64`; any other declared return would read wrong bytes.
-            let ret = self
-                .cx
-                .externs
-                .get(name)
-                .map(|e| e.ret.clone())
-                .unwrap_or(Type::Unit);
-            if self.cx.repr(&ret, line)? != Repr::Scalar(ValType::I64) {
-                return unsupported(&format!("`{name}` declared as returning `{ret}`"), line);
+            if self.cx.repr(&ext.ret, line)? != Repr::Scalar(ValType::I64) {
+                return unsupported(&format!("`{name}` declared as returning `{}`", ext.ret), line);
             }
             b.ins(&Instruction::Call(f));
-            return Ok(ret);
-        }
+            return Ok(ext.ret);
+        };
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
         // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.
-        if let Some(ext) = self.cx.externs.get(name).cloned() {
-            let Some(index) = ext.index else {
-                // A declaration with no import.
-                return unsupported(&format!("the call `{name}`"), line);
-            };
-            if ext.params.len() != args.len() {
-                return unsupported(&format!("the call `{name}` at this arity"), line);
-            }
-            for (i, p) in ext.params.iter().enumerate() {
-                self.core_arg(m, b, name, args, i, Some(p), line)?;
-                if matches!(*self.cx.resolved(p), Type::Str) {
-                    // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
-                    // argument, or a later string's length would overwrite an earlier one's.
-                    let s = self.scratch(b, ValType::I32, 20 + i as u8);
-                    b.ins(&Instruction::LocalTee(s))
-                        .ins(&Instruction::LocalGet(s));
-                    str_len(b);
-                    b.ins(&Instruction::I64ExtendI32U);
-                }
-            }
-            b.ins(&Instruction::Call(index));
-            // The host returns an `i32` for every narrow width, and an out-of-range JS number
-            // would break the carrier invariant.
-            if let Some(n) = Num::of(&self.cx.resolve(&ext.ret)) {
-                renorm(b, n);
-            }
-            return Ok(ext.ret.clone());
+        if ext.params.len() != args.len() {
+            return unsupported(&format!("the call `{name}` at this arity"), line);
         }
-        unsupported(&format!("the call `{name}`"), line)
+        for (i, p) in ext.params.iter().enumerate() {
+            self.core_arg(m, b, name, args, i, Some(p), line)?;
+            if matches!(*self.cx.resolved(p), Type::Str) {
+                // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
+                // argument, or a later string's length would overwrite an earlier one's.
+                let s = self.scratch(b, ValType::I32, 20 + i as u8);
+                b.ins(&Instruction::LocalTee(s))
+                    .ins(&Instruction::LocalGet(s));
+                str_len(b);
+                b.ins(&Instruction::I64ExtendI32U);
+            }
+        }
+        b.ins(&Instruction::Call(index));
+        // The host returns an `i32` for every narrow width, and an out-of-range JS number
+        // would break the carrier invariant.
+        if let Some(n) = Num::of(&self.cx.resolve(&ext.ret)) {
+            renorm(b, n);
+        }
+        Ok(ext.ret)
     }
 
     /// Prints the value on the stack by its type `t`.
