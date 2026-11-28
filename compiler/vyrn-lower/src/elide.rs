@@ -48,7 +48,8 @@ use vyrn_frontend::prim::Cmp;
 use crate::effects::StateUse;
 use crate::facts::{Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, EXACT};
 use vyrn_frontend::core::check::{
-    scalar_rule, Atom, Check, Ensures, Guard, Invariant, Operand, Raises, Side, Site, Verdict, Why,
+    scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand, Raises, Side, Site,
+    Verdict, Why,
 };
 use vyrn_frontend::core::{
     rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, Op, Place, Rhs, St,
@@ -5438,6 +5439,19 @@ impl<'a> Walk<'a> {
         })
     }
 
+    /// Whether the state shows `v` outside the bounds `lo..=hi`.
+    fn excludes(&self, st: &State, (lo, hi): (Option<i64>, Option<i64>), v: &Lin) -> bool {
+        // `v < lo` is `lo - 1 - v >= 0`; `v > hi` is `v - hi - 1 >= 0`.
+        let below = lo.and_then(|lo| v.scale(-1)?.plus(lo.checked_sub(1)?));
+        let above = hi.and_then(|hi| v.plus(hi.checked_add(1)?.checked_neg()?));
+        if below.is_none() && above.is_none() {
+            return false;
+        }
+        let p = st.prover();
+        let holds = |g: &Lin| (p.ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+        below.iter().chain(&above).any(holds)
+    }
+
     /// Whether the state shows a comparison of `atoms` false.
     fn refutes(&self, st: &State, atoms: &[Atom]) -> bool {
         let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
@@ -5607,7 +5621,7 @@ impl<'a> Walk<'a> {
                 }
             }
             Rhs::Call { args, .. } if matches!(self.kind(n), Kind::Seq) => {
-                if let Some((_, lo, hi)) = self.resized(rhs).filter(|_| lands_on_result(args)) {
+                if let Some((_, lo, hi)) = self.resized(st, rhs, true) {
                     let len = Lin::of(Term::Len(n));
                     if lo == hi {
                         st.define(Term::Len(n), &lo, self.src(Premise::Let(n)));
@@ -6294,8 +6308,9 @@ impl<'a> Walk<'a> {
 
     /// The length term of the receiver of a builtin call in `rhs` whose row
     /// states its shape map, `None` for a String literal, and the bounds
-    /// of its new length as sums over the old.
-    fn resized(&self, rhs: &Rhs) -> Option<(Option<Term>, Lin, Lin)> {
+    /// of its new length as sums over the old. Only a call whose resized
+    /// array lands on its result (`lands`) or on its receiver otherwise.
+    fn resized(&self, st: &State, rhs: &Rhs, lands: bool) -> Option<(Option<Term>, Lin, Lin)> {
         let Rhs::Call {
             callee,
             args,
@@ -6305,6 +6320,10 @@ impl<'a> Walk<'a> {
         else {
             return None;
         };
+        // Each call site asks for one side; the other's proof work is waste.
+        if lands_on_result(args) != lands {
+            return None;
+        }
         let term = |i: usize| match args.get(i)? {
             (Arg::Val(Val::Name(n)), _) => self.length(&Place::Name(*n)),
             (Arg::Place(p), _) => self.length(p),
@@ -6315,11 +6334,23 @@ impl<'a> Walk<'a> {
             _ => term(i).map(Lin::of),
         };
         let old = len(0)?;
+        // A declared clause states the length against the receiver's: of the
+        // result where the call hands the array back, else of the receiver.
+        if let Some(cases) = prelude::resizes(callee) {
+            let live = |(needs, _): &&prelude::Resize| {
+                cases.len() == 1 || !self.excludes(st, *needs, &old)
+            };
+            let (lo, hi) = widest(cases.iter().filter(live).map(|(_, by)| Some(*by)))?;
+            return Some((term(0), old.plus(lo)?, old.plus(hi?)?));
+        }
         let (lo, hi) = match shape_map(callee, args) {
-            ShapeMap::Unknown | ShapeMap::Extends => return None,
+            // Only a declared row pushes or drops.
+            ShapeMap::Unknown
+            | ShapeMap::Extends
+            | ShapeMap::Pushes(_)
+            | ShapeMap::DropsLast
+            | ShapeMap::SwapsOut(_) => return None,
             ShapeMap::Same | ShapeMap::Writes(_) => (old.clone(), old),
-            ShapeMap::Pushes(_) => (old.plus(1)?, old.plus(1)?),
-            ShapeMap::DropsLast | ShapeMap::SwapsOut(_) => (old.plus(-1)?, old),
             ShapeMap::Empties => (Lin::k(0), Lin::k(0)),
             ShapeMap::Appends(i) => {
                 let sum = old.add(&len(i)?)?;
@@ -6366,7 +6397,7 @@ impl<'a> Walk<'a> {
                 }
             }
         }
-        let moved = self.resized(rhs).filter(|_| !lands_on_result(args));
+        let moved = self.resized(st, rhs, false);
         for (i, (a, cap)) in args.iter().enumerate() {
             let Some(n) = root(a) else { continue };
             let declared = match (cap, a) {
@@ -6400,15 +6431,7 @@ impl<'a> Walk<'a> {
                     let old = Lin::of(*t);
                     match (lo.sub(&old), hi.sub(&old)) {
                         (Some(a), Some(b)) if a.is_const() && b.is_const() => {
-                            // `DropsLast` and `SwapsOut` shrink a length of
-                            // at least one by exactly one.
-                            let full = old.plus(-1).is_some_and(|g| {
-                                (st.prover().ge0_deep(&g)).is_some_and(|c| c.verify(st, &g))
-                            });
-                            match (a.c, b.c) {
-                                (-1, 0) if full => st.shift(*t, -1, Some(-1)),
-                                (a, b) => st.shift(*t, a, Some(b)),
-                            }
+                            st.shift(*t, a.c, Some(b.c))
                         }
                         _ => self.resize(st, n),
                     }
@@ -6466,20 +6489,18 @@ impl<'a> Walk<'a> {
         let g = runs(self.sums.instances, rhs)?;
         let (_, s) = self.sums.get(g)?;
         let e = s.ensures.as_ref()?;
-        let Rhs::Call { args, .. } = rhs else {
-            return None;
+        let live = |t: Term, part: Option<&'static str>| {
+            move |c: usize| e.cases() == 1 || !self.excludes(st, e.needs(c, k, part), &Lin::of(t))
         };
-        let arg = |j: usize| args.get(j)?.0.val().cloned();
-        let live = |c: usize| e.cases() == 1 || !self.refutes(st, &e.before(c, &arg));
         match self.kind(n) {
             Kind::Seq => {
                 let t = self.length(&Place::Name(n))?;
-                let (lo, hi) = (e.moves(k, Some("length"), &live))
-                    .or_else(|| e.moves(k, Some("byteLength"), &live))?;
+                let (lo, hi) = (e.moves(k, Some("length"), &live(t, Some("length"))))
+                    .or_else(|| e.moves(k, Some("byteLength"), &live(t, Some("byteLength"))))?;
                 Some((g, t, lo, hi))
             }
             Kind::Int(..) => {
-                let (lo, hi) = e.moves(k, None, &live)?;
+                let (lo, hi) = e.moves(k, None, &live(Term::Val(n), None))?;
                 Some((g, Term::Val(n), lo, hi))
             }
             _ => None,

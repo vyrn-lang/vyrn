@@ -425,6 +425,7 @@ const COMMANDS: &[Cmd] = &[
         Flag("--provenance", None, "per function returning an array: which parameter positions the result's positions read"),
         Flag("--proofs", None, "per removed check: its goal and each premise with its source"),
         Flag("--uses", Some("fn"), "with --proofs: every removed check of the program that rests on a clause of fn"),
+        Flag("--postulates", None, "every clause on a declaration with no body: a fact no body proves, which every call assumes"),
         Flag("--capability", Some("capability"), "every import chain that pulls the capability into the artifact the file argument names"),
     ]),
     cmd("routes", Host::Report, Pos::File, routes_cmd, "the resolved wire table: every derived, pinned, hand-written and page path the router mounts, with its source", &[
@@ -1010,6 +1011,9 @@ fn why_cmd(call: &Call) -> Outcome {
     }
     if call.has("--provenance") {
         return why_provenance(flags, file);
+    }
+    if call.has("--postulates") {
+        return why_postulates(flags, file);
     }
     if !call.has("--contract") {
         return why_audience(flags, file);
@@ -1691,6 +1695,29 @@ fn why_proofs(flags: GlobalFlags, file: &str, uses: Option<&str>) -> Outcome {
             .count();
     }
     println!("summary: {removed} checks removed, {inferred} resting on an inferred fact");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `vyrn why --postulates`: each clause of an `intrinsic fn` the program
+/// links or a builtin it may call declares, with its parameter where it has
+/// one, then their count.
+fn why_postulates(flags: GlobalFlags, file: &str) -> Outcome {
+    let (_, _, (program, _)) = why_checked(flags, file)?;
+    println!("{}", dos_to_slash(file));
+    let mut n = 0;
+    let mut list = |f: &vyrn_frontend::ast::Function| {
+        let params =
+            (f.params.iter()).filter_map(|p| Some((format!(" {}", p.name), p.clause.as_ref()?)));
+        let result = f.ret_clause.as_ref().map(|e| (String::new(), e));
+        for (at, e) in params.chain(result) {
+            let says = vyrn_frontend::core::check::spelled(e);
+            println!("  intrinsic fn {}{at}: {says}", f.name);
+            n += 1;
+        }
+    };
+    program.intrinsics().iter().for_each(&mut list);
+    vyrn_frontend::prelude::methods().for_each(&mut list);
+    println!("summary: {n} postulates");
     Ok(ExitCode::SUCCESS)
 }
 

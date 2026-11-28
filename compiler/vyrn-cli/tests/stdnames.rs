@@ -6,7 +6,8 @@
 //! last `$`: `"@push"`, `"runtime$readFileV"`) or when it holds a `std/` path.
 //! `tests/pins/std-names.tsv` counts those literals per crate. A postulate is a
 //! function with no Vyrn body: a prelude row, an `intrinsic fn`, an `extern fn`,
-//! or a std body that is empty or starts with the `noBody()` stub.
+//! or a std body that is empty or starts with the `noBody()` stub. A clause on
+//! an `intrinsic fn` or `extern fn` is a postulated clause: no body proves it.
 //! `tests/pins/postulates.tsv` counts them per kind.
 //!
 //! Both pins only shrink: `VYRN_PIN=write` rewrites a pin whose counts fell and
@@ -291,6 +292,7 @@ fn the_postulate_census_only_shrinks() {
     let mut files = Vec::new();
     files_with(&repo_root().join("std"), "vyrn", &mut files);
     let (mut externs, mut intrinsics, mut empty, mut stubs) = (Vec::new(), Vec::new(), 0, 0);
+    let mut clauses = 0;
     for f in &files {
         let src = read(f);
         let tokens = vyrn_frontend::lexer::lex(&src)
@@ -300,6 +302,10 @@ fn the_postulate_census_only_shrinks() {
             let vyrn_frontend::ast::Body::Written(block) = &func.body else {
                 continue;
             };
+            if func.is_extern || func.is_intrinsic {
+                let params = func.params.iter().filter(|p| p.clause.is_some()).count();
+                clauses += params + usize::from(func.ret_clause.is_some());
+            }
             if func.is_extern {
                 externs.push(func.name.clone());
             } else if func.is_intrinsic {
@@ -323,6 +329,7 @@ fn the_postulate_census_only_shrinks() {
         ("extern fn".to_string(), vec![externs.len()]),
         ("empty std body".to_string(), vec![empty]),
         ("noBody stub".to_string(), vec![stubs]),
+        ("postulated clause".to_string(), vec![clauses]),
     ];
     shrinking_pin("postulates", "kind\tcount", rows);
 }

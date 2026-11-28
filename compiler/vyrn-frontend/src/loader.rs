@@ -1208,11 +1208,12 @@ pub const RUNTIME_SPEC: &str = "std/runtime";
 /// widens it. [`runtime_fence`] is the check.
 pub const MEM_SPEC: &str = "std/mem";
 
-/// Whether `spec` is behind the runtime fence. Listings for readers (`vyrn doc
-/// --std`, the site's reference) leave these modules out; one predicate keeps
-/// the fence and the listings in agreement.
+/// Whether `spec` has no reader outside the compiler: a module behind the
+/// runtime fence, or `std/methods`, which only `prelude::resizes` reads.
+/// Listings for readers (`vyrn doc --std`, the site's reference) leave these
+/// modules out; one predicate keeps the fence and the listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
-    spec == MEM_SPEC || spec == RUNTIME_SPEC
+    spec == MEM_SPEC || spec == RUNTIME_SPEC || spec == "std/methods"
 }
 
 /// Returns the one std module that exports the function `name` to every
@@ -6536,6 +6537,11 @@ fn link(
     opts: &LoadOptions,
 ) -> Result<Program, Vec<Diagnostic>> {
     let mut errors: Vec<Diagnostic> = Vec::new();
+    // A builtin's declaration states what its row's calls assume, read from the
+    // compiler's table ([`crate::prelude::resizes`]); no program calls it by name.
+    for m in &mut modules {
+        (m.program.functions).retain(|f| !crate::prelude::declares_method(f));
+    }
     // An import whose target no edge loaded ([`unlinked_import`]) holds nothing
     // the link reads. The module graph keeps it, because a host zips the graph's
     // targets with the imports of its own parse.

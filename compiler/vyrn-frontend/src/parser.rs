@@ -1808,6 +1808,7 @@ impl<'a> Build<'a> {
             },
             false => Type::Unit,
         };
+        let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
         let mut effects = Vec::new();
         if self.eat_word("effects") {
             effects.push(self.ident());
@@ -1823,6 +1824,7 @@ impl<'a> Build<'a> {
             col,
             is_intrinsic: true,
             effects,
+            ret_clause,
             ..Function::synth(name, params, ret, Vec::new())
         }
     }

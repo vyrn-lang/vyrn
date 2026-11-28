@@ -1520,7 +1520,7 @@ site/app/docshell.vyrn	0	cbf29ce484222325	20	18	b98448119f47835b
 site/app/editors.vyrn	0	cbf29ce484222325	20	19	ea613bb81babc12d
 site/app/facts.vyrn	0	cbf29ce484222325	20	18	e539d5b0fb30d349
 site/app/feed.vyrn	0	cbf29ce484222325	20	19	f08049a3669d0df3
-site/app/gensrc.vyrn	0	cbf29ce484222325	20	19	30b499542b9f169f
+site/app/gensrc.vyrn	0	cbf29ce484222325	20	18	ca6248158d1a6215
 site/app/github.vyrn	0	cbf29ce484222325	20	19	d48e90b981d7afe0
 site/app/guide.vyrn	0	cbf29ce484222325	20	16	76d7fdd766bea3ba
 site/app/guidecode.vyrn	0	cbf29ce484222325	20	17	35b94c49aad6ca01
@@ -1596,6 +1596,7 @@ std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	15	46150df8cf1108de
 std/math.vyrn	0	cbf29ce484222325	20	19	8026704a80322975
 std/mem.vyrn	0	cbf29ce484222325	20	16	201730b317a5ac83
+std/methods.vyrn	0	cbf29ce484222325	20	16	9339b949cbea2671
 std/narrow.vyrn	0	cbf29ce484222325	20	16	d54d5949e51fdf6e
 std/num.vyrn	0	cbf29ce484222325	20	19	d8593a87cdf1056c
 std/openapi.vyrn	0	cbf29ce484222325	20	16	5fed47d2d02f018e
