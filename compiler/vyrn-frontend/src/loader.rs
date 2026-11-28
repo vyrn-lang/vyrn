@@ -2948,7 +2948,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface6";
+const INTERFACE_TAG: &str = "interface7";
 
 /// The parse of imported std module `key` as its interface ([`skims`]): its
 /// declarations but each top-level function with a body, which waits as a
@@ -2997,10 +2997,16 @@ fn interface_parse(
         in_key(vec![Diagnostic::error(0, 0, "load", why)])
     };
     let tokens = lexer::lex(&interface.text).map_err(|d| in_key(vec![d]))?;
-    let (program, errors) = parser::parse_answered(tokens, &interface.answers);
+    let (mut program, errors) = parser::parse_answered(tokens, &interface.answers);
     if !errors.is_empty() {
         return Err(in_key(errors));
     }
+    let kept = |i: &ImportDecl| {
+        (interface.imports.lines())
+            .filter_map(|l| l.split_once(':'))
+            .any(|(l, c)| l.parse() == Ok(i.line) && c.parse() == Ok(i.col))
+    };
+    program.imports.retain(kept);
     let mut rows = Row::table(&interface.rows, text).ok_or_else(mismatch)?;
     let owner = generated_importer(key).unwrap_or(key);
     let gives = Gives::of(owner, opts);
@@ -3061,6 +3067,9 @@ struct Interface {
     answers: HashSet<String>,
     /// The rows whose bodies spell their module's mutable state.
     stateful: HashSet<String>,
+    /// A `line:col` line per import the module's parse keeps: the text still
+    /// holds the ones only its tests use ([`parser::test_only_imports`]).
+    imports: String,
     /// The names each given body spells ([`Body::Given`]), a line per given
     /// function: the rows', then the flattened impl methods', each in source
     /// order.
@@ -3144,6 +3153,9 @@ impl Interface {
             mentions: full.mentions.clone(),
             answers: b.answers.clone(),
             stateful,
+            imports: (full.program.imports.iter())
+                .map(|i| format!("{}:{}\n", i.line, i.col))
+                .collect(),
             spells: spells.into(),
             rows: b.table.to_string(),
             text: out,
@@ -3151,8 +3163,8 @@ impl Interface {
     }
 
     /// The entry as text: the tag line, the counted refs, mentions, answers
-    /// and stateful rows, the given bodies' names and the rows, each after its
-    /// length in bytes, then the cut text.
+    /// and stateful rows, the given bodies' names, the rows and the kept
+    /// imports, each after its length in bytes, then the cut text.
     fn render(&self, key: &str) -> String {
         let mut body = String::new();
         for names in [&self.refs, &self.mentions, &self.answers, &self.stateful] {
@@ -3164,7 +3176,7 @@ impl Interface {
                 body.push('\n');
             }
         }
-        for table in [&*self.spells, &self.rows] {
+        for table in [&*self.spells, &self.rows, &self.imports] {
             body.push_str(&format!("{}\n", table.len()));
             body.push_str(table);
         }
@@ -3201,12 +3213,13 @@ impl Interface {
             rest = tail.get(n..)?;
             Some(table)
         };
-        let (spells, rows) = (table()?, table()?);
+        let (spells, rows, imports) = (table()?, table()?, table()?);
         Some(Interface {
             refs,
             mentions,
             answers,
             stateful,
+            imports: imports.to_string(),
             spells: spells.into(),
             rows: rows.to_string(),
             text: rest.to_string(),
