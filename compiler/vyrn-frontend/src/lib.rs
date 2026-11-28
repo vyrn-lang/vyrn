@@ -138,6 +138,9 @@ pub fn check_and_synthesize(
         .collect();
     let ((mut diags, derived, mut refused), binders, record) =
         checker::check_accum_with_sites(program);
+    if let Some((_, opts, resolver)) = linker {
+        loader::name_std_homes(&mut diags, opts, resolver);
+    }
     // Every pass after the check sees a home call as the call it resolved to.
     loader::resolve_home_calls(program, &record.homes);
     diags.splice(0..0, unordered);

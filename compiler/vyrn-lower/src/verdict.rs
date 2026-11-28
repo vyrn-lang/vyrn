@@ -418,7 +418,9 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
         return Reach::Free;
     };
     let name = b.spelled(callee);
-    if atom(callee) == Some(Effect::Trap) {
+    let intrinsic = (program.intrinsics().iter()).find(|f| f.name == *callee);
+    let traps = intrinsic.and_then(crate::effects::declared);
+    if atom(callee) == Some(Effect::Trap) || traps.is_some_and(|e| e.has(Effect::Trap)) {
         // The loader stamps each `panic`, which no source spells so.
         let said = if vyrn_frontend::ast::is_panic(callee) {
             "panic"

@@ -9,12 +9,11 @@ prints no site of its own.
 ## panic
 
 ```vyrn
-fn panic(msg: String) -> Unit
+fn panic(msg: String) -> Never
 ```
 
 Ends the program with `error: msg (file:line)` on standard error and exit
-code 1, the site of the call. The compiler writes it; the declaration here
-is what a module imports and what the docs show.
+code 1, the site of the call.
 
 ## assert
 

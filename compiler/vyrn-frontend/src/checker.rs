@@ -398,63 +398,6 @@ pub const RESERVED: &[&str] = &[
     "atSet",
 ];
 
-/// Where a name a program may write, but cannot resolve, has gone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Gone {
-    /// An exported function of this `std/` module; the hint is the import.
-    Module(&'static str),
-    /// A name a desugar writes; the hint names the sugar, then the import.
-    Desugared {
-        module: &'static str,
-        sugar: &'static str,
-    },
-}
-
-impl Gone {
-    /// Returns the rule a program that wrote `name` breaks.
-    pub fn rule(&self, name: &str) -> Rule {
-        match self {
-            Gone::Module(module) => rule!(GoneModule, name, module),
-            Gone::Desugared { module, sugar } => rule!(GoneDesugared, name, module, sugar),
-        }
-    }
-}
-
-/// Names a program may write that do not resolve, and what to write instead.
-/// [`Checker::call`] reads it only for a name that does not resolve.
-///
-/// A name here must not be in [`RESERVED`]
-/// (`every_moved_name_is_gone_from_reserved`).
-pub const MOVED_TO_STD: &[(&str, Gone)] = &[
-    ("contains", Gone::Module("std/strpred")),
-    ("startsWith", Gone::Module("std/strpred")),
-    ("endsWith", Gone::Module("std/strpred")),
-    ("slice", Gone::Module("std/strpred")),
-    ("chars", Gone::Module("std/text")),
-    ("hexEncode", Gone::Module("std/codecs")),
-    ("hexDecode", Gone::Module("std/codecs")),
-    ("base64Encode", Gone::Module("std/codecs")),
-    ("base64Decode", Gone::Module("std/codecs")),
-    ("urlEncode", Gone::Module("std/codecs")),
-    ("urlDecode", Gone::Module("std/codecs")),
-    // `parser::storage_desugar` writes `save(path, value)` as `writeAtomic`.
-    (
-        "writeAtomic",
-        Gone::Desugared {
-            module: "std/storage",
-            sugar: "save(path, value)",
-        },
-    ),
-];
-
-/// Returns where a name went, or `None` for one that was never a builtin.
-fn moved_to_std(name: &str) -> Option<&'static Gone> {
-    MOVED_TO_STD
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, g)| g)
-}
-
 use crate::types::INT32;
 
 /// Returns the diagnostics, every `derive` site, the refused set, the root's
@@ -1045,6 +988,7 @@ fn check_accum_inner(
     let cx = Cx {
         host: program.host,
         functions: &program.functions,
+        intrinsics: program.intrinsics(),
         fn_decls: &fn_decls,
         sigs: &sigs,
         types: &types,
@@ -1746,6 +1690,9 @@ pub fn with_uses<T>(f: impl FnOnce() -> T) -> T {
 /// of [`check_accum_inner`] build. Shared by the threads that type bodies.
 struct Cx<'a> {
     functions: &'a [Function],
+    /// The `intrinsic fn` declarations, each a call's contract as a prelude
+    /// row's signature is ([`Program::intrinsics`]).
+    intrinsics: &'a [Function],
     /// The first function declared under each name that the checker accepts;
     /// [`Checker::resolve_fn`] reads it.
     fn_decls: &'a HashMap<&'a str, DeclId>,
@@ -6280,7 +6227,8 @@ impl<'a> Checker<'a> {
         // arm above holds that name. A user declaration shadows the row.
         let seeded = match self.sig(name).is_some() {
             true => None,
-            false => crate::prelude::checkable(name),
+            false => (self.cx.intrinsics.iter().find(|f| f.name == name))
+                .or_else(|| crate::prelude::checkable(name)),
         };
         let seeded_sig = seeded.map(|f| {
             (
@@ -6291,12 +6239,7 @@ impl<'a> Checker<'a> {
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
             (None, Some(sig)) => sig,
-            (None, None) => {
-                return Err(match moved_to_std(name) {
-                    Some(g) => cerr!(line; g.rule(name)),
-                    None => cerr!(line, UnknownFunction, name = DeclName(name)),
-                })
-            }
+            (None, None) => return Err(cerr!(line, UnknownFunction, name = DeclName(name))),
         };
         let seeded_generics = seeded
             .map(|f| f.type_params.clone())
@@ -7692,8 +7635,8 @@ impl<'p> FenceCx<'p> {
             impls_called.entry(from).or_default().push(to.clone());
         }
         FenceCx {
-            extern_refusals: (program.functions.iter())
-                .filter_map(|f| Some((f.name.as_str(), crate::effects::extern_gen_refusal(f)?)))
+            extern_refusals: (program.functions.iter().chain(program.intrinsics()))
+                .filter_map(|f| Some((f.name.as_str(), crate::effects::decl_gen_refusal(f)?)))
                 .collect(),
             globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,
@@ -8217,18 +8160,6 @@ mod tests {
                        let s: Result<String, String> = stringFromBytes(bytes(\"x\")) \
                        return a.length }";
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
-    }
-
-    /// A name with a hint is not reserved, or the import the hint names
-    /// could not be written.
-    #[test]
-    fn every_moved_name_is_gone_from_reserved() {
-        for (n, _) in MOVED_TO_STD {
-            assert!(
-                !RESERVED.contains(n),
-                "`{n}` is both reserved and said to live in a std module"
-            );
-        }
     }
 
     /// A file with exports is a library and needs no `main`; a file with

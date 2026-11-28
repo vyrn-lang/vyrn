@@ -1,0 +1,2 @@
+an_intrinsic_outside_std_is_refused.vyrn:1:0: `intrinsic fn twice` is declared outside std: only a std module may declare a function the machine supplies
+  fix: declare `twice` with a body

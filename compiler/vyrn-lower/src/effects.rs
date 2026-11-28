@@ -20,8 +20,8 @@ use vyrn_frontend::rules::{rule, DeclName, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, extern_effect, gen_allows, gen_refusal, Call, Effect, Effects, Mark, Walked,
-    GEN_ATOM_OVERRIDES,
+    atom, atoms, declared, extern_effect, gen_allows, gen_refusal, Call, Effect, Effects, Mark,
+    Walked, GEN_ATOM_OVERRIDES,
 };
 
 /// The callee names with no effect of their own and no body to judge: a
@@ -1009,8 +1009,9 @@ pub(crate) fn judge_built<R>(
     }
     let decls = own.proto.types();
     let pure = PureNames::new(decls);
-    let externs: std::collections::BTreeMap<&str, Effect> = (program.functions.iter())
-        .filter_map(|f| Some((f.name.as_str(), extern_effect(f)?)))
+    let externs: std::collections::BTreeMap<&str, Effects> = (program.functions.iter())
+        .filter_map(|f| Some((f.name.as_str(), extern_effect(f)?.set())))
+        .chain((program.intrinsics().iter()).filter_map(|f| Some((f.name.as_str(), declared(f)?))))
         .collect();
     let mut resolve = |name: &str| -> Callee {
         // A surface builtin is a word a program may declare: `fn at` is the
@@ -1020,7 +1021,7 @@ pub(crate) fn judge_built<R>(
             return Callee::Atom(e.set());
         }
         if let Some(&e) = externs.get(name) {
-            return Callee::Atom(Effects::of(e));
+            return Callee::Atom(e);
         }
         if let Some(idx) = by_name.get(name) {
             return Callee::Bodies(idx.clone());

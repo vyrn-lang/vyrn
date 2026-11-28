@@ -2786,6 +2786,8 @@ fn f_shell(line: usize) -> Function {
         is_gen: false,
         is_mut: false,
         caller_line: false,
+        is_intrinsic: false,
+        effects: Vec::new(),
     }
 }
 

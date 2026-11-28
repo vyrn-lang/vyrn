@@ -1,0 +1,1 @@
+an_unimported_print_beside_a_loaded_std_module_is_refused.vyrn:2:0: function `print` is defined in `std/io` but not imported here: add it to an `import { .. } from` list

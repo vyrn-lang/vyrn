@@ -95,6 +95,19 @@ impl Effect {
         Effect::ALL.into_iter().find(|e| e.name() == s)
     }
 
+    /// The effect an `effects` clause spells `word`: the name in camel case,
+    /// so `writeOutput` is `write-output`.
+    pub fn of_word(word: &str) -> Option<Effect> {
+        let mut name = String::new();
+        for c in word.chars() {
+            if c.is_ascii_uppercase() {
+                name.push('-');
+            }
+            name.push(c.to_ascii_lowercase());
+        }
+        Effect::parse(&name)
+    }
+
     /// The set an atom of this effect contributes: the effect itself, and
     /// `waits` for `net`, because a request is a host wait.
     pub fn set(self) -> Effects {
@@ -187,6 +200,17 @@ pub fn extern_effect(f: &crate::ast::Function) -> Option<Effect> {
         .then(|| host.map_or(Effect::Extern, |(.., e)| *e))
 }
 
+/// Returns the effects a call to the `intrinsic fn` `f` has, as its `effects`
+/// clause declares them; `None` for any other function. A word that names no
+/// effect is the checker's refusal and adds nothing here.
+pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
+    f.is_intrinsic.then(|| {
+        (f.effects.iter())
+            .filter_map(|w| Effect::of_word(w))
+            .fold(Effects::PURE, |s, e| s.join(e.set()))
+    })
+}
+
 /// Returns the effect of the atom `name`.
 pub fn atom(name: &str) -> Option<Effect> {
     match crate::prelude::builtin(name) {
@@ -252,10 +276,15 @@ pub fn gen_refusal(name: &str) -> Option<String> {
     (!gen_allows(name)).then(|| refusal(atom(name), name))
 }
 
-/// [`gen_refusal`] for a call to the declared `extern fn` `f`; `None` for a
-/// function with a body. Every extern is refused.
-pub fn extern_gen_refusal(f: &crate::ast::Function) -> Option<String> {
-    Some(refusal(Some(extern_effect(f)?), &f.name))
+/// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
+/// `f`; `None` for a function with a body. Every extern is refused, and an
+/// intrinsic whose declared effects one cannot run at generation time.
+pub fn decl_gen_refusal(f: &crate::ast::Function) -> Option<String> {
+    let e = match declared(f) {
+        Some(set) => set.iter().find(|e| !e.gen())?,
+        None => extern_effect(f)?,
+    };
+    Some(refusal(Some(e), &f.name))
 }
 
 /// The "it ..." clause for a call to `name` of effect `e`. The clock and
@@ -346,8 +375,8 @@ mod tests {
     /// The fence reads the `gen` column, by row and by override.
     #[test]
     fn the_gen_column_answers_by_row_and_by_override() {
-        // One effect, one cell: `print` is refused with the rest.
-        for n in ["print", "writeStdout"] {
+        // One effect, one cell: `writeStdout` is refused with the rest.
+        for n in ["writeStdout"] {
             assert_eq!(gen_refusal(n).as_deref(), Some(&*format!("calls `{n}`")));
         }
         // A log level is keyed by its call-site spelling, and the reason names the
@@ -364,7 +393,7 @@ mod tests {
         assert!(gen_allows("readFile"));
         assert!(!gen_allows("readFileBytes"));
         // A resolver-mediated listing, an allocation and a trap are allowed.
-        for n in ["listDir", "runtime$malloc", "panic", "moduleInterface"] {
+        for n in ["listDir", "runtime$malloc", "moduleInterface"] {
             assert!(gen_allows(n), "`{n}`");
         }
         // Not an atom: allowed.

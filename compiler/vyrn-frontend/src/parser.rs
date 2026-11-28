@@ -17,6 +17,13 @@ use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
 
+/// The function the `save(path, value)` sugar calls, which its module imports
+/// from `std/storage` (`Build::storage_desugar`).
+pub const SAVE_TARGET: &str = "writeAtomic";
+
+/// How a refusal names the sugar that writes [`SAVE_TARGET`].
+pub const SAVE_SUGAR: &str = "save(path, value)";
+
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
 /// `T1`). The narrow rule keeps a typo such as `Haed` a named type the checker
@@ -640,6 +647,7 @@ fn build(
         imports: Vec::new(),
         type_decls: Vec::new(),
         functions: Vec::new(),
+        intrinsics: None,
         protocols: Vec::new(),
         contracts: Vec::new(),
         impls: Default::default(),
@@ -1034,6 +1042,13 @@ impl<'a> Build<'a> {
             _ if self.at_word("extern") => {
                 let mut f = self.extern_function(exported);
                 f.doc = doc;
+                program.functions.push(f);
+            }
+            _ if self.at_word("intrinsic") => {
+                let mut f = self.intrinsic_function();
+                f.doc = doc;
+                f.exported = exported;
+                f.export_to = export_to;
                 program.functions.push(f);
             }
             _ if self.at_word("logging") => self.logging_config(program),
@@ -1436,6 +1451,8 @@ impl<'a> Build<'a> {
                 is_gen: false,
                 is_mut: false,
                 caller_line: false,
+                is_intrinsic: false,
+                effects: Vec::new(),
             },
             result_cap,
         )
@@ -1770,6 +1787,43 @@ impl<'a> Build<'a> {
             // The caller sets this when `mut` preceded `fn`.
             is_mut: false,
             caller_line: false,
+            is_intrinsic: false,
+            effects: Vec::new(),
+        }
+    }
+
+    /// `intrinsic fn name<T>(params) -> Ret effects a, b`: a signature with no
+    /// body. A result spelled `Never` is the call that does not return.
+    fn intrinsic_function(&mut self) -> Function {
+        let line = self.line();
+        self.at += 2;
+        let col = self.col();
+        let name = self.ident();
+        let (type_params, type_bounds) = self.type_param_binder();
+        let params = self.params();
+        let ret = match self.eat(&Tok::Arrow) {
+            true => match self.type_() {
+                Type::Named(n) if n == "Never" => Type::Never,
+                t => t,
+            },
+            false => Type::Unit,
+        };
+        let mut effects = Vec::new();
+        if self.eat_word("effects") {
+            effects.push(self.ident());
+            while self.eat(&Tok::Comma) {
+                effects.push(self.ident());
+            }
+        }
+        self.eat_semi();
+        Function {
+            type_params,
+            type_bounds,
+            line,
+            col,
+            is_intrinsic: true,
+            effects,
+            ..Function::synth(name, params, ret, Vec::new())
         }
     }
 
@@ -1818,6 +1872,8 @@ impl<'a> Build<'a> {
             is_gen: false,
             is_mut: false,
             caller_line: false,
+            is_intrinsic: false,
+            effects: Vec::new(),
         }
     }
 
@@ -3078,7 +3134,7 @@ impl<'a> Build<'a> {
         let var = |n: &str| Expr::var(n, line);
         match (name, args.len()) {
             ("save", 2) => Some(call(
-                "writeAtomic",
+                SAVE_TARGET,
                 vec![args[0].clone(), call("toJson", vec![args[1].clone()])],
             )),
             ("load", 2) => {

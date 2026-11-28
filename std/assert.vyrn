@@ -5,10 +5,8 @@
 /// prints no site of its own.
 
 /// Ends the program with `error: msg (file:line)` on standard error and exit
-/// code 1, the site of the call. The compiler writes it; the declaration here
-/// is what a module imports and what the docs show.
-export fn panic(msg: String) {
-}
+/// code 1, the site of the call.
+export intrinsic fn panic(msg: String) -> Never effects trap
 
 /// Fails with `assertion failed at line N` unless `c` holds.
 export fn assert(c: Bool, callerLine: Int64) {

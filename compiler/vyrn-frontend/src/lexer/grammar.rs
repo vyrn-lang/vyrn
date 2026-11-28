@@ -326,6 +326,7 @@ pub const PUNCT_SPELLINGS: &[&str] = &[
 pub const CONTEXTUAL: &[&str] = &[
     "logging",
     "extern",
+    "intrinsic",
     "gen",
     "test",
     "bench",
@@ -336,6 +337,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "read",
     "modify",
     "consume",
+    "effects",
     "level",
     "sink",
     "trace",
