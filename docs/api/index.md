@@ -2,7 +2,7 @@
 
 - [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `map`, `filter` and `fold`, in Vyrn.
-- [std/assert](std/assert.md) — The checks a `test` block runs, and only a test may call one.
+- [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
@@ -25,6 +25,7 @@
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
 - [std/int64](std/int64.md) — The functions of `Int64`, its home: `Int64.parse(s)` calls them with no
+- [std/io](std/io.md) — Standard output: `print` writes a value and a newline to it.
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the

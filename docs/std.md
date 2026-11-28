@@ -120,7 +120,8 @@ The compiler injects these declarations into every program, so a file names them
 | `std/args` | `cli()`, `cliOf(list)`, `flag`, `opt`, `positionals`, `rest`: four probes over the argument list. No spec, no help text. |
 | `std/cli` | `@cli`, a generator annotation: the record type it sits on gets `parse<Name>(argv) -> Validation<Name>` and `help<Name>()`. Field types decide the flags, `@Opt { short }` names a short flag, and each value is validated by its own type. |
 | `std/bench` | The harness `vyrn bench` links; no program imports it. |
-| `std/assert` | `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. Every module that names one imports it. |
+| `std/assert` | `panic(msg)`, and `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each check fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. |
+| `std/io` | `print(x)`: `x` and a newline on standard output. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). |
 

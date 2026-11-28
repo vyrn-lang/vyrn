@@ -901,11 +901,12 @@ fn table() -> Vec<Builtin> {
             .takes(&[1], panic_arity)
             .typed(vec![Str], Type::Never, Some(panic_type)),
         // The stamped form: the site is a literal the loader wrote, which no
-        // user can spell because `@panicAt` does not lex.
+        // user can spell because `@panicAt` does not lex. A desugar writes it
+        // with the message alone, for the loader to stamp.
         b(crate::ast::PANIC_AT)
             .spec(Spec::Traps)
             .effect(Trap)
-            .takes(&[2], panic_arity)
+            .takes(&[1, 2], panic_arity)
             .typed(vec![Str, Str], Type::Never, Some(panic_type)),
         b("blackBox").takes(&[1], takes_one)
             .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))

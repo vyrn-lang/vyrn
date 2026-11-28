@@ -2083,7 +2083,7 @@ impl<'a> Build<'a> {
                     MatchArm {
                         pattern: Pattern::Other,
                         body: ArmBody::Expr(Expr::call(
-                            "panic",
+                            crate::ast::PANIC_AT,
                             vec![Expr::str(msg.clone())],
                             line,
                         )),
