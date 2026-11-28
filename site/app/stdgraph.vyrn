@@ -1,5 +1,5 @@
 import { moduleDeps } from "./deps"
-import { depUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
+import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
 import { apiModules, apiGroups, apiEntries, apiHref } from "./docs"
 import { joinWith, toLower } from "std/strings"
 import { contains } from "std/strpred"
@@ -11,7 +11,8 @@ export type SearchRow = { name: String, href: String, summary: Markup, count: In
 
 export type GraphNode = { name: String, href: String, x: String, y: String, tx: String, ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }
 
-export type GraphEdge = { id: String, d: String, from: String, to: String }
+/// `cls` is the wire's class: `wire`, or `wire test` for an import only tests use.
+export type GraphEdge = { id: String, d: String, from: String, to: String, cls: String }
 
 export fn searchRows() -> Array<SearchRow> {
     let mut out: Array<SearchRow> = []
@@ -223,22 +224,41 @@ fn wire(from: String, to: String) -> String {
     return "M \{x1} \{y1} C \{c1} \{y1}, \{c2} \{y2}, \{x2} \{y2}"
 }
 
-export fn graphEdges() -> Array<GraphEdge> {
+fn wires(test: Bool) -> Array<GraphEdge> {
+    let cls = if test { "wire test" } else { "wire" }
     let mut out: Array<GraphEdge> = []
     for m in apiModules() {
-        for u in depUses(m.name) {
-            out.push(GraphEdge { id: m.name + "-" + u, d: wire(m.name, u), from: m.name.copy(), to: u.copy() })
+        let targets = if test { depTestUses(m.name) } else { depUses(m.name) }
+        for u in targets {
+            out.push(GraphEdge { id: m.name + "-" + u, d: wire(m.name, u), from: m.name.copy(), to: u.copy(), cls: cls.copy() })
         }
     }
     return out
 }
 
-export fn edgeCount() -> Int64 {
-    return graphEdges().length
+/// Every wire: the code's imports, then the ones only tests use.
+export fn graphEdges() -> Array<GraphEdge> {
+    let mut out = wires(false)
+    for e in wires(true) {
+        out.push(e.copy())
+    }
+    return out
 }
 
+/// The imports the code uses, as the headline counts them.
+export fn edgeCount() -> Int64 {
+    return wires(false).length
+}
+
+/// The modules whose code imports nothing else in the library; a test-only import does not count.
 export fn leafCount() -> Int64 {
-    return layer(0).length
+    let mut n = 0
+    for m in apiModules() {
+        if depUses(m.name).length == 0 {
+            n = n + 1
+        }
+    }
+    return n
 }
 
 export fn examplesUsing(m: String) -> Array<String> {
@@ -302,6 +322,24 @@ test "every node sits in a column, and no two share a place" {
     assert(graphHeight() > 200)
 }
 
+test "the headline counts the code's wires, and a wire only tests use is its own" {
+    let mut code = 0
+    let mut tests = 0
+    for e in graphEdges() {
+        if e.cls == "wire" {
+            code = code + 1
+        } else {
+            assertEq(e.cls, "wire test")
+            tests = tests + 1
+            for u in depUses(e.from) {
+                assert(u != e.to)
+            }
+        }
+    }
+    assertEq(edgeCount(), code)
+    assert(tests > 0)
+}
+
 test "every wire joins two modules the graph draws" {
     let edges = graphEdges()
     assert(edges.length > 40)
@@ -326,6 +364,9 @@ test "every wire joins two modules the graph draws" {
 test "a module sits deeper than everything it imports" {
     for m in apiModules() {
         for u in depUses(m.name) {
+            assert(depDepth(u) < depDepth(m.name))
+        }
+        for u in depTestUses(m.name) {
             assert(depDepth(u) < depDepth(m.name))
         }
     }

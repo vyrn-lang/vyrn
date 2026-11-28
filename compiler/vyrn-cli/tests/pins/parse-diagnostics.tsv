@@ -1509,7 +1509,7 @@ site/app/bench.vyrn	0	cbf29ce484222325	20	18	c95e9316840678e4
 site/app/code.vyrn	0	cbf29ce484222325	20	16	b3948fd495cf2792
 site/app/demo.vyrn	0	cbf29ce484222325	20	18	672c9e47bcf13bd3
 site/app/demohl.vyrn	0	cbf29ce484222325	20	16	8c63b0c856df6ed3
-site/app/deps.vyrn	0	cbf29ce484222325	20	13	5f37f96cc4e31756
+site/app/deps.vyrn	0	cbf29ce484222325	20	19	a2cb9a6b308ef14a
 site/app/docs.vyrn	0	cbf29ce484222325	20	17	b76e2ed6e3e5b217
 site/app/docshell.vyrn	0	cbf29ce484222325	20	18	b98448119f47835b
 site/app/editors.vyrn	0	cbf29ce484222325	20	19	ea613bb81babc12d
@@ -1531,7 +1531,7 @@ site/app/play.vyrn	0	cbf29ce484222325	20	18	88570f657bce3ead
 site/app/repo.vyrn	0	cbf29ce484222325	20	19	4fa319a8f8f75631
 site/app/search.vyrn	0	cbf29ce484222325	20	16	fc65d7d79cdd6af2
 site/app/snippets.vyrn	0	cbf29ce484222325	20	17	1eb31a91337d0490
-site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	1873f570c6672ea2
+site/app/stdgraph.vyrn	0	cbf29ce484222325	20	19	a6ccc775c33022d3
 site/export.vyrn	0	cbf29ce484222325	20	17	6fcf8506bb9bdd0e
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	17	be256d31f7777cfa
 site/guide/benches.vyrn	0	cbf29ce484222325	20	18	f1923995d9433a1a

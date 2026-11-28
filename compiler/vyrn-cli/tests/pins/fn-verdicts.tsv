@@ -1852,6 +1852,7 @@ site/app/stdgraph.vyrn	graphNodes	no, it calls `apiHref`, which is not trap-free
 site/app/stdgraph.vyrn	nodeLabel	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	countWord	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	wire	yes	no, its effect set is alloc, module-state
+site/app/stdgraph.vyrn	wires	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	graphEdges	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	edgeCount	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	leafCount	yes	no, its effect set is alloc, module-state

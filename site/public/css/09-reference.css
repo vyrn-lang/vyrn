@@ -102,6 +102,10 @@ pre.doccode::-webkit-scrollbar { display: none; }
 
 svg.graph { display: block; height: auto; }
 svg.graph .wire { fill: none; stroke: currentColor; stroke-opacity: 0.16; stroke-width: 1; }
+/* An import only tests use draws only while the plate's Test imports box is checked. */
+svg.graph .wire.test { display: none; }
+.plate:has(#testimports:checked) svg.graph .wire.test { display: inline; }
+svg.graph .wire.test, .legend .wire.test { stroke: var(--n2); stroke-opacity: 0.5; stroke-dasharray: 3 3; }
 svg.graph circle { fill: var(--accent); fill-opacity: 0.55; }
 svg.graph text { font-family: var(--mono); font-size: var(--t-svg); fill: var(--muted); }
 svg.graph .hit { fill: transparent; }
@@ -116,6 +120,11 @@ svg.graph.lit text { fill: var(--n2); }
 svg.graph .node.near text { fill: var(--ink); }
 svg.graph .node.on text { fill: var(--accent); font-weight: 600; }
 svg.graph .node.on circle { fill-opacity: 1; }
+.switch { display: inline-flex; align-items: center; gap: var(--s1); font: var(--t-key)/1 var(--mono); color: var(--muted); cursor: pointer; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin: 0; padding: var(--s1) var(--s2) 0; list-style: none; font: var(--t-key)/1.4 var(--mono); color: var(--muted); }
+.legend li { display: inline-flex; align-items: center; gap: var(--s1); }
+.legend svg { width: 24px; height: 8px; }
+.legend .wire { fill: none; stroke: currentColor; stroke-width: 1.5; }
 
 .promises { margin-top: var(--s3); }
 .promises summary { cursor: pointer; font: var(--t-eyebrow)/1.6 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }

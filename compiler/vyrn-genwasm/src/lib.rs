@@ -700,6 +700,16 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
             )?;
         }
     }
+    if reaches("testImports") && !p.functions.iter().any(|f| f.name == "testImports") {
+        entry(
+            vyrn_codegen::GEN_ENTRY_TEST_IMPORTS.to_string(),
+            vec![str_param("src")],
+            Type::Array(Box::new(Type::Int)),
+            vyrn_codegen::REFLECT_TEST_IMPORTS,
+            Expr::var("src", 0),
+            &mut dec,
+        )?;
+    }
     if reaches("codeRuns") && !p.functions.iter().any(|f| f.name == "codeRuns") {
         entry(
             vyrn_codegen::GEN_ENTRY_CODE_RUNS.to_string(),
@@ -1704,6 +1714,10 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
                 vyrn_codegen::REFLECT_CODE_RUNS => {
                     let lit = vyrn_frontend::gen::gen_code_runs_lit(&arg);
                     streams.stream(&Type::Array(Box::new(Type::Named("CodeRun".into()))), &lit)
+                }
+                vyrn_codegen::REFLECT_TEST_IMPORTS => {
+                    let lit = vyrn_frontend::gen::gen_test_imports_lit(&arg);
+                    streams.stream(&Type::Array(Box::new(Type::Int)), &lit)
                 }
                 other => Err(Error::msg(format!("bad reflect kind {other}"))),
             }

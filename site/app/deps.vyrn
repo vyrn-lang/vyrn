@@ -4,14 +4,35 @@ import { substring } from "std/strings"
 import { importsOf } from "./guidecode"
 import { quotedList, branch, lookup, entriesOf, vyrnStems, fenced } from "./gensrc"
 
-type Uses = { path: String, uses: Array<String> }
+/// `uses` are the modules a file's code imports; `tests` the ones only its
+/// `test` and `bench` blocks import, as the loader decides it (`testImports`).
+type Uses = { path: String, uses: Array<String>, tests: Array<String> }
 
 gen fn usesOf(dir: String, name: String, shown: String) -> Uses {
     let src = match readFile(dir + "/" + name) {
         Ok(text) => text,
         Err(why) => "",
     }
-    return Uses { path: shown.copy(), uses: importsOf(lex(src)).uses.copy() }
+    let toks = lex(src)
+    let testLines = testImports(src)
+    let mut code: Array<Token> = []
+    for t in toks {
+        let mut testOnly = false
+        for l in testLines {
+            testOnly = testOnly || (t.text == "import" && t.line == l)
+        }
+        if !testOnly {
+            code.push(t.copy())
+        }
+    }
+    let uses = importsOf(code).uses
+    let mut tests: Array<String> = []
+    for u in importsOf(toks).uses {
+        if !includes(uses, u) && !includes(tests, u) {
+            tests.push(u.copy())
+        }
+    }
+    return Uses { path: shown.copy(), uses: uses.copy(), tests: tests }
 }
 
 /// The subdirectories of `dir`. A file listed as a directory is an input the
@@ -53,10 +74,15 @@ gen fn depthOf(m: String, all: Array<String>, edges: Array<Uses>, walking: Array
     }
     let mut here = walking.copy()
     here.push(m.copy())
+    // A test-only import places its module too, so a dashed wire runs leftward like a solid one.
     let mut deepest = 0 - 1
     for e in edges {
         if e.path == m {
-            for u in e.uses {
+            let mut both = e.uses.copy()
+            for t in e.tests {
+                both.push(t.copy())
+            }
+            for u in both {
                 if includes(all, u) {
                     let d = depthOf(u, all, edges, here)
                     if d > deepest {
@@ -84,6 +110,7 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
     let samples = walk(examplesDir, "", 2)
 
     let mut uses: Array<Code> = []
+    let mut testUses: Array<Code> = []
     let mut usedBy: Array<Code> = []
     let mut depth: Array<Code> = []
     let mut examples: Array<Code> = []
@@ -99,6 +126,18 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
             }
         }
         uses.push(branch("m", m, quotedList(mine)))
+
+        let mut testOnly: Array<String> = []
+        for e in edges {
+            if e.path == m {
+                for u in e.tests {
+                    if includes(all, u) && !includes(testOnly, u) {
+                        testOnly.push(u.copy())
+                    }
+                }
+            }
+        }
+        testUses.push(branch("m", m, quotedList(testOnly)))
 
         let mut back: Array<String> = []
         for e in edges {
@@ -123,12 +162,15 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
     let strings = vyrn"Array<String>"
     let none = vyrn"[]"
     let usesFn = lookup("depUses", "m", strings, uses, none)
+    let testUsesFn = lookup("depTestUses", "m", strings, testUses, none)
     let usedByFn = lookup("depUsedBy", "m", strings, usedBy, none)
     let depthFn = lookup("depDepth", "m", vyrn"Int64", depth, vyrn"0")
     let examplesFn = lookup("depExamples", "m", strings, examples, none)
     return vyrn"""
-        /// The `std/` modules a module imports.
+        /// The `std/` modules a module's code imports.
         \{usesFn}
+        /// The `std/` modules only a module's tests import.
+        \{testUsesFn}
         /// The `std/` modules that import a module.
         \{usedByFn}
         /// How far a module sits from the bottom of the graph.

@@ -509,6 +509,22 @@ pub fn gen_lex_tokens_lit(source: &str) -> Expr {
     }
 }
 
+/// Returns the `testImports` answer as an `Array<Int64>` literal: the lines of
+/// the imports [`crate::parser::test_only_imports`] finds, in source order. A
+/// source that does not lex has none.
+pub fn gen_test_imports_lit(source: &str) -> Expr {
+    let toks = crate::lexer::lex(source).unwrap_or_default();
+    let mut lines: Vec<usize> = (crate::parser::test_only_imports(&toks).into_iter())
+        .map(|(line, _)| line)
+        .collect();
+    lines.sort_unstable();
+    Expr::ArrayLit {
+        id: Id::NEW,
+        elems: lines.into_iter().map(|l| Expr::int(l as i64)).collect(),
+        line: 0,
+    }
+}
+
 /// Returns the `codeRuns` list as an `Array<CodeRun>` record literal, which the
 /// wasm generation engine encodes for the guest. A source that does not lex has
 /// no runs, so it shows with no colour.

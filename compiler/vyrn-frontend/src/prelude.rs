@@ -1269,6 +1269,11 @@ fn table() -> Vec<Builtin> {
             .effect(GenOnly)
             .takes(&[1], takes_one)
             .typed(vec![Str], arr(Type::Named("VyrnNode".to_string())), None),
+        b("testImports")
+            .spec(Spec::Routes(crate::checker::GEN_ENTRY_TEST_IMPORTS))
+            .effect(GenOnly)
+            .takes(&[1], takes_one)
+            .typed(vec![Str], arr(Type::Int), None),
         b("codeRuns")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
             .effect(GenOnly)
