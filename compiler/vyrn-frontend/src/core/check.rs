@@ -169,9 +169,13 @@ pub struct Site {
 /// other.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ensures {
-    /// The comparisons, over `Name(0)` for the result and `Name(k + 1)` for
-    /// parameter `k`; read only through [`Ensures::over`].
+    /// The comparisons, over `Name(0)` for the result, `Name(k + 1)` for
+    /// parameter `k` where a return stands, and `Name(1 + params + k)` for
+    /// `old(..)` of the `modify` parameter `k`; read only through
+    /// [`Ensures::over`].
     atoms: Vec<Atom>,
+    /// How many parameters the function takes.
+    params: usize,
     /// The sentence a failure prints ([`crate::trap::result_clause`]).
     pub says: Arc<str>,
     /// The clause's line, where the check of a body that falls off its end
@@ -236,14 +240,19 @@ impl Side {
 
     /// The side with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Side> {
-        let each = |(f, o): &(i64, Operand)| {
+        self.map(&|o| {
             let of = match &o.of {
                 Val::Name(k) => by(k.index())?,
                 lit => lit.clone(),
             };
             let part = o.part.clone();
-            Some((*f, Operand { of, part }))
-        };
+            Some(Operand { of, part })
+        })
+    }
+
+    /// The side with each operand replaced by `by`'s answer.
+    fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Side> {
+        let each = |(f, o): &(i64, Operand)| Some((*f, by(o)?));
         Some(Side {
             first: each(&self.first)?,
             rest: self.rest.iter().map(each).collect::<Option<_>>()?,
@@ -269,6 +278,15 @@ impl Atom {
             l: self.l.with(by)?,
             op: self.op,
             r: self.r.with(by)?,
+            ty: self.ty.clone(),
+        })
+    }
+
+    fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Atom> {
+        Some(Atom {
+            l: self.l.map(by)?,
+            op: self.op,
+            r: self.r.map(by)?,
             ty: self.ty.clone(),
         })
     }
@@ -646,10 +664,10 @@ fn facts(
 
 impl Ensures {
     /// The result clause of `f`, `None` without one. `func` is `f`'s name as
-    /// a failure prints it. The clause reads only `read` parameters, so what
-    /// it states of them at a return it states of the arguments after the
-    /// call. The error is the line and the rule the checker refuses the
-    /// clause with.
+    /// a failure prints it. A parameter the clause names is its value at the
+    /// return, which is the argument's after the call; `old(e)` is `e` where
+    /// the call starts. The error is the line and the rule the checker
+    /// refuses the clause with.
     pub fn of(
         f: &Function,
         decls: &dyn Decls,
@@ -665,22 +683,126 @@ impl Ensures {
             return Ok(None);
         }
         let says = crate::trap::result_clause(func).into();
-        Ok(Some(Ensures { atoms, says, line }))
+        let params = f.params.len();
+        Ok(Some(Ensures {
+            atoms,
+            params,
+            says,
+            line,
+        }))
     }
 
     /// The comparisons over `result`, the value a return hands back or the
-    /// name a call binds, and `param(k)`, the value of parameter `k`. `None`
-    /// for a comparison with a side that has no value.
+    /// name a call binds, `param(k)`, the value of parameter `k` after the
+    /// call, and `old(k, part)`, the value of `old(..)` of parameter `k`'s
+    /// `part`, which replaces the whole operand. `None` for a comparison with
+    /// a side that has no value.
     pub fn over<'a>(
         &'a self,
         result: Option<&'a Val>,
         param: &'a dyn Fn(usize) -> Option<Val>,
+        old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
     ) -> impl Iterator<Item = Option<Atom>> + 'a {
-        let by = move |k: usize| match k.checked_sub(1) {
-            None => result.cloned(),
-            Some(k) => param(k),
+        let by = move |o: &Operand| {
+            let Val::Name(j) = &o.of else {
+                return Some(o.clone());
+            };
+            let of = match j.index().checked_sub(1) {
+                None => result.cloned()?,
+                Some(k) if k < self.params => param(k)?,
+                Some(k) => {
+                    let of = old(k - self.params, o.part.as_deref())?;
+                    return Some(Operand { of, part: None });
+                }
+            };
+            Some(Operand {
+                of,
+                part: o.part.clone(),
+            })
         };
-        self.atoms.iter().map(move |a| a.with(&by))
+        self.atoms.iter().map(move |a| a.map(&by))
+    }
+
+    /// The bounds `lo` and `hi` of `p - old(p)`, where `p` is the `part` of
+    /// the `modify` parameter `k`, from each comparison of the clause that
+    /// reads nothing else but literals; `hi` is `None` where none bounds it
+    /// above. `None` where no comparison bounds it below.
+    pub fn moves(&self, k: usize, part: Option<&str>) -> Option<(i64, Option<i64>)> {
+        let (now, then) = (k + 1, 1 + self.params + k);
+        let (mut lo, mut hi): (Option<i64>, Option<i64>) = (None, None);
+        for a in &self.atoms {
+            // `l - r` as `x * (p - old(p)) + c`, `x` the factor of `p`.
+            let (mut x, mut y, mut c) = (0i64, 0i64, 0i64);
+            let mut other = false;
+            let sides = [(1i64, &a.l), (-1, &a.r)];
+            for (sign, side) in sides {
+                for (f, o) in side.terms() {
+                    let f = f.saturating_mul(sign);
+                    match &o.of {
+                        Val::Lit(Lit::Int(v)) => c = c.saturating_add(f.saturating_mul(*v)),
+                        Val::Name(j) if o.part.as_deref() == part && j.index() == now => {
+                            x = x.saturating_add(f)
+                        }
+                        Val::Name(j) if o.part.as_deref() == part && j.index() == then => {
+                            y = y.saturating_add(f)
+                        }
+                        _ => other = true,
+                    }
+                }
+            }
+            let op = match (other, x, y) {
+                (false, 1, -1) => a.op,
+                (false, -1, 1) => {
+                    c = c.saturating_neg();
+                    match a.op {
+                        BinOp::Lt => BinOp::Gt,
+                        BinOp::LtEq => BinOp::GtEq,
+                        BinOp::Gt => BinOp::Lt,
+                        BinOp::GtEq => BinOp::LtEq,
+                        op => op,
+                    }
+                }
+                _ => continue,
+            };
+            // `p - old(p) op -c`. A literal sum that saturates states nothing.
+            let Some(m) = c.checked_neg().filter(|m| m.abs() < i64::MAX / 2) else {
+                continue;
+            };
+            let (l, h) = match op {
+                BinOp::Eq => (Some(m), Some(m)),
+                BinOp::GtEq => (Some(m), None),
+                BinOp::Gt => (Some(m + 1), None),
+                BinOp::LtEq => (None, Some(m)),
+                BinOp::Lt => (None, Some(m - 1)),
+                _ => (None, None),
+            };
+            lo = lo.max(l);
+            hi = match (hi, h) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        let lo = lo?;
+        hi.is_none_or(|h| lo <= h).then_some((lo, hi))
+    }
+
+    /// Each `old(..)` operand the clause reads, once: the `modify`
+    /// parameter, the part, and its integer type.
+    pub fn olds(&self) -> Vec<(usize, Option<String>, Type)> {
+        let mut out: Vec<(usize, Option<String>, Type)> = Vec::new();
+        for a in &self.atoms {
+            for (_, o) in a.l.terms().chain(a.r.terms()) {
+                let Val::Name(j) = &o.of else { continue };
+                let Some(k) = j.index().checked_sub(1 + self.params) else {
+                    continue;
+                };
+                // Every operand of an atom is of the atom's type.
+                if !out.iter().any(|(m, p, _)| *m == k && *p == o.part) {
+                    out.push((k, o.part.clone(), a.ty.clone()));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -869,6 +991,10 @@ fn fact_under(e: &Expr) -> Option<Word> {
     found
 }
 
+/// The word of a result clause that names a value where the call starts:
+/// `old(e)`.
+pub const OLD: &str = "old";
+
 /// One side of a comparison in the clause `of` states in `f`, with its
 /// integer type; `None` for a literal, which takes the other side's.
 fn operand(
@@ -876,9 +1002,34 @@ fn operand(
     e: &Expr,
     decls: &dyn Decls,
 ) -> Result<(Operand, Option<Type>), crate::rules::Rule> {
+    let Expr::Call {
+        name,
+        type_args,
+        args,
+        ..
+    } = e
+    else {
+        return read(of, e, decls, false);
+    };
+    match (name == OLD, of, type_args.as_slice(), args.as_slice()) {
+        (true, Of::Result(_), [], [e]) => read(of, e, decls, true),
+        (true, Of::Result(_), _, _) => Err(of.form()),
+        (true, ..) => Err(rule!(OldOutside)),
+        (false, ..) => Err(of.form()),
+    }
+}
+
+/// [`operand`] of `e`, a literal or a read of a name, inside `old(..)`
+/// where `old`.
+fn read(
+    of: Of,
+    e: &Expr,
+    decls: &dyn Decls,
+    old: bool,
+) -> Result<(Operand, Option<Type>), crate::rules::Rule> {
     let form = || of.form();
     let lit = |n: Option<i64>| {
-        let of = Val::Lit(Lit::Int(n.ok_or_else(form)?));
+        let of = Val::Lit(Lit::Int(n.filter(|_| !old).ok_or_else(form)?));
         Ok((Operand { of, part: None }, None))
     };
     let integer = |t: Type| match crate::validate::width(&t) {
@@ -909,7 +1060,7 @@ fn operand(
         },
         _ => return Err(form()),
     };
-    let (j, ty) = sibling(of, name)?;
+    let (j, ty) = sibling(of, name, old)?;
     let base = crate::types::resolve(ty, decls);
     let field = |name: &str| {
         let fs = crate::types::record_fields(&base, decls).ok_or_else(form)?;
@@ -1019,12 +1170,14 @@ fn scalar_conjuncts(e: &Expr, ty: &Type, out: &mut Vec<Atom>) -> bool {
     }
 }
 
-/// The name `name` names in the clause `of`, as [`Of`] numbers it, and its
-/// declared type. `value` is the clause's own subject. A parameter clause
-/// may name an earlier `read` parameter, a result clause any `read`
-/// parameter, a `let` clause nothing else, and an invariant a name in scope.
-fn sibling<'f>(of: Of<'f>, name: &str) -> Result<(usize, &'f Type), crate::rules::Rule> {
+/// The name `name` names in the clause `of`, inside `old(..)` where `old`,
+/// as [`Of`] numbers it, and its declared type. `value` is the clause's own
+/// subject. A parameter clause may name an earlier `read` parameter, a
+/// result clause any `read` or `modify` parameter, a `let` clause nothing
+/// else, and an invariant a name in scope.
+fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), crate::rules::Rule> {
     let (f, before, shift) = match of {
+        Of::Result(_) if name == "value" && old => return Err(of.form()),
         Of::Param(_, k) if name == "value" => return Ok((k, of.subject())),
         Of::Result(_) | Of::Let { .. } if name == "value" => return Ok((0, of.subject())),
         Of::Let { name: binding, .. } => return Err(rule!(LetClauseName, binding, name)),
@@ -1043,6 +1196,12 @@ fn sibling<'f>(of: Of<'f>, name: &str) -> Result<(usize, &'f Type), crate::rules
     match (at, of) {
         (None, Of::Param(_, k)) => Err(rule!(ClauseLater, param = f.params[k].name.as_str(), name)),
         (None, _) => Err(rule!(ResultClauseName, name = fname, param = name)),
+        // A `modify` parameter is its value at the return, or where the call
+        // starts inside `old(..)`; a `read` one is the same at both.
+        (Some(j), Of::Result(_)) if f.params[j].capability == Capability::Modify => {
+            let at = if old { shift + f.params.len() } else { shift };
+            Ok((j + at, &f.params[j].ty))
+        }
         (Some(j), _) if f.params[j].capability != Capability::Read => {
             let cap = f.params[j].capability.word();
             Err(match of {

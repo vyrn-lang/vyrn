@@ -195,6 +195,49 @@ export fn get(xs: Array<Int64>, i: Int64) -> Int64 {
     );
 }
 
+/// A result clause names a `modify` parameter's value at the return and,
+/// under `old(e)`, its value where the call starts. The body proves it, and
+/// a caller moves the argument's length by it: `xs[n]` after one more
+/// element runs no check. Without the clause the caller knows only that the
+/// length does not fall.
+#[test]
+fn a_result_clause_moves_a_modify_argument_by_its_old_value() {
+    let src =
+        "fn add(xs: modify Array<Int64>, v: Int64) -> Unit where xs.length == old(xs.length) + 1 {
+    xs.push(v)
+}
+fn grown(xs: modify Array<Int64>) -> Int64 {
+    let n = xs.length
+    add(xs, 0)
+    return xs[n]
+}
+";
+    assert_eq!(verdicts(src, "add"), ["proved where-result"]);
+    assert_eq!(verdicts(src, "grown"), ["proved array-index"]);
+    let bare = src.replace(" where xs.length == old(xs.length) + 1", "");
+    assert_eq!(verdicts(&bare, "grown"), ["check array-index"]);
+}
+
+/// A clause over `old(e)` that the body cannot prove runs at the return,
+/// over the value bound where the body starts.
+#[test]
+fn an_old_value_is_checked_at_the_return() {
+    let src =
+        "fn add(xs: modify Array<Int64>, v: Int64) -> Unit where xs.length == old(xs.length) + 2 {
+    xs.push(v)
+}
+";
+    assert_eq!(verdicts(src, "add"), ["check where-result"]);
+    let (err, rows) = oracle(src, "    add(xs, 1)", "add");
+    assert_eq!(
+        (err.as_str(), rows),
+        (
+            "error: validation failed for the result of `add`\n",
+            vec!["1 0 where-result kept 1".to_string()]
+        )
+    );
+}
+
 /// A chain longer than the search is split by a helper's result clause:
 /// `half` bounds half a width by the array's length, so `lo + q` is an exact
 /// sum, and `mid`'s result clause proves every check of `bsearch`.
