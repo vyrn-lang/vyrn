@@ -753,7 +753,7 @@ rules! {
         `read` or `modify` parameter, the `.length`, `.byteLength` or integer field of \
         one, the `.length` of a field of one, `old(e)` of a parameter or a part of one, \
         and integer literals, of one integer type, or sums and literal multiples of them \
-        over `Int64`, joined by `&&`";
+        over `Int64`, joined by `&&` and `||` and negated by `!`";
     OldOutside {}
         "`old(e)` is the value of `e` where a call starts, so only a result clause \
         names it";

@@ -7608,6 +7608,7 @@ impl<'p> Fn_<'_, 'p> {
         b: &mut Frame,
         c: &Check,
         atoms: &[vyrn_frontend::core::check::Atom],
+        or: &[Vec<vyrn_frontend::core::check::Atom>],
         says: &str,
     ) -> Result<(), String> {
         let line = c.site.line;
@@ -7618,45 +7619,79 @@ impl<'p> Fn_<'_, 'p> {
         let Some(row) = self.row(m, b, c.clone()) else {
             return Ok(());
         };
-        for a in atoms {
-            let n = Num::of(&self.cx.resolve(&a.ty))
-                .ok_or_else(|| gap("a clause over no integer", line))?;
-            let exact = a.l.alone().is_some() && a.r.alone().is_some();
-            // An exact atom takes no local, so its module is the one sums left alone.
-            let wrapped = (!exact).then(|| self.scratch(b, ValType::I32, 9));
-            if let Some(w) = wrapped {
-                b.ins(&Instruction::I32Const(0));
-                b.ins(&Instruction::LocalSet(w));
-            }
-            for side in [&a.l, &a.r] {
-                match side.alone() {
-                    Some(o) => self.clause_operand(m, b, o, &a.ty, line)?,
-                    None => {
-                        let w = wrapped.ok_or_else(|| gap("a sum in an exact clause", line))?;
-                        self.clause_sum(m, b, side, w, line)?
-                    }
-                }
-            }
-            b.ins(&int_op(a.op, n).ok_or_else(|| gap("a clause with no comparison", line))?);
-            if let Some(w) = wrapped {
-                b.ins(&Instruction::LocalGet(w));
-                b.ins(&Instruction::I32Eqz);
-                b.ins(&Instruction::I32And);
-            }
+        let fails = |s: &mut Self, m: &mut Log, b: &mut Frame| -> Result<(), String> {
             b.ins(&Instruction::I32Eqz);
             b.ins(&Instruction::If(BlockType::Empty));
-            self.depth += 1;
+            s.depth += 1;
             if row.verdict == Verdict::Kept {
                 let says = Val::Lit(Lit::Str(says.to_string()));
-                self.panic_line(m, b, None, |s, m, b| {
+                s.panic_line(m, b, None, |s, m, b| {
                     s.core_val(m, b, &says, &Type::Str, line)
                 })?;
                 b.ins(&Instruction::Unreachable);
             } else {
-                self.check_trap(m, b, &row, None);
+                s.check_trap(m, b, &row, None);
             }
-            self.depth -= 1;
+            s.depth -= 1;
             b.ins(&Instruction::End);
+            Ok(())
+        };
+        for a in atoms {
+            self.clause_atom(m, b, a, line)?;
+            fails(self, m, b)?;
+        }
+        // One case of `or` holds: each case is the `and` of its atoms.
+        for (k, case) in or.iter().enumerate() {
+            for (j, a) in case.iter().enumerate() {
+                self.clause_atom(m, b, a, line)?;
+                if j > 0 {
+                    b.ins(&Instruction::I32And);
+                }
+            }
+            if case.is_empty() {
+                b.ins(&Instruction::I32Const(1));
+            }
+            if k > 0 {
+                b.ins(&Instruction::I32Or);
+            }
+        }
+        if !or.is_empty() {
+            fails(self, m, b)?;
+        }
+        Ok(())
+    }
+
+    /// Pushes whether the comparison `a` of a clause holds, as an `i32`.
+    fn clause_atom(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        a: &vyrn_frontend::core::check::Atom,
+        line: usize,
+    ) -> Result<(), String> {
+        let n = Num::of(&self.cx.resolve(&a.ty))
+            .ok_or_else(|| gap("a clause over no integer", line))?;
+        let exact = a.l.alone().is_some() && a.r.alone().is_some();
+        // An exact atom takes no local, so its module is the one sums left alone.
+        let wrapped = (!exact).then(|| self.scratch(b, ValType::I32, 9));
+        if let Some(w) = wrapped {
+            b.ins(&Instruction::I32Const(0));
+            b.ins(&Instruction::LocalSet(w));
+        }
+        for side in [&a.l, &a.r] {
+            match side.alone() {
+                Some(o) => self.clause_operand(m, b, o, &a.ty, line)?,
+                None => {
+                    let w = wrapped.ok_or_else(|| gap("a sum in an exact clause", line))?;
+                    self.clause_sum(m, b, side, w, line)?
+                }
+            }
+        }
+        b.ins(&int_op(a.op, n).ok_or_else(|| gap("a clause with no comparison", line))?);
+        if let Some(w) = wrapped {
+            b.ins(&Instruction::LocalGet(w));
+            b.ins(&Instruction::I32Eqz);
+            b.ins(&Instruction::I32And);
         }
         Ok(())
     }
@@ -11630,7 +11665,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             if let St::Check(c) = s {
                 match &c.guard {
-                    Guard::Clause { atoms, says } => self.clause_check(m, b, c, atoms, says)?,
+                    Guard::Clause { atoms, or, says } => {
+                        self.clause_check(m, b, c, atoms, or, says)?
+                    }
                     _ => self.core_w.checks.push((c.clone(), false)),
                 }
                 continue;

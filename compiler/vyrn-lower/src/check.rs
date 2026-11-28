@@ -213,6 +213,7 @@ fn promised(body: &Body, s: &St) -> Vec<Guard> {
             atoms: (p.atoms.iter())
                 .filter_map(|a| a.with(&|_| Some(Val::Name(*n))))
                 .collect(),
+            or: Vec::new(),
             says: p.says.clone(),
         })
         .collect()
@@ -229,6 +230,7 @@ fn proofs(
     let guard = match rule {
         Raises::Measure { .. } => (inv.nonnegative()).map(|a| Guard::Clause {
             atoms: vec![a],
+            or: Vec::new(),
             says: inv
                 .measure
                 .as_ref()
@@ -237,6 +239,7 @@ fn proofs(
         }),
         _ => (!inv.atoms.is_empty()).then(|| Guard::Clause {
             atoms: inv.atoms.clone(),
+            or: Vec::new(),
             says: inv.says.clone(),
         }),
     };
@@ -314,12 +317,20 @@ fn ensured(body: &Body, value: Option<&Val>) -> Guard {
             .position(|(m, p, _)| *m == k && p.as_deref() == part)?;
         Some(Val::Name(body.olds[at]))
     };
-    Guard::Clause {
-        atoms: (e.over(value, &param, &old))
-            // `value` is a comparison's side only for a result type the
-            // clause compares, so every return hands one back.
+    // `value` is a comparison's side only for a result type the clause
+    // compares, so every return hands one back.
+    let mut cases = (0..e.cases()).map(|c| {
+        (e.over(c, value, &param, &old))
             .map(|a| a.expect("a result clause's operands are on hand"))
-            .collect(),
+            .collect()
+    });
+    let (atoms, or) = match e.cases() {
+        1 => (cases.next().expect("one case"), Vec::new()),
+        _ => (Vec::new(), cases.collect()),
+    };
+    Guard::Clause {
+        atoms,
+        or,
         says: e.says.clone(),
     }
 }
@@ -377,6 +388,7 @@ fn clause_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs) -> Vec<Guard> {
                 // one, so argument `k` is parameter `k`'s value.
                 .map(|a| a.with(&arg).expect("a `read` argument is a value"))
                 .collect(),
+            or: Vec::new(),
             says: vyrn_frontend::trap::clause(body.spelled(&f.name), &f.params[k].name).into(),
         })
         .collect()

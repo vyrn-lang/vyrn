@@ -5421,8 +5421,34 @@ impl<'a> Walk<'a> {
                 (atoms, true) => self.atom_goals(st, &atoms)?,
                 (_, false) => return None,
             },
-            Guard::Clause { atoms, .. } => self.atom_goals(st, atoms)?,
+            Guard::Clause { atoms, or, .. } => {
+                let mut out = self.atom_goals(st, atoms)?;
+                // A case the state proves, or else the first, whose goals fail.
+                let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+                let mut each = or.iter().filter_map(|c| self.atom_goals(st, c));
+                if let Some(first) = each.next() {
+                    let pick = match first.iter().all(holds) {
+                        true => first,
+                        false => each.find(|gs| gs.iter().all(holds)).unwrap_or(first),
+                    };
+                    out.extend(pick);
+                }
+                out
+            }
         })
+    }
+
+    /// Whether the state shows a comparison of `atoms` false.
+    fn refutes(&self, st: &State, atoms: &[Atom]) -> bool {
+        let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+        let fails = |f: Fact| match f {
+            // `l < 0` is `-l - 1 >= 0`.
+            Fact::Ge(l) => (l.scale(-1))
+                .and_then(|n| n.plus(-1))
+                .is_some_and(|n| holds(&n)),
+            Fact::Ne(l) => holds(&l) && l.scale(-1).is_some_and(|n| holds(&n)),
+        };
+        (atoms.iter()).any(|a| self.atom(a).into_iter().flatten().any(fails))
     }
 
     /// The goals of the comparisons `atoms`. A disequality is shown by the
@@ -5636,10 +5662,22 @@ impl<'a> Walk<'a> {
         let result = n.map(Val::Name);
         let param = |k: usize| args.get(k)?.0.val().cloned();
         // A value the call started with is gone; [`Walk::effects`] moves a
-        // length the clause bounds by its old one.
+        // length the clause bounds by its old one. Of several cases, the one
+        // the state does not refute holds.
         let src = self.src(Premise::Ensures(g));
-        for a in e.over(result.as_ref(), &param, &|_, _| None).flatten() {
-            self.holds(st, &a, src);
+        let over = |c: usize| e.over(c, result.as_ref(), &param, &|_, _| None).flatten();
+        if e.cases() == 1 {
+            for a in over(0) {
+                self.holds(st, &a, src);
+            }
+            return;
+        }
+        let cases = (0..e.cases()).map(|c| over(c).collect::<Vec<_>>());
+        let mut live = cases.filter(|c| !self.refutes(st, c));
+        if let (Some(c), None) = (live.next(), live.next()) {
+            for a in &c {
+                self.holds(st, a, src);
+            }
         }
     }
 
@@ -6333,7 +6371,7 @@ impl<'a> Walk<'a> {
             let Some(n) = root(a) else { continue };
             let declared = match (cap, a) {
                 (Capability::Modify, Arg::Val(_) | Arg::Place(Place::Name(_))) => {
-                    self.declared_move(rhs, i, n)
+                    self.declared_move(st, rhs, i, n)
                 }
                 _ => None,
             };
@@ -6416,9 +6454,11 @@ impl<'a> Walk<'a> {
 
     /// The term of `n`, argument `k` of the direct call `rhs`, that the
     /// callee's result clause moves by bounds over its `old(..)`: a length
-    /// or an integer, with the bounds.
+    /// or an integer, with the bounds. A case the state before the call
+    /// refutes moves nothing.
     fn declared_move(
         &self,
+        st: &State,
         rhs: &Rhs,
         k: usize,
         n: Name,
@@ -6426,15 +6466,20 @@ impl<'a> Walk<'a> {
         let g = runs(self.sums.instances, rhs)?;
         let (_, s) = self.sums.get(g)?;
         let e = s.ensures.as_ref()?;
+        let Rhs::Call { args, .. } = rhs else {
+            return None;
+        };
+        let arg = |j: usize| args.get(j)?.0.val().cloned();
+        let live = |c: usize| e.cases() == 1 || !self.refutes(st, &e.before(c, &arg));
         match self.kind(n) {
             Kind::Seq => {
                 let t = self.length(&Place::Name(n))?;
-                let (lo, hi) =
-                    (e.moves(k, Some("length"))).or_else(|| e.moves(k, Some("byteLength")))?;
+                let (lo, hi) = (e.moves(k, Some("length"), &live))
+                    .or_else(|| e.moves(k, Some("byteLength"), &live))?;
                 Some((g, t, lo, hi))
             }
             Kind::Int(..) => {
-                let (lo, hi) = e.moves(k, None)?;
+                let (lo, hi) = e.moves(k, None, &live)?;
                 Some((g, Term::Val(n), lo, hi))
             }
             _ => None,
@@ -7930,7 +7975,7 @@ fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
         Guard::Shift(k, _) | Guard::NonZero(k) | Guard::NoOverflow(_, k, _) => val(k),
         Guard::Range(s, a, b) => [s, a, b].into_iter().for_each(val),
         Guard::Rule(r) | Guard::Scalar(r, _) => val(&Val::Name(*r)),
-        Guard::Clause { atoms, .. } => (atoms.iter())
+        Guard::Clause { atoms, or, .. } => (atoms.iter().chain(or.iter().flatten()))
             .flat_map(|a| a.l.terms().chain(a.r.terms()))
             .for_each(|(_, o)| val(&o.of)),
     }
