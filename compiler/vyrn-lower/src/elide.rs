@@ -5635,8 +5635,10 @@ impl<'a> Walk<'a> {
         };
         let result = n.map(Val::Name);
         let param = |k: usize| args.get(k)?.0.val().cloned();
+        // A value the call started with is gone; [`Walk::effects`] moves a
+        // length the clause bounds by its old one.
         let src = self.src(Premise::Ensures(g));
-        for a in e.over(result.as_ref(), &param).flatten() {
+        for a in e.over(result.as_ref(), &param, &|_, _| None).flatten() {
             self.holds(st, &a, src);
         }
     }
@@ -6329,6 +6331,29 @@ impl<'a> Walk<'a> {
         let moved = self.resized(rhs).filter(|_| !lands_on_result(args));
         for (i, (a, cap)) in args.iter().enumerate() {
             let Some(n) = root(a) else { continue };
+            let declared = match (cap, a) {
+                (Capability::Modify, Arg::Val(_) | Arg::Place(Place::Name(_))) => {
+                    self.declared_move(rhs, i, n)
+                }
+                _ => None,
+            };
+            if let Some((g, t, lo, hi)) = declared {
+                // The clause states nothing else of the argument. A length is
+                // at least zero before the call too, which the shift carries
+                // over to the new one.
+                for u in st.terms_of(n).into_iter().filter(|u| *u != t) {
+                    st.forget(u);
+                }
+                if t.is_length() {
+                    st.assume(&Lin::of(t), self.src(Premise::Ensures(Some(g))));
+                }
+                st.shift(t, lo, hi);
+                st.fresh.remove(&n);
+                if let Some(l) = self.loops.last_mut() {
+                    l.seen.resized.insert(n);
+                }
+                continue;
+            }
             match (cap, &moved) {
                 (Capability::Read, _) => {}
                 // A scalar argument is a copy.
@@ -6386,6 +6411,33 @@ impl<'a> Walk<'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The term of `n`, argument `k` of the direct call `rhs`, that the
+    /// callee's result clause moves by bounds over its `old(..)`: a length
+    /// or an integer, with the bounds.
+    fn declared_move(
+        &self,
+        rhs: &Rhs,
+        k: usize,
+        n: Name,
+    ) -> Option<(FnId, Term, i64, Option<i64>)> {
+        let g = runs(self.sums.instances, rhs)?;
+        let (_, s) = self.sums.get(g)?;
+        let e = s.ensures.as_ref()?;
+        match self.kind(n) {
+            Kind::Seq => {
+                let t = self.length(&Place::Name(n))?;
+                let (lo, hi) =
+                    (e.moves(k, Some("length"))).or_else(|| e.moves(k, Some("byteLength")))?;
+                Some((g, t, lo, hi))
+            }
+            Kind::Int(..) => {
+                let (lo, hi) = e.moves(k, None)?;
+                Some((g, Term::Val(n), lo, hi))
+            }
+            _ => None,
         }
     }
 

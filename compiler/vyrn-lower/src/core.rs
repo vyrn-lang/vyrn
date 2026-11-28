@@ -1268,6 +1268,7 @@ fn seeded<'a>(
                 b.body.ensures = vyrn_frontend::core::check::Ensures::of(f, b.proto.types(), &func)
                     .unwrap_or(None);
             }
+            b.olds(&mut out);
             // The placer serves every given body its stored row.
             let body = f
                 .body
@@ -1609,6 +1610,7 @@ impl<'a> Builder<'a> {
                 assumes: Vec::new(),
                 released: None,
                 ensures: None,
+                olds: Vec::new(),
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -2452,6 +2454,39 @@ impl<'a> Builder<'a> {
         let info = &mut self.body.names[t.index()];
         info.binder = Spelled::binder(line, col, &made);
         info.path = Some(made);
+    }
+
+    /// Binds each `old(..)` operand of the result clause to a name where the
+    /// body starts, so a return's check reads the value the call started with.
+    fn olds(&mut self, out: &mut Vec<St>) {
+        let olds = self
+            .body
+            .ensures
+            .as_ref()
+            .map(|e| e.olds())
+            .unwrap_or_default();
+        for (k, part, ty) in olds {
+            let p = self.body.params[k];
+            let rhs = match part.as_deref() {
+                None => Rhs::Val(Val::Name(p)),
+                Some(part) => {
+                    let mut place = Place::Name(p);
+                    for f in part.split('.') {
+                        place = Place::Field(Box::new(place), f.to_string());
+                    }
+                    Rhs::Read(place)
+                }
+            };
+            let info = &self.body.names[p.index()];
+            let said = match &part {
+                Some(part) => format!("old({}.{part})", info.source),
+                None => format!("old({})", info.source),
+            };
+            // No program spells the name, and an integer owns nothing.
+            let n = self.name(&said, ty, false, info.line);
+            out.push(St::Let(n, rhs));
+            self.body.olds.push(n);
+        }
     }
 
     fn temp(&mut self, ty: Type, line: usize) -> Name {
@@ -5856,6 +5891,7 @@ impl<'a> Builder<'a> {
                 assumes: Vec::new(),
                 released: None,
                 ensures: None,
+                olds: Vec::new(),
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),

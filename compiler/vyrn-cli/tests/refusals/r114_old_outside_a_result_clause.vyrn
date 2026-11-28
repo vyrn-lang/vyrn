@@ -1,0 +1,8 @@
+// `old(e)` is a value where the call starts, which only a result clause has.
+fn at(xs: Array<Int64>, i: Int64 where value < old(xs.length)) -> Int64 {
+    return xs[i]
+}
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1]
+    return at(xs, 0)
+}

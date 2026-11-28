@@ -750,9 +750,13 @@ rules! {
         fix "drop the promise first: `let mut ys: {ty} = {name}`";
     ResultClauseForm { name }
         "the `where` clause on the result of `{name}` may compare only `value`, a \
-        `read` parameter, the `.length`, `.byteLength` or integer field of one, the \
-        `.length` of a field of one, and integer literals, of one integer type, or sums \
-        and literal multiples of them over `Int64`, joined by `&&`";
+        `read` or `modify` parameter, the `.length`, `.byteLength` or integer field of \
+        one, the `.length` of a field of one, `old(e)` of a parameter or a part of one, \
+        and integer literals, of one integer type, or sums and literal multiples of them \
+        over `Int64`, joined by `&&`";
+    OldOutside {}
+        "`old(e)` is the value of `e` where a call starts, so only a result clause \
+        names it";
     MeasureForm { line }
         "the loop on line {line} states at most one measure, `decreases(m)` with `m` an \
         `Int64` sum of its names and integer literals";

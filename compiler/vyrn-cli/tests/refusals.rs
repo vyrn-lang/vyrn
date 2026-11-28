@@ -489,10 +489,11 @@ fn census() -> Vec<Row> {
         row(
             "r68_a_result_clause_sums_only_int64.vyrn",
             "a sum in a result clause is over Int64",
-            "the `where` clause on the result of `half` may compare only `value`, a `read` \
-             parameter, the `.length`, `.byteLength` or integer field of one, the `.length` of \
-             a field of one, and integer literals, of one integer type, or sums and literal \
-             multiples of them over `Int64`, joined by `&&`",
+            "the `where` clause on the result of `half` may compare only `value`, a `read` or \
+             `modify` parameter, the `.length`, `.byteLength` or integer field of one, the \
+             `.length` of a field of one, `old(e)` of a parameter or a part of one, and \
+             integer literals, of one integer type, or sums and literal multiples of them over \
+             `Int64`, joined by `&&`",
             Kernel::Elsewhere,
         ),
         row(
@@ -503,9 +504,9 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r70_a_result_clause_names_a_modify_parameter.vyrn",
-            "a result clause reads only `read` parameters",
-            "the `where` clause on the result of `grow` reads `xs`, a `modify` parameter the \
+            "r70_a_result_clause_names_a_consume_parameter.vyrn",
+            "a result clause reads no `consume` parameter",
+            "the `where` clause on the result of `size` reads `xs`, a `consume` parameter the \
              body may change",
             Kernel::Elsewhere,
         ),
@@ -742,6 +743,12 @@ fn census() -> Vec<Row> {
             "r113_an_interpolated_value_with_no_to_string.vyrn",
             "a value a template interpolates has a toString",
             "`toString` needs a number, Bool, or String, found T",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r114_old_outside_a_result_clause.vyrn",
+            "only a result clause names a value where the call starts",
+            "`old(e)` is the value of `e` where a call starts, so only a result clause names it",
             Kernel::Elsewhere,
         ),
     ]

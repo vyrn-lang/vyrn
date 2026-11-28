@@ -1,0 +1,8 @@
+// A result clause reads no `consume` parameter: the call takes the argument.
+fn size(xs: consume Array<Int64>) -> Int64 where value <= xs.length {
+    return xs.length
+}
+fn main() -> Int64 {
+    let xs: Array<Int64> = []
+    return size(xs)
+}

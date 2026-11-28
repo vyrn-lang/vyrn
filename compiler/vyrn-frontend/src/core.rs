@@ -1337,6 +1337,9 @@ pub struct Body {
     /// row before each return states it, and a direct caller assumes it
     /// over its arguments.
     pub ensures: Option<check::Ensures>,
+    /// The name bound where the body starts to each `old(..)` operand of
+    /// `ensures`, in [`check::Ensures::olds`] order.
+    pub olds: Vec<Name>,
     /// Each `let` binding with a `where` clause, in source order, and its
     /// promise.
     pub promises: Vec<(Name, check::Promise)>,

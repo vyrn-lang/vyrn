@@ -307,8 +307,15 @@ fn row(
 fn ensured(body: &Body, value: Option<&Val>) -> Guard {
     let e = body.ensures.as_ref().expect("a body with a result clause");
     let param = |k: usize| body.params.get(k).map(|n| Val::Name(*n));
+    let olds = e.olds();
+    let old = |k: usize, part: Option<&str>| {
+        let at = olds
+            .iter()
+            .position(|(m, p, _)| *m == k && p.as_deref() == part)?;
+        Some(Val::Name(body.olds[at]))
+    };
     Guard::Clause {
-        atoms: (e.over(value, &param))
+        atoms: (e.over(value, &param, &old))
             // `value` is a comparison's side only for a result type the
             // clause compares, so every return hands one back.
             .map(|a| a.expect("a result clause's operands are on hand"))
