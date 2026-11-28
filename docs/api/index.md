@@ -2,6 +2,7 @@
 
 - [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `map`, `filter` and `fold`, in Vyrn.
+- [std/assert](std/assert.md) — The checks a `test` block runs, and only a test may call one.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.

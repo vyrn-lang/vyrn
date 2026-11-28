@@ -358,8 +358,6 @@ pub const RESERVED: &[&str] = &[
     "fromJson",
     "pop",
     "swapRemove",
-    "assert",
-    "assertEq",
     "blackBox",
     "panic",
     "fromArray",
@@ -5651,7 +5649,13 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        if (name == "assert" || name == "assertEq") && !*self.in_test.borrow() && !self.host.test {
+        if matches!(name, "assert" | "assertEq")
+            && self
+                .resolve_fn(name)
+                .is_some_and(|d| self.functions[d.index()].caller_line)
+            && !*self.in_test.borrow()
+            && !self.host.test
+        {
             return Err(cerr!(line, TestOnly, name));
         }
         if name == "blackBox"
@@ -5740,16 +5744,31 @@ impl<'a> Checker<'a> {
                 return self.unary_row(name, admits, args, line, scope, expected, fn_ret);
             }
         }
-        if name == "assertEq" {
-            let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
-            let b = self.base(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
-            if matches!(a, Type::Err) || matches!(b, Type::Err) {
+        // `std/assert`'s `assertEq<T>` compares at the operands' one base, so
+        // a refined `String` meets a literal; its bounds alone would refuse
+        // the pair. `T` is that base.
+        if name == "assertEq" && args.len() == 2 {
+            if let Some(d) = self
+                .resolve_fn(name)
+                .filter(|d| self.functions[d.index()].caller_line)
+            {
+                let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                let b = self.base(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
+                if matches!(a, Type::Err) || matches!(b, Type::Err) {
+                    return Ok(Type::Unit);
+                }
+                if a != b || !a.is_scalar() {
+                    return Err(cerr!(line, AssertEqOperands, a, b));
+                }
+                if self.recording() {
+                    let (_, pairs) = self.rename_apart(&self.functions[d.index()].type_params);
+                    let subst = (pairs.iter())
+                        .map(|(_, f)| (f.clone(), a.clone()))
+                        .collect();
+                    self.note_subst(name, &subst, &pairs);
+                }
                 return Ok(Type::Unit);
             }
-            if a != b || !a.is_scalar() {
-                return Err(cerr!(line, AssertEqOperands, a, b));
-            }
-            return Ok(Type::Unit);
         }
         // `blackBox<T>(v: T) -> T`: identity the optimizer cannot see through,
         // so the work producing `v` survives and does not fold.

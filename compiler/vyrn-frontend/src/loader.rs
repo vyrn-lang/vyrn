@@ -369,10 +369,11 @@ fn stamp_sites(program: &mut Program, file: &str, key: &str) {
 /// The rewrite [`stamp_sites`] makes at each expression, in one walk:
 /// - `panic(msg)` becomes [`PANIC_AT`]`(msg, "file:line")`. None in the runtime
 ///   module: its `panic` is a fixed `trap.rs` wording (`malloc`'s `out of
-///   memory`), printed without a site.
+///   memory`), printed without a site. None in [`ASSERT_SPEC`] either: its
+///   message names the caller's line.
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
 fn site_stamp<'a>(file: &'a str, key: &'a str) -> impl FnMut(&mut Expr) + 'a {
-    let runtime = file.strip_suffix(".vyrn") == Some(RUNTIME_SPEC);
+    let unsited = matches!(file.strip_suffix(".vyrn"), Some(RUNTIME_SPEC | ASSERT_SPEC));
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
@@ -384,7 +385,7 @@ fn site_stamp<'a>(file: &'a str, key: &'a str) -> impl FnMut(&mut Expr) + 'a {
             id: _,
         } = e
         {
-            if name == "panic" && args.len() == 1 && !runtime {
+            if name == "panic" && args.len() == 1 && !unsited {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(format!("{file}:{line}")));
             } else if name == crate::ast::QUOTE
@@ -1364,6 +1365,9 @@ runtime_calls! {
     audit_exit = "auditExit" () -> ();
 }
 
+/// The module of `assert` and `assertEq`.
+pub const ASSERT_SPEC: &str = "std/assert";
+
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
@@ -1460,8 +1464,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: "std/num",
         prefix: "num$",
-        // `assertEq` renders a mismatched float the way `@str` does.
-        desugared: &["@str", "print", "assertEq"],
+        desugared: &["@str", "print"],
         always: false,
         global: true,
         entries: Entries::Named(&[F64_STR]),
@@ -2887,8 +2890,28 @@ fn module_parse(
         }
         None => (None, HashSet::new()),
     };
+    let refs = program_ref_names(&program);
+    // Every module but `std/assert` that names `assert` or `assertEq` and
+    // declares no function of that name imports it from there, as if it
+    // wrote the import.
+    if import_specifier("", key, opts.std_root.as_deref()) != ASSERT_SPEC {
+        let names: Vec<ImportName> = (["assert", "assertEq"].into_iter())
+            .filter(|n| refs.contains(*n) && !program.functions.iter().any(|f| f.name == *n))
+            .map(ImportName::bare)
+            .collect();
+        if !names.is_empty() {
+            program.imports.push(ImportDecl {
+                names,
+                namespace: None,
+                source: ImportSource::Path(ASSERT_SPEC.to_string()),
+                line: 0,
+                col: 0,
+                source_at: (0, 0),
+            });
+        }
+    }
     let p = Rc::new(Parsed {
-        refs: Rc::new(program_ref_names(&program)),
+        refs: Rc::new(refs),
         program,
         bodies,
         mentions,

@@ -44,6 +44,7 @@ const HALF: &str = "fn half(x: Int64) -> Int64 { return x / 2 }\n";
 fn world(lib: &str, root: &str) -> (Arc<World>, Program) {
     let opts = LoadOptions {
         session: Some(Session::new(false)),
+        std_root: vyrn_frontend::manifest::std_root(),
         ..Default::default()
     };
     let dir = common::scratch("reads");

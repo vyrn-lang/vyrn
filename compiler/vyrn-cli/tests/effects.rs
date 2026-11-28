@@ -540,8 +540,6 @@ const LATTICE: &[(&str, &str, bool)] = &[
     ("hostResume", "trap", true),
     ("panic", "trap", true),
     ("@panicAt", "trap", true),
-    ("assert", "trap", true),
-    ("assertEq", "trap", true),
     ("runtime$trap", "trap", true),
     ("mem$trap", "trap", true),
     ("appPath", "gen-only", true),

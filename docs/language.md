@@ -855,7 +855,7 @@ test "clamp holds the bounds" {
 }
 ```
 
-- `assert` and `assertEq` exist only inside a `test` block.
+- `assert` and `assertEq` are `std/assert`'s and exist only inside a `test` block.
 - A test name is unique within its file. `vyrn test --name <substring>` selects tests.
 - Only the root module's `test` and `bench` blocks are parsed and checked. An importer pays nothing for another module's tests, and a broken test fails only its own module.
 

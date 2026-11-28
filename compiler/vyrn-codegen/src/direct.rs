@@ -10051,122 +10051,6 @@ impl<'p> Fn_<'_, 'p> {
         Ok(oty)
     }
 
-    /// `assert(c)` and `assertEq(a, b)`, the builtins [`Spec::Asserts`] names.
-    fn asserts(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        name: &str,
-        args: &[(Val, Capability)],
-        line: usize,
-    ) -> Result<Type, String> {
-        match name {
-            // `assert(c)`: traps with the interpreter's message.
-            "assert" => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Bool), line)?;
-                let msg = m.intern(&vyrn_frontend::trap::line(&format!(
-                    "assertion failed at line {line}"
-                )));
-                b.ins(&Instruction::I32Eqz)
-                    .ins(&Instruction::If(BlockType::Empty))
-                    .hole(msg.0)
-                    .ins(&Instruction::Call(self.cx.rt.trap))
-                    .ins(&Instruction::End);
-            }
-            // `assertEq(a, b)`: each operand is evaluated once, compared by its type, and on a
-            // mismatch rendered as the interpreter's `scalar_to_string` renders it, around
-            // ` != `. [`Fn_::call`] releases an allocated operand after this returns.
-            _ => {
-                let t = self.core_arg(m, b, name, args, 0, None, line)?;
-                let t = self.cx.resolve(&t);
-                let Some(vt) = self.cx.repr(&t, line)?.val() else {
-                    return unsupported("`assertEq` on a non-scalar", line);
-                };
-                let la = b.local(vt);
-                b.ins(&Instruction::LocalSet(la));
-                self.core_arg(m, b, name, args, 1, Some(&t), line)?;
-                let lb = b.local(vt);
-                b.ins(&Instruction::LocalSet(lb));
-                b.ins(&Instruction::LocalGet(la))
-                    .ins(&Instruction::LocalGet(lb));
-                match &t {
-                    Type::Str => {
-                        b.ins(&Instruction::Call(self.cx.rt.strcmp))
-                            .ins(&Instruction::I32Const(0))
-                            .ins(&Instruction::I32Ne);
-                    }
-                    Type::Float => {
-                        b.ins(&Instruction::F64Ne);
-                    }
-                    Type::Float32 => {
-                        b.ins(&Instruction::F32Ne);
-                    }
-                    Type::Bool => {
-                        b.ins(&Instruction::I32Ne);
-                    }
-                    it => match Num::of(it) {
-                        Some(n) if n.wide() => {
-                            b.ins(&Instruction::I64Ne);
-                        }
-                        Some(_) => {
-                            b.ins(&Instruction::I32Ne);
-                        }
-                        None => return unsupported(&format!("`assertEq` on `{t}`"), line),
-                    },
-                }
-                let (write_all, trap, strlen) =
-                    (self.cx.rt.write_all, self.cx.rt.trap, self.cx.rt.strlen);
-                let head = format!("error: assertion failed at line {line}: ");
-                let (head_at, sep_at, nl_at) = (m.intern(&head), m.intern(" != "), m.intern("\n"));
-                let rendered = self.scratch(b, ValType::I32, 7);
-                b.ins(&Instruction::If(BlockType::Empty))
-                    .ins(&Instruction::I32Const(2))
-                    .hole(head_at.0)
-                    .ins(&Instruction::I32Const(head.len() as i32))
-                    .ins(&Instruction::Call(write_all))
-                    .ins(&Instruction::Drop);
-                for (side, local) in [(0, la), (1, lb)] {
-                    if side == 1 {
-                        b.ins(&Instruction::I32Const(2))
-                            .hole(sep_at.0)
-                            .ins(&Instruction::I32Const(4))
-                            .ins(&Instruction::Call(write_all))
-                            .ins(&Instruction::Drop);
-                    }
-                    // Rendered as `@str` renders; the program exits after this
-                    // print, so nothing rendered is released.
-                    b.ins(&Instruction::LocalGet(local));
-                    match &t {
-                        Type::Str => {}
-                        Type::Float | Type::Float32 => self.f64_str(b, &t, line)?,
-                        Type::Bool => {
-                            b.ins(&Instruction::I32Const(self.cx.rt.str_true as i32))
-                                .ins(&Instruction::I32Const(self.cx.rt.str_false as i32))
-                                .ins(&Instruction::Call(self.cx.rt.bool_str));
-                        }
-                        it => {
-                            let n = Num::of(it).expect("compared as a number above");
-                            widen(b, n);
-                            b.ins(&Instruction::I32Const(n.signed as i32));
-                            b.ins(&Instruction::Call(self.cx.rt.int_str));
-                        }
-                    }
-                    b.ins(&Instruction::LocalSet(rendered))
-                        .ins(&Instruction::I32Const(2))
-                        .ins(&Instruction::LocalGet(rendered))
-                        .ins(&Instruction::LocalGet(rendered))
-                        .ins(&Instruction::Call(strlen))
-                        .ins(&Instruction::Call(write_all))
-                        .ins(&Instruction::Drop);
-                }
-                b.hole(nl_at.0)
-                    .ins(&Instruction::Call(trap))
-                    .ins(&Instruction::End);
-            }
-        }
-        Ok(Type::Unit)
-    }
-
     /// `close(s)`, `boxStream(s)` and `serveStream(s)`, the builtins
     /// [`Spec::Effect`] names.
     fn effect(
@@ -12833,7 +12717,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     Ok(ret.clone())
                 }
                 Some(Spec::Traps) => Ok(Type::Never),
-                Some(Spec::Asserts) => Ok(Type::Unit),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::Str),
@@ -13214,9 +13097,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
                 self.panic_line(m, b, at, |s, m, b| s.core_val(m, b, v, &Type::Str, line))?;
                 return Ok(Type::Never);
-            }
-            Some(Spec::Asserts) => {
-                return self.asserts(m, b, callee, args, line);
             }
             // `xs.push(v)` and its siblings, and `m.tally(k, n)`: the call rebuilds the
             // receiver in place at its address.
@@ -16494,8 +16374,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Logs
-                | Spec::Traps
-                | Spec::Asserts,
+                | Spec::Traps,
             ) => true,
             // A lane index is an immediate, so the row carries it as a literal.
             Some(Spec::Lanes) => {

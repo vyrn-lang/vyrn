@@ -907,20 +907,6 @@ fn table() -> Vec<Builtin> {
             .effect(Trap)
             .takes(&[2], panic_arity)
             .typed(vec![Str, Str], Type::Never, Some(panic_type)),
-        b("assert")
-            .sig(row("assert", &[], &[("c", Read, Bool)], Unit, &[]))
-            .spec(Spec::Asserts)
-            .effect(Trap),
-        b("assertEq").takes(&[2], takes_two)
-            .sig(row(
-                "assertEq",
-                &["T"],
-                &[("a", Read, t()), ("b", Read, t())],
-                Unit,
-                &[],
-            ))
-            .spec(Spec::Asserts)
-            .effect(Trap),
         b("blackBox").takes(&[1], takes_one)
             .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))
             .spec(Spec::Barrier),
@@ -1412,10 +1398,6 @@ pub enum Spec {
     /// literal. The call never returns; the `St::Trap` after it ends the
     /// path.
     Traps,
-    /// `assert(c)` and `assertEq(a, b)`: a `Bool`, or two operands
-    /// at one scalar type. A failure writes the interpreter's line and traps;
-    /// the result is `Unit`.
-    Asserts,
     /// A receiver first, rebuilt in place by the runtime; the store after the
     /// call puts the result back into the name.
     ///

@@ -17,6 +17,7 @@ use common::run_compiled;
 const STD: &[(&str, &str)] = &[
     ("std/args.vyrn", include_str!("../../../std/args.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
+    ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/bench.vyrn", include_str!("../../../std/bench.vyrn")),
     ("std/cli.vyrn", include_str!("../../../std/cli.vyrn")),
     ("std/code.vyrn", include_str!("../../../std/code.vyrn")),

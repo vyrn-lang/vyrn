@@ -40,6 +40,7 @@ const RT_FILES: &[(&str, &str)] = &[
     ),
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
+    ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
 ];
 
 #[cfg(test)]
