@@ -611,6 +611,24 @@ fn f(p: P) -> Int64 {
     assert!(inline.as_ref().is_none_or(|r| !r.definition), "{inline:?}");
 }
 
+/// A field reached through a field (`l.amount.text`) jumps to its name: the
+/// receiver `l.amount` takes its declared field type.
+#[test]
+fn a_field_of_a_field_resolves_to_its_name() {
+    let root = "type Amount = { text: String }
+type Line = { amount: Amount }
+
+export fn f(l: Line) -> String {
+    return l.amount.text
+}
+";
+    let a = analyze(root);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    let r = resolve(&a, 5, 21).expect("`l.amount.text` resolves");
+    assert!(r.definition);
+    assert_eq!((r.target_line, r.target_col, r.target_end_col), (1, 17, 21));
+}
+
 #[test]
 fn analyze_linked_adopts_foreign_errors() {
     let root = "import { bad } from \"./lib\"\n\nfn main() -> Int64 {\n    return bad(1)\n}\n";

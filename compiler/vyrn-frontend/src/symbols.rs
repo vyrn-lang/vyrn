@@ -256,6 +256,8 @@ pub struct RecordField {
     /// The declaring type's name in the linked program.
     pub of: String,
     pub completion: Completion,
+    /// The field's type, so a chain `a.b.c` types `a.b` as the receiver of `c`.
+    pub ty: Type,
     /// The field's name token as `(line, col, end_col)`, 1-based; `None` where no
     /// source writes it, as for a generation record.
     pub at: Option<(usize, usize, usize)>,
@@ -690,6 +692,7 @@ fn analyze_inner(
             for f in fields {
                 record_fields.push(RecordField {
                     of: t.name.clone(),
+                    ty: f.ty.clone(),
                     at: (names.iter())
                         .find(|(n, _)| *n == f.name)
                         .map(|(_, at)| *at),
@@ -2053,9 +2056,17 @@ fn protocol_member_symbol<'a>(
 /// The type of the receiver before the dot at the cursor. Only a local is a
 /// typed receiver here.
 fn resolve_receiver_type(analysis: &Analysis, line: usize, col: usize) -> Option<Type> {
-    local_at(analysis, receiver_before_dot(analysis, line, col)?)?
-        .ty
-        .clone()
+    let recv = receiver_before_dot(analysis, line, col)?;
+    if !is_member_position(analysis, recv) {
+        return local_at(analysis, recv)?.ty.clone();
+    }
+    // A field receiver (`a.b` in `a.b.c`) takes its declared type; the
+    // recursion ends because each receiver sits left of the one before.
+    let outer = resolve_receiver_type(analysis, recv.line, recv.col)?;
+    let n = declared_name(&outer)?;
+    (analysis.record_fields.iter())
+        .find(|f| f.of == n && f.completion.label == recv.text)
+        .map(|f| f.ty.clone())
 }
 
 /// The local binding the identifier `tok` names. The check's record answers

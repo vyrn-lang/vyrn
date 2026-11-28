@@ -7492,8 +7492,8 @@ fn a_generated_namespace_member_jumps_into_its_generated_document() {
     assert_eq!(ns["range"]["start"]["line"], 0, "{ns}");
 }
 
-/// A field of a generated record jumps to its name in the generated module's document, and
-/// a field of a record the document declares to its name there. A builtin field has no
+/// A field of a generated record jumps to its name in the generated module's document, also
+/// through another field, and a field of a record the document declares to its name there. A builtin field has no
 /// declaration.
 #[test]
 fn a_declared_field_jumps_to_its_name() {
@@ -7512,6 +7512,21 @@ fn a_declared_field_jumps_to_its_name() {
         line.unwrap_or("")[col..].starts_with("account:"),
         "{line:?}"
     );
+    // A field of a field: `x.account` is typed by its declaration.
+    let field = definition_at(&mut client, &uri, &text, "x.account.text", 10);
+    let start = &field["range"]["start"];
+    let line = source
+        .lines()
+        .nth(start["line"].as_u64().expect("a location") as usize);
+    let col = start["character"].as_u64().unwrap() as usize;
+    assert!(line.unwrap_or("")[col..].starts_with("text:"), "{line:?}");
+    let token = definition_at(&mut client, &uri, &text, "x.account.text.text", 15);
+    let start = &token["range"]["start"];
+    let line = source
+        .lines()
+        .nth(start["line"].as_u64().expect("a location") as usize);
+    let col = start["character"].as_u64().unwrap() as usize;
+    assert!(line.unwrap_or("")[col..].starts_with("text:"), "{line:?}");
     let col = definition_at(&mut client, &uri, &text, "at.col,", 3);
     assert_eq!(col["uri"], uri, "{col}");
     let place = text
