@@ -102,9 +102,9 @@ pre.doccode::-webkit-scrollbar { display: none; }
 
 svg.graph { display: block; height: auto; }
 svg.graph .wire { fill: none; stroke: currentColor; stroke-opacity: 0.16; stroke-width: 1; }
-/* An import only tests use draws only while the plate's Test imports box is checked. */
-svg.graph .wire.test { display: none; }
-.plate:has(#testimports:checked) svg.graph .wire.test { display: inline; }
+/* An import only tests use, and a dot only its wires reach, draw only while the plate's Test imports box is checked. */
+svg.graph .wire.test, svg.graph .dot.test { display: none; }
+.plate:has(#testimports:checked) svg.graph .wire.test, .plate:has(#testimports:checked) svg.graph .dot.test { display: inline; }
 svg.graph .wire.test, .legend .wire.test { stroke: var(--n2); stroke-opacity: 0.5; stroke-dasharray: 3 3; }
 svg.graph circle { fill: var(--accent); fill-opacity: 0.55; }
 svg.graph text { font-family: var(--mono); font-size: var(--t-svg); fill: var(--muted); }

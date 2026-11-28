@@ -1842,6 +1842,7 @@ site/app/stdgraph.vyrn	rowStep	yes	yes, emulated Int64
 site/app/stdgraph.vyrn	columnX	yes	yes, emulated Int64
 site/app/stdgraph.vyrn	rowY	yes	yes, emulated Int64
 site/app/stdgraph.vyrn	labelWidth	yes	no, `name` is String, not an integer, Bool or a read array of one
+site/app/stdgraph.vyrn	outX	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	rowOf	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	nodeX	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	nodeY	yes	no, its effect set is alloc, module-state
@@ -1849,17 +1850,19 @@ site/app/stdgraph.vyrn	graphWidth	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	graphHeight	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	graphViewBox	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	graphNodes	no, it calls `apiHref`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/stdgraph.vyrn	dotClass	yes	no, the result is String, not an integer, Bool or a read array of one
+site/app/stdgraph.vyrn	testUsedBy	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	nodeLabel	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	countWord	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	wire	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	wires	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	graphEdges	yes	no, its effect set is alloc, module-state
 site/app/stdgraph.vyrn	edgeCount	yes	no, its effect set is alloc, module-state
-site/app/stdgraph.vyrn	leafCount	yes	no, its effect set is alloc, module-state
+site/app/stdgraph.vyrn	leafCount	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	examplesUsing	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	usesOfModule	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	usedByModule	yes	no, its effect set is alloc
-site/app/stdgraph.vyrn	graphLede	yes	no, its effect set is alloc, module-state
+site/app/stdgraph.vyrn	graphLede	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphIntro	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/stdgraph.vyrn	graphCaption	yes	no, its effect set is alloc
 site/export.vyrn		does not check	does not check

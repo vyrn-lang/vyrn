@@ -83,7 +83,8 @@ fn graphStyle() -> String {
                     <g class="node" v-for="n in graphNodes()" :key="n.name" :data-m="n.name" :data-uses="n.uses" :data-usedby="n.usedBy">
                         <a :href="n.href" :aria-label="n.label">
                             <rect :x="n.hx" :y="n.hy" :width="n.w" height="18" class="hit"/>
-                            <circle :cx="n.x" :cy="n.y" r="3"/>
+                            <circle v-if="n.inDot.byteLength > 0" :class="n.inDot" :cx="n.x" :cy="n.y" r="3"/>
+                            <circle v-if="n.outDot.byteLength > 0" :class="n.outDot" :cx="n.ox" :cy="n.y" r="3"/>
                             <text :x="n.tx" :y="n.ty">{{ n.name }}</text>
                         </a>
                     </g>
