@@ -1,0 +1,5 @@
+kind	count
+prelude row	123
+extern fn	3
+empty std body	3
+noBody stub	40
