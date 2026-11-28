@@ -1,6 +1,7 @@
 // Stored function values in lets, fields, arrays, maps, sums, returns and module state.
 
 import { sortBy } from "std/arrays"
+import { print } from "std/io"
 
 type Transform = fn(Int64) -> Int64
 

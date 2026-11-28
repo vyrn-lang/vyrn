@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // The type an expression will have, read from a branch. Every read sits in an arm on purpose.
 type Age = Int64 where value >= 0
 

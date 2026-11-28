@@ -1,6 +1,8 @@
 // A generation-checked slot table from `std/slots`.
 
 import { Slots, Handle, newSlots, insert, remove, get, count, capacity } from "std/slots"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn main() -> Int64 {
     let mut t: Slots<Int64> = newSlots()

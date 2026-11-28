@@ -1,1 +1,2 @@
 let g = print("x")
+import { print } from "std/io"

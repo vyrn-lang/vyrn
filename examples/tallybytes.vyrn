@@ -1,5 +1,7 @@
 // `tally` and `tallyBytes`.
 
+import { print } from "std/io"
+
 fn main() -> Int64 {
     let mut words: Map<String, Int64> = [:]
     words.tally("ash", 2)

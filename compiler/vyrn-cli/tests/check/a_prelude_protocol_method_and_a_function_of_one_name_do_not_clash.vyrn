@@ -18,3 +18,4 @@ fn main() -> Int64 {
     print(show(3))
     return 0
 }
+import { print } from "std/io"

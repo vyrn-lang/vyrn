@@ -1,5 +1,7 @@
 // A match or if-let binder shadows module state of its name inside its arm only.
 
+import { print } from "std/io"
+
 let mut total: Int64 = 10
 
 fn bump(o: Option<Int64>) -> Int64 {

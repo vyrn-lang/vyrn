@@ -1,5 +1,7 @@
 // A sparse set of integers below a fixed universe.
 
+import { print } from "std/io"
+
 type SparseSet = { dense: Array<Int64>, sparse: Array<Int64>, n: Int64 }
 
 fn sparseSet(universe: Int64) -> SparseSet {

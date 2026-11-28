@@ -1,5 +1,7 @@
 // pidigits, from the Computer Language Benchmarks Game.
 
+import { print } from "std/io"
+
 let order = 27
 
 let benchOrder = 1000

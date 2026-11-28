@@ -18,6 +18,8 @@ import { emit as jsonText, Json, JsonField } from "std/json"
 import { substring, indexOf, lastIndexOf, split, replace, lines, trim } from "std/strings"
 import { startsWith, endsWith, contains } from "std/strpred"
 import { includes } from "std/arrays"
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
 
 fn sitePaths() -> Array<String> {
     let mut out: Array<String> = [rootPath(), whyVyrnPath(), installPath(), toolingEditorsPath(), docsGraphPath(), releasesPath(), docsPath(), guidePath(), webPath(), toolingPath(), benchmarksPath(), explorePath(), playPath()]

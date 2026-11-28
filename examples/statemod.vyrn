@@ -4,6 +4,7 @@ import { currentCount, bump } from "./statemod/store"
 import { bumpFromLeft } from "./statemod/left"
 import { bumpFromRight } from "./statemod/right"
 import { mark } from "./statemod/trace"
+import { print } from "std/io"
 
 let rootInit: Int64 = mark("init root")
 

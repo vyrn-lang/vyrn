@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 gen fn helper(t: TypeArg) -> Code {
     return vyrn"x"
 }

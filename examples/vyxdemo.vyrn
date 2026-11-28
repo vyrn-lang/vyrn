@@ -5,6 +5,8 @@ import { toHtmlString, Html } from "std/html"
 import { Item } from "./vyxcomp/models"
 import { contains } from "std/strpred"
 import { joinWith } from "std/strings"
+import { print } from "std/io"
+import { assert } from "std/assert"
 
 fn demo() -> Html {
     let items: Array<Item> = [

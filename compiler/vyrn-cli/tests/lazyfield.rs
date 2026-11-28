@@ -123,7 +123,7 @@ fn a_lazy_field_encodes_but_does_not_decode() {
         "encode",
         "type B = { title: String, body: lazy String }\n\
          fn main() -> Int64 { let b = B { title: \"t\", body: () -> \"deferred\" }\n \
-         print(toJson(b))\n return 0 }\n",
+         print(toJson(b))\n return 0 }\nimport { print } from \"std/io\"\n",
     );
     assert_eq!(stdout.trim(), "{\"title\":\"t\",\"body\":\"deferred\"}");
 }
@@ -135,7 +135,7 @@ fn the_schema_shows_the_forced_type() {
     let stdout = run(
         "schema",
         "type B = { title: String, body: lazy Int64 }\n\
-         fn main() -> Int64 { print(jsonSchema<B>())\n return 0 }\n",
+         fn main() -> Int64 { print(jsonSchema<B>())\n return 0 }\nimport { print } from \"std/io\"\n",
     );
     assert!(
         stdout.contains("\"body\":{\"type\":\"integer\"}"),
@@ -153,7 +153,7 @@ fn lazy_is_still_an_ordinary_identifier_everywhere_else() {
          fn lazy(n: Int64) -> Int64 { return n + 1 }\n\
          fn main() -> Int64 { let lazy = lazy(1)\n \
          let b = B { body: () -> \"v\" }\n \
-         print(\"\\{lazy} \\{b.body}\")\n return 0 }\n",
+         print(\"\\{lazy} \\{b.body}\")\n return 0 }\nimport { print } from \"std/io\"\n",
     );
     assert_eq!(stdout.trim(), "2 v");
 }
@@ -186,7 +186,7 @@ fn a_lazy_field_lowers_exactly_as_the_stored_closure_it_is() {
          \x20   let b = make(1)\n\
          \x20   print(b.body)\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let explicit = wat_of(
         "wat_fnfield",
@@ -200,7 +200,7 @@ fn a_lazy_field_lowers_exactly_as_the_stored_closure_it_is() {
          \x20   let f = b.body\n\
          \x20   print(f())\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     assert_eq!(
         deferred, explicit,
@@ -221,7 +221,7 @@ fn a_generic_lazy_field_binds_its_parameter() {
          \x20   let c: Cell<Int64> = Cell { name: \"a\", v: () -> 4 }\n\
          \x20   print(get(c))\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     assert_eq!(out, "4\n");
 }
@@ -237,7 +237,7 @@ fn a_function_value_binds_a_generic_lazy_field() {
          \x20   let c: Cell<Int64> = Cell { name: \"a\", v: f }\n\
          \x20   print(c.v)\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     assert_eq!(out, "4\n");
 }

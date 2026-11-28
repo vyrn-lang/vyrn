@@ -12,6 +12,7 @@ import {
     capacity,
     handles,
 } from "std/slots"
+import { print } from "std/io"
 
 type Person = { name: String, age: Int64 }
 

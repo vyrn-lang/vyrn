@@ -2,6 +2,7 @@
 
 import { Slots, Handle, newSlots, insert, remove, get } from "std/slots"
 import { Json, JsonField } from "std/json"
+import { print } from "std/io"
 
 type Row = { label: String, n: Int64 }
 

@@ -1,5 +1,7 @@
 // Refused on purpose: an impl that leaves an associated type unbound.
 
+import { print } from "std/io"
+
 protocol Unwrap {
     type Output
     fn valueOr(self, fallback: Output) -> Output

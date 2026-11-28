@@ -5,6 +5,7 @@ import { palette } from "./lib/gen_palette"
 import * as shapes from "./lib/shapes"
 import * as metrics from "./lib/metrics"
 import * as pal from palette("./data")
+import { print } from "std/io"
 
 fn colorName(c: shapes.Color) -> String {
     return match c {

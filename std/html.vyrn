@@ -8,6 +8,7 @@
 // Every buffer decoded here is an ASCII escape of valid UTF-8, so the `Err`
 // arm of the decode is unreachable.
 import { fromBytesOr } from "std/strings"
+import { panic } from "std/assert"
 
 /// An attribute on an element. `On(event, handler, payload)` renders as
 /// `data-on-<event>="handler" data-arg-<event>="payload"`; `web/vyrn-dom.js`

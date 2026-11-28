@@ -1,5 +1,6 @@
 // The stream combinators are lazy.
 import { Cursor, cursorGet, cursorSet, unfold, map, filter, take } from "std/stream"
+import { print } from "std/io"
 
 let mut steps = 0
 

@@ -112,8 +112,6 @@ const CENSUS: &[(&str, Why, &str)] = &[
     // `@panicAt` is `panic` with the file and line the loader stamped. `@` does
     // not lex, so no source can write it and `panic` stays one-argument.
     ("@panicAt", Control, "census U5: `panic` carrying the site it is written at"),
-    ("assert", Control, "traps the current test"),
-    ("assertEq", Control, "traps, rendering both sides"),
     ("toJson", Compiler, "the walk needs the argument's static type; the writer is std/json"),
     ("fromJson", Compiler, "as `toJson`; the reader is std/jsonread + std/jsondec"),
     ("moduleInterface", Compiler, "reads the module graph"),
@@ -132,6 +130,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("render", Compiler, "a code quote back to text"),
     ("lex", Compiler, "the compiler's OWN lexer"),
     ("codeRuns", Compiler, "the compiler's OWN classifier"),
+    ("testImports", Compiler, "the loader's OWN rule for an import only tests use"),
     ("vyrnModule", Compiler, "the compiler's OWN recognizer, reading a module's nodes"),
     ("vyrnType", Compiler, "the compiler's OWN recognizer, reading a type's nodes"),
     ("syntaxParser", Compiler, "the compiler's OWN reader of a grammar, against the bytes the host read"),
@@ -301,7 +300,7 @@ fn the_backends_dispatch_on_nothing_the_census_omits() {
             .unwrap_or_else(|| panic!("the region closing `{to}`"));
         &src[i..i + from.len() + j]
     };
-    let regions: Vec<&str> = ["asserts", "effect", "logs", "lanes"]
+    let regions: Vec<&str> = ["effect", "logs", "lanes"]
         .iter()
         .map(|f| cut(direct, &format!("    fn {f}("), "\n    fn "))
         .collect();

@@ -144,7 +144,7 @@ fn bare_specifiers_resolve_through_the_manifest() {
     .unwrap();
     std::fs::write(
         dir.join("src/main.vyrn"),
-        "import { addTax } from \"money\"\nfn main() -> Int64 { print(addTax(1000)) return 0 }\n",
+        "import { addTax } from \"money\"\nfn main() -> Int64 { print(addTax(1000)) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let run = vyrn().current_dir(&dir).arg("run").output().unwrap();
@@ -458,7 +458,7 @@ fn an_unknown_artifact_target_names_the_artifact_and_the_valid_ones() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/main.vyrn"),
-        "fn main() -> Int64 { print(1) return 0 }\n",
+        "fn main() -> Int64 { print(1) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let manifest = |artifacts: &str| {

@@ -1,5 +1,7 @@
 // Byte literals, `byteLength` and `charCount`.
 
+import { print } from "std/io"
+
 fn countDigits(s: String) -> Int64 {
     let mut n = 0
     for b in s {

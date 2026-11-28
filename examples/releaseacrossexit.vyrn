@@ -1,5 +1,7 @@
 // A declared `release` on a construct's temporaries and across early exits.
 
+import { print } from "std/io"
+
 protocol Owned {
     fn release(consume self)
 }

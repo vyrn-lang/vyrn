@@ -180,7 +180,7 @@ fn a_read_of_a_validated_place_produces_its_type() {
          print(shared.ages[0])\n\
          print(a)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let program = load(&path, None).unwrap();

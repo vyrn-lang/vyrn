@@ -82,3 +82,4 @@ fn main() -> Int64 {
     print("\{k} \{byte(7)} \{wide(1)} \{viaWide(1)} \{l} \{half(1.0)} \{twice(1.0)}")
     return 0
 }
+import { print } from "std/io"

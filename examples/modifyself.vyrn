@@ -1,5 +1,7 @@
 // `read self`, `modify self` and `consume self`.
 
+import { print } from "std/io"
+
 type Tally = { counts: Array<Int64>, running: Int64 }
 
 protocol Counting {

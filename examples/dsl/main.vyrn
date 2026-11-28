@@ -2,6 +2,7 @@
 // `*.calc` files, so the editor colours `orders.calc` and refuses a broken line.
 
 import { paid, total } from "./calc"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     let text = readFile("orders.calc") ?? ""

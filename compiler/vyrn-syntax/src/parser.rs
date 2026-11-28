@@ -814,6 +814,8 @@ impl Writer<'_> {
         let (name, island) = (type_name(&rule.name), island_type(&rule.name));
         let decls = format!(
             "
+import {{ panic }} from \"std/assert\"
+
 /// Whether `parse{name}` accepts `text`.
 export fn is{name}(text: String) -> Bool {{
     return match parse{name}(text) {{

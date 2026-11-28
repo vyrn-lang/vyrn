@@ -2,6 +2,7 @@
 
 import { Slots, newSlots, insert, remove } from "std/slots"
 import * as stream from "std/stream"
+import { print } from "std/io"
 
 fn pad() -> String {
     return "0123456789abcdef0123456789abcdef"

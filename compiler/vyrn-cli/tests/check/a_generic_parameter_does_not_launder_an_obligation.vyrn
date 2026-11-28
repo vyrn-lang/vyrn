@@ -9,3 +9,4 @@ fn main() -> Int64 {
     print(1)
     return 0
 }
+import { print } from "std/io"

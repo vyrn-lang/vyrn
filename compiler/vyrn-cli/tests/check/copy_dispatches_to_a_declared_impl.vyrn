@@ -6,3 +6,4 @@ impl Copy for Ring { fn copy(self) -> Ring { return Ring { buf: [] } } }
 fn main() -> Int64 { let r = Ring { buf: [] }
     let q = r.copy()
     return 0 }
+import { print } from "std/io"

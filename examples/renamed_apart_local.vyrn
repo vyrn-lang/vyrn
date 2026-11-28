@@ -1,5 +1,6 @@
 import { fromA } from "./lib/renamed_helper_a.vyrn"
 import { fromB } from "./lib/renamed_helper_b.vyrn"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     print(fromA())

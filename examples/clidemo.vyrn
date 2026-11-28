@@ -2,6 +2,7 @@
 
 import { wantsHelp } from "std/cli"
 import { Serve, parseServe, helpServe } from "./lib/serve"
+import { print } from "std/io"
 
 fn report(s: Serve) -> Int64 {
     print("port=\{s.port}")

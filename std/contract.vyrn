@@ -35,6 +35,7 @@
 import { editDistance } from "std/strings"
 import { includes } from "std/arrays"
 import { slice } from "std/strpred"
+import { panic, assertEq } from "std/assert"
 
 /// The Damerau-Levenshtein distance within which an unknown export gets a "did you mean".
 fn nearThreshold() -> Int64 {

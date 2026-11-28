@@ -1,5 +1,7 @@
 // Named projections.
 
+import { print } from "std/io"
+
 type Entry = enum {
     Named(String),
     Blank }

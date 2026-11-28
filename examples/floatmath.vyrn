@@ -2,6 +2,7 @@
 // two engines are held to the same bits. tan(1e22) takes the long reduction.
 
 import { exp, log, pow, tan, atan2, trunc, floor, ceil, round } from "std/math"
+import { print } from "std/io"
 
 fn show(x: Float64) {
     print(float64Bits(x))

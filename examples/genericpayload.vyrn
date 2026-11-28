@@ -1,5 +1,7 @@
 // A generic enum matched on an inline construction, and an `Array` of an aliased `fn` type.
 
+import { print } from "std/io"
+
 type Cargo = { weight: Int64, label: String }
 
 type Crate<T> = enum { Empty, Held(T) }

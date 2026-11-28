@@ -2,6 +2,8 @@
 // and prints every Issue of the first round and a digest of every round.
 // The input is `jsondecode.stdin`, which `bench/jsondecode.py` writes.
 
+import { print } from "std/io"
+
 let rounds = 1
 
 type Status = enum { Pending, Paid, Shipped, Delivered, Returned }

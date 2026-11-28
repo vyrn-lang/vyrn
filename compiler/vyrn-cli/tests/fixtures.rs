@@ -123,6 +123,7 @@ test "the second body sees what the first wrote" {
     counter = counter + 1
     assertEq(counter, 2)
 }
+import { assertEq } from "std/assert"
 "#,
     )
     .expect("write the program");

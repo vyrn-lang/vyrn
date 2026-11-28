@@ -1,5 +1,7 @@
 // The refutable `let`.
 
+import { print } from "std/io"
+
 type Entry = enum {
     Tagged(String, Int64),
     Blank }

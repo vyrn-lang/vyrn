@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // `Map<Int64, V>` through JSON.
 type Counts = Map<Int64, Int64>
 

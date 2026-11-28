@@ -9,6 +9,7 @@
 import { syntax } from "std/syntax"
 import { startsWith } from "std/strpred"
 import * as format from syntax("./syntax.syntax")
+import { assertEq } from "std/assert"
 
 /// Whether `b` continues a rule name.
 fn grammarIsName(b: UInt8) -> Bool {

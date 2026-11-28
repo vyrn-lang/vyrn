@@ -39,3 +39,4 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"

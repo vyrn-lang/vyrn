@@ -363,16 +363,32 @@ fn site_file(key: &str, root_key: &str, std_root: Option<&str>) -> String {
 /// Stamps every body [`crate::project::walk_program`] visits with what only the
 /// loader knows (see [`site_stamp`]).
 fn stamp_sites(program: &mut Program, file: &str, key: &str) {
-    crate::project::walk_program(program, &mut site_stamp(file, key));
+    let panics = panic_locals(program);
+    crate::project::walk_program(program, &mut site_stamp(file, key, &panics));
+}
+
+/// The local names of the module's imports of `panic`.
+fn panic_locals(program: &Program) -> HashSet<String> {
+    (program.imports.iter().flat_map(|i| &i.names))
+        .filter(|n| n.original == "panic")
+        .map(|n| n.local().to_string())
+        .collect()
 }
 
 /// The rewrite [`stamp_sites`] makes at each expression, in one walk:
-/// - `panic(msg)` becomes [`PANIC_AT`]`(msg, "file:line")`. None in the runtime
-///   module: its `panic` is a fixed `trap.rs` wording (`malloc`'s `out of
-///   memory`), printed without a site.
+/// - `panic(msg)`, where the module imports `panic` (`locals` are its local
+///   names), becomes [`PANIC_AT`]`(msg, "file:line")`, and so does a desugar's
+///   `@panicAt(msg)`. None in the runtime module: its `panic` is a fixed
+///   `trap.rs` wording (`malloc`'s `out of memory`), printed without a site.
+///   None in [`ASSERT_SPEC`] either: its message names the caller's line. An
+///   unimported `panic` stays, for the link to refuse ([`FROM_STD`]).
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
-fn site_stamp<'a>(file: &'a str, key: &'a str) -> impl FnMut(&mut Expr) + 'a {
-    let runtime = file.strip_suffix(".vyrn") == Some(RUNTIME_SPEC);
+fn site_stamp<'a>(
+    file: &'a str,
+    key: &'a str,
+    locals: &'a HashSet<String>,
+) -> impl FnMut(&mut Expr) + 'a {
+    let unsited = matches!(file.strip_suffix(".vyrn"), Some(RUNTIME_SPEC | ASSERT_SPEC));
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
@@ -384,7 +400,8 @@ fn site_stamp<'a>(file: &'a str, key: &'a str) -> impl FnMut(&mut Expr) + 'a {
             id: _,
         } = e
         {
-            if name == "panic" && args.len() == 1 && !runtime {
+            let panic = locals.contains(name.as_str()) || name == PANIC_AT;
+            if panic && args.len() == 1 && !unsited {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(format!("{file}:{line}")));
             } else if name == crate::ast::QUOTE
@@ -1364,6 +1381,22 @@ runtime_calls! {
     audit_exit = "auditExit" () -> ();
 }
 
+/// The module of `panic`, `assert` and `assertEq`.
+pub const ASSERT_SPEC: &str = "std/assert";
+
+/// The module of `print`.
+pub const IO_SPEC: &str = "std/io";
+
+/// The names a module calls only after it imports them from their std module.
+/// `print` and `panic` are prelude rows: their declarations in their modules
+/// are the import targets and the docs, and the link drops them.
+pub const FROM_STD: &[(&str, &str)] = &[
+    ("print", IO_SPEC),
+    ("panic", ASSERT_SPEC),
+    ("assert", ASSERT_SPEC),
+    ("assertEq", ASSERT_SPEC),
+];
+
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
@@ -1460,8 +1493,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: "std/num",
         prefix: "num$",
-        // `assertEq` renders a mismatched float the way `@str` does.
-        desugared: &["@str", "print", "assertEq"],
+        desugared: &["@str", "print"],
         always: false,
         global: true,
         entries: Entries::Named(&[F64_STR]),
@@ -2916,7 +2948,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface6";
+const INTERFACE_TAG: &str = "interface7";
 
 /// The parse of imported std module `key` as its interface ([`skims`]): its
 /// declarations but each top-level function with a body, which waits as a
@@ -2965,10 +2997,16 @@ fn interface_parse(
         in_key(vec![Diagnostic::error(0, 0, "load", why)])
     };
     let tokens = lexer::lex(&interface.text).map_err(|d| in_key(vec![d]))?;
-    let (program, errors) = parser::parse_answered(tokens, &interface.answers);
+    let (mut program, errors) = parser::parse_answered(tokens, &interface.answers);
     if !errors.is_empty() {
         return Err(in_key(errors));
     }
+    let kept = |i: &ImportDecl| {
+        (interface.imports.lines())
+            .filter_map(|l| l.split_once(':'))
+            .any(|(l, c)| l.parse() == Ok(i.line) && c.parse() == Ok(i.col))
+    };
+    program.imports.retain(kept);
     let mut rows = Row::table(&interface.rows, text).ok_or_else(mismatch)?;
     let owner = generated_importer(key).unwrap_or(key);
     let gives = Gives::of(owner, opts);
@@ -3029,6 +3067,9 @@ struct Interface {
     answers: HashSet<String>,
     /// The rows whose bodies spell their module's mutable state.
     stateful: HashSet<String>,
+    /// A `line:col` line per import the module's parse keeps: the text still
+    /// holds the ones only its tests use ([`parser::test_only_imports`]).
+    imports: String,
     /// The names each given body spells ([`Body::Given`]), a line per given
     /// function: the rows', then the flattened impl methods', each in source
     /// order.
@@ -3112,6 +3153,9 @@ impl Interface {
             mentions: full.mentions.clone(),
             answers: b.answers.clone(),
             stateful,
+            imports: (full.program.imports.iter())
+                .map(|i| format!("{}:{}\n", i.line, i.col))
+                .collect(),
             spells: spells.into(),
             rows: b.table.to_string(),
             text: out,
@@ -3119,8 +3163,8 @@ impl Interface {
     }
 
     /// The entry as text: the tag line, the counted refs, mentions, answers
-    /// and stateful rows, the given bodies' names and the rows, each after its
-    /// length in bytes, then the cut text.
+    /// and stateful rows, the given bodies' names, the rows and the kept
+    /// imports, each after its length in bytes, then the cut text.
     fn render(&self, key: &str) -> String {
         let mut body = String::new();
         for names in [&self.refs, &self.mentions, &self.answers, &self.stateful] {
@@ -3132,7 +3176,7 @@ impl Interface {
                 body.push('\n');
             }
         }
-        for table in [&*self.spells, &self.rows] {
+        for table in [&*self.spells, &self.rows, &self.imports] {
             body.push_str(&format!("{}\n", table.len()));
             body.push_str(table);
         }
@@ -3169,12 +3213,13 @@ impl Interface {
             rest = tail.get(n..)?;
             Some(table)
         };
-        let (spells, rows) = (table()?, table()?);
+        let (spells, rows, imports) = (table()?, table()?, table()?);
         Some(Interface {
             refs,
             mentions,
             answers,
             stateful,
+            imports: imports.to_string(),
             spells: spells.into(),
             rows: rows.to_string(),
             text: rest.to_string(),
@@ -6507,8 +6552,10 @@ fn link(
             // A reserved name never enters the flat namespace. `owner` decides
             // whether a use is a foreign reference, so registering one made every
             // use of the builtin in a linked `std/` module look unimported. The
-            // checker's `RESERVED` guard reports the declaration, once.
-            if crate::checker::RESERVED.contains(&name) {
+            // checker's `RESERVED` guard reports the declaration, once. A
+            // [`FROM_STD`] row's declaration enters, for its importers.
+            if crate::checker::RESERVED.contains(&name) && !FROM_STD.iter().any(|(n, _)| *n == name)
+            {
                 return;
             }
             if let Some((prev, _)) = owner.get(name) {
@@ -6778,6 +6825,24 @@ fn link(
             if in_scope(name) {
                 return;
             }
+            // A std module's bound names the language's protocol, which a
+            // program's protocol of that name replaces everywhere
+            // (`prelude::protocols`), so the program's needs no import there.
+            if what == "protocol"
+                && in_std(&m.key, opts)
+                && crate::prelude::protocols(&[]).any(|p| p.name == name)
+            {
+                return;
+            }
+            if let Some((_, module)) = FROM_STD.iter().find(|(n, _)| *n == name) {
+                errors.push(load_error(
+                    &m.key,
+                    root_key,
+                    line,
+                    rule!(GoneModule, name, module),
+                ));
+                return;
+            }
             // A surface builtin this module has not declared or
             // imported means the builtin, whatever another module declared.
             if crate::ast::is_surface_builtin(name) {
@@ -6989,6 +7054,17 @@ fn link(
             .into_iter()
             .filter(|f| !(once(f) && !seen.insert(f.name.clone()))),
     );
+    // A row's declaration in its module is its import target alone.
+    program.functions.retain(|f| {
+        !(crate::checker::RESERVED.contains(&f.name.as_str())
+            && FROM_STD.iter().any(|(n, _)| *n == f.name))
+    });
+    for f in &mut program.functions {
+        let last = f.params.last();
+        f.caller_line = last
+            .is_some_and(|p| p.name == crate::ast::CALLER_LINE && p.ty == Type::Int)
+            && f.module.as_deref().is_some_and(|k| in_std(k, opts));
+    }
     program.protocols.extend(extra_protocols);
     program.contracts.extend(extra_contracts);
     program.impls.extend(extra_impls);
@@ -7327,7 +7403,8 @@ fn parse_reached(
             };
             let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
             let site = site_file(&m.key, "", opts.std_root.as_deref());
-            crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key));
+            let panics = panic_locals(&m.program);
+            crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
             let mut names: Vec<&str> = Vec::new();
             crate::ast::spelled(&body, &mut names);
             for n in names {

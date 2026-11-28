@@ -1,5 +1,7 @@
 // `F32x4.min`, `max` and `abs` written in Vyrn.
 
+import { print } from "std/io"
+
 fn min1(a: Float32, b: Float32) -> Float32 {
     if a != a {
         return a

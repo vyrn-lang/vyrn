@@ -42,7 +42,7 @@ fn profile_writes_the_table_to_stderr_and_not_to_stdout() {
          \x20   let a = args()\n\
          \x20   print(work(1000) + a.length)\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -105,7 +105,7 @@ fn the_compiled_profile_reports_a_repeatable_count_and_no_phases() {
              print(work(1000))
              return 0
          }
-",
+import { print } from \"std/io\"\n",
     )
     .unwrap();
     let one = || {
@@ -209,7 +209,7 @@ fn the_profile_counts_blocks_per_line() {
         "{table}"
     );
     for row in [
-        "  60  countKmers  ",
+        "  62  countKmers  ",
         "`tally(..)` may allocate",
         "allocates in `toUpper(..)` from std/strings",
     ] {

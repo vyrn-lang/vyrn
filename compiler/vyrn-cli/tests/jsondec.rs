@@ -519,7 +519,7 @@ fn rows() -> usize {
 fn transcript() -> (String, common::Scratch) {
     let dir = common::scratch("m3-jsondec");
     let prog = dir.join("corpus.vyrn");
-    std::fs::write(&prog, program()).unwrap();
+    std::fs::write(&prog, common::with_imports(&program())).unwrap();
     let out = vyrn()
         .arg("run")
         .arg(&prog)

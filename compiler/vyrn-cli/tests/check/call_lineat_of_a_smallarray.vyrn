@@ -2,3 +2,4 @@
 import { lineAt } from "std/text"
 fn main() -> Int64 { let mut a: SmallArray<UInt8, 4> = [] a.push('x')
     print(lineAt(a, 0)) return 0 }
+import { print } from "std/io"

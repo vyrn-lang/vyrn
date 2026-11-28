@@ -1,6 +1,6 @@
 command	lines	sentences
-why	907	13
-serve, dev	706	6
+why	908	13
+serve, dev	707	6
 bench	500	11
 dev	408	15
 build	355	20
@@ -10,7 +10,7 @@ routes	226	1
 run	209	2
 deps	198	3
 update	194	5
-fmt	186	5
+fmt	188	5
 fix	143	1
 build, bench	138	0
 test, bench	128	2

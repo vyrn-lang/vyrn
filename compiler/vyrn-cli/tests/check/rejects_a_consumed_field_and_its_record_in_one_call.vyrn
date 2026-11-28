@@ -12,3 +12,4 @@ fn main() -> Int64 {
     print(crf(consume x.name, x))
     return 0
 }
+import { print } from "std/io"

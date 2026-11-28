@@ -11,3 +11,4 @@ fn main() -> Int64 {
     print(count + ys.count())
     return 0
 }
+import { print } from "std/io"

@@ -66,6 +66,7 @@ import { syntax } from "std/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as rx from syntax("./regex.syntax")
 import * as say from catalogue("./regex.errors")
+import { panic, assert, assertEq } from "std/assert"
 
 // A Thompson NFA as four parallel arrays: one instruction is one index into
 // `op`/`a`/`b`/`cls`.

@@ -1,5 +1,7 @@
 // spectral-norm, from the Computer Language Benchmarks Game.
 
+import { print } from "std/io"
+
 let order = 100
 
 let benchOrder = 500

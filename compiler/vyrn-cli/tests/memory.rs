@@ -209,6 +209,7 @@ fn main() -> Int64 {
     print(given)
     return n + second.id + f(1) + doubled
 }
+import { print } from "std/io"
 "#;
 
 #[test]
@@ -1554,6 +1555,7 @@ fn main() -> Int64 {
 ")
     return pick(Some(3))
 }
+import { print } from "std/io"
 "#,
     );
     assert!(
@@ -1584,7 +1586,7 @@ fn check_text(stem: &str, source: &str) -> (bool, String) {
     let dir = std::env::temp_dir().join(format!("vyrn-loopalias-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!("{stem}.vyrn"));
-    std::fs::write(&file, source).unwrap();
+    std::fs::write(&file, common::with_imports(source)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .arg("check")
         .arg(&file)
@@ -1609,6 +1611,7 @@ const LOOP_ALIAS_IF: &str = r#"fn main() -> Int64 {
     print("\{n}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 const LOOP_ALIAS_MATCH: &str = r#"fn main() -> Int64 {
@@ -1624,6 +1627,7 @@ const LOOP_ALIAS_MATCH: &str = r#"fn main() -> Int64 {
     print("\{n}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// The `for` spelling of the same loop, so the refusal does not depend on which
@@ -1639,6 +1643,7 @@ const LOOP_ALIAS_FOR: &str = r#"fn main() -> Int64 {
     print("\{n}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// The second door: an argument position binds no name a reader wrote, and the
@@ -1660,6 +1665,7 @@ fn main() -> Int64 {
     print("\{n}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]
@@ -1704,6 +1710,7 @@ fn the_copy_the_menu_offers_is_accepted_and_a_rebind_is_untouched() {
     print("\{names.length}")
     return 0
 }
+import { print } from "std/io"
 "#,
     );
     assert!(ok, "a rebind is not a second owner:\n{err}");
@@ -1733,6 +1740,7 @@ fn main() -> Int64 {
     print("\{go()}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]
@@ -1741,7 +1749,7 @@ fn a_name_held_at_a_returned_match_is_reported_reclaimed_and_is() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("m.vyrn");
-    std::fs::write(&file, RETURNED_MATCH).unwrap();
+    std::fs::write(&file, common::with_imports(&RETURNED_MATCH)).unwrap();
 
     let text = memory_rows(RETURNED_MATCH);
     assert!(
@@ -1791,6 +1799,7 @@ fn main() -> Int64 {
     print(r)
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]
@@ -1799,7 +1808,7 @@ fn a_call_named_like_a_projection_member_owns_the_function_result() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("s.vyrn");
-    std::fs::write(&file, SHADOWED_PROJECTION).unwrap();
+    std::fs::write(&file, common::with_imports(&SHADOWED_PROJECTION)).unwrap();
     let vyrn = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_vyrn"))
             .env("VYRN_LEAK_CHECK", "1")
@@ -1859,6 +1868,7 @@ fn main() -> Int64 {
     print(q.eat(mk(2)))
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]
@@ -1880,7 +1890,7 @@ fn a_method_call_passes_its_argument_as_the_dispatched_impl_declares() {
     .concat();
     for (stem, src) in [("qa_first", SHARED_METHOD_NAME), ("pa_first", &swapped)] {
         let file = dir.join(format!("{stem}.vyrn"));
-        std::fs::write(&file, src).unwrap();
+        std::fs::write(&file, common::with_imports(src)).unwrap();
         let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
             .env("VYRN_LEAK_CHECK", "1")
             .arg("run")
@@ -1938,7 +1948,7 @@ fn a_store_releases_the_whole_value_it_displaces() {
     let dir = std::env::temp_dir().join(format!("vyrn-displaced-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("displaced.vyrn");
-    std::fs::write(&file, DISPLACED).unwrap();
+    std::fs::write(&file, common::with_imports(&DISPLACED)).unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .env("VYRN_LEAK_CHECK", "1")
         .arg("run")
@@ -1973,6 +1983,7 @@ fn main() -> Int64 {
     print("end")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 #[test]
@@ -1980,7 +1991,7 @@ fn a_store_runs_the_declared_release_of_what_it_displaces() {
     let dir = std::env::temp_dir().join(format!("vyrn-declared-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("declared.vyrn");
-    std::fs::write(&file, DECLARED).unwrap();
+    std::fs::write(&file, common::with_imports(&DECLARED)).unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .env("VYRN_LEAK_CHECK", "1")
         .arg("run")
@@ -2036,7 +2047,7 @@ fn audited_run(stem: &str, src: &str) -> (Option<i32>, String) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("m.vyrn");
-    std::fs::write(&file, src).unwrap();
+    std::fs::write(&file, common::with_imports(src)).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .env("VYRN_LEAK_CHECK", "1")
         .arg("run")
@@ -2064,6 +2075,7 @@ fn main() -> Int64 {
     print(process(Text("b")).k)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(payload_run("ret", body), (Some(0), "10\n0\n".to_string()));
 }
@@ -2082,6 +2094,7 @@ fn main() -> Int64 {
     print(process(Text("bc")))
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(payload_run("iflet", body), (Some(0), "10\n2\n".to_string()));
 }
@@ -2108,6 +2121,7 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(payload_run("kept", body), (Some(0), "a!\n".to_string()));
 }
@@ -2132,6 +2146,7 @@ fn main() -> Int64 {
     print(process(Text("bc")))
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(payload_run("join", body), (Some(0), "10\n2\n".to_string()));
 }
@@ -2159,6 +2174,7 @@ fn main() -> Int64 {
     print(process(Text("bc"), 0))
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         payload_run("edge", body),
@@ -2210,6 +2226,7 @@ fn main() -> Int64 {
     print(until(2, 5))
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         payload_run("forexit", body),
@@ -2240,6 +2257,7 @@ fn a_consume_loop_takes_the_variable_of_an_outer_consume_loop() {
     print(n)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("nestedconsume", src),
@@ -2263,6 +2281,7 @@ fn main() -> Int64 {
     print(qs.length)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         payload_run("discardpop", body),
@@ -2343,7 +2362,7 @@ fn a_capturing_lambda_handed_between_consume_fn_parameters_is_freed() {
                  for h in hooks { h() }\n\
                  again(() -> print(s))\n\
                  return 0\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     runs_clean(
         "a-capturing-lambda-handed-between-consume-fn-parameters",
         src,
@@ -2368,7 +2387,7 @@ fn a_capturing_lambda_read_through_an_alias_or_a_capture_is_freed() {
                  early(() -> print(s), 2)\n\
                  wrap(() -> print(s))\n\
                  return 0\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     runs_clean(
         "a-capturing-lambda-read-through-an-alias-or-a-capture",
         src,
@@ -2389,7 +2408,7 @@ fn a_lambda_handing_on_a_captured_fn_value_is_freed() {
                fn vyrnTestMain() -> Int64 {\n\
                  let s = \"s\".copy()\n\
                  return take(() -> print(s))\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     runs_clean("a-lambda-handing-on-a-captured-fn-value", src, "s\ns\n2\n");
 }
 
@@ -2492,12 +2511,12 @@ fn runs_clean(stem: &str, src: &str, want: &str) {
     let src = src.to_string()
         + "
 fn main() -> Int64 { print(vyrnTestMain().toString()) return 0 }
-";
+import { print } from \"std/io\"\n";
     let dir = std::env::temp_dir().join(format!("vyrn-shape-{stem}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("m.vyrn");
-    std::fs::write(&file, src).unwrap();
+    std::fs::write(&file, common::with_imports(&src)).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_vyrn"));
     cmd.env("VYRN_LEAK_CHECK", "1").arg("run").arg(&file);
     let run = cmd.output().expect("vyrn run");
@@ -2573,6 +2592,7 @@ fn main() -> Int64 {
     print(h.m.length)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         payload_run("mapfield", body),
@@ -2621,6 +2641,7 @@ fn main() -> Int64 {
     print(n)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("stream", src), (Some(0), "24\n".to_string()));
 }
@@ -2642,6 +2663,7 @@ fn main() -> Int64 {
     print(take())
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("statetake", src), (Some(0), "1\n".to_string()));
 }
@@ -2665,6 +2687,7 @@ fn main() -> Int64 {
     take(named)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("unitarray", src),
@@ -2691,6 +2714,7 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("unitpayload", src),
@@ -2703,15 +2727,17 @@ fn main() -> Int64 {
 #[test]
 fn a_unit_parameter_is_one_unread_word() {
     let shapes = [
-        ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\n"),
-        ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\n"),
-        ("fork", "import { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\n"),
-        ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\n"),
-        ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\n"),
-        ("waits", "import { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\n"),
+        ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("fork", "import { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("waits", "import { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
     ];
     for (stem, body) in shapes {
-        let src = format!("fn named() {{\n    print(\"nm\")\n}}\n{body}");
+        let src = format!(
+            "fn named() {{\n    print(\"nm\")\n}}\n{body}\nimport {{ print }} from \"std/io\"\n"
+        );
         let want = "nm\n3\n";
         assert_eq!(
             audited_run(&format!("unitparam{stem}"), &src),
@@ -2762,6 +2788,7 @@ fn main() -> Int64 {
     print(whole(3))
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("storehole", src),
@@ -2800,6 +2827,7 @@ fn a_map_key_read_allocates_no_box() {
     }
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("mapbox", src),
@@ -2829,6 +2857,7 @@ fn main() -> Int64 {
     print(plain() + taken())
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("stateread", src), (Some(0), "2\n".to_string()));
 }
@@ -2874,6 +2903,7 @@ fn main() -> Int64 {
     print(inLoop(5))
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("joinmove", src),
@@ -2911,6 +2941,7 @@ fn main() -> Int64 {
     print(r.s + xs[0].s + xs[1].n.s + ss[0])
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("part", src), (Some(0), "azbc\n".to_string()));
 }
@@ -2949,6 +2980,7 @@ fn a_key_read_releases_its_key() {
     print(x ?? "none")
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("key", src), (Some(0), "v\n".to_string()));
 }
@@ -2975,6 +3007,7 @@ fn main() -> Int64 {
     print(m["k"] ?? "none")
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("keystmt", src), (Some(0), "v\n".to_string()));
 }
@@ -3007,6 +3040,7 @@ fn main() -> Int64 {
     print(t)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(audited_run("nested", src), (Some(0), "c\n".to_string()));
 }
@@ -3037,6 +3071,7 @@ fn main() -> Int64 {
     print(k)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("elemfield", src),
@@ -3079,6 +3114,7 @@ fn main() -> Int64 {
     print(first().taken)
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("copypart", src),
@@ -3160,6 +3196,7 @@ fn main() -> Int64 {
     }
     return 0
 }
+import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("tryheld", src),
@@ -3268,7 +3305,7 @@ fn array_clear_append_and_copy_from_release_and_copy_their_elements() {
              let c: Array<String> = [\"d\".copy(), \"e\".copy(), \"f\".copy()] \
              a.append(c.copy()) print(a.length) let mut d: Array<String> = [\"x\".copy()] \
              d.copyFrom(a) print(d[4]) a.clear() print(a.length) a.push(\"g\".copy()) \
-             print(a[0] + c[2] + d[0]) return 0 }"
+             print(a[0] + c[2] + d[0]) return 0 }\nimport { print } from \"std/io\"\n"
                 .to_string(),
             "6\ne\n0\ngfa",
         ),
@@ -3293,7 +3330,7 @@ fn array_clear_append_and_copy_from_release_and_copy_their_elements() {
 /// (`vyrn build`), and asserts that each exits 0 and prints `prints`.
 fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
     let file = dir.join(format!("{name}.vyrn"));
-    std::fs::write(&file, &src).unwrap();
+    std::fs::write(&file, common::with_imports(&src)).unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .env("VYRN_LEAK_CHECK", "1")
         .arg("run")
@@ -3337,7 +3374,7 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
 /// the array's deep release.
 #[test]
 fn an_array_of_a_generic_owned_type_releases_each_element() {
-    let src = "import { Slots, newSlots, insert } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = newSlots()                let h = insert(s, \"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }";
+    let src = "import { Slots, newSlots, insert } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = newSlots()                let h = insert(s, \"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
     clean_on_both_routes(&common::scratch("slots-array"), "slots", src, "1");
 }
 
@@ -3357,7 +3394,7 @@ fn drop_releases_a_value_whose_release_the_compiler_writes() {
                print(p.name)\n\
                drop p\n\
                return 0\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     let want = (Some(0), "[\"ab\",1]\nnm\n".to_string());
     assert_eq!(audited_run("dropowned", src), want);
     let root = repo("");
@@ -3372,7 +3409,7 @@ fn drop_releases_a_value_whose_release_the_compiler_writes() {
     };
     let dir = common::scratch("dropowned");
     let (file, exe) = (dir.join("m.vyrn"), dir.join("m.exe"));
-    std::fs::write(&file, src).unwrap();
+    std::fs::write(&file, common::with_imports(src)).unwrap();
     let build = common::vyrn()
         .env("VYRN_LEAK_CHECK", "1")
         .env("VYRN_WASM2C", &w.exe)

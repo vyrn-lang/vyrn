@@ -15,7 +15,7 @@ fn vyrn() -> Command {
 fn fix(name: &str, src: &str) -> (String, String) {
     let dir = scratch(name);
     let file = dir.join("a.vyrn");
-    std::fs::write(&file, src).unwrap();
+    std::fs::write(&file, common::with_imports(src)).unwrap();
     let out = vyrn().arg("fix").arg(&file).output().unwrap();
     assert_eq!(
         out.status.code(),
@@ -34,7 +34,7 @@ fn fix(name: &str, src: &str) -> (String, String) {
 fn checks(name: &str, src: &str) -> bool {
     let dir = scratch(name);
     let file = dir.join("b.vyrn");
-    std::fs::write(&file, src).unwrap();
+    std::fs::write(&file, common::with_imports(src)).unwrap();
     vyrn()
         .arg("check")
         .arg(&file)
@@ -162,7 +162,7 @@ fn it_copies_the_place_a_binding_reads_where_it_is_bound() {
                    t.xs[0] = 99\n\
                    print(before[0])\n\
                    return 0\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     let (log, after) = fix("alias-read", src);
     assert!(after.contains("let before = t.xs.copy()\n"), "{after}");
     assert!(log.contains("1 fix(es) applied, 0 left"), "{log}");
@@ -182,7 +182,7 @@ fn it_copies_the_place_a_rebuilt_binding_reads_where_it_is_bound() {
                    let g = withOne(h, \"b\".copy())\n\
                    print(g.meta.length + h.meta.length)\n\
                    return 0\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     let (_, after) = fix("rebuilt-borrow", src);
     assert!(after.contains("let mut mt = h.meta.copy()\n"), "{after}");
     assert!(checks("rebuilt-borrow-after", &after), "{after}");
@@ -216,7 +216,7 @@ fn it_copies_the_consumed_argument_that_a_place_of_it_overlaps() {
                    let n = g(x, x.name)\n\
                    print(n)\n\
                    return 0\n\
-               }\n";
+               }\nimport { print } from \"std/io\"\n";
     let (_, after) = fix("consumed-and-passed", src);
     assert!(after.contains("g(x.copy(), x.name)"), "{after}");
     assert!(checks("consumed-and-passed-after", &after), "{after}");
@@ -263,7 +263,7 @@ fn it_copies_the_name_an_arm_hands_out_of_a_loop() {
 
 #[test]
 fn a_clean_file_is_left_exactly_as_it_was() {
-    let src = "fn main() -> Int64 {\n    let s = \"a\" + \"b\"\n    print(s)\n    return 0\n}\n";
+    let src = "fn main() -> Int64 {\n    let s = \"a\" + \"b\"\n    print(s)\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let (log, after) = fix("clean", src);
     assert_eq!(after, src);
     assert!(log.contains("0 fix(es) applied, 0 left"), "{log}");
@@ -275,7 +275,7 @@ fn running_it_twice_changes_nothing_the_second_time() {
                    let t = s\n\
                    return t\n\
                }\n\
-               fn main() -> Int64 { print(label(\"hi\")) return 0 }\n";
+               fn main() -> Int64 { print(label(\"hi\")) return 0 }\nimport { print } from \"std/io\"\n";
     let dir = scratch("idempotent");
     let file = dir.join("a.vyrn");
     std::fs::write(&file, src).unwrap();
@@ -390,7 +390,7 @@ fn it_replaces_the_consume_inside_an_interpolation() {
     let src = format!(
         "{PERSON}type Held = {{ p: Person }}\n\
          fn main() -> Int64 {{\n    let h = Held {{ p: Person {{ name: \"n\", age: 1 }} }}\n    \
-         let p = h.p\n    print(\"\\{{keep(consume p)}}\")\n    return 0\n}}\n"
+         let p = h.p\n    print(\"\\{{keep(consume p)}}\")\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
     assert!(!checks("hole-take-before", &src));
     let (log, after) = fix("hole-take", &src);

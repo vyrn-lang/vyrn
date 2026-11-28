@@ -150,7 +150,7 @@ fn a_lender_read_consumed_by_a_copy_does_not_stand_the_store_down() {
                    }\n\
                    return out\n\
                }\n\
-               fn main() -> Int64 { return go().byteLength }";
+               fn main() -> Int64 { return go().byteLength }\nimport { panic } from \"std/assert\"\n";
     let (p, facts) = analyze(src);
     let assigns = stores_in(
         p.functions[1].block(),
@@ -291,7 +291,7 @@ fn a_store_runs_its_place_before_its_value_at_every_depth() {
              b[k()] = P { x: v() }\n\
              b[k()].x = v()\n\
              return b[0].x\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = common::vyrn()

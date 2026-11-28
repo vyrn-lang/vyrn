@@ -1,6 +1,7 @@
 // A generator annotation run on a type declaration.
 
 import { shapeOf } from "./lib/gen_shape"
+import { print } from "std/io"
 
 @shapeOf
 type Point = { x: Int64, y: Int64 }

@@ -1,5 +1,7 @@
 // Refused on purpose: a region value handed to a `consume` parameter.
 
+import { print } from "std/io"
+
 type Box = { s: String }
 
 let mut kept: Array<String> = []

@@ -1,6 +1,7 @@
 // `nbody.vyrn` on `std/columns`.
 
 import { Body, BodyColumns, bodyColumns, pushBody } from "./lib/bodies"
+import { print } from "std/io"
 
 let steps = 1000
 

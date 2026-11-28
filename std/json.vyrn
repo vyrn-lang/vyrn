@@ -8,6 +8,8 @@
 /// raw number text and objects keep their stored field order, so `emit` is
 /// byte-stable through a parse and generators can depend on the order.
 
+import { panic, assertEq } from "std/assert"
+
 export type JsonField = { key: String, value: Json }
 
 /// A JSON value. `JNum` holds the raw, validated number text, never a float,

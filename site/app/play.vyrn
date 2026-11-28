@@ -1,4 +1,5 @@
 import { contains } from "std/strpred"
+import { assert, assertEq } from "std/assert"
 
 export type Example = { id: String, title: String, src: String, stdin: String }
 

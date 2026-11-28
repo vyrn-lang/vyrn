@@ -1,6 +1,7 @@
 // A hundred thousand values through one slot.
 
 import { Slots, newSlots, insert, remove, capacity } from "std/slots"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     let mut cells: Slots<Int64> = newSlots()

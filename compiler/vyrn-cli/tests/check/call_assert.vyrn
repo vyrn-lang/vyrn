@@ -1,1 +1,2 @@
 fn main() -> Int64 { return 0 } test "t" { assert(5) }
+import { assert } from "std/assert"

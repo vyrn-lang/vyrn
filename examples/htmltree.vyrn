@@ -1,5 +1,7 @@
 // The std/html view tree and the SSR renderer.
 import { el, text, cls, attr, on, keyed, empty, toHtmlString, toMarkup, document, Html, Attr } from "std/html"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn itemRow(id: Int64, label: consume String) -> Html {
     return keyed("\{id}", el("li", [cls("row"), attr("data-id", "\{id}")], [

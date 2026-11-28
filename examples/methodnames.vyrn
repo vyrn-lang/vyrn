@@ -1,4 +1,5 @@
 import * as r from "./lib/remover"
+import { print } from "std/io"
 
 fn push(xs: Array<Int64>, v: Int64) {
     print(xs.length * 100 + v)

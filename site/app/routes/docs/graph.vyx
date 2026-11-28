@@ -73,20 +73,27 @@ fn graphStyle() -> String {
             <div class="plate-head">
                 <span class="pill">Built</span>
                 <span class="eyebrow">point at a module to light its wires</span>
+                <span class="spacer"></span>
+                <label class="switch"><input type="checkbox" id="testimports"/> Test imports</label>
             </div>
             <div class="stage scroller">
                 <!-- `group`, not `img`: under `img` every node's tab stop leaves the accessibility tree. -->
                 <svg class="graph" :viewBox="graphViewBox()" :style="graphStyle()" role="group" aria-label="The import graph of the standard library. Every module is a link, named with what it imports and what imports it.">
-                    <path class="wire" v-for="e in graphEdges()" :key="e.id" :d="e.d" :data-from="e.from" :data-to="e.to"/>
+                    <path :class="e.cls" v-for="e in graphEdges()" :key="e.id" :d="e.d" :data-from="e.from" :data-to="e.to"/>
                     <g class="node" v-for="n in graphNodes()" :key="n.name" :data-m="n.name" :data-uses="n.uses" :data-usedby="n.usedBy">
                         <a :href="n.href" :aria-label="n.label">
                             <rect :x="n.hx" :y="n.hy" :width="n.w" height="18" class="hit"/>
-                            <circle :cx="n.x" :cy="n.y" r="3"/>
+                            <circle v-if="n.inDot.byteLength > 0" :class="n.inDot" :cx="n.x" :cy="n.y" r="3"/>
+                            <circle v-if="n.outDot.byteLength > 0" :class="n.outDot" :cx="n.ox" :cy="n.y" r="3"/>
                             <text :x="n.tx" :y="n.ty">{{ n.name }}</text>
                         </a>
                     </g>
                 </svg>
             </div>
+            <ul class="legend">
+                <li><svg viewBox="0 0 24 8" aria-hidden="true"><path class="wire" d="M 0 4 H 24"/></svg>an import the module's code uses</li>
+                <li><svg viewBox="0 0 24 8" aria-hidden="true"><path class="wire test" d="M 0 4 H 24"/></svg>an import only its tests use, drawn with Test imports on</li>
+            </ul>
             <p class="cap" v-html="graphCaption()"></p>
         </div>
     </section>

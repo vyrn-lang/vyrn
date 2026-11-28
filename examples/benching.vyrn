@@ -1,5 +1,7 @@
 // `bench` blocks, `blackBox` and `vyrn bench`.
 
+import { print } from "std/io"
+
 fn hashTo(n: Int64) -> Int64 {
     let mut h = 0
     let mut i = 0

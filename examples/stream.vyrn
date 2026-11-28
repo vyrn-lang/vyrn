@@ -1,5 +1,7 @@
 // `Stream<T>`.
 
+import { print } from "std/io"
+
 fn feed(n: Int64) -> Stream<Int64> {
     let mut xs: Array<Int64> = []
     let mut i = 0

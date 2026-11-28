@@ -1,5 +1,6 @@
 // std/html refuses an attribute name it cannot render safely, so the run traps.
 import { el, text, attr, toHtmlString } from "std/html"
+import { print } from "std/io"
 
 fn untrusted() -> String {
     return "\" onload=\"alert(1)"

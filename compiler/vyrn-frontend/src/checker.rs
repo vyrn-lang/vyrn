@@ -131,6 +131,7 @@ pub const GEN_ENTRY_MODULE_INTERFACE: &str = "__vyrnGenModuleInterface";
 pub const GEN_ENTRY_MODULE_CODE: &str = "__vyrnGenModuleCode";
 pub const GEN_ENTRY_LEX: &str = "__vyrnGenLex";
 pub const GEN_ENTRY_CODE_RUNS: &str = "__vyrnGenCodeRuns";
+pub const GEN_ENTRY_TEST_IMPORTS: &str = "__vyrnGenTestImports";
 pub const GEN_ENTRY_VYRN_MODULE: &str = "__vyrnGenVyrnModule";
 pub const GEN_ENTRY_VYRN_TYPE: &str = "__vyrnGenVyrnType";
 pub const GEN_ENTRY_TYPE_ARG: &str = "__vyrnGenTypeArg";
@@ -310,6 +311,12 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
+/// The parameters a call to `f` writes: all but the caller's line
+/// ([`Function::caller_line`]).
+fn written_params(f: &Function) -> impl Iterator<Item = &Param> {
+    f.params[..f.params.len() - usize::from(f.caller_line)].iter()
+}
+
 /// Names the compiler owns: builtin functions, builtin type names and the sum
 /// constructors. A top-level declaration may not take one. The loader reads it
 /// too, so a user `fn at` does not claim the builtin `at` in every `std/` module.
@@ -352,8 +359,6 @@ pub const RESERVED: &[&str] = &[
     "fromJson",
     "pop",
     "swapRemove",
-    "assert",
-    "assertEq",
     "blackBox",
     "panic",
     "fromArray",
@@ -650,11 +655,12 @@ fn check_accum_inner(
         }
     }
 
-    // 2. Collect function signatures (forward references allowed).
+    // 2. Collect function signatures (forward references allowed). A call
+    // writes no caller's line ([`Function::caller_line`]).
     let sigs: Vec<(Vec<Type>, Type)> = (program.functions.iter())
         .map(|f| {
             (
-                f.params.iter().map(|p| p.ty.clone()).collect(),
+                written_params(f).map(|p| p.ty.clone()).collect(),
                 f.ret.clone(),
             )
         })
@@ -5644,7 +5650,13 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        if (name == "assert" || name == "assertEq") && !*self.in_test.borrow() && !self.host.test {
+        if matches!(name, "assert" | "assertEq")
+            && self
+                .resolve_fn(name)
+                .is_some_and(|d| self.functions[d.index()].caller_line)
+            && !*self.in_test.borrow()
+            && !self.host.test
+        {
             return Err(cerr!(line, TestOnly, name));
         }
         if name == "blackBox"
@@ -5693,6 +5705,7 @@ impl<'a> Checker<'a> {
                     "render" => "`render` is",
                     "lex" => "`lex` is",
                     "codeRuns" => "`codeRuns` is",
+                    "testImports" => "`testImports` is",
                     "vyrnModule" => "`vyrnModule` is",
                     "vyrnType" => "`vyrnType` is",
                     "syntaxParser" => "`syntaxParser` is",
@@ -5733,16 +5746,31 @@ impl<'a> Checker<'a> {
                 return self.unary_row(name, admits, args, line, scope, expected, fn_ret);
             }
         }
-        if name == "assertEq" {
-            let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
-            let b = self.base(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
-            if matches!(a, Type::Err) || matches!(b, Type::Err) {
+        // `std/assert`'s `assertEq<T>` compares at the operands' one base, so
+        // a refined `String` meets a literal; its bounds alone would refuse
+        // the pair. `T` is that base.
+        if name == "assertEq" && args.len() == 2 {
+            if let Some(d) = self
+                .resolve_fn(name)
+                .filter(|d| self.functions[d.index()].caller_line)
+            {
+                let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                let b = self.base(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
+                if matches!(a, Type::Err) || matches!(b, Type::Err) {
+                    return Ok(Type::Unit);
+                }
+                if a != b || !a.is_scalar() {
+                    return Err(cerr!(line, AssertEqOperands, a, b));
+                }
+                if self.recording() {
+                    let (_, pairs) = self.rename_apart(&self.functions[d.index()].type_params);
+                    let subst = (pairs.iter())
+                        .map(|(_, f)| (f.clone(), a.clone()))
+                        .collect();
+                    self.note_subst(name, &subst, &pairs);
+                }
                 return Ok(Type::Unit);
             }
-            if a != b || !a.is_scalar() {
-                return Err(cerr!(line, AssertEqOperands, a, b));
-            }
-            return Ok(Type::Unit);
         }
         // `blackBox<T>(v: T) -> T`: identity the optimizer cannot see through,
         // so the work producing `v` survives and does not fold.
@@ -7319,7 +7347,7 @@ impl<'a> Checker<'a> {
     /// The parameter capabilities of the function named `name`.
     fn caps(&self, name: &str) -> Option<Vec<Capability>> {
         let f = &self.functions[self.resolve_fn(name)?.index()];
-        Some(f.params.iter().map(|p| p.capability).collect())
+        Some(written_params(f).map(|p| p.capability).collect())
     }
 
     /// The type parameters of the generic function named `name`.

@@ -33,7 +33,7 @@ fn main() -> Int64 {
     return 0
 }
 test \"a doubles\" { assertEq(a(), 2) }
-";
+import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
 
 /// The edit to the root: it declares `half`.
 const HALF: &str = "fn half(x: Int64) -> Int64 { return x / 2 }\n";
@@ -44,6 +44,7 @@ const HALF: &str = "fn half(x: Int64) -> Int64 { return x / 2 }\n";
 fn world(lib: &str, root: &str) -> (Arc<World>, Program) {
     let opts = LoadOptions {
         session: Some(Session::new(false)),
+        std_root: vyrn_frontend::manifest::std_root(),
         ..Default::default()
     };
     let dir = common::scratch("reads");

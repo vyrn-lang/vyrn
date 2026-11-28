@@ -23,6 +23,7 @@
 
 import { join } from "std/code"
 import { substring, toLower } from "std/strings"
+import { panic } from "std/assert"
 
 /// Writes the column layout of the record type it annotates.
 export gen fn columns(t: TypeCode, iface: ModuleInterface) -> Code {

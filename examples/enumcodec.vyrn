@@ -1,5 +1,7 @@
 // Payload enums through the JSON codec.
 
+import { print } from "std/io"
+
 type Radius = Int64 where value >= 1
 
 type Shape = enum {

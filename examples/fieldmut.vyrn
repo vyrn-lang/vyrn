@@ -1,5 +1,8 @@
 // Method-form mutation through a place, not only a bare variable.
 
+import { print } from "std/io"
+import { assertEq } from "std/assert"
+
 type Store = { xs: Array<Int64>, n: Int64 }
 
 let mut store: Store = Store { xs: [], n: 0 }

@@ -1,5 +1,7 @@
 // The two ways a value reaches a `consume` parameter.
 
+import { print } from "std/io"
+
 fn take(xs: consume Array<Int64>) -> Int64 {
     let n = xs.length
     drop xs

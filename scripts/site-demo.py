@@ -49,7 +49,10 @@ from datetime import date
 # It is a PORT and not the index's `Age`, deliberately: the hero editor at the
 # top of the same page already shows `Age`, and the same twelve lines twice on
 # one page is a page that repeats itself.
-EDIT = """type Port = Int64 where value > 0 && value <= 65535
+EDIT = """import { print } from "std/io"
+import { assertEq } from "std/assert"
+
+type Port = Int64 where value > 0 && value <= 65535
 
 fn describe(n: Int64) -> String {
     return match Port?(n) {

@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 fn sumFixed() -> Int64 {
     let squares: Array<Int64, 5> = [0, 1, 4, 9, 16]
     let mut total = 0

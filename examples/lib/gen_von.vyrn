@@ -10,6 +10,7 @@
 /// config file, belongs in `std/von` rather than here.
 
 import { parseVon, toVon, Von, VonDoc, VonField } from "std/von"
+import { panic } from "std/assert"
 
 export gen fn vonModule(path: String) -> Code {
     let src = match readFile(path) {

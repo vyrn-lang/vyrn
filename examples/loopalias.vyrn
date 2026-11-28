@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // Refused on purpose: an arm inside a loop hands out a name bound outside it.
 fn main() -> Int64 {
     let names: Array<String> = ["a", "b"]

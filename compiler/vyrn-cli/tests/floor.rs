@@ -71,7 +71,7 @@ fn the_chain_names_the_entry_once_from_a_relative_path() {
 }
 
 const CLIENT: &str = "import { read } from \"../server/db\"\n\
-     fn main() -> Int64 {\n    print(read())\n    return 0\n}\n";
+     fn main() -> Int64 {\n    print(read())\n    return 0\n}\nimport { print } from \"std/io\"\n";
 const SERVER: &str = "export fn read() -> String {\n    \
      return match readFile(\"x.txt\") { Ok(s) => s, Err(e) => e, }\n}\n";
 
@@ -216,7 +216,7 @@ fn why_capability_shows_more_than_one_route() {
         "client/boot.vyrn",
         "import { titled } from \"../shared/format\"\n\
          import { read } from \"../server/db\"\n\
-         fn main() -> Int64 {\n    print(titled())\n    print(read())\n    return 0\n}\n",
+         fn main() -> Int64 {\n    print(titled())\n    print(read())\n    return 0\n}\nimport { print } from \"std/io\"\n",
     );
     write(
         &dir,
@@ -334,15 +334,15 @@ fn the_shim_implemented_externs_are_not_a_capability() {
 fn a_moved_row_refuses_in_the_words_the_pass_used() {
     const STDIN: &str = "fn main() -> Int64 {\n    \
          let line = match readLine() { Some(s) => s, None => \"\", }\n    \
-         print(line)\n    return 0\n}\n";
+         print(line)\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const ARGS: &str =
-        "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\n";
+        "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const READ: &str = "fn main() -> Int64 {\n    \
          let t = match readFile(\"a.txt\") { Ok(s) => s, Err(e) => e, }\n    \
-         print(t)\n    return 0\n}\n";
+         print(t)\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const LIST: &str = "fn main() -> Int64 {\n    \
          let d = match listDir(\".\") { Ok(v) => 1, Err(e) => 0, }\n    \
-         print(d.toString())\n    return 0\n}\n";
+         print(d.toString())\n    return 0\n}\nimport { print } from \"std/io\"\n";
     for (name, body) in [
         ("stdin", STDIN),
         ("args", ARGS),
@@ -387,12 +387,12 @@ fn a_moved_row_refuses_in_the_words_the_pass_used() {
 #[test]
 fn an_unreached_host_import_is_no_capability() {
     const UNUSED: &str = "extern fn jsAdd(a: Int64, b: Int64) -> Int64\n\n\
-         fn main() -> Int64 {\n    print(\"no host needed\")\n    return 0\n}\n";
+         fn main() -> Int64 {\n    print(\"no host needed\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const USED: &str = "extern fn jsAdd(a: Int64, b: Int64) -> Int64\n\n\
-         fn main() -> Int64 {\n    let x = jsAdd(1, 2)\n    print(x.toString())\n    return 0\n}\n";
+         fn main() -> Int64 {\n    let x = jsAdd(1, 2)\n    print(x.toString())\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const DEAD: &str = "extern fn jsAdd(a: Int64, b: Int64) -> Int64\n\n\
          fn dead() -> Int64 {\n    return jsAdd(1, 2)\n}\n\n\
-         fn main() -> Int64 {\n    print(\"alive\")\n    return 0\n}\n";
+         fn main() -> Int64 {\n    print(\"alive\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const MANIFEST: &str = "{ \"name\": \"p\", \"artifacts\": { \
          \"app\": { \"entry\": \"host.vyrn\", \"target\": \"native\" } } }\n";
 
@@ -464,7 +464,7 @@ fn the_log_sink_is_a_declaration_the_judgment_does_not_clear() {
 #[test]
 fn the_generation_fence_is_the_same_under_the_bisect_knob() {
     const PRINTS: &str = "gen fn g() -> String {\n    print(\"hi\")\n    return \"x\"\n}\n\n\
-         fn main() -> Int64 {\n    return 0\n}\n";
+         fn main() -> Int64 {\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const CLOCK: &str = "extern fn hostNowMillis() -> Int64\n\n\
          gen fn g() -> String {\n    let t = hostNowMillis()\n    return t.toString()\n}\n\n\
          fn main() -> Int64 {\n    return 0\n}\n";
@@ -517,7 +517,7 @@ fn a_lambda_in_a_test_is_no_capability_of_the_artifact() {
              let g: fn(Int64) -> Int64 = y -> y + args().length
     assertEq(twice(g, 1), 1)
 }
-";
+import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
 
     let dir = scratch("testlambda");
     write(&dir, "vyrn.json", MANIFEST);
@@ -564,7 +564,7 @@ fn main() -> Int64 {
     print((o.k + o.p.n).toString())
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
     let dir = scratch("lateinstance");
     write(&dir, "vyrn.json", MANIFEST);

@@ -401,6 +401,57 @@ pub fn norm(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
+/// `src` with one import of each of `print`, `panic`, `assert` and `assertEq`
+/// it calls, after its last line. For a program a test assembles from pieces,
+/// some of which import these already: each such import line is blanked, so
+/// no line a test names moves.
+#[allow(dead_code)]
+pub fn with_imports(src: &str) -> String {
+    let ours = |l: &str| {
+        let l = l.trim();
+        l.starts_with("import {")
+            && (l.ends_with("from \"std/io\"") || l.ends_with("from \"std/assert\""))
+    };
+    let held: Vec<&str> = src.lines().filter(|l| ours(l)).map(str::trim).collect();
+    let once = (held.iter()).all(|l| held.iter().filter(|m| *m == l).count() == 1);
+    if once
+        && ["print(", "panic(", "assert(", "assertEq("]
+            .iter()
+            .all(|c| {
+                !src.contains(c)
+                    || src
+                        .lines()
+                        .any(|l| ours(l) && l.contains(&c[..c.len() - 1]))
+            })
+    {
+        return src.to_string();
+    }
+    let mut out: String = (src.split('\n'))
+        .map(|l| if ours(l) { "" } else { l })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let calls = |n: &str| out.contains(&format!("{n}("));
+    let mut tail = String::new();
+    if calls("print") {
+        tail.push_str("import { print } from \"std/io\"\n");
+    }
+    let held: Vec<&str> = ["panic", "assert", "assertEq"]
+        .into_iter()
+        .filter(|n| calls(n))
+        .collect();
+    if !held.is_empty() {
+        tail.push_str(&format!(
+            "import {{ {} }} from \"std/assert\"\n",
+            held.join(", ")
+        ));
+    }
+    if !tail.is_empty() {
+        out.push_str(if out.ends_with('\n') { "" } else { "\n" });
+        out.push_str(&tail);
+    }
+    out
+}
+
 /// Returns a run's stderr without compile-time warnings. `vyrn run`
 /// compiles in the same process, so its warnings share the program's stream; the
 /// native and wasm columns run a built artifact and never warn. A compile error never

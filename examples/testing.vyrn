@@ -1,5 +1,8 @@
 // `test` blocks, `assert`, `assertEq` and `vyrn test`.
 
+import { print } from "std/io"
+import { assert, assertEq } from "std/assert"
+
 fn clamp(x: Int64, lo: Int64, hi: Int64) -> Int64 {
     if x < lo { return lo }
     if x > hi { return hi }

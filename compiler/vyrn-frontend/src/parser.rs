@@ -173,13 +173,92 @@ fn parse_with(
         };
         run = recognizer::file(&tokens, cx);
     }
-    let (program, errors, bodies) = finish(&mut tokens, run, &answers, imported);
+    // Before `finish`, which takes the tokens' payloads.
+    let only = match imported {
+        true => test_only_imports(&tokens),
+        false => HashSet::new(),
+    };
+    let (mut program, errors, bodies) = finish(&mut tokens, run, &answers, imported);
+    program.imports.retain(|i| !only.contains(&(i.line, i.col)));
     let skimmed = Skimmed {
         bodies,
         answers,
         tokens,
     };
     (program, errors, skimmed)
+}
+
+/// The line and column of each braced `import` of `tokens` whose names only
+/// top-level `test` and `bench` blocks spell. An import that nothing spells is
+/// not one. [`parse_imported`] drops these, because it drops the blocks.
+///
+/// The scan counts identifier spellings: a name spelled as a field or a method
+/// outside the blocks counts as a use, so a miscount keeps an import and never
+/// drops one.
+pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
+    let tok = |i: usize| tokens.get(i).map(|t| &t.tok);
+    let (mut tests, mut other) = (HashSet::new(), HashSet::new());
+    let mut imports: Vec<((usize, usize), Vec<&str>)> = Vec::new();
+    let (mut depth, mut in_test, mut i) = (0usize, false, 0);
+    while let Some(t) = tokens.get(i) {
+        i += 1;
+        let out = if in_test && depth > 0 {
+            &mut tests
+        } else {
+            &mut other
+        };
+        match &t.tok {
+            Tok::Import if depth == 0 => {
+                let j = i + usize::from(matches!(tok(i), Some(Tok::Type)));
+                if !matches!(tok(j), Some(Tok::LBrace)) {
+                    continue;
+                }
+                // `{ a, b as c }`: each name, its alias when it has one.
+                let mut names = Vec::new();
+                i = j + 1;
+                while let Some(Tok::Ident(n)) = tok(i) {
+                    match (tok(i + 1), tok(i + 2)) {
+                        (Some(Tok::Ident(w)), Some(Tok::Ident(a))) if w == "as" => {
+                            names.push(a.as_str());
+                            i += 3;
+                        }
+                        _ => {
+                            names.push(n.as_str());
+                            i += 1;
+                        }
+                    }
+                    i += usize::from(matches!(tok(i), Some(Tok::Comma)));
+                }
+                imports.push(((t.line, t.col), names));
+            }
+            Tok::Ident(w) if depth == 0 && (w == "test" || w == "bench") => {
+                in_test = matches!(tok(i), Some(Tok::Str(_)));
+            }
+            Tok::LBrace => depth += 1,
+            Tok::RBrace => {
+                depth = depth.saturating_sub(1);
+                in_test &= depth > 0;
+            }
+            Tok::Ident(s) => {
+                out.insert(s.as_str());
+            }
+            Tok::TemplateStr { exprs, .. } => {
+                for h in exprs {
+                    out.extend(h.src.split(|c: char| !(c.is_alphanumeric() || c == '_')));
+                }
+            }
+            _ => {}
+        }
+    }
+    (imports.into_iter())
+        .filter(|(_, names)| !names.is_empty())
+        .filter(|(_, names)| {
+            names
+                .iter()
+                .all(|n| tests.contains(n) && !other.contains(n))
+        })
+        .map(|(at, _)| at)
+        .collect()
 }
 
 /// [`parse_imported`], without its skim, of declarations cut from a module
@@ -1356,6 +1435,7 @@ impl<'a> Build<'a> {
                 is_export_extern: false,
                 is_gen: false,
                 is_mut: false,
+                caller_line: false,
             },
             result_cap,
         )
@@ -1689,6 +1769,7 @@ impl<'a> Build<'a> {
             is_gen,
             // The caller sets this when `mut` preceded `fn`.
             is_mut: false,
+            caller_line: false,
         }
     }
 
@@ -1736,6 +1817,7 @@ impl<'a> Build<'a> {
             is_export_extern: exported,
             is_gen: false,
             is_mut: false,
+            caller_line: false,
         }
     }
 
@@ -2080,7 +2162,7 @@ impl<'a> Build<'a> {
                     MatchArm {
                         pattern: Pattern::Other,
                         body: ArmBody::Expr(Expr::call(
-                            "panic",
+                            crate::ast::PANIC_AT,
                             vec![Expr::str(msg.clone())],
                             line,
                         )),
@@ -3183,6 +3265,17 @@ mod tests {
     fn quote_refused(parts: &[&str]) -> bool {
         let parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
         skeleton_refusal(&parts, (1, 1), &HashSet::new()).is_some()
+    }
+
+    #[test]
+    fn only_an_import_its_tests_alone_spell_is_test_only() {
+        let src = "import { panic, assertEq } from \"std/assert\"\n\
+                   import { assert } from \"std/assert\"\n\
+                   import { unused } from \"./x\"\n\
+                   fn f() { panic(\"x\") }\n\
+                   test \"t\" { assertEq(1, 1)\n assert(true) }\n";
+        let only = test_only_imports(&lex(src).unwrap());
+        assert_eq!(only, HashSet::from([(2, 1)]));
     }
 
     #[test]

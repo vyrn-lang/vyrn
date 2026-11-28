@@ -2,6 +2,7 @@
 // is called. A function that does not wait is a value of that type too: its
 // call finishes where it starts. A task forks a function that calls the value.
 import { both, race, joinAll, sleep, Race } from "std/task"
+import { print } from "std/io"
 
 type Reply = { name: String, ms: Int64 }
 

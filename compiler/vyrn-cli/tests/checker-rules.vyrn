@@ -859,3 +859,5 @@ fn unaryOperand() -> Int64 {
 fn main() -> Int64 {
     return 0
 }
+import { print } from "std/io"
+import { assertEq } from "std/assert"

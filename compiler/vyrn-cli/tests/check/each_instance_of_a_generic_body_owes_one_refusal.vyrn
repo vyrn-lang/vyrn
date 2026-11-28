@@ -10,3 +10,4 @@ fn main() -> Int64 {
     print(f(fromArray(b)))
     return 0
 }
+import { print } from "std/io"

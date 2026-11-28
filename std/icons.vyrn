@@ -6,6 +6,7 @@
 /// import { icons } from "std/icons"
 /// import * as ic from icons("icons", "github rss circle-check")
 /// import { toHtmlString } from "std/html"
+/// import { print } from "std/io"
 ///
 /// fn main() -> Int64 {
 ///     print(toHtmlString(ic.github()))
@@ -41,6 +42,7 @@ import { splitWhitespace, editDistance, joinWith, fromBytesOr } from "std/string
 import { contains } from "std/strpred"
 import { includes } from "std/arrays"
 import { report, reportHere, Severity } from "std/diag"
+import { assert, assertEq } from "std/assert"
 
 /// One function per glyph in `names` (space-separated Iconify names), read
 /// from `collection`: a relative `.json` path or a `vyrn.json` dependency alias.

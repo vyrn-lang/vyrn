@@ -30,3 +30,4 @@ fn p(c: Cfg) -> Int64 {
     return 0
 }
 fn main() -> Int64 { return run() }
+import { print } from "std/io"

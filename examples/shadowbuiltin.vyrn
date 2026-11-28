@@ -1,6 +1,7 @@
 // A module's own `name` and `render` beside a generator that means the builtins.
 import { surface } from "./lib/gen_surface"
 import { tagged } from surface("from-the-builtin")
+import { print } from "std/io"
 
 fn name(s: String) -> String {
     return "name:" + s

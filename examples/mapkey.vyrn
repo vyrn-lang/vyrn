@@ -1,6 +1,7 @@
 // A heapless record and a fieldless enum as `Map` keys.
 
 import { Hashable } from "std/hash"
+import { print } from "std/io"
 
 type Point = { x: Int64, y: Int64 }
 

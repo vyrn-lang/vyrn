@@ -1,5 +1,7 @@
 // `modify` arguments compared by path: two fields of one record are apart.
 
+import { print } from "std/io"
+
 type Tally = { counts: Array<Int64>, total: Int64 }
 
 type Pair = { left: Tally, right: Tally, moves: Int64 }

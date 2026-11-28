@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 fn take(v: consume String) -> Int64 {
     drop v
     return 0

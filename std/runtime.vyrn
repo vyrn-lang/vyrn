@@ -15,6 +15,7 @@ import {
     fdWrite, fdRead, fdClose, pathOpen, pathRename, fdSync, fdPrestatGet, argsSizesGet, argsGet,
     environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
 } from "std/mem"
+import { panic } from "std/assert"
 
 /// `strlen`: the bytes before the NUL at `p`.
 export fn strLen(p: Int32) -> Int32 {

@@ -11,3 +11,4 @@ fn main() -> Int64 {
     print(caller(a) + a.length)
     return 0
 }
+import { print } from "std/io"

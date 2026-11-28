@@ -27,6 +27,8 @@
 Vyrn is a compiled language with no garbage collector and no lifetime syntax. A type carries the rules that make a value valid, not only its shape. Ownership is a capability you declare on a parameter: `read`, `modify` or `consume`. One program compiles to one WebAssembly module, and that module becomes the native binary. Both print the same bytes.
 
 ```vyrn
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 type Ticket = { id: Int64, seats: Int64 }

@@ -1,5 +1,7 @@
 // reverse-complement, from the Computer Language Benchmarks Game.
 
+import { print } from "std/io"
+
 let benchOrder = 2000000
 
 fn complementTable() -> Array<UInt8> {

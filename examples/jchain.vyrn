@@ -1,6 +1,7 @@
 // A chained projection.
 
 import { Json, JsonField } from "std/json"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     let doc = JObj([

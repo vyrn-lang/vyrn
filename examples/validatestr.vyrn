@@ -1,5 +1,7 @@
 // `Root?(s)` over a String base.
 
+import { print } from "std/io"
+
 type Root = String where value.byteLength > 0
 
 fn give(k: String) -> Option<String> {

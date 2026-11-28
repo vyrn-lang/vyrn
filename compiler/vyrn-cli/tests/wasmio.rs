@@ -22,6 +22,7 @@ const FIXTURE: &str = r#"fn main() -> Int64 {
     print(r)
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// A WASI stub: one preopened directory, a `path_open` that always succeeds, and

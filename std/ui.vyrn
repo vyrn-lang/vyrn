@@ -28,6 +28,7 @@ import { endsWith, slice, startsWith } from "std/strpred"
 import { report, reportHere, Severity } from "std/diag"
 import { join } from "std/code"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
+import { panic, assert, assertEq } from "std/assert"
 
 /// A page-load failure. The router renders the nearest `error.vyx`, or a
 /// built-in error body, at `status`.

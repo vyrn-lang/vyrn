@@ -2,6 +2,7 @@
 /// bodies. It imports its wire types from wire.vyrn and exports its accessors;
 /// the contract delegates every procedure here.
 import { BookId, Rating, Stars, Title, Url, Tag, Book, IdReq, AddBookReq, RateReq, BookList, BookResult, DeleteResult, TagCounts } from "../shared/wire"
+import { assert, assertEq } from "std/assert"
 
 let mut books: Array<Book> = [
     Book { id: 0, title: "The Pragmatic Programmer", url: "https://pragprog.com/titles/tpp20", tags: ["reference", "web"], rating: 5 },

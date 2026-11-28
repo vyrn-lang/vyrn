@@ -1,5 +1,7 @@
 // A user-declared linear obligation.
 
+import { print } from "std/io"
+
 protocol MustUse {}
 
 protocol Owned {

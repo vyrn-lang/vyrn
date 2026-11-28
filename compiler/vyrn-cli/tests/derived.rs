@@ -143,7 +143,7 @@ fn main() -> Int64 {
     hit(\"GET\", \"/elsewhere\", \"\")
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 #[test]
 fn every_export_is_mounted_at_its_derived_path() {
@@ -611,7 +611,7 @@ fn main() -> Int64 {
     api.notesRecent(onRecent)
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 #[test]
 fn the_generated_client_is_ordinary_typechecked_code() {
@@ -716,7 +716,7 @@ fn client_in_process_dispatches_directly() {
          fn main() -> Int64 {\n\
          \x20   api.pastesRecent(onRecent)\n\
          \x20   return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")

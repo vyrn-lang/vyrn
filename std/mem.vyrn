@@ -7,6 +7,8 @@
 /// message. The loader limits the audience to `std/runtime`, so a user import is
 /// refused. An address is an `Int32` because the route is wasm32.
 
+import { panic } from "std/assert"
+
 fn noBody() {
     panic("std/mem: a primitive has no body; the emitter lowers it to one instruction")
 }

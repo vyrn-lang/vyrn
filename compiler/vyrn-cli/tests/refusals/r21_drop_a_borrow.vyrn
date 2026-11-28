@@ -9,3 +9,4 @@ fn main() -> Int64 {
     print(b.items.length)
     return 0
 }
+import { print } from "std/io"

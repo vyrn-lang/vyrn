@@ -1,5 +1,7 @@
 // fannkuch-redux, from the Computer Language Benchmarks Game.
 
+import { print } from "std/io"
+
 let order = 7
 
 let benchOrder = 9

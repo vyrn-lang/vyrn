@@ -67,7 +67,7 @@ fn a_field_write_into_a_heapless_element_is_one_store_and_no_copy() {
          let out = bump(ps, 0)\n\
          print(out[0].y)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     // `P` is 16 bytes.
@@ -109,7 +109,7 @@ fn a_loop_that_only_reads_an_array_loads_its_header_once() {
          let xs: Array<Int64> = [1, 2, 3]\n\
          print(sum(xs, 3))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(
@@ -144,7 +144,7 @@ fn a_loop_that_stores_into_its_elements_reads_them_through_one_header() {
          print(xs[0])
          return 0
          }
-",
+import { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(
@@ -172,7 +172,7 @@ fn a_loop_that_grows_the_array_it_indexes_reloads_the_header() {
          fn main() -> Int64 {\n\
          print(grow(3))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     assert!(
@@ -197,7 +197,7 @@ fn a_field_write_into_an_element_that_holds_heap_is_one_store() {
          let out = bump(qs, 0)\n\
          print(out[0].y)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     // `Q`'s size is the layout's, so count every copy but the header's.
@@ -236,7 +236,7 @@ fn a_nested_literal_costs_the_frame_of_its_outermost_value_only() {
          let o = build()\n\
          print(o.q.b)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(
@@ -270,7 +270,7 @@ fn a_statements_temporaries_are_given_back_at_its_end() {
          fn main() -> Int64 {\n\
          print(work())\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     // One 24-byte slot, in a frame aligned to 16 bytes.
@@ -299,7 +299,7 @@ fn a_let_of_a_nullary_constructor_is_built_in_its_slot() {
          fn main() -> Int64 {\n\
          print(work())\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(
@@ -335,7 +335,7 @@ fn a_flat_value_built_and_matched_takes_no_frame() {
          fn main() -> Int64 {\n\
          print(work(1))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(frame_of(&body), 0, "a flat value took a slot:\n{body}");
@@ -365,7 +365,7 @@ fn a_flat_result_crosses_as_values() {
          fn main() -> Int64 {\n\
          print(work(5))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(frame_of(&body), 0, "a flat result took a slot:\n{body}");
@@ -429,7 +429,7 @@ const HANDED: &str =
     bx = inc(bx)\n\
     print(bx.n)\n\
     return 0\n\
-    }\n";
+    }\nimport { print } from \"std/io\"\n";
 
 /// `grow` hands back `c`: it works in the caller's storage and writes no result.
 #[test]
@@ -546,7 +546,7 @@ const PART: &str = "type P = { x: Float64, y: Float64, z: Float64, w: Float64 }\
     let y = fresh(x, x.ps[1])\n\
     print(y.k)\n\
     return 0\n\
-    }\n";
+    }\nimport { print } from \"std/io\"\n";
 
 /// A field, a nested field and an element of an array field, into a callee that hands
 /// back its parameter and into one that returns a fresh record.
@@ -594,7 +594,7 @@ fn a_part_read_beside_its_consumed_heap_record_is_refused() {
          x = step(x, x.c)\n\
          print(x.k)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn().arg("check").arg(&file).output().expect("vyrn check");
@@ -619,7 +619,7 @@ const HEAPLESS: &str = "type P = { x: Float64, y: Float64, z: Float64, w: Float6
     let q = shift(P { x: 1.0, y: 0.0, z: 0.0, w: 7654321.0 }, 2.0)\n\
     print(q.x)\n\
     return 0\n\
-    }\n";
+    }\nimport { print } from \"std/io\"\n";
 
 /// The temporary's own slot is the storage `shift` works in, and `q` takes it over.
 #[test]
@@ -656,7 +656,7 @@ const KEPT: &str = "type P = { x: Float64, y: Float64, z: Float64, w: Float64 }\
     print(b.x)\n\
     print(c.x)\n\
     return 0\n\
-    }\n";
+    }\nimport { print } from \"std/io\"\n";
 
 /// The shapes print what a move into a fresh destination prints, under the free audit.
 #[test]
@@ -755,6 +755,7 @@ fn main() -> Int64 {
     print("\{grown(xs)} \{xs.length}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// An argument module state may hold is copied in when the callee may store into that state, or,
@@ -806,6 +807,7 @@ fn main() -> Int64 {
     print("\{calm(q)} \{writer(q)} \{calm(g)}")
     return 0
 }
+import { print } from "std/io"
 "#;
     let calm = wat_func_containing(src, "1234567");
     let writer = wat_func_containing(src, "7654321");
@@ -872,6 +874,7 @@ fn main() -> Int64 {
     print("\{total} \{o.q.s} \{o.k}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// A `consume` parameter of a callee with no aggregate result is the caller's storage: each
@@ -921,6 +924,7 @@ fn main() -> Int64 {
     print("\{eat(s)}")
     return 0
 }
+import { print } from "std/io"
 "#;
     let eat = wat_func_containing(src, "1234567");
     let grow = wat_func_containing(src, "7654321");
@@ -990,6 +994,7 @@ fn main() -> Int64 {
     print("\{qs[0].s} \{qs[1].s} \{rs[0].a} \{rs[1].a}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 /// A call's out-pointer lies apart from every `consume` argument the callee reads in place

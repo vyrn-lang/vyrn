@@ -1,5 +1,7 @@
 // Interpolation, multi-line strings and `Template`.
 
+import { print } from "std/io"
+
 fn greet(name: String, count: Int64) -> String {
     return "hi \{name}, you have \{count} messages"
 }

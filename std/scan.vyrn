@@ -8,6 +8,7 @@
 /// first `blockClose` closes one, as in CSS and C.
 
 import { slice } from "std/strpred"
+import { panic, assert, assertEq } from "std/assert"
 
 /// A cursor over `src`, with 1-based `line`/`col` and its lexical config.
 export type Scanner = {

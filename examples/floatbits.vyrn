@@ -4,6 +4,8 @@
 // subnormals, -0.0, the smallest normal, the largest finite value and both
 // infinities.
 
+import { print } from "std/io"
+
 fn trip32(b: UInt32) -> UInt32 {
     return float32Bits(float32FromBits(b))
 }

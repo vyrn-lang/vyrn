@@ -1,5 +1,7 @@
 // Enum variants that carry an `Array` payload.
 
+import { print } from "std/io"
+
 type Point = { x: Int64, y: Int64 }
 
 type Bag = enum {

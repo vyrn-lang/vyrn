@@ -4,3 +4,4 @@ fn main() -> Int64 {
     print(ns)
     return 0
 }
+import { print } from "std/io"

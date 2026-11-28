@@ -41,6 +41,7 @@ import { includes } from "std/arrays"
 import { join } from "std/code"
 import { fromBytesOr, indexOf, joinWith, padEnd, substring } from "std/strings"
 import { endsWith, startsWith } from "std/strpred"
+import { panic, assert, assertEq } from "std/assert"
 
 /// One declared option, as the generated spec describes it to the walk.
 export to "./cli" type CliOpt = {

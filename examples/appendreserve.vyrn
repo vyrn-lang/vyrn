@@ -1,5 +1,7 @@
 // Capacity reservation and bulk append.
 
+import { print } from "std/io"
+
 type Point = {
     x: Int64,
     y: Int64,

@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // `listDir` and `listDirKinds`.
 fn show(label: String, listed: Result<Array<String>, String>) {
     match listed {

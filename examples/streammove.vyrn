@@ -1,5 +1,7 @@
 // `fromArray` and `fromStep` take their argument.
 
+import { print } from "std/io"
+
 fn named() -> Int64 {
     let xs: Array<Int64> = [1, 2, 3]
     let s = fromArray(xs)

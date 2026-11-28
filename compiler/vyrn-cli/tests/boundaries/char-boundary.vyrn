@@ -12,3 +12,4 @@ fn main() -> Int64 {
     print(substring("café", raw(4), 5))
     return 0
 }
+import { print } from "std/io"

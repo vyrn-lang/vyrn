@@ -29,7 +29,7 @@ fn main() -> Int64 {
     if t { print(y + z) }
     return 0
 }
-";
+import { print } from \"std/io\"\n";
 
 #[test]
 fn a_function_lists_its_callees_once_in_source_order() {
@@ -146,6 +146,6 @@ fn handle(n: Int64) -> Int64 { print(n)
  let r = readFile(\"x\")
  return n * 2 }
 fn main() -> Int64 { return handle(other()) }
-";
+import { print } from \"std/io\"\n";
     assert_eq!(state_path(src), None);
 }

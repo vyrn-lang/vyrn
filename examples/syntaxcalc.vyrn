@@ -4,6 +4,7 @@
 
 import { syntax, SyntaxError } from "std/syntax"
 import { Expr, Fn, Item, Let, Primary, Program, Row, Stmt, Type, Unary, parseProgram } from syntax("./syntaxcalc.syntax")
+import { print } from "std/io"
 
 fn say(row: Row) -> String {
     return match row {

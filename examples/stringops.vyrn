@@ -1,6 +1,7 @@
 // String indexing, iteration and the common methods.
 
 import { contains, endsWith, startsWith } from "std/strpred"
+import { print } from "std/io"
 
 fn everyEvenIsA(s: String) -> Bool {
     let mut i = 1

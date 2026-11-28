@@ -116,7 +116,7 @@ fn blackbox_inside_bench_and_test_is_accepted() {
         &file,
         "bench \"b\" { blackBox(1) }\n\
          test \"t\" { assertEq(blackBox(2), 2) }\n\
-         fn main() -> Int64 { return 0 }\n",
+         fn main() -> Int64 { return 0 }\nimport { assertEq } from \"std/assert\"\n",
     )
     .unwrap();
     let out = vyrn().arg("check").arg(&file).output().unwrap();
@@ -161,7 +161,7 @@ fn bench_bodies_are_stripped_from_the_emitted_module() {
     std::fs::write(
         &file,
         "bench \"UNIQUE_BENCH_MARKER\" { let s = \"SECRET_IN_BENCH_BODY\" blackBox(s.byteLength) }\n\
-         fn main() -> Int64 { print(1) return 0 }\n",
+         fn main() -> Int64 { print(1) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn().arg("emit-wat").arg(&file).output().unwrap();
@@ -179,7 +179,11 @@ fn bench_bodies_are_stripped_from_the_emitted_module() {
     // sixteen bytes of linear memory per site. The other half, that the barrier
     // is there in the harness, is `native_bench_reports_the_expected_shape`.
     let plain_file = dir.join("plain.vyrn");
-    std::fs::write(&plain_file, "fn main() -> Int64 { print(1) return 0 }\n").unwrap();
+    std::fs::write(
+        &plain_file,
+        "fn main() -> Int64 { print(1) return 0 }\nimport { print } from \"std/io\"\n",
+    )
+    .unwrap();
     let plain = vyrn().arg("emit-wat").arg(&plain_file).output().unwrap();
     assert_eq!(
         ir,
@@ -195,7 +199,7 @@ fn a_file_may_have_both_benches_and_a_main() {
     std::fs::write(
         &file,
         "bench \"b\" { blackBox(6 * 7) }\n\
-         fn main() -> Int64 { print(99) return 0 }\n",
+         fn main() -> Int64 { print(99) return 0 }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let run = vyrn().arg("run").arg(&file).output().unwrap();
@@ -303,7 +307,7 @@ fn a_root_function_does_not_replace_a_std_module_private_of_the_same_name() {
          }
          bench \"slow\" { blackBox(hashTo(blackBox(20000))) }
          fn main() -> Int64 { print(twoDecimals(1, 1)) return 0 }
-",
+import { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn().arg("bench").arg(&file).output().unwrap();
@@ -413,7 +417,7 @@ fn no_private_name_of_an_injected_module_is_reserved() {
         "\nfn all() -> Int64 {{ return {} }}\n\nbench \"t\" {{\n\
          \x20   blackBox(all())\n\
          }}\n\
-         fn main() -> Int64 {{ print(all()) return 0 }}\n",
+         fn main() -> Int64 {{ print(all()) return 0 }}\nimport {{ print }} from \"std/io\"\n",
         calls.join(" + ")
     ));
 

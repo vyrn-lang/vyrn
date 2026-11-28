@@ -7,6 +7,8 @@
 /// `byteLengthV`: the field is O(1) and folds at compile time, while
 /// `byteLengthV` copies the string (4.5 ns against 72.5 ns on 47 bytes).
 
+import { assertEq } from "std/assert"
+
 /// The `s.byteLength` field as a function.
 export fn byteLengthV(s: String) -> Int64 {
     // Bind the copy: a binding owns it and releases it at block exit, while a

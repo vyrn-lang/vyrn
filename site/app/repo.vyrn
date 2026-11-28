@@ -3,6 +3,7 @@ import { exampleCount as genExamples, stdCount as genStd, stdModules as genModul
 import { contains } from "std/strpred"
 import { ghBlob, ghRelease } from "./github"
 import { Release, releaseRows } from "./history"
+import { assert, assertEq } from "std/assert"
 
 export fn exampleCount() -> Int64 {
     return genExamples()

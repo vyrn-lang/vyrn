@@ -901,26 +901,13 @@ fn table() -> Vec<Builtin> {
             .takes(&[1], panic_arity)
             .typed(vec![Str], Type::Never, Some(panic_type)),
         // The stamped form: the site is a literal the loader wrote, which no
-        // user can spell because `@panicAt` does not lex.
+        // user can spell because `@panicAt` does not lex. A desugar writes it
+        // with the message alone, for the loader to stamp.
         b(crate::ast::PANIC_AT)
             .spec(Spec::Traps)
             .effect(Trap)
-            .takes(&[2], panic_arity)
+            .takes(&[1, 2], panic_arity)
             .typed(vec![Str, Str], Type::Never, Some(panic_type)),
-        b("assert")
-            .sig(row("assert", &[], &[("c", Read, Bool)], Unit, &[]))
-            .spec(Spec::Asserts)
-            .effect(Trap),
-        b("assertEq").takes(&[2], takes_two)
-            .sig(row(
-                "assertEq",
-                &["T"],
-                &[("a", Read, t()), ("b", Read, t())],
-                Unit,
-                &[],
-            ))
-            .spec(Spec::Asserts)
-            .effect(Trap),
         b("blackBox").takes(&[1], takes_one)
             .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))
             .spec(Spec::Barrier),
@@ -1282,6 +1269,11 @@ fn table() -> Vec<Builtin> {
             .effect(GenOnly)
             .takes(&[1], takes_one)
             .typed(vec![Str], arr(Type::Named("VyrnNode".to_string())), None),
+        b("testImports")
+            .spec(Spec::Routes(crate::checker::GEN_ENTRY_TEST_IMPORTS))
+            .effect(GenOnly)
+            .takes(&[1], takes_one)
+            .typed(vec![Str], arr(Type::Int), None),
         b("codeRuns")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
             .effect(GenOnly)
@@ -1412,10 +1404,6 @@ pub enum Spec {
     /// literal. The call never returns; the `St::Trap` after it ends the
     /// path.
     Traps,
-    /// `assert(c)` and `assertEq(a, b)`: a `Bool`, or two operands
-    /// at one scalar type. A failure writes the interpreter's line and traps;
-    /// the result is `Unit`.
-    Asserts,
     /// A receiver first, rebuilt in place by the runtime; the store after the
     /// call puts the result back into the name.
     ///

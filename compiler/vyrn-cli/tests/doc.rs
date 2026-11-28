@@ -64,6 +64,7 @@ export type Response = { ok: Bool }
 test "area multiplies" {
     assertEq(area(Shape { width: 2, height: 3 }), 6)
 }
+import { assertEq } from "std/assert"
 "#;
 
 /// Flush-left so the mermaid indentation survives verbatim. `area` has no doc

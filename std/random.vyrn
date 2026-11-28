@@ -6,6 +6,8 @@
 /// SplitMix64. It is not cryptographic: use it for shuffles, sampling and
 /// tests, not for secrets.
 
+import { assert, assertEq } from "std/assert"
+
 /// PRNG state. Copy it to fork a reproducible stream.
 export type Rng = { state: UInt64 }
 

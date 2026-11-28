@@ -1,4 +1,5 @@
 import { Pt, Area__Pt__area } from "./lib/area_spelling.vyrn"
+import { print } from "std/io"
 
 protocol Area {
     fn area(self) -> Int64

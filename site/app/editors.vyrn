@@ -1,6 +1,7 @@
 import { blob, installTargets } from "./repo"
 import { startsWith, contains } from "std/strpred"
 import { Markup, markupString } from "std/html"
+import { assert, assertEq } from "std/assert"
 
 export type Feature = { name: String, what: Markup, path: String, symbol: String }
 

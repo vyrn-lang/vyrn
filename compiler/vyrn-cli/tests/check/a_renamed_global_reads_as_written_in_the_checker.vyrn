@@ -11,3 +11,4 @@ fn main() -> Int64 {
     drop later
     return 0
 }
+import { print } from "std/io"

@@ -34,6 +34,7 @@ fn handle(req: Request) -> Response {
     }
     return Response { status: 200, contentType: "text/plain", body: "hits=\{hits.toString()}", vary: "", headers: [:] }
 }
+import { print } from "std/io"
 "#;
 
 /// A running `vyrn serve` child plus drained stdout/stderr buffers. Dropping
@@ -220,6 +221,7 @@ fn handle(req: Request) -> Response {
     let got = down(n, req.path == "/trap")
     return Response { status: 200, contentType: "text/plain", body: got.toString(), vary: "", headers: [:] }
 }
+import { panic } from "std/assert"
 "#,
         &[],
     );
@@ -302,6 +304,7 @@ fn handle(req: Request) -> Response {
     }
     return Response { status: 200, contentType: "text/plain", body: "echo:\{req.path}", vary: "", headers: [:] }
 }
+import { print } from "std/io"
 "#;
 
 #[test]

@@ -3,6 +3,7 @@
 // Keep `fn probe` on line 18, its line in lib/gen_projection_site.vyrn.
 import { mk } from "./lib/gen_projection_site"
 import { v } from mk("x")
+import { print } from "std/io"
 
 export type Q = { v: Array<Int64> }
 

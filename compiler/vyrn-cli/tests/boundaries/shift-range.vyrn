@@ -8,3 +8,4 @@ fn main() -> Int64 {
     print(1 << count(64))
     return 0
 }
+import { print } from "std/io"

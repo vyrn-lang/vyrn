@@ -3,6 +3,7 @@
 // through it. The failure reaches the caller with its payload intact.
 import { Fallible } from "std/fallible"
 import { joinWith } from "std/strings"
+import { panic } from "std/assert"
 
 type Http = enum {
     Body(String),

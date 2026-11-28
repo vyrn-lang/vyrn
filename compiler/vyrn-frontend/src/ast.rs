@@ -7,6 +7,10 @@
 /// [`crate::project::ELEM`] is spelled `@slot`.
 pub const PANIC_AT: &str = "@panicAt";
 
+/// The name of the last parameter of a std function that reports its
+/// caller's line ([`Function::caller_line`]): `assert(c, callerLine)`.
+pub const CALLER_LINE: &str = "callerLine";
+
 /// Returns whether a call name is a `panic`, stamped or not.
 ///
 /// Both spellings stay live: the single-file `analyze` path the LSP uses never
@@ -490,10 +494,11 @@ pub fn is_gen_record(n: &str) -> bool {
 /// They are not reserved: a module that declares or imports one means its own.
 /// The question is asked of the calling module's scope, never of the linked
 /// program (see [`Program::surface_shadows`]).
-pub const SURFACE_BUILTINS: [&str; 11] = [
+pub const SURFACE_BUILTINS: [&str; 12] = [
     "render",
     "lex",
     "codeRuns",
+    "testImports",
     "vyrnModule",
     "vyrnType",
     "syntaxParser",
@@ -1024,6 +1029,11 @@ pub struct Function {
     /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus
     /// Mutation.
     pub is_mut: bool,
+    /// The last parameter is [`CALLER_LINE`] of a std function: the line of
+    /// the call, which no call writes. The checker types a call without it and
+    /// the core passes the call's line, so a std function that fails on its
+    /// caller's behalf names the caller's line. Set by the link.
+    pub caller_line: bool,
 }
 
 /// A function's body as the load holds it.
@@ -1132,6 +1142,7 @@ impl Function {
             is_export_extern: false,
             is_gen: false,
             is_mut: false,
+            caller_line: false,
         }
     }
 

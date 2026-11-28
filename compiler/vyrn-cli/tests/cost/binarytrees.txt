@@ -1,14 +1,14 @@
 examples/binarytrees.vyrn
 fn make(depth: Int64) -> Tree
-   13           allocates `Tree`
+   15           allocates `Tree`
 fn run(n: Int64) -> Unit
-   52           allocates `String` x2: rendering a value as text, `String`: joining Strings
-   58  loop 1   allocates `String` x3: rendering a value as text, `String`: joining Strings
-   61           allocates `String` x2: rendering a value as text, `String`: joining Strings
+   54           allocates `String` x2: rendering a value as text, `String`: joining Strings
+   60  loop 1   allocates `String` x3: rendering a value as text, `String`: joining Strings
+   63           allocates `String` x2: rendering a value as text, `String`: joining Strings
 summary: allocating rows 11 (4 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 0 (0 in loops)
   make: trap-free: yes; kernel: no, its effect set is alloc
   check: trap-free: yes; kernel: no, it is recursive
   checkAll: trap-free: yes; kernel: no, its effect set is alloc
-  iterationsFor: trap-free: yes; kernel: no, the loop at line 37 is no counter loop
+  iterationsFor: trap-free: yes; kernel: no, the loop at line 39 is no counter loop
   run: trap-free: yes; kernel: no, its effect set is alloc, write-output
   main: trap-free: yes; kernel: no, its effect set is alloc, write-output, module-state

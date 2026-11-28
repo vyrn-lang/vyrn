@@ -1,5 +1,7 @@
 // A mesh as vertices and an index buffer of triangles.
 
+import { print } from "std/io"
+
 type Mesh = { xs: Array<Int64>, idx: Array<Int64> }
 
 fn addVertex(m: modify Mesh, x: Int64) -> Int64 {

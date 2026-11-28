@@ -1,5 +1,7 @@
 // A user container that indexes like a builtin.
 
+import { print } from "std/io"
+
 type Window = { data: Array<Int64>, start: Int64 }
 
 impl Index for Window {

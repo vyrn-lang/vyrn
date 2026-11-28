@@ -1,6 +1,7 @@
 // JSON Schema type imports.
 
 import type { User, Port } from "./user.schema.json"
+import { print } from "std/io"
 
 fn mk(name: String, n: Int64) -> User {
     return User { name: name.copy(), age: n, nick: None }

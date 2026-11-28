@@ -1,5 +1,7 @@
 // Validation at a sum payload.
 
+import { print } from "std/io"
+
 type Age = Int64 where value >= 18
 
 fn rt(n: Int64) -> Int64 {

@@ -11,6 +11,7 @@ import { substring } from "std/strings"
 // builtins — so this is opt-in style, not a requirement.
 import { Result, Ok, Err } from "std/result"
 import * as persist from "./persist"
+import { assert, assertEq } from "std/assert"
 
 /// The single source of truth: the paste array + the monotonic counter, loaded
 /// from disk at startup (missing/corrupt => empty).

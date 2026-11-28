@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // Refused on purpose: a lambda that outlives the call captures a `read` parameter.
 fn hold(s: String) -> Int64 {
     let g: fn() -> Int64 = () -> s.byteLength

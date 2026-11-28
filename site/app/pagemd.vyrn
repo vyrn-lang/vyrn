@@ -9,6 +9,7 @@ import { urlEncode } from "std/codecs"
 import { markupString } from "std/html"
 import { pageTitle, lede, notice, features, featuresHeading, featuresIntro, featuresCap, featuresNotice, installHeading, installIntro, installNotice, installCap, otherHeading, otherIntro, otherClose, steps } from "./editors"
 import { edgeCount, searchRows, graphLede, graphIntro, graphCaption } from "./stdgraph"
+import { assert, assertEq } from "std/assert"
 
 export fn mdUrl(pageHref: String) -> String {
     return swapExtension(pageHref, ".md")

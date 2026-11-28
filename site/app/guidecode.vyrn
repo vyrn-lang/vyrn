@@ -2,13 +2,14 @@ import { substring } from "std/strings"
 import { startsWith } from "std/strpred"
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
+import { assertEq } from "std/assert"
 
 type Block = { id: String, src: String, names: Array<String>, playable: Bool }
 
 export type Imports = { uses: Array<String>, names: Array<String>, standalone: Bool }
 
 fn mainTail() -> String {
-    return "\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n"
+    return "\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n"
 }
 
 gen fn hasDemo(toks: Array<Token>) -> Bool {
@@ -139,5 +140,5 @@ export gen fn guideCode(dir: String) -> Code {
 }
 
 test "the main every block is shown with prints what demo answered" {
-    assertEq(mainTail(), "\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n")
+    assertEq(mainTail(), "\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n")
 }

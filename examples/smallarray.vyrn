@@ -1,5 +1,7 @@
 // A small-buffer collection.
 
+import { print } from "std/io"
+
 type Histogram = { name: String, counts: SmallArray<Int64, 4> }
 
 type Bucket = enum {

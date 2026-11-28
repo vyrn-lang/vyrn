@@ -2,6 +2,7 @@
 // slot of a record type.
 
 import { map } from "std/arrays"
+import { print } from "std/io"
 
 type B = { y: Int64, x: String }
 type A = { x: String, y: Int64 }

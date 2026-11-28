@@ -3,6 +3,7 @@
 // than that and then sleeps 1 ms, so it is due first and wakes first, on every
 // host and however long the work takes.
 import { both, sleep } from "std/task"
+import { print } from "std/io"
 
 fn work(n: Int64) -> Int64 {
     let mut acc: Int64 = 0

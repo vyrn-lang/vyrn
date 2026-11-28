@@ -14,3 +14,4 @@ test "an hour's sleep" {
 fn main() -> Int64 {
     return 0
 }
+import { assert } from "std/assert"

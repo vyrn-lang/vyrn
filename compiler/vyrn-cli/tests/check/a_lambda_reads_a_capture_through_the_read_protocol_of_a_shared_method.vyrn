@@ -33,3 +33,4 @@ fn main() -> Int64 {
     print(apply(n -> n + p.take()))
     return 0
 }
+import { print } from "std/io"

@@ -1,5 +1,7 @@
 // Compile-time type transformers.
 
+import { print } from "std/io"
+
 type User = { id: Int64, name: Int64, password: Int64 }
 
 type Public = Omit<User, password> // { id, name }

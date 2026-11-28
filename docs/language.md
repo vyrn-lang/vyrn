@@ -4,9 +4,11 @@ This is the reference for writing Vyrn. It states each rule once, with a short e
 
 ## A program is a file
 
-A program is a `.vyrn` file with a `main` that returns the exit code. `print` writes one line to standard output.
+A program is a `.vyrn` file with a `main` that returns the exit code. `print`, which a program imports from `std/io`, writes one line to standard output.
 
 ```vyrn
+import { print } from "std/io"
+
 fn main() -> Int64 {
     print("hello, world")
     return 0
@@ -78,6 +80,7 @@ An annotation whose name is an imported `gen fn g(t: TypeCode, iface: ModuleInte
 
 ```vyrn
 import { describe } from "./describe"
+import { print } from "std/io"
 
 @describe("pt")
 type Point = { x: Int64, y: Int64 }
@@ -151,6 +154,8 @@ Offsets in every string function are byte offsets. [std/strings](std.md#text) ho
 `\{expr}` inside a string literal inserts the rendered value. `{` and `}` on their own are ordinary characters.
 
 ```vyrn
+import { print } from "std/io"
+
 print("\{w} by \{h} is \{w * h}")
 ```
 
@@ -417,6 +422,8 @@ fn makeAdder(n: Int64) -> Transform {
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
 
 ```vyrn
+import { print } from "std/io"
+
 type Book = { title: String, body: lazy String }
 let b = Book { title: "Dune", body: () -> loadBody(1) }
 print(b.body)   // runs loadBody here
@@ -533,6 +540,8 @@ let text = match s {
 `if let` reads one variant and ignores the others. `while let` loops while the pattern matches, and evaluates its scrutinee once per turn.
 
 ```vyrn
+import { print } from "std/io"
+
 if let Some(at) = indexOf(haystack, needle) {
     print("found at \{at}")
 } else {
@@ -550,7 +559,7 @@ A refutable `let` binds a variant's payloads in the enclosing scope, and traps w
 - `expr?` on an `Option` or `Result` yields the success payload, or returns the `None` or `Err` from the enclosing function. The function must return the same kind: `?` on a `Result` in a function that returns `Option` is refused. The failure is returned whole, so there is no error conversion.
 - `?` on any other enum resolves through `Fallible` from `std/fallible`: the impl says whether a value is a success and how to read the success payload. The failing value reaches the caller unchanged.
 - `a ?? b` yields `a`'s success payload, or `b`. It works on `Option` and `Result`, and `b` may be `panic(..)`.
-- `panic(msg)` ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
+- `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
 - Recursion has no fixed limit. A recursion that outgrows the stack traps `call stack exhausted`; the depth at which that happens depends on the engine and on the frames.
 - `Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }` reports every problem at once. An `Issue` is `{ key, path, message }`, where `key` is a translation key. `fromJson` and `std/cli` answer in this form.
@@ -653,6 +662,7 @@ import type { User, Port } from "./user.schema.json"
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
 - Every module links into one program. Two modules may export one name; a module that imports both flat, even under an alias, is refused. Import one of them as a namespace instead. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
+- `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
 - `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
 
 `import type { .. } from "x.schema.json"` synthesizes refinement types from a JSON Schema document. Bounds, lengths and patterns become `where` clauses, `required` decides `Option`, `$defs` entries are importable, and a string `enum` becomes a fieldless enum. A root `title` that is also a `$defs` key is refused. A schema keyword Vyrn cannot express is refused, never weakened.
@@ -708,6 +718,7 @@ import { squareOf } from squares()
 - `lex(src)` runs the compiler's lexer over text. `std/scan` is a comment- and string-aware cursor for other languages.
 - `vyrnModule(src)` and `vyrnType(src)` read text as a module or a type with the compiler's recognizer and answer its nodes as `Array<VyrnNode>`: a rule of `vyrn.syntax`, a byte range of `src` and the kids, as indices. A rule's node follows its kids, so the last node is the root. A declaration that does not parse has no node, a token no declaration starts with is an `Item` with no kids, a function's body is one unread `SkimBody`, and text that does not lex has no nodes. A generator copies text it cannot read, and the compile of what it wrote refuses it where the author wrote it. For an island, pass the slice and add its offset.
 - `codeRuns(src)` runs the compiler's classifier over text and answers its coloured runs as `CodeRun { start, stop, class }`: a byte range and a stylesheet class, in source order. Text in no run has no colour, and text that does not lex has no runs.
+- `testImports(src)` answers the lines of the braced imports of `src` that only its `test` and `bench` blocks spell, in source order. An imported module skips these imports, because it skips those blocks; text that does not lex has none.
 - `syntaxParser(path)` reads a `.syntax` grammar, limited to the paths the generator's caller passed, and answers the parser it writes as `Code`. A grammar that does not load is a report at its line and column. `std/syntax`'s `syntax` is the generator import that calls it.
 - A generator reports a diagnostic with `std/diag`'s `report`, which returns `Code`; every tool shows it at the file and line the generator read.
 
@@ -815,11 +826,10 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ## Input and output
 
-These builtins need no import. Paths are relative to the working directory.
+`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. The builtins below need no import. Paths are relative to the working directory.
 
 | Call | Result |
 |---|---|
-| `print(x)` | Writes `x` and a newline to standard output. |
 | `writeStdout(bytes)` | Writes raw bytes. |
 | `args()` | `Array<String>`: the arguments after the program name. |
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
@@ -849,13 +859,15 @@ A call below the threshold is removed at compile time. The default threshold is 
 A `test` block sits beside the code it tests. `vyrn test` runs the root module's blocks; `vyrn run` and `vyrn build` check them and then strip them, so a shipped program contains none.
 
 ```vyrn
+import { assert, assertEq } from "std/assert"
+
 test "clamp holds the bounds" {
     assertEq(clamp(99, 0, 10), 10)
     assert(clamp(7, 0, 10) == 7)
 }
 ```
 
-- `assert` and `assertEq` exist only inside a `test` block.
+- `assert` and `assertEq` are `std/assert`'s and exist only inside a `test` block.
 - A test name is unique within its file. `vyrn test --name <substring>` selects tests.
 - Only the root module's `test` and `bench` blocks are parsed and checked. An importer pays nothing for another module's tests, and a broken test fails only its own module.
 

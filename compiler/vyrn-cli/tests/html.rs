@@ -24,7 +24,7 @@ fn run(name: &str, body: &str) -> (String, String, Option<i32>) {
         "import {{ el, text, attr, on, toHtmlString }} from \"std/html\"\n\n\
          fn main() -> Int64 {{\n{body}    return 0\n}}\n"
     );
-    std::fs::write(&src, prog).unwrap();
+    std::fs::write(&src, common::with_imports(&prog)).unwrap();
     let out = vyrn().arg("run").arg(&src).output().expect("run");
     (
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),

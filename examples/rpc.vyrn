@@ -2,6 +2,8 @@
 import { clientInProcess } from "std/rpc"
 import { usersById, usersCreate, usersDel, RpcReply } from clientInProcess("./fullstack/server/api")
 import { GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult } from "./fullstack/shared/wire"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 let mut line: String = "(none)"
 

@@ -1,16 +1,19 @@
 import { moduleDeps } from "./deps"
-import { depUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
+import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
 import { apiModules, apiGroups, apiEntries, apiHref } from "./docs"
 import { joinWith, toLower } from "std/strings"
 import { contains } from "std/strpred"
 import { stripTags, decodeEntities } from "./meta"
 import { Markup } from "std/html"
+import { assert, assertEq } from "std/assert"
 
 export type SearchRow = { name: String, href: String, summary: Markup, count: Int64, exports: Array<String>, q: String, e: String }
 
-export type GraphNode = { name: String, href: String, x: String, y: String, tx: String, ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }
+/// `inDot` and `outDot` are the classes of the dots before and after the label: `dot` where a code wire attaches, `dot test` where only test wires do, and empty where no wire does.
+export type GraphNode = { name: String, href: String, x: String, ox: String, inDot: String, outDot: String, y: String, tx: String, ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }
 
-export type GraphEdge = { id: String, d: String, from: String, to: String }
+/// `cls` is the wire's class: `wire`, or `wire test` for an import only tests use.
+export type GraphEdge = { id: String, d: String, from: String, to: String, cls: String }
 
 export fn searchRows() -> Array<SearchRow> {
     let mut out: Array<SearchRow> = []
@@ -118,7 +121,7 @@ fn tallest() -> Int64 {
 }
 
 fn columnStep() -> Int64 {
-    return 150
+    return 200
 }
 
 fn rowStep() -> Int64 {
@@ -133,8 +136,14 @@ fn rowY(i: Int64) -> Int64 {
     return 40 + i * rowStep()
 }
 
+/// One character of the label's 18px monospace face, rounded up from 0.6em.
 fn labelWidth(name: String) -> Int64 {
-    return 7 * name.byteLength
+    return 11 * name.byteLength
+}
+
+/// The dot after the label, where the wires of the modules that import this one end.
+fn outX(name: String) -> Int64 {
+    return nodeX(name) + labelWidth(name) + 16
 }
 
 let mut rowIndex: Map<String, Int64> = [:]
@@ -164,7 +173,7 @@ fn nodeY(name: String) -> Int64 {
 }
 
 export fn graphWidth() -> Int64 {
-    return columnX(deepest()) + 110
+    return columnX(deepest()) + columnStep()
 }
 
 fn graphHeight() -> Int64 {
@@ -182,18 +191,43 @@ export fn graphNodes() -> Array<GraphNode> {
             name: m.name.copy(),
             href: apiHref(m.name),
             x: nodeX(m.name).toString(),
+            ox: outX(m.name).toString(),
+            inDot: dotClass(depUses(m.name).length, depTestUses(m.name).length),
+            outDot: dotClass(depUsedBy(m.name).length, testUsedBy(m.name)),
             y: nodeY(m.name).toString(),
             tx: (nodeX(m.name) + 10).toString(),
             ty: (nodeY(m.name) + 4).toString(),
             hx: (nodeX(m.name) - 6).toString(),
             hy: (nodeY(m.name) - 9).toString(),
-            w: (labelWidth(m.name) + 20).toString(),
+            w: (labelWidth(m.name) + 28).toString(),
             uses: joinWith(depUses(m.name), " "),
             usedBy: joinWith(depUsedBy(m.name), " "),
             label: nodeLabel(m.name),
         })
     }
     return out
+}
+
+fn dotClass(code: Int64, test: Int64) -> String {
+    if code > 0 {
+        return "dot"
+    }
+    if test > 0 {
+        return "dot test"
+    }
+    return ""
+}
+
+fn testUsedBy(name: String) -> Int64 {
+    let mut n = 0
+    for m in apiModules() {
+        for u in depTestUses(m.name) {
+            if u == name {
+                n = n + 1
+            }
+        }
+    }
+    return n
 }
 
 fn nodeLabel(name: String) -> String {
@@ -213,31 +247,50 @@ fn countWord(n: Int64) -> String {
 }
 
 fn wire(from: String, to: String) -> String {
-    let x1 = nodeX(from) - 6
+    let x1 = nodeX(from)
     let y1 = nodeY(from)
-    let x2 = nodeX(to) + labelWidth(to) + 12
+    let x2 = outX(to)
     let y2 = nodeY(to)
     let c1 = x1 - 40
     let c2 = x2 + 40
     return "M \{x1} \{y1} C \{c1} \{y1}, \{c2} \{y2}, \{x2} \{y2}"
 }
 
-export fn graphEdges() -> Array<GraphEdge> {
+fn wires(test: Bool) -> Array<GraphEdge> {
+    let cls = if test { "wire test" } else { "wire" }
     let mut out: Array<GraphEdge> = []
     for m in apiModules() {
-        for u in depUses(m.name) {
-            out.push(GraphEdge { id: m.name + "-" + u, d: wire(m.name, u), from: m.name.copy(), to: u.copy() })
+        let targets = if test { depTestUses(m.name) } else { depUses(m.name) }
+        for u in targets {
+            out.push(GraphEdge { id: m.name + "-" + u, d: wire(m.name, u), from: m.name.copy(), to: u.copy(), cls: cls.copy() })
         }
     }
     return out
 }
 
-export fn edgeCount() -> Int64 {
-    return graphEdges().length
+/// Every wire: the code's imports, then the ones only tests use.
+export fn graphEdges() -> Array<GraphEdge> {
+    let mut out = wires(false)
+    for e in wires(true) {
+        out.push(e.copy())
+    }
+    return out
 }
 
+/// The imports the code uses, as the headline counts them.
+export fn edgeCount() -> Int64 {
+    return wires(false).length
+}
+
+/// The modules whose code imports nothing else in the library; a test-only import does not count.
 export fn leafCount() -> Int64 {
-    return layer(0).length
+    let mut n = 0
+    for m in apiModules() {
+        if depUses(m.name).length == 0 {
+            n = n + 1
+        }
+    }
+    return n
 }
 
 export fn examplesUsing(m: String) -> Array<String> {
@@ -301,6 +354,31 @@ test "every node sits in a column, and no two share a place" {
     assert(graphHeight() > 200)
 }
 
+test "the headline counts the code's wires, and a wire only tests use is its own" {
+    let mut code = 0
+    let mut tests = 0
+    for e in graphEdges() {
+        if e.cls == "wire" {
+            code = code + 1
+        } else {
+            assertEq(e.cls, "wire test")
+            tests = tests + 1
+            for u in depUses(e.from) {
+                assert(u != e.to)
+            }
+        }
+    }
+    assertEq(edgeCount(), code)
+    assert(tests > 0)
+}
+
+test "a dot is drawn exactly where a wire attaches" {
+    for n in graphNodes() {
+        assertEq(n.inDot == "", depUses(n.name).length + depTestUses(n.name).length == 0)
+        assertEq(n.outDot == "", depUsedBy(n.name).length + testUsedBy(n.name) == 0)
+    }
+}
+
 test "every wire joins two modules the graph draws" {
     let edges = graphEdges()
     assert(edges.length > 40)
@@ -327,11 +405,14 @@ test "a module sits deeper than everything it imports" {
         for u in depUses(m.name) {
             assert(depDepth(u) < depDepth(m.name))
         }
+        for u in depTestUses(m.name) {
+            assert(depDepth(u) < depDepth(m.name))
+        }
     }
 }
 
 test "the graph and the reference agree about what imports what" {
-    assertEq(depUses("json").length, 0)
+    assertEq(depUses("assert").length, 0)
     assert(depUsedBy("json").length > 3)
     assert(depUses("jsonread").length > 0)
     assert(examplesUsing("json").length > 0)

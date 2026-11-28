@@ -201,8 +201,8 @@ const FIELD: &str = "\nfn recheckField(p: RecheckPoint) -> Int64 {\n    return p
 const STATE: &str = "\nlet recheckState: Int64 = 1\n";
 const STATE_STR: &str = "\nlet recheckState: String = \"a\"\n";
 const READER: &str = "\nfn recheckRead() -> Int64 {\n    return recheckState + 1\n}\n";
-const TEST_OK: &str = "\ntest \"recheck\" {\n    assertEq(recheckAdded(1), 1)\n}\n";
-const TEST_BAD: &str = "\ntest \"recheck\" {\n    assertEq(recheckAdded(1), \"a\")\n}\n";
+const TEST_OK: &str = "\ntest \"recheck\" {\n    recheckEq(recheckAdded(1), 1)\n}\nimport { assertEq as recheckEq } from \"std/assert\"\n";
+const TEST_BAD: &str = "\ntest \"recheck\" {\n    recheckEq(recheckAdded(1), \"a\")\n}\nimport { assertEq as recheckEq } from \"std/assert\"\n";
 /// One generic body instantiated at two types, each calling another generic.
 const GENERIC: &str = "\nfn recheckOne<T>(x: T) -> Int64 {\n    return 1\n}\n\nfn recheckPair<T>(x: T) -> Int64 {\n    return recheckOne(x)\n}\n\nfn recheckBoth() -> Int64 {\n    return recheckPair(1) + recheckPair(\"a\")\n}\n";
 /// A private function of `std/strings`: a root declaration of the same name

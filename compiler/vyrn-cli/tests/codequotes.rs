@@ -44,7 +44,7 @@ fn emit_gen_emits_escaped_and_spliced_source() {
                }\n";
     let app = "import { mkMod } from \"./gen\"\n\
                import { greetBob } from mkMod(\"Bob\")\n\
-               fn main() -> Int64 { print(greetBob(\"x\")) return 0 }\n";
+               fn main() -> Int64 { print(greetBob(\"x\")) return 0 }\nimport { print } from \"std/io\"\n";
     let app_path = gen_app("emit", gen, app);
     let out = vyrn().arg("emit-gen").arg(&app_path).output().unwrap();
     assert!(
@@ -131,7 +131,7 @@ fn injection_attempt_becomes_an_inert_string_literal() {
                }\n";
     let app = "import { mkMod } from \"./gen\"\n\
                import { f } from mkMod(\"f\")\n\
-               fn main() -> Int64 { print(f()) return 0 }\n";
+               fn main() -> Int64 { print(f()) return 0 }\nimport { print } from \"std/io\"\n";
     let app_path = gen_app("inj", gen, app);
     let out = vyrn().arg("run").arg(&app_path).output().unwrap();
     assert!(
@@ -215,7 +215,7 @@ fn authors_app(tag: &str, app: &str) -> std::process::Output {
                Err(e) => panic(e),\n\
                }\n\
                return codeAt(path, 1, 1, text)\n\
-               }\n";
+               }\nimport { panic } from \"std/assert\"\n";
     write(&dir.join("gen.vyrn"), gen);
     write(
         &dir.join("wrap.vyrn"),
@@ -297,7 +297,7 @@ fn i18n_translation_with_quotes_and_backslashes_bakes_losslessly() {
     );
     let app = "import { i18n } from \"std/i18n\"\n\
                import { tQuoteMsg } from i18n(\"./locales\")\n\
-               fn main() -> Int64 { print(tQuoteMsg()) return 0 }\n";
+               fn main() -> Int64 { print(tQuoteMsg()) return 0 }\nimport { print } from \"std/io\"\n";
     write(&dir.join("app.vyrn"), app);
     let out = vyrn()
         .arg("run")
@@ -329,7 +329,7 @@ fn a_spliced_field_read_is_not_carried_under_the_tag() {
                }\n";
     let app = "import { mk } from \"./gen\"\n\
                import { got } from mk(\"ab\")\n\
-               fn main() -> Int64 { print(got().toString()) return 0 }\n";
+               fn main() -> Int64 { print(got().toString()) return 0 }\nimport { print } from \"std/io\"\n";
     let app_path = gen_app("splicefield", gen, app);
     let out = vyrn().arg("run").arg(&app_path).output().unwrap();
     assert!(
@@ -524,6 +524,7 @@ fn main() -> Int64 {
     print(taggedPoint(Point { x: 1, y: 2 }))
     return 0
 }
+import { print } from "std/io"
 "#;
     let out = vyrn()
         .arg("run")
@@ -626,6 +627,7 @@ fn code_at_copies_read_input_and_shows_its_errors_there() {
     }
     return codeAt(path, 2, 1, line)
 }
+import { panic } from "std/assert"
 "#;
     write(&dir.join("gen.vyrn"), gen);
     write(&dir.join("app.vyrn"), "import { copy } from \"./gen\"\nimport { made } from copy(\"./in.txt\")\nfn main() -> Int64 { return made() }\n");
@@ -733,6 +735,7 @@ fn a_copied_specifier_resolves_beside_its_input() {
 
         """
 }
+import { panic } from "std/assert"
 "#;
     write(&dir.join("gen.vyrn"), gen);
     write(&dir.join("app.vyrn"), "import { copy } from \"./gen\"\nimport { made } from copy(\"./in/page.txt\")\nfn main() -> Int64 { return made() }\n");

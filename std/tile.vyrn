@@ -6,6 +6,8 @@
 /// `Int32` arithmetic does, never saturating, so integer addition modulo 2^32
 /// leaves no order to differ in.
 
+import { assertEq } from "std/assert"
+
 /// `acc` plus `a` times `b`, each element widened by `wide`: element (i, j) is
 /// `acc[16i + j]` plus the sum over k below 32 of `a[32i + k] * b[16k + j]`.
 fn mmaWith<T>(a: read Array<T, 512>, b: read Array<T, 512>, acc: Array<Int32, 256>, wide: fn(T) -> Int32) -> Array<Int32, 256> {

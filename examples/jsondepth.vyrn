@@ -1,6 +1,7 @@
 // Past 128 levels `parseJson` returns an `Err`, so a deep document cannot trap.
 import { parseJson } from "std/jsonread"
 import { emit } from "std/json"
+import { print } from "std/io"
 
 fn nest(open: String, close: String, n: Int64) -> String {
     let mut out = ""

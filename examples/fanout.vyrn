@@ -3,6 +3,7 @@
 // code over tasks, so the calls start in order and a timed-out task is
 // cancelled where it waits, releasing what it holds.
 import { joinAll, timeout, sleep } from "std/task"
+import { print } from "std/io"
 
 fn fetch(ms: Int64) -> String {
     let url = "/item/\{ms}"

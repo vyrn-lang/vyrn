@@ -14,6 +14,7 @@
 
 import { Json, JsonField } from "std/json"
 import { repeat } from "std/strings"
+import { panic, assertEq } from "std/assert"
 
 /// One `name: value` field of a record literal. `line` is the field name's
 /// 1-based source line, which duplicate-field errors and origin maps use.

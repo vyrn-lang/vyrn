@@ -1,6 +1,7 @@
 // Crash-safe persistence over the JSON codec.
 
 import { writeAtomic } from "std/storage"
+import { print } from "std/io"
 
 type Config = { version: Int64, name: String }
 

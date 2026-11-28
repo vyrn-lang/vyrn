@@ -1,6 +1,8 @@
 // `std/text`: UTF-8 decoding and line and column.
 
 import { chars, colAt, decodeUtf8, lineAt, showCps } from "std/text"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn cps(s: String) -> String {
     return showCps(chars(s))

@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 type Tagged = { label: String, size: Int64 }
 
 fn viaString(n: Int64) -> String {

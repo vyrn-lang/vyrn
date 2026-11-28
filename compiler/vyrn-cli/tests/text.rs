@@ -145,7 +145,7 @@ fn row(b: Array<UInt8>) -> String {
         .iter()
         .map(|b| format!("    print(row({}))\n", byte_array(b)))
         .collect();
-    let src = format!("{harness}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n");
+    let src = format!("{harness}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\nimport {{ print }} from \"std/io\"\n");
     let lines = run_lines("m4c-codepoints", &src);
     assert_eq!(lines.len(), buffers.len(), "one line per buffer");
     assert!(
@@ -250,7 +250,7 @@ fn decodeutf8_and_stringfrombytes_refuse_exactly_what_rust_refuses() {
         .iter()
         .map(|b| format!("    print(row({}))\n", byte_array(b)))
         .collect();
-    let src = format!("{DECODE_HARNESS}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n");
+    let src = format!("{DECODE_HARNESS}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\nimport {{ print }} from \"std/io\"\n");
     let lines = run_lines("m4b-malformed", &src);
     assert_eq!(lines.len(), buffers.len(), "one line per buffer");
     // The judge is Rust's `from_utf8`: `stringFromBytes` and `decodeUtf8` share
@@ -313,7 +313,7 @@ fn row(b: Array<UInt8>, off: Int64) -> String {
             rows.push((i, off));
         }
     }
-    let src = format!("{harness}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n");
+    let src = format!("{harness}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\nimport {{ print }} from \"std/io\"\n");
     let lines = run_lines("m4b-linecol", &src);
     assert_eq!(lines.len(), rows.len(), "one line per (buffer, offset)");
     let bad: Vec<String> = lines
@@ -402,7 +402,7 @@ fn row(b: Array<UInt8>) -> String {
         .iter()
         .map(|b| format!("    print(row({}))\n", byte_array(b)))
         .collect();
-    let src = format!("{harness}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n");
+    let src = format!("{harness}\nfn main() -> Int64 {{\n{calls}    return 0\n}}\nimport {{ print }} from \"std/io\"\n");
     let lines = run_lines("charcount-oracle", &src);
     assert_eq!(lines.len(), buffers.len(), "one line per buffer");
     assert!(
@@ -437,7 +437,7 @@ fn row(b: Array<UInt8>) -> String {
          return s.byteLength.toString() + \"/\" + s.charCount().toString()\n}\n\
          fn main() -> Int64 {\n    \
          print(show(\"\"))\n    print(show(\"hello\"))\n    print(show(\"héllo\"))\n    \
-         print(show(\"☕\"))\n    print(show(\"😀\"))\n    return 0\n}\n",
+         print(show(\"☕\"))\n    print(show(\"😀\"))\n    return 0\n}\nimport { print } from \"std/io\"\n",
     );
     assert_eq!(
         rows,

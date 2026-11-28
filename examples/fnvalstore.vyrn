@@ -1,5 +1,7 @@
 // Storing a `fn` value that arrives as a parameter.
 
+import { print } from "std/io"
+
 type User = { id: Int64, name: String }
 
 type IntSink = fn(Int64)

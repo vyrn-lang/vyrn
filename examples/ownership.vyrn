@@ -1,5 +1,7 @@
 // Automatic reclamation and ownership transfer.
 
+import { print } from "std/io"
+
 fn greetingLen(a: String, b: String) -> Int64 {
     let g = a + b // a heap temporary…
     return g.byteLength // …freed automatically before this return

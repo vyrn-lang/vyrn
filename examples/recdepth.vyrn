@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // Unbounded recursion ends with the same words on every engine.
 fn down(n: Int64) -> Int64 {
     if n <= 0 {

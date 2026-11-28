@@ -32,6 +32,7 @@ import { escapeHtml, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
 import { blurbFrom, stripTags } from "./meta"
 import { Markup, markupString } from "std/html"
+import { assert, assertEq } from "std/assert"
 
 export type Block = { id: String, lines: Array<String>, output: String, play: String, source: String }
 

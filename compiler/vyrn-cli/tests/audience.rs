@@ -379,6 +379,7 @@ fn main() -> Int64 {
     print("\{r.status} \{r.body}")
     return 0
 }
+import { print } from "std/io"
 "#,
     );
     write(
@@ -441,7 +442,7 @@ fn a_server_page_mounted_by_the_client_root_is_refused() {
          import { route } from pages(\"../server/pages\")\n\
          fn main() -> Int64 {\n    \
          let r = route(Request { method: \"GET\", path: \"/leak\", headers: [:], body: \"\" })\n    \
-         print(r.body)\n    return 0\n}\n",
+         print(r.body)\n    return 0\n}\nimport { print } from \"std/io\"\n",
     );
     let out = vyrn()
         .arg("run")

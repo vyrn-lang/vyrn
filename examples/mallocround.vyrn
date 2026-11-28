@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 // A request just under 2^31 bytes rounds past an `Int32`, so the run is out of memory.
 fn main() -> Int64 {
     let mut a: Array<UInt8> = []

@@ -8,3 +8,4 @@ fn main() -> Int64 {
     print(shapes.size(c) + shapes.size(d))
     return 0
 }
+import { print } from "std/io"

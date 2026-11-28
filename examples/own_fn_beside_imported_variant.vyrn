@@ -1,4 +1,5 @@
 import { Json } from "std/json"
+import { print } from "std/io"
 
 fn JNum(s: String) -> Json {
     print("own fn ran")

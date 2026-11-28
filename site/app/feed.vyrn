@@ -4,6 +4,7 @@ import { hrefOf } from "./nav"
 import { escapeHtml } from "./code"
 import { substring, split } from "std/strings"
 import { startsWith, contains } from "std/strpred"
+import { assert, assertEq } from "std/assert"
 
 export fn feedName() -> String {
     return "releases.xml"

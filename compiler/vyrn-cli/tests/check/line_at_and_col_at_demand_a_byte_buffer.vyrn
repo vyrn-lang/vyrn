@@ -2,3 +2,4 @@
 // and this pins the accepted shape every real caller passes.
 import { colAt, lineAt } from "std/text"
 fn main() -> Int64 { let b = bytes("a\nb") print(lineAt(b, 2)) print(colAt(b, 2)) return 0 }
+import { print } from "std/io"

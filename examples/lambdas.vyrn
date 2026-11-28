@@ -1,6 +1,7 @@
 // Lambdas and named functions as `fn`-typed arguments.
 
 import { map, filter, fold, any } from "std/arrays"
+import { print } from "std/io"
 
 fn double(n: Int64) -> Int64 {
     return n * 2

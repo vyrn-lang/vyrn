@@ -3,6 +3,7 @@ import { joinWith } from "std/strings"
 import { Markup, markupString } from "std/html"
 import { vyrnCode } from "./hl"
 import { hlLines, hlSource } from vyrnCode()
+import { assert, assertEq } from "std/assert"
 
 export type Snippet = { id: String, lang: String, label: String, html: Markup }
 

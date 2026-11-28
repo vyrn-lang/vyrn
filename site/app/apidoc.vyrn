@@ -5,6 +5,7 @@ import { escapeHtml } from "./code"
 import { highlightSrc, lineStarts } from "./hl"
 import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
 import { join } from "std/code"
+import { assertEq } from "std/assert"
 
 type Entry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
 

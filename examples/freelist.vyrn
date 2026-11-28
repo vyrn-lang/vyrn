@@ -1,6 +1,7 @@
 // A slab reuses what it reclaims.
 
 import { Slots, Handle, newSlots, insert, remove, capacity } from "std/slots"
+import { print } from "std/io"
 
 type Node = { value: Int64, next: Option<Handle<Node>> }
 

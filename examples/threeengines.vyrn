@@ -1,6 +1,8 @@
 // One program for `vyrn run`, standalone wasm and native.
 import { sha1Hex } from "std/hash"
 import { parseInt64 } from "std/num"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 fn chain(rounds: Int64) -> String {
     let mut digest = "vyrn"

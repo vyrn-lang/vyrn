@@ -1,4 +1,5 @@
 import { substring } from "std/strings"
+import { print } from "std/io"
 
 fn main() -> Int64 {
     let s = "héllo, wörld — a string with multi-byte characters"

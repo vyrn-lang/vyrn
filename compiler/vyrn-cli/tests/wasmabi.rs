@@ -232,6 +232,7 @@ fn main() -> Int64 {
     print("pair=\{n}")
     return 0
 }
+import { print } from "std/io"
 "#;
 
 const DRIVER: &str = r#"import { readFile } from "node:fs/promises";

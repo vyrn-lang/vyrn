@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 fn main() -> Int64 {
     let a = args()
     print("got \{a.length} argument(s)")

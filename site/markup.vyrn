@@ -1,5 +1,6 @@
 import { vyxHints } from "std/vyx-hints"
 import * as siteMarkup from vyxHints("./app")
+import { print } from "std/io"
 
 fn main() -> Int64 {
     // Reading the count keeps the import from being dropped as unused.

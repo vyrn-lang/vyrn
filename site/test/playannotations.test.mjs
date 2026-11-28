@@ -27,6 +27,8 @@ fn main() -> Int64 {
     print(fieldsOfPoint(Point { x: 1, y: 2 }))
     return 0
 }
+
+import { print } from "std/io"
 `;
 
 const project = (g) => ({ path: "main.vyrn", files: { "fields.vyrn": g } });

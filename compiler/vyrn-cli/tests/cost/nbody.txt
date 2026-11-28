@@ -1,23 +1,23 @@
 examples/nbody.vyrn
 fn fixed9(v: Float64) -> String
-   26           allocates `String`: rendering a value as text
-   28  loop 1   allocates `String`: joining Strings
-   30           allocates `String`: rendering a value as text, `String`: joining Strings
+   28           allocates `String`: rendering a value as text
+   30  loop 1   allocates `String`: joining Strings
+   32           allocates `String`: rendering a value as text, `String`: joining Strings
 fn system() -> Array<Body>
-   45           `push(..)` may allocate when it outgrows its capacity
-   46           `push(..)` may allocate when it outgrows its capacity
-   55           `push(..)` may allocate when it outgrows its capacity
-   64           `push(..)` may allocate when it outgrows its capacity
-   73           `push(..)` may allocate when it outgrows its capacity
+   47           `push(..)` may allocate when it outgrows its capacity
+   48           `push(..)` may allocate when it outgrows its capacity
+   57           `push(..)` may allocate when it outgrows its capacity
+   66           `push(..)` may allocate when it outgrows its capacity
+   75           `push(..)` may allocate when it outgrows its capacity
 fn offsetMomentum(bodies: Array<Body>) -> Array<Body>
-   95           index check: it needs `bodies` non-empty, and `bodies` is a parameter, so the function cannot know what its callers pass; only a `read` parameter takes a `where` clause that could state it
+   97           index check: it needs `bodies` non-empty, and `bodies` is a parameter, so the function cannot know what its callers pass; only a `read` parameter takes a `where` clause that could state it
 summary: allocating rows 4 (1 in loops), growing rows 5 (0 in loops), copies 0 (0 in loops), checks kept 1 (0 in loops), checks proved 50 (45 in loops)
   fixed9: trap-free: yes; kernel: no, its effect set is alloc
-  solarMass: trap-free: yes; kernel: no, the value of line 34 is Float64, and WGSL has no 64-bit float
+  solarMass: trap-free: yes; kernel: no, the value of line 36 is Float64, and WGSL has no 64-bit float
   daysPerYear: trap-free: yes; kernel: no, the result is Float64, and WGSL has no 64-bit float
   system: trap-free: yes; kernel: no, its effect set is alloc
-  offsetMomentum: trap-free: no, it keeps an index check at line 95; kernel: no, it is not trap-free
+  offsetMomentum: trap-free: no, it keeps an index check at line 97; kernel: no, it is not trap-free
   energy: trap-free: yes; kernel: no, `b` is Array<Body>, not an integer, Bool or a read array of one
   advance: trap-free: yes; kernel: no, `bodies` is Array<Body>, not an integer, Bool or a read array of one
-  integrate: trap-free: no, it calls `offsetMomentum` at line 153, which is not trap-free; kernel: no, its effect set is alloc
-  main: trap-free: no, it calls `offsetMomentum` at line 167, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state
+  integrate: trap-free: no, it calls `offsetMomentum` at line 155, which is not trap-free; kernel: no, its effect set is alloc
+  main: trap-free: no, it calls `offsetMomentum` at line 169, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state

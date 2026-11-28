@@ -1,5 +1,7 @@
 // Refused on purpose: a declared obligation that is dropped.
 
+import { print } from "std/io"
+
 protocol MustUse {}
 
 protocol Owned {

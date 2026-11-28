@@ -18,7 +18,7 @@ fn run(cmd: &str, src: &str, name: &str) -> Output {
 /// [`run`] with extra arguments after the file, in `dir`.
 fn run_args(dir: &Path, cmd: &str, src: &str, name: &str, args: &[String]) -> Output {
     let f = dir.join(format!("{name}.vyrn"));
-    std::fs::write(&f, src).unwrap();
+    std::fs::write(&f, common::with_imports(&src)).unwrap();
     Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .arg(cmd)
         .arg(&f)
@@ -93,7 +93,7 @@ fn deeply_nested_source_is_a_diagnostic_not_an_abort() {
         (
             "holes",
             format!(
-                "fn main() -> Int64 {{\n    print(\"\\{{{}0{}}}\")\n    return 0\n}}\n",
+                "fn main() -> Int64 {{\n    print(\"\\{{{}0{}}}\")\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n",
                 "{".repeat(deep),
                 "}".repeat(deep)
             ),
@@ -123,7 +123,7 @@ fn deeply_nested_source_is_a_diagnostic_not_an_abort() {
 fn source_just_under_the_nesting_limit_still_runs() {
     let n = 1_020;
     let src = format!(
-        "fn main() -> Int64 {{\n    print(\"\\{{{}7{}}}\")\n    return 0\n}}\n",
+        "fn main() -> Int64 {{\n    print(\"\\{{{}7{}}}\")\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n",
         "(".repeat(n),
         ")".repeat(n)
     );
@@ -141,7 +141,7 @@ fn recursion_runs_until_the_stack_runs_out() {
         format!(
             "fn down(n: Int64) -> Int64 {{\n    if n <= 0 {{\n        return 0\n    }}\n    \
              let r = down(n - 1)\n    return (r * 31 + n) % 1000003\n}}\n\n\
-             fn main() -> Int64 {{\n    print(\"\\{{down({n})}}\")\n    return 0\n}}\n"
+             fn main() -> Int64 {{\n    print(\"\\{{down({n})}}\")\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
         )
     };
     let ok = run("run", &src(5_000), "depthok");
@@ -170,7 +170,7 @@ fn wide_frames_run_a_thousand_deep() {
     let src = format!(
         "let mut g: Array<Int64> = [{}]\nfn wide(d: Int64) -> Int64 {{\n    g[0] = g[0] + 1\n    \
          if d <= 0 {{\n        return 0\n    }}\n{lets}    let r = wide(d - 1)\n    return r + {}\n}}\n\
-         fn main() -> Int64 {{\n    print(wide(1000).toString())\n    return 0\n}}\n",
+         fn main() -> Int64 {{\n    print(wide(1000).toString())\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n",
         values.join(", "),
         sum.join(" + "),
     );
@@ -193,12 +193,12 @@ fn polymorphic_recursion_is_refused_by_check_and_by_the_backends() {
     let spine =
         "fn f<T>(x: T, n: Int64) -> Int64 {\n    if n <= 0 {\n        return 0\n    }\n    \
                  let xs: Array<T> = [x.copy()]\n    return f(xs, n - 1)\n}\n\n\
-                 fn main() -> Int64 {\n    print(\"\\{f(1, 3)}\")\n    return 0\n}\n";
+                 fn main() -> Int64 {\n    print(\"\\{f(1, 3)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let record = "type P<T> = { a: T, b: T }\n\n\
                   fn mk<T>(x: T) -> P<T> {\n    return P { a: x.copy(), b: x.copy() }\n}\n\n\
                   fn f<T>(x: T, n: Int64) -> Int64 {\n    if n <= 0 {\n        return 0\n    }\n    \
                   return f(mk(x), n - 1)\n}\n\n\
-                  fn main() -> Int64 {\n    print(\"\\{f(1, 3)}\")\n    return 0\n}\n";
+                  fn main() -> Int64 {\n    print(\"\\{f(1, 3)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     for (what, src, why) in [
         ("spine", spine, "nests 65 levels deep, past the limit of 64"),
         (
@@ -233,7 +233,7 @@ fn polymorphic_recursion_is_refused_by_check_and_by_the_backends() {
 fn an_ordinary_generic_still_compiles() {
     let src = "fn twice<T>(x: T) -> Array<T> {\n    return [x.copy(), x.copy()]\n}\n\n\
                fn main() -> Int64 {\n    let a = twice(1)\n    let b = twice(\"s\")\n    \
-               print(\"\\{a.length}\\{b.length}\")\n    return 0\n}\n";
+               print(\"\\{a.length}\\{b.length}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let out = run("run", src, "genok");
     assert_eq!(text(&out).trim(), "22", "{}", text(&out));
     assert_eq!(out.status.code(), Some(0));
@@ -249,7 +249,7 @@ fn an_array_literal_past_the_limit_is_a_diagnostic_not_a_two_minute_crash() {
     let elems: Vec<String> = (0..n).map(|i| (i % 97).to_string()).collect();
     let src = format!(
         "fn main() -> Int64 {{\n    let xs: Array<Int64> = [{}]\n    \
-         print(\"\\{{xs.length}}\")\n    return 0\n}}\n",
+         print(\"\\{{xs.length}}\")\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n",
         elems.join(", ")
     );
     for cmd in ["check", "run", "emit-wat", "build"] {
@@ -286,7 +286,7 @@ fn an_array_literal_at_the_limit_still_runs() {
     let elems: Vec<String> = (0..limit).map(|i| (i % 97).to_string()).collect();
     let src = format!(
         "fn main() -> Int64 {{\n    let xs: Array<Int64> = [{}]\n    \
-         print(\"\\{{xs.length}}\")\n    return 0\n}}\n",
+         print(\"\\{{xs.length}}\")\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n",
         elems.join(", ")
     );
     let out = run("run", &src, "litok");
@@ -319,7 +319,7 @@ fn a_frame_that_cannot_fit_is_a_diagnostic_not_a_module_that_traps() {
                return K512 { a: q, b: q, c: q, d: q, e: q, f: q, g: q, h: q }\n}\n\n\
                fn wide(n: Int64) -> Int64 {\n    let one = mk512(n)\n    let two = mk512(n + 1)\n    let three = mk512(n + 2)\n    \
                return one.a.a.h - two.b.b.h + three.c.c.h\n}\n\n\
-               fn main() -> Int64 {\n    print(\"\\{wide(3)}\")\n    return 0\n}\n";
+               fn main() -> Int64 {\n    print(\"\\{wide(3)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let (out, module) = build_wasm(&dir, src, "bigframe");
     let got = text(&out);
     assert!(

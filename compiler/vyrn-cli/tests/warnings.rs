@@ -89,7 +89,7 @@ fn app_for(genfn: &str) -> String {
         "import {{ {genfn} }} from \"./gen\"\n\
          import {{ greeting }} from {genfn}(\"./legacy.vyrn\")\n\
          \n\
-         fn main() -> Int64 {{\n    print(greeting())\n    return 0\n}}\n"
+         fn main() -> Int64 {{\n    print(greeting())\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     )
 }
 
@@ -268,7 +268,7 @@ fn a_failing_load_reports_the_failure_and_not_the_advice() {
         "import { legacy } from \"./gen\"\n\
          import { greeting } from legacy(\"./legacy.vyrn\")\n\
          \n\
-         fn main() -> Int64 {\n    print(nope())\n    return 0\n}\n",
+         fn main() -> Int64 {\n    print(nope())\n    return 0\n}\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn()

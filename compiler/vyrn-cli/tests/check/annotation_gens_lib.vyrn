@@ -47,3 +47,4 @@ export gen fn boxed(t: TypeCode, iface: ModuleInterface) -> Code {
     let n = t.info.name
     return vyrn"type Box = { v: Int64 }\nfn \{name("boxed" + n)}(v: \{name(n)}) -> String {\n    let b = Box { v: 1 }\n    return b.w\n}\n"
 }
+import { panic } from "std/assert"

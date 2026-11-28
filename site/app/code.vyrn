@@ -2,6 +2,7 @@ import { substring, split, joinWith, fromBytesOr } from "std/strings"
 import { contains } from "std/strpred"
 import { includes } from "std/arrays"
 import { Markup, markupString } from "std/html"
+import { assertEq } from "std/assert"
 
 export fn rustWords() -> Array<String> {
     return ["fn", "let", "mut", "if", "else", "while", "for", "in", "impl", "self", "return", "true", "false", "struct", "enum", "match", "pub", "use", "mod", "trait", "where", "const", "static", "unsafe", "move", "ref", "dyn", "async", "await", "crate"]

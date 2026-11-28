@@ -80,11 +80,13 @@
   "test": {
     "prefix": "test",
     "body": [
+      "import { assert, assertEq } from \"std/assert\"",
+      "",
       "test \"${1:name}\" {",
       "    ${0:assert(true)}",
       "}"
     ],
-    "description": "A test block: assert / assertEq, run with `vyrn test`"
+    "description": "A test block and the import of assert and assertEq, run with `vyrn test`"
   },
   "bench": {
     "prefix": "bench",

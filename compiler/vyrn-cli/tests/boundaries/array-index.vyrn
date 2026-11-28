@@ -11,3 +11,4 @@ fn main() -> Int64 {
     print(xs[idx(7)])
     return 0
 }
+import { print } from "std/io"

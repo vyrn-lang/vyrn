@@ -1,5 +1,7 @@
 // Refused on purpose: a read after `fromArray` took the array.
 
+import { print } from "std/io"
+
 fn main() -> Int64 {
     let xs: Array<Int64> = [1, 2, 3]
     let s = fromArray(xs)

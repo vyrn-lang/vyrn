@@ -17,6 +17,8 @@ use common::run_compiled;
 const STD: &[(&str, &str)] = &[
     ("std/args.vyrn", include_str!("../../../std/args.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
+    ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
+    ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
     ("std/bench.vyrn", include_str!("../../../std/bench.vyrn")),
     ("std/cli.vyrn", include_str!("../../../std/cli.vyrn")),
     ("std/code.vyrn", include_str!("../../../std/code.vyrn")),
@@ -138,7 +140,7 @@ fn main() -> Int64 {{
     print(vyrnTestMain().toString())
     return 0
 }}
-",
+import {{ print }} from \"std/io\"\n",
         source.replace("fn main()", "fn vyrnTestMain()")
     );
     let files: HashMap<String, String> = STD

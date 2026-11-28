@@ -1,5 +1,7 @@
 // Refused on purpose: an impl method whose signature differs from the protocol's.
 
+import { print } from "std/io"
+
 type Sq = { side: Int64 }
 
 protocol Shape {

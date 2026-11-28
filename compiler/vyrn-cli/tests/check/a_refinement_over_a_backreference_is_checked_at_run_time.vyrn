@@ -33,3 +33,5 @@ test "a backreference matches its group's text, checked when the value is made" 
         None => {}
     }
 }
+import { print } from "std/io"
+import { panic, assert, assertEq } from "std/assert"

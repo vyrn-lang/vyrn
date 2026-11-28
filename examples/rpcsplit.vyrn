@@ -2,6 +2,8 @@
 import { clientInProcess } from "std/rpc"
 import { itemsById, RpcReply } from clientInProcess("./rpcsplit/server/api")
 import { Id, Item, GetReq, ItemResult } from "./rpcsplit/shared/wire"
+import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 let mut line: String = "(none)"
 

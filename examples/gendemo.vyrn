@@ -1,6 +1,7 @@
 // Generator imports.
 import { palette } from "./lib/gen_palette"
 import { colorCount, themeCount, firstTheme } from palette("./data")
+import { print } from "std/io"
 
 fn main() -> Int64 {
     print(colorCount())

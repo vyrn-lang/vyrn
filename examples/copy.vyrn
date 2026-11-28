@@ -2,6 +2,7 @@
 
 import { Slots, newSlots, insert } from "std/slots"
 import { Json, JsonField, emit } from "std/json"
+import { print } from "std/io"
 
 type Inner = { tag: String }
 

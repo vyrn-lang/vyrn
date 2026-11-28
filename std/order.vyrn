@@ -2,6 +2,8 @@
 /// `Asc`, `Desc`, `Then`, `Elem`, `Order` and `before` are compiler-known:
 /// an order is a type, never a value, and only these three make one.
 
+import { assertEq } from "std/assert"
+
 /// The ascending order of `T`: by each named field in turn, or by `T`'s own
 /// value with no field. `Asc<Person, age>` orders people by age. A key is
 /// an integer, a `Bool` or a `String`; `String`s compare bytewise.

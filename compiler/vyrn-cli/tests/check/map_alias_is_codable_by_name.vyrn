@@ -3,3 +3,4 @@ fn main() -> Int64 {
     let v = fromJson<M>("{}")
     print(jsonSchema<M>())
     return 0 }
+import { print } from "std/io"

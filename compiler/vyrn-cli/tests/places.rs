@@ -64,7 +64,7 @@ fn an_index_assign_through_a_record_field_allocates_nothing() {
          bump(s, 0)\n\
          print(s.xs[0])\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "i64.const 9",
     );
     assert!(
@@ -97,7 +97,7 @@ fn a_pop_through_a_record_field_allocates_nothing() {
          print(take(s))\n\
          print(s.xs.length)\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         // A sentinel no other function holds: the marker must name exactly one.
         "i64.const 12345",
     );
@@ -125,7 +125,7 @@ fn a_nested_field_chain_allocates_nothing_either() {
          bump(o, 1)\n\
          print(o.i.xs[1])\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
         "i64.const 9",
     );
     assert!(
@@ -176,7 +176,7 @@ fn the_interpreter_does_not_copy_the_array_once_per_write() {
         "fn main() -> Int64 {{\n{build}\
          while k < {N} {{ xs[k] = k  k = k + 1 }}\n\
          print(xs[{N} - 1])\n\
-         return 0\n}}\n"
+         return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
     let field = format!(
         "type T = {{ xs: Array<Int64> }}\n\
@@ -184,7 +184,7 @@ fn the_interpreter_does_not_copy_the_array_once_per_write() {
          let mut t = T {{ xs: xs }}\n\
          while k < {N} {{ t.xs[k] = k  k = k + 1 }}\n\
          print(t.xs[{N} - 1])\n\
-         return 0\n}}\n"
+         return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
 
     let plain = best_of_3(&dir, "interp-plain", &plain, "31999");
@@ -210,7 +210,7 @@ fn the_interpreter_does_not_copy_the_array_once_per_append() {
          let mut i = 0\n\
          while i < {N} {{ xs.push(i)  i = i + 1 }}\n\
          print(xs[{N} - 1])\n\
-         return 0\n}}\n"
+         return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
     let field = format!(
         "type T = {{ xs: Array<Int64> }}\n\
@@ -219,7 +219,7 @@ fn the_interpreter_does_not_copy_the_array_once_per_append() {
          let mut i = 0\n\
          while i < {N} {{ t.xs.push(i)  i = i + 1 }}\n\
          print(t.xs[{N} - 1])\n\
-         return 0\n}}\n"
+         return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
     let local = best_of_3(&dir, "interp-push-local", &local, "31999");
     let field = best_of_3(&dir, "interp-push-field", &field, "31999");
@@ -244,7 +244,7 @@ fn the_interpreter_does_not_copy_the_row_once_per_append() {
          let mut i = 0\n\
          while i < {N} {{ xs.push(i)  i = i + 1 }}\n\
          print(xs[{N} - 1])\n\
-         return 0\n}}\n"
+         return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
     let element = format!(
         "fn main() -> Int64 {{\n\
@@ -252,7 +252,7 @@ fn the_interpreter_does_not_copy_the_row_once_per_append() {
          let mut i = 0\n\
          while i < {N} {{ rows[0].push(i)  i = i + 1 }}\n\
          print(rows[0][{N} - 1])\n\
-         return 0\n}}\n"
+         return 0\n}}\nimport {{ print }} from \"std/io\"\n"
     );
     let local = best_of_3(&dir, "interp-push-local", &local, "31999");
     let element = best_of_3(&dir, "interp-push-elem", &element, "31999");
@@ -288,7 +288,7 @@ fn the_interpreter_does_not_rebuild_a_row_per_element_store() {
              i = i + 1\n\
              }}\n\
              print(rows[{rows} - 1][{cols} - 1])\n\
-             return 0\n}}\n"
+             return 0\n}}\nimport {{ print }} from \"std/io\"\n"
         )
     };
     let short = best_of_3(&dir, "interp-grid-short", &grid(1600, 100), "1");
@@ -318,7 +318,7 @@ fn a_validated_element_type_costs_a_constant_per_store() {
              let mut k = 0\n\
              while k < {N} {{ t.xs[k] = k + 18  k = k + 1 }}\n\
              print(t.xs[{N} - 1])\n\
-             return 0\n}}\n"
+             return 0\n}}\nimport {{ print }} from \"std/io\"\n"
         )
     };
     let expect = (N + 17).to_string();
@@ -362,7 +362,7 @@ fn an_element_store_does_not_restamp_its_row() {
              i = i + 1\n\
              }}\n\
              print(rows[{rows} - 1][{cols} - 1].v)\n\
-             return 0\n}}\n"
+             return 0\n}}\nimport {{ print }} from \"std/io\"\n"
         )
     };
     let short = best_of_3(&dir, "interp-recgrid-short", &grid(400, 40), "1");
@@ -387,7 +387,7 @@ fn a_trapping_test_does_not_leave_a_hole_in_module_state() {
          let mut gt: T = T { xs: [1, 2, 3] }\n\
          fn main() -> Int64 { print(gt.xs[0])  return 0 }\n\
          test \"traps mid-write\" { gt.xs[99] = 7 }\n\
-         test \"still sees an array\" { assertEq(gt.xs[0], 1) }\n",
+         test \"still sees an array\" { assertEq(gt.xs[0], 1) }\nimport { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n",
     )
     .unwrap();
     let out = vyrn().arg("test").arg(&file).output().expect("vyrn test");
@@ -434,7 +434,7 @@ fn a_map_read_does_not_copy_the_table() {
              r = r + 1\n\
              }}\n\
              print(hits)\n\
-             return 0\n}}\n"
+             return 0\n}}\nimport {{ print }} from \"std/io\"\n"
         )
     };
     let small = best_of_3(&dir, "interp-map-small", &prog(1000), "2000");
@@ -464,7 +464,7 @@ fn passing_a_record_does_not_copy_its_fields() {
              let mut i = 0\n\
              while i < 200000 {{ acc = acc + peek(r)  i = i + 1 }}\n\
              print(acc)\n\
-             return 0\n}}\n",
+             return 0\n}}\nimport {{ print }} from \"std/io\"\n",
             decl.join(", "),
             init.join(", ")
         )
@@ -504,7 +504,7 @@ fn a_field_read_through_a_dead_slots_handle_traps_in_at() {
          remove(s, a)\n\
          print(nextValue(s, b))\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
@@ -532,7 +532,7 @@ fn a_drop_of_a_slots_calls_its_release() {
          print(count(s))\n\
          drop s\n\
          return 0\n\
-         }\n",
+         }\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
     let out = vyrn()
@@ -570,7 +570,7 @@ const COLUMNS: &str = "type C = { x: Array<Int64>, y: Array<Int64> }\n\
 fn columns_run(body: &str) -> String {
     let dir = scratch("places-columns");
     let file = dir.join("c.vyrn");
-    let main = "fn main() -> Int64 {\nprint(f().toString())\nreturn 0\n}\n";
+    let main = "fn main() -> Int64 {\nprint(f().toString())\nreturn 0\n}\nimport { print } from \"std/io\"\n";
     std::fs::write(&file, format!("{COLUMNS}{body}{main}")).unwrap();
     let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
     assert!(out.status.success(), "{}", norm(&out.stderr));
@@ -665,7 +665,7 @@ fn a_loop_of_element_stores_reads_each_column_header_once() {
         f(c)\n\
         print(c.x[0] + c.x[1])\n\
         return 0\n\
-        }\n";
+        }\nimport { print } from \"std/io\"\n";
     std::fs::write(&file, format!("{COLUMNS}{body}")).unwrap();
     let out = vyrn().arg("emit-lowered").arg(&file).output().unwrap();
     assert!(out.status.success(), "{}", norm(&out.stderr));

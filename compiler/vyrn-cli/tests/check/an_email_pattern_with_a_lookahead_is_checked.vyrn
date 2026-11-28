@@ -17,3 +17,4 @@ test "an address matches and a leading or trailing dot does not" {
     assert(!isEmail("a@x.com."))
     assert(!isEmail("a@x"))
 }
+import { assert } from "std/assert"

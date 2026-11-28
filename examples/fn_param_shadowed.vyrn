@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 fn apply(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
     let r = f(x)
     if r > 0 {

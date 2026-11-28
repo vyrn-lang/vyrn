@@ -1,5 +1,7 @@
 // `export extern fn` exports.
 
+import { print } from "std/io"
+
 export extern fn vyrnAdd(a: Int64, b: Int64) -> Int64 {
     return a + b
 }

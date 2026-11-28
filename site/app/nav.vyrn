@@ -2,6 +2,7 @@ import { substring, split, repeat } from "std/strings"
 import { Head, noHead, withTitle, withMeta } from "std/ui"
 import { metaOf } from "./meta"
 import { Markup } from "std/html"
+import { assert, assertEq } from "std/assert"
 
 export fn pageHead(title: String) -> Head {
     return pageHeadWith(title, "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.")

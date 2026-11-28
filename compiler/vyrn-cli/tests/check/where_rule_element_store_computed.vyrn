@@ -6,3 +6,4 @@ fn main() -> Int64 {
     print(b.xs[0])
     return 0
 }
+import { print } from "std/io"

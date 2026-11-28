@@ -1,5 +1,7 @@
 // Keying a map from an array element.
 
+import { print } from "std/io"
+
 fn keyList(n: Int64, prefix: String) -> Array<String> {
     let mut out: Array<String> = []
     let mut i = 0

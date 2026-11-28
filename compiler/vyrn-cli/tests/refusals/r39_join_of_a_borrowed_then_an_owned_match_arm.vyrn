@@ -10,3 +10,4 @@ fn main() -> Int64 {
     print(f(None, 3))
     return 0
 }
+import { print } from "std/io"

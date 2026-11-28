@@ -42,6 +42,7 @@ import { validateContract } from "std/rpc"
 import { Symbol, symbol, symbolMapFn } from "std/symbolmap"
 import { endsWith, startsWith } from "std/strpred"
 import { parse } from "std/int64"
+import { panic, assert, assertEq } from "std/assert"
 
 /// What a mounted route runs: the request and the placeholder bindings. `None`
 /// declines, and `mount` tries the next group.

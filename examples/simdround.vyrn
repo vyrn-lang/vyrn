@@ -1,5 +1,7 @@
 // The SIMD roundings.
 
+import { print } from "std/io"
+
 fn lanes(v: F32x4) {
     print(v.lane(0))
     print(v.lane(1))

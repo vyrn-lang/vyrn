@@ -1,5 +1,7 @@
 // A declared `release` across a `?` early return.
 
+import { print } from "std/io"
+
 protocol Owned {
     fn release(consume self)
 }
