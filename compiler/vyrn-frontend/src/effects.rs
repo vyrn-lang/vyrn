@@ -185,15 +185,15 @@ pub fn atoms() -> impl Iterator<Item = (&'static str, Effect)> {
         .chain(RUNTIME_ATOMS.iter().copied())
 }
 
-/// Returns the effects a call to the bodyless declaration `f` has: its
-/// `effects` clause, or `extern` for an `extern fn` without one, a host import.
-/// `None` for a function with a body. A word that names no effect is the
-/// link's refusal and adds nothing here.
+/// Returns the effects a call to the bodyless declaration `f` has: an
+/// intrinsic's `effects` clause, or `extern` for a host import. `None` for a
+/// function with a body. A word that names no effect is the link's refusal
+/// and adds nothing here.
 pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
-    if f.is_extern && f.effects.is_empty() {
+    if f.is_extern {
         return Some(Effect::Extern.set());
     }
-    (f.is_intrinsic || f.is_extern).then(|| {
+    f.is_intrinsic.then(|| {
         (f.effects.iter())
             .filter_map(|w| Effect::of_word(w))
             .fold(Effects::PURE, |s, e| s.join(e.set()))
@@ -222,7 +222,7 @@ impl Effect {
     /// whatever generation order left there. `alloc` and `trap` are yes because
     /// the sandbox allocates and can fail, and `gen-only` exists nowhere else.
     /// `fs-read` and `fs-list` go through the loader's resolver and are recorded
-    /// as cache inputs, except as [`GEN_ATOM_OVERRIDES`] says.
+    /// as cache inputs.
     pub fn gen(self) -> bool {
         match self {
             Effect::Alloc | Effect::FsRead | Effect::FsList | Effect::Trap | Effect::GenOnly => {
@@ -243,19 +243,9 @@ impl Effect {
     }
 }
 
-/// The one `gen` cell that differs from its row. `readFile` goes through the
-/// loader's resolver and is recorded as a cache input; `readFileBytes` does
-/// not, so a generation that read bytes would be cached on a key that does not
-/// name them. The override goes when `readFileBytes` takes the resolver route.
-pub const GEN_ATOM_OVERRIDES: &[(&str, bool)] = &[("readFileBytes", false)];
-
-/// Returns whether the atom `name` may run at generation time: its row's cell
-/// unless [`GEN_ATOM_OVERRIDES`] overrides it. A name that is no atom is
-/// allowed.
+/// Returns whether the atom `name` may run at generation time: its row's
+/// cell. A name that is no atom is allowed.
 pub fn gen_allows(name: &str) -> bool {
-    if let Some((_, cell)) = GEN_ATOM_OVERRIDES.iter().find(|(n, _)| *n == name) {
-        return *cell;
-    }
     atom(name).is_none_or(Effect::gen)
 }
 
@@ -267,10 +257,10 @@ pub fn gen_refusal(name: &str) -> Option<String> {
 
 /// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
 /// `f`: refused where one of its [`declared`] effects cannot run at generation
-/// time. `None` for a function with a body.
-pub fn decl_gen_refusal(f: &crate::ast::Function) -> Option<String> {
+/// time, naming it as `written`. `None` for a function with a body.
+pub fn decl_gen_refusal(f: &crate::ast::Function, written: &str) -> Option<String> {
     let e = declared(f)?.iter().find(|e| !e.gen())?;
-    Some(refusal(Some(e), &f.name))
+    Some(refusal(Some(e), written))
 }
 
 /// The "it ..." clause for a call to `name` of effect `e`. The clock and
@@ -375,11 +365,8 @@ mod tests {
         }
         // A host-boundary spelling is no atom: its declaration decides.
         assert!(gen_allows("hostRandomSeed"));
-        // The route splits the fs-read row.
-        assert!(gen_allows("readFile"));
-        assert!(!gen_allows("readFileBytes"));
-        // A resolver-mediated listing, an allocation and a trap are allowed.
-        for n in ["listDir", "runtime$malloc", "moduleInterface"] {
+        // An allocation and a generation-only call are allowed.
+        for n in ["runtime$malloc", "moduleInterface"] {
             assert!(gen_allows(n), "`{n}`");
         }
         // Not an atom: allowed.

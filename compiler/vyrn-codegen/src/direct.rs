@@ -164,9 +164,8 @@ fn gen_imports(m: &mut Module) -> Gen {
 /// that declares its effects, which the emitted runtime serves.
 #[derive(Clone)]
 struct Ext {
-    /// The import's function index, or `None` for an extern that declares its effects, which the
-    /// emitted runtime serves from WASI.
-    index: Option<u32>,
+    /// The import's function index.
+    index: u32,
     params: Vec<Type>,
     ret: Type,
 }
@@ -276,13 +275,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // and `Module::sweep` drops the ones a program never calls.
     let mut externs: HashMap<String, Ext> = HashMap::new();
     for f in program.functions.iter().filter(|f| f.is_extern) {
-        // An extern that declares its effects is no host import on any target; see its call site.
-        let index = if !f.effects.is_empty() {
-            None
-        } else {
-            let (params, results) = extern_abi_sig(f);
-            Some(m.import("vyrn", &f.name, &params, &results))
-        };
+        let (params, results) = extern_abi_sig(f);
+        let index = m.import("vyrn", &f.name, &params, &results);
         externs.insert(
             f.name.clone(),
             Ext {
@@ -339,14 +333,13 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let mut higher_order: HashMap<String, &Function> = HashMap::new();
     let mut user: Vec<&Function> = Vec::new();
     let mut skipped = std::collections::HashSet::new();
-    // A `std/mem` intrinsic is its instructions, never a call: [`mem_ins`] lowers each, by the
-    // name its declaration spells.
+    // An intrinsic with no row in [`vyrn_frontend::prelude::intrinsic_ops`] is its
+    // instructions, never a call: [`mem_ins`] lowers each, by the name its declaration spells.
     let mem = (program.intrinsics().iter())
-        .filter_map(|f| {
-            Some((
-                f.name.as_str(),
-                (f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?, f),
-            ))
+        .filter(|f| vyrn_frontend::prelude::intrinsic_op(&f.name).is_none())
+        .map(|f| {
+            let prim = f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX);
+            (f.name.as_str(), (prim.unwrap_or(&f.name), f))
         })
         .collect();
     for f in &program.functions {
@@ -1147,13 +1140,7 @@ fn abi_section(
         }
     }
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
-    // An extern that declares its effects is lowered in place on every target,
-    // so it is no `vyrn.*` import and the page never supplies it.
-    let imports: Vec<&Function> = program
-        .functions
-        .iter()
-        .filter(|f| f.is_extern && f.effects.is_empty())
-        .collect();
+    let imports: Vec<&Function> = (program.functions.iter()).filter(|f| f.is_extern).collect();
     if exports.is_empty() && imports.is_empty() {
         return;
     }
@@ -2655,6 +2642,7 @@ fn mem_ins(
     use Instruction as I;
     let at = |align| mem_arg(0, align);
     let rt = &cx.rt;
+    let clock = |key: u32, f| Some((vec![I::I32Const(key as i32)], vec![I::Call(f)]));
     let after = match prim {
         "genRead" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.read)),
         "genFetch" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.fetch)),
@@ -2679,6 +2667,11 @@ fn mem_ins(
         "site" => I::I32Const(0),
         "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
+        // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
+        // `VYRN_FIXED_SEED`; each reader takes the interned key of its fixing variable.
+        "hostNowMillis" => return clock(rt.fixed_time, rt.now_millis),
+        "hostMonotonicNanos" => return clock(rt.fixed_time, rt.mono_nanos),
+        "hostRandomSeed" => return clock(rt.fixed_seed, rt.random_seed),
         // The descriptor under the message is stderr; `write_all` first, so stdout is flushed
         // before the message.
         "trap" => {
@@ -6095,30 +6088,7 @@ impl<'p> Fn_<'_, 'p> {
         let Some(ext) = self.cx.externs.get(name).cloned() else {
             return unsupported(&format!("the call `{name}`"), line);
         };
-        // An extern that declares its effects is no `vyrn` import: the emitted runtime reads
-        // WASI's clock and random calls, and honours `VYRN_FIXED_TIME`/`VYRN_FIXED_SEED`. Each
-        // reader takes the interned key of its fixing variable.
-        let Some(index) = ext.index else {
-            let (f, key) = match name {
-                "hostNowMillis" => (self.cx.rt.now_millis, self.cx.rt.fixed_time),
-                "hostMonotonicNanos" => (self.cx.rt.mono_nanos, self.cx.rt.fixed_time),
-                "hostRandomSeed" => (self.cx.rt.random_seed, self.cx.rt.fixed_seed),
-                _ => return unsupported(&format!("the call `{name}`"), line),
-            };
-            if !args.is_empty() {
-                return unsupported(&format!("the call `{name}` at this arity"), line);
-            }
-            b.ins(&Instruction::I32Const(key as i32));
-            // The boundary returns an `i64`; any other declared return would read wrong bytes.
-            if self.cx.repr(&ext.ret, line)? != Repr::Scalar(ValType::I64) {
-                return unsupported(
-                    &format!("`{name}` declared as returning `{}`", ext.ret),
-                    line,
-                );
-            }
-            b.ins(&Instruction::Call(f));
-            return Ok(ext.ret);
-        };
+        let index = ext.index;
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
         // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.
         if ext.params.len() != args.len() {
@@ -10099,14 +10069,14 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         match name {
             "boxStream" => return self.stream_box(m, b, args, line),
-            "hostCancel" => {
+            "task$hostCancel" => {
                 let Some(w) = self.cx.waits else {
                     return unsupported("`hostCancel` in a program that does not wait", line);
                 };
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
                 b.ins(&Instruction::Call(w.cancel));
             }
-            "hostDone" => {
+            "task$hostDone" => {
                 let Some(w) = self.cx.waits else {
                     return unsupported("`hostDone` in a program that does not wait", line);
                 };
@@ -12555,11 +12525,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         );
         let r = self.await_open(b, line)?;
         let (import, ret) = match (callee, args) {
-            ("hostSleep", [(ms, _)]) => {
+            ("task$hostSleep", [(ms, _)]) => {
                 self.core_val(m, b, ms, &Type::Int, line)?;
                 (Some(w.sleep), Type::Unit)
             }
-            ("taskWait", [(op, _)]) => {
+            ("task$taskWait", [(op, _)]) => {
                 self.core_val(m, b, op, &Type::Int, line)?;
                 (None, Type::Unit)
             }
@@ -12951,16 +12921,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b.ins(&Instruction::LocalSet(blk));
         let at = task_result_at(self.cx, &t)?;
         match callee {
-            "taskId" => {
+            "task$taskId" => {
                 b.ins(&Instruction::LocalGet(blk))
                     .ins(&Instruction::I64Load(mem_arg(0, 3)));
                 return Ok(Type::Int);
             }
-            "taskLeave" => return Ok(Type::Unit),
+            "task$taskLeave" => return Ok(Type::Unit),
             _ => {}
         }
         let ret = match callee {
-            "taskFree" => {
+            "task$taskFree" => {
                 self.core_arg(m, b, callee, args, 1, Some(&Type::Bool), line)?;
                 b.ins(&Instruction::If(BlockType::Empty));
                 self.depth += 1;
@@ -13018,7 +12988,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             None => {}
         }
         Ok(match callee {
-            "taskFree" => Type::Unit,
+            "task$taskFree" => Type::Unit,
             _ => *t,
         })
     }
@@ -13258,8 +13228,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
             }
             Some(Spec::Effect(_)) => {
+                // An intrinsic's arity is its declaration's, which the checker held the call to.
                 let arity = vyrn_frontend::prelude::signature(callee).map(|f| f.params.len());
-                if arity != Some(args.len()) {
+                if arity.is_some_and(|n| n != args.len()) {
                     return unsupported(&format!("`{callee}` with {} operands", args.len()), line);
                 }
                 return self.effect(m, b, callee, args, line);

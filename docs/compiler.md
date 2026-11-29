@@ -471,8 +471,9 @@ no cycle.
 
 `vyrn_codegen::direct::compile` writes a self-contained `wasm32-wasi` module:
 its own memory, heap and runtime, importing only the WASI calls it makes and
-one `vyrn` import per `extern fn` (a std extern with an `effects` clause, such
-as the clock, is served from WASI instead). `direct::wat` prints the same module as
+one `vyrn` import per `extern fn`. An intrinsic
+with no `prelude::intrinsic_ops` row, such as `std/time`'s clock read, is its
+instructions (`direct::mem_ins`). `direct::wat` prints the same module as
 text (`vyrn emit-wat`). `direct::compile_gen_host` compiles a generator: the
 same module plus the `vyrn_gen` imports, and `Code` as an `i64` handle.
 
@@ -670,10 +671,11 @@ entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 
 ### Host waits
 
-A host wait is a builtin of `Spec::HostWait`: `hostSleep` (`std/task`) and
-`hostFetch` (`std/fetch`), each an import of `vyrn_wait`. Its call starts the
-operation, takes the host's id and waits on it; the wake's payload is its
-result. `hostFetch` is the floor's `net` carrier.
+A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
+`Spec::HostWait`: `hostSleep` (`std/task`) and `hostFetch` (`std/fetch`), each
+an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
+so it is the floor's `net` carrier (`floor::declared_carriers`).
 
 A value that crosses the boundary as a String is a list of fields: each its
 byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`). `vyrn

@@ -17,6 +17,7 @@ import { cli, cliOf, flag, opt, positionals, Args } from "std/args"
 import { contains } from "std/strpred"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 logging { level: warn, sink: stderr }
 

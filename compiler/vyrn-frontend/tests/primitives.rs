@@ -2,7 +2,7 @@
 //!
 //! [`CENSUS`] states the reason per name, and the tests check it against the
 //! direct backend both ways. Outside it: `byteLength` is a field read that
-//! `consteval` folds in refinements; `hostNowMillis` and its kin are `extern`
+//! `consteval` folds in refinements; `hostNowMillis` and its kin are `intrinsic`
 //! declarations; numeric conversions resolve in `types::numeric_conv_target`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,16 +73,16 @@ const CENSUS: &[(&str, Why, &str)] = &[
     // The one call that reaches the host's accept loop; the host then owes the
     // stream its `close`.
     ("serveStream", Syscall, "the host's socket: hand a producer to the accept loop, which pulls and closes it"),
-    ("hostSleep", Syscall, "the host's timer: wait while the host runs other tasks"),
+    ("task$hostSleep", Syscall, "the host's timer: wait while the host runs other tasks"),
     ("hostFetch", Syscall, "the host's socket: send a packed request and wait for its packed reply"),
-    ("hostCancel", Syscall, "the host's wait: drop the operation of a cancelled wait, aborting a request"),
-    ("hostDone", Syscall, "the host's task: deliver the end of a task the host started, with its result"),
-    ("hostResume", Compiler, "a step of a task: a call of the dispatcher over the roots the emitter numbered"),
-    ("taskId", Compiler, "a load from the block of a task `fork` started, whose layout the emitter owns"),
-    ("taskTake", Compiler, "a copy of a task's result out of its block, which it frees"),
-    ("taskFree", Compiler, "the release of a task's result and the free of its block"),
-    ("taskLeave", Compiler, "the hand-off of a running task's block to its root, which frees it"),
-    ("taskWait", Compiler, "a wait on one of the run queue's own operations, which no host starts"),
+    ("task$hostCancel", Syscall, "the host's wait: drop the operation of a cancelled wait, aborting a request"),
+    ("task$hostDone", Syscall, "the host's task: deliver the end of a task the host started, with its result"),
+    ("task$hostResume", Compiler, "a step of a task: a call of the dispatcher over the roots the emitter numbered"),
+    ("task$taskId", Compiler, "a load from the block of a task `fork` started, whose layout the emitter owns"),
+    ("task$taskTake", Compiler, "a copy of a task's result out of its block, which it frees"),
+    ("task$taskFree", Compiler, "the release of a task's result and the free of its block"),
+    ("task$taskLeave", Compiler, "the hand-off of a running task's block to its root, which frees it"),
+    ("task$taskWait", Compiler, "a wait on one of the run queue's own operations, which no host starts"),
     ("print", Syscall, "fd_write on stdout"),
     ("logger", Syscall, "the handle for the five level methods below"),
     ("@trace", Syscall, "fd_write on the configured sink, below a folded threshold"),
@@ -217,7 +217,7 @@ fn the_direct_backend_carries_the_census_too() {
         direct.contains(&format!("{n:?}"))
             || alias(n).is_some_and(|a| direct.contains(a))
             || vyrn_frontend::prelude::builtin(n).is_some_and(|b| b.spec.is_some())
-            || (vyrn_frontend::prelude::intrinsic_ops().iter()).any(|(i, _)| *i == n)
+            || vyrn_frontend::prelude::intrinsic_op(n).is_some()
     };
     let missing: Vec<&str> = CENSUS
         .iter()

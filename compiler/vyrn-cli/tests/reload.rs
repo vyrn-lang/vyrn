@@ -146,6 +146,7 @@ const GEN: &str = r#"export gen fn consts(dir: String) -> Code {
         None => vyrn"export fn n() -> Int64 { return \{s} }\n" + extra,
     }
 }
+import { readFile, listDir } from "std/fs"
 "#;
 
 /// A private function of `std/strings`: a root declaration of the same name

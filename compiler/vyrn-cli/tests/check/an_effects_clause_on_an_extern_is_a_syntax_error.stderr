@@ -1,0 +1,2 @@
+an_effects_clause_on_an_extern_is_a_syntax_error.vyrn:1:36: expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at top level, found `effects`
+an_effects_clause_on_an_extern_is_a_syntax_error.vyrn:1:44: expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at top level, found `clock`

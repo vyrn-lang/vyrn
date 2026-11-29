@@ -10,7 +10,7 @@ Type::Mask32x4	4	1	6	1	0	0	12
 Type::Mask64x2	4	1	7	1	0	0	13
 Type::Bool	23	1	29	7	0	1	61
 Type::Str	28	1	75	15	1	2	122
-Type::Unit	18	1	16	10	2	0	47
+Type::Unit	18	1	16	10	1	0	46
 Type::Named	37	2	12	23	10	5	89
 Type::Union	2	1	0	6	0	0	9
 Type::Record	10	1	6	24	1	4	46
@@ -29,10 +29,10 @@ Type::SmallArray	13	2	21	7	2	1	46
 Type::ConstInt	2	1	0	1	0	0	4
 Type::Map	15	1	21	10	8	2	57
 Type::Stream	13	1	9	4	2	0	29
-Type::Task	7	1	2	5	1	0	16
+Type::Task	7	1	2	5	0	0	15
 Type::Logger	0	1	3	1	3	0	8
 Type::Fn	21	3	21	14	1	0	60
 Type::Lazy	5	1	2	9	0	0	17
 Type::Never	2	2	2	3	1	0	10
 Type::Err	81	1	0	3	0	0	85
-all	452	52	418	279	59	26	1286
+all	452	52	418	279	57	26	1284

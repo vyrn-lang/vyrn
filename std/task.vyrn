@@ -5,6 +5,40 @@
 
 import { arenaSwap, regionExit, free } from "std/runtime"
 
+/// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
+/// one to call.
+intrinsic fn hostSleep(ms: Int64) effects waits
+
+/// Tells the host to drop operation `id`, whose wait was cancelled.
+intrinsic fn hostCancel(id: Int64)
+
+/// Tells the host that the task it started as `task` ended: status 0 with
+/// `result`, or 1 cancelled.
+intrinsic fn hostDone(task: Int64, status: Int32, result: Int64)
+
+/// The run queue's id of the task `t`.
+intrinsic fn taskId<T>(t: Task<T>) -> Int64
+
+/// The result of the task `t`, which returned, and its block freed.
+intrinsic fn taskTake<T>(t: consume Task<T>) -> T
+
+/// Frees the block of the task `t`, which ended, and its result when it
+/// returned.
+intrinsic fn taskFree<T>(t: consume Task<T>, returned: Bool)
+
+/// Gives the block of the task `t`, which runs, to its root, which frees it
+/// when the task ends.
+intrinsic fn taskLeave<T>(t: consume Task<T>)
+
+/// Waits until the run queue delivers its operation `op`, which no host
+/// starts.
+intrinsic fn taskWait(op: Int64) effects waits
+
+/// One more step of the task `root` started, whose frame is at `frame`: 0
+/// when it ended, 1 when it was cancelled, else its frame. It runs the task's
+/// code, which may trap.
+intrinsic fn hostResume(root: Int32, frame: Int32) -> Int32 effects trap
+
 /// Waits while the host runs other tasks, until `ms` milliseconds after the
 /// deadline of the wake this task runs in, or after the start of the program
 /// or of the request: the time the task computes before it counts against it.

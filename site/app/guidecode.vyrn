@@ -3,6 +3,7 @@ import { startsWith } from "std/strpred"
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 type Block = { id: String, src: String, names: Array<String>, playable: Bool }
 

@@ -7,6 +7,7 @@ import { syntax } from "std/syntax"
 import { Json, JsonField, emit } from "std/json"
 import { lines } from "std/strings"
 import { grammarWordStart, grammarHead, grammarTarget } from "std/grammar"
+import { readFile } from "std/fs"
 
 /// The lines of the grammar at `path`, none when it does not read.
 gen fn grammarLines(path: String) -> Array<String> {

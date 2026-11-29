@@ -1043,7 +1043,7 @@ pub struct Function {
     /// supplies. The link moves it to [`Program::intrinsics`]; a call to it is
     /// typed by this signature and emitted from the emitter's one table.
     pub is_intrinsic: bool,
-    /// The words of the `effects` clause, as written; empty without one.
+    /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
 }

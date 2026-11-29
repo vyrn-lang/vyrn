@@ -401,10 +401,11 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
                 .chain(&b.gen_route)
                 .map(|f| (b.name, Spec::Routes(*f)))
         });
-        specs
-            .chain(routes)
-            .chain(prelude::intrinsic_ops())
-            .collect()
+        let ops = prelude::intrinsic_ops().iter().flat_map(|o| {
+            let gen = o.gen_route.map(|g| (o.name, Spec::Routes(g)));
+            std::iter::once((o.name, o.spec.clone())).chain(gen)
+        });
+        specs.chain(routes).chain(ops).collect()
     })
 }
 
@@ -5352,7 +5353,15 @@ impl<'a> Builder<'a> {
         match e {
             // A call that forwards none of its arguments builds its result
             // afresh (`xs[j].copy()`), whatever it reads.
-            Expr::Call { name, .. } if !mc::call_may_forward(name, &self.own.place_names) => true,
+            Expr::Call { name, .. }
+                if !mc::call_may_forward(
+                    name,
+                    &self.own.place_names,
+                    self.program.intrinsics(),
+                ) =>
+            {
+                true
+            }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
                 let is_root_read = match a {
                     Expr::Var { name: v, .. } => v == root,
@@ -5361,7 +5370,7 @@ impl<'a> Builder<'a> {
                 if !is_root_read {
                     return self.read_only_mentions(a, root, out);
                 }
-                if !mc::call_may_forward(name, &self.own.place_names) {
+                if !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics()) {
                     true
                 } else if self.declares(name)
                     && !name.starts_with('@')

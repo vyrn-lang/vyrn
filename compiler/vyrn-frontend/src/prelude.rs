@@ -455,9 +455,7 @@ impl Builtin {
 
 /// The rows. Completion offers a shape's methods in this order.
 fn table() -> Vec<Builtin> {
-    use crate::effects::Effect::{
-        Args, FsList, FsRead, FsWrite, GenOnly, Net, ReadInput, Serve, Trap, Waits, WriteOutput,
-    };
+    use crate::effects::Effect::{Args, GenOnly, ReadInput, Serve, Trap, WriteOutput};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
     use Type::{Bool, Float, Int, Str, Unit};
@@ -466,7 +464,6 @@ fn table() -> Vec<Builtin> {
     let arr = |e: Type| Type::Array(Box::new(e));
     let opt = |e: Type| Type::option(e);
     let stm = |e: Type| Type::Stream(Box::new(e));
-    let task = |e: Type| Type::Task(Box::new(e));
     let u8_ = || Type::IntN {
         bits: 8,
         signed: false,
@@ -976,90 +973,6 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Effect(Unit))
             .effect(Serve)
             .hover("serveStream(stream) -> Unit \u{2014} hand a `Stream<String>` of encoded frames to the serving host, which writes each one and closes the stream the first time a write fails; `std/http`'s `sse` is the one to call"),
-        // The host waits: `std/task`'s `sleep` and `std/fetch`'s `fetch` are the callers.
-        b("hostSleep")
-            .sig(row("hostSleep", &[], &[("ms", Read, Int)], Unit, &[]))
-            .spec(Spec::HostWait(Unit))
-            .effect(Waits)
-            .home("std/task")
-            .hover("hostSleep(ms) -> Unit \u{2014} wait `ms` milliseconds while the host runs other tasks; only `std/task` may call it, and `sleep` is the one to call"),
-        b("hostFetch")
-            .sig(row("hostFetch", &[], &[("request", Read, Str)], Str, &[]))
-            .spec(Spec::HostWait(Str))
-            .effect(Net)
-            .fresh()
-            .home("std/fetch")
-            .hover("hostFetch(request) -> String \u{2014} send a packed request and wait for the packed reply while the host runs other tasks; only `std/fetch` may call it, and `fetch` is the one to call"),
-        // The host drops the operation of a cancelled wait:
-        // `std/task`'s run queue is the one caller.
-        b("hostCancel")
-            .sig(row("hostCancel", &[], &[("id", Read, Int)], Unit, &[]))
-            .spec(Spec::Effect(Unit))
-            .home("std/task")
-            .hover("hostCancel(id) -> Unit \u{2014} tell the host to drop operation `id`, whose wait was cancelled; only `std/task`'s run queue calls it"),
-        // The host learns that a task it started ended:
-        // `std/task`'s run queue is the one caller.
-        b("hostDone")
-            .sig(row(
-                "hostDone",
-                &[],
-                &[("task", Read, Int), ("status", Read, i32_.clone()), ("result", Read, Int)],
-                Unit,
-                &[],
-            ))
-            .spec(Spec::Effect(Unit))
-            .home("std/task")
-            .hover("hostDone(task, status, result) -> Unit \u{2014} tell the host that the task it started as `task` ended: 0 with `result`, or 1 cancelled; only `std/task`'s run queue calls it"),
-        // A task's block, which `fork` allocates: `std/task` is the one caller, and reads
-        // the task's state before it takes or frees one.
-        b("taskId")
-            .sig(row("taskId", &["T"], &[("t", Read, task(t()))], Int, &[]))
-            .spec(Spec::Tasks)
-            .home("std/task")
-            .hover("taskId(t) -> Int64 \u{2014} the run queue's id of the task `t`; only `std/task` calls it"),
-        b("taskTake")
-            .sig(row("taskTake", &["T"], &[("t", Consume, task(t()))], t(), &[]))
-            .spec(Spec::Tasks)
-            .fresh()
-            .home("std/task")
-            .hover("taskTake(t) -> T \u{2014} the result of the task `t`, which returned, and its block freed; only `std/task` calls it"),
-        b("taskFree")
-            .sig(row(
-                "taskFree",
-                &["T"],
-                &[("t", Consume, task(t())), ("returned", Read, Bool)],
-                Unit,
-                &[],
-            ))
-            .spec(Spec::Tasks)
-            .home("std/task")
-            .hover("taskFree(t, returned) -> Unit \u{2014} free the block of the task `t`, which ended, and its result when it returned; only `std/task` calls it"),
-        b("taskLeave")
-            .sig(row("taskLeave", &["T"], &[("t", Consume, task(t()))], Unit, &[]))
-            .spec(Spec::Tasks)
-            .home("std/task")
-            .hover("taskLeave(t) -> Unit \u{2014} give the block of the task `t`, which runs, to its root, which frees it when the task ends; only `std/task` calls it"),
-        // A wait on one of the run queue's own operations, which no host starts.
-        b("taskWait")
-            .sig(row("taskWait", &[], &[("op", Read, Int)], Unit, &[]))
-            .spec(Spec::HostWait(Unit))
-            .effect(Waits)
-            .home("std/task")
-            .hover("taskWait(op) -> Unit \u{2014} wait until the run queue delivers its operation `op`; only `std/task` calls it"),
-        // A step of a task the host started: `std/task`'s run queue is the one caller.
-        // It runs the task's code, which may trap.
-        b("hostResume")
-            .sig(row(
-                "hostResume",
-                &[],
-                &[("root", Read, i32_.clone()), ("frame", Read, i32_.clone())],
-                i32_.clone(),
-                &[],
-            ))
-            .spec(Spec::Resumes)
-            .effect(Trap)
-            .home("std/task")
-            .hover("hostResume(root, frame) -> Int32 \u{2014} one more step of the task `root` started, whose frame is at `frame`: 0 when it ended, 1 when it was cancelled, else its frame; only `std/task`'s run queue calls it"),
         // The argument is an address, so nothing is consumed; the result's
         // stream type carries the disposal obligation.
         b("unboxStream").takes(&[1], takes_one)
@@ -1123,97 +1036,10 @@ fn table() -> Vec<Builtin> {
             .sig(row("readLine", &[], &[], opt(Str), &[]))
             .route("runtime$readLineV")
             .effect(ReadInput),
-        b("readFile")
-            .sig(row(
-                "readFile",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(Str, Str),
-                &[],
-            ))
-            .route("runtime$readFileV")
-            .gen_route("runtime$readFileGenV")
-            .effect(FsRead),
-        b("readFileBytes")
-            .sig(row(
-                "readFileBytes",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(arr(u8_()), Str),
-                &[],
-            ))
-            .route("runtime$readFileBytesV")
-            .gen_route("runtime$readFileBytesGenV")
-            .effect(FsRead),
-        b("writeFile")
-            .sig(row(
-                "writeFile",
-                &[],
-                &[("p", Read, Str), ("s", Read, Str)],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$writeFileV")
-            .effect(FsWrite),
-        b("writeFileBytes")
-            .sig(row(
-                "writeFileBytes",
-                &[],
-                &[("p", Read, Str), ("b", Read, arr(u8_()))],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$writeFileBytesV")
-            .effect(FsWrite),
         b("writeStdout")
             .sig(row("writeStdout", &[], &[("b", Read, arr(u8_()))], Unit, &[]))
             .route("runtime$writeStdoutV")
             .effect(WriteOutput),
-        b("renameFile")
-            .sig(row(
-                "renameFile",
-                &[],
-                &[("from", Read, Str), ("to", Read, Str)],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$renameFileV")
-            .effect(FsWrite),
-        b("fsyncFile")
-            .sig(row(
-                "fsyncFile",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$fsyncFileV")
-            .effect(FsWrite),
-        // Generation-time calls; the rows name their types for the declared
-        // reading inside a `gen fn`. `listDirKinds` is `listDir` with a
-        // trailing `/` on each directory entry.
-        b("listDir")
-            .sig(row(
-                "listDir",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(arr(Str), Str),
-                &[],
-            ))
-            .route("runtime$listDirV")
-            .gen_route("runtime$listDirGenV")
-            .effect(FsList),
-        b("listDirKinds")
-            .sig(row(
-                "listDirKinds",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(arr(Str), Str),
-                &[],
-            ))
-            .route("runtime$listDirKindsV")
-            .gen_route("runtime$listDirKindsGenV")
-            .effect(FsList),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath")
@@ -1385,11 +1211,94 @@ pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
     rows.find(|(n, _)| *n == internal).map(|(_, c)| *c)
 }
 
-/// The machine operation of each `intrinsic fn`, by its name: the emitter's
-/// one table of them (`vyrn_lower::core::builtin_rows`). The std declaration
-/// is the call's signature, doc and effects; the row is what the call emits.
-pub fn intrinsic_ops() -> [(&'static str, Spec); 2] {
-    [("print", Spec::Renders(Type::Unit)), ("panic", Spec::Traps)]
+/// The machine operation of one `intrinsic fn`: the row of the emitter's one
+/// table of them ([`intrinsic_ops`]).
+pub struct IntrinsicOp {
+    /// The declaration's linked name: `std/task` and `std/fs` link theirs as
+    /// `task$name` and `fs$name`.
+    pub name: &'static str,
+    /// What the call emits; [`Spec::Routes`] names the `std/runtime` function
+    /// a run calls.
+    pub spec: Spec,
+    /// The function a generator host calls instead, which reads through the
+    /// loader's resolver; `None` where the run's route serves both.
+    pub gen_route: Option<&'static str>,
+}
+
+impl IntrinsicOp {
+    /// The route a call takes on a host: the generator's where one is
+    /// written, else the run's. `None` for an operation that is no route.
+    pub fn route(&self, gen_host: bool) -> Option<&'static str> {
+        let run = match self.spec {
+            Spec::Routes(r) => Some(r),
+            _ => None,
+        };
+        self.gen_route.filter(|_| gen_host).or(run)
+    }
+}
+
+/// The machine operation of each `intrinsic fn`, by its linked name: the
+/// emitter's one table of them (`vyrn_lower::core::builtin_rows`). The std
+/// declaration is the call's signature, doc and effects; the row is what the
+/// call emits.
+pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
+    static OPS: OnceLock<Vec<IntrinsicOp>> = OnceLock::new();
+    OPS.get_or_init(|| {
+        use Type::{Str, Unit};
+        let op = |name, spec| IntrinsicOp {
+            name,
+            spec,
+            gen_route: None,
+        };
+        let routed = |name, run, gen_route| IntrinsicOp {
+            name,
+            spec: Spec::Routes(run),
+            gen_route,
+        };
+        vec![
+            op("print", Spec::Renders(Unit)),
+            op("panic", Spec::Traps),
+            op("task$hostSleep", Spec::HostWait(Unit)),
+            op("hostFetch", Spec::HostWait(Str)),
+            op("task$hostCancel", Spec::Effect(Unit)),
+            op("task$hostDone", Spec::Effect(Unit)),
+            op("task$taskId", Spec::Tasks),
+            op("task$taskTake", Spec::Tasks),
+            op("task$taskFree", Spec::Tasks),
+            op("task$taskLeave", Spec::Tasks),
+            op("task$taskWait", Spec::HostWait(Unit)),
+            op("task$hostResume", Spec::Resumes),
+            routed(
+                "fs$readFile",
+                "runtime$readFileV",
+                Some("runtime$readFileGenV"),
+            ),
+            routed(
+                "fs$readFileBytes",
+                "runtime$readFileBytesV",
+                Some("runtime$readFileBytesGenV"),
+            ),
+            routed("fs$writeFile", "runtime$writeFileV", None),
+            routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
+            routed("fs$renameFile", "runtime$renameFileV", None),
+            routed("fs$fsyncFile", "runtime$fsyncFileV", None),
+            routed(
+                "fs$listDir",
+                "runtime$listDirV",
+                Some("runtime$listDirGenV"),
+            ),
+            routed(
+                "fs$listDirKinds",
+                "runtime$listDirKindsV",
+                Some("runtime$listDirKindsGenV"),
+            ),
+        ]
+    })
+}
+
+/// The row of [`intrinsic_ops`] for the intrinsic `name`, by its linked name.
+pub fn intrinsic_op(name: &str) -> Option<&'static IntrinsicOp> {
+    intrinsic_ops().iter().find(|o| o.name == name)
 }
 
 /// Every builtin, in [`table`]'s order.
@@ -1807,17 +1716,9 @@ mod tests {
             ("schemaOf", "Schema"),
             ("args", "Array<String>"),
             ("readLine", "Option<String>"),
-            ("readFile", "Result<String, String>"),
-            ("readFileBytes", "Result<Array<UInt8>, String>"),
-            ("writeFile", "Result<Bool, String>"),
-            ("writeFileBytes", "Result<Bool, String>"),
             ("writeStdout", "Unit"),
-            ("renameFile", "Result<Bool, String>"),
-            ("fsyncFile", "Result<Bool, String>"),
             ("stringFromBytes", "Result<String, String>"),
             ("stringOf", "Option<String>"),
-            ("listDir", "Result<Array<String>, String>"),
-            ("listDirKinds", "Result<Array<String>, String>"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),
             ("contractOf", "ContractInfo"),

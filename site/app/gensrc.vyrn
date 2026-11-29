@@ -3,6 +3,7 @@ import { join } from "std/code"
 import { substring } from "std/strings"
 import { endsWith } from "std/strpred"
 import { assertEq } from "std/assert"
+import { listDir } from "std/fs"
 
 /// `items` as an array literal of strings.
 export gen fn quotedList(items: Array<String>) -> Code {

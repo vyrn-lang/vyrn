@@ -324,6 +324,7 @@ fn sqlSlice(s: String, from: Int64, to: Int64) -> String {
         Err(e) => "",
     }
 }
+import { readFile } from "std/fs"
 "#;
 
 const SQL_APP: &str = r#"import { sqlHints } from "./sql_hints"

@@ -21,7 +21,6 @@ use vyrn_frontend::rules::{rule, DeclName, Rule};
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
     atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Mark, Walked,
-    GEN_ATOM_OVERRIDES,
 };
 
 /// The callee names with no effect of their own and no body to judge: a
@@ -710,7 +709,7 @@ pub fn reaches(
         }
     };
 
-    let externs = floor::extern_imports(program);
+    let externs = floor::declared_carriers(program);
     let spells = |e: &vyrn_frontend::ast::Expr| -> Vec<floor::Capability> {
         let mut e = e.clone();
         let mut found: Vec<floor::Capability> = Vec::new();

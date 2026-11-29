@@ -10,3 +10,4 @@ export gen fn badCopy(path: String) -> Code {
     return codeAt(path, 1, 1, "export fn forged() -> Int64 { return 0 }")
 }
 import { panic } from "std/assert"
+import { readFile } from "std/fs"

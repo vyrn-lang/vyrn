@@ -19,6 +19,7 @@ const STD: &[(&str, &str)] = &[
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
+    ("std/fs.vyrn", include_str!("../../../std/fs.vyrn")),
     ("std/bench.vyrn", include_str!("../../../std/bench.vyrn")),
     ("std/cli.vyrn", include_str!("../../../std/cli.vyrn")),
     ("std/code.vyrn", include_str!("../../../std/code.vyrn")),
@@ -269,7 +270,7 @@ fn rename_file_over_existing_replaces() {
     let src = format!(
         "fn main() -> Int64 {{ \
                  return match renameFile(\"{src_path}\", \"{dst}\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }}"
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ renameFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(&dst).unwrap(), "NEW");
@@ -290,7 +291,7 @@ fn write_atomic_replaces_and_leaves_no_tmp() {
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"BRANDNEW\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }}"
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ writeFile, renameFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(path.as_str()).unwrap(), "BRANDNEW");
@@ -314,7 +315,7 @@ fn write_atomic_failed_temp_leaves_target_unchanged() {
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"CLOBBERED\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }}"
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ writeFile, renameFile }} from \"std/fs\""
     );
     // The write reports failure...
     assert_eq!(run(&src).unwrap(), 0);
@@ -363,7 +364,7 @@ fn read_file_rejects_invalid_utf8_and_nul_canonically() {
                  let b = msgOf(readFile(\"{nul}\")) \
                  if a != \"`{bad}` is not valid UTF-8\" {{ return 1 }} \
                  if b != \"`{nul}` contains a NUL byte\" {{ return 2 }} \
-                 return 0 }}"
+                 return 0 }} import {{ readFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 0);
     let _ = std::fs::remove_file(&bad);
@@ -393,7 +394,7 @@ fn read_file_bytes_reads_binary() {
                  return match readFileBytes(\"{path}\") {{ \
                      Ok(b) => b.length, \
                      Err(e) => -1, \
-                 }} }}"
+                 }} }} import {{ readFileBytes }} from \"std/fs\""
     );
     // Binary read: NUL and invalid-UTF-8 bytes are fine, all 5 come back.
     assert_eq!(run(&src).unwrap(), 5);

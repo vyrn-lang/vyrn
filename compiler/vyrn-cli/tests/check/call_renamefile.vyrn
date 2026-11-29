@@ -1,1 +1,2 @@
 fn main() -> Int64 { let r = renameFile("a") return 0 }
+import { renameFile } from "std/fs"

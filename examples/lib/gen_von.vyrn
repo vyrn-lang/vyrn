@@ -11,6 +11,7 @@
 
 import { parseVon, toVon, Von, VonDoc, VonField } from "std/von"
 import { panic } from "std/assert"
+import { readFile } from "std/fs"
 
 export gen fn vonModule(path: String) -> Code {
     let src = match readFile(path) {

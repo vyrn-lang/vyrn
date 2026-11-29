@@ -203,7 +203,7 @@ Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
            / &(('read' / 'modify') (ident / '(' / 'fn')) ^FreeFnCapability(name=name)!
            / Type )
 
-Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)? Effects?
+Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
          ( ?exported (&'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
 // A function the machine supplies: a signature, a doc, the clause a call assumes and the
 // effects a call has. Its name is no DeclName, so it answers to no method spelling: the

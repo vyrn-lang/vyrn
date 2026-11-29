@@ -401,7 +401,26 @@ pub fn norm(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
-/// `src` with one import of each of `print`, `panic`, `assert` and `assertEq`
+/// The std functions [`with_imports`] imports, by module.
+const STD_IMPORTS: &[(&str, &[&str])] = &[
+    ("std/io", &["print"]),
+    ("std/assert", &["panic", "assert", "assertEq"]),
+    (
+        "std/fs",
+        &[
+            "readFile",
+            "readFileBytes",
+            "writeFile",
+            "writeFileBytes",
+            "renameFile",
+            "fsyncFile",
+            "listDir",
+            "listDirKinds",
+        ],
+    ),
+];
+
+/// `src` with one import from each module of [`STD_IMPORTS`] of the functions
 /// it calls, after its last line. For a program a test assembles from pieces,
 /// some of which import these already: each such import line is blanked, so
 /// no line a test names moves.
@@ -410,19 +429,15 @@ pub fn with_imports(src: &str) -> String {
     let ours = |l: &str| {
         let l = l.trim();
         l.starts_with("import {")
-            && (l.ends_with("from \"std/io\"") || l.ends_with("from \"std/assert\""))
+            && (STD_IMPORTS.iter()).any(|(m, _)| l.ends_with(&format!("from \"{m}\"")))
     };
     let held: Vec<&str> = src.lines().filter(|l| ours(l)).map(str::trim).collect();
     let once = (held.iter()).all(|l| held.iter().filter(|m| *m == l).count() == 1);
+    let names = || STD_IMPORTS.iter().flat_map(|(_, ns)| ns.iter());
     if once
-        && ["print(", "panic(", "assert(", "assertEq("]
-            .iter()
-            .all(|c| {
-                !src.contains(c)
-                    || src
-                        .lines()
-                        .any(|l| ours(l) && l.contains(&c[..c.len() - 1]))
-            })
+        && names().all(|n| {
+            !src.contains(&format!("{n}(")) || src.lines().any(|l| ours(l) && l.contains(*n))
+        })
     {
         return src.to_string();
     }
@@ -432,18 +447,14 @@ pub fn with_imports(src: &str) -> String {
         .join("\n");
     let calls = |n: &str| out.contains(&format!("{n}("));
     let mut tail = String::new();
-    if calls("print") {
-        tail.push_str("import { print } from \"std/io\"\n");
-    }
-    let held: Vec<&str> = ["panic", "assert", "assertEq"]
-        .into_iter()
-        .filter(|n| calls(n))
-        .collect();
-    if !held.is_empty() {
-        tail.push_str(&format!(
-            "import {{ {} }} from \"std/assert\"\n",
-            held.join(", ")
-        ));
+    for (module, ns) in STD_IMPORTS {
+        let held: Vec<&str> = ns.iter().copied().filter(|n| calls(n)).collect();
+        if !held.is_empty() {
+            tail.push_str(&format!(
+                "import {{ {} }} from \"{module}\"\n",
+                held.join(", ")
+            ));
+        }
     }
     if !tail.is_empty() {
         out.push_str(if out.ends_with('\n') { "" } else { "\n" });

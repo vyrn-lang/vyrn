@@ -8,6 +8,7 @@ import { report, Severity } from "std/diag"
 import { isAccount } from "./calc"
 import * as ledger from syntax("./calc.syntax")
 import * as reported from syntaxReport("./calc.syntax")
+import { readFile } from "std/fs"
 
 /// A 1-based line and column.
 type Place = { line: Int64, col: Int64 }

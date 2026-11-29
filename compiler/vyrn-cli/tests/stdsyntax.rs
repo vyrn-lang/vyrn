@@ -63,6 +63,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from "std/io"
+import { readFile } from "std/fs"
 "#;
 
 #[test]

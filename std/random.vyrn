@@ -15,7 +15,7 @@ export type Rng = { state: UInt64 }
 export type Draw = { value: Int64, rng: Rng }
 
 /// The host CSPRNG; honours `VYRN_FIXED_SEED` under the parity harness.
-extern fn hostRandomSeed() -> Int64 effects random
+intrinsic fn hostRandomSeed() -> Int64 effects random
 
 /// An unpredictable seed from the host CSPRNG. A host effect, so generators and
 /// comptime code cannot call it.

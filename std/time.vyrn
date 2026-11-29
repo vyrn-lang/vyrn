@@ -13,11 +13,11 @@ export type Instant = Int64 where value >= 0
 export type Civil = { year: Int64, month: Int64, day: Int64 }
 
 /// The host clock, implemented by the runtime shim; honours `VYRN_FIXED_TIME`.
-extern fn hostNowMillis() -> Int64 effects clock
+intrinsic fn hostNowMillis() -> Int64 effects clock
 
 /// Monotonic nanoseconds with no epoch meaning. Under `VYRN_FIXED_TIME` it
 /// returns a fixed base plus a deterministic per-call increment.
-extern fn hostMonotonicNanos() -> Int64 effects clock
+intrinsic fn hostMonotonicNanos() -> Int64 effects clock
 
 /// The current wall-clock instant.
 export fn now() -> Instant {

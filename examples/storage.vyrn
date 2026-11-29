@@ -2,6 +2,7 @@
 
 import { writeAtomic } from "std/storage"
 import { print } from "std/io"
+import { readFile, fsyncFile } from "std/fs"
 
 type Config = { version: Int64, name: String }
 

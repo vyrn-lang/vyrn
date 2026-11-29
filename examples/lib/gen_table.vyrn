@@ -17,6 +17,7 @@
 
 import { report, reportHere, Severity } from "std/diag"
 import { joinWith, substring, trim } from "std/strings"
+import { readFile } from "std/fs"
 
 export gen fn table(path: String) -> Code {
     let text = match readFile(path) {

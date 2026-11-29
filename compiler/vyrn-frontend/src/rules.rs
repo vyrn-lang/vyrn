@@ -10,7 +10,7 @@ use crate::diagnostics::menu;
 use crate::types::{FALLIBLE, SHOW, SHOW_SHOW};
 
 const HINT: &str = "generators run at compile time: they may not use `extern`, \
-                    module state, `print`, `writeFile`, `readLine`, `args`, `readFileBytes`, \
+                    module state, `print`, `writeFile`, `readLine`, `args`, \
                     the clock, entropy, or logging sinks";
 
 macro_rules! rules {
@@ -1005,10 +1005,6 @@ rules! {
         "`intrinsic fn {name}` is declared outside std: only a std module may \
         declare a function the machine supplies"
         fix "declare `{name}` with a body";
-    EffectsOutsideStd { name }
-        "`extern fn {name}` declares its effects outside std: only a std \
-        module may say what a host call does"
-        fix "drop the `effects` clause; the call is a host import";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
     IntUnsized {}
         "`Int` has no size; write `Int64` (or `Int8`/`Int16`/`Int32`, \

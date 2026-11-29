@@ -159,46 +159,56 @@ pub struct Carried {
     pub judged: bool,
 }
 
-/// Returns the host imports `program` declares: each `extern fn` without an
-/// `effects` clause.
-///
-/// A std extern that declares its effects (`hostNowMillis`) is no host import:
-/// the runtime implements it on every target. An `export extern fn` has a
-/// body and is an ordinary function a page may also call.
-pub fn extern_imports(program: &Program) -> std::collections::HashSet<String> {
-    program
-        .functions
-        .iter()
-        .filter(|f| f.is_extern && f.effects.is_empty())
-        .map(|f| f.name.clone())
+/// Returns the capability each bodiless declaration of `program` carries: a
+/// host import `extern`, and an intrinsic the first capability its `effects`
+/// clause names (`hostFetch`, `net`). An `export extern fn` has a body and is an ordinary
+/// function a page may also call.
+pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
+    (program.functions.iter().chain(program.intrinsics()))
+        .filter_map(|f| {
+            let cap = match f.is_extern {
+                true => Some(Capability::Extern),
+                false => (f.effects.iter())
+                    .filter_map(|w| crate::effects::Effect::of_word(w))
+                    .find_map(Capability::of),
+            };
+            Some((f.name.clone(), cap?))
+        })
         .collect()
 }
 
 /// Returns the capability a call to `name` carries: the one reading of a call
 /// site, shared by [`carried`] and `vyrn_lower::effects::reaches`. A builtin
-/// carries its lattice row; a call to a host import carries `extern`.
-/// `externs` is [`extern_imports`] of the program the call is in.
-pub fn call_carrier(name: &str, externs: &std::collections::HashSet<String>) -> Option<Capability> {
+/// carries its lattice row, and a declaration what `declared` gives it:
+/// [`declared_carriers`] of the program the call is in.
+pub fn call_carrier(
+    name: &str,
+    declared: &std::collections::HashMap<String, Capability>,
+) -> Option<Capability> {
     if let Some(c) = crate::effects::atom(name).and_then(Capability::of) {
         return Some(c);
     }
-    externs.contains(name).then_some(Capability::Extern)
+    declared.get(name).copied()
 }
 
-/// Returns every capability `program` carries, in a stable order.
+/// Returns every capability `program` carries, in a stable order. `declared`
+/// is [`declared_carriers`] over every module of the load, because a call to
+/// `std/fs`'s `readFile` sits in a module that does not declare it.
 ///
 /// The `&mut` belongs to [`crate::project::walk_block`], the frontend's one
 /// exhaustive expression walk; nothing here changes a node. A `gen fn` body
 /// runs at generation time and never enters the artifact, and `test` and
 /// `bench` blocks are never built, so neither is scanned.
-pub fn carried(program: &mut Program) -> Vec<Carried> {
-    let externs = extern_imports(program);
+pub fn carried(
+    program: &mut Program,
+    declared: &std::collections::HashMap<String, Capability>,
+) -> Vec<Carried> {
     let visit = |e: &mut crate::ast::Expr, out: &mut Vec<Carried>| {
         let col = e.col();
         let crate::ast::Expr::Call { name, line, .. } = e else {
             return;
         };
-        if let Some(cap) = call_carrier(name, &externs) {
+        if let Some(cap) = call_carrier(name, declared) {
             out.push(Carried {
                 cap,
                 carrier: name.clone(),
@@ -497,7 +507,9 @@ mod tests {
     }
 
     fn caps(src: &str) -> Vec<(Capability, String)> {
-        carried(&mut program(src))
+        let mut p = program(src);
+        let declared = declared_carriers(&p);
+        carried(&mut p, &declared)
             .into_iter()
             .map(|c| (c.cap, c.carrier))
             .collect()
@@ -506,16 +518,13 @@ mod tests {
     #[test]
     fn every_carrier_in_the_vocabulary() {
         assert_eq!(
-            caps("fn f() -> Int64 {\n    match readFile(\"a\") { Ok(s) => 0, Err(e) => 1 }\n}"),
+            caps(
+                "intrinsic fn readFile(p: String) -> Result<String, String> effects fsRead\n\
+                 fn f() -> Int64 {\n    match readFile(\"a\") { Ok(s) => 0, Err(e) => 1 }\n}"
+            ),
             vec![(Capability::Fs, "readFile".into())]
         );
         for (src, want) in [
-            ("writeFile(\"a\", \"b\")", Capability::Fs),
-            ("readFileBytes(\"a\")", Capability::Fs),
-            ("renameFile(\"a\", \"b\")", Capability::Fs),
-            ("fsyncFile(\"a\")", Capability::Fs),
-            ("listDir(\"a\")", Capability::Fs),
-            ("listDirKinds(\"a\")", Capability::Fs),
             ("readLine()", Capability::Stdin),
             ("args()", Capability::Args),
         ] {

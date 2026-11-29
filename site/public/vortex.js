@@ -442,7 +442,7 @@ export function vortexWidget(root) {
     const why = e.state ? "reads or writes module state" : "calls `print`", pure = !(e.gen && (e.print || e.state));
     text("[data-vx=fx-state]", pure ? "effects: " + set : "refused", !pure);
     text("[data-vx=fx-diag]", pure ? "vyrn check: ok; its effect set is " + set
-      : `\`gen fn table\` is not comptime-pure: it ${why} (generators run at compile time: they may not use \`extern\`, module state, \`print\`, \`writeFile\`, \`readLine\`, \`args\`, \`readFileBytes\`, the clock, entropy, or logging sinks)`, !pure);
+      : `\`gen fn table\` is not comptime-pure: it ${why} (generators run at compile time: they may not use \`extern\`, module state, \`print\`, \`writeFile\`, \`readLine\`, \`args\`, the clock, entropy, or logging sinks)`, !pure);
   }
   root.querySelectorAll("[data-op]").forEach((el) => {
     const g = ops[el.dataset.g];

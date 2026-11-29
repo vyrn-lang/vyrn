@@ -247,6 +247,14 @@ impl vyrn_frontend::loader::ModuleResolver for RemoteResolver {
             DiskResolver.read(resolved)
         }
     }
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        if vyrn_frontend::loader::is_remote(resolved) {
+            self.read_remote(resolved).map(String::into_bytes)
+        } else {
+            self.note(resolved);
+            DiskResolver.read_bytes(resolved)
+        }
+    }
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         // A remote key has no directory to enumerate. A directory's time
         // moves when an entry is created, removed or renamed.

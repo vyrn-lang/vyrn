@@ -368,16 +368,7 @@ pub const RESERVED: &[&str] = &[
     "unboxStream",
     "pullAt",
     "serveStream",
-    "hostSleep",
     "hostFetch",
-    "hostCancel",
-    "hostDone",
-    "hostResume",
-    "taskId",
-    "taskTake",
-    "taskFree",
-    "taskLeave",
-    "taskWait",
     "orderBefore",
     "Int64",
     "Int32",
@@ -7732,7 +7723,13 @@ impl<'p> FenceCx<'p> {
         }
         FenceCx {
             extern_refusals: (program.functions.iter().chain(program.intrinsics()))
-                .filter_map(|f| Some((f.name.as_str(), crate::effects::decl_gen_refusal(f)?)))
+                .filter_map(|f| {
+                    let written = program.spellings.written(&f.name);
+                    Some((
+                        f.name.as_str(),
+                        crate::effects::decl_gen_refusal(f, written)?,
+                    ))
+                })
                 .collect(),
             globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,
@@ -8244,15 +8241,10 @@ mod tests {
     #[test]
     fn io_builtins_have_their_signatures() {
         // Types flow: args() -> Array<String>, readLine() -> Option<String>,
-        // readFile -> Result<String, String>, writeFile -> Result<Bool, String>,
-        // readFileBytes -> Result<Array<UInt8>, String>,
         // stringFromBytes(Array<UInt8>) -> Result<String, String>.
         let src = "fn main() -> Int64 { \
                        let a: Array<String> = args() \
                        let l: Option<String> = readLine() \
-                       let r: Result<String, String> = readFile(\"p\") \
-                       let w: Result<Bool, String> = writeFile(\"p\", \"c\") \
-                       let b: Result<Array<UInt8>, String> = readFileBytes(\"p\") \
                        let s: Result<String, String> = stringFromBytes(bytes(\"x\")) \
                        return a.length }";
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));

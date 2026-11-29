@@ -42,11 +42,13 @@ const RT_FILES: &[(&str, &str)] = &[
     ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
+    ("std/fs.vyrn", include_str!("../../../std/fs.vyrn")),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vyrn_frontend::prelude::{intrinsic_op, intrinsic_ops};
 
     /// A builtin row spells its route's reserved name in full, so [`routed_builtin`]
     /// returns a `&'static str`; a route naming a spelling the decl rename never
@@ -67,9 +69,19 @@ mod tests {
             }
             assert_eq!(routed_builtin(b.name, false), b.route);
         }
+        for o in intrinsic_ops() {
+            for reserved in o.route(false).iter().chain(&o.gen_route) {
+                let owners = (RT_MODULES.iter())
+                    .filter(|rt| reserved.starts_with(rt.prefix))
+                    .count();
+                assert_eq!(owners, 1, "`{}` routes to `{reserved}`", o.name);
+            }
+        }
         for rt in RT_MODULES {
             assert!(rt.prefix.ends_with('$'), "`{}` must end in `$`", rt.prefix);
-            for b in rt.desugared {
+            // An intrinsic's desugared spelling is its own call, whose row routes.
+            let builtins = rt.desugared.iter().filter(|b| intrinsic_op(b).is_none());
+            for b in builtins {
                 assert!(
                     routed_builtin(b, false).is_none(),
                     "`{b}` is a desugar, not a route"
@@ -1773,7 +1785,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
         let gen = "export gen fn consts(dir: String) -> Code { \
                        return match readFile(\"./data/n.txt\") { \
                            Ok(s) => vyrn\"export fn n() -> String { return \\{s} }\", \
-                           Err(e) => vyrn\"\" } }";
+                           Err(e) => vyrn\"\" } } import { readFile } from \"std/fs\"";
         let root = "import { consts } from \"./gen\" \
                     import { n } from consts(\"./data\") \
                     fn main() -> Int64 { return 0 }";
@@ -1819,7 +1831,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
                                return match listDir(dir) { \
                                    Ok(names) => vyrn\"export fn n() -> Int64 { return \\{names.length} }\", \
                                    Err(e) => vyrn\"export fn n() -> Int64 { return 0 - 1 }\", \
-                               } }";
+                               } } import { listDir } from \"std/fs\"";
     const COUNTER_ROOT: &str = "import { count } from \"./gen\" \
                                 import { n } from count(\"./data\") \
                                 fn main() -> Int64 { return n() }";
@@ -1886,7 +1898,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
                        let mut n = 0 \
                        if let Ok(names) = listDirKinds(dir) { \
                            for s in names { n = n + s.byteLength } } \
-                       return vyrn\"export fn n() -> Int64 { return \\{n} }\" }";
+                       return vyrn\"export fn n() -> Int64 { return \\{n} }\" } import { listDirKinds } from \"std/fs\"";
         let root = "import { kinds } from \"./gen\" \
                     import { n } from kinds(\"./data\") \
                     fn main() -> Int64 { return n() }";
@@ -1952,7 +1964,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
     fn generator_purity_violation_is_reported() {
         // A `gen fn` that writes a file fails the comptime-purity check.
         let gen = "export gen fn bad(d: String) -> Code { \
-                       let w = writeFile(\"x\", \"y\") return vyrn\"\" }";
+                       let w = writeFile(\"x\", \"y\") return vyrn\"\" } import { writeFile } from \"std/fs\"";
         let root = "import { bad } from \"./gen\" \
                     import { z } from bad(\"./d\") \
                     fn main() -> Int64 { return 0 }";
@@ -1967,7 +1979,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
         let gen = "export gen fn consts(dir: String) -> Code { \
                        return match readFile(dir + \"/n.txt\") { \
                            Ok(s) => vyrn\"export fn val() -> Int64 { return \\{Int64.parse(s) ?? 0} }\", \
-                           Err(e) => vyrn\"\" } }";
+                           Err(e) => vyrn\"\" } } import { readFile } from \"std/fs\"";
         let a = "import { consts } from \"../gen\" \
                  import * as g from consts(\"./data\") \
                  export fn na() -> Int64 { return g.val() }";
@@ -2037,7 +2049,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
         let gen = "export gen fn consts(dir: String) -> Code { \
                        return match readFile(dir + \"/n.txt\") { \
                            Ok(s) => vyrn\"export fn val() -> Int64 { return \\{Int64.parse(s) ?? 0} }\", \
-                           Err(e) => vyrn\"\" } }";
+                           Err(e) => vyrn\"\" } } import { readFile } from \"std/fs\"";
         let client = "import { consts } from \"../gen\" \
                       import { val } from consts(\"./data\") \
                       export fn na() -> Int64 { return val() }";
