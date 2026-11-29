@@ -1,0 +1,18 @@
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn need(x: Int64 where small(value)) -> Int64 {
+    return x
+}
+
+fn main() -> Int64 {
+    let a = 3
+    let mut i = 0
+    if small(a) {
+        while i < 3 where small(a) {
+            i = i + need(a)
+        }
+    }
+    return i
+}

@@ -714,6 +714,14 @@ rules! {
     FactConjunct { word }
         "`{word}` states a fact, which no run-time check decides, so it is joined to \
         its clause only by `&&`, never under `||` or `!`";
+    OpaqueConjunct { clause }
+        "`{clause}` is no comparison of integers, so no case of a `||` decides it: \
+        join it to its clause by `&&`";
+    OpaquePredicate { name, why }
+        "a `where` clause calls `{name}`, {why}: a clause calls only a function that \
+        takes `read` parameters and answers `Bool`";
+    OpaqueUnshown { clause, need }
+        "{need} needs `{clause}`, and nothing shows it holds here";
     FactOrder { word, ty }
         "`{word}<{ty}>(value)` names `{ty}`, which is no order: write an `Asc`, a `Desc`, \
         a `Then`, or a type parameter bound by `Order`";

@@ -8241,8 +8241,44 @@ struct Renamer<'a> {
     variants: &'a HashSet<String>,
 }
 
+/// Renames the calls of a clause and their type arguments through the map,
+/// as [`Renamer`] renames a body's: a clause calls a predicate by the name
+/// its module wrote. Its names are parameters, `value` and locals, which no
+/// map renames.
+struct ClauseCalls<'a>(&'a HashMap<String, String>);
+
+impl BodyVisitMut for ClauseCalls<'_> {
+    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        if let Expr::Call {
+            name, type_args, ..
+        } = e
+        {
+            let map = self.0;
+            let mut swap = |n: &mut String| {
+                if let Some(m) = map.get(n.as_str()) {
+                    n.clone_from(m);
+                }
+            };
+            type_args
+                .iter_mut()
+                .for_each(|t| type_heads_mut(t, &mut swap));
+            swap(name);
+        }
+        true
+    }
+}
+
 impl BodyVisitMut for Renamer<'_> {
     fn stmt(&mut self, s: &mut Stmt, locals: &HashSet<String>) {
+        if let Stmt::Let {
+            clause: Some(c), ..
+        }
+        | Stmt::While {
+            invariant: Some(c), ..
+        } = s
+        {
+            body_expr_mut(c, locals, &mut ClauseCalls(self.map));
+        }
         match s {
             Stmt::Let { ty: Some(t), .. } => rewrite_type(t, self.map),
             // An assignment target is a reference too: module state
@@ -8323,6 +8359,10 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
         for b in bounds.iter_mut() {
             *b = ren(rn.map, b);
         }
+    }
+    let clauses = (f.params.iter_mut()).filter_map(|p| p.clause.as_mut());
+    for c in clauses.chain(f.ret_clause.as_mut()) {
+        body_expr_mut(c, &HashSet::new(), &mut ClauseCalls(rn.map));
     }
     let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
     if let Some(b) = f.body.written_mut() {

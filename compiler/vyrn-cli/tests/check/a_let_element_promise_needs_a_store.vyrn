@@ -1,0 +1,6 @@
+fn main() -> Int64 {
+    let mut ys: Array<Int64> = [1]
+
+    let zs: Array<Int64> where value[0] == 3 = ys
+    return zs[0]
+}

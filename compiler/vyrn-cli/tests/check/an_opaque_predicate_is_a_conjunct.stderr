@@ -1,0 +1,1 @@
+an_opaque_predicate_is_a_conjunct.vyrn:5:0: `small(value)` is no comparison of integers, so no case of a `||` decides it: join it to its clause by `&&`

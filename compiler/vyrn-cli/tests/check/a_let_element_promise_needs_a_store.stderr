@@ -1,0 +1,1 @@
+a_let_element_promise_needs_a_store.vyrn:4:0: the promise of `zs` on line 4 needs `value[0] == 3`, and nothing shows it holds here

@@ -415,7 +415,7 @@ judgment. It calls `Facts::judge` on each body it built, before the judgment
 memo takes the body's verdict: the memo's declaration fingerprint holds every
 clause a fact verdict reads, so a served body keeps its fact refusals. A program
 that links no `std/order`, and a body that calls no function with a fact
-clause and no `before`, cost no allocation. The walk reads a body's rows:
+clause, no `before` and no opaque atom, cost no allocation. The walk reads a body's rows:
 an empty array literal, a move or store, `@push` (its obligation), `@pop`
 and its `Option` switch, `@copy`, a `before` call and the `if` on its
 answer, and calls with their requirements and guarantees or summaries. Any other write
@@ -432,6 +432,14 @@ summary of the instance it names, by function and type arguments. The memo
 keeps each body's summary (`movecheck::Judgment::summary`), so a body built
 again reads the summary of a callee the memo served. A loop's head is the greatest state
 that holds at entry and after every turn, within `fact_flow::ROUNDS` rounds.
+The same walk carries the opaque atoms of clauses (`core::check::Opaque`,
+from `core::check::opaques`, `Promise::opaque` and `Invariant::opaque`): a
+state holds a list of them over the body's names, gains one from a callee's
+result clause with the arguments in place of the parameters, from a
+parameter's clause at entry, from the `if` on a call of a function that
+answers `Bool`, and from a store `xs[i] = v`, and drops each one a write of a
+name it reads. A program without `std/order` is judged only where some
+clause states an opaque atom.
 No later pass reads a fact, and the check prover takes none as a premise.
 
 `movecheck.rs` states no rule. It orders refusals by source

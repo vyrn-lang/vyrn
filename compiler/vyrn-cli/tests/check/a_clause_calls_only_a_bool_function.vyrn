@@ -1,0 +1,11 @@
+fn twice(x: Int64) -> Int64 {
+    return x * 2
+}
+
+fn f(x: Int64 where twice(value)) -> Int64 {
+    return x
+}
+
+fn main() -> Int64 {
+    return f(1)
+}

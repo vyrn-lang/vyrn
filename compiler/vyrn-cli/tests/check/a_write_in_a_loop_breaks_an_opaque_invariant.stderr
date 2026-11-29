@@ -1,0 +1,2 @@
+a_write_in_a_loop_breaks_an_opaque_invariant.vyrn:13:0: the invariant of the loop on line 13 needs `small(a)`, and nothing shows it holds here
+a_write_in_a_loop_breaks_an_opaque_invariant.vyrn:14:0: the call to `need` needs `small(value)`, and nothing shows it holds here
