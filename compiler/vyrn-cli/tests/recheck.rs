@@ -323,17 +323,20 @@ fn corpus_edits_recheck_as_a_fresh_check() {
         let moved = (steps.iter().position(|e| e.what == "move every line"))
             .expect("the edits move every line");
         let rechecked = replay(&path, steps);
-        // The second edit is inside one body, so most bodies are replayed. A
-        // moved line moves no part of the world, so other modules' bodies are.
-        for (what, (checked, replayed)) in [
-            ("the body edit", rechecked[1]),
-            ("the moved line", rechecked[moved]),
-        ] {
-            assert!(
-                replayed > checked,
-                "{rel}, {what}: {checked} checked, {replayed} replayed"
-            );
-        }
+        // The second edit is inside one body, so most bodies are replayed.
+        let (checked, replayed) = rechecked[1];
+        assert!(
+            replayed > checked,
+            "{rel}, the body edit: {checked} checked, {replayed} replayed"
+        );
+        // A moved line moves no part of the world, so every body the root does
+        // not hold is replayed: all but the root's, which the move rechecks.
+        let all = checked + replayed;
+        let (checked, replayed) = rechecked[moved];
+        assert!(
+            replayed >= all - checked,
+            "{rel}, the moved line: {checked} checked, {replayed} replayed of {all}"
+        );
     }
 }
 

@@ -846,6 +846,7 @@ impl Recognizer<'_> {
                     && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = me._effects()?; true })
                 && ((
                 ({
                     let p0 = me.save();

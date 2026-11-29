@@ -1,0 +1,2 @@
+intrinsic fn tick() -> Int64 effects ticks
+fn main() -> Int64 { return tick() }

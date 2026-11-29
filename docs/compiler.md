@@ -463,8 +463,8 @@ no cycle.
 
 `vyrn_codegen::direct::compile` writes a self-contained `wasm32-wasi` module:
 its own memory, heap and runtime, importing only the WASI calls it makes and
-one `vyrn` import per `extern fn` (a host-boundary name such as the clock is
-served from WASI instead). `direct::wat` prints the same module as
+one `vyrn` import per `extern fn` (a std extern with an `effects` clause, such
+as the clock, is served from WASI instead). `direct::wat` prints the same module as
 text (`vyrn emit-wat`). `direct::compile_gen_host` compiles a generator: the
 same module plus the `vyrn_gen` imports, and `Code` as an `i64` handle.
 

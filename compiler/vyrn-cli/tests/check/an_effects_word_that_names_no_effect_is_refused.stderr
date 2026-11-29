@@ -1,0 +1,3 @@
+an_effects_word_that_names_no_effect_is_refused.vyrn:1:0: `intrinsic fn tick` is declared outside std: only a std module may declare a function the machine supplies
+  fix: declare `tick` with a body
+an_effects_word_that_names_no_effect_is_refused.vyrn:1:0: `ticks` in the `effects` of `tick` names no effect

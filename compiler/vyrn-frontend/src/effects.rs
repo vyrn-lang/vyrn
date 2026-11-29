@@ -171,13 +171,10 @@ impl std::fmt::Display for Effects {
 /// is pure.
 ///
 /// `extern` has no row: whoever builds the call graph resolves an `extern fn`
-/// declaration and asks [`extern_effect`]. A function the program declares
-/// under a host-boundary name is an ordinary function.
+/// declaration and asks [`declared`].
 const RUNTIME_ATOMS: &[(&str, Effect)] = &[
     ("runtime$malloc", Effect::Alloc),
-    ("mem$grow", Effect::Alloc),
     ("runtime$trap", Effect::Trap),
-    ("mem$trap", Effect::Trap),
 ];
 
 /// Every atom and its effect.
@@ -188,23 +185,15 @@ pub fn atoms() -> impl Iterator<Item = (&'static str, Effect)> {
         .chain(RUNTIME_ATOMS.iter().copied())
 }
 
-/// Returns the effect of a call to `f` if it is an `extern fn`: a
-/// host-boundary extern ([`crate::trap::HOST_EXTERNS`]) reads the clock or
-/// entropy, which the runtime implements on every target; any other is a
-/// host import. `None` for a function with a body.
-pub fn extern_effect(f: &crate::ast::Function) -> Option<Effect> {
-    let host = crate::trap::HOST_EXTERNS
-        .iter()
-        .find(|(n, ..)| *n == f.name);
-    f.is_extern
-        .then(|| host.map_or(Effect::Extern, |(.., e)| *e))
-}
-
-/// Returns the effects a call to the `intrinsic fn` `f` has, as its `effects`
-/// clause declares them; `None` for any other function. A word that names no
-/// effect is the checker's refusal and adds nothing here.
+/// Returns the effects a call to the bodyless declaration `f` has: its
+/// `effects` clause, or `extern` for an `extern fn` without one, a host import.
+/// `None` for a function with a body. A word that names no effect is the
+/// link's refusal and adds nothing here.
 pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
-    f.is_intrinsic.then(|| {
+    if f.is_extern && f.effects.is_empty() {
+        return Some(Effect::Extern.set());
+    }
+    (f.is_intrinsic || f.is_extern).then(|| {
         (f.effects.iter())
             .filter_map(|w| Effect::of_word(w))
             .fold(Effects::PURE, |s, e| s.join(e.set()))
@@ -277,13 +266,10 @@ pub fn gen_refusal(name: &str) -> Option<String> {
 }
 
 /// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
-/// `f`; `None` for a function with a body. Every extern is refused, and an
-/// intrinsic whose declared effects one cannot run at generation time.
+/// `f`: refused where one of its [`declared`] effects cannot run at generation
+/// time. `None` for a function with a body.
 pub fn decl_gen_refusal(f: &crate::ast::Function) -> Option<String> {
-    let e = match declared(f) {
-        Some(set) => set.iter().find(|e| !e.gen())?,
-        None => extern_effect(f)?,
-    };
+    let e = declared(f)?.iter().find(|e| !e.gen())?;
     Some(refusal(Some(e), &f.name))
 }
 

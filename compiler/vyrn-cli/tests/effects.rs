@@ -515,7 +515,6 @@ fn run_corpus() {
 /// table moves with it.
 const LATTICE: &[(&str, &str, bool)] = &[
     ("runtime$malloc", "alloc", true),
-    ("mem$grow", "alloc", true),
     ("readLine", "read-input", false),
     ("writeStdout", "write-output", false),
     ("@trace", "write-output", false),
@@ -539,7 +538,6 @@ const LATTICE: &[(&str, &str, bool)] = &[
     ("hostResume", "trap", true),
     ("@panicAt", "trap", true),
     ("runtime$trap", "trap", true),
-    ("mem$trap", "trap", true),
     ("appPath", "gen-only", true),
     ("moduleInterface", "gen-only", true),
     ("moduleCode", "gen-only", true),

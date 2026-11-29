@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use vyrn_frontend::ast::{FnId, Program, Type};
 use vyrn_frontend::core::check::{Invariant, Verdict};
 use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St};
-use vyrn_frontend::effects::{atom, extern_effect, Effect, Effects};
+use vyrn_frontend::effects::{atom, Effect, Effects};
 
 use crate::World;
 
@@ -436,11 +436,11 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
             Reach::Traps(Trap::Unbuilt(name.into()))
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
-            Some(d) if d.is_extern => match extern_effect(d) {
-                // A host-boundary extern the runtime implements on every
-                // target.
-                Some(Effect::Clock | Effect::Random) => Reach::Free,
-                _ => Reach::Traps(Trap::Extern(name.into())),
+            // A std extern that declares its effects is one the runtime
+            // implements on every target.
+            Some(d) if d.is_extern => match d.effects.is_empty() {
+                true => Reach::Traps(Trap::Extern(name.into())),
+                false => Reach::Free,
             },
             _ => Reach::Runs(world.summaries().runs(rhs)),
         },

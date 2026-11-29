@@ -1,0 +1,2 @@
+extern fn hostNowMillis() -> Int64 effects clock
+fn main() -> Int64 { return hostNowMillis() }
