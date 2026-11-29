@@ -8071,7 +8071,7 @@ fn fn_body_ref_names(f: &Function) -> Vec<(String, usize, &'static str)> {
 /// The four variant names of the built-in sums. They are patterns
 /// but name no declaration, so a walk that collects free names skips them.
 fn is_sum_arm(name: &str) -> bool {
-    matches!(name, "Some" | "None" | "Ok" | "Err")
+    crate::sums::of_variant(name).is_some()
 }
 
 /// The reference collector at each site of [`body_scope_descent`].

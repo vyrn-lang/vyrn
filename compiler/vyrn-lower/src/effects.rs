@@ -46,7 +46,7 @@ impl<'a> PureNames<'a> {
 
     pub fn contains(&self, name: &str) -> bool {
         vyrn_frontend::prelude::builtin(name).is_some()
-            || vyrn_frontend::checker::RESERVED.contains(&name)
+            || vyrn_frontend::checker::reserved(name)
             || name.starts_with('@')
             || name.starts_with(vyrn_frontend::loader::RUNTIME_PREFIX)
             || self.variants.contains(name)

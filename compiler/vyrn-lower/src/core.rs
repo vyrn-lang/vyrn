@@ -5474,7 +5474,8 @@ impl<'a> Builder<'a> {
             producer,
             views,
             view_copies,
-            constructs: matches!(callee, "Some" | "Ok" | "Err" | "Success" | "Failure")
+            constructs: vyrn_frontend::sums::of_variant(callee).is_some()
+                || matches!(callee, "Success" | "Failure")
                 || self.is_variant(callee),
             cap: self.own.arg_caps.at(of, ix),
         };
@@ -6973,7 +6974,7 @@ impl<'a> Builder<'a> {
                         fail.push(St::Let(
                             t,
                             Rhs::Call {
-                                callee: "Err".into(),
+                                callee: vyrn_frontend::sums::result().failure().into(),
                                 args: vec![(Arg::Val(Val::Name(*n)), Capability::Consume)],
                                 write_back: false,
                                 kind: Callee::Ctor,
@@ -6986,7 +6987,10 @@ impl<'a> Builder<'a> {
                         Some(Val::Name(t))
                     }
                     (Some(n), None) => Some(Val::Name(*n)),
-                    (None, Some(rt)) => Some(self.nullary("None", rt, *line, &mut fail)?),
+                    (None, Some(rt)) => {
+                        let none = vyrn_frontend::sums::option().failure();
+                        Some(self.nullary(none, rt, *line, &mut fail)?)
+                    }
                     (None, None) => None,
                 };
                 fail.push(St::Return {
@@ -7404,10 +7408,10 @@ impl<'a> Builder<'a> {
             std::iter::once(sig.recv)
                 .chain(sig.param_caps.iter().copied())
                 .collect()
-        } else if matches!(name, "Some" | "None" | "Ok" | "Err") || self.is_variant(name) {
+        } else if vyrn_frontend::sums::of_variant(name).is_some() || self.is_variant(name) {
             kind = Callee::Ctor;
             vec![Capability::Consume; args.len()]
-        } else if vyrn_frontend::checker::RESERVED.contains(&name)
+        } else if vyrn_frontend::checker::reserved(name)
             || vyrn_frontend::ast::is_surface_builtin(name)
         {
             // A reserved name with no prelude row (`fromJson`, `value`, a
@@ -7820,7 +7824,7 @@ impl<'a> Builder<'a> {
     /// Whether a bare name no binding holds is a nullary constructor: `None`
     /// or a fieldless variant.
     fn is_nullary(&self, name: &str) -> bool {
-        name == "None" || self.is_variant(name)
+        vyrn_frontend::sums::nullary(name) || self.is_variant(name)
     }
 
     fn is_variant(&self, name: &str) -> bool {

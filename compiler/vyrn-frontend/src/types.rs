@@ -558,12 +558,12 @@ pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
     let multiple_of = pred.and_then(predicate_multiple_of);
     let pattern = pred.and_then(predicate_pattern);
     let opt = |n: Option<i64>| match n {
-        Some(v) => Expr::call("Some", vec![Expr::int(v)], 0),
-        None => Expr::var("None", 0),
+        Some(v) => crate::sums::some(Expr::int(v)),
+        None => crate::sums::none(),
     };
     let opt_str = |s: Option<String>| match s {
-        Some(v) => Expr::call("Some", vec![Expr::str(v)], 0),
-        None => Expr::var("None", 0),
+        Some(v) => crate::sums::some(Expr::str(v)),
+        None => crate::sums::none(),
     };
     Expr::StructLit {
         id: Id::NEW,

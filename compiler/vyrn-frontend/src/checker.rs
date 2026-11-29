@@ -311,21 +311,24 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
+/// Whether a top-level declaration may not take `name`: a [`RESERVED`] name
+/// or a variant `std/option` or `std/result` declares.
+pub fn reserved(name: &str) -> bool {
+    RESERVED.contains(&name) || crate::sums::of_variant(name).is_some()
+}
+
 /// The parameters a call to `f` writes: all but the caller's line
 /// ([`Function::caller_line`]).
 fn written_params(f: &Function) -> impl Iterator<Item = &Param> {
     f.params[..f.params.len() - usize::from(f.caller_line)].iter()
 }
 
-/// Names the compiler owns: builtin functions, builtin type names and the sum
-/// constructors. A top-level declaration may not take one. The loader reads it
-/// too, so a user `fn at` does not claim the builtin `at` in every `std/` module.
+/// Names the compiler owns: builtin functions and builtin type names. A
+/// top-level declaration may not take one, nor a variant of an ambient sum
+/// ([`reserved`]). The loader reads it too, so a user `fn at` does not claim
+/// the builtin `at` in every `std/` module.
 pub const RESERVED: &[&str] = &[
     "print",
-    "Some",
-    "None",
-    "Ok",
-    "Err",
     "match",
     "logger",
     "bytes",
@@ -545,7 +548,7 @@ fn check_accum_inner(
     for t in &program.type_decls {
         if let Some(vs) = crate::types::declared_variants(&t.base) {
             for (v, id) in vs.iter().zip(&mut ids) {
-                if RESERVED.contains(&v.name.as_str()) {
+                if reserved(&v.name) {
                     out.push(cerr!(t.line, ReservedName, name = v.name).in_file(t.module.clone()));
                     continue;
                 }
@@ -607,7 +610,7 @@ fn check_accum_inner(
         // judgment: a name declared twice is judged under each declaration
         // (`vyrn_lower::pipeline`), and any other refused name leaves with
         // the bodies that name it.
-        let rule = if RESERVED.contains(&name.as_str()) {
+        let rule = if reserved(name) {
             rule!(ReservedName, name)
         } else if variants.contains_key(name) {
             rule!(FunctionIsVariant, name)
@@ -1386,7 +1389,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
         push(shape);
         return;
     };
-    if name != "Some" || args.len() != 1 {
+    if name != crate::sums::option().success() || args.len() != 1 {
         push(shape);
         return;
     }
@@ -2115,7 +2118,8 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         self.refuse_chained_projection(&args[0], scope, line)?;
-        if !matches!(pattern, crate::ast::Pattern::Variant(v, ..) if v == "Some") {
+        let some = crate::sums::option().success();
+        if !matches!(pattern, crate::ast::Pattern::Variant(v, ..) if v == some) {
             return Err(cerr!(line, OptionalPlaceTested, name));
         }
         let subst =
@@ -2844,12 +2848,7 @@ impl<'a> Checker<'a> {
         // codable one can be named for `fromJson`. No `where` clause: the
         // elements carry their own.
         let wrapper = match &t.base {
-            b if crate::types::is_sum_alias(b) => {
-                Some(match crate::types::result_payloads(b).is_some() {
-                    true => "Result",
-                    false => "Option",
-                })
-            }
+            Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
             Type::Map(..) => Some("Map"),
             Type::Array(_) | Type::ArrayN(..) => Some("Array"),
             _ => None,
@@ -4201,7 +4200,7 @@ impl<'a> Checker<'a> {
             Expr::Bool(_, _) => Ok(Type::Bool),
             Expr::Str(_, _) => Ok(Type::Str),
             Expr::Var { name, line, id } => {
-                if name == "None" {
+                if name == crate::sums::option().failure() {
                     // The expectation is resolved to find the Option, but the
                     // written type is returned, so an alias keeps its name.
                     return match expected.map(|t| self.base(t)) {
@@ -6128,9 +6127,9 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if name == "Some" {
+        if name == crate::sums::option().success() {
             if args.len() != 1 {
-                return Err(cerr!(line, TakesOne, name = "Some", got = args.len()));
+                return Err(cerr!(line, TakesOne, name, got = args.len()));
             }
             // Resolved, as `Ok`/`Err` below do: `type MaybeAge = Option<Age>` is
             // a named Option, and the payload's refinement rides on `Age`.
@@ -6152,7 +6151,9 @@ impl<'a> Checker<'a> {
         }
 
         // `Ok(x)` and `Err(e)` need the other type parameter from context.
-        if name == "Ok" || name == "Err" {
+        let result = crate::sums::result();
+        let ok = name == result.success();
+        if ok || name == result.failure() {
             if args.len() != 1 {
                 return Err(cerr!(line, TakesOne, name, got = args.len()));
             }
@@ -6164,7 +6165,7 @@ impl<'a> Checker<'a> {
                 .map(|(t, e)| (t.clone(), e.clone()));
             let want = res_pair
                 .as_ref()
-                .map(|(t, e)| if name == "Ok" { t.clone() } else { e.clone() });
+                .map(|(t, e)| if ok { t.clone() } else { e.clone() });
             let aty = self.expr(&args[0], scope, want.as_ref(), fn_ret)?;
             let (mut t, mut e) = match res_pair {
                 Some(pair) => pair,
@@ -6172,11 +6173,11 @@ impl<'a> Checker<'a> {
             };
             // An open half the payload carries takes the payload's type; the
             // other half stays open for the enclosing literal to report.
-            let carried = if name == "Ok" { &mut t } else { &mut e };
+            let carried = if ok { &mut t } else { &mut e };
             if self.is_open_param(carried) {
                 *carried = aty.clone();
             }
-            let want_ty = if name == "Ok" { &t } else { &e };
+            let want_ty = if ok { &t } else { &e };
             self.prove_coercion(&args[0], want_ty, line)?;
             if !self.coercible(&aty, want_ty) {
                 return Err(cerr!(

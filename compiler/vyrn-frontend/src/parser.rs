@@ -3175,7 +3175,7 @@ impl<'a> Build<'a> {
                     arms: vec![
                         MatchArm {
                             pattern: Pattern::Variant(
-                                "Ok".into(),
+                                crate::sums::result().success().into(),
                                 vec![Binder::synthetic("@t")],
                                 Id::NEW,
                             ),
@@ -3183,7 +3183,7 @@ impl<'a> Build<'a> {
                         },
                         MatchArm {
                             pattern: Pattern::Variant(
-                                "Err".into(),
+                                crate::sums::result().failure().into(),
                                 vec![Binder::synthetic("@e")],
                                 Id::NEW,
                             ),
@@ -3226,7 +3226,7 @@ impl<'a> Build<'a> {
                     arms: vec![
                         MatchArm {
                             pattern: Pattern::Variant(
-                                "Ok".into(),
+                                crate::sums::result().success().into(),
                                 vec![Binder::synthetic("@t")],
                                 Id::NEW,
                             ),
@@ -3234,7 +3234,7 @@ impl<'a> Build<'a> {
                         },
                         MatchArm {
                             pattern: Pattern::Variant(
-                                "Err".into(),
+                                crate::sums::result().failure().into(),
                                 vec![Binder::synthetic("@e")],
                                 Id::NEW,
                             ),

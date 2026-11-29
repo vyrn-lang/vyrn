@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::codec::Wire;
+use crate::sums::none;
 
 /// Name columns per module, for the `Origin` of every reflected declaration.
 ///
@@ -224,7 +225,7 @@ pub fn module_lit(
                 });
                 let ret = match f.ret {
                     Type::Unit => none(),
-                    ref ret => Expr::call("Some", vec![type_code(ret.to_string())], 0),
+                    ref ret => crate::sums::some(type_code(ret.to_string())),
                 };
                 fn_codes.push(struct_lit(
                     "FnCode",
@@ -1030,14 +1031,10 @@ fn array_lit(elems: Vec<Expr>) -> Expr {
     }
 }
 
-fn none() -> Expr {
-    Expr::var("None", 0)
-}
-
 fn opt_str(s: Option<&str>) -> Expr {
     match s {
-        Some(v) => Expr::call("Some", vec![Expr::str(v)], 0),
-        None => none(),
+        Some(v) => crate::sums::some(Expr::str(v)),
+        None => crate::sums::none(),
     }
 }
 
