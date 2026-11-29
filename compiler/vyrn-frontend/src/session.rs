@@ -195,6 +195,9 @@ impl ModuleResolver for Session {
     fn read(&self, resolved: &str) -> Result<String, String> {
         self.on_disk(|d| &mut d.reads, resolved, || DiskResolver.read(resolved))
     }
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        DiskResolver.read_bytes(resolved)
+    }
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         self.on_disk(
             |d| &mut d.lists,

@@ -273,6 +273,14 @@ impl vyrn_frontend::loader::ModuleResolver for EditorResolver {
         })
     }
 
+    /// A file no buffer overlays is the disk's bytes, which need not be UTF-8.
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        let key = vyrn_frontend::origin::OriginMaps::norm_path_key(resolved);
+        match vyrn_frontend::loader::is_remote(resolved) || self.overlays.contains_key(&key) {
+            true => self.read(resolved).map(String::into_bytes),
+            false => self.session.read_bytes(resolved),
+        }
+    }
     /// The listings and the generator cache are the disk's; only `read` differs
     /// from a build. The shared cache lets a keystroke reuse a build's generation.
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {

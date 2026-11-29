@@ -21,7 +21,6 @@ use vyrn_frontend::rules::{rule, DeclName, Rule};
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
     atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Mark, Walked,
-    GEN_ATOM_OVERRIDES,
 };
 
 /// The callee names with no effect of their own and no body to judge: a

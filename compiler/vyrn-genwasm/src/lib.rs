@@ -231,9 +231,12 @@ fn serve(
         };
     }
     let grammar = matches!(mode, MODE_SYNTAX | MODE_REPORT).then(|| resolved.clone());
-    match inputs.resolver.read(&resolved) {
-        Ok(content) => {
-            let bytes = content.into_bytes();
+    let read = match mode {
+        MODE_BYTES => inputs.resolver.read_bytes(&resolved),
+        _ => inputs.resolver.read(&resolved).map(String::into_bytes),
+    };
+    match read {
+        Ok(bytes) => {
             reads.push((resolved, Some(bytes.clone())));
             if let Some(key) = grammar {
                 return syntax_parser(inputs, reads, (path, mode), key, Some(&bytes));
@@ -1018,6 +1021,8 @@ fn compile_to_wasm(_key: &str, program: &Program) -> Result<Vec<u8>, EngineError
 
 /// The `read` import's modes, shared with the emitter.
 const MODE_READ: i32 = 0;
+/// `readFileBytes`: the file's bytes, which need not be UTF-8.
+const MODE_BYTES: i32 = 1;
 const MODE_LIST: i32 = 2;
 /// Not a read: `moduleInterface` needs the resolver and the loader, so it is
 /// served on the host thread like one.

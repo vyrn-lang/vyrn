@@ -222,7 +222,7 @@ impl Effect {
     /// whatever generation order left there. `alloc` and `trap` are yes because
     /// the sandbox allocates and can fail, and `gen-only` exists nowhere else.
     /// `fs-read` and `fs-list` go through the loader's resolver and are recorded
-    /// as cache inputs, except as [`GEN_ATOM_OVERRIDES`] says.
+    /// as cache inputs.
     pub fn gen(self) -> bool {
         match self {
             Effect::Alloc | Effect::FsRead | Effect::FsList | Effect::Trap | Effect::GenOnly => {
@@ -243,19 +243,9 @@ impl Effect {
     }
 }
 
-/// The one `gen` cell that differs from its row. `readFile` goes through the
-/// loader's resolver and is recorded as a cache input; `readFileBytes` does
-/// not, so a generation that read bytes would be cached on a key that does not
-/// name them. The override goes when `readFileBytes` takes the resolver route.
-pub const GEN_ATOM_OVERRIDES: &[(&str, bool)] = &[("readFileBytes", false)];
-
-/// Returns whether the atom `name` may run at generation time: its row's cell
-/// unless [`GEN_ATOM_OVERRIDES`] overrides it. A name that is no atom is
-/// allowed.
+/// Returns whether the atom `name` may run at generation time: its row's
+/// cell. A name that is no atom is allowed.
 pub fn gen_allows(name: &str) -> bool {
-    if let Some((_, cell)) = GEN_ATOM_OVERRIDES.iter().find(|(n, _)| *n == name) {
-        return *cell;
-    }
     atom(name).is_none_or(Effect::gen)
 }
 
@@ -375,9 +365,8 @@ mod tests {
         }
         // A host-boundary spelling is no atom: its declaration decides.
         assert!(gen_allows("hostRandomSeed"));
-        // The route splits the fs-read row.
         assert!(gen_allows("readFile"));
-        assert!(!gen_allows("readFileBytes"));
+        assert!(gen_allows("readFileBytes"));
         // A resolver-mediated listing, an allocation and a trap are allowed.
         for n in ["listDir", "runtime$malloc", "moduleInterface"] {
             assert!(gen_allows(n), "`{n}`");

@@ -523,7 +523,7 @@ const LATTICE: &[(&str, &str, bool)] = &[
     ("@warn", "write-output", false),
     ("@error", "write-output", false),
     ("readFile", "fs-read", true),
-    ("readFileBytes", "fs-read", false),
+    ("readFileBytes", "fs-read", true),
     ("writeFile", "fs-write", false),
     ("writeFileBytes", "fs-write", false),
     ("renameFile", "fs-write", false),

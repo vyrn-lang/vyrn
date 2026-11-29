@@ -20,6 +20,12 @@ use crate::{lexer, parser};
 /// slash-separated path (see [`resolve_spec`]).
 pub trait ModuleResolver {
     fn read(&self, resolved: &str) -> Result<String, String>;
+    /// The bytes of the file `resolved`, which need not be UTF-8: a
+    /// generation-time `readFileBytes` and the generator cache's check read
+    /// them. The default is [`ModuleResolver::read`]'s text.
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        self.read(resolved).map(String::into_bytes)
+    }
     /// Lists the entry names directly under the directory `resolved`, without
     /// `.` and `..`; a directory's name ends in `/`. Only generation-time
     /// `listDir` and `listDirKinds` call it, and the generator cache validates
@@ -102,6 +108,12 @@ impl ModuleResolver for WithRoot<'_> {
             false => self.resolver.read(resolved),
         }
     }
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        match resolved == self.key {
+            true => Ok(self.source.as_bytes().to_vec()),
+            false => self.resolver.read_bytes(resolved),
+        }
+    }
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         self.resolver.list_kinds(resolved)
     }
@@ -177,6 +189,9 @@ impl ModuleResolver for DiskResolver {
     fn read(&self, resolved: &str) -> Result<String, String> {
         std::fs::read_to_string(resolved).map_err(|e| e.to_string())
     }
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(resolved).map_err(|e| e.to_string())
+    }
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         let mut names = read_dir_names(resolved)?;
         names.sort();
@@ -247,6 +262,9 @@ impl ModuleResolver for RecordingResolver<'_> {
                 .push((resolved.to_string(), s.clone()));
         }
         r
+    }
+    fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        self.inner.read_bytes(resolved)
     }
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         self.inner.list_kinds(resolved)
@@ -4456,7 +4474,8 @@ fn declared_gens(
     let found = module_parse(gen_mod_key, &text, &text_hash(&text), "", opts).ok()?;
     let gens = gen_fns(&found.program);
     let plain = |g: &GenFn| g.export_to.iter().all(|t| !t.contains(['\t', '\n']));
-    (content_hash(gen_mod_key, Some(text))? == *recorded && gens.iter().all(plain)).then_some(gens)
+    (content_hash(gen_mod_key, Some(text.into_bytes()))? == *recorded && gens.iter().all(plain))
+        .then_some(gens)
 }
 
 /// Whether each recorded input still has its stamp in `stamps`, or else still
@@ -4490,8 +4509,8 @@ fn vouched_stamps(inputs: &[(String, String)], resolver: &dyn ModuleResolver) ->
     (inputs.iter())
         .filter_map(|(path, hash)| {
             let stamp = resolver.stamp(path)?;
-            let text = resolver.read(path).ok()?;
-            (content_hash(path, Some(text))? == *hash).then(|| (path.clone(), stamp))
+            let bytes = resolver.read_bytes(path).ok()?;
+            (content_hash(path, Some(bytes))? == *hash).then(|| (path.clone(), stamp))
         })
         .collect()
 }
@@ -4748,7 +4767,7 @@ fn generator_cache_key(
     crate::hash::sha256_hex(&blob)
 }
 
-/// The current hash of a recorded generation input: a file (`resolver.read`) or
+/// The current hash of a recorded generation input: a file (`resolver.read_bytes`) or
 /// a directory listing (a `dir/` marker, `resolver.list_kinds`). `None` when it
 /// cannot be read; validation reads that as [`ABSENT`].
 ///
@@ -4764,13 +4783,13 @@ fn current_input_hash(
     if let Some(hit) = inputs.get(path) {
         return hit.clone();
     }
-    // A file's text, or a directory's sorted listing, one name per line.
+    // A file's bytes, or a directory's sorted listing, one name per line.
     let content = match path.strip_suffix('/') {
         Some(dir) => resolver.list_kinds(dir).ok().map(|mut names| {
             names.sort();
-            names.join("\n")
+            names.join("\n").into_bytes()
         }),
-        None => resolver.read(path).ok(),
+        None => resolver.read_bytes(path).ok(),
     };
     let hash = content_hash(path, content);
     inputs.insert(path.to_string(), hash.clone());
@@ -4779,14 +4798,12 @@ fn current_input_hash(
 
 /// The sha256 of `content`, read from `path`, or the one [`HASHES`] keeps for
 /// the same content there; `None` for no content.
-fn content_hash(path: &str, content: Option<String>) -> Option<String> {
+fn content_hash(path: &str, content: Option<Vec<u8>>) -> Option<String> {
     HASHES.with(|m| {
         let mut m = m.borrow_mut();
         let hash = match m.get(path).filter(|e| e.content == content) {
             Some(e) => e.hash.clone(),
-            None => content
-                .as_ref()
-                .map(|c| crate::hash::sha256_hex(c.as_bytes())),
+            None => content.as_ref().map(|c| crate::hash::sha256_hex(c)),
         };
         let entry = InputHash {
             content,
@@ -4800,8 +4817,8 @@ fn content_hash(path: &str, content: Option<String>) -> Option<String> {
 /// A generation input's content and its hash, as [`current_input_hash`] last
 /// read it.
 struct InputHash {
-    /// The file's text or the directory's listing; `None` when unreadable.
-    content: Option<String>,
+    /// The file's bytes or the directory's listing; `None` when unreadable.
+    content: Option<Vec<u8>>,
     /// The sha256 of `content`.
     hash: Option<String>,
 }
@@ -5179,7 +5196,7 @@ impl Inputs {
         paths: impl IntoIterator<Item = String>,
         resolver: &dyn ModuleResolver,
     ) -> Option<Inputs> {
-        let hash = |p: String| Some((content_hash(&p, Some(resolver.read(&p).ok()?))?, p));
+        let hash = |p: String| Some((content_hash(&p, Some(resolver.read_bytes(&p).ok()?))?, p));
         let hashes = (paths.into_iter())
             .map(|p| hash(p).map(|(h, p)| (p, h)))
             .collect::<Option<Vec<_>>>()?;

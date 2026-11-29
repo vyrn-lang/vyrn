@@ -372,6 +372,46 @@ fn a_read_outside_the_declared_inputs_traps() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A generator reads a file's bytes through the resolver, so a file that is
+/// not UTF-8 arrives whole, NUL included.
+#[test]
+fn a_generator_reads_the_bytes_of_a_file_that_is_not_utf8() {
+    let dir = std::env::temp_dir().join(format!("vyrn_genwasm_bytes_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data/raw.bin"), [0xFFu8, 0x00, 0xC3, 0x28]).unwrap();
+    std::fs::write(
+        dir.join("gen.vyrn"),
+        "export gen fn sum(path: String) -> Code {\n\
+         \x20   let mut n = -1\n\
+         \x20   match readFileBytes(path) {\n\
+         \x20       Ok(b) => {\n\
+         \x20           n = 0\n\
+         \x20           for x in b { n = n + Int64(x) }\n\
+         \x20       }\n\
+         \x20       Err(e) => {}\n\
+         \x20   }\n\
+         \x20   return vyrn\"export fn n() -> Int64 { return \\{n} }\"\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.vyrn"),
+        "import { sum } from \"./gen\"\n\
+         import { n } from sum(\"./data/raw.bin\")\n\
+         fn main() -> Int64 { return n() }\n",
+    )
+    .unwrap();
+    let out = emit_gen_twice(&dir.join("main.vyrn"));
+    let src = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        src.contains("return 490"),
+        "{}\n{src}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The runtime prefixes a trap with `error: `, which is right for a program and
 /// wrong here, where the loader supplies the context and wants a bare message.
 #[test]

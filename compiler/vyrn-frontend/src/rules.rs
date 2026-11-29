@@ -10,7 +10,7 @@ use crate::diagnostics::menu;
 use crate::types::{FALLIBLE, SHOW, SHOW_SHOW};
 
 const HINT: &str = "generators run at compile time: they may not use `extern`, \
-                    module state, `print`, `writeFile`, `readLine`, `args`, `readFileBytes`, \
+                    module state, `print`, `writeFile`, `readLine`, `args`, \
                     the clock, entropy, or logging sinks";
 
 macro_rules! rules {
