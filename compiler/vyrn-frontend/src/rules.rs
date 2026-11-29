@@ -720,6 +720,9 @@ rules! {
     OpaquePredicate { name, why }
         "a `where` clause calls `{name}`, {why}: a clause calls only a function that \
         takes `read` parameters and answers `Bool`";
+    OpaqueImpure { name, effects }
+        "a `where` clause calls `{name}`, whose effects are `{effects}`: a clause \
+        calls only a function that does no more than allocate and trap";
     OpaqueUnshown { clause, need }
         "{need} needs `{clause}`, and nothing shows it holds here";
     FactOrder { word, ty }

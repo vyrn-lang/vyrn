@@ -9010,7 +9010,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let alone: Vec<&Body> = (inits.iter()).filter_map(|e| e.3.as_ref().ok()).collect();
     let mut waiting: Vec<Refusal> = Vec::new();
     let mut waiting_values = Vec::new();
-    let ((mut state, read, answers, reached, allocating), uses, ran) = crate::effects::judge_built(
+    let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
+    use crate::effects::judge_built;
+    let ((mut state, read, answers, reached, allocating, impure), uses, ran) = judge_built(
         program,
         &lowered,
         own,
@@ -9048,6 +9050,21 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     _ => None,
                 })
                 .collect();
+            // Each function a clause calls whose row does more than allocate
+            // and trap.
+            let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
+            let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
+            let mut impure: Vec<(String, vyrn_frontend::effects::Effects)> = Vec::new();
+            for (s, at) in built.chain(served) {
+                let (Job::Inst(inst), false) = (&s.job, named.is_empty()) else {
+                    continue;
+                };
+                let e = judged.effects[*at];
+                let name = &inst.func.name;
+                if named.contains(name) && !crate::fact_flow::pure(e) {
+                    impure.push((name.clone(), e));
+                }
+            }
             let allocs = |at: usize| judged.effects[at].has(vyrn_frontend::effects::Effect::Alloc);
             // A served body is judged too, at the frame `served_at` names.
             let served_files = (states.iter().filter(|s| s.answered().is_some()))
@@ -9111,7 +9128,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 rules(first + k, Waiting::Initializer, e.1, e.2);
             }
             waiting_values = judged.waiting_values(own.proto.types());
-            (judged.state_table(refs), read, answers, reached, allocating)
+            (
+                judged.state_table(refs),
+                read,
+                answers,
+                reached,
+                allocating,
+                impure,
+            )
         },
     );
     r.kernel.extend(waiting);
@@ -9202,7 +9226,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             .collect()
     });
     let decls = own.proto.types();
-    let facts = crate::fact_flow::Facts::of(program, &w.fns, decls, ran, &judged, served);
+    let facts = crate::fact_flow::Facts::of(program, &w.fns, decls, ran, impure, &judged, served);
     drop(judged);
     for (
         JobState {

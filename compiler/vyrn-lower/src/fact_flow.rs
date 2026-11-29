@@ -52,6 +52,7 @@ use vyrn_frontend::core::check::{
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::effects::Effects;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::order::{Known, Order};
 use vyrn_frontend::rule;
@@ -74,6 +75,9 @@ pub(crate) struct Facts<'a> {
     /// The functions an opaque atom of some clause calls, by linked name: a
     /// branch on a call of one learns the atom.
     named: Vec<String>,
+    /// Each function a clause calls whose effect row is not [`pure`], with
+    /// the row, as the effect judgment found it.
+    impure: Vec<(String, Effects)>,
     fns: &'a Fns,
     /// Per summarized function, by its index in `program.functions`, each
     /// instance's type arguments in parameter order and its index in
@@ -115,6 +119,7 @@ impl<'a> Facts<'a> {
         fns: &'a Fns,
         decls: &dyn Decls,
         _after: Ran,
+        impure: Vec<(String, Effects)>,
         built: &[Built<'_>],
         served: Option<Served>,
     ) -> Option<Self> {
@@ -157,6 +162,7 @@ impl<'a> Facts<'a> {
             clauses,
             before,
             named,
+            impure,
             fns,
             at: HashMap::new(),
             summaries: Vec::new(),
@@ -390,6 +396,10 @@ impl<'a> Facts<'a> {
                 _ => (&[][..], &[][..], &[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
+            if k == 0 {
+                let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
+                j.pure(opaque, line);
+            }
             let entry = j.entry(assumed, opaque);
             j.list(entry.clone(), &body.stmts);
             j.record = true;
@@ -431,8 +441,7 @@ impl<'a> Facts<'a> {
     /// of it promises one. Only such a body reads a summary.
     fn needs(&self, b: &Built<'_>) -> bool {
         let own = b.decl.and_then(|d| self.clauses.get(&d.index()));
-        let said =
-            |c: &Clauses| !c.guarantees.is_empty() || c.opaque.iter().any(|(k, _)| k.is_none());
+        let said = |c: &Clauses| !c.guarantees.is_empty() || !c.opaque.is_empty();
         own.is_some_and(said) || self.calls(b.body) || states(b.body)
     }
 }
@@ -443,6 +452,34 @@ fn states(b: &Body) -> bool {
     let promised =
         |p: &vyrn_frontend::core::check::Promise| !p.facts.is_empty() || !p.opaque.is_empty();
     b.promises.iter().any(|(_, p)| promised(p)) || held(&b.stmts) || b.lambdas.iter().any(states)
+}
+
+/// The functions an opaque atom of a clause of `program` or of `bodies`
+/// calls, by linked name; empty, with nothing allocated, where no clause
+/// states one.
+pub(crate) fn predicates<'b>(
+    program: &Program,
+    decls: &dyn Decls,
+    bodies: impl Iterator<Item = &'b Body>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for f in &program.functions {
+        let mut each = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
+        if each.any(vyrn_frontend::core::check::opaque_in) {
+            let atoms = opaques(f, decls).unwrap_or_default();
+            atoms.iter().for_each(|(_, s)| called(s, &mut out));
+        }
+    }
+    bodies.for_each(|b| heads(b, &mut out));
+    out
+}
+
+/// What a predicate may do: allocate and trap. A clause reads its value,
+/// which nothing else may change or observe.
+pub(crate) fn pure(e: Effects) -> bool {
+    use vyrn_frontend::effects::Effect;
+    e.minus(Effects::of(Effect::Alloc).with(Effect::Trap))
+        .is_pure()
 }
 
 /// Adds the function the atom `s` calls to `out`, once.
@@ -1496,6 +1533,24 @@ impl<'a> Judge<'a> {
             if !shown {
                 let name = body.spelled(self.name);
                 self.unshown(line, &s.says, format!("the result clause of `{name}`"));
+            }
+        }
+    }
+
+    /// Refuses, on `line`, each function that an opaque atom of `opaque` or
+    /// of the body's promises and loop invariants calls and that may do more
+    /// than allocate and trap.
+    fn pure(&mut self, opaque: &[(Option<usize>, Stated)], line: usize) {
+        let mut named = Vec::new();
+        opaque.iter().for_each(|(_, s)| called(s, &mut named));
+        heads(self.body, &mut named);
+        for n in named {
+            let row = self.facts.impure.iter().find(|(m, _)| *m == n);
+            if let Some((_, effects)) = row {
+                let name = self.body.spelled(&n).to_string();
+                let effects = effects.to_string();
+                self.refused
+                    .push((line, rule!(OpaqueImpure, name, effects)));
             }
         }
     }

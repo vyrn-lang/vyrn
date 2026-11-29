@@ -342,6 +342,7 @@ compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_th
 compiler/vyrn-cli/tests/check/an_await_before_no_call_is_refused.vyrn	1	3e87cb16b6050e37	20	19	143051427d57978d
 compiler/vyrn-cli/tests/check/an_await_on_a_call_that_does_not_wait_is_refused.vyrn	0	cbf29ce484222325	20	16	a984fca454561330
 compiler/vyrn-cli/tests/check/an_await_on_an_element_read_is_refused.vyrn	0	cbf29ce484222325	20	17	7e05ceab583baaba
+compiler/vyrn-cli/tests/check/an_effectful_predicate_is_refused.vyrn	0	cbf29ce484222325	20	17	1b6f30ddda901dbc
 compiler/vyrn-cli/tests/check/an_effects_word_that_names_no_effect_is_refused.vyrn	0	cbf29ce484222325	20	20	b6dda79809e1fd09
 compiler/vyrn-cli/tests/check/an_element_fact_moves_by_substitution.vyrn	0	cbf29ce484222325	20	17	1f434de0e9be5556
 compiler/vyrn-cli/tests/check/an_element_mismatch_names_the_field_it_reaches.vyrn	0	cbf29ce484222325	20	19	a84e3e3a75641764

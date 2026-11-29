@@ -1,0 +1,18 @@
+import { print } from "std/io"
+
+fn loud(x: Int64) -> Bool {
+    print(x)
+    return x < 10
+}
+
+fn need(x: Int64 where loud(value)) -> Int64 {
+    return x
+}
+
+fn main() -> Int64 {
+    let a = 3
+    if loud(a) {
+        return need(a)
+    }
+    return 0
+}

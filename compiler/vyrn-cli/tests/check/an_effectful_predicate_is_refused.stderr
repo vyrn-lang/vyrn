@@ -1,0 +1,1 @@
+an_effectful_predicate_is_refused.vyrn:8:0: a `where` clause calls `loud`, whose effects are `write-output`: a clause calls only a function that does no more than allocate and trap
