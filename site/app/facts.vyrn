@@ -2,6 +2,7 @@ import { lines, trim, fromBytesOr } from "std/strings"
 import { startsWith } from "std/strpred"
 import { quotedList, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 fn contentLines(file: String) -> Array<String> {
     let body = match readFile(file) {

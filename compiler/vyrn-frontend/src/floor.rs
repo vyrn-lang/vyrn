@@ -191,20 +191,24 @@ pub fn call_carrier(
     declared.get(name).copied()
 }
 
-/// Returns every capability `program` carries, in a stable order.
+/// Returns every capability `program` carries, in a stable order. `declared`
+/// is [`declared_carriers`] over every module of the load, because a call to
+/// `std/fs`'s `readFile` sits in a module that does not declare it.
 ///
 /// The `&mut` belongs to [`crate::project::walk_block`], the frontend's one
 /// exhaustive expression walk; nothing here changes a node. A `gen fn` body
 /// runs at generation time and never enters the artifact, and `test` and
 /// `bench` blocks are never built, so neither is scanned.
-pub fn carried(program: &mut Program) -> Vec<Carried> {
-    let externs = declared_carriers(program);
+pub fn carried(
+    program: &mut Program,
+    declared: &std::collections::HashMap<String, Capability>,
+) -> Vec<Carried> {
     let visit = |e: &mut crate::ast::Expr, out: &mut Vec<Carried>| {
         let col = e.col();
         let crate::ast::Expr::Call { name, line, .. } = e else {
             return;
         };
-        if let Some(cap) = call_carrier(name, &externs) {
+        if let Some(cap) = call_carrier(name, declared) {
             out.push(Carried {
                 cap,
                 carrier: name.clone(),
@@ -503,7 +507,9 @@ mod tests {
     }
 
     fn caps(src: &str) -> Vec<(Capability, String)> {
-        carried(&mut program(src))
+        let mut p = program(src);
+        let declared = declared_carriers(&p);
+        carried(&mut p, &declared)
             .into_iter()
             .map(|c| (c.cap, c.carrier))
             .collect()
@@ -512,16 +518,13 @@ mod tests {
     #[test]
     fn every_carrier_in_the_vocabulary() {
         assert_eq!(
-            caps("fn f() -> Int64 {\n    match readFile(\"a\") { Ok(s) => 0, Err(e) => 1 }\n}"),
+            caps(
+                "intrinsic fn readFile(p: String) -> Result<String, String> effects fsRead\n\
+                 fn f() -> Int64 {\n    match readFile(\"a\") { Ok(s) => 0, Err(e) => 1 }\n}"
+            ),
             vec![(Capability::Fs, "readFile".into())]
         );
         for (src, want) in [
-            ("writeFile(\"a\", \"b\")", Capability::Fs),
-            ("readFileBytes(\"a\")", Capability::Fs),
-            ("renameFile(\"a\", \"b\")", Capability::Fs),
-            ("fsyncFile(\"a\")", Capability::Fs),
-            ("listDir(\"a\")", Capability::Fs),
-            ("listDirKinds(\"a\")", Capability::Fs),
             ("readLine()", Capability::Stdin),
             ("args()", Capability::Args),
         ] {

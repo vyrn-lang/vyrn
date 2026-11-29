@@ -13,6 +13,7 @@
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/fallible](std/fallible.md) — `Fallible`: the protocol `?` resolves through for a type that is not
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
+- [std/fs](std/fs.md) — Files and directories: read and write a file whole, rename it, flush it,
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
 - [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on

@@ -9,6 +9,7 @@
 /// not write, use module state, or call an `extern`.
 
 import { chars } from "std/text"
+import { readFile, listDir } from "std/fs"
 
 export gen fn palette(dir: String) -> Code {
     // Count colors in the CSV by counting commas (immune to trailing newlines

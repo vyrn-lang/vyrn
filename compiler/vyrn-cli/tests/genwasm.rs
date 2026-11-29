@@ -347,7 +347,7 @@ fn a_read_outside_the_declared_inputs_traps() {
         "export gen fn peek(dir: String) -> Code {\n\
          \x20   let s = match readFile(dir + \"/../secret.txt\") { Ok(t) => t, Err(e) => \"\" }\n\
          \x20   return vyrn\"export fn n() -> Int64 { return \\{s.byteLength} }\"\n\
-         }\n",
+         }\nimport { readFile } from \"std/fs\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -392,7 +392,7 @@ fn a_generator_reads_the_bytes_of_a_file_that_is_not_utf8() {
          \x20       Err(e) => {}\n\
          \x20   }\n\
          \x20   return vyrn\"export fn n() -> Int64 { return \\{n} }\"\n\
-         }\n",
+         }\nimport { readFileBytes } from \"std/fs\"\n",
     )
     .unwrap();
     std::fs::write(

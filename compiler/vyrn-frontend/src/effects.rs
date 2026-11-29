@@ -257,10 +257,10 @@ pub fn gen_refusal(name: &str) -> Option<String> {
 
 /// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
 /// `f`: refused where one of its [`declared`] effects cannot run at generation
-/// time. `None` for a function with a body.
-pub fn decl_gen_refusal(f: &crate::ast::Function) -> Option<String> {
+/// time, naming it as `written`. `None` for a function with a body.
+pub fn decl_gen_refusal(f: &crate::ast::Function, written: &str) -> Option<String> {
     let e = declared(f)?.iter().find(|e| !e.gen())?;
-    Some(refusal(Some(e), &f.name))
+    Some(refusal(Some(e), written))
 }
 
 /// The "it ..." clause for a call to `name` of effect `e`. The clock and
@@ -365,10 +365,8 @@ mod tests {
         }
         // A host-boundary spelling is no atom: its declaration decides.
         assert!(gen_allows("hostRandomSeed"));
-        assert!(gen_allows("readFile"));
-        assert!(gen_allows("readFileBytes"));
-        // A resolver-mediated listing, an allocation and a trap are allowed.
-        for n in ["listDir", "runtime$malloc", "moduleInterface"] {
+        // An allocation and a generation-only call are allowed.
+        for n in ["runtime$malloc", "moduleInterface"] {
             assert!(gen_allows(n), "`{n}`");
         }
         // Not an atom: allowed.

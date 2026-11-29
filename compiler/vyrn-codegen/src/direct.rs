@@ -335,9 +335,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let mut skipped = std::collections::HashSet::new();
     // An intrinsic with no row in [`vyrn_frontend::prelude::intrinsic_ops`] is its
     // instructions, never a call: [`mem_ins`] lowers each, by the name its declaration spells.
-    let ops = vyrn_frontend::prelude::intrinsic_ops();
     let mem = (program.intrinsics().iter())
-        .filter(|f| ops.iter().all(|(n, _)| *n != f.name))
+        .filter(|f| vyrn_frontend::prelude::intrinsic_op(&f.name).is_none())
         .map(|f| {
             let prim = f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX);
             (f.name.as_str(), (prim.unwrap_or(&f.name), f))

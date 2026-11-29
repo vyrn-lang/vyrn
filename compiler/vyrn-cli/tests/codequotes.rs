@@ -215,7 +215,7 @@ fn authors_app(tag: &str, app: &str) -> std::process::Output {
                Err(e) => panic(e),\n\
                }\n\
                return codeAt(path, 1, 1, text)\n\
-               }\nimport { panic } from \"std/assert\"\n";
+               }\nimport { panic } from \"std/assert\"\nimport { readFile } from \"std/fs\"\n";
     write(&dir.join("gen.vyrn"), gen);
     write(
         &dir.join("wrap.vyrn"),
@@ -628,6 +628,7 @@ fn code_at_copies_read_input_and_shows_its_errors_there() {
     return codeAt(path, 2, 1, line)
 }
 import { panic } from "std/assert"
+import { readFile } from "std/fs"
 "#;
     write(&dir.join("gen.vyrn"), gen);
     write(&dir.join("app.vyrn"), "import { copy } from \"./gen\"\nimport { made } from copy(\"./in.txt\")\nfn main() -> Int64 { return made() }\n");
@@ -736,6 +737,7 @@ fn a_copied_specifier_resolves_beside_its_input() {
         """
 }
 import { panic } from "std/assert"
+import { readFile } from "std/fs"
 "#;
     write(&dir.join("gen.vyrn"), gen);
     write(&dir.join("app.vyrn"), "import { copy } from \"./gen\"\nimport { made } from copy(\"./in/page.txt\")\nfn main() -> Int64 { return made() }\n");

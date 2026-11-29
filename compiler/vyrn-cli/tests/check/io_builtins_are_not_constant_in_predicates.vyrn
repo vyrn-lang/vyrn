@@ -1,2 +1,3 @@
 // `where` predicates are const-only; an I/O call can never satisfy one.
 type P = String where readFile(value) == Ok("x") fn main() -> Int64 { return 0 }
+import { readFile } from "std/fs"

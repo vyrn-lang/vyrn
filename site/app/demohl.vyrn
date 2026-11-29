@@ -2,6 +2,7 @@ import { highlightSrc } from "./hl"
 import { branch, lookup } from "./gensrc"
 import { substring, split, joinWith, indexOf } from "std/strings"
 import { startsWith, contains } from "std/strpred"
+import { readFile } from "std/fs"
 
 export gen fn demoCode(path: String) -> Code {
     let raw = match readFile(path) {

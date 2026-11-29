@@ -30,6 +30,7 @@ import { contains, startsWith } from "std/strpred"
 // `reportHere` throughout: the flattened theme has no line to point at.
 import { reportHere, Severity } from "std/diag"
 import { assert, assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 /// A class name must be `[a-z][a-z0-9-]*`.
 fn twClassSafe(name: String) -> Bool {

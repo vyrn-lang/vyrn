@@ -401,10 +401,11 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
                 .chain(&b.gen_route)
                 .map(|f| (b.name, Spec::Routes(*f)))
         });
-        specs
-            .chain(routes)
-            .chain(prelude::intrinsic_ops())
-            .collect()
+        let ops = prelude::intrinsic_ops().iter().flat_map(|o| {
+            let gen = o.gen_route.map(|g| (o.name, Spec::Routes(g)));
+            std::iter::once((o.name, o.spec.clone())).chain(gen)
+        });
+        specs.chain(routes).chain(ops).collect()
     })
 }
 

@@ -526,6 +526,7 @@ import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldAt, fieldsOf, tagOf } from "std/jsondec"
 import { replace, split } from "std/strings"
+import { readFile, listDirKinds } from "std/fs"
 
 /// One procedure module: the path a generator reflects
 /// (`./server/api/orders/refund`) and the api-relative `{module}` (`orders/refund`).

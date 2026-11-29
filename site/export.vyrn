@@ -20,6 +20,7 @@ import { startsWith, endsWith, contains } from "std/strpred"
 import { includes } from "std/arrays"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
+import { readFile, writeFile, listDir } from "std/fs"
 
 fn sitePaths() -> Array<String> {
     let mut out: Array<String> = [rootPath(), whyVyrnPath(), installPath(), toolingEditorsPath(), docsGraphPath(), releasesPath(), docsPath(), guidePath(), webPath(), toolingPath(), benchmarksPath(), explorePath(), playPath()]

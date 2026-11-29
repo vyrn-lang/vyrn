@@ -1,3 +1,4 @@
 export gen fn copy(path: String) -> Code {
     return codeAt(readFile(path), 1, 1, path)
 }
+import { readFile } from "std/fs"

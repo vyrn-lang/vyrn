@@ -43,6 +43,7 @@ import { contains } from "std/strpred"
 import { includes } from "std/arrays"
 import { report, reportHere, Severity } from "std/diag"
 import { assert, assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 /// One function per glyph in `names` (space-separated Iconify names), read
 /// from `collection`: a relative `.json` path or a `vyrn.json` dependency alias.

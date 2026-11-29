@@ -455,9 +455,7 @@ impl Builtin {
 
 /// The rows. Completion offers a shape's methods in this order.
 fn table() -> Vec<Builtin> {
-    use crate::effects::Effect::{
-        Args, FsList, FsRead, FsWrite, GenOnly, ReadInput, Serve, Trap, WriteOutput,
-    };
+    use crate::effects::Effect::{Args, GenOnly, ReadInput, Serve, Trap, WriteOutput};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
     use Type::{Bool, Float, Int, Str, Unit};
@@ -1038,97 +1036,10 @@ fn table() -> Vec<Builtin> {
             .sig(row("readLine", &[], &[], opt(Str), &[]))
             .route("runtime$readLineV")
             .effect(ReadInput),
-        b("readFile")
-            .sig(row(
-                "readFile",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(Str, Str),
-                &[],
-            ))
-            .route("runtime$readFileV")
-            .gen_route("runtime$readFileGenV")
-            .effect(FsRead),
-        b("readFileBytes")
-            .sig(row(
-                "readFileBytes",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(arr(u8_()), Str),
-                &[],
-            ))
-            .route("runtime$readFileBytesV")
-            .gen_route("runtime$readFileBytesGenV")
-            .effect(FsRead),
-        b("writeFile")
-            .sig(row(
-                "writeFile",
-                &[],
-                &[("p", Read, Str), ("s", Read, Str)],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$writeFileV")
-            .effect(FsWrite),
-        b("writeFileBytes")
-            .sig(row(
-                "writeFileBytes",
-                &[],
-                &[("p", Read, Str), ("b", Read, arr(u8_()))],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$writeFileBytesV")
-            .effect(FsWrite),
         b("writeStdout")
             .sig(row("writeStdout", &[], &[("b", Read, arr(u8_()))], Unit, &[]))
             .route("runtime$writeStdoutV")
             .effect(WriteOutput),
-        b("renameFile")
-            .sig(row(
-                "renameFile",
-                &[],
-                &[("from", Read, Str), ("to", Read, Str)],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$renameFileV")
-            .effect(FsWrite),
-        b("fsyncFile")
-            .sig(row(
-                "fsyncFile",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(Bool, Str),
-                &[],
-            ))
-            .route("runtime$fsyncFileV")
-            .effect(FsWrite),
-        // Generation-time calls; the rows name their types for the declared
-        // reading inside a `gen fn`. `listDirKinds` is `listDir` with a
-        // trailing `/` on each directory entry.
-        b("listDir")
-            .sig(row(
-                "listDir",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(arr(Str), Str),
-                &[],
-            ))
-            .route("runtime$listDirV")
-            .gen_route("runtime$listDirGenV")
-            .effect(FsList),
-        b("listDirKinds")
-            .sig(row(
-                "listDirKinds",
-                &[],
-                &[("p", Read, Str)],
-                Type::result(arr(Str), Str),
-                &[],
-            ))
-            .route("runtime$listDirKindsV")
-            .gen_route("runtime$listDirKindsGenV")
-            .effect(FsList),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath")
@@ -1300,26 +1211,94 @@ pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
     rows.find(|(n, _)| *n == internal).map(|(_, c)| *c)
 }
 
+/// The machine operation of one `intrinsic fn`: the row of the emitter's one
+/// table of them ([`intrinsic_ops`]).
+pub struct IntrinsicOp {
+    /// The declaration's linked name: `std/task` and `std/fs` link theirs as
+    /// `task$name` and `fs$name`.
+    pub name: &'static str,
+    /// What the call emits; [`Spec::Routes`] names the `std/runtime` function
+    /// a run calls.
+    pub spec: Spec,
+    /// The function a generator host calls instead, which reads through the
+    /// loader's resolver; `None` where the run's route serves both.
+    pub gen_route: Option<&'static str>,
+}
+
+impl IntrinsicOp {
+    /// The route a call takes on a host: the generator's where one is
+    /// written, else the run's. `None` for an operation that is no route.
+    pub fn route(&self, gen_host: bool) -> Option<&'static str> {
+        let run = match self.spec {
+            Spec::Routes(r) => Some(r),
+            _ => None,
+        };
+        self.gen_route.filter(|_| gen_host).or(run)
+    }
+}
+
 /// The machine operation of each `intrinsic fn`, by its linked name: the
 /// emitter's one table of them (`vyrn_lower::core::builtin_rows`). The std
 /// declaration is the call's signature, doc and effects; the row is what the
-/// call emits. `std/task` links its declarations as `task$name`.
-pub fn intrinsic_ops() -> [(&'static str, Spec); 12] {
-    use Type::{Str, Unit};
-    [
-        ("print", Spec::Renders(Unit)),
-        ("panic", Spec::Traps),
-        ("task$hostSleep", Spec::HostWait(Unit)),
-        ("hostFetch", Spec::HostWait(Str)),
-        ("task$hostCancel", Spec::Effect(Unit)),
-        ("task$hostDone", Spec::Effect(Unit)),
-        ("task$taskId", Spec::Tasks),
-        ("task$taskTake", Spec::Tasks),
-        ("task$taskFree", Spec::Tasks),
-        ("task$taskLeave", Spec::Tasks),
-        ("task$taskWait", Spec::HostWait(Unit)),
-        ("task$hostResume", Spec::Resumes),
-    ]
+/// call emits.
+pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
+    static OPS: OnceLock<Vec<IntrinsicOp>> = OnceLock::new();
+    OPS.get_or_init(|| {
+        use Type::{Str, Unit};
+        let op = |name, spec| IntrinsicOp {
+            name,
+            spec,
+            gen_route: None,
+        };
+        let routed = |name, run, gen_route| IntrinsicOp {
+            name,
+            spec: Spec::Routes(run),
+            gen_route,
+        };
+        vec![
+            op("print", Spec::Renders(Unit)),
+            op("panic", Spec::Traps),
+            op("task$hostSleep", Spec::HostWait(Unit)),
+            op("hostFetch", Spec::HostWait(Str)),
+            op("task$hostCancel", Spec::Effect(Unit)),
+            op("task$hostDone", Spec::Effect(Unit)),
+            op("task$taskId", Spec::Tasks),
+            op("task$taskTake", Spec::Tasks),
+            op("task$taskFree", Spec::Tasks),
+            op("task$taskLeave", Spec::Tasks),
+            op("task$taskWait", Spec::HostWait(Unit)),
+            op("task$hostResume", Spec::Resumes),
+            routed(
+                "fs$readFile",
+                "runtime$readFileV",
+                Some("runtime$readFileGenV"),
+            ),
+            routed(
+                "fs$readFileBytes",
+                "runtime$readFileBytesV",
+                Some("runtime$readFileBytesGenV"),
+            ),
+            routed("fs$writeFile", "runtime$writeFileV", None),
+            routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
+            routed("fs$renameFile", "runtime$renameFileV", None),
+            routed("fs$fsyncFile", "runtime$fsyncFileV", None),
+            routed(
+                "fs$listDir",
+                "runtime$listDirV",
+                Some("runtime$listDirGenV"),
+            ),
+            routed(
+                "fs$listDirKinds",
+                "runtime$listDirKindsV",
+                Some("runtime$listDirKindsGenV"),
+            ),
+        ]
+    })
+}
+
+/// The row of [`intrinsic_ops`] for the intrinsic `name`, by its linked name.
+pub fn intrinsic_op(name: &str) -> Option<&'static IntrinsicOp> {
+    intrinsic_ops().iter().find(|o| o.name == name)
 }
 
 /// Every builtin, in [`table`]'s order.
@@ -1737,17 +1716,9 @@ mod tests {
             ("schemaOf", "Schema"),
             ("args", "Array<String>"),
             ("readLine", "Option<String>"),
-            ("readFile", "Result<String, String>"),
-            ("readFileBytes", "Result<Array<UInt8>, String>"),
-            ("writeFile", "Result<Bool, String>"),
-            ("writeFileBytes", "Result<Bool, String>"),
             ("writeStdout", "Unit"),
-            ("renameFile", "Result<Bool, String>"),
-            ("fsyncFile", "Result<Bool, String>"),
             ("stringFromBytes", "Result<String, String>"),
             ("stringOf", "Option<String>"),
-            ("listDir", "Result<Array<String>, String>"),
-            ("listDirKinds", "Result<Array<String>, String>"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),
             ("contractOf", "ContractInfo"),

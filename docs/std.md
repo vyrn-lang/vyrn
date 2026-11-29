@@ -11,7 +11,7 @@ The compiler emits WebAssembly, and everything that module needs at run time is 
 - Only `std/runtime` may import `std/mem`, and no user module may import either. The loader refuses the import.
 - `std/methods` declares the array builtins' methods (`push`, `pop`, `swapRemove`) with the length clause each call assumes. The compiler reads it, and no module imports it.
 
-A builtin routes to a runtime function with the same name plus `V`: `readFile` calls `readFileV`, because the builtin's own name is reserved. Other builtins route to ordinary std modules. A float rendered by `print` or `toString()` runs `std/num`'s `f64Str`. `toJson` links `std/json`, and `fromJson` links `std/jsondec`. So one Vyrn source serves every engine, and the engines agree byte for byte.
+A builtin or a file intrinsic routes to a runtime function with the same name plus `V`: `readLine` calls `readLineV`, and `std/fs`'s `readFile` calls `readFileV`. Other builtins route to ordinary std modules. A float rendered by `print` or `toString()` runs `std/num`'s `f64Str`. `toJson` links `std/json`, and `fromJson` links `std/jsondec`. So one Vyrn source serves every engine, and the engines agree byte for byte.
 
 Inside the runtime a `String` is an `Int32` address of NUL-terminated bytes with a length header. No module outside the runtime holds an address. A `panic` in the runtime prints its trap line with no source site.
 
@@ -123,6 +123,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/bench` | The harness `vyrn bench` links; no program imports it. |
 | `std/assert` | `panic(msg)`, and `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each check fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. |
 | `std/io` | `print(x)`: `x` and a newline on standard output. |
+| `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `renameFile`, `fsyncFile`, `listDir` and `listDirKinds`: a file read or written whole, a rename, a flush and a directory listing, each answering a `Result` whose error says why. A generator reads through the loader's resolver, limited to the paths its caller passed. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). |
 

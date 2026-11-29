@@ -3057,7 +3057,7 @@ const TBL_GEN: &str = "export gen fn table(path: String) -> Code {\n\
     Err(e) => \"\",\n\
     }\n\
     return codeAt(path, 1, 1, src)\n\
-    }\n";
+    }\nimport { readFile } from \"std/fs\"\n";
 const TBL_APP: &str = "import { table } from \"./gen\"\n\
     import { f } from table(\"./users.tbl\")\n\
     fn main() -> Int64 { return f() }\n";
@@ -7643,7 +7643,7 @@ fn prelude_row(
 }
 
 /// A builtin call or method jumps to its row's declaration in the prelude document, and a
-/// home function, `Int64.parse`, to its declaration in its std file.
+/// std function, `Int64.parse` or `readFile`, to its declaration in its std file.
 #[test]
 fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     let (text, uri, mut client) = open_calc_editor("builtindef");
@@ -7662,8 +7662,20 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
         Some(declared as u64),
         "{at}"
     );
-    let (_, read) = prelude_row(&mut client, &uri, &text, "readFile(path)", 1);
-    assert!(read.starts_with("fn readFile("), "{read}");
+    let read = definition_at(&mut client, &uri, &text, "readFile(path)", 1);
+    let fs = std::fs::read_to_string(std.join("fs.vyrn")).unwrap();
+    let declared = fs.lines().position(|l| l.contains("fn readFile(")).unwrap();
+    assert!(
+        read["uri"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/std/fs.vyrn")),
+        "{read}"
+    );
+    assert_eq!(
+        read["range"]["start"]["line"].as_u64(),
+        Some(declared as u64),
+        "{read}"
+    );
     let (above, copy) = prelude_row(&mut client, &uri, &text, "copy()", 1);
     assert_eq!(copy, "fn @copy", "{copy}");
     assert!(above.starts_with("/// x.copy() -> T"), "{above}");

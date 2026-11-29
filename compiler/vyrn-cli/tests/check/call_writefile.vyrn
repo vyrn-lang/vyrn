@@ -1,1 +1,2 @@
 fn main() -> Int64 { let r = writeFile("p") return 0 }
+import { writeFile } from "std/fs"

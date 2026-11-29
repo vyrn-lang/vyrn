@@ -130,6 +130,7 @@ import { lineAt } from "std/text"
 import * as vx from syntax("./vyx.syntax")
 import * as say from catalogue("./vyx.errors")
 import { assert, assertEq } from "std/assert"
+import { readFile, listDir } from "std/fs"
 
 /// What a components module exports: one view per component, each returning
 /// `Html`. View names are the application's, so the contract is open. Every

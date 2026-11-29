@@ -1886,6 +1886,7 @@ pub fn report(
     let mut o = format!(
         "import {{ syntax }} from \"std/syntax\"\n\
          import {{ SyntaxHole, SyntaxRow, syntaxSentence }} from \"std/syntaxreport\"\n\
+         import {{ readFile }} from \"std/fs\"\n\
          import * as parsed from syntax({})\n\n",
         string_lit(path)
     );

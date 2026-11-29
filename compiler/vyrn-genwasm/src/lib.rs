@@ -32,7 +32,12 @@ use vyrn_frontend::loader::GEN_HOST;
 /// Calls this path cannot serve; a module containing one is declined (see
 /// [`engine`]). A `gen fn` may not call the write capabilities, so this only
 /// declines a module that contains one somewhere.
-const UNSERVED: &[&str] = &["writeFile", "writeAtomic", "renameFile", "fsyncFile"];
+const UNSERVED: &[&str] = &[
+    "fs$writeFile",
+    "writeAtomic",
+    "fs$renameFile",
+    "fs$fsyncFile",
+];
 
 /// Returns the wasm generation engine, which a host passes to each load.
 #[cfg(feature = "host")]

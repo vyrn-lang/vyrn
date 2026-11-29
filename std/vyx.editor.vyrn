@@ -10,6 +10,7 @@ import * as vx from syntax("std/vyx.syntax")
 import { Json, JsonField, emit } from "std/json"
 import { endsWith, startsWith } from "std/strpred"
 import { assertEq } from "std/assert"
+import { readFile, listDir } from "std/fs"
 
 /// Where a completion cursor sits in a `.vyx` template. `kind` is `"tag"` (a
 /// tag name), `"attr"` (an attribute name on `tag`), `"event"` (after `@`), or

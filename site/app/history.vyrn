@@ -2,6 +2,7 @@ import { JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, itemsOf, fieldAt, tagOf, numText } from "std/jsondec"
 import { assert, assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 export type Day = { date: String, commits: Int64, prs: Int64 }
 

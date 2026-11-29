@@ -1,0 +1,34 @@
+/// Files and directories: read and write a file whole, rename it, flush it,
+/// and list a directory.
+///
+/// Every function is an `intrinsic fn` that `std/runtime` serves over WASI;
+/// a generator reads through the loader's resolver instead, limited to the
+/// paths its caller passed, and records each read as a cache input. Every
+/// result, the error half included, is the caller's.
+
+/// The text of the file at `p`, or why it cannot be read: it is missing, holds
+/// a NUL, or is not UTF-8.
+export intrinsic fn readFile(p: String) -> Result<String, String> effects fsRead
+
+/// The bytes of the file at `p`, or why it cannot be read.
+export intrinsic fn readFileBytes(p: String) -> Result<Array<UInt8>, String> effects fsRead
+
+/// Creates or truncates the file at `p` and writes `s`; `Ok(true)` when every
+/// byte was written.
+export intrinsic fn writeFile(p: String, s: String) -> Result<Bool, String> effects fsWrite
+
+/// Creates or truncates the file at `p` and writes `b`.
+export intrinsic fn writeFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String> effects fsWrite
+
+/// Renames the file `from` to `to`, replacing `to`.
+export intrinsic fn renameFile(from: String, to: String) -> Result<Bool, String> effects fsWrite
+
+/// Flushes the file at `p` to the disk.
+export intrinsic fn fsyncFile(p: String) -> Result<Bool, String> effects fsWrite
+
+/// The entry names directly under the directory `p`, sorted, without `.` and
+/// `..`.
+export intrinsic fn listDir(p: String) -> Result<Array<String>, String> effects fsList
+
+/// `listDir` with a trailing `/` on each directory's name.
+export intrinsic fn listDirKinds(p: String) -> Result<Array<String>, String> effects fsList

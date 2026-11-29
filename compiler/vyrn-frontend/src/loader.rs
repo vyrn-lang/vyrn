@@ -1480,6 +1480,10 @@ pub const REGEX_SPEC: &str = "std/regex";
 /// The reserved prefix of every `std/task` declaration.
 pub const TASK_PREFIX: &str = "task$";
 
+/// The read a `load` or `loadOr` desugars to (`Build::storage_desugar`), in
+/// its reserved spelling, so the helpers need no import.
+pub const FS_READ_FILE: &str = "fs$readFile";
+
 /// Whether this build is audited: `VYRN_LEAK_CHECK` set to anything but `0` in
 /// the compiler's environment, or the profile instrument ([`profile_build`]),
 /// which is the audit plus per-line counters.
@@ -1614,6 +1618,16 @@ pub const RT_MODULES: &[RtModule] = &[
         global: false,
         entries: Entries::Named(&[crate::regex::BACKTRACK_MATCH]),
     },
+    // The file system, in a program that imports it or whose `load` desugars
+    // to its read.
+    RtModule {
+        spec: "std/fs",
+        prefix: "fs$",
+        desugared: &[FS_READ_FILE],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
     // The runtime, in every program. `std/mem` enters as `std/runtime`'s import;
     // its row only names its prefix. The emitter's calls are [`RUNTIME_CALLS`],
     // whose rows carry their signatures.
@@ -1665,9 +1679,15 @@ pub const F64_STR: &str = "num$f64Str";
 pub const STRING_FAULT: &str = "text$stringFault";
 
 /// The functions a call of the builtin `name` may run, in their reserved
-/// spellings: its route and its generation twin ([`routed_builtin`]).
-fn routes_of(name: &str) -> impl Iterator<Item = &'static str> {
-    (crate::prelude::builtin(name).into_iter()).flat_map(|b| b.route.into_iter().chain(b.gen_route))
+/// spellings: its route and its generation twin ([`routed_builtin`]). An
+/// intrinsic answers to its linked name and to the spelling its module
+/// declares, which is what a call reads before the link renames it.
+fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
+    let row = crate::prelude::builtin(name).into_iter();
+    let op = (crate::prelude::intrinsic_ops().iter())
+        .filter(move |o| o.name == name || unprefixed(o.name) == name);
+    (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
+        .chain(op.flat_map(|o| o.route(false).into_iter().chain(o.gen_route)))
 }
 
 /// A reserved spelling as its module declares it: `runtime$argsV` is `argsV`.
@@ -1680,6 +1700,9 @@ fn unprefixed(name: &str) -> &str {
 /// generation twin, which reads the resource through the loader's resolver
 /// (`vyrn_gen.read`) rather than WASI.
 pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
+    if let Some(o) = crate::prelude::intrinsic_op(name) {
+        return o.route(gen_host);
+    }
     let b = crate::prelude::builtin(name)?;
     b.gen_route.filter(|_| gen_host).or(b.route)
 }
@@ -1828,13 +1851,16 @@ pub type GenDeps = Rc<[(String, String)]>;
 /// artifact contains, including a generator's output and the runtime
 /// modules a desugar injects, which no resolver can read.
 fn floor_graph(modules: &mut [Module]) -> crate::floor::Graph {
+    let declared = (modules.iter())
+        .flat_map(|m| crate::floor::declared_carriers(&m.program))
+        .collect();
     modules
         .iter_mut()
         .map(|m| {
             (
                 m.key.clone(),
                 m.import_targets.clone(),
-                crate::floor::carried(&mut m.program),
+                crate::floor::carried(&mut m.program, &declared),
             )
         })
         .collect()
@@ -6967,6 +6993,11 @@ fn link(
             // A surface builtin this module has not declared or
             // imported means the builtin, whatever another module declared.
             if crate::ast::is_surface_builtin(name) {
+                return;
+            }
+            // A desugar that writes its call in a reserved spelling needs no
+            // import: `load` reads with `FS_READ_FILE`. A source cannot spell one.
+            if name.contains('$') && RT_MODULES.iter().any(|rt| rt.desugared.contains(&name)) {
                 return;
             }
             if candidates.is_empty() {

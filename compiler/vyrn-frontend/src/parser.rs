@@ -3104,7 +3104,7 @@ impl<'a> Build<'a> {
 
     /// Desugars the `std/storage` helpers at the call site, where the
     /// codec has a concrete type, into `match`/`readFile`/`fromJson`/`toJson`/
-    /// `writeAtomic`. Returns `None`, a normal call, unless the name and arity
+    /// `writeAtomic`. The read is `std/fs`'s in its reserved spelling. Returns `None`, a normal call, unless the name and arity
     /// match.
     ///
     ///   save(path, value)         -> writeAtomic(path, toJson(value))
@@ -3168,7 +3168,7 @@ impl<'a> Build<'a> {
                 Some(Expr::Match {
                     id: Id::NEW,
                     stmt_pos: false,
-                    scrutinee: Box::new(call("readFile", vec![args[1].clone()])),
+                    scrutinee: Box::new(call(crate::loader::FS_READ_FILE, vec![args[1].clone()])),
                     arms: vec![
                         MatchArm {
                             pattern: Pattern::Variant(
@@ -3219,7 +3219,7 @@ impl<'a> Build<'a> {
                 Some(Expr::Match {
                     id: Id::NEW,
                     stmt_pos: false,
-                    scrutinee: Box::new(call("readFile", vec![args[1].clone()])),
+                    scrutinee: Box::new(call(crate::loader::FS_READ_FILE, vec![args[1].clone()])),
                     arms: vec![
                         MatchArm {
                             pattern: Pattern::Variant(

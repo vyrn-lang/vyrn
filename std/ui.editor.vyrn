@@ -8,6 +8,7 @@ import { vyxPageShape } from "std/vyx"
 import { joinWith } from "std/strings"
 import { includes } from "std/arrays"
 import { join } from "std/code"
+import { readFile } from "std/fs"
 
 /// The file stems in a `pages` directory that are chrome, not pages: a
 /// `layout.vyx` wraps every page and an `error.vyx` renders a failure, so

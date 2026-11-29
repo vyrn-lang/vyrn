@@ -3,6 +3,7 @@ import { includes } from "std/arrays"
 import { substring } from "std/strings"
 import { importsOf } from "./guidecode"
 import { quotedList, branch, lookup, entriesOf, vyrnStems, fenced } from "./gensrc"
+import { readFile, listDirKinds } from "std/fs"
 
 /// `uses` are the modules a file's code imports; `tests` the ones only its
 /// `test` and `bench` blocks import, as the loader decides it (`testImports`).

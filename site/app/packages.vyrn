@@ -13,6 +13,7 @@ import { entriesOf } from "./gensrc"
 import { markdownHtml } from "./markdown"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 export type Package = { slug: String, name: String, kind: String, summary: String, exports: Int64, deps: Int64, href: String }
 

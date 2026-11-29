@@ -6,6 +6,7 @@ import { highlightSrc, lineStarts } from "./hl"
 import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
 import { join } from "std/code"
 import { assertEq } from "std/assert"
+import { readFile } from "std/fs"
 
 type Entry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
 
