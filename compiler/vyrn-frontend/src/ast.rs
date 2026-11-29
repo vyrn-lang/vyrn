@@ -1466,36 +1466,14 @@ impl Type {
         children!(self, iter_mut, &mut)
     }
 
-    /// Returns `Option<T>` as its variant list: `None` is tag 0 and `Some` tag 1,
-    /// the order [`Pattern::Failure`] and [`Pattern::Success`] name.
-    /// [`Display`](std::fmt::Display) prints it as `Option<T>`, and
-    /// [`crate::types::option_payload`] reads it back.
+    /// Returns `Option<T>` as `std/option` declares it ([`crate::sums`]).
     pub fn option(t: Type) -> Type {
-        Type::Enum(vec![
-            EnumVariant {
-                name: "None".to_string(),
-                payload: Vec::new(),
-            },
-            EnumVariant {
-                name: "Some".to_string(),
-                payload: vec![t],
-            },
-        ])
+        crate::sums::option().of([t])
     }
 
-    /// Returns `Result<T, E>` as its variant list: `Err` is tag 0, as for
-    /// [`Type::option`].
+    /// Returns `Result<T, E>` as `std/result` declares it.
     pub fn result(ok: Type, err: Type) -> Type {
-        Type::Enum(vec![
-            EnumVariant {
-                name: "Err".to_string(),
-                payload: vec![err],
-            },
-            EnumVariant {
-                name: "Ok".to_string(),
-                payload: vec![ok],
-            },
-        ])
+        crate::sums::result().of([ok, err])
     }
 
     /// Returns the element type of an `Array`, `Array<T, N>` or `SmallArray`,
@@ -1699,20 +1677,14 @@ impl<'a> std::fmt::Display for Said<'a> {
             Type::Partial(b) => write!(f, "Partial<{}>", say(b)),
             // `resolve` turns `Option<T>` and `Result<T, E>` into variant lists;
             // a diagnostic still names them as the user wrote them.
-            Type::Enum(vs) => match vs.as_slice() {
-                [n, s] if n.name == "None" && n.payload.is_empty() && s.name == "Some" => {
-                    match s.payload.first() {
-                        Some(t) => write!(f, "Option<{}>", say(t)),
-                        None => write!(f, "enum {{ None, Some }}"),
+            Type::Enum(vs) => match crate::sums::of_variants(vs) {
+                Some(sum) => {
+                    write!(f, "{}<", sum.name)?;
+                    for (i, t) in sum.args(vs).enumerate() {
+                        let sep = if i == 0 { "" } else { ", " };
+                        write!(f, "{sep}{}", say(t))?;
                     }
-                }
-                [e, o]
-                    if e.name == "Err"
-                        && o.name == "Ok"
-                        && e.payload.len() == 1
-                        && o.payload.len() == 1 =>
-                {
-                    write!(f, "Result<{}, {}>", say(&o.payload[0]), say(&e.payload[0]))
+                    write!(f, ">")
                 }
                 _ => {
                     let names: Vec<String> = vs.iter().map(|v| name(&v.name)).collect();

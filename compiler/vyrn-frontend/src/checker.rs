@@ -520,11 +520,12 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // these are the keys of built-in types.
-        if matches!(
-            t.name.as_str(),
-            "Int64" | "Bool" | "Unit" | "String" | "Option" | "Result"
-        ) {
+        // these are the keys of built-in types. An ambient sum's own
+        // declaration, as its home states it, is the one that may take its name.
+        let sum = crate::sums::named(&t.name);
+        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit" | "String")
+            || sum.is_some_and(|s| !s.declares(t))
+        {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }

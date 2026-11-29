@@ -1,7 +1,7 @@
 crate	Some	None	Ok	Err	Option	Result
 vyrn-cli	0	0	0	0	0	0
 vyrn-codegen	1	0	0	0	0	0
-vyrn-frontend	16	12	14	13	8	9
+vyrn-frontend	12	8	10	9	5	6
 vyrn-genwasm	3	3	0	0	0	0
 vyrn-lower	4	5	3	4	0	0
 vyrn-lsp	0	0	0	0	0	0

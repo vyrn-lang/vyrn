@@ -2036,11 +2036,6 @@ impl<'a> Build<'a> {
                 let (key, val) = two(self);
                 Type::Map(Box::new(key), Box::new(val))
             }
-            "Option" => Type::option(one(self)),
-            "Result" => {
-                let (ok, err) = two(self);
-                Type::result(ok, err)
-            }
             // Compile-time transformers.
             "Omit" | "Pick" => {
                 self.eat(&Tok::Lt);
@@ -2063,7 +2058,15 @@ impl<'a> Build<'a> {
             "Partial" => Type::Partial(Box::new(one(self))),
             // Records are immutable, so `Readonly<T>` is `T`.
             "Readonly" => one(self),
-            other => unreachable!("the grammar's type word is `{other}`"),
+            // An ambient sum, at the arguments its declaration takes.
+            other => match crate::sums::named(other) {
+                Some(sum) if sum.params.len() == 1 => sum.of([one(self)]),
+                Some(sum) => {
+                    let (a, c) = two(self);
+                    sum.of([a, c])
+                }
+                None => unreachable!("the grammar's type word is `{other}`"),
+            },
         }
     }
 
