@@ -59,7 +59,7 @@ impl BinOp {
             BinOp::BitOr => row(&[], |a, b| Some(a | b), |_, _| None),
             BinOp::BitXor => row(&[], |a, b| Some(a ^ b), |_, _| None),
             BinOp::Shl | BinOp::Shr => row(&[Rule::ShiftRange], |_, _| None, |_, _| None),
-            BinOp::And | BinOp::Or | BinOp::Match => row(&[], |_, _| None, |_, _| None),
+            BinOp::And | BinOp::Or | BinOp::Implies | BinOp::Match => row(&[], |_, _| None, |_, _| None),
         }
     }
 

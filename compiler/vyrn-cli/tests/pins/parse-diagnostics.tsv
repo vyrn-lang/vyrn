@@ -25,6 +25,8 @@ compiler/vyrn-cli/tests/check/a_binder_in_an_initializer_shadows_later_state.vyr
 compiler/vyrn-cli/tests/check/a_binding_shadows_a_variant_of_its_name.vyrn	0	cbf29ce484222325	20	18	f55b13e3a35c0d8e
 compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn	0	cbf29ce484222325	20	16	1d271b9f47217e8f
 compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_name.vyrn	0	cbf29ce484222325	20	19	e6557719818a0051
+compiler/vyrn-cli/tests/check/a_body_that_breaks_its_implication_is_refused.vyrn	0	cbf29ce484222325	20	16	a19da44caf1a1048
+compiler/vyrn-cli/tests/check/a_body_that_names_an_unfixed_type_parameter_is_refused.vyrn	0	cbf29ce484222325	20	19	716bc283ff72250d
 compiler/vyrn-cli/tests/check/a_borrow_of_module_state_ends_at_an_await.vyrn	0	cbf29ce484222325	20	19	62fd3a039c985649
 compiler/vyrn-cli/tests/check/a_both_without_await_is_refused.vyrn	0	cbf29ce484222325	20	17	bad2af1d0ba80ad3
 compiler/vyrn-cli/tests/check/a_bounded_receiver_cannot_dispatch_a_projection.vyrn	0	cbf29ce484222325	20	17	6c588546e0dfa718
@@ -365,6 +367,10 @@ compiler/vyrn-cli/tests/check/an_impl_of_an_undeclared_protocol_is_refused.vyrn	
 compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_1.vyrn	0	cbf29ce484222325	20	20	d41aa09aab983c1e
 compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_2.vyrn	0	cbf29ce484222325	20	20	d41aa09aab983c1e
 compiler/vyrn-cli/tests/check/an_impl_order_refusal_prints_the_type.vyrn	2	f2aec274ae7696d6	20	20	12febd572f879422
+compiler/vyrn-cli/tests/check/an_implication_is_no_expression.vyrn	0	cbf29ce484222325	20	15	f2bd12925add9137
+compiler/vyrn-cli/tests/check/an_implication_joins_opaque_atoms.vyrn	0	cbf29ce484222325	20	16	7c2e44fb13d20383
+compiler/vyrn-cli/tests/check/an_implication_moves_its_conclusion_to_the_caller.vyrn	0	cbf29ce484222325	20	19	d519fff1a9336222
+compiler/vyrn-cli/tests/check/an_implication_needs_its_premise_at_the_call.vyrn	0	cbf29ce484222325	20	15	765a45ba1f02bd92
 compiler/vyrn-cli/tests/check/an_imported_type_name_is_not_a_value.vyrn	0	cbf29ce484222325	20	15	1373e5e12998c691
 compiler/vyrn-cli/tests/check/an_index_store_takes_the_key_type_a_lookup_takes.vyrn	0	cbf29ce484222325	20	17	1a1c7876a607cc94
 compiler/vyrn-cli/tests/check/an_inline_refinement_in_an_enum_variant_is_a_diagnostic_not_a_panic.vyrn	1	6e235062bdc853a0	20	20	146cf9ff8e0f0a49
@@ -396,6 +402,8 @@ compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fie
 compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fields_5.vyrn	0	cbf29ce484222325	20	18	da92dc086a190d42
 compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fields_6.vyrn	0	cbf29ce484222325	20	19	9dcc6cf7d17f9443
 compiler/vyrn-cli/tests/check/an_unannotated_generic_literal_solves_from_its_fields_7.vyrn	0	cbf29ce484222325	20	19	6cead80fb3e7c51d
+compiler/vyrn-cli/tests/check/an_unfixed_type_parameter_needs_a_fact_to_range_over.vyrn	0	cbf29ce484222325	20	16	fd73c0a2c897ac17
+compiler/vyrn-cli/tests/check/an_unfixed_type_parameter_ranges_over_the_facts.vyrn	0	cbf29ce484222325	20	17	da308e863dc38586
 compiler/vyrn-cli/tests/check/an_unimported_print_beside_a_loaded_std_module_is_refused.vyrn	0	cbf29ce484222325	20	15	545d19c9e64bd4a4
 compiler/vyrn-cli/tests/check/an_unknown_name_one_std_module_exports_names_its_import.vyrn	0	cbf29ce484222325	20	20	9a749c5dc75c99db
 compiler/vyrn-cli/tests/check/an_unknown_name_several_std_modules_export_names_none.vyrn	0	cbf29ce484222325	20	20	ead378da59b6b4d4

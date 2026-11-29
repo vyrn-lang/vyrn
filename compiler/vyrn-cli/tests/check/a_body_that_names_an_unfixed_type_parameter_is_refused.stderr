@@ -1,0 +1,1 @@
+a_body_that_names_an_unfixed_type_parameter_is_refused.vyrn:8:8: `O` is fixed by no parameter, so only a clause may name it

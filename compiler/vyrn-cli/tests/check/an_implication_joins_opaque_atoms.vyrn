@@ -1,0 +1,11 @@
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn f(x: Int64) -> Int64 where x > 0 ==> small(value) {
+    return x
+}
+
+fn main() -> Int64 {
+    return f(1)
+}

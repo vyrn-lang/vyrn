@@ -1,0 +1,1 @@
+an_implication_joins_opaque_atoms.vyrn:5:0: `x > 0 ==> small(value)` states an implication, which only a result clause states, as a conjunct, between conjunctions of predicate calls and element comparisons

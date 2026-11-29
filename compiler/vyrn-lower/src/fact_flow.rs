@@ -47,8 +47,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{Capability, FnId, Program, Type};
 use vyrn_frontend::core::check::{
-    guarantees, opaques, requirements, Fact, Guarantee, Head, Opaque, Operand, Requirement, Side,
-    Stated, Term as Element, Word,
+    guarantees, implications, opaques, requirements, Fact, Guarantee, Head, Implied, Opaque,
+    Operand, Requirement, Side, Stated, Term as Element, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -94,6 +94,7 @@ struct Clauses {
     requires: Vec<Requirement>,
     guarantees: Vec<Guarantee>,
     opaque: Vec<(Option<usize>, Stated)>,
+    implied: Vec<Implied>,
 }
 
 /// The summaries a judgment memo kept, by function and type arguments.
@@ -142,8 +143,13 @@ impl<'a> Facts<'a> {
                     true => opaques(f, decls).unwrap_or_default(),
                     false => Vec::new(),
                 },
+                implied: match opaque {
+                    true => implications(f, decls).unwrap_or_default(),
+                    false => Vec::new(),
+                },
             };
-            if !c.requires.is_empty() || !c.guarantees.is_empty() || !c.opaque.is_empty() {
+            let states = !c.opaque.is_empty() || !c.implied.is_empty();
+            if !c.requires.is_empty() || !c.guarantees.is_empty() || states {
                 clauses.insert(i, c);
             }
         }
@@ -155,6 +161,8 @@ impl<'a> Facts<'a> {
         let mut named = Vec::new();
         for c in clauses.values() {
             c.opaque.iter().for_each(|(_, s)| called(s, &mut named));
+            let implied = c.implied.iter().flat_map(|i| i.when.iter().chain(&i.then));
+            implied.for_each(|s| called(s, &mut named));
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
         let mut facts = Facts {
@@ -396,6 +404,7 @@ impl<'a> Facts<'a> {
                 _ => (&[][..], &[][..], &[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
+            j.implied = if k == 0 { &c.implied } else { &[] };
             if k == 0 {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
                 j.pure(opaque, line);
@@ -441,7 +450,8 @@ impl<'a> Facts<'a> {
     /// of it promises one. Only such a body reads a summary.
     fn needs(&self, b: &Built<'_>) -> bool {
         let own = b.decl.and_then(|d| self.clauses.get(&d.index()));
-        let said = |c: &Clauses| !c.guarantees.is_empty() || !c.opaque.is_empty();
+        let said =
+            |c: &Clauses| !c.guarantees.is_empty() || !c.opaque.is_empty() || !c.implied.is_empty();
         own.is_some_and(said) || self.calls(b.body) || states(b.body)
     }
 }
@@ -802,6 +812,8 @@ struct Judge<'a> {
     own: &'a [Guarantee],
     /// The opaque atoms of the body's own clauses ([`opaques`]).
     opaque: &'a [(Option<usize>, Stated)],
+    /// The implications of the body's own result clause.
+    implied: &'a [Implied],
     /// The instance's type arguments, by parameter name.
     subst: &'a HashMap<String, Type>,
     /// The orders the walk met, by index; an atom's are canonical.
@@ -841,6 +853,7 @@ impl<'a> Judge<'a> {
             name: (b.decl).map_or(&b.body.name, |d| &program.functions[d.index()].name),
             own,
             opaque,
+            implied: &[],
             subst,
             orders: Vec::new(),
             record: false,
@@ -1403,6 +1416,24 @@ impl<'a> Judge<'a> {
                 st.state(o);
             }
         }
+        // The instance takes an unfixed parameter at `Never`; the clause
+        // leaves it free.
+        let callee = &self.facts.program.functions[g];
+        let fixed: Vec<(String, Type)> = (solved.iter())
+            .filter(|(p, _)| !callee.unfixed(p))
+            .cloned()
+            .collect();
+        for i in &c.implied {
+            let side = |ss: &[Stated]| -> Option<Vec<Opaque>> {
+                let each = ss
+                    .iter()
+                    .map(|s| Some(self.typed(&s.atom.with(&result)?, &fixed)));
+                each.collect()
+            };
+            if let (Some(when), Some(then)) = (side(&i.when), side(&i.then)) {
+                imply(st, &when, &then);
+            }
+        }
         let Some(n) = n else { return };
         let at = self.facts.called(row, solved, self.subst);
         let summary = at.map_or(&[][..], |i| &self.told[i][..]);
@@ -1535,6 +1566,21 @@ impl<'a> Judge<'a> {
                 self.unshown(line, &s.says, format!("the result clause of `{name}`"));
             }
         }
+        // An implication holds where each atom of `then` is shown, or is an
+        // atom of `when`, which holds wherever the implication is read.
+        for i in self.implied {
+            let when: Vec<Option<Opaque>> = (i.when.iter())
+                .map(|s| Some(self.typed(&s.atom.with(&at)?, &[])))
+                .collect();
+            let shown = |s: &Stated| {
+                let o = s.atom.with(&at).map(|o| self.typed(&o, &[]));
+                o.is_some_and(|o| st.shows(&o) || when.contains(&Some(o)))
+            };
+            if !i.then.iter().all(shown) {
+                let name = body.spelled(self.name);
+                self.unshown(line, &i.says, format!("the result clause of `{name}`"));
+            }
+        }
     }
 
     /// Refuses, on `line`, each function that an opaque atom of `opaque` or
@@ -1648,6 +1694,67 @@ impl<'a> Judge<'a> {
             false => format!("`{s}`"),
         }
     }
+}
+
+/// States each atom of `then` under every binding of the free type
+/// parameters with which each atom of `when` holds in `st`. A free
+/// parameter is a [`Type::Param`] left as a whole type argument of a call
+/// once the call's and the instance's arguments are in: it ranges over the
+/// arguments of the atoms `st` holds that match the rest of the atom.
+fn imply(st: &mut State, when: &[Opaque], then: &[Opaque]) {
+    let mut bindings: Vec<HashMap<String, Type>> = vec![HashMap::new()];
+    for w in when {
+        let mut next = Vec::new();
+        for b in &bindings {
+            let w = bound(w, b);
+            if st.shows(&w) {
+                next.push(b.clone());
+                continue;
+            }
+            for s in &st.opaque {
+                let mut more = b.clone();
+                if matches(&w, s, &mut more) {
+                    next.push(more);
+                }
+            }
+        }
+        bindings = next;
+    }
+    for b in &bindings {
+        then.iter().for_each(|t| st.state(bound(t, b)));
+    }
+}
+
+/// `o` with each free type parameter `b` binds replaced.
+fn bound(o: &Opaque, b: &HashMap<String, Type>) -> Opaque {
+    match b.is_empty() {
+        true => o.clone(),
+        false => o.typed(&|t| match t {
+            Type::Param(p) => b.get(p).cloned().unwrap_or_else(|| t.clone()),
+            t => t.clone(),
+        }),
+    }
+}
+
+/// Whether `w` is `s` once each free type parameter of `w`, a whole type
+/// argument of its call, is bound in `b` to `s`'s argument there.
+fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, Type>) -> bool {
+    let (Head::Call(n, ts), Head::Call(m, us)) = (&w.head, &s.head) else {
+        return false;
+    };
+    if n != m || w.neg != s.neg || w.args != s.args || ts.len() != us.len() {
+        return false;
+    }
+    ts.iter().zip(us).all(|(t, u)| match t {
+        Type::Param(p) => match b.get(p) {
+            Some(x) => x == u,
+            None => {
+                b.insert(p.clone(), u.clone());
+                true
+            }
+        },
+        t => t == u,
+    })
 }
 
 /// The value an argument passes, where it is a name or a literal.

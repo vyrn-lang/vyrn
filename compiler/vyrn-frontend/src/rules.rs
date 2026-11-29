@@ -319,6 +319,7 @@ rules! {
         implementing type declares an associated type instead: `protocol P {{ type \
         Out  fn m(self) -> Out }}`, and each impl binds it with `type Out = ..`";
     UnknownType { n } "unknown type `{n}`";
+    UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";
     TypeTakesNoInteger { name } "type {name} does not take an integer argument";
     TypeArity { name, want, got } "`{name}` takes {want} type argument(s), got {got}";
@@ -720,6 +721,11 @@ rules! {
     OpaquePredicate { name, why }
         "a `where` clause calls `{name}`, {why}: a clause calls only a function that \
         takes `read` parameters and answers `Bool`";
+    ImpliesForm { clause }
+        "`{clause}` states an implication, which only a result clause states, as a \
+        conjunct, between conjunctions of predicate calls and element comparisons";
+    ImpliesOutside {}
+        "`==>` states an implication, which only a `where` clause on a result reads";
     OpaqueImpure { name, effects }
         "a `where` clause calls `{name}`, whose effects are `{effects}`: a clause \
         calls only a function that does no more than allocate and trap";
