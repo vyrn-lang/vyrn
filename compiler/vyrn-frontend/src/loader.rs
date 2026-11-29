@@ -1027,7 +1027,7 @@ fn away_from_home(
 /// speaks; a `clashed` name is refused already.
 fn foreign_kernel_impls(
     modules: &[Module],
-    owner: &HashMap<String, (String, bool)>,
+    owner: &HashMap<&str, (&str, bool)>,
     clashed: &HashSet<&str>,
     spellings: &Spellings,
     opts: &LoadOptions,
@@ -1042,10 +1042,8 @@ fn foreign_kernel_impls(
             let Some(key) = crate::types::type_key(ty) else {
                 continue;
             };
-            let rule = match owner.get(&key) {
-                Some((owner, _)) if owner.as_str() == home(m) || clashed.contains(key.as_str()) => {
-                    continue
-                }
+            let rule = match owner.get(key.as_str()) {
+                Some((owner, _)) if *owner == home(m) || clashed.contains(key.as_str()) => continue,
                 Some((home, _)) => {
                     let home = spoken(&m.key, home, opts);
                     rule!(ImplAwayFromType, protocol, ty, home, key = DeclName(&key))
@@ -5436,16 +5434,14 @@ fn resolve_aliases(
     opts: &LoadOptions,
 ) -> Spellings {
     // Top-level decl names per module.
-    let mut module_decls: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut module_decls: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let (no_names, no_exports) = (HashSet::new(), HashSet::new());
     // `all_names` only lets `rename_apart` mint a `__fromN` that no declaration
     // and no binder spells, and most programs never rename, so it fills on
     // first use.
     let mut all_names: HashSet<String> = HashSet::new();
     for m in modules.iter() {
-        module_decls
-            .entry(m.key.clone())
-            .or_default()
-            .extend(decls(&m.program).map(|d| d.name.to_string()));
+        (module_decls.entry(&m.key).or_default()).extend(decls(&m.program).map(|d| d.name));
     }
 
     // Exported decl names per module: what a namespace import reaches.
@@ -5455,7 +5451,7 @@ fn resolve_aliases(
     // Variant names of each exported enum per module, to tell
     // `ns.Enum.Variant(x)` apart from `someFn(ns.Type, ..)`, which parse the same.
     let mut module_variants: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
-    let mut name_module_count: HashMap<String, usize> = HashMap::new();
+    let mut name_module_count: HashMap<&str, usize> = HashMap::new();
     for m in modules.iter() {
         let variants = module_variants.entry(m.key.clone()).or_default();
         for t in &m.program.type_decls {
@@ -5471,8 +5467,8 @@ fn resolve_aliases(
                 .filter(|d| d.exported && !d.injected)
                 .map(|d| d.name.to_string()),
         );
-        for n in module_decls.get(&m.key).into_iter().flatten() {
-            *name_module_count.entry(n.clone()).or_insert(0) += 1;
+        for n in module_decls.get(m.key.as_str()).into_iter().flatten() {
+            *name_module_count.entry(n).or_insert(0) += 1;
         }
     }
 
@@ -5480,7 +5476,7 @@ fn resolve_aliases(
     // checked for collisions before any reference is reinterpreted.
     let mut ns_bindings: HashMap<String, Vec<(String, String)>> = HashMap::new();
     for m in modules.iter() {
-        let mine = module_decls.get(&m.key).cloned().unwrap_or_default();
+        let mine = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
         let import_locals = import_locals(&m.program);
         let mut seen_ns: HashSet<String> = HashSet::new();
         let binds = ns_bindings.entry(m.key.clone()).or_default();
@@ -5496,7 +5492,7 @@ fn resolve_aliases(
                 ));
                 ok = false;
             }
-            if mine.contains(ns) || import_locals.contains(ns) {
+            if mine.contains(ns.as_str()) || import_locals.contains(ns) {
                 errors.push(load_error(
                     &m.key,
                     root_key,
@@ -5512,34 +5508,32 @@ fn resolve_aliases(
     }
 
     // (target module, original) -> fresh symbol, for every rename apart.
-    let mut foreign_renames: HashMap<(String, String), String> = HashMap::new();
+    let mut foreign_renames: Renames = HashMap::new();
     // Rename `name`, as `target` declares it, apart from every other name in the
     // program, once, whichever rule asks: co-naming, a namespaced
     // export or name privacy.
-    let mut rename_apart =
-        |renames: &mut HashMap<(String, String), String>, target: &str, name: &str| {
-            let key = (target.to_string(), name.to_string());
-            if renames.contains_key(&key) {
-                return;
+    let mut rename_apart = |renames: &mut Renames, target: &str, name: &str| {
+        if renames.get(target).is_some_and(|r| r.contains_key(name)) {
+            return;
+        }
+        if all_names.is_empty() {
+            for names in module_decls.values() {
+                all_names.extend(names.iter().map(|n| n.to_string()));
             }
-            if all_names.is_empty() {
-                for names in module_decls.values() {
-                    all_names.extend(names.iter().cloned());
-                }
-                for m in modules.iter() {
-                    bound_names(&m.program, &mut all_names);
-                }
+            for m in modules.iter() {
+                bound_names(&m.program, &mut all_names);
             }
-            let mut n = 0usize;
-            let fresh = loop {
-                let cand = format!("{name}__from{n}");
-                if all_names.insert(cand.clone()) {
-                    break cand;
-                }
-                n += 1;
-            };
-            renames.insert(key, fresh);
+        }
+        let mut n = 0usize;
+        let fresh = loop {
+            let cand = format!("{name}__from{n}");
+            if all_names.insert(cand.clone()) {
+                break cand;
+            }
+            n += 1;
         };
+        (renames.entry(target.to_string()).or_default()).insert(name.to_string(), fresh);
+    };
 
     // Every declaration of an injected module takes its reserved spelling,
     // unconditionally. So `link`'s uniqueness check never names a module the
@@ -5582,8 +5576,10 @@ fn resolve_aliases(
         }
         // No `all_names` entry: `rename_apart` mints only `x__fromN`, which has
         // no `$`, and touching `all_names` here would defeat its lazy fill.
+        let into = foreign_renames.entry(key.clone()).or_default();
         for n in names {
-            foreign_renames.insert((key.clone(), n.clone()), format!("{prefix}{n}"));
+            let linked = format!("{prefix}{n}");
+            into.insert(n, linked);
         }
     }
 
@@ -5598,7 +5594,7 @@ fn resolve_aliases(
 
     // Pass 1: alias collision checks, and the co-naming renames.
     for m in modules.iter() {
-        let mine = module_decls.get(&m.key).cloned().unwrap_or_default();
+        let mine = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
         // local name -> (target module, original name) of the import that bound it.
         let mut locals_seen: HashMap<String, (String, String)> = HashMap::new();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
@@ -5622,7 +5618,7 @@ fn resolve_aliases(
                         ));
                     }
                 }
-                if n.alias.is_some() && mine.contains(&local) {
+                if n.alias.is_some() && mine.contains(local.as_str()) {
                     errors.push(load_error(
                         &m.key,
                         root_key,
@@ -5635,7 +5631,7 @@ fn resolve_aliases(
         // Co-naming: an aliased import whose original name is also defined here.
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
-                if n.alias.is_some() && mine.contains(&n.original) {
+                if n.alias.is_some() && mine.contains(n.original.as_str()) {
                     rename_apart(&mut foreign_renames, target, &n.original);
                 }
             }
@@ -5659,7 +5655,7 @@ fn resolve_aliases(
                     let (refs, ambiguous_only) =
                         kinds.get_or_insert_with(|| program_ref_kinds(&m.program, true));
                     let orig = &n.original;
-                    if !mine.contains(orig)
+                    if !mine.contains(orig.as_str())
                         && !bare_imported.contains(orig.as_str())
                         && refs.contains(orig)
                         // An argument-bearing call to a protocol method name may
@@ -5694,11 +5690,11 @@ fn resolve_aliases(
     let mut namespaced_targets: Vec<String> = namespaced_targets.into_iter().collect();
     namespaced_targets.sort();
     for target in &namespaced_targets {
-        let exports = module_exports.get(target).cloned().unwrap_or_default();
+        let exports = module_exports.get(target).unwrap_or(&no_exports);
         let mut names: Vec<&String> = exports.iter().collect();
         names.sort();
         for name in names {
-            if name_module_count.get(name).copied().unwrap_or(0) >= 2 {
+            if name_module_count.get(name.as_str()).copied().unwrap_or(0) >= 2 {
                 rename_apart(&mut foreign_renames, target, name);
             }
         }
@@ -5712,7 +5708,7 @@ fn resolve_aliases(
     let mut priv_targets: Vec<&Module> = modules.iter().collect();
     priv_targets.sort_by(|a, b| a.key.cmp(&b.key));
     for m in priv_targets {
-        let exported = module_exports.get(&m.key).cloned().unwrap_or_default();
+        let exported = module_exports.get(&m.key).unwrap_or(&no_exports);
         // A private decl whose name an import also brings into scope is a real
         // clash the user must resolve; renaming it would hide the clash.
         let imported = import_locals(&m.program);
@@ -5720,18 +5716,18 @@ fn resolve_aliases(
         // and never renamed. An `extern fn` is a host-ABI contract emitted under
         // its source spelling, even when several modules restate it (std/rpc's
         // client stubs do). A global is never exported.
-        let mut privates: Vec<String> = decls(&m.program)
+        let mut privates: Vec<&str> = decls(&m.program)
             .filter(|d| {
                 !d.injected
                     && !d.is_extern
                     && (d.kind == DeclKind::Global || !exported.contains(d.name))
             })
-            .map(|d| d.name.to_string())
+            .map(|d| d.name)
             .collect();
         privates.sort();
         privates.dedup();
         for name in privates {
-            if imported.contains(&name) {
+            if imported.contains(name) {
                 continue;
             }
             // The root's `main` is the entry point every backend reaches by
@@ -5744,11 +5740,11 @@ fn resolve_aliases(
             // parses like `m(x, ..)`, and the checker dispatches it to the impls
             // and refuses the declaration. Renaming would hide that refusal and
             // rewrite the module's `w.fetch()` into `fetch__from0(w)`.
-            if method_surface.contains(&name) {
+            if method_surface.contains(name) {
                 continue;
             }
-            if name_module_count.get(&name).copied().unwrap_or(0) >= 2 {
-                rename_apart(&mut foreign_renames, &m.key, &name);
+            if name_module_count.get(name).copied().unwrap_or(0) >= 2 {
+                rename_apart(&mut foreign_renames, &m.key, name);
             }
         }
     }
@@ -5758,8 +5754,8 @@ fn resolve_aliases(
     // is renamed apart; a module that sees two is `link`'s DeclaredByBothLinked.
     // An extern keeps its spelling, because a rename severs the host ABI.
     let home_of: HashMap<&str, &str> = modules.iter().map(|m| (m.key.as_str(), home(m))).collect();
-    let renamed: HashSet<(&str, &str)> = (foreign_renames.keys())
-        .map(|(k, n)| (k.as_str(), n.as_str()))
+    let renamed: HashSet<(&str, &str)> = (foreign_renames.iter())
+        .flat_map(|(k, r)| r.keys().map(move |n| (k.as_str(), n.as_str())))
         .collect();
     let mut rows: Vec<(&str, &str, &str)> = Vec::new();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
@@ -5844,13 +5840,13 @@ fn resolve_aliases(
             // and never over a declaration of the importer's own.
             if !imp.names.is_empty() {
                 if let Some(by_enum) = injected_variants.get(target) {
-                    let own = &module_decls[&m.key];
+                    let own = &module_decls[m.key.as_str()];
                     for n in &imp.names {
                         let resolved = resolved_name(&foreign_renames, target, &n.original);
                         if let Some(vars) = by_enum.get(&resolved) {
                             rewrites.entry(m.key.clone()).or_default().extend(
                                 (vars.iter())
-                                    .filter(|(k, _)| !own.contains(*k))
+                                    .filter(|(k, _)| !own.contains(k.as_str()))
                                     .map(|(k, v)| (k.clone(), v.clone())),
                             );
                         }
@@ -5879,15 +5875,17 @@ fn resolve_aliases(
             for me in &im.methods {
                 let old = crate::types::impl_method_name(&im.protocol, &k, &me.name);
                 let new = crate::types::impl_method_name(&p, &k_linked, &me.name);
-                flattened.push(((m.key.clone(), old), new));
+                flattened.push((m.key.clone(), old, new));
             }
         }
     }
-    for (key, new) in flattened {
-        if key.1 == new {
-            foreign_renames.remove(&key);
+    for (key, old, new) in flattened {
+        if old == new {
+            if let Some(r) = foreign_renames.get_mut(&key) {
+                r.remove(&old);
+            }
         } else {
-            foreign_renames.insert(key, new);
+            foreign_renames.entry(key).or_default().insert(old, new);
         }
     }
 
@@ -5912,15 +5910,11 @@ fn resolve_aliases(
     // Pass 3: apply the foreign-decl renames to the definition and its module's
     // references. The module's own namespace bindings keep its `ns.member(..)`
     // sugar out of the plain-name rewrite; pass 5 owns those.
-    let mut renames_by_module: HashMap<&str, HashMap<String, String>> = HashMap::new();
-    for ((target, original), s) in &foreign_renames {
-        renames_by_module
-            .entry(target.as_str())
-            .or_default()
-            .insert(original.clone(), s.clone());
-    }
     for (i, tm) in modules.iter_mut().enumerate() {
-        let Some(map) = renames_by_module.get(tm.key.as_str()) else {
+        let Some(map) = foreign_renames
+            .get(tm.key.as_str())
+            .filter(|r| !r.is_empty())
+        else {
             continue;
         };
         let ns_names = guarded(i, &tm.key);
@@ -6068,8 +6062,8 @@ fn type_heads_of(
 /// sentence reads it as the module wrote it.
 fn spellings(
     modules: &[Module],
-    renames: &HashMap<(String, String), String>,
-    name_module_count: &HashMap<String, usize>,
+    renames: &Renames,
+    name_module_count: &HashMap<&str, usize>,
     root_key: &str,
 ) -> Spellings {
     let mut out = Spellings {
@@ -6105,7 +6099,10 @@ fn spellings(
     // An impl method's linked name follows its type's rename even where no
     // other module declares the method, and a std module's stored rows name it
     // as written: its own load may not rename the type.
-    for ((key, written), linked) in renames {
+    for (key, written, linked) in renames
+        .iter()
+        .flat_map(|(k, r)| r.iter().map(move |(w, l)| (k, w, l)))
+    {
         if written.contains('$') && written != linked {
             (out.decls.entry(linked.clone())).or_insert_with(|| (written.clone(), key.clone()));
         }
@@ -6183,7 +6180,7 @@ crate::body_scope_descent!(
 struct NsResolver<'a> {
     /// The module's in-scope namespaces: `ns` name -> target module key.
     ns: HashMap<String, String>,
-    foreign_renames: &'a HashMap<(String, String), String>,
+    foreign_renames: &'a Renames,
     /// Exported decl names (originals) per module: the namespace-reachable surface.
     module_exports: &'a HashMap<String, HashSet<String>>,
     /// Variant names of each exported enum per module, to tell variant
@@ -6576,7 +6573,7 @@ fn link(
     let index_span = crate::prof::phase("link: index");
 
     // top-level name -> (module key, exported)
-    let mut owner: HashMap<String, (String, bool)> = HashMap::new();
+    let mut owner: HashMap<&str, (&str, bool)> = HashMap::new();
     // enum variant name -> every enum declaring it, as (type, module); protocol
     // method name -> every protocol declaring it. Lists, because two modules may
     // each declare a `render` method or a `None` variant, and a single owner
@@ -6600,9 +6597,14 @@ fn link(
     let mut extern_totals: HashMap<String, (usize, usize)> = HashMap::new();
     let mut extern_sigs: HashMap<String, (Vec<&Type>, &Type)> = HashMap::new();
     let mut two_sigs: HashSet<String> = HashSet::new();
+    let extern_names: HashSet<&str> = (modules.iter())
+        .flat_map(|m| &m.program.functions)
+        .filter(|f| f.is_extern && !f.exported)
+        .map(|f| f.name.as_str())
+        .collect();
     for m in &modules {
         for f in &m.program.functions {
-            if !f.exported {
+            if !f.exported && extern_names.contains(f.name.as_str()) {
                 let e = extern_totals.entry(f.name.clone()).or_default();
                 e.0 += 1;
                 if f.is_extern {
@@ -6629,8 +6631,11 @@ fn link(
     // word of the clause names an effect.
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
     for m in &modules {
+        let mut in_std_tree = None;
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic || !f.effects.is_empty()) {
-            if !in_std(&m.key, opts) && !is_std_file(&m.key, opts) {
+            let std_module = *in_std_tree
+                .get_or_insert_with(|| in_std(&m.key, opts) || is_std_file(&m.key, opts));
+            if !std_module {
                 let rule = match f.is_intrinsic {
                     true => rule!(IntrinsicOutsideStd, name = f.name),
                     false => rule!(EffectsOutsideStd, name = f.name),
@@ -6650,26 +6655,30 @@ fn link(
             }
         }
     }
-    let mut register =
-        |name: &str, module: &str, exported: bool, clashes: &mut Vec<(String, String, String)>| {
-            // A reserved name never enters the flat namespace. `owner` decides
-            // whether a use is a foreign reference, so registering one made every
-            // use of the builtin in a linked `std/` module look unimported. The
-            // checker's `RESERVED` guard reports the declaration, once. An
-            // intrinsic's declaration enters, for its importers.
-            if crate::checker::RESERVED.contains(&name) && !intrinsic_names.contains(name) {
-                return;
+    fn register<'a>(
+        owner: &mut HashMap<&'a str, (&'a str, bool)>,
+        intrinsic_names: &HashSet<&str>,
+        (name, module, exported): (&'a str, &'a str, bool),
+        clashes: &mut Vec<(String, String, String)>,
+    ) {
+        // A reserved name never enters the flat namespace. `owner` decides
+        // whether a use is a foreign reference, so registering one made every
+        // use of the builtin in a linked `std/` module look unimported. The
+        // checker's `RESERVED` guard reports the declaration, once. An
+        // intrinsic's declaration enters, for its importers.
+        if crate::checker::RESERVED.contains(&name) && !intrinsic_names.contains(name) {
+            return;
+        }
+        // Two declarations of one intrinsic name one machine operation:
+        // a std file checked as its own root is also its imported module.
+        if let Some((prev, _)) = owner.get(name) {
+            if *prev != module && !intrinsic_names.contains(name) {
+                clashes.push((name.to_string(), prev.to_string(), module.to_string()));
             }
-            // Two declarations of one intrinsic name one machine operation:
-            // a std file checked as its own root is also its imported module.
-            if let Some((prev, _)) = owner.get(name) {
-                if prev != module && !intrinsic_names.contains(name) {
-                    clashes.push((name.to_string(), prev.clone(), module.to_string()));
-                }
-                return;
-            }
-            owner.insert(name.to_string(), (module.to_string(), exported));
-        };
+            return;
+        }
+        owner.insert(name, (module, exported));
+    }
 
     // Every declaration form joins one top-level namespace: a contract name is
     // what `contractOf(Name)` resolves, and a module-state binding
@@ -6692,7 +6701,12 @@ fn link(
             {
                 continue;
             }
-            register(d.name, home(m), d.exported, &mut clashes);
+            register(
+                &mut owner,
+                &intrinsic_names,
+                (d.name, home(m), d.exported),
+                &mut clashes,
+            );
             if d.export_to.is_empty() {
                 continue;
             }
@@ -6799,14 +6813,14 @@ fn link(
                     let at = (imp.line, imp.col);
                     if def_module == target && *exported && shut_out(name, target, m, at).is_none()
                     {
-                        visible.insert(name.clone());
+                        visible.insert(name.to_string());
                     }
                 }
             }
             // A generator runs at load, so the name it is called by is
             // checked here, with its owner's `export to` paths.
             if let ImportSource::Generator { name, line, .. } = &imp.source {
-                if let Some((def_module, _)) = owner.get(name) {
+                if let Some((def_module, _)) = owner.get(name.as_str()) {
                     if let Some(to) = shut_out(name, def_module, m, (imp.line, imp.col)) {
                         let rule = exported_only_to(name, to, def_module, &m.key, opts);
                         errors.push(refused_import(m, imp, *line, rule));
@@ -6824,7 +6838,7 @@ fn link(
                     in_module(d, &m.key, root_key)
                 };
                 let written = unprefixed(name);
-                match owner.get(name) {
+                match owner.get(name.as_str()) {
                     Some((def_module, exported)) if def_module == target => {
                         if !exported {
                             let target = spoken(&m.key, target, opts);
@@ -6864,8 +6878,8 @@ fn link(
         // their enum, protocol methods to their protocol.
         let own: HashSet<&str> = owner
             .iter()
-            .filter(|(_, (module, _))| module == home(m))
-            .map(|(n, _)| n.as_str())
+            .filter(|(_, (module, _))| *module == home(m))
+            .map(|(n, _)| *n)
             .collect();
         // A name the call site wrote into a generated module is the importer's
         // (an RPC dispatcher calling the user's `onGetUser`): it resolves there
@@ -6880,7 +6894,7 @@ fn link(
         // receiver type.
         let imported_modules: HashSet<&str> = visible
             .iter()
-            .filter_map(|d| owner.get(d.as_str()).map(|(md, _)| md.as_str()))
+            .filter_map(|d| owner.get(d.as_str()).map(|(md, _)| *md))
             .collect();
         // This module's own `extern fn`s. A shared one never entered
         // the flat namespace, so without this set a stub calling its own
@@ -6946,7 +6960,7 @@ fn link(
             if candidates.is_empty() {
                 // A plain reference to a top-level decl.
                 if let Some((def_module, exported)) = owner.get(name) {
-                    if def_module != home(m) {
+                    if *def_module != home(m) {
                         if the_importers(name, line, def_module) {
                             return;
                         }
@@ -6956,8 +6970,7 @@ fn link(
                         let rule = match shut_out(name, def_module, m, (line, 1)) {
                             Some(to) => exported_only_to(name, to, def_module, &m.key, opts),
                             None => {
-                                let homed =
-                                    dot && *exported && home_modules.contains(def_module.as_str());
+                                let homed = dot && *exported && home_modules.contains(*def_module);
                                 let def_module = spoken(&m.key, def_module, opts);
                                 if homed {
                                     marked.insert(name.to_string(), def_module);
@@ -8167,16 +8180,14 @@ fn type_names(ty: &Type) -> Vec<String> {
 
 /// The program-wide symbol `original` names in module `target` once every
 /// rename apart is decided; `original` itself when no rule renamed it.
-fn resolved_name(
-    renames: &HashMap<(String, String), String>,
-    target: &str,
-    original: &str,
-) -> String {
-    renames
-        .get(&(target.to_string(), original.to_string()))
-        .cloned()
-        .unwrap_or_else(|| original.to_string())
+fn resolved_name(renames: &Renames, target: &str, original: &str) -> String {
+    let linked = renames.get(target).and_then(|r| r.get(original));
+    linked.map_or_else(|| original.to_string(), String::clone)
 }
+
+/// The renames of the link, by declaring module: original name -> linked name.
+/// Keyed by module first, so a lookup allocates no key.
+type Renames = HashMap<String, HashMap<String, String>>;
 
 /// Every name a module's imports bring into scope: the alias where one is
 /// written, the declaration's own name otherwise.
@@ -8199,8 +8210,12 @@ fn ns_names_of(binds: &HashMap<String, Vec<(String, String)>>, key: &str) -> Has
         .collect()
 }
 
-fn ren<'a>(map: &'a HashMap<String, String>, n: &'a str) -> String {
-    map.get(n).cloned().unwrap_or_else(|| n.to_string())
+/// Renames `n` in place through `map`. A name the map lacks keeps its spelling
+/// and allocates nothing: every reference of every module passes here.
+fn ren(map: &HashMap<String, String>, n: &mut String) {
+    if let Some(r) = map.get(n.as_str()) {
+        n.clone_from(r);
+    }
 }
 
 /// Every enum variant name `p` declares itself.
@@ -8216,7 +8231,7 @@ fn own_variant_names(p: &Program) -> HashSet<String> {
 
 /// Rewrites every referenced type name in `ty` through `map`.
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
-    type_heads_mut(ty, &mut |n| *n = ren(map, n));
+    type_heads_mut(ty, &mut |n| ren(map, n));
 }
 
 /// Rewrites every reference to a declaration name in `p` through `map`.
@@ -8287,7 +8302,7 @@ impl BodyVisitMut for Renamer<'_> {
             // binding the same way.
             Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } => {
                 if !locals.contains(name) {
-                    *name = ren(self.map, name);
+                    ren(self.map, name);
                 }
             }
             _ => {}
@@ -8304,7 +8319,7 @@ impl BodyVisitMut for Renamer<'_> {
                 ..
             } => {
                 if let CallForm::Protocol(p) = form {
-                    *p = ren(self.map, p);
+                    ren(self.map, p);
                 }
                 // A type argument is renamed too: `fromJson<Pt>(s)` names a type
                 // this module may have renamed for privacy.
@@ -8315,14 +8330,14 @@ impl BodyVisitMut for Renamer<'_> {
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
                 let ctor = self.variants.contains(name.as_str());
                 if !ns_receiver && !locals.contains(name) && !ctor {
-                    *name = ren(self.map, name);
+                    ren(self.map, name);
                 }
             }
             Expr::TryConstruct { name, .. }
             | Expr::StructLit { name, .. }
             | Expr::Var { name, .. } => {
                 if !locals.contains(name) {
-                    *name = ren(self.map, name);
+                    ren(self.map, name);
                 }
             }
             _ => {}
@@ -8340,7 +8355,7 @@ impl Renamer<'_> {
     fn rename_variant(&self, p: &mut Pattern) {
         if let Pattern::Variant(v, ..) = p {
             if !self.variants.contains(v.as_str()) {
-                *v = ren(self.map, v);
+                ren(self.map, v);
             }
         }
     }
@@ -8357,7 +8372,7 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     // A `<T: P>` bound naming an aliased protocol resolves through `map` too.
     for bounds in f.type_bounds.values_mut() {
         for b in bounds.iter_mut() {
-            *b = ren(rn.map, b);
+            ren(rn.map, b);
         }
     }
     let clauses = (f.params.iter_mut()).filter_map(|p| p.clause.as_mut());
@@ -8387,7 +8402,7 @@ fn rewrite_module_refs(
         rewrite_function(f, rn);
     }
     for im in &mut p.impls {
-        im.protocol = ren(map, &im.protocol);
+        ren(map, &mut im.protocol);
         rewrite_type(&mut im.ty, map);
         for m in &mut im.methods {
             rewrite_function(m, rn);
@@ -8586,19 +8601,19 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
 /// one a `__fromN`, and no declared name holds either.
 fn rename_decls_in_module(p: &mut Program, map: &HashMap<String, String>, ns: &HashSet<String>) {
     for t in &mut p.type_decls {
-        t.name = ren(map, &t.name);
+        ren(map, &mut t.name);
     }
     for f in &mut p.functions {
-        f.name = ren(map, &f.name);
+        ren(map, &mut f.name);
     }
     for pr in &mut p.protocols {
-        pr.name = ren(map, &pr.name);
+        ren(map, &mut pr.name);
     }
     for c in &mut p.contracts {
-        c.name = ren(map, &c.name);
+        ren(map, &mut c.name);
     }
     for g in &mut p.globals {
-        g.name = ren(map, &g.name);
+        ren(map, &mut g.name);
     }
     // Construction sites follow the map: a variant guard here never changed a
     // site.
