@@ -1,0 +1,17 @@
+/// The methods of builtin types whose calls the prover reads a clause of.
+/// Each is the call as the compiler writes it: `xs.push(v)` is
+/// `xs = push(xs, v)`. The machine supplies the body, so each clause is a
+/// postulate (`vyrn why --postulates`). The compiler reads the clauses from
+/// a table written from this module (`prelude::resizes`), and no module
+/// imports it.
+
+/// Appends `v`: the array the call hands back is one longer.
+intrinsic fn push<T>(xs: Array<T>, v: consume T) -> Array<T> where value.length == xs.length + 1
+
+/// Removes the last element and returns it, or `None` on an empty array, which
+/// stays empty.
+intrinsic fn pop<T>(xs: modify Array<T>) -> Option<T> where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == old(xs.length)
+
+/// Moves the last element into slot `i` and returns the element `i` held. An
+/// index out of range traps, so a call that returns removed one.
+intrinsic fn swapRemove<T>(xs: modify Array<T>, i: Int64) -> T where xs.length == old(xs.length) - 1

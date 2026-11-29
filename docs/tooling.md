@@ -371,6 +371,12 @@ compile, except `--contract`.
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
   literal, its only write. The report emits nothing for a GPU.
+- `vyrn why --postulates <file>`: each clause on a declaration with no body,
+  which no proof checks and every call assumes: a clause of an `intrinsic
+  fn` the program links, and the clause each array builtin's declaration in
+  `std/methods` states (`push`, `pop`, `swapRemove`), then their count.
+  `compiler/vyrn-cli/tests/pins/postulates.tsv` counts std's and refuses a
+  write that grows it.
 - `vyrn why --proofs <file>`: per function of the file, each check the
   compiler removes, in source order, with its goal and each premise the
   proof read, indented under the facts it follows from. A premise names its

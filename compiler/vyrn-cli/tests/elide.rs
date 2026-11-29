@@ -238,6 +238,74 @@ fn an_old_value_is_checked_at_the_return() {
     );
 }
 
+/// A result clause with `||` states cases. A caller drops the case the
+/// facts at the call refute: under `xs.length > 0` the empty case is gone, so
+/// the length falls by one and the measure proof holds. Where both cases
+/// stand, the measure may not fall, and the program is refused.
+#[test]
+fn a_caller_moves_by_the_case_the_call_leaves() {
+    let src = "fn take(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == 0 {
+    if xs.length > 0 {
+        let _ = xs.pop()
+    }
+}
+fn drain(xs: modify Array<Int64>) -> Int64 {
+    let mut n = 0
+    while xs.length > 0 where decreases(xs.length) {
+        take(xs)
+        n = n + 1
+    }
+    return n
+}
+";
+    let check = |src: &str| {
+        let (_dir, file) = program(src, "    let _ = drain(xs)");
+        let out = vyrn().arg("check").arg(&file).output().unwrap();
+        (out.status.success(), norm(&out.stderr))
+    };
+    assert_eq!(check(src), (true, String::new()));
+    let both = src.replace("xs.length > 0 where", "n < 9 && xs.length >= 0 where");
+    let (ok, err) = check(&both);
+    assert!(!ok && err.contains("may not fall on a turn"), "{err}");
+}
+
+/// `!` negates a comparison of a result clause, and a return passes where
+/// one case holds: the caller indexes by the result with no check.
+#[test]
+fn a_negated_case_bounds_the_result() {
+    let src =
+        "fn clamp(i: Int64, n: Int64 where value >= 1) -> Int64 where !(value < 0 || value >= n) {
+    if i < 0 {
+        return 0
+    }
+    if i >= n {
+        return n - 1
+    }
+    return i
+}
+fn get(xs: Array<Int64> where value.length >= 1, i: Int64) -> Int64 {
+    return xs[clamp(i, xs.length)]
+}
+";
+    assert_eq!(
+        verdicts(src, "get"),
+        ["proved where-arg", "proved array-index"]
+    );
+}
+
+/// A disjunctive clause the body cannot prove runs at the return and passes
+/// where any case holds.
+#[test]
+fn a_kept_case_split_traps_where_no_case_holds() {
+    let src = "fn bad(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) - 1 || old(xs.length) == 7 {
+    let _ = xs.pop()
+}
+";
+    assert_eq!(verdicts(src, "bad"), ["check where-result"]);
+    let (err, _) = oracle(src, "    let mut e: Array<Int64> = []\n    bad(e)", "bad");
+    assert_eq!(err, "error: validation failed for the result of `bad`\n");
+}
+
 /// A chain longer than the search is split by a helper's result clause:
 /// `half` bounds half a width by the array's length, so `lo + q` is an exact
 /// sum, and `mid`'s result clause proves every check of `bsearch`.

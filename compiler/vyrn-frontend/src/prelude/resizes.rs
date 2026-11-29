@@ -1,0 +1,10 @@
+// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.
+// Do not edit: the test fails when this file differs from a fresh run, and
+// VYRN_PIN=write rewrites it.
+
+#[rustfmt::skip]
+pub static RESIZES: &[(&str, &[super::Resize])] = &[
+    ("@push", &[((None, None), (1, Some(1)))]),
+    ("@pop", &[((None, None), (-1, Some(-1))), ((Some(0), Some(0)), (0, Some(0)))]),
+    ("@swapRemove", &[((None, None), (-1, Some(-1)))]),
+];

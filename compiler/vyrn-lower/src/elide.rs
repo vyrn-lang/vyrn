@@ -48,7 +48,8 @@ use vyrn_frontend::prim::Cmp;
 use crate::effects::StateUse;
 use crate::facts::{Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, EXACT};
 use vyrn_frontend::core::check::{
-    scalar_rule, Atom, Check, Ensures, Guard, Invariant, Operand, Raises, Side, Site, Verdict, Why,
+    scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand, Raises, Side, Site,
+    Verdict, Why,
 };
 use vyrn_frontend::core::{
     rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, Op, Place, Rhs, St,
@@ -5421,8 +5422,47 @@ impl<'a> Walk<'a> {
                 (atoms, true) => self.atom_goals(st, &atoms)?,
                 (_, false) => return None,
             },
-            Guard::Clause { atoms, .. } => self.atom_goals(st, atoms)?,
+            Guard::Clause { atoms, or, .. } => {
+                let mut out = self.atom_goals(st, atoms)?;
+                // A case the state proves, or else the first, whose goals fail.
+                let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+                let mut each = or.iter().filter_map(|c| self.atom_goals(st, c));
+                if let Some(first) = each.next() {
+                    let pick = match first.iter().all(holds) {
+                        true => first,
+                        false => each.find(|gs| gs.iter().all(holds)).unwrap_or(first),
+                    };
+                    out.extend(pick);
+                }
+                out
+            }
         })
+    }
+
+    /// Whether the state shows `v` outside the bounds `lo..=hi`.
+    fn excludes(&self, st: &State, (lo, hi): (Option<i64>, Option<i64>), v: &Lin) -> bool {
+        // `v < lo` is `lo - 1 - v >= 0`; `v > hi` is `v - hi - 1 >= 0`.
+        let below = lo.and_then(|lo| v.scale(-1)?.plus(lo.checked_sub(1)?));
+        let above = hi.and_then(|hi| v.plus(hi.checked_add(1)?.checked_neg()?));
+        if below.is_none() && above.is_none() {
+            return false;
+        }
+        let p = st.prover();
+        let holds = |g: &Lin| (p.ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+        below.iter().chain(&above).any(holds)
+    }
+
+    /// Whether the state shows a comparison of `atoms` false.
+    fn refutes(&self, st: &State, atoms: &[Atom]) -> bool {
+        let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
+        let fails = |f: Fact| match f {
+            // `l < 0` is `-l - 1 >= 0`.
+            Fact::Ge(l) => (l.scale(-1))
+                .and_then(|n| n.plus(-1))
+                .is_some_and(|n| holds(&n)),
+            Fact::Ne(l) => holds(&l) && l.scale(-1).is_some_and(|n| holds(&n)),
+        };
+        (atoms.iter()).any(|a| self.atom(a).into_iter().flatten().any(fails))
     }
 
     /// The goals of the comparisons `atoms`. A disequality is shown by the
@@ -5581,7 +5621,7 @@ impl<'a> Walk<'a> {
                 }
             }
             Rhs::Call { args, .. } if matches!(self.kind(n), Kind::Seq) => {
-                if let Some((_, lo, hi)) = self.resized(rhs).filter(|_| lands_on_result(args)) {
+                if let Some((_, lo, hi)) = self.resized(st, rhs, true) {
                     let len = Lin::of(Term::Len(n));
                     if lo == hi {
                         st.define(Term::Len(n), &lo, self.src(Premise::Let(n)));
@@ -5636,10 +5676,22 @@ impl<'a> Walk<'a> {
         let result = n.map(Val::Name);
         let param = |k: usize| args.get(k)?.0.val().cloned();
         // A value the call started with is gone; [`Walk::effects`] moves a
-        // length the clause bounds by its old one.
+        // length the clause bounds by its old one. Of several cases, the one
+        // the state does not refute holds.
         let src = self.src(Premise::Ensures(g));
-        for a in e.over(result.as_ref(), &param, &|_, _| None).flatten() {
-            self.holds(st, &a, src);
+        let over = |c: usize| e.over(c, result.as_ref(), &param, &|_, _| None).flatten();
+        if e.cases() == 1 {
+            for a in over(0) {
+                self.holds(st, &a, src);
+            }
+            return;
+        }
+        let cases = (0..e.cases()).map(|c| over(c).collect::<Vec<_>>());
+        let mut live = cases.filter(|c| !self.refutes(st, c));
+        if let (Some(c), None) = (live.next(), live.next()) {
+            for a in &c {
+                self.holds(st, a, src);
+            }
         }
     }
 
@@ -6256,8 +6308,9 @@ impl<'a> Walk<'a> {
 
     /// The length term of the receiver of a builtin call in `rhs` whose row
     /// states its shape map, `None` for a String literal, and the bounds
-    /// of its new length as sums over the old.
-    fn resized(&self, rhs: &Rhs) -> Option<(Option<Term>, Lin, Lin)> {
+    /// of its new length as sums over the old. Only a call whose resized
+    /// array lands on its result (`lands`) or on its receiver otherwise.
+    fn resized(&self, st: &State, rhs: &Rhs, lands: bool) -> Option<(Option<Term>, Lin, Lin)> {
         let Rhs::Call {
             callee,
             args,
@@ -6267,6 +6320,10 @@ impl<'a> Walk<'a> {
         else {
             return None;
         };
+        // Each call site asks for one side; the other's proof work is waste.
+        if lands_on_result(args) != lands {
+            return None;
+        }
         let term = |i: usize| match args.get(i)? {
             (Arg::Val(Val::Name(n)), _) => self.length(&Place::Name(*n)),
             (Arg::Place(p), _) => self.length(p),
@@ -6277,11 +6334,23 @@ impl<'a> Walk<'a> {
             _ => term(i).map(Lin::of),
         };
         let old = len(0)?;
+        // A declared clause states the length against the receiver's: of the
+        // result where the call hands the array back, else of the receiver.
+        if let Some(cases) = prelude::resizes(callee) {
+            let live = |(needs, _): &&prelude::Resize| {
+                cases.len() == 1 || !self.excludes(st, *needs, &old)
+            };
+            let (lo, hi) = widest(cases.iter().filter(live).map(|(_, by)| Some(*by)))?;
+            return Some((term(0), old.plus(lo)?, old.plus(hi?)?));
+        }
         let (lo, hi) = match shape_map(callee, args) {
-            ShapeMap::Unknown | ShapeMap::Extends => return None,
+            // Only a declared row pushes or drops.
+            ShapeMap::Unknown
+            | ShapeMap::Extends
+            | ShapeMap::Pushes(_)
+            | ShapeMap::DropsLast
+            | ShapeMap::SwapsOut(_) => return None,
             ShapeMap::Same | ShapeMap::Writes(_) => (old.clone(), old),
-            ShapeMap::Pushes(_) => (old.plus(1)?, old.plus(1)?),
-            ShapeMap::DropsLast | ShapeMap::SwapsOut(_) => (old.plus(-1)?, old),
             ShapeMap::Empties => (Lin::k(0), Lin::k(0)),
             ShapeMap::Appends(i) => {
                 let sum = old.add(&len(i)?)?;
@@ -6328,12 +6397,12 @@ impl<'a> Walk<'a> {
                 }
             }
         }
-        let moved = self.resized(rhs).filter(|_| !lands_on_result(args));
+        let moved = self.resized(st, rhs, false);
         for (i, (a, cap)) in args.iter().enumerate() {
             let Some(n) = root(a) else { continue };
             let declared = match (cap, a) {
                 (Capability::Modify, Arg::Val(_) | Arg::Place(Place::Name(_))) => {
-                    self.declared_move(rhs, i, n)
+                    self.declared_move(st, rhs, i, n)
                 }
                 _ => None,
             };
@@ -6362,15 +6431,7 @@ impl<'a> Walk<'a> {
                     let old = Lin::of(*t);
                     match (lo.sub(&old), hi.sub(&old)) {
                         (Some(a), Some(b)) if a.is_const() && b.is_const() => {
-                            // `DropsLast` and `SwapsOut` shrink a length of
-                            // at least one by exactly one.
-                            let full = old.plus(-1).is_some_and(|g| {
-                                (st.prover().ge0_deep(&g)).is_some_and(|c| c.verify(st, &g))
-                            });
-                            match (a.c, b.c) {
-                                (-1, 0) if full => st.shift(*t, -1, Some(-1)),
-                                (a, b) => st.shift(*t, a, Some(b)),
-                            }
+                            st.shift(*t, a.c, Some(b.c))
                         }
                         _ => self.resize(st, n),
                     }
@@ -6416,9 +6477,11 @@ impl<'a> Walk<'a> {
 
     /// The term of `n`, argument `k` of the direct call `rhs`, that the
     /// callee's result clause moves by bounds over its `old(..)`: a length
-    /// or an integer, with the bounds.
+    /// or an integer, with the bounds. A case the state before the call
+    /// refutes moves nothing.
     fn declared_move(
         &self,
+        st: &State,
         rhs: &Rhs,
         k: usize,
         n: Name,
@@ -6426,15 +6489,18 @@ impl<'a> Walk<'a> {
         let g = runs(self.sums.instances, rhs)?;
         let (_, s) = self.sums.get(g)?;
         let e = s.ensures.as_ref()?;
+        let live = |t: Term, part: Option<&'static str>| {
+            move |c: usize| e.cases() == 1 || !self.excludes(st, e.needs(c, k, part), &Lin::of(t))
+        };
         match self.kind(n) {
             Kind::Seq => {
                 let t = self.length(&Place::Name(n))?;
-                let (lo, hi) =
-                    (e.moves(k, Some("length"))).or_else(|| e.moves(k, Some("byteLength")))?;
+                let (lo, hi) = (e.moves(k, Some("length"), &live(t, Some("length"))))
+                    .or_else(|| e.moves(k, Some("byteLength"), &live(t, Some("byteLength"))))?;
                 Some((g, t, lo, hi))
             }
             Kind::Int(..) => {
-                let (lo, hi) = e.moves(k, None)?;
+                let (lo, hi) = e.moves(k, None, &live(Term::Val(n), None))?;
                 Some((g, Term::Val(n), lo, hi))
             }
             _ => None,
@@ -7930,7 +7996,7 @@ fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
         Guard::Shift(k, _) | Guard::NonZero(k) | Guard::NoOverflow(_, k, _) => val(k),
         Guard::Range(s, a, b) => [s, a, b].into_iter().for_each(val),
         Guard::Rule(r) | Guard::Scalar(r, _) => val(&Val::Name(*r)),
-        Guard::Clause { atoms, .. } => (atoms.iter())
+        Guard::Clause { atoms, or, .. } => (atoms.iter().chain(or.iter().flatten()))
             .flat_map(|a| a.l.terms().chain(a.r.terms()))
             .for_each(|(_, o)| val(&o.of)),
     }

@@ -881,10 +881,16 @@ impl Recognizer<'_> {
             ((matches!(me.peek(), Tok::Ident(w) if w == "intrinsic") && matches!(me.ahead(1), Tok::Fn))
                 && (me.word("intrinsic") || (me.committed(p0) && me.expected("\"intrinsic\"")?))
                 && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?))
-                && ({ let from = me.cur; (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
+                && ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
                 ({ let _ = me._type_binder()?; true })
                 && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
                 && ({ let _ = me._ret(l_name)?; true })
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Where)
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
                 && ({ let _ = me._effects()?; true })
                 && ({ let _ = me.eat(&Tok::Semi); true }) }) }))
             || { me.back(p0); false }

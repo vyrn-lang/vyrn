@@ -144,8 +144,11 @@ pub enum Guard {
     /// satisfies its `let`'s clause: each comparison holds. `says` is the sentence a failure prints.
     /// Unlike every other check, it runs where it stands: its operands are
     /// names and literals the row after it reads.
+    /// A result clause with `||` holds where one case of `or` holds besides
+    /// `atoms`; `or` is empty for every other clause.
     Clause {
         atoms: Vec<Atom>,
+        or: Vec<Vec<Atom>>,
         says: std::sync::Arc<str>,
     },
 }
@@ -169,11 +172,15 @@ pub struct Site {
 /// other.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ensures {
-    /// The comparisons, over `Name(0)` for the result, `Name(k + 1)` for
-    /// parameter `k` where a return stands, and `Name(1 + params + k)` for
-    /// `old(..)` of the `modify` parameter `k`; read only through
-    /// [`Ensures::over`].
+    /// The cases, one of which holds, each a conjunction of comparisons
+    /// over `Name(0)` for the result, `Name(k + 1)` for parameter `k` where a
+    /// return stands, and `Name(1 + params + k)` for `old(..)` of the `modify`
+    /// parameter `k`; read only through [`Ensures::over`]. A clause without
+    /// `||` is one case.
+    /// The conjunction of a clause without `||`; empty where `or` holds the
+    /// cases.
     atoms: Vec<Atom>,
+    or: Vec<Vec<Atom>>,
     /// How many parameters the function takes.
     params: usize,
     /// The sentence a failure prints ([`crate::trap::result_clause`]).
@@ -572,6 +579,15 @@ pub fn spelled(e: &Expr) -> String {
             expr,
             ..
         } => format!("-({})", spelled(expr)),
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } => format!("!({})", spelled(expr)),
+        Expr::Call { name, args, .. } => {
+            let args: Vec<String> = args.iter().map(spelled).collect();
+            format!("{name}({})", args.join(", "))
+        }
         Expr::Binary { op, lhs, rhs, .. } => {
             let at = rank(e);
             let wrap = |x: &Expr, tight: bool| match rank(x) < at || (tight && rank(x) == at) {
@@ -677,28 +693,49 @@ impl Ensures {
             return Ok(None);
         };
         let line = e.line().max(f.line);
-        let mut atoms = Vec::new();
-        conjuncts(Of::Result(f), e, decls, &mut atoms, &mut Vec::new()).map_err(|r| (line, r))?;
-        if atoms.is_empty() {
+        let of = Of::Result(f);
+        let (mut atoms, mut or) = (Vec::new(), Vec::new());
+        let facts = &mut Vec::new();
+        match joins(of, e, false) {
+            true => or = cases(of, e, false, decls, facts).map_err(|r| (line, r))?,
+            false => conj(of, e, false, decls, &mut atoms, facts).map_err(|r| (line, r))?,
+        }
+        // A fact is only a conjunct, so no case of `or` is empty.
+        if atoms.is_empty() && or.is_empty() {
             return Ok(None);
         }
         let says = crate::trap::result_clause(func).into();
         let params = f.params.len();
         Ok(Some(Ensures {
             atoms,
+            or,
             params,
             says,
             line,
         }))
     }
 
-    /// The comparisons over `result`, the value a return hands back or the
-    /// name a call binds, `param(k)`, the value of parameter `k` after the
-    /// call, and `old(k, part)`, the value of `old(..)` of parameter `k`'s
-    /// `part`, which replaces the whole operand. `None` for a comparison with
-    /// a side that has no value.
+    /// How many cases the clause states: one without `||`.
+    pub fn cases(&self) -> usize {
+        self.or.len().max(1)
+    }
+
+    /// The comparisons of case `case`.
+    fn case(&self, case: usize) -> &[Atom] {
+        match self.or.is_empty() {
+            true => &self.atoms,
+            false => &self.or[case],
+        }
+    }
+
+    /// The comparisons of case `case` over `result`, the value a return
+    /// hands back or the name a call binds, `param(k)`, the value of
+    /// parameter `k` after the call, and `old(k, part)`, the value of
+    /// `old(..)` of parameter `k`'s `part`, which replaces the whole operand.
+    /// `None` for a comparison with a side that has no value.
     pub fn over<'a>(
         &'a self,
+        case: usize,
         result: Option<&'a Val>,
         param: &'a dyn Fn(usize) -> Option<Val>,
         old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
@@ -720,18 +757,69 @@ impl Ensures {
                 part: o.part.clone(),
             })
         };
-        self.atoms.iter().map(move |a| a.map(&by))
+        self.case(case).iter().map(move |a| a.map(&by))
     }
 
     /// The bounds `lo` and `hi` of `p - old(p)`, where `p` is the `part` of
-    /// the `modify` parameter `k`, from each comparison of the clause that
-    /// reads nothing else but literals; `hi` is `None` where none bounds it
-    /// above. `None` where no comparison bounds it below.
-    pub fn moves(&self, k: usize, part: Option<&str>) -> Option<(i64, Option<i64>)> {
-        let (now, then) = (k + 1, 1 + self.params + k);
+    /// the `modify` parameter `k`, over the cases `live` keeps ([`Ensures::span`]).
+    pub fn moves(
+        &self,
+        k: usize,
+        part: Option<&str>,
+        live: &dyn Fn(usize) -> bool,
+    ) -> Option<(i64, Option<i64>)> {
+        self.span(k + 1, Some(1 + self.params + k), part, live)
+    }
+
+    /// The bounds `lo` and `hi` of `r - p`, where `r` is the `part` of the
+    /// result and `p` that of parameter `k`, over the cases `live` keeps.
+    pub fn grows(
+        &self,
+        k: usize,
+        part: Option<&str>,
+        live: &dyn Fn(usize) -> bool,
+    ) -> Option<(i64, Option<i64>)> {
+        self.span(0, Some(k + 1), part, live)
+    }
+
+    /// The bounds case `case` states on `old(..)` of the `part` of the
+    /// `modify` parameter `k` alone: a value outside them refutes the case.
+    pub fn needs(&self, case: usize, k: usize, part: Option<&str>) -> (Option<i64>, Option<i64>) {
+        self.bounds(case, 1 + self.params + k, None, part)
+    }
+
+    /// The bounds of `p - q` over the cases `live` keeps: in each, from each
+    /// comparison that reads nothing else but literals, and across them the
+    /// widest. `hi` is `None` where some case bounds it nowhere above. `None`
+    /// where some live case bounds it nowhere below, or none is live.
+    fn span(
+        &self,
+        p: usize,
+        q: Option<usize>,
+        part: Option<&str>,
+        live: &dyn Fn(usize) -> bool,
+    ) -> Option<(i64, Option<i64>)> {
+        widest((0..self.cases()).filter(|c| live(*c)).map(|c| {
+            let (lo, hi) = self.bounds(c, p, q, part);
+            let lo = lo?;
+            hi.is_none_or(|h| lo <= h).then_some((lo, hi))
+        }))
+    }
+
+    /// The bounds case `case` states on `p - q`, or on `p` alone without a
+    /// `q`, where `p` and `q` are the `part` of the names they number.
+    fn bounds(
+        &self,
+        case: usize,
+        p: usize,
+        q: Option<usize>,
+        part: Option<&str>,
+    ) -> (Option<i64>, Option<i64>) {
+        // The factor of `q` in `l - r` when it matches `p - q`'s.
+        let want = if q.is_some() { -1 } else { 0 };
         let (mut lo, mut hi): (Option<i64>, Option<i64>) = (None, None);
-        for a in &self.atoms {
-            // `l - r` as `x * (p - old(p)) + c`, `x` the factor of `p`.
+        for a in self.case(case) {
+            // `l - r` as `x * p + y * q + c`.
             let (mut x, mut y, mut c) = (0i64, 0i64, 0i64);
             let mut other = false;
             let sides = [(1i64, &a.l), (-1, &a.r)];
@@ -740,19 +828,19 @@ impl Ensures {
                     let f = f.saturating_mul(sign);
                     match &o.of {
                         Val::Lit(Lit::Int(v)) => c = c.saturating_add(f.saturating_mul(*v)),
-                        Val::Name(j) if o.part.as_deref() == part && j.index() == now => {
+                        Val::Name(j) if o.part.as_deref() == part && j.index() == p => {
                             x = x.saturating_add(f)
                         }
-                        Val::Name(j) if o.part.as_deref() == part && j.index() == then => {
+                        Val::Name(j) if o.part.as_deref() == part && Some(j.index()) == q => {
                             y = y.saturating_add(f)
                         }
                         _ => other = true,
                     }
                 }
             }
-            let op = match (other, x, y) {
-                (false, 1, -1) => a.op,
-                (false, -1, 1) => {
+            let op = match (other, x) {
+                (false, 1) if y == want => a.op,
+                (false, -1) if y == -want => {
                     c = c.saturating_neg();
                     match a.op {
                         BinOp::Lt => BinOp::Gt,
@@ -764,7 +852,7 @@ impl Ensures {
                 }
                 _ => continue,
             };
-            // `p - old(p) op -c`. A literal sum that saturates states nothing.
+            // `p - q op -c`. A literal sum that saturates states nothing.
             let Some(m) = c.checked_neg().filter(|m| m.abs() < i64::MAX / 2) else {
                 continue;
             };
@@ -782,15 +870,14 @@ impl Ensures {
                 (a, b) => a.or(b),
             };
         }
-        let lo = lo?;
-        hi.is_none_or(|h| lo <= h).then_some((lo, hi))
+        (lo, hi)
     }
 
     /// Each `old(..)` operand the clause reads, once: the `modify`
     /// parameter, the part, and its integer type.
     pub fn olds(&self) -> Vec<(usize, Option<String>, Type)> {
         let mut out: Vec<(usize, Option<String>, Type)> = Vec::new();
-        for a in &self.atoms {
+        for a in self.atoms.iter().chain(self.or.iter().flatten()) {
             for (_, o) in a.l.terms().chain(a.r.terms()) {
                 let Val::Name(j) = &o.of else { continue };
                 let Some(k) = j.index().checked_sub(1 + self.params) else {
@@ -861,10 +948,22 @@ impl<'f> Of<'f> {
     }
 }
 
+/// The widest of the bounds `each` holds: `hi` is `None` where one is. `None`
+/// where one is `None`, or `each` is empty.
+pub fn widest(
+    mut each: impl Iterator<Item = Option<(i64, Option<i64>)>>,
+) -> Option<(i64, Option<i64>)> {
+    let first = each.next()??;
+    each.try_fold(first, |(lo, hi), m| {
+        let (l, h) = m?;
+        Some((lo.min(l), hi.zip(h).map(|(a, b)| a.max(b))))
+    })
+}
+
 /// Appends the comparisons of `e`, the clause `of` states in `f` or one of
 /// its `&&` operands, to `out`, and its fact words with their orders to
-/// `facts`. A fact word is only ever a conjunct: under `||` or `!` it is no
-/// comparison, and the clause is refused.
+/// `facts`. A result clause with `||` states its comparisons as cases
+/// ([`cases`]) and appends none.
 fn conjuncts(
     of: Of,
     e: &Expr,
@@ -872,35 +971,135 @@ fn conjuncts(
     out: &mut Vec<Atom>,
     facts: &mut Vec<(Word, Type)>,
 ) -> Result<(), crate::rules::Rule> {
-    if let Expr::Call {
-        name,
-        type_args,
-        args,
-        ..
-    } = e
-    {
-        if let Some(word) = Word::of(name) {
-            return match (type_args.as_slice(), args.as_slice()) {
-                ([o], [Expr::Var { name, .. }]) if name == "value" => {
-                    facts.push((word, o.clone()));
-                    Ok(())
-                }
-                _ => Err(rule!(FactForm, word = word.spelled())),
-            };
-        }
+    match joins(of, e, false) {
+        true => cases(of, e, false, decls, facts).map(|_| ()),
+        false => conj(of, e, false, decls, out, facts),
     }
-    let form = || match fact_under(e) {
+}
+
+/// Whether `e`, a result clause or a part of one under `neg`, joins cases
+/// with `||`: only then does it need [`cases`], which allocates per case.
+fn joins(of: Of, e: &Expr, neg: bool) -> bool {
+    match e {
+        _ if !matches!(of, Of::Result(_)) => false,
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } => joins(of, expr, !neg),
+        Expr::Binary {
+            op: op @ (BinOp::And | BinOp::Or),
+            lhs,
+            rhs,
+            ..
+        } => (*op == BinOp::Or) != neg || joins(of, lhs, neg) || joins(of, rhs, neg),
+        _ => false,
+    }
+}
+
+/// The most cases a result clause's `||` may expand to.
+const CASES: usize = 8;
+
+/// The clause `e` of `of` as cases, one of which holds, each a conjunction
+/// of comparisons; `neg` where `e` stands under an odd number of `!`. Only a
+/// result clause joins cases. Its fact words go to `facts`.
+fn cases(
+    of: Of,
+    e: &Expr,
+    neg: bool,
+    decls: &dyn Decls,
+    facts: &mut Vec<(Word, Type)>,
+) -> Result<Vec<Vec<Atom>>, crate::rules::Rule> {
+    let (op, lhs, rhs) = match e {
+        _ if !joins(of, e, neg) => {
+            let mut one = Vec::new();
+            conj(of, e, neg, decls, &mut one, facts)?;
+            return Ok(vec![one]);
+        }
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } if fact_under(e).is_none() => return cases(of, expr, !neg, decls, facts),
+        Expr::Binary { op, lhs, rhs, .. } if fact_under(e).is_none() => (op, lhs, rhs),
+        _ => return Err(form(of, e)),
+    };
+    let l = cases(of, lhs, neg, decls, facts)?;
+    let r = cases(of, rhs, neg, decls, facts)?;
+    let out: Vec<Vec<Atom>> = match (*op == BinOp::Or) != neg {
+        true => l.into_iter().chain(r).collect(),
+        false => (l.iter())
+            .flat_map(|a| r.iter().map(move |b| a.iter().chain(b).cloned().collect()))
+            .collect(),
+    };
+    match out.len() <= CASES {
+        true => Ok(out),
+        false => Err(of.form()),
+    }
+}
+
+/// The rule a clause `e` of `of` outside the grammar breaks: a fact word
+/// under `||` or `!` is only ever a conjunct.
+fn form(of: Of, e: &Expr) -> crate::rules::Rule {
+    match fact_under(e) {
         Some(word) => rule!(FactConjunct, word = word.spelled()),
         None => of.form(),
-    };
-    let Expr::Binary { op, lhs, rhs, .. } = e else {
-        return Err(form());
-    };
-    if *op == BinOp::And {
-        conjuncts(of, lhs, decls, out, facts)?;
-        return conjuncts(of, rhs, decls, out, facts);
     }
-    op.compare().ok_or_else(form)?;
+}
+
+/// Appends to `out` the comparisons of `e`, a clause of `of` or a part of
+/// one under `neg` that joins no cases, and its fact words to `facts`.
+fn conj(
+    of: Of,
+    e: &Expr,
+    neg: bool,
+    decls: &dyn Decls,
+    out: &mut Vec<Atom>,
+    facts: &mut Vec<(Word, Type)>,
+) -> Result<(), crate::rules::Rule> {
+    match e {
+        Expr::Call {
+            name,
+            type_args,
+            args,
+            ..
+        } if !neg => {
+            if let Some(word) = Word::of(name) {
+                return match (type_args.as_slice(), args.as_slice()) {
+                    ([o], [Expr::Var { name, .. }]) if name == "value" => {
+                        facts.push((word, o.clone()));
+                        Ok(())
+                    }
+                    _ => Err(rule!(FactForm, word = word.spelled())),
+                };
+            }
+        }
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } if matches!(of, Of::Result(_)) && fact_under(e).is_none() => {
+            return conj(of, expr, !neg, decls, out, facts);
+        }
+        Expr::Binary {
+            op: op @ (BinOp::And | BinOp::Or),
+            lhs,
+            rhs,
+            ..
+        } if (*op == BinOp::Or) == neg => {
+            conj(of, lhs, neg, decls, out, facts)?;
+            return conj(of, rhs, neg, decls, out, facts);
+        }
+        _ => {}
+    }
+    let Expr::Binary { op, lhs, rhs, .. } = e else {
+        return Err(form(of, e));
+    };
+    op.compare().ok_or_else(|| form(of, e))?;
+    let op = match neg {
+        false => *op,
+        true => negated(*op),
+    };
     let (mut l, mut r, mut ty) = (None, None, None);
     side(of, lhs, 1, decls, &mut l, &mut ty)?;
     side(of, rhs, 1, decls, &mut r, &mut ty)?;
@@ -912,8 +1111,21 @@ fn conjuncts(
     if ty != Type::Int && (sum(&l) || sum(&r)) {
         return Err(of.form());
     }
-    out.push(Atom { l, op: *op, r, ty });
+    out.push(Atom { l, op, r, ty });
     Ok(())
+}
+
+/// The comparison that holds exactly where `op` fails.
+fn negated(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Lt => BinOp::GtEq,
+        BinOp::LtEq => BinOp::Gt,
+        BinOp::Gt => BinOp::LtEq,
+        BinOp::GtEq => BinOp::Lt,
+        BinOp::Eq => BinOp::NotEq,
+        BinOp::NotEq => BinOp::Eq,
+        op => op,
+    }
 }
 
 /// Appends to `out` the operands of `e`, one side of a comparison in the

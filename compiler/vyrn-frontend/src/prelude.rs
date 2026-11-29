@@ -16,6 +16,8 @@ use crate::project::ELEM;
 use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
+mod resizes;
+
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
 /// std root still gets these declarations.
 const PRELUDE_SRC: &str = include_str!("prelude.vyrn");
@@ -157,8 +159,9 @@ impl Shape {
 /// A call's shape map: for each position of the array the call leaves, the
 /// position of its receiver it reads, and the positions it writes from
 /// another operand. The length a pass that removes a bounds check carries
-/// across the call (obligation O3) and the class of position map the
-/// provenance analysis composes both follow from it. Every other operand is
+/// across the call (obligation O3) follows from it, except where the
+/// builtin's declaration states it ([`resizes`]), and the class of position
+/// map the provenance analysis composes follows from it. Every other operand is
 /// read, so it keeps its length and its elements.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ShapeMap {
@@ -1335,6 +1338,44 @@ pub fn intrinsics() -> &'static [Function] {
     })
 }
 
+/// Whether the intrinsic `f` declares a builtin's method ([`resizes`]): no
+/// link binds it, so no program calls it by name.
+pub fn declares_method(f: &Function) -> bool {
+    f.is_intrinsic && method_builtin(&f.name).is_some()
+}
+
+/// The declarations of builtins' methods in `std/methods` ([`declares_method`]).
+pub fn methods() -> impl Iterator<Item = &'static Function> {
+    static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
+    let all = METHODS.get_or_init(|| {
+        let src = include_str!("../../../std/methods.vyrn");
+        let tokens = crate::lexer::lex(src).expect("a std declaration lexes");
+        let (program, _) = crate::parser::parse_accum(tokens);
+        program
+            .functions
+            .into_iter()
+            .filter(declares_method)
+            .collect()
+    });
+    all.iter()
+}
+
+/// A case of a builtin method's clause, as the prover reads it: the bounds
+/// it states on the receiver's length where the call starts, which a length
+/// outside them refutes, and those on the shift of the length the call hands
+/// back, the result's or else the receiver's (`hi` is `None` where unbounded).
+pub type Resize = ((Option<i64>, Option<i64>), (i64, Option<i64>));
+
+/// The cases of the clause the declaration of the builtin `internal`'s method
+/// in `std/methods` states ([`methods`]), over the call's shape (`xs.push(v)`
+/// is `xs = @push(xs, v)`). No body proves it: it is a postulate. The table is
+/// written from the declarations, because parsing them would cost every
+/// compile with a push.
+pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
+    let mut rows = resizes::RESIZES.iter();
+    rows.find(|(n, _)| *n == internal).map(|(_, c)| *c)
+}
+
 /// The machine operation of each `intrinsic fn`, by its name: the emitter's
 /// one table of them (`vyrn_lower::core::builtin_rows`). The std declaration
 /// is the call's signature, doc and effects; the row is what the call emits.
@@ -1556,6 +1597,47 @@ pub fn lends(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table [`resizes`] reads is the declarations' clauses. A clause the
+    /// prover cannot read would state nothing, silently, so it fails here.
+    #[test]
+    fn the_method_resizes_are_fresh() {
+        let names: Vec<&str> = methods().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["push", "pop", "swapRemove"]);
+        let mut fresh = String::from(HEADER);
+        for f in methods() {
+            let row = method_builtin(&f.name).expect("a method spelling");
+            let decls = std::collections::HashMap::new();
+            let e = crate::core::check::Ensures::of(f, &decls, &f.name);
+            let e = e.ok().flatten().expect("a clause the prover reads");
+            let length = Some("length");
+            let one = |c: usize| move |d: usize| d == c;
+            let shift =
+                |c: usize| (e.grows(0, length, &one(c))).or_else(|| e.moves(0, length, &one(c)));
+            let cases: Vec<String> = (0..e.cases())
+                .map(|c| {
+                    format!(
+                        "({:?}, {:?})",
+                        e.needs(c, 0, length),
+                        shift(c).expect("a shift")
+                    )
+                })
+                .collect();
+            fresh += &format!("    ({row:?}, &[{}]),\n", cases.join(", "));
+        }
+        fresh += "];\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prelude/resizes.rs");
+        match std::env::var("VYRN_PIN").as_deref() {
+            Ok("write") => std::fs::write(&path, &fresh).expect("the table writes"),
+            _ => assert_eq!(
+                std::fs::read_to_string(&path).ok(),
+                Some(fresh),
+                "VYRN_PIN=write rewrites it"
+            ),
+        }
+    }
+
+    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize])] = &[\n";
 
     /// The order matters: the linker keeps the root module's copies, so a
     /// reordered prelude moves every declaration index. Anything but a type

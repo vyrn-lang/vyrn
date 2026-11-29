@@ -18,9 +18,9 @@ true	Tok::True	1	1	1	3
 false	Tok::False	1	1	1	3
 type	Tok::Type	1	5	0	6
 enum	Tok::Enum	1	1	0	2
-where	Tok::Where	1	6	0	7
+where	Tok::Where	1	7	0	8
 match	Tok::Match	1	1	0	2
 region	Tok::Region	1	1	0	2
 break	Tok::Break	1	1	0	2
 continue	Tok::Continue	1	1	0	2
-all		24	49	6	79
+all		24	50	6	80
