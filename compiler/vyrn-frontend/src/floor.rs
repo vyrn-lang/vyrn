@@ -166,7 +166,7 @@ pub struct Carried {
 pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
     (program.functions.iter().chain(program.intrinsics()))
         .filter_map(|f| {
-            let cap = match f.is_host_import() {
+            let cap = match f.is_extern {
                 true => Some(Capability::Extern),
                 false => (f.effects.iter())
                     .filter_map(|w| crate::effects::Effect::of_word(w))

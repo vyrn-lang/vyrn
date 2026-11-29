@@ -1,2 +1,0 @@
-a_user_extern_cannot_declare_its_effects.vyrn:1:0: `extern fn hostNowMillis` declares its effects outside std: only a std module may say what a host call does
-  fix: drop the `effects` clause; the call is a host import

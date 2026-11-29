@@ -164,9 +164,8 @@ fn gen_imports(m: &mut Module) -> Gen {
 /// that declares its effects, which the emitted runtime serves.
 #[derive(Clone)]
 struct Ext {
-    /// The import's function index, or `None` for an extern that declares its effects, which no
-    /// emission states.
-    index: Option<u32>,
+    /// The import's function index.
+    index: u32,
     params: Vec<Type>,
     ret: Type,
 }
@@ -276,10 +275,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // and `Module::sweep` drops the ones a program never calls.
     let mut externs: HashMap<String, Ext> = HashMap::new();
     for f in program.functions.iter().filter(|f| f.is_extern) {
-        let index = f.is_host_import().then(|| {
-            let (params, results) = extern_abi_sig(f);
-            m.import("vyrn", &f.name, &params, &results)
-        });
+        let (params, results) = extern_abi_sig(f);
+        let index = m.import("vyrn", &f.name, &params, &results);
         externs.insert(
             f.name.clone(),
             Ext {
@@ -1144,9 +1141,7 @@ fn abi_section(
         }
     }
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
-    let imports: Vec<&Function> = (program.functions.iter())
-        .filter(|f| f.is_host_import())
-        .collect();
+    let imports: Vec<&Function> = (program.functions.iter()).filter(|f| f.is_extern).collect();
     if exports.is_empty() && imports.is_empty() {
         return;
     }
@@ -6094,10 +6089,7 @@ impl<'p> Fn_<'_, 'p> {
         let Some(ext) = self.cx.externs.get(name).cloned() else {
             return unsupported(&format!("the call `{name}`"), line);
         };
-        // An extern that declares its effects is no host import, and no emission states it.
-        let Some(index) = ext.index else {
-            return unsupported(&format!("the call `{name}`"), line);
-        };
+        let index = ext.index;
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
         // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.
         if ext.params.len() != args.len() {

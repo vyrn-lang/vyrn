@@ -1043,7 +1043,7 @@ pub struct Function {
     /// supplies. The link moves it to [`Program::intrinsics`]; a call to it is
     /// typed by this signature and emitted from the emitter's one table.
     pub is_intrinsic: bool,
-    /// The words of the `effects` clause, as written; empty without one.
+    /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
 }
@@ -1122,13 +1122,6 @@ impl Function {
             });
         }
         self.type_params.iter().any(|q| q == p) && !named
-    }
-
-    /// Whether the function is a host import: an `extern fn` without an
-    /// `effects` clause, which the page or host supplies. A std extern that
-    /// declares its effects is the runtime's on every target.
-    pub fn is_host_import(&self) -> bool {
-        self.is_extern && self.effects.is_empty()
     }
 
     /// The written body of a function a host emits or runs.

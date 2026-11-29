@@ -1810,7 +1810,13 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
-        let effects = self.effects_clause();
+        let mut effects = Vec::new();
+        if self.eat_word("effects") {
+            effects.push(self.ident());
+            while self.eat(&Tok::Comma) {
+                effects.push(self.ident());
+            }
+        }
         self.eat_semi();
         Function {
             type_params,
@@ -1840,7 +1846,6 @@ impl<'a> Build<'a> {
             true => self.type_(),
             false => Type::Unit,
         };
-        let effects = self.effects_clause();
         let body = match exported {
             true => self.block(),
             false => {
@@ -1871,20 +1876,8 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
-            effects,
+            effects: Vec::new(),
         }
-    }
-
-    /// `effects a, b`: the words as written; empty without the clause.
-    fn effects_clause(&mut self) -> Vec<String> {
-        let mut effects = Vec::new();
-        if self.eat_word("effects") {
-            effects.push(self.ident());
-            while self.eat(&Tok::Comma) {
-                effects.push(self.ident());
-            }
-        }
-        effects
     }
 
     // Types.

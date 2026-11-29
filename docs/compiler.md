@@ -471,7 +471,7 @@ no cycle.
 
 `vyrn_codegen::direct::compile` writes a self-contained `wasm32-wasi` module:
 its own memory, heap and runtime, importing only the WASI calls it makes and
-one `vyrn` import per host import (`Function::is_host_import`). An intrinsic
+one `vyrn` import per `extern fn`. An intrinsic
 with no `prelude::intrinsic_ops` row, such as `std/time`'s clock read, is its
 instructions (`direct::mem_ins`). `direct::wat` prints the same module as
 text (`vyrn emit-wat`). `direct::compile_gen_host` compiles a generator: the

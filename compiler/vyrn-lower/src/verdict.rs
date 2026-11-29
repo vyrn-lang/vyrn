@@ -436,8 +436,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
             Reach::Traps(Trap::Unbuilt(name.into()))
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
-            Some(d) if d.is_host_import() => Reach::Traps(Trap::Extern(name.into())),
-            Some(d) if d.is_extern => Reach::Free,
+            Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name.into())),
             _ => Reach::Runs(world.summaries().runs(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {

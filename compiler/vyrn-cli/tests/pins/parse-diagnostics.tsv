@@ -293,7 +293,6 @@ compiler/vyrn-cli/tests/check/a_union_flattens_and_keeps_each_member_once_in_sou
 compiler/vyrn-cli/tests/check/a_union_has_no_constructor.vyrn	0	cbf29ce484222325	20	20	34362b2cb021a9e9
 compiler/vyrn-cli/tests/check/a_union_written_in_every_type_position_checks.vyrn	0	cbf29ce484222325	20	18	f86beefb7f8ae529
 compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn	0	cbf29ce484222325	20	16	066e968c7486723a
-compiler/vyrn-cli/tests/check/a_user_extern_cannot_declare_its_effects.vyrn	0	cbf29ce484222325	20	20	0b9208ea446d0263
 compiler/vyrn-cli/tests/check/a_validated_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	17	83ca03e6d6fecbe1
 compiler/vyrn-cli/tests/check/a_value_in_a_nested_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	16	28a7e057b5a354e0
 compiler/vyrn-cli/tests/check/a_value_in_an_element_field_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	18	f57440c03e986bf6
@@ -345,6 +344,7 @@ compiler/vyrn-cli/tests/check/an_await_before_no_call_is_refused.vyrn	1	3e87cb16
 compiler/vyrn-cli/tests/check/an_await_on_a_call_that_does_not_wait_is_refused.vyrn	0	cbf29ce484222325	20	16	a984fca454561330
 compiler/vyrn-cli/tests/check/an_await_on_an_element_read_is_refused.vyrn	0	cbf29ce484222325	20	17	7e05ceab583baaba
 compiler/vyrn-cli/tests/check/an_effectful_predicate_is_refused.vyrn	0	cbf29ce484222325	20	17	1b6f30ddda901dbc
+compiler/vyrn-cli/tests/check/an_effects_clause_on_an_extern_is_a_syntax_error.vyrn	2	28befc61cb2084b4	20	20	e34b0dd69b040790
 compiler/vyrn-cli/tests/check/an_effects_word_that_names_no_effect_is_refused.vyrn	0	cbf29ce484222325	20	20	b6dda79809e1fd09
 compiler/vyrn-cli/tests/check/an_element_fact_moves_by_substitution.vyrn	0	cbf29ce484222325	20	17	1f434de0e9be5556
 compiler/vyrn-cli/tests/check/an_element_mismatch_names_the_field_it_reaches.vyrn	0	cbf29ce484222325	20	19	a84e3e3a75641764
