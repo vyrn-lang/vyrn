@@ -1,0 +1,1 @@
+a_clause_calls_only_a_bool_function.vyrn:5:0: a `where` clause calls `twice`, which answers `Int64`: a clause calls only a function that takes `read` parameters and answers `Bool`

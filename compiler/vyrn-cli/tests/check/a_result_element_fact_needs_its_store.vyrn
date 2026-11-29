@@ -1,0 +1,10 @@
+fn put(xs: modify Array<Int64>, v: Int64) -> Unit where xs[0] == v {
+    xs[0] = v
+    xs[0] = 1
+}
+
+fn main() -> Int64 {
+    let mut ys: Array<Int64> = [1]
+    put(ys, 3)
+    return ys[0]
+}

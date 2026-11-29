@@ -1,0 +1,15 @@
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn big(x: Int64 where !small(value)) -> Int64 {
+    return x
+}
+
+fn main() -> Int64 {
+    let a = 30
+    if small(a) {
+        return 0
+    }
+    return big(a)
+}

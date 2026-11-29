@@ -1,0 +1,1 @@
+a_write_drops_an_opaque_predicate.vyrn:13:0: the call to `need` needs `small(value)`, and nothing shows it holds here

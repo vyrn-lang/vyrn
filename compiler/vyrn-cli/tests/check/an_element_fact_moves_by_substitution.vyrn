@@ -1,0 +1,13 @@
+fn put(xs: modify Array<Int64>, v: Int64) -> Unit where xs[0] == v {
+    xs[0] = v
+}
+
+fn need(xs: Array<Int64> where value[0] == 3) -> Int64 {
+    return xs[0]
+}
+
+fn main() -> Int64 {
+    let mut ys: Array<Int64> = [1]
+    put(ys, 3)
+    return need(ys)
+}

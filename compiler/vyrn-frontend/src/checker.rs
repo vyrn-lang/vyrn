@@ -3269,6 +3269,15 @@ impl<'a> Checker<'a> {
                 .map_err(|(p, rule)| on_name(cerr!(p.line; rule), p.col))?;
             crate::core::check::Ensures::of(f, self, &f.name)
                 .map_err(|(line, rule)| cerr!(line; rule))?;
+            let opaque =
+                crate::core::check::opaques(f, self).map_err(|(line, rule)| cerr!(line; rule))?;
+            for (k, o) in &opaque {
+                let line = match k {
+                    Some(k) => f.params[*k].line,
+                    None => (f.ret_clause.as_ref()).map_or(f.line, |e| e.line().max(f.line)),
+                };
+                self.predicates(std::slice::from_ref(o), line)?;
+            }
             crate::core::check::requirements(f, self, self.orders)
                 .map_err(|(line, rule)| cerr!(line; rule))?;
             crate::core::check::guarantees(f, self, self.orders)
@@ -3289,6 +3298,42 @@ impl<'a> Checker<'a> {
         diags.append(&mut self.errors.borrow_mut());
         let diags = (diags.into_iter()).map(|d| d.in_file(f.module.clone()));
         self.taken(diags.collect())
+    }
+
+    /// Refuses the first opaque atom of a clause on `line` whose call names no
+    /// declared function that takes its arguments as `read` parameters and
+    /// answers `Bool`.
+    fn predicates(
+        &self,
+        opaque: &[crate::core::check::Stated],
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        for o in opaque {
+            let crate::core::check::Head::Call(name, _) = &o.atom.head else {
+                continue;
+            };
+            let declared = (self.resolve_fn(name).map(|d| &self.functions[d.index()]))
+                .or_else(|| self.intrinsics.iter().find(|g| g.name == *name));
+            let why = match declared {
+                None => Some("which no function declares".to_string()),
+                Some(g) if g.params.len() != o.atom.args.len() => Some(format!(
+                    "with {} arguments, and it takes {}",
+                    o.atom.args.len(),
+                    g.params.len()
+                )),
+                Some(g) if self.base(&g.ret) != Type::Bool => {
+                    Some(format!("which answers `{}`", g.ret))
+                }
+                Some(g) => (g.params.iter())
+                    .find(|p| p.capability != Capability::Read)
+                    .map(|p| format!("whose parameter `{}` is `{}`", p.name, p.capability.word())),
+            };
+            if let Some(why) = why {
+                let name = DeclName(name);
+                return Err(cerr!(line; rule!(OpaquePredicate, name, why)));
+            }
+        }
+        Ok(())
     }
 
     /// Takes what this checker accumulated, as one body's [`Typed`] with
@@ -3538,9 +3583,13 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(declared, *line)?;
                 }
                 let frame = self.frame.borrow();
-                crate::core::check::Promise::of(stmt, Some(&frame.bounds), self, self.orders)
-                    .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
+                let promise =
+                    crate::core::check::Promise::of(stmt, Some(&frame.bounds), self, self.orders)
+                        .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
                 drop(frame);
+                if let Some(p) = promise {
+                    self.predicates(&p.opaque, *line)?;
+                }
                 let vty = self.expr(value, scope, ty.as_ref(), Some(ret))?;
                 // The typed judgment refuses a value its slot does not take,
                 // and a Unit bound to a name.
@@ -3727,8 +3776,9 @@ impl<'a> Checker<'a> {
                 self.expr(cond, scope, None, Some(ret))?;
                 if let Some(e) = invariant {
                     let names = self.invariant_names(e, body, scope, *line)?;
-                    crate::core::check::Invariant::of(e, *line, 0, &names, self)
+                    let inv = crate::core::check::Invariant::of(e, *line, 0, &names, self)
                         .map_err(|rule| cerr!(*line; rule))?;
+                    self.predicates(&inv.opaque, *line)?;
                 }
                 self.block(body, ret, scope);
                 Ok(())
