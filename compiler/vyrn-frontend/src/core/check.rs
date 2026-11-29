@@ -307,6 +307,19 @@ pub enum Term {
     At(Operand, Side),
 }
 
+/// `when ==> then` in a result clause: where every atom of `when` holds at
+/// a call, the caller holds every atom of `then`. Both are conjunctions of
+/// opaque atoms over [`Ensures`]' names. A type parameter of the
+/// declaration that no argument fixes stays a [`Type::Param`] as a whole
+/// type argument of a call, and ranges over each instance the caller's
+/// atoms name (`vyrn_lower::fact_flow`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Implied {
+    pub when: Vec<Stated>,
+    pub then: Vec<Stated>,
+    pub says: Arc<str>,
+}
+
 /// An [`Opaque`] atom and its clause text, which a refusal quotes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stated {
@@ -782,6 +795,21 @@ pub fn opaques(
     Ok(out)
 }
 
+/// The implications the result clause of `f` states ([`Implied`]). The
+/// error is as [`requirements`]'s.
+pub fn implications(
+    f: &Function,
+    decls: &dyn Decls,
+) -> Result<Vec<Implied>, (usize, crate::rules::Rule)> {
+    let Some(e) = f.ret_clause.as_ref().filter(|e| opaque_in(e)) else {
+        return Ok(Vec::new());
+    };
+    let line = e.line().max(f.line);
+    let mut rest = Rest::default();
+    conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest).map_err(|r| (line, r))?;
+    Ok(rest.implied)
+}
+
 /// Whether the clause `e` may state an opaque atom: some part of it is one
 /// ([`is_opaque`]). Allocates nothing.
 pub fn opaque_in(e: &Expr) -> bool {
@@ -1121,6 +1149,7 @@ pub fn widest(
 struct Rest {
     facts: Vec<(Word, Type)>,
     opaque: Vec<Stated>,
+    implied: Vec<Implied>,
     joined: bool,
 }
 
@@ -1226,6 +1255,38 @@ fn conj(
     out: &mut Vec<Atom>,
     rest: &mut Rest,
 ) -> Result<(), crate::rules::Rule> {
+    if let Expr::Binary {
+        op: BinOp::Implies,
+        lhs,
+        rhs,
+        ..
+    } = e
+    {
+        let says = spelled(e);
+        let form = || rule!(ImpliesForm, clause = says.as_str());
+        if neg || rest.joined || !matches!(of, Of::Result(_)) {
+            return Err(form());
+        }
+        let side = |x: &Expr| -> Result<Vec<Stated>, crate::rules::Rule> {
+            let mut parts = Vec::new();
+            split(x, &mut parts);
+            let each = parts.into_iter().map(|p| {
+                let atom = opaque(of, p, false, decls)?.ok_or_else(form)?;
+                Ok(Stated {
+                    atom,
+                    says: spelled(p).into(),
+                })
+            });
+            each.collect()
+        };
+        let (when, then) = (side(lhs)?, side(rhs)?);
+        rest.implied.push(Implied {
+            when,
+            then,
+            says: says.as_str().into(),
+        });
+        return Ok(());
+    }
     if let Some(atom) = opaque(of, e, neg, decls)? {
         let says = spelled(e);
         if rest.joined {

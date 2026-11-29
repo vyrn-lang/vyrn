@@ -352,6 +352,7 @@ pub fn binop_text(op: BinOp) -> &'static str {
 pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
     Some(match tok {
         Tok::OrOr => BinOp::Or,
+        Tok::Implies => BinOp::Implies,
         Tok::AndAnd => BinOp::And,
         Tok::EqEq => BinOp::Eq,
         Tok::NotEq => BinOp::NotEq,

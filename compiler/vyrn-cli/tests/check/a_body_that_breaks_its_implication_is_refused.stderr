@@ -1,0 +1,1 @@
+a_body_that_breaks_its_implication_is_refused.vyrn:6:0: the result clause of `step` needs `small(x) ==> small(value)`, and nothing shows it holds here

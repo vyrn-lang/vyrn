@@ -57,6 +57,7 @@ pub enum Tok {
     Region,
     Break,
     Continue,
+    Implies,
     Arrow,
     ColonColon,
     FatArrow,
@@ -132,6 +133,7 @@ impl Tok {
     /// Returns the spelling of a punctuation token, or `None`.
     pub(super) fn punct_text(&self) -> Option<&'static str> {
         Some(match self {
+            Self::Implies => "==>",
             Self::Arrow => "->",
             Self::ColonColon => "::",
             Self::FatArrow => "=>",
@@ -209,6 +211,7 @@ pub(super) fn keyword(word: &str) -> Option<Tok> {
 /// Returns the punctuation token a spelling names, or `None`.
 pub(crate) fn punct_tok(text: &str) -> Option<Tok> {
     Some(match text {
+        "==>" => Tok::Implies,
         "->" => Tok::Arrow,
         "::" => Tok::ColonColon,
         "=>" => Tok::FatArrow,
@@ -281,6 +284,7 @@ pub const KEYWORDS: &[&str] = &[
 
 /// Every punctuation spelling, longest first.
 pub const PUNCT_SPELLINGS: &[&str] = &[
+    "==>",
     "->",
     "::",
     "=>",
@@ -529,6 +533,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
     /// Matches the longest punctuation spelling at the cursor.
     fn punct(&mut self) -> Result<bool, Box<Diagnostic>> {
         let (tok, n) = match &self.src.as_bytes()[self.pos..] {
+            [b'=', b'=', b'>', ..] => (Tok::Implies, 3),
             [b'-', b'>', ..] => (Tok::Arrow, 2),
             [b':', b':', ..] => (Tok::ColonColon, 2),
             [b'=', b'>', ..] => (Tok::FatArrow, 2),

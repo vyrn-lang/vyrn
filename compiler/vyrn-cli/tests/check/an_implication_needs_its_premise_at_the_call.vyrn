@@ -1,0 +1,19 @@
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
+    return x
+}
+
+fn need(x: Int64 where small(value)) -> Int64 {
+    return x
+}
+
+fn main() -> Int64 {
+    let a = 3
+    if true {
+        return need(step(a))
+    }
+    return 0
+}

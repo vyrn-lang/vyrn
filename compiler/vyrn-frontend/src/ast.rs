@@ -1112,6 +1112,18 @@ impl Body {
 }
 
 impl Function {
+    /// Whether the type parameter `p` is fixed by no call: no parameter or
+    /// result type names it, so only a clause may.
+    pub fn unfixed(&self, p: &str) -> bool {
+        let mut named = false;
+        for t in self.params.iter().map(|q| &q.ty).chain([&self.ret]) {
+            crate::types::walk_type(t, &mut |x| {
+                named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
+            });
+        }
+        self.type_params.iter().any(|q| q == p) && !named
+    }
+
     /// The written body of a function a host emits or runs.
     ///
     /// # Panics
@@ -2029,6 +2041,9 @@ pub enum BinOp {
     GtEq,
     And,
     Or,
+    /// `p ==> q`: an implication, which only a result clause reads
+    /// (`core::check::Implied`); the checker refuses it in a body.
+    Implies,
     /// `s =~ "pattern"`: a full regular-expression match. The pattern is a
     /// string literal, compiled to a DFA at compile time.
     Match,

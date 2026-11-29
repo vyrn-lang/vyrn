@@ -1,0 +1,7 @@
+fn main() -> Int64 {
+    let b = true ==> false
+    if b {
+        return 1
+    }
+    return 0
+}

@@ -1,0 +1,21 @@
+import { Asc, Order } from "std/order"
+
+fn mark<O: Order>(x: Int64) -> Bool {
+    return x > 0
+}
+
+fn id<O: Order>(x: Int64) -> Int64 where mark<O>(x) ==> mark<O>(value) {
+    return x
+}
+
+fn need(x: Int64 where mark<Asc<Int64>>(value)) -> Int64 {
+    return x
+}
+
+fn main() -> Int64 {
+    let a = 3
+    if mark<Asc<Int64>>(a) {
+        return need(id(a))
+    }
+    return 0
+}

@@ -1807,6 +1807,9 @@ struct Frame {
     bounds: HashMap<String, Vec<String>>,
     /// The function's name.
     name: String,
+    /// Its type parameters no call fixes ([`Function::unfixed`]): the
+    /// instance takes each at `Never`, so only a clause names one.
+    unfixed: Vec<String>,
 }
 
 impl Frame {
@@ -1817,6 +1820,10 @@ impl Frame {
             in_root: f.module.is_none(),
             bounds: f.type_bounds.clone(),
             name: f.name.clone(),
+            unfixed: (f.type_params.iter())
+                .filter(|p| f.unfixed(p))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -2651,6 +2658,9 @@ impl<'a> Checker<'a> {
                 }
             }
             // The parser tags only names declared in `<...>` as parameters.
+            Type::Param(n) if self.frame.borrow().unfixed.contains(n) => {
+                return Err(cerr!(line, UnfixedNamed, name = n));
+            }
             Type::Param(_) => {}
             // A function type may not take or return a function value. The
             // `extern` and `gen` signature refusals sit at their own sites.
@@ -3277,6 +3287,13 @@ impl<'a> Checker<'a> {
                     None => (f.ret_clause.as_ref()).map_or(f.line, |e| e.line().max(f.line)),
                 };
                 self.predicates(std::slice::from_ref(o), line)?;
+            }
+            let implied = crate::core::check::implications(f, self)
+                .map_err(|(line, rule)| cerr!(line; rule))?;
+            for i in &implied {
+                let line = (f.ret_clause.as_ref()).map_or(f.line, |e| e.line().max(f.line));
+                self.predicates(&i.when, line)?;
+                self.predicates(&i.then, line)?;
             }
             crate::core::check::requirements(f, self, self.orders)
                 .map_err(|(line, rule)| cerr!(line; rule))?;
@@ -4287,6 +4304,9 @@ impl<'a> Checker<'a> {
                 line,
                 id: _,
             } => {
+                if *op == BinOp::Implies {
+                    return Err(cerr!(*line, ImpliesOutside));
+                }
                 let mut l = self.base(&self.expr(lhs, scope, None, fn_ret)?);
                 let mut r = self.base(&self.expr(rhs, scope, None, fn_ret)?);
                 if l == Type::Int {
@@ -4983,6 +5003,7 @@ impl<'a> Checker<'a> {
                 Lt | LtEq | Gt | GtEq => Err(cerr!(line, ParamNeedsOrd, t)),
                 Eq | NotEq => Err(cerr!(line, ParamNeedsEq, t)),
                 And | Or => Err(cerr!(line, ParamLogic)),
+                Implies => Err(cerr!(line, ImpliesOutside)),
                 Match => Err(cerr!(line, ParamMatch, t)),
                 // No bound grants the bitwise operators.
                 BitAnd | BitOr | BitXor | Shl | Shr => Err(cerr!(line, ParamBitwise, t)),
@@ -4990,6 +5011,7 @@ impl<'a> Checker<'a> {
         }
         let code = Type::Named("Code".to_string());
         match op {
+            Implies => Err(cerr!(line, ImpliesOutside)),
             // `Code + Code` concatenates fragments.
             Add if l == code && r == code => Ok(code.clone()),
             Add if l == Type::Str && r == Type::Str => Ok(Type::Str),
@@ -6465,6 +6487,26 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            // A type parameter no parameter or result names is fixed by no
+            // call: only a clause names it, where it ranges over the facts
+            // at the call (`core::check::Implied`). The instance takes it at
+            // `Never`, which no body may name (`Function::unfixed`).
+            let named = |tp: &str| {
+                let mut found = false;
+                for t in params.iter().chain(std::iter::once(ret)) {
+                    walk_type(t, &mut |x| {
+                        found |= matches!(x, Type::Param(n) | Type::Named(n) if n == tp);
+                    });
+                }
+                found
+            };
+            let mut unfixed: Vec<&str> = Vec::new();
+            for (tp, f) in &pairs {
+                if !subst.contains_key(f) && !named(f) && !named(tp) {
+                    subst.insert(f.clone(), Type::Never);
+                    unfixed.push(tp);
+                }
+            }
             let solved = Self::solved_as_written(&subst, &pairs);
             for tp in type_params {
                 if !solved.contains_key(tp) {
@@ -6481,6 +6523,10 @@ impl<'a> Checker<'a> {
                     let Some(concrete) = solved.get(tp) else {
                         continue;
                     };
+                    // An unfixed parameter's `Never` is no argument.
+                    if unfixed.contains(&tp.as_str()) {
+                        continue;
+                    }
                     // No second sentence for an argument already refused.
                     if matches!(self.base(concrete), Type::Err) {
                         continue;

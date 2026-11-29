@@ -29,7 +29,9 @@ keyword Region 'region'
 keyword Break 'break'
 keyword Continue 'continue'
 
-// Punctuation, two characters first. A literal yields to a longer spelling.
+// Punctuation, longest first. A literal yields to a longer spelling.
+// `==>` is an implication, which only a `where` clause on a result reads.
+token Implies '==>'
 token Arrow '->'
 token ColonColon '::'
 token FatArrow '=>'
@@ -307,6 +309,7 @@ StmtExpr = Expr
 // ------------------------------------------------------------ expressions
 
 Expr = climb Unary {
+    right '==>'
     left '||'
     left '&&'
     left '==' '!=' '=~'

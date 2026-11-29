@@ -10758,7 +10758,7 @@ fn int_op(op: BinOp, n: Num) -> Option<Instruction<'static>> {
             (false, false) => Instruction::I32ShrU,
         },
         // `&&`, `||` and `=~` are not arithmetic; the caller lowers them before this.
-        BinOp::And | BinOp::Or | BinOp::Match => return None,
+        BinOp::And | BinOp::Or | BinOp::Implies | BinOp::Match => return None,
     })
 }
 
