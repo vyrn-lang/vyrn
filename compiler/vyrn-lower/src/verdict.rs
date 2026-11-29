@@ -436,12 +436,8 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
             Reach::Traps(Trap::Unbuilt(name.into()))
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
-            // A std extern that declares its effects is one the runtime
-            // implements on every target.
-            Some(d) if d.is_extern => match d.effects.is_empty() {
-                true => Reach::Traps(Trap::Extern(name.into())),
-                false => Reach::Free,
-            },
+            Some(d) if d.is_host_import() => Reach::Traps(Trap::Extern(name.into())),
+            Some(d) if d.is_extern => Reach::Free,
             _ => Reach::Runs(world.summaries().runs(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {

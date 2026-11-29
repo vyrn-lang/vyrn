@@ -164,8 +164,8 @@ fn gen_imports(m: &mut Module) -> Gen {
 /// that declares its effects, which the emitted runtime serves.
 #[derive(Clone)]
 struct Ext {
-    /// The import's function index, or `None` for an extern that declares its effects, which the
-    /// emitted runtime serves from WASI.
+    /// The import's function index, or `None` for an extern that declares its effects, which no
+    /// emission states.
     index: Option<u32>,
     params: Vec<Type>,
     ret: Type,
@@ -276,13 +276,10 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // and `Module::sweep` drops the ones a program never calls.
     let mut externs: HashMap<String, Ext> = HashMap::new();
     for f in program.functions.iter().filter(|f| f.is_extern) {
-        // An extern that declares its effects is no host import on any target; see its call site.
-        let index = if !f.effects.is_empty() {
-            None
-        } else {
+        let index = f.is_host_import().then(|| {
             let (params, results) = extern_abi_sig(f);
-            Some(m.import("vyrn", &f.name, &params, &results))
-        };
+            m.import("vyrn", &f.name, &params, &results)
+        });
         externs.insert(
             f.name.clone(),
             Ext {
@@ -339,14 +336,14 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let mut higher_order: HashMap<String, &Function> = HashMap::new();
     let mut user: Vec<&Function> = Vec::new();
     let mut skipped = std::collections::HashSet::new();
-    // A `std/mem` intrinsic is its instructions, never a call: [`mem_ins`] lowers each, by the
-    // name its declaration spells.
+    // An intrinsic with no row in [`vyrn_frontend::prelude::intrinsic_ops`] is its
+    // instructions, never a call: [`mem_ins`] lowers each, by the name its declaration spells.
+    let ops = vyrn_frontend::prelude::intrinsic_ops();
     let mem = (program.intrinsics().iter())
-        .filter_map(|f| {
-            Some((
-                f.name.as_str(),
-                (f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?, f),
-            ))
+        .filter(|f| ops.iter().all(|(n, _)| *n != f.name))
+        .map(|f| {
+            let prim = f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX);
+            (f.name.as_str(), (prim.unwrap_or(&f.name), f))
         })
         .collect();
     for f in &program.functions {
@@ -1147,12 +1144,8 @@ fn abi_section(
         }
     }
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
-    // An extern that declares its effects is lowered in place on every target,
-    // so it is no `vyrn.*` import and the page never supplies it.
-    let imports: Vec<&Function> = program
-        .functions
-        .iter()
-        .filter(|f| f.is_extern && f.effects.is_empty())
+    let imports: Vec<&Function> = (program.functions.iter())
+        .filter(|f| f.is_host_import())
         .collect();
     if exports.is_empty() && imports.is_empty() {
         return;
@@ -2655,6 +2648,7 @@ fn mem_ins(
     use Instruction as I;
     let at = |align| mem_arg(0, align);
     let rt = &cx.rt;
+    let clock = |key: u32, f| Some((vec![I::I32Const(key as i32)], vec![I::Call(f)]));
     let after = match prim {
         "genRead" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.read)),
         "genFetch" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.fetch)),
@@ -2679,6 +2673,11 @@ fn mem_ins(
         "site" => I::I32Const(0),
         "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
+        // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
+        // `VYRN_FIXED_SEED`; each reader takes the interned key of its fixing variable.
+        "hostNowMillis" => return clock(rt.fixed_time, rt.now_millis),
+        "hostMonotonicNanos" => return clock(rt.fixed_time, rt.mono_nanos),
+        "hostRandomSeed" => return clock(rt.fixed_seed, rt.random_seed),
         // The descriptor under the message is stderr; `write_all` first, so stdout is flushed
         // before the message.
         "trap" => {
@@ -6095,29 +6094,9 @@ impl<'p> Fn_<'_, 'p> {
         let Some(ext) = self.cx.externs.get(name).cloned() else {
             return unsupported(&format!("the call `{name}`"), line);
         };
-        // An extern that declares its effects is no `vyrn` import: the emitted runtime reads
-        // WASI's clock and random calls, and honours `VYRN_FIXED_TIME`/`VYRN_FIXED_SEED`. Each
-        // reader takes the interned key of its fixing variable.
+        // An extern that declares its effects is no host import, and no emission states it.
         let Some(index) = ext.index else {
-            let (f, key) = match name {
-                "hostNowMillis" => (self.cx.rt.now_millis, self.cx.rt.fixed_time),
-                "hostMonotonicNanos" => (self.cx.rt.mono_nanos, self.cx.rt.fixed_time),
-                "hostRandomSeed" => (self.cx.rt.random_seed, self.cx.rt.fixed_seed),
-                _ => return unsupported(&format!("the call `{name}`"), line),
-            };
-            if !args.is_empty() {
-                return unsupported(&format!("the call `{name}` at this arity"), line);
-            }
-            b.ins(&Instruction::I32Const(key as i32));
-            // The boundary returns an `i64`; any other declared return would read wrong bytes.
-            if self.cx.repr(&ext.ret, line)? != Repr::Scalar(ValType::I64) {
-                return unsupported(
-                    &format!("`{name}` declared as returning `{}`", ext.ret),
-                    line,
-                );
-            }
-            b.ins(&Instruction::Call(f));
-            return Ok(ext.ret);
+            return unsupported(&format!("the call `{name}`"), line);
         };
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
         // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.

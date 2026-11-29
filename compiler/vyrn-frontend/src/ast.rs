@@ -1124,6 +1124,13 @@ impl Function {
         self.type_params.iter().any(|q| q == p) && !named
     }
 
+    /// Whether the function is a host import: an `extern fn` without an
+    /// `effects` clause, which the page or host supplies. A std extern that
+    /// declares its effects is the runtime's on every target.
+    pub fn is_host_import(&self) -> bool {
+        self.is_extern && self.effects.is_empty()
+    }
+
     /// The written body of a function a host emits or runs.
     ///
     /// # Panics

@@ -186,11 +186,11 @@ pub fn atoms() -> impl Iterator<Item = (&'static str, Effect)> {
 }
 
 /// Returns the effects a call to the bodyless declaration `f` has: its
-/// `effects` clause, or `extern` for an `extern fn` without one, a host import.
-/// `None` for a function with a body. A word that names no effect is the
-/// link's refusal and adds nothing here.
+/// `effects` clause, or `extern` for a host import. `None` for a function
+/// with a body. A word that names no effect is the link's refusal and adds
+/// nothing here.
 pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
-    if f.is_extern && f.effects.is_empty() {
+    if f.is_host_import() {
         return Some(Effect::Extern.set());
     }
     (f.is_intrinsic || f.is_extern).then(|| {
