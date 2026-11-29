@@ -709,7 +709,7 @@ pub fn reaches(
         }
     };
 
-    let externs = floor::extern_imports(program);
+    let externs = floor::declared_carriers(program);
     let spells = |e: &vyrn_frontend::ast::Expr| -> Vec<floor::Capability> {
         let mut e = e.clone();
         let mut found: Vec<floor::Capability> = Vec::new();

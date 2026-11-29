@@ -59,21 +59,32 @@ pub fn hands_back(name: &str) -> bool {
         .is_some_and(|f| (0..f.params.len()).any(|i| hands_back_arg(name, i)))
 }
 
-/// Whether the builtin `name` may hand argument `i` back: its seeded row
-/// returns the bare type parameter of that parameter (`blackBox`). A
-/// `consume` argument is the callee's to keep (`@replace` stores it).
+/// Whether the builtin `name` may hand argument `i` back ([`returns_arg`]).
 fn hands_back_arg(name: &str, i: usize) -> bool {
-    crate::prelude::signature(name).is_some_and(|f| {
-        matches!((&f.ret, f.params.get(i)), (Type::Param(r), Some(p))
-            if matches!(&p.ty, Type::Param(q) if q == r) && p.capability != Capability::Consume)
-    })
+    crate::prelude::signature(name).is_some_and(|f| returns_arg(f, i))
+}
+
+/// Whether a call to `f` may hand argument `i` back: `f` returns the bare
+/// type parameter of that parameter (`blackBox`). A `consume` argument is the
+/// callee's to keep (`@replace` stores it).
+fn returns_arg(f: &crate::ast::Function, i: usize) -> bool {
+    matches!((&f.ret, f.params.get(i)), (Type::Param(r), Some(p))
+        if matches!(&p.ty, Type::Param(q) if q == r) && p.capability != Capability::Consume)
 }
 
 /// Whether a call to `name` may return storage one of its arguments holds.
-/// A row marked [`crate::prelude::Builtin::fresh`] and a seeded row that neither
-/// hands back, views nor lends build a fresh value. Anything else may, which
-/// errs toward a leak. `places` are the program's user projection names.
-pub fn call_may_forward(name: &str, places: &HashSet<String>) -> bool {
+/// A row marked [`crate::prelude::Builtin::fresh`], a seeded row that neither
+/// hands back, views nor lends, and an intrinsic of `intrinsics` that hands
+/// no argument back build a fresh value. Anything else may, which errs toward
+/// a leak. `places` are the program's user projection names.
+pub fn call_may_forward(
+    name: &str,
+    places: &HashSet<String>,
+    intrinsics: &[crate::ast::Function],
+) -> bool {
+    if let Some(f) = intrinsics.iter().find(|f| f.name == name) {
+        return (0..f.params.len()).any(|i| returns_arg(f, i));
+    }
     if crate::prelude::builtin(name).is_some_and(|b| b.fresh) {
         return false;
     }

@@ -155,10 +155,10 @@ fn caps_of(e: Effects) -> BTreeSet<Capability> {
 }
 
 /// The floor's rule at function grain: the carriers the body spells, on any branch. A
-/// `gen fn` carries nothing, as in `floor::carried`. `externs` is the program's host
-/// imports, because a call to one is the `extern` carrier.
+/// `gen fn` carries nothing, as in `floor::carried`. `externs` is the program's
+/// `floor::declared_carriers`: a host import carries `extern`, an intrinsic its clause's.
 fn floor_carries(
-    externs: &std::collections::HashSet<String>,
+    externs: &std::collections::HashMap<String, Capability>,
     f: &vyrn_frontend::ast::Function,
 ) -> BTreeSet<Capability> {
     let mut out = BTreeSet::new();
@@ -292,7 +292,7 @@ fn run_corpus() {
 
         // The floor's union over the whole program: what its closure check
         // would see for any artifact rooted here.
-        let externs = floor::extern_imports(&program);
+        let externs = floor::declared_carriers(&program);
         let mut program_carries: BTreeSet<Capability> = BTreeSet::new();
         for f in &program.functions {
             program_carries.extend(floor_carries(&externs, f));
@@ -532,10 +532,6 @@ const LATTICE: &[(&str, &str, bool)] = &[
     ("listDirKinds", "fs-list", true),
     ("args", "args", false),
     ("serveStream", "serve", false),
-    ("hostSleep", "waits", false),
-    ("taskWait", "waits", false),
-    ("hostFetch", "net", false),
-    ("hostResume", "trap", true),
     ("@panicAt", "trap", true),
     ("runtime$trap", "trap", true),
     ("appPath", "gen-only", true),

@@ -159,27 +159,36 @@ pub struct Carried {
     pub judged: bool,
 }
 
-/// Returns the host imports `program` declares ([`crate::ast::Function::is_host_import`]).
-/// An `export extern fn` has a body and is an ordinary function a page may
-/// also call.
-pub fn extern_imports(program: &Program) -> std::collections::HashSet<String> {
-    program
-        .functions
-        .iter()
-        .filter(|f| f.is_host_import())
-        .map(|f| f.name.clone())
+/// Returns the capability each bodiless declaration of `program` carries: a
+/// host import `extern`, and an intrinsic the first capability its `effects`
+/// clause names (`hostFetch`, `net`). An `export extern fn` has a body and is an ordinary
+/// function a page may also call.
+pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
+    (program.functions.iter().chain(program.intrinsics()))
+        .filter_map(|f| {
+            let cap = match f.is_host_import() {
+                true => Some(Capability::Extern),
+                false => (f.effects.iter())
+                    .filter_map(|w| crate::effects::Effect::of_word(w))
+                    .find_map(Capability::of),
+            };
+            Some((f.name.clone(), cap?))
+        })
         .collect()
 }
 
 /// Returns the capability a call to `name` carries: the one reading of a call
 /// site, shared by [`carried`] and `vyrn_lower::effects::reaches`. A builtin
-/// carries its lattice row; a call to a host import carries `extern`.
-/// `externs` is [`extern_imports`] of the program the call is in.
-pub fn call_carrier(name: &str, externs: &std::collections::HashSet<String>) -> Option<Capability> {
+/// carries its lattice row, and a declaration what `declared` gives it:
+/// [`declared_carriers`] of the program the call is in.
+pub fn call_carrier(
+    name: &str,
+    declared: &std::collections::HashMap<String, Capability>,
+) -> Option<Capability> {
     if let Some(c) = crate::effects::atom(name).and_then(Capability::of) {
         return Some(c);
     }
-    externs.contains(name).then_some(Capability::Extern)
+    declared.get(name).copied()
 }
 
 /// Returns every capability `program` carries, in a stable order.
@@ -189,7 +198,7 @@ pub fn call_carrier(name: &str, externs: &std::collections::HashSet<String>) -> 
 /// runs at generation time and never enters the artifact, and `test` and
 /// `bench` blocks are never built, so neither is scanned.
 pub fn carried(program: &mut Program) -> Vec<Carried> {
-    let externs = extern_imports(program);
+    let externs = declared_carriers(program);
     let visit = |e: &mut crate::ast::Expr, out: &mut Vec<Carried>| {
         let col = e.col();
         let crate::ast::Expr::Call { name, line, .. } = e else {

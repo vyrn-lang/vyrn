@@ -9,6 +9,10 @@
 import { slice } from "std/strpred"
 import { parseInt64 } from "std/num"
 
+/// Sends a packed request and waits for the packed reply while the host runs
+/// other tasks; `fetch` is the one to call.
+intrinsic fn hostFetch(request: String) -> String effects net
+
 /// An outbound request. `url` is absolute, `http://` or `https://`.
 export type FetchRequest = { method: String, url: String, headers: Map<String, String>, body: String }
 

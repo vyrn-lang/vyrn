@@ -671,10 +671,11 @@ entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 
 ### Host waits
 
-A host wait is a builtin of `Spec::HostWait`: `hostSleep` (`std/task`) and
-`hostFetch` (`std/fetch`), each an import of `vyrn_wait`. Its call starts the
-operation, takes the host's id and waits on it; the wake's payload is its
-result. `hostFetch` is the floor's `net` carrier.
+A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
+`Spec::HostWait`: `hostSleep` (`std/task`) and `hostFetch` (`std/fetch`), each
+an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
+so it is the floor's `net` carrier (`floor::declared_carriers`).
 
 A value that crosses the boundary as a String is a list of fields: each its
 byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`). `vyrn

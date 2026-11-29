@@ -10078,14 +10078,14 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         match name {
             "boxStream" => return self.stream_box(m, b, args, line),
-            "hostCancel" => {
+            "task$hostCancel" => {
                 let Some(w) = self.cx.waits else {
                     return unsupported("`hostCancel` in a program that does not wait", line);
                 };
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
                 b.ins(&Instruction::Call(w.cancel));
             }
-            "hostDone" => {
+            "task$hostDone" => {
                 let Some(w) = self.cx.waits else {
                     return unsupported("`hostDone` in a program that does not wait", line);
                 };
@@ -12534,11 +12534,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         );
         let r = self.await_open(b, line)?;
         let (import, ret) = match (callee, args) {
-            ("hostSleep", [(ms, _)]) => {
+            ("task$hostSleep", [(ms, _)]) => {
                 self.core_val(m, b, ms, &Type::Int, line)?;
                 (Some(w.sleep), Type::Unit)
             }
-            ("taskWait", [(op, _)]) => {
+            ("task$taskWait", [(op, _)]) => {
                 self.core_val(m, b, op, &Type::Int, line)?;
                 (None, Type::Unit)
             }
@@ -12930,16 +12930,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b.ins(&Instruction::LocalSet(blk));
         let at = task_result_at(self.cx, &t)?;
         match callee {
-            "taskId" => {
+            "task$taskId" => {
                 b.ins(&Instruction::LocalGet(blk))
                     .ins(&Instruction::I64Load(mem_arg(0, 3)));
                 return Ok(Type::Int);
             }
-            "taskLeave" => return Ok(Type::Unit),
+            "task$taskLeave" => return Ok(Type::Unit),
             _ => {}
         }
         let ret = match callee {
-            "taskFree" => {
+            "task$taskFree" => {
                 self.core_arg(m, b, callee, args, 1, Some(&Type::Bool), line)?;
                 b.ins(&Instruction::If(BlockType::Empty));
                 self.depth += 1;
@@ -12997,7 +12997,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             None => {}
         }
         Ok(match callee {
-            "taskFree" => Type::Unit,
+            "task$taskFree" => Type::Unit,
             _ => *t,
         })
     }
@@ -13237,8 +13237,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
             }
             Some(Spec::Effect(_)) => {
+                // An intrinsic's arity is its declaration's, which the checker held the call to.
                 let arity = vyrn_frontend::prelude::signature(callee).map(|f| f.params.len());
-                if arity != Some(args.len()) {
+                if arity.is_some_and(|n| n != args.len()) {
                     return unsupported(&format!("`{callee}` with {} operands", args.len()), line);
                 }
                 return self.effect(m, b, callee, args, line);

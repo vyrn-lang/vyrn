@@ -1599,7 +1599,7 @@ std/connect.vyrn	0	cbf29ce484222325	20	20	3daf157a944c16e9
 std/contract.vyrn	0	cbf29ce484222325	20	18	1abebfa8a31214b6
 std/diag.vyrn	0	cbf29ce484222325	20	16	3fa36158ae7ac275
 std/fallible.vyrn	0	cbf29ce484222325	20	11	dcf0d59b6fae7674
-std/fetch.vyrn	0	cbf29ce484222325	20	18	9b5d288f745d9c0d
+std/fetch.vyrn	0	cbf29ce484222325	20	16	fc76477fc4521e3d
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	19	cb0a44eb7fb4eebe
 std/grammar.vyrn	0	cbf29ce484222325	20	17	6a9fd3f8762effec
 std/graphql.vyrn	0	cbf29ce484222325	20	18	d437ad238710a687
@@ -1639,7 +1639,7 @@ std/sum.vyrn	0	cbf29ce484222325	20	16	66ff8bb4973f8c78
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	a777a1c347fc22b4
 std/syntax.vyrn	0	cbf29ce484222325	20	15	774c67bd2ad6df9f
 std/syntaxreport.vyrn	0	cbf29ce484222325	20	13	5637473696f78f23
-std/task.vyrn	0	cbf29ce484222325	20	16	fd09a51f806c4037
+std/task.vyrn	0	cbf29ce484222325	20	16	e004cb64fb5c905c
 std/text.vyrn	0	cbf29ce484222325	20	19	fe94026a9e7dd02a
 std/tile.vyrn	0	cbf29ce484222325	20	14	f4007d623b9b364d
 std/time.vyrn	0	cbf29ce484222325	20	18	c9e9f1a200e912a3

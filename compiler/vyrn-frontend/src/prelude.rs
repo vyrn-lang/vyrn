@@ -456,7 +456,7 @@ impl Builtin {
 /// The rows. Completion offers a shape's methods in this order.
 fn table() -> Vec<Builtin> {
     use crate::effects::Effect::{
-        Args, FsList, FsRead, FsWrite, GenOnly, Net, ReadInput, Serve, Trap, Waits, WriteOutput,
+        Args, FsList, FsRead, FsWrite, GenOnly, ReadInput, Serve, Trap, WriteOutput,
     };
     use Capability::{Consume, Modify, Read};
     use Shape::*;
@@ -466,7 +466,6 @@ fn table() -> Vec<Builtin> {
     let arr = |e: Type| Type::Array(Box::new(e));
     let opt = |e: Type| Type::option(e);
     let stm = |e: Type| Type::Stream(Box::new(e));
-    let task = |e: Type| Type::Task(Box::new(e));
     let u8_ = || Type::IntN {
         bits: 8,
         signed: false,
@@ -976,90 +975,6 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Effect(Unit))
             .effect(Serve)
             .hover("serveStream(stream) -> Unit \u{2014} hand a `Stream<String>` of encoded frames to the serving host, which writes each one and closes the stream the first time a write fails; `std/http`'s `sse` is the one to call"),
-        // The host waits: `std/task`'s `sleep` and `std/fetch`'s `fetch` are the callers.
-        b("hostSleep")
-            .sig(row("hostSleep", &[], &[("ms", Read, Int)], Unit, &[]))
-            .spec(Spec::HostWait(Unit))
-            .effect(Waits)
-            .home("std/task")
-            .hover("hostSleep(ms) -> Unit \u{2014} wait `ms` milliseconds while the host runs other tasks; only `std/task` may call it, and `sleep` is the one to call"),
-        b("hostFetch")
-            .sig(row("hostFetch", &[], &[("request", Read, Str)], Str, &[]))
-            .spec(Spec::HostWait(Str))
-            .effect(Net)
-            .fresh()
-            .home("std/fetch")
-            .hover("hostFetch(request) -> String \u{2014} send a packed request and wait for the packed reply while the host runs other tasks; only `std/fetch` may call it, and `fetch` is the one to call"),
-        // The host drops the operation of a cancelled wait:
-        // `std/task`'s run queue is the one caller.
-        b("hostCancel")
-            .sig(row("hostCancel", &[], &[("id", Read, Int)], Unit, &[]))
-            .spec(Spec::Effect(Unit))
-            .home("std/task")
-            .hover("hostCancel(id) -> Unit \u{2014} tell the host to drop operation `id`, whose wait was cancelled; only `std/task`'s run queue calls it"),
-        // The host learns that a task it started ended:
-        // `std/task`'s run queue is the one caller.
-        b("hostDone")
-            .sig(row(
-                "hostDone",
-                &[],
-                &[("task", Read, Int), ("status", Read, i32_.clone()), ("result", Read, Int)],
-                Unit,
-                &[],
-            ))
-            .spec(Spec::Effect(Unit))
-            .home("std/task")
-            .hover("hostDone(task, status, result) -> Unit \u{2014} tell the host that the task it started as `task` ended: 0 with `result`, or 1 cancelled; only `std/task`'s run queue calls it"),
-        // A task's block, which `fork` allocates: `std/task` is the one caller, and reads
-        // the task's state before it takes or frees one.
-        b("taskId")
-            .sig(row("taskId", &["T"], &[("t", Read, task(t()))], Int, &[]))
-            .spec(Spec::Tasks)
-            .home("std/task")
-            .hover("taskId(t) -> Int64 \u{2014} the run queue's id of the task `t`; only `std/task` calls it"),
-        b("taskTake")
-            .sig(row("taskTake", &["T"], &[("t", Consume, task(t()))], t(), &[]))
-            .spec(Spec::Tasks)
-            .fresh()
-            .home("std/task")
-            .hover("taskTake(t) -> T \u{2014} the result of the task `t`, which returned, and its block freed; only `std/task` calls it"),
-        b("taskFree")
-            .sig(row(
-                "taskFree",
-                &["T"],
-                &[("t", Consume, task(t())), ("returned", Read, Bool)],
-                Unit,
-                &[],
-            ))
-            .spec(Spec::Tasks)
-            .home("std/task")
-            .hover("taskFree(t, returned) -> Unit \u{2014} free the block of the task `t`, which ended, and its result when it returned; only `std/task` calls it"),
-        b("taskLeave")
-            .sig(row("taskLeave", &["T"], &[("t", Consume, task(t()))], Unit, &[]))
-            .spec(Spec::Tasks)
-            .home("std/task")
-            .hover("taskLeave(t) -> Unit \u{2014} give the block of the task `t`, which runs, to its root, which frees it when the task ends; only `std/task` calls it"),
-        // A wait on one of the run queue's own operations, which no host starts.
-        b("taskWait")
-            .sig(row("taskWait", &[], &[("op", Read, Int)], Unit, &[]))
-            .spec(Spec::HostWait(Unit))
-            .effect(Waits)
-            .home("std/task")
-            .hover("taskWait(op) -> Unit \u{2014} wait until the run queue delivers its operation `op`; only `std/task` calls it"),
-        // A step of a task the host started: `std/task`'s run queue is the one caller.
-        // It runs the task's code, which may trap.
-        b("hostResume")
-            .sig(row(
-                "hostResume",
-                &[],
-                &[("root", Read, i32_.clone()), ("frame", Read, i32_.clone())],
-                i32_.clone(),
-                &[],
-            ))
-            .spec(Spec::Resumes)
-            .effect(Trap)
-            .home("std/task")
-            .hover("hostResume(root, frame) -> Int32 \u{2014} one more step of the task `root` started, whose frame is at `frame`: 0 when it ended, 1 when it was cancelled, else its frame; only `std/task`'s run queue calls it"),
         // The argument is an address, so nothing is consumed; the result's
         // stream type carries the disposal obligation.
         b("unboxStream").takes(&[1], takes_one)
@@ -1385,11 +1300,26 @@ pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
     rows.find(|(n, _)| *n == internal).map(|(_, c)| *c)
 }
 
-/// The machine operation of each `intrinsic fn`, by its name: the emitter's
-/// one table of them (`vyrn_lower::core::builtin_rows`). The std declaration
-/// is the call's signature, doc and effects; the row is what the call emits.
-pub fn intrinsic_ops() -> [(&'static str, Spec); 2] {
-    [("print", Spec::Renders(Type::Unit)), ("panic", Spec::Traps)]
+/// The machine operation of each `intrinsic fn`, by its linked name: the
+/// emitter's one table of them (`vyrn_lower::core::builtin_rows`). The std
+/// declaration is the call's signature, doc and effects; the row is what the
+/// call emits. `std/task` links its declarations as `task$name`.
+pub fn intrinsic_ops() -> [(&'static str, Spec); 12] {
+    use Type::{Str, Unit};
+    [
+        ("print", Spec::Renders(Unit)),
+        ("panic", Spec::Traps),
+        ("task$hostSleep", Spec::HostWait(Unit)),
+        ("hostFetch", Spec::HostWait(Str)),
+        ("task$hostCancel", Spec::Effect(Unit)),
+        ("task$hostDone", Spec::Effect(Unit)),
+        ("task$taskId", Spec::Tasks),
+        ("task$taskTake", Spec::Tasks),
+        ("task$taskFree", Spec::Tasks),
+        ("task$taskLeave", Spec::Tasks),
+        ("task$taskWait", Spec::HostWait(Unit)),
+        ("task$hostResume", Spec::Resumes),
+    ]
 }
 
 /// Every builtin, in [`table`]'s order.
