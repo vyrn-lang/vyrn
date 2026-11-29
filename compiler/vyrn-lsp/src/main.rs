@@ -1128,12 +1128,16 @@ fn handle_definition(server: &Server, params: serde_json::Value) -> Option<GotoD
     }
     // A remote module key (`github:...`) is no file, so it has no definition.
     let target_uri = match &r.target_file {
+        Some(f) if f == vyrn_frontend::prelude::FILE => Url::parse(PRELUDE_TYPES_URI).ok()?,
         Some(f) => Url::from_file_path(f.replace('/', std::path::MAIN_SEPARATOR_STR)).ok()?,
         // In place in a Vyrn document; an input's target in the generated module
         // has no file.
         None => home_uri?,
     };
-    let target_text = doc_text(server, &target_uri).unwrap_or_default();
+    let target_text = match target_uri.as_str() {
+        PRELUDE_TYPES_URI => vyrn_frontend::prelude::source().to_string(),
+        _ => doc_text(server, &target_uri).unwrap_or_default(),
+    };
     Some(GotoDefinitionResponse::Scalar(Location {
         uri: target_uri,
         range: lsp_range(&target_text, r.target_line, r.target_col, r.target_end_col),
@@ -1242,6 +1246,10 @@ fn generated_uri(owner: &Url, module: &str) -> Url {
 /// The read-only document of the builtin rows, where a definition of a builtin lands.
 const PRELUDE_URI: &str = "vyrn-builtin:/prelude.vyrn";
 
+/// The read-only document of the prelude's types (`Issue`, `Request`), where a
+/// definition of one lands.
+const PRELUDE_TYPES_URI: &str = "vyrn-builtin:/types.vyrn";
+
 /// The [`vyrn_frontend::PreludeDocument`] over the server's std, each route a `file:` link
 /// to its function's line.
 fn prelude_document() -> vyrn_frontend::PreludeDocument {
@@ -1254,12 +1262,15 @@ fn prelude_document() -> vyrn_frontend::PreludeDocument {
 }
 
 /// `vyrn/generatedSource`: the text of the read-only document `{ uri }` names: the
-/// [`PRELUDE_URI`], or the generated module a [`generated_uri`] names. `null` for another
+/// [`PRELUDE_URI`], the [`PRELUDE_TYPES_URI`], or the generated module a [`generated_uri`] names. `null` for another
 /// URI and for a module its owner does not generate.
 fn handle_generated_source(server: &Server, params: serde_json::Value) -> Option<String> {
     let uri = Url::parse(params.get("uri")?.as_str()?).ok()?;
     if uri.as_str() == PRELUDE_URI {
         return Some(prelude_document().text);
+    }
+    if uri.as_str() == PRELUDE_TYPES_URI {
+        return Some(vyrn_frontend::prelude::source().to_string());
     }
     let (owner, module) = generated_key(&uri)?;
     Some(synth_for(server, &owner, &module)?.gen_source.clone())
