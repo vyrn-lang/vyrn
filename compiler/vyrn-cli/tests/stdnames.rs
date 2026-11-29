@@ -4,7 +4,9 @@
 //! A Rust string literal outside a `#[cfg(test)]` module names std when its text
 //! is a name some `std/*.vyrn` module exports (after an `@` and up to a route's
 //! last `$`: `"@push"`, `"runtime$readFileV"`) or when it holds a `std/` path.
-//! `tests/pins/std-names.tsv` counts those literals per crate. A postulate is a
+//! `tests/pins/std-names.tsv` counts those literals per crate, except the names
+//! of the two built-in sums and their variants, which `tests/pins/sum-names.tsv`
+//! counts one column per name. A postulate is a
 //! function with no Vyrn body: a prelude row, an `intrinsic fn`, an `extern fn`,
 //! or a std body that is empty or starts with the `noBody()` stub. A clause on
 //! an `intrinsic fn` or `extern fn` is a postulated clause: no body proves it.
@@ -210,12 +212,26 @@ fn literals(src: &str) -> Vec<String> {
     out
 }
 
-/// Whether a literal names a std export: its text after an `@` and after a
-/// route's last `$`.
+/// The built-in sums and their variants, each a column of `sum-names.tsv`.
+const SUM_NAMES: [&str; 6] = ["Some", "None", "Ok", "Err", "Option", "Result"];
+
+/// Whether a literal names a std export other than a [`SUM_NAMES`] word: its
+/// text after an `@` and after a route's last `$`.
 fn names_export(lit: &str, exports: &BTreeSet<String>) -> bool {
     let s = lit.strip_prefix('@').unwrap_or(lit);
     let s = s.rsplit('$').next().unwrap_or(s);
-    exports.contains(s)
+    exports.contains(s) && !SUM_NAMES.contains(&s)
+}
+
+/// The literals of a crate's sources outside test modules.
+fn crate_literals(krate: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    files_with(
+        &repo_root().join("compiler").join(krate).join("src"),
+        "rs",
+        &mut files,
+    );
+    files.iter().flat_map(|f| literals(&read(f))).collect()
 }
 
 /// Holds `rows` to the pin `name`, which only shrinks: under `VYRN_PIN=write` a
@@ -265,25 +281,31 @@ fn the_std_name_census_only_shrinks() {
     assert!(exports.contains("print"), "std/io exports print");
     let mut rows = Vec::new();
     for krate in CRATES {
-        let mut files = Vec::new();
-        files_with(
-            &repo_root().join("compiler").join(krate).join("src"),
-            "rs",
-            &mut files,
-        );
         let (mut named, mut paths) = (0, 0);
-        for f in files {
-            for lit in literals(&read(&f)) {
-                if lit.contains("std/") {
-                    paths += 1;
-                } else if names_export(&lit, &exports) {
-                    named += 1;
-                }
+        for lit in crate_literals(krate) {
+            if lit.contains("std/") {
+                paths += 1;
+            } else if names_export(&lit, &exports) {
+                named += 1;
             }
         }
         rows.push((krate.to_string(), vec![named, paths]));
     }
     shrinking_pin("std-names", "crate\tnames\tpaths", rows);
+}
+
+/// Pins the literals per crate that are exactly one of [`SUM_NAMES`].
+#[test]
+fn the_sum_name_census_only_shrinks() {
+    let rows = (CRATES.iter())
+        .map(|krate| {
+            let lits = crate_literals(krate);
+            let counts = SUM_NAMES.map(|n| lits.iter().filter(|l| *l == n).count());
+            (krate.to_string(), counts.to_vec())
+        })
+        .collect();
+    let header = format!("crate\t{}", SUM_NAMES.join("\t"));
+    shrinking_pin("sum-names", &header, rows);
 }
 
 /// Pins the functions with no Vyrn body, per kind.
