@@ -634,6 +634,31 @@ export fn f(l: Line) -> String {
     );
 }
 
+/// A prelude type (`Issue`) resolves to its name in the prelude's own text,
+/// with the prelude's file, so it hovers and jumps as an imported type does.
+#[test]
+fn a_prelude_type_resolves_to_its_name_in_the_prelude() {
+    let root = "export fn f(xs: Array<Issue>) -> Int64 {
+    return xs.length
+}
+";
+    let a = analyze(root);
+    let r = resolve(&a, 1, 24).expect("`Issue` resolves");
+    assert!(r.definition);
+    assert_eq!(r.target_file.as_deref(), Some(vyrn_frontend::prelude::FILE));
+    let line = vyrn_frontend::prelude::source()
+        .lines()
+        .nth(r.target_line - 1);
+    let at = line.and_then(|l| l.get(r.target_col - 1..r.target_end_col - 1));
+    assert_eq!(at, Some("Issue"), "{line:?}");
+    assert!(
+        r.signature
+            .as_deref()
+            .is_some_and(|s| s.starts_with("type Issue")),
+        "{r:?}"
+    );
+}
+
 #[test]
 fn analyze_linked_adopts_foreign_errors() {
     let root = "import { bad } from \"./lib\"\n\nfn main() -> Int64 {\n    return bad(1)\n}\n";

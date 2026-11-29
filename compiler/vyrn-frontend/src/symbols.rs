@@ -1035,11 +1035,13 @@ fn resolve_token<'a, M>(
 }
 
 /// The top-level symbol named `name`. One of the open document (`file: None`)
-/// shadows an imported one; among candidates the latest declaration wins.
+/// shadows an imported one; among candidates the latest declaration wins. A
+/// prelude type ([`prelude_symbols`]) answers last.
 fn top_symbol<'a>(analysis: &'a Analysis, name: &str) -> Option<&'a Symbol> {
     (analysis.symbols.iter())
         .filter(|s| s.name == name)
         .max_by_key(|s| (s.file.is_none(), s.line))
+        .or_else(|| prelude_symbols().iter().find(|s| s.name == name))
 }
 
 /// Resolves a 1-based `(line, col)` cursor to the declaration it names, in
@@ -2353,6 +2355,39 @@ fn index_symbols(
         out.extend(d.members);
     }
     out
+}
+
+/// The prelude's types and their variants, each at its name in
+/// [`crate::prelude::source`] with [`crate::prelude::FILE`] as its file, so
+/// `Issue` hovers and jumps as an imported type does. They stay out of
+/// [`Analysis::symbols`], so no outline or completion lists them; only
+/// [`top_symbol`] reads them. Built once per process.
+fn prelude_symbols() -> &'static [Symbol] {
+    static SYMBOLS: std::sync::OnceLock<Vec<Symbol>> = std::sync::OnceLock::new();
+    SYMBOLS.get_or_init(|| {
+        let Ok(lexed) = lexer::lex(crate::prelude::source()) else {
+            return Vec::new();
+        };
+        let mut tokens = Vec::new();
+        token_infos(&lexed, (1, 1), &mut tokens);
+        let program = parser::parse_imported(lexed, true).0;
+        let lines = decl_lines(&program);
+        let sp = Spellings::default();
+        let mut out = Vec::new();
+        for mut d in decl_symbols(&program, &sp, |of, _, _| of == Of::Type) {
+            place(&mut d, &tokens, &lines);
+            let file = Some(crate::prelude::FILE.to_string());
+            out.push(Symbol {
+                file: file.clone(),
+                ..d.sym
+            });
+            out.extend(d.members.into_iter().map(|m| Symbol {
+                file: file.clone(),
+                ..m
+            }));
+        }
+        out
+    })
 }
 
 /// Moves `d` and its members to their name tokens among `tokens`, the

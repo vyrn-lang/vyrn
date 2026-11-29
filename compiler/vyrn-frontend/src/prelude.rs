@@ -22,6 +22,15 @@ mod resizes;
 /// std root still gets these declarations.
 const PRELUDE_SRC: &str = include_str!("prelude.vyrn");
 
+/// The prelude's text, which the editor shows as a read-only document.
+pub fn source() -> &'static str {
+    PRELUDE_SRC
+}
+
+/// The `file` of a prelude declaration's symbol: no path, so a host maps it to
+/// its own document of [`source`].
+pub const FILE: &str = "<prelude>";
+
 /// The prelude, parsed once.
 fn prelude() -> &'static Program {
     static PRELUDE: OnceLock<Program> = OnceLock::new();
