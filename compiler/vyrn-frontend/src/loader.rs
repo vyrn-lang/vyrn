@@ -2078,6 +2078,7 @@ fn load_modules(
                 program: Program {
                     imports: Vec::new(),
                     type_decls: decls,
+                    intrinsic_types: Vec::new(),
                     functions: Vec::new(),
                     intrinsics: None,
                     protocols: Vec::new(),
@@ -2434,7 +2435,7 @@ fn load_modules(
         }
     }
 
-    // A language type's home links on a mention ([`crate::prelude::HOMES`]):
+    // A language type's home links on a mention ([`crate::prelude::TYPE_HOMES`]):
     // a `T.f(..)` head naming the type, or a dot call no loaded module
     // declares, which only a home can answer.
     // A generator's own load links the home its engine reads an `Int64`
@@ -2461,7 +2462,7 @@ fn load_modules(
             }
         }
     }
-    for (ty, spec) in crate::prelude::HOMES {
+    for (ty, spec) in crate::prelude::TYPE_HOMES {
         if !heads.contains(ty) && orphans.is_empty() {
             continue;
         }
@@ -5475,6 +5476,7 @@ fn resolve_aliases(
     errors: &mut Vec<Diagnostic>,
     root_key: &str,
     opts: &LoadOptions,
+    homes: &BTreeMap<&'static str, String>,
 ) -> Spellings {
     // Top-level decl names per module.
     let mut module_decls: HashMap<&str, HashSet<&str>> = HashMap::new();
@@ -5936,13 +5938,9 @@ fn resolve_aliases(
 
     // The type heads of each module's `T.f(..)` calls, as written: passes 3 and
     // 4 leave such a call's name to pass 5, as they leave a namespace's.
-    let homes: Vec<(&str, String)> = (crate::prelude::HOMES.iter())
-        .filter_map(|(t, spec)| Some((*t, resolve_spec(spec, root_key, opts).ok()?)))
-        .filter(|(_, k)| module_exports.contains_key(k))
-        .collect();
     let written_heads: Vec<HashMap<String, String>> = modules
         .iter()
-        .map(|m| type_heads_of(m, modules, &homes))
+        .map(|m| type_heads_of(m, modules, homes))
         .collect();
     let guarded = |i: usize, key: &str| {
         let mut ns = ns_names_of(&ns_bindings, key);
@@ -6016,7 +6014,7 @@ fn resolve_aliases(
     // names. The walk is scope-aware: a local shadows a namespace.
     let type_heads: Vec<HashMap<String, String>> = modules
         .iter()
-        .map(|m| type_heads_of(m, modules, &homes))
+        .map(|m| type_heads_of(m, modules, homes))
         .collect();
     for (m, types) in modules.iter_mut().zip(type_heads) {
         let binds: HashMap<String, String> = match ns_bindings.get(&m.key) {
@@ -6042,14 +6040,27 @@ fn resolve_aliases(
     spellings
 }
 
+/// The module key of each [`crate::prelude::TYPE_HOMES`] home `modules` holds,
+/// by type key.
+fn linked_homes(
+    modules: &[Module],
+    root_key: &str,
+    opts: &LoadOptions,
+) -> BTreeMap<&'static str, String> {
+    (crate::prelude::TYPE_HOMES.iter())
+        .filter_map(|(t, spec)| Some((*t, resolve_spec(spec, root_key, opts).ok()?)))
+        .filter(|(_, k)| modules.iter().any(|m| &m.key == k))
+        .collect()
+}
+
 /// The types `m` writes as the head of a `T.f(..)` call, by linked name,
 /// each with its home module key: `m` itself, the module an import names it
-/// from, or a [`crate::prelude::HOMES`] row in `homes`. A namespace or a
-/// local of that name is the walk's to tell apart.
+/// from, or its [`linked_homes`] entry in `homes`. A namespace or a local of
+/// that name is the walk's to tell apart.
 fn type_heads_of(
     m: &Module,
     modules: &[Module],
-    homes: &[(&str, String)],
+    homes: &BTreeMap<&str, String>,
 ) -> HashMap<String, String> {
     let p = &m.program;
     let declares =
@@ -6065,7 +6076,7 @@ fn type_heads_of(
                 return Some(target.clone());
             }
         }
-        homes.iter().find(|(h, _)| *h == t).map(|(_, k)| k.clone())
+        homes.get(t).cloned()
     };
     let mut out = HashMap::new();
     let bodies = (p.functions.iter())
@@ -6611,7 +6622,8 @@ fn link(
         });
     // Fold import aliases into the flat namespace first.
     let alias_span = crate::prof::phase("link: resolve_aliases");
-    let spellings = resolve_aliases(&mut modules, &mut errors, root_key, opts);
+    let homes = linked_homes(&modules, root_key, opts);
+    let spellings = resolve_aliases(&mut modules, &mut errors, root_key, opts, &homes);
     drop(alias_span);
     let index_span = crate::prof::phase("link: index");
 
@@ -6670,15 +6682,23 @@ fn link(
         .map(|(name, _)| name)
         .collect();
 
-    // Only std declares an `intrinsic fn`, and each word of its `effects`
-    // clause names an effect.
+    // Only std declares an `intrinsic fn` or `intrinsic type`, and each word of an `effects`
+    // clause names an effect. A linked home declares its own type, so only a
+    // module the home rows do not name pays for the std test.
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
     for m in &modules {
         let mut in_std_tree = None;
+        let mut outside_std = || {
+            !*in_std_tree.get_or_insert_with(|| in_std(&m.key, opts) || is_std_file(&m.key, opts))
+        };
+        for t in &m.program.intrinsic_types {
+            if homes.get(t.name.as_str()) != Some(&m.key) && outside_std() {
+                let rule = rule!(IntrinsicTypeOutsideStd, name = t.name);
+                errors.push(load_error(&m.key, root_key, t.line, rule));
+            }
+        }
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic) {
-            let std_module = *in_std_tree
-                .get_or_insert_with(|| in_std(&m.key, opts) || is_std_file(&m.key, opts));
-            if !std_module {
+            if outside_std() {
                 let rule = rule!(IntrinsicOutsideStd, name = f.name);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
@@ -6823,13 +6843,9 @@ fn link(
         d
     };
     // The modules a type's home can be: one that declares an exported type,
-    // and each `HOMES` row's target. A dot call one of them answers is marked
-    // `CallForm::Home` instead of refused here; the checker picks the home by
-    // the receiver's type.
-    let homes: BTreeMap<String, String> = (crate::prelude::HOMES.iter())
-        .filter_map(|(t, spec)| Some((t.to_string(), resolve_spec(spec, root_key, opts).ok()?)))
-        .filter(|(_, k)| modules.iter().any(|m| &m.key == k))
-        .collect();
+    // and each linked home of a type the compiler supplies. A dot call one of
+    // them answers is marked `CallForm::Home` instead of refused here; the
+    // checker picks the home by the receiver's type.
     let home_modules: HashSet<&str> = (modules.iter())
         .filter(|m| (m.program.type_decls.iter()).any(|t| t.exported && t.line != 0))
         .map(home)
@@ -7227,7 +7243,9 @@ fn link(
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
     program.spellings = std::sync::Arc::new(spellings);
-    program.homes = homes;
+    program.homes = (homes.into_iter())
+        .map(|(t, k)| (t.to_string(), k))
+        .collect();
     program.home_misses = home_misses;
     let ours = |m: &Option<String>| order_key.as_deref() == Some(m.as_deref().unwrap_or(root_key));
     program.orders = crate::order::Names::of(&program, &ours);
@@ -7249,7 +7267,7 @@ fn link(
     Ok(program)
 }
 
-/// The [`crate::prelude::HOMES`] type names `modules` write as the head of a
+/// The [`crate::prelude::TYPE_HOMES`] type names `modules` write as the head of a
 /// `T.f(..)` call, and each name a dot call spells that no module declares or
 /// imports and no builtin is: the calls only a home module may answer.
 fn home_mentions(modules: &[Module]) -> (Vec<&'static str>, Vec<String>) {
@@ -7288,7 +7306,7 @@ fn home_mentions(modules: &[Module]) -> (Vec<&'static str>, Vec<String>) {
                     Some(Expr::Var { name, .. }) => Some(name.as_str()),
                     _ => None,
                 };
-                let home = crate::prelude::HOMES.iter().find(|(t, _)| head == Some(*t));
+                let home = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| head == Some(*t));
                 match home {
                     Some((t, _)) if !heads.contains(t) => heads.push(*t),
                     Some(_) => {}

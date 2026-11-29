@@ -569,6 +569,7 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
             "type_decls",
             program.type_decls.iter().filter(|t| t.line != 0).count(),
         ),
+        ("intrinsic_types", program.intrinsic_types.len()),
         ("functions", program.functions.len()),
         ("protocols", program.protocols.len()),
         ("contracts", program.contracts.len()),

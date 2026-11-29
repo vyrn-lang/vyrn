@@ -5393,7 +5393,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The linked name of `name` as the home module of `recv`'s type exports
-    /// it: the module that declares the type, or its [`crate::prelude::HOMES`]
+    /// it: the module that declares the type, or its [`crate::prelude::TYPE_HOMES`]
     /// row. A home that exports none refuses the call as the loader would
     /// have, had no home been a candidate.
     fn home_callee(

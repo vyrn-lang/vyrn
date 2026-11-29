@@ -99,7 +99,7 @@ pub fn type_key(ty: &Type) -> Option<String> {
     }
 }
 
-/// The key a type's home is found by ([`crate::prelude::HOMES`]): its
+/// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
 /// [`type_key`], or the name of a sized integer, a float or `Array`, which no
 /// impl keys on.
 pub fn home_key(ty: &Type) -> Option<String> {
