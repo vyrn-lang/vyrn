@@ -1120,7 +1120,30 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         }
         Some(Named::Member((c, decl))) => {
             let doc = c.doc.clone().or_else(|| decl.and_then(|d| d.doc.clone()));
-            let hover = hover_of(&c.detail, &[doc_piece(&doc)]);
+            let mut hover = hover_of(&c.detail, &[doc_piece(&doc)]);
+            // A field's detail is code (`text: String`), as a binding's is; sent
+            // as prose, the editor shows it uncoloured.
+            if c.kind == SymbolKind::Field && hover.signature.is_none() {
+                let (head, more) = c
+                    .detail
+                    .split_once(
+                        "
+
+",
+                    )
+                    .unwrap_or((&c.detail, ""));
+                hover.signature = Some(head.to_string());
+                hover.doc = [Some(more), doc_piece(&doc)]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+
+",
+                    );
+            }
             let field = (c.kind == SymbolKind::Field)
                 .then(|| declared_field(analysis, tok, &c.label))
                 .flatten();

@@ -612,7 +612,7 @@ fn f(p: P) -> Int64 {
 }
 
 /// A field reached through a field (`l.amount.text`) jumps to its name: the
-/// receiver `l.amount` takes its declared field type.
+/// receiver `l.amount` takes its declared field type. Its hover is a signature.
 #[test]
 fn a_field_of_a_field_resolves_to_its_name() {
     let root = "type Amount = { text: String }
@@ -627,6 +627,11 @@ export fn f(l: Line) -> String {
     let r = resolve(&a, 5, 21).expect("`l.amount.text` resolves");
     assert!(r.definition);
     assert_eq!((r.target_line, r.target_col, r.target_end_col), (1, 17, 21));
+    assert_eq!(
+        r.signature.as_deref(),
+        Some("text: String"),
+        "fenced as code"
+    );
 }
 
 #[test]
