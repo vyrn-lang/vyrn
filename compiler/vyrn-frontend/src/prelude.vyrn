@@ -253,13 +253,29 @@ type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 // generator splices. Only generation makes or reads one.
 type TypeArgNode = { shape: TypeNode, code: Code }
 
-// The protocols the compiler gives a meaning: how a type is released
-// (`Owned`), that a value must be disposed of by name (`MustUse`), how it
-// renders (`Show`), that it keys a `Map` (`Hashable`), and how `?` reads it
-// (`Fallible`). An impl of one is checked as any impl is, against the
-// declaration here or the program's own of that name. `std/hash` and
-// `std/fallible` declare `Hashable` and `Fallible` alike, for a program that
-// imports one by name.
+// The protocols the compiler gives a meaning, each declared here once: how a
+// type is released (`Owned`), that a value must be disposed of by name
+// (`MustUse`), how it renders (`Show`), that it keys a `Map` (`Hashable`), and
+// how `?` reads it (`Fallible`). An impl of one is checked as any impl is,
+// against the declaration here or the program's own of that name. The
+// compiler reads each by its place in this section (`prelude::Role`), so the
+// order is fixed.
+//
+// `MustUse` declares no methods: the release is `Owned`'s. It is an
+// obligation on a type, the one `Stream` has, where `consume` is a calling
+// convention.
+//
+// `Hashable` admits a heapless user type (a record of sized integers, `Bool`,
+// nested records and fieldless enums, or a fieldless enum) as a `Map` key.
+// Equal values return equal hashes. The builtin `Map` hashes the key's
+// canonical field bytes itself, without calling the impl, and compares keys
+// field-wise, never padding.
+//
+// `Fallible` is what `?` resolves through for a type that is neither `Option`
+// nor `Result`. `x?` returns the whole value it was given into a function of
+// the same type, so the protocol answers only which side a value is on and how
+// to read the success payload. `?` calls `success` only after `isSuccess`
+// answered true.
 protocol Owned {
     fn release(consume self)
 }

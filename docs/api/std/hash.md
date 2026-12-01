@@ -23,22 +23,6 @@ fn fnv1aStr(s: String) -> UInt64
 
 The FNV-1a-64 hash of a String's UTF-8 bytes.
 
-## Hashable
-
-```vyrn
-protocol Hashable { fn hash(self) -> UInt64 }
-```
-
-A key is anything that hashes. Equal values return equal hashes;
-the value decides nothing observable, because a `Map` iterates in insertion
-order.
-
-A heapless user type (a record of sized integers, `Bool`, nested records and
-fieldless enums, or a fieldless enum) keys a `Map` once it declares
-`impl Hashable`. The builtin `Map` hashes the key's canonical field bytes
-itself, without calling the impl, and compares keys field-wise, never
-padding.
-
 ## sha1
 
 ```vyrn

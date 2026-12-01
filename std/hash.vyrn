@@ -23,19 +23,6 @@ export fn fnv1aStr(s: String) -> UInt64 {
     return fnv1a(bytes(s))
 }
 
-/// A key is anything that hashes. Equal values return equal hashes;
-/// the value decides nothing observable, because a `Map` iterates in insertion
-/// order.
-///
-/// A heapless user type (a record of sized integers, `Bool`, nested records and
-/// fieldless enums, or a fieldless enum) keys a `Map` once it declares
-/// `impl Hashable`. The builtin `Map` hashes the key's canonical field bytes
-/// itself, without calling the impl, and compares keys field-wise, never
-/// padding.
-export protocol Hashable {
-    fn hash(self) -> UInt64
-}
-
 /// SplitMix64's finalizer: the constants `std/random` mixes with, and the
 /// function the map runtime applies to an `Int64` key.
 impl Hashable for Int64 {

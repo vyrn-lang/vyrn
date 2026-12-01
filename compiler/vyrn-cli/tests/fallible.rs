@@ -1,7 +1,7 @@
 //! `?` on a user type, where the corpus does not reach it; parity runs
-//! `examples/fallible.vyrn`. The protocol is declared inline: the compiler knows only
-//! the name `Fallible` and its two method names, so declaring it must equal importing
-//! `std/fallible`.
+//! `examples/fallible.vyrn`. The protocol is declared inline: the compiler reads
+//! `Fallible` by its place in the prelude, so a program's own declaration of the name
+//! replaces the prelude's.
 
 use std::path::PathBuf;
 use std::process::Command;

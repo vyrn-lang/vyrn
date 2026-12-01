@@ -10,12 +10,12 @@ use std::collections::HashSet;
 use crate::ast::*;
 use crate::consteval;
 use crate::diagnostics::Diagnostic;
+use crate::prelude::Role;
 use crate::rules::{rule, DeclName, Hole, Rule};
 use crate::types::mentions_param as type_mentions_param;
 use crate::types::walk_type;
 use crate::types::Decls;
 use crate::types::Reach;
-use crate::types::FALLIBLE;
 
 pub mod recheck;
 use recheck::Text;
@@ -864,11 +864,11 @@ fn check_accum_inner(
 
         // Rendering calls `show` whatever declares `Show`, so a program that
         // replaces the prelude's declaration must still return a String.
-        if imp.protocol == crate::types::SHOW
+        if imp.protocol == Role::Show.name()
             && program.protocols.iter().any(|p| p.name == imp.protocol)
         {
             for m in &imp.methods {
-                if m.name == crate::types::SHOW_SHOW && m.ret != Type::Str {
+                if m.name == Role::Show.member(0) && m.ret != Type::Str {
                     out.push(cerr_at!(
                         m.line,
                         m.name_span(),
@@ -2253,7 +2253,7 @@ impl<'a> Checker<'a> {
         seen: &mut std::collections::HashSet<String>,
     ) -> Option<Type> {
         if let Some(k) = crate::types::type_key(ty) {
-            if self.implements(crate::types::OWNED, &k) {
+            if self.implements(Role::Owned.name(), &k) {
                 return Some(Type::Named(k));
             }
         }
@@ -2637,7 +2637,7 @@ impl<'a> Checker<'a> {
                         self.check_key_shape(key, &shape, line)?;
                         if self
                             .impls
-                            .method(crate::types::HASHABLE, key, "hash")
+                            .method(Role::Hashable.name(), key, Role::Hashable.member(0))
                             .is_none()
                         {
                             return Err(cerr!(line, MapKeyNeedsHashable, key));
@@ -3039,7 +3039,7 @@ impl<'a> Checker<'a> {
             // What `print` and `@str` take: a type the language renders, or one
             // with an `impl Show`. The emitter checks `renders` first, so a
             // scalar needs no impl.
-            crate::types::SHOW => match &base {
+            _ if bound == Role::Show.name() => match &base {
                 // The impl is selected per specialization.
                 Type::Param(p) => self.param_has_bound(p, bound),
                 _ => crate::types::renders(&base) || self.declares_an_impl(ty, &base, bound),
@@ -4664,8 +4664,9 @@ impl<'a> Checker<'a> {
 
     /// Checks `expr?` and returns the payload type. `expr` is an `Option`, a
     /// `Result` or a `Fallible` type, and the function returns one
-    /// that can take the failure. See [`FALLIBLE`] for why `Option` and
-    /// `Result` do not route through the protocol.
+    /// that can take the failure. `Option` and `Result` do not route through
+    /// `Fallible`: `?` on a `Result` must check the error type, which the
+    /// protocol cannot state, and they lower to an inline tag test.
     fn check_try(
         &self,
         expr: &Expr,
@@ -4692,7 +4693,8 @@ impl<'a> Checker<'a> {
         }
         match &ety {
             other => {
-                let key = crate::types::type_key(other).filter(|k| self.implements(FALLIBLE, k));
+                let fallible = Role::Fallible.name();
+                let key = crate::types::type_key(other).filter(|k| self.implements(fallible, k));
                 let Some(key) = key else {
                     return Err(cerr!(line, TryOperand, other));
                 };
@@ -4703,7 +4705,7 @@ impl<'a> Checker<'a> {
                 // `Output` is the type of the `success` call the backends emit,
                 // so a generic impl solves through the ordinary call path.
                 self.call_declared(
-                    &crate::types::impl_method_name(FALLIBLE, &key, "success"),
+                    &crate::types::impl_method_name(fallible, &key, Role::Fallible.member(1)),
                     (std::slice::from_ref(expr), false),
                     &[],
                     line,
@@ -5298,7 +5300,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<bool, Diagnostic> {
         if let Type::Param(p) = t {
-            return Ok(self.param_has_bound(p, crate::types::SHOW));
+            return Ok(self.param_has_bound(p, Role::Show.name()));
         }
         let Some(m) = self.show_dispatch(t) else {
             return Ok(false);
@@ -5588,7 +5590,7 @@ impl<'a> Checker<'a> {
         }
         // No impl renders a type the language renders, so its `show` is its
         // `toString`, which the core lowers it to (`Builder::renders`).
-        if proto == crate::types::SHOW && crate::types::renders(&self.base(&recv)) {
+        if proto == Role::Show.name() && crate::types::renders(&self.base(&recv)) {
             return self.check_declared_call(
                 &DeclaredCall {
                     key: name,
@@ -6523,7 +6525,7 @@ impl<'a> Checker<'a> {
                         if !self.type_satisfies(concrete, b) {
                             // A user `T: Show` bound is the union `print` and
                             // `toString` take, in their words.
-                            if b == crate::types::SHOW {
+                            if b == Role::Show.name() {
                                 return Err(cerr!(line; crate::types::needs_show(shown, concrete)));
                             }
                             let shown = DeclName(shown);

@@ -375,7 +375,7 @@ export fn chapters() -> Array<Chapter> {
                     "<code>?</code> after an expression unwraps the success and returns the failure to the caller. It changes no types on the way out: the whole value is copied into a function that returns the same type, so there is no residual type to convert.",
                 ], ["options"]),
                 section("fallible", "Fallible", [
-                    "<code>?</code> also works on a type you declare. Implement <a href=\"/docs/std/fallible.html\">Fallible</a>: say whether a value is a success, and how to read the success payload. The operator resolves through the protocol.",
+                    "<code>?</code> also works on a type you declare. Implement <code>Fallible</code>: say whether a value is a success, and how to read the success payload. The operator resolves through the protocol.",
                     "The failing value reaches the caller with its payload intact, because nothing looked inside it.",
                     "<code>panic(msg)</code> ends the program with a message. It is for a case that cannot happen — an arm the operator never calls — and not for a failure a caller could handle. There is no unwinding anywhere in the language, so a panic does not become a catch somewhere up the stack.",
                 ], ["fallible"]),

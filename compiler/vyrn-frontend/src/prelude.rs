@@ -65,6 +65,51 @@ pub fn protocols<'a>(declared: &'a [ProtocolDecl]) -> impl Iterator<Item = &'a P
     (prelude().protocols.iter()).filter(|p| !declared.iter().any(|d| d.name == p.name))
 }
 
+/// A protocol the compiler gives a meaning, by its place in the prelude's
+/// protocol section, as a sum's variant is read by its tag
+/// (`crate::sums`). Its name and its members' names are the prelude's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Owned,
+    MustUse,
+    Show,
+    Hashable,
+    Fallible,
+}
+
+impl Role {
+    /// The protocol's name: `Show`.
+    pub fn name(self) -> &'static str {
+        roles()[self as usize].0
+    }
+
+    /// The name of its `i`th member, in declaration order: `Show`'s 0 is `show`.
+    pub fn member(self, i: usize) -> &'static str {
+        roles()[self as usize].1[i]
+    }
+}
+
+/// Each prelude protocol's name and its members' names, in declaration order,
+/// read from the text: the builtin table names `Show`, and parsing the prelude
+/// reads that table, so a role cannot wait for the parse. A protocol line
+/// starts `protocol`, its members are the lines that start `fn` before its
+/// `}`; `tests::the_roles_read_the_prelude` holds the scan to the parse.
+fn roles() -> &'static [(&'static str, Vec<&'static str>)] {
+    static ROLES: OnceLock<Vec<(&str, Vec<&str>)>> = OnceLock::new();
+    let word = |s: &'static str| s.split(|c: char| !c.is_ascii_alphanumeric()).next();
+    ROLES.get_or_init(|| {
+        (PRELUDE_SRC.split("\nprotocol ").skip(1))
+            .map(|decl| {
+                let body = &decl[..decl.find('}').expect("a protocol closes")];
+                let members = body
+                    .lines()
+                    .filter_map(|l| word(l.trim_start().strip_prefix("fn ")?));
+                (word(decl).expect("a protocol is named"), members.collect())
+            })
+            .collect()
+    })
+}
+
 /// One seeded signature. `place` is empty for a row that allocates its result;
 /// for a lending row it is the argument list of the [`ELEM`] the body yields
 /// (a parameter name or a decimal literal), so `["self", "i"]` is `a[i]`.
@@ -721,7 +766,7 @@ fn table() -> Vec<Builtin> {
             .sig(bounded(
                 row("@str", &["T"], &[("x", Read, t())], Str, &[]),
                 "T",
-                crate::types::SHOW,
+                Role::Show.name(),
             ))
             .method("toString", &[Shape::Str, Scalar])
             .spec(Spec::Renders(Str))
@@ -1619,6 +1664,27 @@ mod tests {
                 && p.contracts.is_empty(),
             "the prelude declares something that is not a type or a protocol"
         );
+    }
+
+    /// Each role reads its protocol and members where the parse puts them.
+    #[test]
+    fn the_roles_read_the_prelude() {
+        use Role::*;
+        let parsed = prelude().protocols.iter();
+        let read =
+            [Owned, MustUse, Show, Hashable, Fallible].map(|r| (r, roles()[r as usize].1.len()));
+        assert_eq!(parsed.len(), read.len());
+        for (p, (role, members)) in parsed.zip(read) {
+            assert_eq!(p.name, role.name());
+            let names: Vec<&str> = (0..members).map(|i| role.member(i)).collect();
+            assert_eq!(
+                names,
+                p.methods
+                    .iter()
+                    .map(|m| m.name.as_str())
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     /// A row is matched by call name, so a user function with that name would

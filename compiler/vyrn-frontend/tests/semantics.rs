@@ -34,10 +34,6 @@ const STD: &[(&str, &str)] = &[
     ),
     ("std/diag.vyrn", include_str!("../../../std/diag.vyrn")),
     (
-        "std/fallible.vyrn",
-        include_str!("../../../std/fallible.vyrn"),
-    ),
-    (
         "std/graphql.vyrn",
         include_str!("../../../std/graphql.vyrn"),
     ),

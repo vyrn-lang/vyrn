@@ -456,7 +456,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the declared `release` a `drop` of the statement `at` calls,
     /// instantiated at the dropped binding's type.
     fn release_call(&mut self, at: NodeId) {
-        use vyrn_frontend::types::{OWNED, OWNED_RELEASE};
+        let owned = vyrn_frontend::prelude::Role::Owned;
         let Some(ty) = self
             .recorded
             .node_types
@@ -474,8 +474,10 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.calls.push((f, solved));
             return;
         }
-        let imp = vyrn_frontend::types::type_key(&ty).and_then(|k| self.impls.get(OWNED, &k));
-        let (Some(f), Some(imp)) = (self.impls.method(OWNED, &ty, OWNED_RELEASE), imp) else {
+        let imp =
+            vyrn_frontend::types::type_key(&ty).and_then(|k| self.impls.get(owned.name(), &k));
+        let (Some(f), Some(imp)) = (self.impls.method(owned.name(), &ty, owned.member(0)), imp)
+        else {
             return;
         };
         let mut solved = HashMap::new();
@@ -1276,12 +1278,12 @@ pub(crate) fn dispatches_new(
 /// `Fallible` emits both, and the checker records only `success`. Both are the
 /// same impl at the same instantiation.
 fn fallible_twin(callee: &str) -> Option<String> {
-    let fallible = vyrn_frontend::types::FALLIBLE;
-    let key = vyrn_frontend::types::impl_method_key(callee, fallible, "success")?;
+    let fallible = vyrn_frontend::prelude::Role::Fallible;
+    let key = vyrn_frontend::types::impl_method_key(callee, fallible.name(), fallible.member(1))?;
     Some(vyrn_frontend::types::impl_method_name(
-        fallible,
+        fallible.name(),
         key,
-        "isSuccess",
+        fallible.member(0),
     ))
 }
 

@@ -9,7 +9,7 @@ Type::F64x2	5	1	8	1	1	0	16
 Type::Mask32x4	4	1	6	1	0	0	12
 Type::Mask64x2	4	1	7	1	0	0	13
 Type::Bool	23	1	29	7	0	1	61
-Type::Str	28	1	75	15	1	2	122
+Type::Str	28	1	75	16	1	2	123
 Type::Unit	18	1	16	10	1	0	46
 Type::Named	37	2	12	23	10	5	89
 Type::Union	2	1	0	6	0	0	9
@@ -23,7 +23,7 @@ Type::Param	23	1	2	6	6	2	40
 Type::App	13	1	1	14	1	1	31
 Type::Order	4	1	0	2	0	0	7
 Type::Elem	2	1	0	3	1	0	7
-Type::Array	20	2	30	13	3	2	70
+Type::Array	20	2	30	12	3	2	69
 Type::ArrayN	9	5	15	10	1	1	41
 Type::SmallArray	13	2	21	7	2	1	46
 Type::ConstInt	2	1	0	1	0	0	4
