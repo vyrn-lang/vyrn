@@ -1,4 +1,4 @@
-import { Asc, sort } from "std/order"
+import { Asc, sort, sorted } from "std/order"
 
 fn bump(xs: modify Array<Int64>) {
     xs.push(0)

@@ -1,8 +1,9 @@
 # std/order
 
 Orders, the comparison under one, and the functions that sort by one.
-`Asc`, `Desc`, `Then`, `Elem`, `Order` and `before` are compiler-known:
-an order is a type, never a value, and only these three make one.
+`Asc`, `Desc`, `Then`, `Elem`, `Order`, `before`, `sorted` and `strict`
+are compiler-known: an order is a type, never a value, and only `Asc`,
+`Desc` and `Then` make one.
 
 ## Asc
 
@@ -56,6 +57,24 @@ fn before<O>(a: Elem<O>, b: Elem<O>) -> Bool
 
 Whether `a` is strictly before `b` under `O`. Two values tie under `O`
 when neither is before the other.
+
+## sorted
+
+```vyrn
+fn sorted<O>(xs: Array<Elem<O>>) -> Bool
+```
+
+Whether no value of `xs` is before the one ahead of it under `O`. In a
+clause it states a fact the prover tracks and nothing checks at run time.
+
+## strict
+
+```vyrn
+fn strict<O>(xs: Array<Elem<O>>) -> Bool
+```
+
+Whether each value of `xs` is before the next under `O`: sorted, with no
+two values that tie.
 
 ## sort
 

@@ -1,4 +1,4 @@
-import { Asc, Order, Elem } from "std/order"
+import { Asc, Order, Elem, sorted, strict } from "std/order"
 
 fn reversedTwice<O: Order>(
     xs: consume Array<Elem<O>> where sorted<O>(value),

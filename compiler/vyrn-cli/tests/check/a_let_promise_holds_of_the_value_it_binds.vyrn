@@ -1,4 +1,4 @@
-import { Asc } from "std/order"
+import { Asc, strict } from "std/order"
 
 fn main() -> Int64 {
     let ys: Array<Int64> where strict<Asc<Int64>>(value) = [3, 1]
