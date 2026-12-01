@@ -124,3 +124,4 @@ test "luminance stays inside the byte range" {
         i = i + 1
     }
 }
+import { float64Bits } from "std/num"

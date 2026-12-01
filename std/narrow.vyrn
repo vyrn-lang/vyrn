@@ -618,3 +618,4 @@ test "Int4 values pack two to a byte and wrap" {
     assertEq(int4At(packed, 3), -1)
     assertEq(int4At(packed, 4), -7)
 }
+import { float32Bits, float32FromBits } from "std/num"

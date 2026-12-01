@@ -1006,3 +1006,4 @@ test "atan2 is within 2 ulps and takes the quadrant from the signs" {
     assert(ulpsApart(atan2(float64FromBits(118622047889322841), float64FromBits(268231017195544690)), float64FromBits(4457293557087583674)) <= 2)
     assert(ulpsApart(atan2(2.0, float64FromBits(4918767769633086136)), float64FromBits(4299526033431425064)) <= 2)
 }
+import { float64Bits, float64FromBits } from "std/num"

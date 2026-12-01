@@ -1079,3 +1079,16 @@ test "single precision rounds once, not twice" {
     assertEq(match parseFloat32("1e40") { Some(v) => v.toString(), None => "None" }, "inf")
     assertEq(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }, "0.000000")
 }
+
+/// The IEEE-754 bits of `x`: one instruction that keeps every bit, a NaN's
+/// sign and payload and `-0.0` included. A bit view, not a conversion.
+export intrinsic fn float64Bits(x: Float64) -> UInt64
+
+/// The `Float64` whose IEEE-754 bits are `b`, as `float64Bits` reads them.
+export intrinsic fn float64FromBits(b: UInt64) -> Float64
+
+/// The IEEE-754 bits of `x`, as `float64Bits` reads a `Float64`'s.
+export intrinsic fn float32Bits(x: Float32) -> UInt32
+
+/// The `Float32` whose IEEE-754 bits are `b`.
+export intrinsic fn float32FromBits(b: UInt32) -> Float32

@@ -34,3 +34,4 @@ fn main() -> Int64 {
     show(round(2.5))
     return 0
 }
+import { float64Bits, float64FromBits } from "std/num"

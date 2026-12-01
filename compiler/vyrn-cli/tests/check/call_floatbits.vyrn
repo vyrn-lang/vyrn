@@ -1,1 +1,2 @@
 fn main() -> Int64 { let b = float64Bits(7) return 0 }
+import { float64Bits } from "std/num"

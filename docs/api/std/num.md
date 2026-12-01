@@ -108,3 +108,36 @@ size of the answer, not the exponent.
 Every answer is a fresh allocation, the non-finite words included: the
 ownership analysis frees an `@str` result, so a `.rodata` literal must never
 reach it.
+
+## float64Bits
+
+```vyrn
+fn float64Bits(x: Float64) -> UInt64
+```
+
+The IEEE-754 bits of `x`: one instruction that keeps every bit, a NaN's
+sign and payload and `-0.0` included. A bit view, not a conversion.
+
+## float64FromBits
+
+```vyrn
+fn float64FromBits(b: UInt64) -> Float64
+```
+
+The `Float64` whose IEEE-754 bits are `b`, as `float64Bits` reads them.
+
+## float32Bits
+
+```vyrn
+fn float32Bits(x: Float32) -> UInt32
+```
+
+The IEEE-754 bits of `x`, as `float64Bits` reads a `Float64`'s.
+
+## float32FromBits
+
+```vyrn
+fn float32FromBits(b: UInt32) -> Float32
+```
+
+The `Float32` whose IEEE-754 bits are `b`.

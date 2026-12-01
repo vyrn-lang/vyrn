@@ -30,3 +30,4 @@ fn main() -> Int64 {
     print(float32FromBits(1069547520)) // 1.500000
     return 0
 }
+import { float32Bits, float32FromBits, float64Bits, float64FromBits } from "std/num"
