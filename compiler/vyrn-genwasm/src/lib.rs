@@ -581,17 +581,22 @@ fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
     if *ty == Type::Str {
         return Some(e);
     }
+    let option = vyrn_frontend::sums::option();
     Some(Expr::Match {
         id: Id::NEW,
         stmt_pos: false,
         scrutinee: Box::new(Expr::call(parse?, vec![e], 0)),
         arms: vec![
             MatchArm {
-                pattern: Pattern::Variant("Some".into(), vec![Binder::synthetic("v")], Id::NEW),
+                pattern: Pattern::Variant(
+                    option.success().into(),
+                    vec![Binder::synthetic("v")],
+                    Id::NEW,
+                ),
                 body: ArmBody::Expr(Expr::var("v", 0)),
             },
             MatchArm {
-                pattern: Pattern::Variant("None".into(), Vec::new(), Id::NEW),
+                pattern: Pattern::Variant(option.failure().into(), Vec::new(), Id::NEW),
                 body: ArmBody::Expr(Expr::int(0)),
             },
         ],
@@ -912,12 +917,12 @@ impl Decoders {
                         },
                         then_block: Block {
                             id: Id::NEW,
-                            stmts: vec![Stmt::ret(Expr::call("Some", vec![some], 0), 0)],
+                            stmts: vec![Stmt::ret(vyrn_frontend::sums::some(some), 0)],
                         },
                         else_block: None,
                         line: 0,
                     },
-                    Stmt::ret(Expr::var("None", 0), 0),
+                    Stmt::ret(vyrn_frontend::sums::none(), 0),
                 ]
             }
             // The variant's index, then its payloads. The last variant takes no
@@ -1359,6 +1364,7 @@ pub fn encode(
     let resolved = vyrn_frontend::types::resolve(ty, types);
     // As in `Decoders::materialize`: the payload comes from the reader.
     let opt = vyrn_frontend::types::option_payload(&resolved).cloned();
+    let option = vyrn_frontend::sums::option();
     match resolved {
         Type::Str => match lit {
             Expr::Str(s, _) => out.push(Atom::Str(s.clone().into_bytes())),
@@ -1384,11 +1390,11 @@ pub fn encode(
         },
         // One presence atom, then the payload if there is one.
         _ if opt.is_some() => match lit {
-            Expr::Call { name, args, .. } if name == "Some" && args.len() == 1 => {
+            Expr::Call { name, args, .. } if name == option.success() && args.len() == 1 => {
                 out.push(Atom::Int(1));
                 encode(&opt.clone().ok_or_else(wrong)?, &args[0], types, out)?;
             }
-            Expr::Var { name, .. } if name == "None" => out.push(Atom::Int(0)),
+            Expr::Var { name, .. } if name == option.failure() => out.push(Atom::Int(0)),
             _ => return Err(wrong()),
         },
         // As in `Decoders::materialize`: the variant's index, then its payloads.

@@ -92,8 +92,7 @@ pub fn type_key(ty: &Type) -> Option<String> {
         Type::Bool => Some("Bool".to_string()),
         Type::Str => Some("String".to_string()),
         Type::Named(n) => Some(n.clone()),
-        _ if option_payload(ty).is_some() => Some("Option".to_string()),
-        _ if result_payloads(ty).is_some() => Some("Result".to_string()),
+        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string()),
         Type::App(n, _) => Some(n.clone()),
         _ => None,
     }
@@ -559,12 +558,12 @@ pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
     let multiple_of = pred.and_then(predicate_multiple_of);
     let pattern = pred.and_then(predicate_pattern);
     let opt = |n: Option<i64>| match n {
-        Some(v) => Expr::call("Some", vec![Expr::int(v)], 0),
-        None => Expr::var("None", 0),
+        Some(v) => crate::sums::some(Expr::int(v)),
+        None => crate::sums::none(),
     };
     let opt_str = |s: Option<String>| match s {
-        Some(v) => Expr::call("Some", vec![Expr::str(v)], 0),
-        None => Expr::var("None", 0),
+        Some(v) => crate::sums::some(Expr::str(v)),
+        None => crate::sums::none(),
     };
     Expr::StructLit {
         id: Id::NEW,
@@ -1829,52 +1828,35 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
     }
 }
 
-/// What an `Option<T>` (`enum { None, Some(T) }`) carries. `None` is tag 0.
+/// What an `Option<T>` carries ([`crate::sums::option`]).
 pub fn option_payload(ty: &Type) -> Option<&Type> {
+    let sum = crate::sums::option();
     match ty {
-        Type::Enum(vs) => match vs.as_slice() {
-            [n, s] if n.name == "None" && n.payload.is_empty() && s.name == "Some" => {
-                s.payload.first()
-            }
-            _ => None,
-        },
+        Type::Enum(vs) if sum.is(vs) => sum.args(vs).next(),
         _ => None,
     }
 }
 
-/// What a `Result<T, E>` (`enum { Err(E), Ok(T) }`) carries, as `(T, E)`. `Err` is
-/// tag 0.
+/// What a `Result<T, E>` carries, as `(T, E)` ([`crate::sums::result`]).
 pub fn result_payloads(ty: &Type) -> Option<(&Type, &Type)> {
+    let sum = crate::sums::result();
     match ty {
-        Type::Enum(vs) => match vs.as_slice() {
-            [e, o] if e.name == "Err" && o.name == "Ok" => {
-                Some((o.payload.first()?, e.payload.first()?))
-            }
-            _ => None,
-        },
+        Type::Enum(vs) if sum.is(vs) => {
+            let mut args = sum.args(vs);
+            Some((args.next()?, args.next()?))
+        }
         _ => None,
     }
 }
 
-/// Whether a declaration's `base` is a built-in sum, as in
-/// `type Maybe = Option<Int64>`. The variant names are reserved, so no user
-/// enum answers true.
+/// Whether a declaration's `base` is an ambient sum, as in
+/// `type Maybe = Option<Int64>`. A variant name is unique across a program, so
+/// no user enum answers true.
 pub fn is_sum_alias(base: &Type) -> bool {
-    matches!(base, Type::Enum(vs) if is_builtin_sum(vs))
+    matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
 }
 
-/// Whether a variant list is `Option` or `Result`. The names decide, not the
-/// arity: a declared two-variant sum goes through `Fallible` for `?`.
-fn is_builtin_sum(vs: &[EnumVariant]) -> bool {
-    matches!(
-        vs,
-        [zero, one]
-            if (zero.name == "None" && one.name == "Some")
-                || (zero.name == "Err" && one.name == "Ok")
-    )
-}
-
-/// The variants a declaration declares. An alias of a built-in sum declares
+/// The variants a declaration declares. An alias of an ambient sum declares
 /// none, although its `base` is a variant list: collecting `Some` and `Ok` as
 /// its own would clash in the name-keyed variant maps.
 pub fn declared_variants(base: &Type) -> Option<&[EnumVariant]> {

@@ -1225,8 +1225,11 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
                         let hover = hover_of(&detail, &[doc_piece(&f.doc)]);
                         Some(nowhere(&tok.text, SymbolKind::Function, hover))
                     }
-                    None => builtin_type_or_ctor(&tok.text)
-                        .map(|(kind, hover)| nowhere(&tok.text, kind, hover_of(&hover, &[]))),
+                    None => {
+                        sum_symbol(&tok.text, &analysis.spellings).map(|(kind, detail, doc)| {
+                            nowhere(&tok.text, kind, hover_of(&detail, &[doc_piece(&doc)]))
+                        })
+                    }
                 },
             },
         },
@@ -1335,26 +1338,29 @@ fn row_declaration(b: &crate::prelude::Builtin, sp: &Spellings) -> String {
     }
 }
 
-/// The ambient `Result` and `Option` types and their constructors, with their
-/// module and hover text.
-///
-/// The one table: hover, completion, `CONSTRUCTOR_BUILTINS` and
-/// `loader::builtin_alias_exports` read it. The `SymbolKind` tells a type from
-/// a constructor.
-pub(crate) static BUILTIN_TYPES_AND_CTORS: &[(&str, &str, SymbolKind, &str)] = &[
-    ("Result", "std/result", SymbolKind::Type, "Result<T, E> \u{2014} the builtin result type (`Ok(T)` | `Err(E)`). Spelled explicitly by `import { Result, Ok, Err } from \"std/result\"`."),
-    ("Ok", "std/result", SymbolKind::Variant, "Ok(value: T) -> Result<T, E> \u{2014} the success variant of the builtin `Result`."),
-    ("Err", "std/result", SymbolKind::Variant, "Err(error: E) -> Result<T, E> \u{2014} the failure variant of the builtin `Result`."),
-    ("Option", "std/option", SymbolKind::Type, "Option<T> \u{2014} the builtin option type (`Some(T)` | `None`). Spelled explicitly by `import { Option, Some, None } from \"std/option\"`."),
-    ("Some", "std/option", SymbolKind::Variant, "Some(value: T) -> Option<T> \u{2014} the present variant of the builtin `Option`."),
-    ("None", "std/option", SymbolKind::Variant, "None -> Option<T> \u{2014} the absent variant of the builtin `Option`."),
-];
-
-fn builtin_type_or_ctor(name: &str) -> Option<(SymbolKind, String)> {
-    BUILTIN_TYPES_AND_CTORS
-        .iter()
-        .find(|(n, _, _, _)| *n == name)
-        .map(|(_, _, kind, detail)| (*kind, detail.to_string()))
+/// An ambient sum ([`crate::sums`]) or one of its variants named `name`: its
+/// kind, its detail and its declaration's doc.
+fn sum_symbol(name: &str, sp: &Spellings) -> Option<(SymbolKind, String, Option<String>)> {
+    let s = crate::sums::named(name).or_else(|| crate::sums::of_variant(name))?;
+    let decl = s.decl();
+    let Type::Enum(vs) = &decl.base else {
+        return None;
+    };
+    let detail = match vs.iter().find(|v| v.name == name) {
+        Some(v) => variant_detail(s.name, v, sp),
+        None => {
+            let arms = (vs.iter())
+                .map(|v| variant_arm(v, &|t| t.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("type {name}<{}> = enum {{ {arms} }}", s.params.join(", "))
+        }
+    };
+    let kind = match s.name == name {
+        true => SymbolKind::Type,
+        false => SymbolKind::Variant,
+    };
+    Some((kind, detail, decl.doc.clone()))
 }
 
 /// The function whose line range contains `cursor_line`, if any. The range is
@@ -1414,16 +1420,18 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             doc: s.doc.clone(),
         })
         .collect();
-    // The ambient `Result` and `Option` builtins and constructors are always in
-    // scope.
-    for (name, _, _, _) in BUILTIN_TYPES_AND_CTORS {
-        if let Some((kind, detail)) = builtin_type_or_ctor(name) {
-            out.push(Completion {
-                label: name.to_string(),
-                kind,
-                detail,
-                doc: None,
-            });
+    // The ambient sums and their variants are always in scope.
+    for sum in crate::sums::all() {
+        let names = std::iter::once(sum.name).chain(sum.variants.iter().map(|(v, _)| *v));
+        for name in names {
+            if let Some((kind, detail, doc)) = sum_symbol(name, &analysis.spellings) {
+                out.push(Completion {
+                    label: name.to_string(),
+                    kind,
+                    detail,
+                    doc,
+                });
+            }
         }
     }
     // An intrinsic a call names bare (`print`), by its declaration.
@@ -3163,9 +3171,12 @@ fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let name = say.name(&t.name);
     match &t.base {
-        // A declared variant list. An alias of a built-in sum spells itself
-        // `Option<T>` or `Result<T, E>`, as the module wrote it.
-        Type::Enum(vs) if !crate::types::is_sum_alias(&t.base) => {
+        // A declared variant list. An alias of an ambient sum spells itself
+        // `Option<T>` or `Result<T, E>`, as the module wrote it; the sum's own
+        // declaration lists its variants.
+        Type::Enum(vs)
+            if !crate::types::is_sum_alias(&t.base) || crate::sums::named(&t.name).is_some() =>
+        {
             let arms = (vs.iter())
                 .map(|v| variant_arm(v, &|t| spell(&say, t)))
                 .collect::<Vec<_>>()
@@ -3451,13 +3462,10 @@ fn is_macro_builtin(name: &str) -> bool {
         && !crate::prelude::lends(name)
 }
 
-/// Whether `name` is a builtin `Option` or `Result` constructor, which colours
-/// as `enumMember` like a user variant. A filter over
-/// [`BUILTIN_TYPES_AND_CTORS`].
+/// Whether `name` is a variant of an ambient sum, which colours as
+/// `enumMember` like a user variant.
 fn is_constructor_builtin(name: &str) -> bool {
-    BUILTIN_TYPES_AND_CTORS
-        .iter()
-        .any(|(n, _, kind, _)| *n == name && matches!(kind, SymbolKind::Variant))
+    crate::sums::of_variant(name).is_some()
 }
 
 fn sem_of_symbol_kind(k: SymbolKind) -> SemKind {
@@ -3895,12 +3903,9 @@ mod tests {
     /// `Option` are types, and must not colour as variants.
     #[test]
     fn only_the_constructors_colour_as_variants() {
-        let ctors: Vec<&str> = BUILTIN_TYPES_AND_CTORS
-            .iter()
-            .filter(|(n, _, _, _)| is_constructor_builtin(n))
-            .map(|(n, _, _, _)| *n)
-            .collect();
-        assert_eq!(ctors, ["Ok", "Err", "Some", "None"]);
+        for name in ["Ok", "Err", "Some", "None"] {
+            assert!(is_constructor_builtin(name), "{name}");
+        }
         assert!(!is_constructor_builtin("Result"));
         assert!(!is_constructor_builtin("Option"));
         assert!(!is_constructor_builtin("Somewhere"));

@@ -548,19 +548,6 @@ fn normalize_remote(key: &str) -> String {
     format!("{base}/{}", normalize(rest))
 }
 
-/// Returns the fixed export list of a std module that only names ambient
-/// builtins (`std/result`, `std/option`), or `None` for any other
-/// specifier. Importing one checks the names and binds nothing. The rows live in
-/// `symbols::BUILTIN_TYPES_AND_CTORS`.
-pub fn builtin_alias_exports(spec: &str) -> Option<Vec<&'static str>> {
-    let names: Vec<&'static str> = crate::symbols::BUILTIN_TYPES_AND_CTORS
-        .iter()
-        .filter(|(_, m, _, _)| *m == spec)
-        .map(|(n, _, _, _)| *n)
-        .collect();
-    (!names.is_empty()).then_some(names)
-}
-
 /// Resolves an import specifier written inside `importer` to a module key.
 ///
 /// The editor reuses it for go-to-definition on an import path. The
@@ -2168,9 +2155,9 @@ fn load_modules(
         let site = site_file(key, site_root, opts.std_root.as_deref());
         stamp_sites(&mut program, &site, key);
 
-        // `std/result` and `std/option` are validated no-op imports.
-        // Recognize the specifier before file resolution, so the builtins are
-        // never shadowed; check the names against the fixed list; refuse
+        // An import from an ambient sum's home (`crate::sums::exports`) is a
+        // validated no-op. Recognize the specifier before file resolution, so
+        // the sums are never shadowed; check the names against the declaration; refuse
         // `import * as`, since `r.Ok` would be a second spelling; then drop the
         // import.
         let mut idx = 0;
@@ -2178,13 +2165,13 @@ fn load_modules(
             let hit = {
                 let imp = &program.imports[idx];
                 match &imp.source {
-                    ImportSource::Path(spec) => builtin_alias_exports(spec).map(|exports| {
+                    ImportSource::Path(spec) => crate::sums::exports(spec).map(|exports| {
                         (
                             spec.clone(),
                             imp.namespace.is_some(),
                             imp.names.clone(),
                             imp.line,
-                            exports,
+                            exports.collect::<Vec<_>>(),
                         )
                     }),
                     _ => None,
@@ -8084,7 +8071,7 @@ fn fn_body_ref_names(f: &Function) -> Vec<(String, usize, &'static str)> {
 /// The four variant names of the built-in sums. They are patterns
 /// but name no declaration, so a walk that collects free names skips them.
 fn is_sum_arm(name: &str) -> bool {
-    matches!(name, "Some" | "None" | "Ok" | "Err")
+    crate::sums::of_variant(name).is_some()
 }
 
 /// The reference collector at each site of [`body_scope_descent`].

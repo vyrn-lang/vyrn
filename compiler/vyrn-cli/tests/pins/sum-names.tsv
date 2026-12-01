@@ -1,0 +1,9 @@
+crate	Some	None	Ok	Err	Option	Result
+vyrn-cli	0	0	0	0	0	0
+vyrn-codegen	0	0	0	0	0	0
+vyrn-frontend	1	1	1	3	4	4
+vyrn-genwasm	0	0	0	0	0	0
+vyrn-lower	0	0	0	0	0	0
+vyrn-lsp	0	0	0	0	0	0
+vyrn-play	0	0	0	0	0	0
+vyrn-syntax	0	1	0	0	0	0

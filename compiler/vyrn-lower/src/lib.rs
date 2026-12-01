@@ -738,13 +738,13 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
             }),
         ),
         // A sum constructor names one side, and the other is unconstrained.
-        Expr::Var { name, .. } if name == "None" => Type::option(UNCONSTRAINED),
-        Expr::Call { name, args, .. } if args.len() == 1 => match name.as_str() {
-            "Some" => Type::option(kid(&args[0])?),
-            "Ok" => Type::result(kid(&args[0])?, UNCONSTRAINED),
-            "Err" => Type::result(UNCONSTRAINED, kid(&args[0])?),
-            _ => return None,
-        },
+        Expr::Var { name, .. } if vyrn_frontend::sums::nullary(name) => {
+            vyrn_frontend::sums::of_variant(name)?.at(name, None, &UNCONSTRAINED)
+        }
+        Expr::Call { name, args, .. } if args.len() == 1 => {
+            let sum = vyrn_frontend::sums::of_variant(name)?;
+            sum.at(name, Some(kid(&args[0])?), &UNCONSTRAINED)
+        }
         _ => return None,
     })
 }
