@@ -21,6 +21,8 @@
     { "name": "keyword.control.vyrn", "match": "\\b(?:await|consume|fork)\\b(?=\\s*(?:\\p{L}|_|self\\b))" },
     { "name": "keyword.control.vyrn", "match": "\\b(?:logging)\\b(?=\\s*(?:\\{))" },
     { "name": "keyword.control.vyrn", "match": "\\b(?:extern|gen|intrinsic)\\b(?=\\s*(?:fn\\b))" },
+    { "name": "keyword.control.vyrn", "match": "\\b(?:intrinsic)\\b(?=\\s*(?:fn\\b|type\\b))" },
+    { "name": "keyword.control.vyrn", "match": "\\b(?:intrinsic)\\b(?=\\s*(?:type\\b))" },
     { "name": "keyword.control.vyrn", "match": "(?<=\\(|\\(\\s|\\:|\\:\\s)\\b(?:consume|modify|read)\\b(?=\\s*(?:\\p{L}|_|fn\\b|self\\b))" },
     { "name": "keyword.control.vyrn", "match": "(?<=\\*|\\*\\s)\\b(?:as)\\b(?=\\s*(?:\\p{L}|_))" },
     { "name": "keyword.control.vyrn", "match": "(?<=\\,|\\,\\s|\\{|\\{\\s)\\b(?:level|sink)\\b(?=\\s*(?:\\:))" },

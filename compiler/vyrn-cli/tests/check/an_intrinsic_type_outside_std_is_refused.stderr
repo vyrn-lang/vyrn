@@ -1,0 +1,1 @@
+an_intrinsic_type_outside_std_is_refused.vyrn:1:0: `intrinsic type Twice` is declared outside std: only a std module may declare a type the compiler supplies

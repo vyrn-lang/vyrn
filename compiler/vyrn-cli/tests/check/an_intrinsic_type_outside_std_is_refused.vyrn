@@ -1,0 +1,2 @@
+intrinsic type Twice
+fn main() -> Int64 { return 0 }

@@ -248,6 +248,9 @@ pub struct NamespaceInfo {
     /// The module key of the generated module the namespace names, whose source no file
     /// holds; `None` for a module on disk.
     pub generated: Option<String>,
+    /// The `intrinsic type` declaration of a home named after a type the compiler
+    /// supplies, which hover and go to definition on the type's name reach.
+    pub decl: Option<Symbol>,
 }
 
 /// A field of a declared record type.
@@ -1030,6 +1033,10 @@ fn resolve_token<'a, M>(
     }
     if let Some(ns) = analysis.namespaces.iter().find(|n| n.name == tok.text) {
         return Some(Named::Namespace(ns));
+    }
+    let home = analysis.homes.iter().find(|h| h.name == tok.text);
+    if let Some(decl) = home.and_then(|h| h.decl.as_ref()) {
+        return Some(Named::Symbol(decl));
     }
     top_symbol(analysis, &tok.text).map(Named::Symbol)
 }
@@ -2126,6 +2133,9 @@ fn decl_lines(program: &ast::Program) -> Vec<usize> {
     for t in &program.type_decls {
         v.push(t.line);
     }
+    for t in &program.intrinsic_types {
+        v.push(t.line);
+    }
     for p in &program.protocols {
         v.push(p.line);
     }
@@ -2331,6 +2341,13 @@ fn decl_symbols(
             })
             .collect();
         out.push(d);
+    }
+    for t in &program.intrinsic_types {
+        if keep(Of::Type, &t.name, t.exported) {
+            let detail = format!("intrinsic type {}", t.name);
+            let s = sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone());
+            out.push(one(Of::Type, s));
+        }
     }
     for (of, word, blocks) in [
         (Of::Test, "test", &program.tests),
@@ -2538,15 +2555,17 @@ fn index_namespaces(
                 name: ns.clone(),
                 members,
                 generated: gen.map(|_| target.clone()),
+                decl: None,
             });
         }
     }
     out
 }
 
-/// The home of every [`crate::prelude::HOMES`] type, read even where no
+/// The home of every [`crate::prelude::TYPE_HOMES`] type, read even where no
 /// mention linked it, and of each declared type of another module the
-/// document's tokens spell, with the functions each home exports.
+/// document's tokens spell, with the functions each home exports and the
+/// declaration of a type the compiler supplies.
 fn index_homes(
     linked: Option<&ast::Program>,
     tokens: &[TokenInfo],
@@ -2556,28 +2575,31 @@ fn index_homes(
         return Vec::new();
     };
     let root_key = crate::loader::normalize(root_path);
-    let primitive = (crate::prelude::HOMES.iter()).filter_map(|(t, spec)| {
+    let primitive = (crate::prelude::TYPE_HOMES.iter()).filter_map(|(t, spec)| {
         Some((
             t.to_string(),
             crate::loader::resolve_spec(spec, &root_key, opts).ok()?,
+            true,
         ))
     });
     let spelled = |n: &str| tokens.iter().any(|t| t.text == n);
     let declared = (linked.type_decls.iter())
         .filter(|t| t.exported && t.line != 0 && spelled(&t.name))
-        .filter_map(|t| Some((t.name.clone(), t.module.clone()?)));
+        .filter_map(|t| Some((t.name.clone(), t.module.clone()?, false)));
     let mut read: HashMap<String, Vec<Symbol>> = HashMap::new();
     let mut out = Vec::new();
-    for (name, key) in primitive.chain(declared) {
-        let members = read.entry(key.clone()).or_insert_with(|| {
-            let all = namespace_members(&key, (&root_key, opts), resolver, None);
-            all.into_iter()
-                .filter(|s| s.kind == SymbolKind::Function)
-                .collect()
-        });
+    for (name, key, intrinsic) in primitive.chain(declared) {
+        let all = read
+            .entry(key.clone())
+            .or_insert_with(|| namespace_members(&key, (&root_key, opts), resolver, None));
+        let decl = (all.iter()).find(|s| intrinsic && s.kind == SymbolKind::Type && s.name == name);
         out.push(NamespaceInfo {
+            members: (all.iter())
+                .filter(|s| s.kind == SymbolKind::Function)
+                .cloned()
+                .collect(),
+            decl: decl.cloned(),
             name,
-            members: members.clone(),
             generated: None,
         });
     }

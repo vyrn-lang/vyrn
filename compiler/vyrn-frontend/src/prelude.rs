@@ -113,15 +113,13 @@ fn row(
 /// names the offending part of the type.
 pub const DECODABLE: &str = "@Decodable";
 
-/// The home module of each type the language declares, by type key
-/// ([`crate::types::home_key`]): `T.f(..)` calls `f` that module exports, and
-/// `x.f(..)` reaches it where no function in scope is named `f`. A declared
-/// type's home is the module that declares it. A home links on a mention.
-pub const HOMES: &[(&str, &str)] = &[
-    ("Array", "std/arrays"),
-    ("Int64", "std/int64"),
-    ("String", "std/strings"),
-];
+/// The home module of each type the compiler supplies, by type key
+/// ([`crate::types::home_key`]): the std module that declares it `export
+/// intrinsic type`, which `build.rs` reads from the std tree the compiler is
+/// built from. `T.f(..)` calls `f` that module exports, and `x.f(..)` reaches it
+/// where no function in scope is named `f`. A declared type's home is the
+/// module that declares it. A home links on a mention.
+pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_homes.rs"));
 
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
@@ -1553,6 +1551,30 @@ mod tests {
                 "VYRN_PIN=write rewrites it"
             ),
         }
+    }
+
+    /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
+    #[test]
+    fn the_type_homes_are_fresh() {
+        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut fresh = Vec::new();
+        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
+            let path = entry.expect("a std entry").path();
+            let Some(stem) = (path.file_name()).and_then(|n| n.to_str()?.strip_suffix(".vyrn"))
+            else {
+                continue;
+            };
+            let src = std::fs::read_to_string(&path).expect("a std module reads");
+            let tokens = crate::lexer::lex(&src).expect("a std module lexes");
+            let types = crate::parser::parse_accum(tokens).0.intrinsic_types;
+            let exported = types.into_iter().filter(|t| t.exported);
+            fresh.extend(exported.map(|t| (t.name, format!("std/{stem}"))));
+        }
+        fresh.sort();
+        let built: Vec<(String, String)> = (TYPE_HOMES.iter())
+            .map(|(t, spec)| (t.to_string(), spec.to_string()))
+            .collect();
+        assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
     }
 
     const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize])] = &[\n";

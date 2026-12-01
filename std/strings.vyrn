@@ -416,3 +416,6 @@ test "toHex writes sixteen zero-padded nibbles, low byte last" {
     // The top bit set: the last nibble is read from a negative Int64.
     assertEq(toHex(9223372036854775809), "8000000000000001")
 }
+
+/// A sequence of UTF-8 bytes, whose operations are the compiler's.
+export intrinsic type String

@@ -7642,8 +7642,9 @@ fn prelude_row(
     (lines[line - 1].to_string(), lines[line].to_string())
 }
 
-/// A builtin call or method jumps to its row's declaration in the prelude document, and a
-/// std function, `Int64.parse` or `readFile`, to its declaration in its std file.
+/// A builtin call or method jumps to its row's declaration in the prelude document, a std
+/// function, `Int64.parse` or `readFile`, to its declaration in its std file, and `Int64`
+/// to its `intrinsic type` declaration, which its hover shows.
 #[test]
 fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     let (text, uri, mut client) = open_calc_editor("builtindef");
@@ -7662,6 +7663,26 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
         Some(declared as u64),
         "{at}"
     );
+    let ty = definition_at(&mut client, &uri, &text, "Int64.parse(x.amount", 1);
+    let declared = (int64.lines())
+        .position(|l| l == "export intrinsic type Int64")
+        .unwrap();
+    assert!(
+        ty["uri"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/std/int64.vyrn")),
+        "{ty}"
+    );
+    assert_eq!(
+        ty["range"]["start"]["line"].as_u64(),
+        Some(declared as u64),
+        "{ty}"
+    );
+    let (line, col) = (text.lines().enumerate())
+        .find_map(|(i, l)| l.find("Int64.parse(x.amount").map(|c| (i as u32, c as u32)))
+        .unwrap();
+    let hover = hover_value(&mut client, &uri, line, col + 1).unwrap_or_default();
+    assert!(hover.contains("intrinsic type Int64"), "{hover}");
     let read = definition_at(&mut client, &uri, &text, "readFile(path)", 1);
     let fs = std::fs::read_to_string(std.join("fs.vyrn")).unwrap();
     let declared = fs.lines().position(|l| l.contains("fn readFile(")).unwrap();

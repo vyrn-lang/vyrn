@@ -378,6 +378,7 @@ compiler/vyrn-cli/tests/check/an_inline_refinement_on_a_merged_record_is_a_diagn
 compiler/vyrn-cli/tests/check/an_interpolated_island_is_checked_at_run_time.vyrn	0	cbf29ce484222325	20	15	29cf8cff8a03b3bb
 compiler/vyrn-cli/tests/check/an_interpolation_into_a_lookaround_type_has_a_witness.vyrn	0	cbf29ce484222325	20	19	f8d74e3d9dcc11b3
 compiler/vyrn-cli/tests/check/an_intrinsic_outside_std_is_refused.vyrn	0	cbf29ce484222325	20	16	29f191a0ff603275
+compiler/vyrn-cli/tests/check/an_intrinsic_type_outside_std_is_refused.vyrn	0	cbf29ce484222325	20	16	4886c3e6e0146c31
 compiler/vyrn-cli/tests/check/an_invariant_a_turn_may_break_is_refused.vyrn	0	cbf29ce484222325	20	16	c95c6df23cdd1e28
 compiler/vyrn-cli/tests/check/an_invariant_compares_names_joined_by_and.vyrn	0	cbf29ce484222325	20	18	d194f592006d3ba5
 compiler/vyrn-cli/tests/check/an_invariant_names_no_binding_of_the_loop.vyrn	0	cbf29ce484222325	20	16	386534a034a42cc6
@@ -1588,7 +1589,7 @@ site/guide/text.vyrn	0	cbf29ce484222325	20	19	a34add162d618635
 site/guide/validated.vyrn	0	cbf29ce484222325	20	14	c44adb636b2c0382
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	15	9ce6b3155ca4ffa4
-std/arrays.vyrn	0	cbf29ce484222325	20	17	797d887aa662fb4e
+std/arrays.vyrn	0	cbf29ce484222325	20	16	913b7a7869351a13
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	17	ef0901f5e26b7e70
 std/cli.vyrn	0	cbf29ce484222325	20	15	1dbe1d25e48f2424
@@ -1612,7 +1613,7 @@ std/http.vyrn	0	cbf29ce484222325	20	19	4282e50e5ac447db
 std/i18n.vyrn	0	cbf29ce484222325	20	19	adad8b3f7fc41c1c
 std/icons.vyrn	0	cbf29ce484222325	20	16	1f41727a3fcf2965
 std/imports.vyrn	0	cbf29ce484222325	20	18	c127983e8958d9aa
-std/int64.vyrn	0	cbf29ce484222325	20	13	08be7eae8246245c
+std/int64.vyrn	0	cbf29ce484222325	20	19	b284d984c16a5ae5
 std/io.vyrn	0	cbf29ce484222325	20	15	c1d8b687ad01f4bc
 std/json.vyrn	0	cbf29ce484222325	20	16	bcd72fcd49340696
 std/json5.vyrn	0	cbf29ce484222325	20	16	477fd2c25026620f
@@ -1636,7 +1637,7 @@ std/scan.vyrn	0	cbf29ce484222325	20	15	3077c8964cef9e29
 std/slots.vyrn	0	cbf29ce484222325	20	13	93634851df8e8a33
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
 std/stream.vyrn	0	cbf29ce484222325	20	18	ad698ba079dc1526
-std/strings.vyrn	0	cbf29ce484222325	20	15	258c79714f5582c2
+std/strings.vyrn	0	cbf29ce484222325	20	18	549b8b7934dfcf1e
 std/strpred.vyrn	0	cbf29ce484222325	20	18	cff3432cacd5ba25
 std/sum.vyrn	0	cbf29ce484222325	20	16	66ff8bb4973f8c78
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	a777a1c347fc22b4

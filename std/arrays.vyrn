@@ -142,3 +142,6 @@ export fn sortBy<T>(xs: Array<T>, key: fn(T) -> Int64) -> Array<T> {
     }
     return out
 }
+
+/// A growable sequence of `T`, whose operations are the compiler's.
+export intrinsic type Array<T>

@@ -60,7 +60,8 @@ fn read(p: &Path) -> String {
 }
 
 /// The names the `std/*.vyrn` modules export: every `export` line's declared
-/// name, after `to "..."`, `gen`, `extern`, `mut` and the declaration's keyword.
+/// name, after `to "..."`, `gen`, `extern`, `mut` and the declaration's keyword,
+/// but an `intrinsic type`'s.
 fn std_exports() -> BTreeSet<String> {
     let mut files = Vec::new();
     files_with(&repo_root().join("std"), "vyrn", &mut files);
@@ -80,6 +81,10 @@ fn std_exports() -> BTreeSet<String> {
                     r = r.strip_prefix(',').unwrap_or(r).trim_start();
                 }
                 rest = r;
+            }
+            // A type the compiler supplies keeps its spelling in the compiler.
+            if rest.starts_with("intrinsic type ") {
+                continue;
             }
             let mut words = rest
                 .split(|c: char| !(c.is_alphanumeric() || c == '_'))

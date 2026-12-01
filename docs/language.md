@@ -48,6 +48,7 @@ A file holds these top-level forms, in any order:
 | `import ...` | Takes names from another module. |
 | `fn`, `gen fn`, `mut fn`, `extern fn`, `export extern fn`, `intrinsic fn` | Functions. |
 | `type` | A record, an enum, a refinement type or an alias. |
+| `intrinsic type` | A type the compiler supplies, declared in its home (std only). |
 | `protocol`, `impl` | Named method sets and their implementations. |
 | `contract` | The exports a module may have, read by generators. |
 | `let`, `let mut` | Module state. |
@@ -477,7 +478,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - Every parameter states its type, and the result type follows `->`. Nothing is inferred across a function boundary but a private function's facts: what its result holds is inferred as a summary, while an exported function states its facts in `where` clauses. A function without `->` returns `Unit`.
 - `return` leaves the function. A function that returns a value must return on every path.
 - `x.f(a)` calls `f(x, a)` when `f` is in scope, so any function reads as a method on its first argument.
-- A function attaches to its type's home: the module that declares the type, or for `Int64`, `String` and `Array` (`ArrayN` and `SmallArray` too) `std/int64`, `std/strings` and `std/arrays`. `T.f(a)` calls `f` that home exports, as `ns.f(a)` calls an export of `ns`, and needs no import of `f`: `Int64.parse(s)`, `Point.origin()`. A home that exports no `f` is refused. `x.f(a)` reaches `f` of the home of `x`'s type where no local, protocol method or function in scope is named `f`, so `s.trim()` needs no import. A generic receiver has no home. A language type's home links only where a program writes such a call.
+- A function attaches to its type's home: the module that declares the type, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `SmallArray` have the home of `Array`). `T.f(a)` calls `f` that home exports, as `ns.f(a)` calls an export of `ns`, and needs no import of `f`: `Int64.parse(s)`, `Point.origin()`. A home that exports no `f` is refused. `x.f(a)` reaches `f` of the home of `x`'s type where no local, protocol method or function in scope is named `f`, so `s.trim()` needs no import. A generic receiver has no home. A language type's home links only where a program writes such a call.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred.
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
@@ -834,6 +835,8 @@ export contract Page {
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool` and `String`. Any other type is refused at the declaration.
 
 `intrinsic fn name<T>(..) -> R effects a, b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. A declaration in `std/methods` named by an array builtin's method (`push`, `pop`, `swapRemove`) states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no module imports it.
+
+`intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 
 ## Input and output
 

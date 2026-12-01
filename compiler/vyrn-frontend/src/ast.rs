@@ -349,6 +349,9 @@ pub struct Program {
     /// program; no later stage sees them.
     pub imports: Vec<ImportDecl>,
     pub type_decls: Vec<TypeDecl>,
+    /// The `intrinsic type` declarations of this module's own parse; a link
+    /// keeps none.
+    pub intrinsic_types: Vec<IntrinsicType>,
     pub functions: Vec<Function>,
     /// The `intrinsic fn` declarations the link bound
     /// ([`Function::is_intrinsic`]); `None` for a program no link bound, which
@@ -430,7 +433,7 @@ pub struct Program {
     /// The island types of the program's written parsers, each under its
     /// linked name. Empty for a program no load linked.
     pub islands: std::sync::Arc<[crate::gen::Island]>,
-    /// The module key of each [`crate::prelude::HOMES`] type key whose home
+    /// The module key of each [`crate::prelude::TYPE_HOMES`] type key whose home
     /// the load linked. A declared type's home is its [`TypeDecl::module`].
     pub homes: std::collections::BTreeMap<String, String>,
     /// For each `(module, name)` a [`CallForm::Home`] call spells, the module
@@ -716,6 +719,17 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    pub line: usize,
+}
+
+/// `intrinsic type Name<T>`: a type the compiler supplies, declared in the std
+/// module that is its home ([`crate::prelude::TYPE_HOMES`]). Its spelling,
+/// layout and operations stay the compiler's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IntrinsicType {
+    pub name: String,
+    pub exported: bool,
+    pub doc: Option<String>,
     pub line: usize,
 }
 

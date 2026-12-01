@@ -647,6 +647,7 @@ fn build(
     let mut program = Program {
         imports: Vec::new(),
         type_decls: Vec::new(),
+        intrinsic_types: Vec::new(),
         functions: Vec::new(),
         intrinsics: None,
         protocols: Vec::new(),
@@ -809,6 +810,16 @@ impl<'a> Build<'a> {
                 Tok::GtEq => &REST_EQ,
                 _ => &REST_GT,
             },
+            _ => &NO_TOKEN,
+        }
+    }
+
+    /// The token the event after the next consumed, as [`Self::peek`].
+    fn peek_next(&self) -> &Tok {
+        match self.events.get(self.at + 1) {
+            Some(Event::Token(i) | Event::Word(i) | Event::Bound(i)) => {
+                &self.toks()[*i as usize].tok
+            }
             _ => &NO_TOKEN,
         }
     }
@@ -1045,6 +1056,24 @@ impl<'a> Build<'a> {
                 let mut f = self.extern_function(exported);
                 f.doc = doc;
                 program.functions.push(f);
+            }
+            _ if self.at_word("intrinsic") && matches!(self.peek_next(), Tok::Type) => {
+                let line = self.line();
+                self.at += 2;
+                let name = self.ident();
+                if self.eat(&Tok::Lt) {
+                    while !self.eat_close() {
+                        self.ident();
+                        self.eat(&Tok::Comma);
+                    }
+                }
+                self.eat_semi();
+                program.intrinsic_types.push(IntrinsicType {
+                    name,
+                    exported,
+                    doc,
+                    line,
+                });
             }
             _ if self.at_word("intrinsic") => {
                 let mut f = self.intrinsic_function();

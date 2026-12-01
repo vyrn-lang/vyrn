@@ -1005,6 +1005,9 @@ rules! {
         "`intrinsic fn {name}` is declared outside std: only a std module may \
         declare a function the machine supplies"
         fix "declare `{name}` with a body";
+    IntrinsicTypeOutsideStd { name }
+        "`intrinsic type {name}` is declared outside std: only a std module may \
+        declare a type the compiler supplies";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
     IntUnsized {}
         "`Int` has no size; write `Int64` (or `Int8`/`Int16`/`Int32`, \

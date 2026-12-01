@@ -39,3 +39,6 @@ test "parse reads an optional minus and digits, and nothing else" {
     assertEq(parse("+3") ?? 1, 1)
     assertEq(parse("1x") ?? 1, 1)
 }
+
+/// A signed 64-bit integer, whose operations are the compiler's.
+export intrinsic type Int64
