@@ -105,13 +105,14 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         return Ok(Wire::Option(inner.clone()));
     }
     if let Some((t, e)) = crate::types::result_payloads(&r) {
+        let sum = crate::sums::result();
         return Ok(Wire::Enum(vec![
             EnumVariant {
-                name: "Ok".to_string(),
+                name: sum.success().to_string(),
                 payload: vec![t.clone()],
             },
             EnumVariant {
-                name: "Err".to_string(),
+                name: sum.failure().to_string(),
                 payload: vec![e.clone()],
             },
         ]));
@@ -585,11 +586,12 @@ fn type_display(ty: &Type) -> String {
         Type::Named(n) => n.clone(),
         // The two built-in sums, read through their payloads, however the sum was
         // built.
-        _ if crate::types::result_payloads(ty).is_some() => "Result".to_string(),
+        _ if crate::types::result_payloads(ty).is_some() => crate::sums::result().name.to_string(),
         Type::Logger => "Logger".to_string(),
         Type::ArrayN(inner, n) => format!("Array<{}, {}>", type_display(inner), n),
         _ if crate::types::option_payload(ty).is_some() => format!(
-            "Option<{}>",
+            "{}<{}>",
+            crate::sums::option().name,
             type_display(crate::types::option_payload(ty).expect("an Option payload"))
         ),
         Type::Unit => "Unit".to_string(),

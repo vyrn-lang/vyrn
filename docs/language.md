@@ -241,7 +241,7 @@ type Level = enum { Debug, Info, Warn }
 
 ### Option and Result
 
-There is no null and no exception. `Option<T>` is `Some(T)` or `None`. `Result<T, E>` is `Ok(T)` or `Err(E)`. Both are ordinary enums that every program can name without an import. See [Failure](#failure) for `?`, `??` and `panic`.
+There is no null and no exception. `Option<T>` is `Some(T)` or `None`. `Result<T, E>` is `Ok(T)` or `Err(E)`. Both are ordinary enums, declared in `std/option` and `std/result`, that every program can name without an import. See [Failure](#failure) for `?`, `??` and `panic`.
 
 ### Refinement types
 

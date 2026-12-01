@@ -3710,7 +3710,7 @@ fn some_part(rhs: &Rhs) -> Option<Name> {
             args,
             kind: Callee::Ctor,
             ..
-        } if callee == "Some" => match args.as_slice() {
+        } if callee == vyrn_frontend::sums::option().success() => match args.as_slice() {
             [(Arg::Val(Val::Name(v)), _)] => Some(*v),
             _ => None,
         },
@@ -3720,7 +3720,8 @@ fn some_part(rhs: &Rhs) -> Option<Name> {
 
 /// Whether `rhs` makes a `None`.
 fn none_row(rhs: &Rhs) -> bool {
-    matches!(rhs, Rhs::Call { callee, args, kind: Callee::Ctor, .. } if callee == "None" && args.is_empty())
+    let none = vyrn_frontend::sums::option().failure();
+    matches!(rhs, Rhs::Call { callee, args, kind: Callee::Ctor, .. } if callee == none && args.is_empty())
 }
 
 /// The binder of `a` when it is the `Some` arm of a switch on an `Option` of

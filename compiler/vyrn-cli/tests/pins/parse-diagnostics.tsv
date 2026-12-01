@@ -1625,9 +1625,11 @@ std/methods.vyrn	0	cbf29ce484222325	20	16	9339b949cbea2671
 std/narrow.vyrn	0	cbf29ce484222325	20	16	d54d5949e51fdf6e
 std/num.vyrn	0	cbf29ce484222325	20	19	d8593a87cdf1056c
 std/openapi.vyrn	0	cbf29ce484222325	20	16	5fed47d2d02f018e
+std/option.vyrn	0	cbf29ce484222325	20	17	786a08d7736cba60
 std/order.vyrn	0	cbf29ce484222325	20	18	cc7aeaf454b68f55
 std/random.vyrn	0	cbf29ce484222325	20	13	45da2ebb29b52912
 std/regex.vyrn	0	cbf29ce484222325	20	18	63cb399f3b2e6b07
+std/result.vyrn	0	cbf29ce484222325	20	18	42836f518c6272de
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	c5e48f57c4177181
 std/runtime.vyrn	0	cbf29ce484222325	20	15	f911bf2ebb6729a6

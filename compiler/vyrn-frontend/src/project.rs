@@ -639,7 +639,7 @@ pub fn optional_inline(
     let Expr::Call { name, args: sa, .. } = v else {
         return Err(bad());
     };
-    if name != "Some" || sa.len() != 1 {
+    if name != crate::sums::option().success() || sa.len() != 1 {
         return Err(bad());
     }
     let place = sa[0].clone();
@@ -676,7 +676,8 @@ pub fn is_miss_return(s: &Stmt) -> bool {
     then_block.stmts.len() == 1
         && matches!(
             &then_block.stmts[0],
-            Stmt::Return { value: Some(Expr::Var { name, .. }), .. } if name == "None"
+            Stmt::Return { value: Some(Expr::Var { name, .. }), .. }
+                if name == crate::sums::option().failure()
         )
 }
 

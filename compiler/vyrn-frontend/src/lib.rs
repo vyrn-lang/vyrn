@@ -41,6 +41,7 @@ pub mod rules;
 pub mod schema;
 pub mod schema_reflect;
 pub mod session;
+pub mod sums;
 pub mod symbolmap;
 pub mod symbols;
 pub mod toolpin;

@@ -7254,7 +7254,8 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(0));
         b.ins(&Instruction::Call(dsig.index));
         let sum = crate::sum_variants_of(&opt, &self.cx.types).unwrap_or_default();
-        let tag = (sum.iter().position(|v| v.name == "Some"))
+        let some = vyrn_frontend::sums::option().success();
+        let tag = (sum.iter().position(|v| v.name == some))
             .ok_or_else(|| gap("the variant `Some`", line))?;
         // A step that hands its parts over is read off them: the tag word, then the payload's.
         let got = if let Ret::Words(fl) = &dsig.ret {
