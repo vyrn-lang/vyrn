@@ -2632,7 +2632,7 @@ impl<'a> Checker<'a> {
                 self.ensure_type_exists(key, line)?;
                 self.ensure_type_exists(val, line)?;
                 match crate::types::resolve(key, self) {
-                    Type::Str | Type::Int => {}
+                    t if crate::prelude::HASHED.contains(&t) => {}
                     shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
                         self.check_key_shape(key, &shape, line)?;
                         if self

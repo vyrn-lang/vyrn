@@ -16,6 +16,7 @@ use crate::project::ELEM;
 use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
+mod hashed;
 mod resizes;
 
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
@@ -64,6 +65,11 @@ pub fn type_decls() -> &'static [TypeDecl] {
 pub fn protocols<'a>(declared: &'a [ProtocolDecl]) -> impl Iterator<Item = &'a ProtocolDecl> {
     (prelude().protocols.iter()).filter(|p| !declared.iter().any(|d| d.name == p.name))
 }
+
+/// The built-in types `std/hash` implements `Hashable` for, which a `Map`
+/// hashes itself: no other built-in type keys one. A test writes the table from
+/// `std/hash`, so no compile parses it.
+pub use hashed::HASHED;
 
 /// A protocol the compiler gives a meaning, by its place in the prelude's
 /// protocol section, as a sum's variant is read by its tag
@@ -1575,16 +1581,40 @@ mod tests {
             fresh += &format!("    ({row:?}, &[{}]),\n", cases.join(", "));
         }
         fresh += "];\n";
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prelude/resizes.rs");
+        pin_table("src/prelude/resizes.rs", &fresh);
+    }
+
+    /// Holds the table at `rel`, under the crate, to `fresh`; `VYRN_PIN=write`
+    /// rewrites it.
+    fn pin_table(rel: &str, fresh: &str) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
         match std::env::var("VYRN_PIN").as_deref() {
-            Ok("write") => std::fs::write(&path, &fresh).expect("the table writes"),
+            Ok("write") => std::fs::write(&path, fresh).expect("the table writes"),
             _ => assert_eq!(
-                std::fs::read_to_string(&path).ok(),
+                std::fs::read_to_string(&path).ok().as_deref(),
                 Some(fresh),
                 "VYRN_PIN=write rewrites it"
             ),
         }
     }
+
+    /// [`HASHED`] is each `impl Hashable` of `std/hash` on a built-in type.
+    #[test]
+    fn the_hashed_keys_are_fresh() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/hash.vyrn");
+        let src = std::fs::read_to_string(path).expect("std/hash reads");
+        let tokens = crate::lexer::lex(&src).expect("std/hash lexes");
+        let impls = crate::parser::parse_accum(tokens).0.impls;
+        let built_in = |t: &Type| !matches!(t, Type::Named(_) | Type::App(..));
+        let rows: Vec<String> = (impls.iter())
+            .filter(|i| i.protocol == Role::Hashable.name() && built_in(&i.ty))
+            .map(|i| format!("Type::{:?}", i.ty))
+            .collect();
+        let fresh = format!("{HASHED_HEADER}{}];\n", rows.join(", "));
+        pin_table("src/prelude/hashed.rs", &fresh);
+    }
+
+    const HASHED_HEADER: &str = "// Written by prelude::tests::the_hashed_keys_are_fresh from std/hash.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse crate::ast::Type;\n\n#[rustfmt::skip]\npub static HASHED: &[Type] = &[";
 
     /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
     #[test]
