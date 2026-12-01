@@ -702,6 +702,10 @@ pub struct TypeDecl {
     pub doc: Option<String>,
     pub type_params: Vec<String>,
     pub base: Type,
+    /// Whether the body is a variant list, `enum { .. }`: then `base` is the
+    /// [`Type::Enum`] the declaration declares. An alias of a sum, as
+    /// `type R = Result<Int64, String>`, has an enum `base` and declares none.
+    pub is_enum: bool,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
     /// The members of the union this declaration names, each a validated

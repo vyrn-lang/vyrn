@@ -5486,7 +5486,7 @@ fn resolve_aliases(
         let variants = module_variants.entry(m.key.clone()).or_default();
         for t in &m.program.type_decls {
             if t.line != 0 && t.exported {
-                if let Some(vs) = crate::types::declared_variants(&t.base) {
+                if let Some(vs) = crate::types::declared_variants(t) {
                     let names = vs.iter().map(|v| v.name.clone());
                     variants.entry(t.name.clone()).or_default().extend(names);
                 }
@@ -5596,7 +5596,7 @@ fn resolve_aliases(
             if t.line == 0 {
                 continue;
             }
-            if let Some(vs) = crate::types::declared_variants(&t.base) {
+            if let Some(vs) = crate::types::declared_variants(t) {
                 let vars = by_enum.entry(format!("{prefix}{}", t.name)).or_default();
                 for v in vs {
                     vars.insert(v.name.clone(), format!("{prefix}{}", v.name));
@@ -5960,7 +5960,7 @@ fn resolve_aliases(
         };
         if let Some(tm) = modules.iter_mut().find(|m| &m.key == key) {
             for t in &mut tm.program.type_decls {
-                if t.line == 0 || crate::types::is_sum_alias(&t.base) {
+                if t.line == 0 || !t.is_enum {
                     continue;
                 }
                 if let Type::Enum(vs) = &mut t.base {
@@ -6111,7 +6111,7 @@ fn spellings(
         if let Some(prefix) = m.injected {
             let variants = (m.program.type_decls.iter())
                 .filter(|t| t.line != 0)
-                .filter_map(|t| crate::types::declared_variants(&t.base))
+                .filter_map(crate::types::declared_variants)
                 .flatten();
             for v in variants {
                 let linked = format!("{prefix}{}", v.name);
@@ -6747,7 +6747,7 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            if let Some(vs) = crate::types::declared_variants(&t.base) {
+            if let Some(vs) = crate::types::declared_variants(t) {
                 for v in vs {
                     variant_enum
                         .entry(v.name.clone())
@@ -8252,7 +8252,7 @@ fn ren(map: &HashMap<String, String>, n: &mut String) {
 fn own_variant_names(p: &Program) -> HashSet<String> {
     let mut out = HashSet::new();
     for t in &p.type_decls {
-        if let Some(vs) = crate::types::declared_variants(&t.base) {
+        if let Some(vs) = crate::types::declared_variants(t) {
             out.extend(vs.iter().map(|v| v.name.clone()));
         }
     }

@@ -732,6 +732,7 @@ struct TypeParts {
     name: String,
     type_params: Vec<String>,
     base: Type,
+    is_enum: bool,
     predicate: Option<Expr>,
     preds: Vec<(String, Expr)>,
 }
@@ -1573,6 +1574,7 @@ impl<'a> Build<'a> {
                     doc: None,
                     type_params: Vec::new(),
                     base: std::mem::replace(&mut field.ty, Type::Named(synthetic)),
+                    is_enum: false,
                     predicate: Some(pred),
                     members: Vec::new(),
                     annotations: Vec::new(),
@@ -1590,6 +1592,7 @@ impl<'a> Build<'a> {
                 doc: None,
                 type_params: t.type_params,
                 base,
+                is_enum: t.is_enum,
                 predicate: t.predicate,
                 members: Vec::new(),
                 annotations: std::mem::take(&mut self.member_anns),
@@ -1613,7 +1616,8 @@ impl<'a> Build<'a> {
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
         self.field_preds = Some(Vec::new());
-        let base = match self.eat(&Tok::Enum) {
+        let is_enum = self.eat(&Tok::Enum);
+        let base = match is_enum {
             true => self.enum_type(),
             false => self.type_(),
         };
@@ -1625,6 +1629,7 @@ impl<'a> Build<'a> {
             name,
             type_params,
             base,
+            is_enum,
             predicate,
             preds,
         }
