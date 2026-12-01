@@ -1563,7 +1563,7 @@ mod tests {
         for f in methods() {
             let row = method_builtin(&f.name).expect("a method spelling");
             let decls = std::collections::HashMap::new();
-            let e = crate::core::check::Ensures::of(f, &decls, &f.name);
+            let e = crate::core::check::Ensures::of(f, &decls, &Default::default(), &f.name);
             let e = e.ok().flatten().expect("a clause the prover reads");
             let length = Some("length");
             let one = |c: usize| move |d: usize| d == c;

@@ -408,6 +408,7 @@ impl Atom {
 pub fn clauses<'f>(
     f: &'f Function,
     decls: &dyn Decls,
+    orders: &crate::order::Names,
 ) -> Result<Vec<(usize, Vec<Atom>)>, (&'f crate::ast::Param, crate::rules::Rule)> {
     let mut out = Vec::new();
     for (k, p) in f.params.iter().enumerate() {
@@ -425,7 +426,7 @@ pub fn clauses<'f>(
             ));
         }
         let mut atoms = Vec::new();
-        conjuncts(Of::Param(f, k), e, decls, &mut atoms, &mut Rest::default())
+        conjuncts(Of::Param(f, k), e, decls, &mut atoms, &mut Rest::of(orders))
             .map_err(|r| (p, r))?;
         // A fact holds of the argument the call proved it of, whatever the
         // body does with it; a comparison must hold for the whole call.
@@ -451,11 +452,12 @@ pub enum Word {
 }
 
 impl Word {
-    /// The fact word a clause call spells, if its name is one.
-    pub(crate) fn of(name: &str) -> Option<Word> {
-        match name {
-            "sorted" => Some(Word::Sorted),
-            "strict" => Some(Word::Strict),
+    /// The fact word a clause calls, if the function linked as `name` is
+    /// `std/order`'s `sorted` or `strict`.
+    pub(crate) fn of(name: &str, orders: &crate::order::Names) -> Option<Word> {
+        match orders.known(name)? {
+            crate::order::Known::Sorted => Some(Word::Sorted),
+            crate::order::Known::Strict => Some(Word::Strict),
             _ => None,
         }
     }
@@ -522,7 +524,7 @@ impl Promise {
             return Ok(None);
         };
         let of = Of::Let { name, ty, bounds };
-        let (mut atoms, mut rest) = (Vec::new(), Rest::default());
+        let (mut atoms, mut rest) = (Vec::new(), Rest::of(orders));
         conjuncts(of, e, decls, &mut atoms, &mut rest).map_err(|r| (*line, r))?;
         let facts = facts(of, e, decls, orders).map_err(|r| (*line, r))?;
         Ok(Some(Promise {
@@ -570,11 +572,12 @@ impl Invariant {
         end: usize,
         names: &[(String, Type)],
         decls: &dyn Decls,
+        orders: &crate::order::Names,
     ) -> Result<Invariant, crate::rules::Rule> {
         let of = Of::Loop { line, names };
         let mut parts = Vec::new();
         split(e, &mut parts);
-        let (mut atoms, mut rest, mut measure) = (Vec::new(), Rest::default(), None);
+        let (mut atoms, mut rest, mut measure) = (Vec::new(), Rest::of(orders), None);
         let mut says = Vec::new();
         for p in parts {
             let m = match p {
@@ -775,16 +778,17 @@ pub fn guarantees(
 pub fn opaques(
     f: &Function,
     decls: &dyn Decls,
+    orders: &crate::order::Names,
 ) -> Result<Vec<(Option<usize>, Stated)>, (usize, crate::rules::Rule)> {
     let mut out = Vec::new();
     let params = f.params.iter().enumerate();
     let each = (params.filter_map(|(k, p)| Some((Of::Param(f, k), p.clause.as_ref()?, p.line))))
         .chain((f.ret_clause.as_ref()).map(|e| (Of::Result(f), e, e.line().max(f.line))));
     for (of, e, line) in each {
-        if !opaque_in(e) {
+        if !opaque_in(e, orders) {
             continue;
         }
-        let mut rest = Rest::default();
+        let mut rest = Rest::of(orders);
         conjuncts(of, e, decls, &mut Vec::new(), &mut rest).map_err(|r| (line, r))?;
         let k = match of {
             Of::Param(_, k) => Some(k),
@@ -800,22 +804,23 @@ pub fn opaques(
 pub fn implications(
     f: &Function,
     decls: &dyn Decls,
+    orders: &crate::order::Names,
 ) -> Result<Vec<Implied>, (usize, crate::rules::Rule)> {
-    let Some(e) = f.ret_clause.as_ref().filter(|e| opaque_in(e)) else {
+    let Some(e) = f.ret_clause.as_ref().filter(|e| opaque_in(e, orders)) else {
         return Ok(Vec::new());
     };
     let line = e.line().max(f.line);
-    let mut rest = Rest::default();
+    let mut rest = Rest::of(orders);
     conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest).map_err(|r| (line, r))?;
     Ok(rest.implied)
 }
 
 /// Whether the clause `e` may state an opaque atom: some part of it is one
-/// ([`is_opaque`]). Allocates nothing.
-pub fn opaque_in(e: &Expr) -> bool {
+/// ([`is_opaque`]), where `orders` names the fact words. Allocates nothing.
+pub fn opaque_in(e: &Expr, orders: &crate::order::Names) -> bool {
     let mut found = false;
     crate::ast::each_expr_in(e, &mut |x| {
-        found |= is_opaque(x);
+        found |= is_opaque(x, orders);
         !found
     });
     found
@@ -829,7 +834,7 @@ fn facts(
     decls: &dyn Decls,
     orders: &crate::order::Names,
 ) -> Result<Vec<Fact>, crate::rules::Rule> {
-    let mut rest = Rest::default();
+    let mut rest = Rest::of(orders);
     conjuncts(of, e, decls, &mut Vec::new(), &mut rest)?;
     let subject = of.subject();
     let bound = orders.name(crate::order::Known::Order);
@@ -869,6 +874,7 @@ impl Ensures {
     pub fn of(
         f: &Function,
         decls: &dyn Decls,
+        orders: &crate::order::Names,
         func: &str,
     ) -> Result<Option<Ensures>, (usize, crate::rules::Rule)> {
         let Some(e) = &f.ret_clause else {
@@ -877,7 +883,7 @@ impl Ensures {
         let line = e.line().max(f.line);
         let of = Of::Result(f);
         let (mut atoms, mut or) = (Vec::new(), Vec::new());
-        let facts = &mut Rest::default();
+        let facts = &mut Rest::of(orders);
         match joins(of, e, false) {
             true => or = cases(of, e, false, decls, facts).map_err(|r| (line, r))?,
             false => conj(of, e, false, decls, &mut atoms, facts).map_err(|r| (line, r))?,
@@ -1144,13 +1150,26 @@ pub fn widest(
 
 /// What a clause states besides its comparisons: its fact words with their
 /// orders, and its opaque atoms. `joined` holds while [`cases`] descends
-/// under `||`, where an opaque atom has no place.
-#[derive(Default)]
-struct Rest {
+/// under `||`, where an opaque atom has no place. `orders` tells a fact
+/// word's call from an opaque atom's ([`Word::of`]).
+struct Rest<'o> {
     facts: Vec<(Word, Type)>,
     opaque: Vec<Stated>,
     implied: Vec<Implied>,
     joined: bool,
+    orders: &'o crate::order::Names,
+}
+
+impl<'o> Rest<'o> {
+    fn of(orders: &'o crate::order::Names) -> Rest<'o> {
+        Rest {
+            facts: Vec::new(),
+            opaque: Vec::new(),
+            implied: Vec::new(),
+            joined: false,
+            orders,
+        }
+    }
 }
 
 /// Appends the comparisons of `e`, the clause `of` states in `f` or one of
@@ -1162,7 +1181,7 @@ fn conjuncts(
     e: &Expr,
     decls: &dyn Decls,
     out: &mut Vec<Atom>,
-    rest: &mut Rest,
+    rest: &mut Rest<'_>,
 ) -> Result<(), crate::rules::Rule> {
     match joins(of, e, false) {
         true => cases(of, e, false, decls, rest).map(|_| ()),
@@ -1201,7 +1220,7 @@ fn cases(
     e: &Expr,
     neg: bool,
     decls: &dyn Decls,
-    rest: &mut Rest,
+    rest: &mut Rest<'_>,
 ) -> Result<Vec<Vec<Atom>>, crate::rules::Rule> {
     let (op, lhs, rhs) = match e {
         _ if !joins(of, e, neg) => {
@@ -1213,9 +1232,9 @@ fn cases(
             op: UnOp::Not,
             expr,
             ..
-        } if fact_under(e).is_none() => return cases(of, expr, !neg, decls, rest),
-        Expr::Binary { op, lhs, rhs, .. } if fact_under(e).is_none() => (op, lhs, rhs),
-        _ => return Err(form(of, e)),
+        } if fact_under(e, rest.orders).is_none() => return cases(of, expr, !neg, decls, rest),
+        Expr::Binary { op, lhs, rhs, .. } if fact_under(e, rest.orders).is_none() => (op, lhs, rhs),
+        _ => return Err(form(of, e, rest.orders)),
     };
     let or = (*op == BinOp::Or) != neg;
     let was = rest.joined;
@@ -1238,8 +1257,8 @@ fn cases(
 
 /// The rule a clause `e` of `of` outside the grammar breaks: a fact word
 /// under `||` or `!` is only ever a conjunct.
-fn form(of: Of, e: &Expr) -> crate::rules::Rule {
-    match fact_under(e) {
+fn form(of: Of, e: &Expr, orders: &crate::order::Names) -> crate::rules::Rule {
+    match fact_under(e, orders) {
         Some(word) => rule!(FactConjunct, word = word.spelled()),
         None => of.form(),
     }
@@ -1253,7 +1272,7 @@ fn conj(
     neg: bool,
     decls: &dyn Decls,
     out: &mut Vec<Atom>,
-    rest: &mut Rest,
+    rest: &mut Rest<'_>,
 ) -> Result<(), crate::rules::Rule> {
     if let Expr::Binary {
         op: BinOp::Implies,
@@ -1271,7 +1290,7 @@ fn conj(
             let mut parts = Vec::new();
             split(x, &mut parts);
             let each = parts.into_iter().map(|p| {
-                let atom = opaque(of, p, false, decls)?.ok_or_else(form)?;
+                let atom = opaque(of, p, false, decls, rest.orders)?.ok_or_else(form)?;
                 Ok(Stated {
                     atom,
                     says: spelled(p).into(),
@@ -1287,7 +1306,7 @@ fn conj(
         });
         return Ok(());
     }
-    if let Some(atom) = opaque(of, e, neg, decls)? {
+    if let Some(atom) = opaque(of, e, neg, decls, rest.orders)? {
         let says = spelled(e);
         if rest.joined {
             return Err(rule!(OpaqueConjunct, clause = says));
@@ -1305,7 +1324,7 @@ fn conj(
             args,
             ..
         } if !neg => {
-            if let Some(word) = Word::of(name) {
+            if let Some(word) = Word::of(name, rest.orders) {
                 return match (type_args.as_slice(), args.as_slice()) {
                     ([o], [Expr::Var { name, .. }]) if name == "value" => {
                         rest.facts.push((word, o.clone()));
@@ -1319,7 +1338,7 @@ fn conj(
             op: UnOp::Not,
             expr,
             ..
-        } if matches!(of, Of::Result(_)) && fact_under(e).is_none() => {
+        } if matches!(of, Of::Result(_)) && fact_under(e, rest.orders).is_none() => {
             return conj(of, expr, !neg, decls, out, rest);
         }
         Expr::Binary {
@@ -1334,9 +1353,9 @@ fn conj(
         _ => {}
     }
     let Expr::Binary { op, lhs, rhs, .. } = e else {
-        return Err(form(of, e));
+        return Err(form(of, e, rest.orders));
     };
-    op.compare().ok_or_else(|| form(of, e))?;
+    op.compare().ok_or_else(|| form(of, e, rest.orders))?;
     let op = match neg {
         false => *op,
         true => negated(*op),
@@ -1362,7 +1381,7 @@ const AT: &str = "@at";
 /// Whether `e` is an opaque atom: a call that is no fact word, `old`,
 /// `decreases` or element read, or a comparison a side of which reads an
 /// element; under `!` or not.
-fn is_opaque(e: &Expr) -> bool {
+fn is_opaque(e: &Expr, orders: &crate::order::Names) -> bool {
     let reads_at = |e: &Expr| {
         let mut found = false;
         crate::ast::each_expr_in(e, &mut |x| {
@@ -1376,9 +1395,9 @@ fn is_opaque(e: &Expr) -> bool {
             op: UnOp::Not,
             expr,
             ..
-        } => is_opaque(expr),
+        } => is_opaque(expr, orders),
         Expr::Call { name, .. } => {
-            name != OLD && name != DECREASES && name != AT && Word::of(name).is_none()
+            name != OLD && name != DECREASES && name != AT && Word::of(name, orders).is_none()
         }
         Expr::Binary { op, lhs, rhs, .. } => {
             op.compare().is_some() && (reads_at(lhs) || reads_at(rhs))
@@ -1394,12 +1413,13 @@ fn opaque(
     e: &Expr,
     neg: bool,
     decls: &dyn Decls,
+    orders: &crate::order::Names,
 ) -> Result<Option<Opaque>, crate::rules::Rule> {
-    if !is_opaque(e) {
+    if !is_opaque(e, orders) {
         return Ok(None);
     }
     let (head, args): (Head, Vec<&Expr>) = match e {
-        Expr::Unary { expr, .. } => return opaque(of, expr, !neg, decls),
+        Expr::Unary { expr, .. } => return opaque(of, expr, !neg, decls, orders),
         Expr::Call {
             name,
             type_args,
@@ -1529,11 +1549,11 @@ fn side(
 }
 
 /// The first fact word `e` calls, at any depth.
-fn fact_under(e: &Expr) -> Option<Word> {
+fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
     let mut found = None;
     crate::ast::each_expr_in(e, &mut |x| {
         if let Expr::Call { name, .. } = x {
-            found = found.or(Word::of(name));
+            found = found.or(Word::of(name, orders));
         }
         found.is_none()
     });

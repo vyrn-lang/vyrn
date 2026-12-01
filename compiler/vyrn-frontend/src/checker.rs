@@ -3261,12 +3261,12 @@ impl<'a> Checker<'a> {
                 return Err(cerr_at!(f.line, f.name_span(), GenReturnsFn));
             }
             self.ensure_type_exists(&f.ret, f.line)?;
-            crate::core::check::clauses(f, self)
+            crate::core::check::clauses(f, self, self.orders)
                 .map_err(|(p, rule)| on_name(cerr!(p.line; rule), p.col))?;
-            crate::core::check::Ensures::of(f, self, &f.name)
+            crate::core::check::Ensures::of(f, self, self.orders, &f.name)
                 .map_err(|(line, rule)| cerr!(line; rule))?;
-            let opaque =
-                crate::core::check::opaques(f, self).map_err(|(line, rule)| cerr!(line; rule))?;
+            let opaque = crate::core::check::opaques(f, self, self.orders)
+                .map_err(|(line, rule)| cerr!(line; rule))?;
             for (k, o) in &opaque {
                 let line = match k {
                     Some(k) => f.params[*k].line,
@@ -3274,7 +3274,7 @@ impl<'a> Checker<'a> {
                 };
                 self.predicates(std::slice::from_ref(o), line)?;
             }
-            let implied = crate::core::check::implications(f, self)
+            let implied = crate::core::check::implications(f, self, self.orders)
                 .map_err(|(line, rule)| cerr!(line; rule))?;
             for i in &implied {
                 let line = (f.ret_clause.as_ref()).map_or(f.line, |e| e.line().max(f.line));
@@ -3779,8 +3779,9 @@ impl<'a> Checker<'a> {
                 self.expr(cond, scope, None, Some(ret))?;
                 if let Some(e) = invariant {
                     let names = self.invariant_names(e, body, scope, *line)?;
-                    let inv = crate::core::check::Invariant::of(e, *line, 0, &names, self)
-                        .map_err(|rule| cerr!(*line; rule))?;
+                    let inv =
+                        crate::core::check::Invariant::of(e, *line, 0, &names, self, self.orders)
+                            .map_err(|rule| cerr!(*line; rule))?;
                     self.predicates(&inv.opaque, *line)?;
                 }
                 self.block(body, ret, scope);
@@ -7449,7 +7450,7 @@ pub fn pred_summary(expr: &Expr) -> String {
             type_args,
             args,
             ..
-        } if crate::core::check::Word::of(name).is_some() => {
+        } if !type_args.is_empty() => {
             let tys: Vec<String> = type_args.iter().map(|t| t.to_string()).collect();
             let args: Vec<String> = args.iter().map(pred_summary).collect();
             format!("{name}<{}>({})", tys.join(", "), args.join(", "))
