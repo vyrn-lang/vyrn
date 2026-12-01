@@ -945,9 +945,9 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
                 out.push_str(&crate::checker::pred_summary(pred));
             }
         }
-        // A declared variant list. An alias of a built-in sum spells itself
+        // An enum body. An alias of a built-in sum spells itself
         // `Result<T, E>` in the arm below, as the module wrote it.
-        Type::Enum(variants) if !crate::types::is_sum_alias(&t.base) => {
+        Type::Enum(variants) if t.is_enum => {
             let rendered: Vec<String> = variants
                 .iter()
                 .map(|v| variant_arm(v, &|t| t.to_string()))

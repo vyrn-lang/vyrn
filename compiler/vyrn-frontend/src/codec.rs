@@ -205,7 +205,7 @@ fn codable(
         // Keep a payload enum's variant offender; re-badge any other refusal with
         // the user's name.
         return r.map_err(|e| {
-            if crate::types::declared_variants(&d.base)
+            if crate::types::declared_variants(d)
                 .is_some_and(|vs| vs.iter().any(|v| !v.payload.is_empty()))
             {
                 e
@@ -361,6 +361,7 @@ mod tests {
             module: None,
             doc: None,
             type_params: params,
+            is_enum: matches!(base, Type::Enum(_)),
             base,
             predicate: None,
             members: Vec::new(),
@@ -505,6 +506,7 @@ mod tests {
                 doc: None,
                 type_params: Vec::new(),
                 base: Type::option(Type::Int),
+                is_enum: false,
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
@@ -540,6 +542,7 @@ mod tests {
                     name: "next".into(),
                     ty: Type::Array(Box::new(Type::Named("L".into()))),
                 }]),
+                is_enum: false,
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
