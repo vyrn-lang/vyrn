@@ -53,3 +53,4 @@ export fn fullDigest(body: String, title: String) -> String {
     let hi = (h / modulus) % modulus
     return base36(lo, 7) + base36(hi, 7)
 }
+import { stringFromBytes } from "std/text"

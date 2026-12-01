@@ -97,3 +97,4 @@ test "a reference finds the line of its rule" {
     assertEq(grammarTarget(ls, 1, 12), 0)
     assertEq(grammarTarget(ls, 9, 1), 0)
 }
+import { stringFromBytes } from "std/text"

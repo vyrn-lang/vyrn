@@ -780,6 +780,7 @@ fn shapes_fixture() -> String {
         r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
 import {{ Json, JsonField, emit }} from "std/json"
 import {{ monotonic }} from "std/time"
+import {{ stringFromBytes }} from "std/text"
 
 let mut seen: Int64 = 0
 

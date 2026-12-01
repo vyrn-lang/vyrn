@@ -1535,8 +1535,8 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Every,
     },
-    // `stringFromBytes` is a desugar: only its check ([`STRING_FAULT`]) lives
-    // here, and the backend builds the `String`, which needs `std/mem`.
+    // `stringFromBytes` is an `intrinsic fn` here, beside its check
+    // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/mem`.
     //
     // `always`, because the runtime's `intStr` builds its digits with
     // `stringFromBytes`, the only route from bytes to a `String`, and the runtime
@@ -1544,7 +1544,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: "std/text",
         prefix: "text$",
-        desugared: &["stringFromBytes"],
+        desugared: &[],
         always: true,
         global: true,
         entries: Entries::Named(&[STRING_FAULT]),

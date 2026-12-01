@@ -85,3 +85,13 @@ fn showCps(a: Array<UInt32>) -> String
 
 The codepoints as comma-separated decimals, so a test compares exact scalar
 values.
+
+## stringFromBytes
+
+```vyrn
+fn stringFromBytes(b: Array<UInt8>) -> Result<String, String>
+```
+
+The `String` of the UTF-8 bytes `b`, or `Err` naming why `b` is not one: a
+NUL byte or invalid UTF-8. The check is `stringFault`; the copy is the
+compiler's.

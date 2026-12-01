@@ -91,7 +91,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@warn", Syscall, "as `@trace`"),
     ("@error", Syscall, "as `@trace`"),
     ("bytes", View, "String -> Array<UInt8>, whole or a byte range: what all four runtime modules stand on"),
-    ("stringFromBytes", View, "the only Array<UInt8> -> String construction there is"),
+    ("text$stringFromBytes", View, "the only Array<UInt8> -> String construction there is"),
     ("stringOf", View, "String -> Option<String>, a byte range of a String copied with no UTF-8 check, which no Vyrn body can spell"),
     ("num$float32Bits", View, "i32.reinterpret_f32, one instruction"),
     ("num$float32FromBits", View, "the other direction"),
@@ -354,7 +354,7 @@ fn the_refusals_keep_their_reasons() {
         "`slice` is `std/strpred`'s — a census row for it \
          is a Rust implementation nobody reaches"
     );
-    for (name, why) in [("logger", Syscall), ("stringFromBytes", View)] {
+    for (name, why) in [("logger", Syscall), ("text$stringFromBytes", View)] {
         assert_eq!(
             by_name.get(name),
             Some(&why),

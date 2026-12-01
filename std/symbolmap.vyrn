@@ -131,3 +131,4 @@ test "an ASCII path keeps the slug it always had" {
     assertEq(mapSlug("http(./pastes)"), "HttpPastes")
     assertEq(mapSlug("rpc(./server/api)"), "RpcServerApi")
 }
+import { stringFromBytes } from "std/text"

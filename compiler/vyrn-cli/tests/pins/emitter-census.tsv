@@ -5,4 +5,4 @@ the runtime it emits by hand	237	7
 one block per builtin name	2837	653
 the wasm format	264	0
 shared machinery	3329	375
-tests	308	0
+tests	309	0

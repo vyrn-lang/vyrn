@@ -37,3 +37,4 @@ fn main() -> Int64 {
     print("report.tmp.txt is \{size} bytes")
     return 0
 }
+import { stringFromBytes } from "std/text"

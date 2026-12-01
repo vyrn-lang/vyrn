@@ -1092,3 +1092,4 @@ export intrinsic fn float32Bits(x: Float32) -> UInt32
 
 /// The `Float32` whose IEEE-754 bits are `b`.
 export intrinsic fn float32FromBits(b: UInt32) -> Float32
+import { stringFromBytes } from "std/text"

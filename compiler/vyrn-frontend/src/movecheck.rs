@@ -466,6 +466,9 @@ mod tests {
         assert!(views(crate::project::AT, &none));
         // Every engine copies `bytes`, so its result is owned.
         assert!(!views("bytes", &none), "a copy is not a view");
-        assert!(!views("stringFromBytes", &none), "its inverse allocates");
+        assert!(
+            !views("text$stringFromBytes", &none),
+            "its inverse allocates"
+        );
     }
 }

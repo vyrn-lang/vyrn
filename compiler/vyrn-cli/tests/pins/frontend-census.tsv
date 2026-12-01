@@ -22,4 +22,4 @@ movecheck.rs	a rule stated a second time	0	0
 movecheck.rs	a path only a deleted route reached	0	0
 movecheck.rs	a copy of a table another module carries	0	0
 movecheck.rs	shared machinery	0	0
-movecheck.rs	tests	13	0
+movecheck.rs	tests	16	0

@@ -858,17 +858,6 @@ fn table() -> Vec<Builtin> {
             .stops(1)
             .indexes(Indexes::Bytes)
             .resizes(ShapeMap::Same),
-        // A `Result`, because the bytes may not be UTF-8. Spelling it `String`
-        // released the aggregate as a String buffer and crashed native code.
-        b("stringFromBytes")
-            .sig(row(
-                "stringFromBytes",
-                &[],
-                &[("b", Read, arr(u8_()))],
-                Type::result(Str, Str),
-                &[],
-            ))
-            .spec(Spec::Builds(Type::result(Str, Str))),
         // A String cut from a String at two character boundaries is valid UTF-8
         // with no NUL, so the copy runs no check. The range is the `bytes`
         // row's check; a cut on a continuation byte is `None`. `std/strpred`'s
@@ -1251,6 +1240,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
             op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
             op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
+            // A `Result`, because the bytes may not be UTF-8. Spelling it `String`
+            // released the aggregate as a String buffer and crashed native code.
+            op("text$stringFromBytes", Spec::Builds(Type::result(Str, Str))),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
             op("hostFetch", Spec::HostWait(Str)),
@@ -1735,7 +1727,6 @@ mod tests {
             ("args", "Array<String>"),
             ("readLine", "Option<String>"),
             ("writeStdout", "Unit"),
-            ("stringFromBytes", "Result<String, String>"),
             ("stringOf", "Option<String>"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),

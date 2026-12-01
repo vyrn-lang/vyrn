@@ -13185,7 +13185,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
                 return match (callee, args) {
                     ("bytes", _) => self.bytes_of(m, b, range, args, line),
-                    ("stringFromBytes", _) => self.string_from_bytes(m, b, args, line),
+                    ("text$stringFromBytes", _) => self.string_from_bytes(m, b, args, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("@toArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);
@@ -17185,7 +17185,8 @@ mod tests {
     /// result with, is typed by its position.
     #[test]
     fn a_branch_yields_a_result_when_the_position_names_one() {
-        let src = "fn f(b: Array<UInt8>) -> Result<String, String> { \
+        let src = "import { stringFromBytes } from \"std/text\"\n\
+                   fn f(b: Array<UInt8>) -> Result<String, String> { \
                        return match stringFromBytes(b) { \
                            Ok(v) => Ok(v), \
                            Err(e) => Err(e), \

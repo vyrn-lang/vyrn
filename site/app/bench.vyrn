@@ -1095,3 +1095,4 @@ test "no lane's bar or total crosses into the memory column" {
         assert(widest >= 1)
     }
 }
+import { stringFromBytes } from "std/text"

@@ -2213,7 +2213,9 @@ fn tokenEnd(text: String, p: modify Parse, at: Int64) -> Int64 {{
         ),
         (
             "textOf",
-            "/// The text between two offsets, which stand on character boundaries.
+            "import { stringFromBytes } from \"std/text\"
+
+/// The text between two offsets, which stand on character boundaries.
 fn textOf(text: String, from: Int64, to: Int64) -> String {
     return stringFromBytes(bytes(text, from, to)) ?? \"\"
 }

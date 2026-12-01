@@ -1889,3 +1889,4 @@ export fn trapAt(rule: Int32, v: Int64, table: Int32) {
     writeAll(2, at, buf + 32 - at)
     trap(post, strLen(post))
 }
+import { stringFromBytes } from "std/text"

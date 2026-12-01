@@ -419,3 +419,4 @@ test "toHex writes sixteen zero-padded nibbles, low byte last" {
 
 /// A sequence of UTF-8 bytes, whose operations are the compiler's.
 export intrinsic type String
+import { stringFromBytes } from "std/text"
