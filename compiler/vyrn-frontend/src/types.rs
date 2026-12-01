@@ -1856,12 +1856,16 @@ pub fn is_sum_alias(base: &Type) -> bool {
     matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
 }
 
-/// The variants a declaration declares. An alias of an ambient sum declares
-/// none, although its `base` is a variant list: collecting `Some` and `Ok` as
-/// its own would clash in the name-keyed variant maps.
-pub fn declared_variants(base: &Type) -> Option<&[EnumVariant]> {
-    match base {
-        Type::Enum(vs) if !is_sum_alias(base) => Some(vs),
+/// The variants a declaration declares: those of its enum body. A sum's own
+/// declaration, as its home states it, declares none, because every program
+/// names its variants already (`crate::sums`).
+pub fn declared_variants(t: &TypeDecl) -> Option<&[EnumVariant]> {
+    match &t.base {
+        Type::Enum(vs)
+            if t.is_enum && !crate::sums::named(&t.name).is_some_and(|s| s.declares(t)) =>
+        {
+            Some(vs)
+        }
         _ => None,
     }
 }
@@ -2538,18 +2542,17 @@ mod sum_alias_tests {
         ] {
             let d = decl_of(src, "DeleteResult");
             assert!(is_sum_alias(&d.base), "{src}");
-            assert!(declared_variants(&d.base).is_none(), "{src}");
+            assert!(declared_variants(&d).is_none(), "{src}");
         }
     }
 
     #[test]
-    fn a_sum_spelled_as_its_variant_list_declares_no_variants() {
+    fn a_sum_spelled_as_its_variant_list_is_a_sum() {
         let types = HashMap::new();
         for ty in [Type::option(Type::Int), Type::result(Type::Bool, Type::Str)] {
             let base = resolve(&ty, &types);
             assert!(matches!(base, Type::Enum(_)), "{ty} resolves to an enum");
             assert!(is_sum_alias(&base), "{ty}");
-            assert!(declared_variants(&base).is_none(), "{ty}");
         }
     }
 
@@ -2558,13 +2561,25 @@ mod sum_alias_tests {
         let src = "type Shape = enum {\n    Circle(Int64),\n    Rect(Int64, Int64),\n    Nothing }\ntype Lookup = Result<Shape, String>\n";
         let shape = decl_of(src, "Shape");
         assert!(!is_sum_alias(&shape.base));
-        let vs = declared_variants(&shape.base).expect("Shape declares variants");
+        let vs = declared_variants(&shape).expect("Shape declares variants");
         assert_eq!(
             vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
             ["Circle", "Rect", "Nothing"]
         );
         let lookup = decl_of(src, "Lookup");
         assert!(is_sum_alias(&lookup.base));
-        assert!(declared_variants(&lookup.base).is_none());
+        assert!(declared_variants(&lookup).is_none());
+    }
+
+    #[test]
+    fn an_enum_body_spelled_as_a_sum_declares_its_variants() {
+        let maybe = decl_of("type Maybe = enum { None, Some(Int64) }", "Maybe");
+        let vs = declared_variants(&maybe).expect("an enum body declares variants");
+        assert_eq!(
+            vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+            ["None", "Some"]
+        );
+        let home = decl_of("type Option<T> = enum { None, Some(T) }", "Option");
+        assert!(declared_variants(&home).is_none());
     }
 }

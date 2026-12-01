@@ -546,7 +546,7 @@ fn check_accum_inner(
     let mut variants: HashMap<String, VariantInfo> = HashMap::new();
     let mut ids = (0..).map(|i| DeclId::nth(DeclKind::Variant, i));
     for t in &program.type_decls {
-        if let Some(vs) = crate::types::declared_variants(&t.base) {
+        if let Some(vs) = crate::types::declared_variants(t) {
             for (v, id) in vs.iter().zip(&mut ids) {
                 if reserved(&v.name) {
                     out.push(cerr!(t.line, ReservedName, name = v.name).in_file(t.module.clone()));
@@ -2829,7 +2829,7 @@ impl<'a> Checker<'a> {
             self.check_predicate(t, "cross-field", binds)?;
             return Ok(());
         }
-        if let Some(vs) = crate::types::declared_variants(&t.base) {
+        if let Some(vs) = crate::types::declared_variants(t) {
             if t.predicate.is_some() {
                 return Err(cerr!(t.line, EnumWhere));
             }
@@ -2914,7 +2914,7 @@ impl<'a> Checker<'a> {
         if let Some(member) = &a.member {
             let field = crate::types::record_fields(&t.base, self)
                 .is_some_and(|fs| fs.iter().any(|f| &f.name == member));
-            let variant = crate::types::declared_variants(&t.base)
+            let variant = crate::types::declared_variants(t)
                 .is_some_and(|vs| vs.iter().any(|v| &v.name == member));
             if !(field || variant) {
                 return refuse(rule!(
@@ -8357,6 +8357,17 @@ mod tests {
                 "`{n}` is forbidden inside a `gen fn` but is not a name the \
                  compiler owns \u{2014} it now forbids any user function spelled that way"
             );
+        }
+    }
+
+    #[test]
+    fn an_enum_spelled_with_a_sums_variants_is_refused() {
+        for src in [
+            "type Maybe = enum { None, Some(Int64) }\n",
+            "type Outcome = enum { Err(String), Ok(Int64) }\n",
+        ] {
+            let err = check_src(src).expect_err(src);
+            assert!(err.contains("is a reserved name"), "{err}");
         }
     }
 

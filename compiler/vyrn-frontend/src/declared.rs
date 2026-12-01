@@ -744,6 +744,7 @@ mod tests {
                 module: None,
                 doc: None,
                 type_params: vec![],
+                is_enum: true,
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),

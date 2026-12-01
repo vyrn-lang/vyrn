@@ -2329,19 +2329,17 @@ fn decl_symbols(
             Of::Type,
             sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone()),
         );
-        d.members = (crate::types::declared_variants(&t.base)
-            .into_iter()
-            .flatten())
-        .map(|v| {
-            sym(
-                &v.name,
-                SymbolKind::Variant,
-                t.line,
-                variant_detail(&t.name, v, sp),
-                None,
-            )
-        })
-        .collect();
+        d.members = (crate::types::declared_variants(t).into_iter().flatten())
+            .map(|v| {
+                sym(
+                    &v.name,
+                    SymbolKind::Variant,
+                    t.line,
+                    variant_detail(&t.name, v, sp),
+                    None,
+                )
+            })
+            .collect();
         out.push(d);
     }
     for t in &program.intrinsic_types {
@@ -3193,12 +3191,9 @@ fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let name = say.name(&t.name);
     match &t.base {
-        // A declared variant list. An alias of an ambient sum spells itself
-        // `Option<T>` or `Result<T, E>`, as the module wrote it; the sum's own
-        // declaration lists its variants.
-        Type::Enum(vs)
-            if !crate::types::is_sum_alias(&t.base) || crate::sums::named(&t.name).is_some() =>
-        {
+        // An enum body. An alias of an ambient sum spells itself `Option<T>`
+        // or `Result<T, E>`, as the module wrote it.
+        Type::Enum(vs) if t.is_enum => {
             let arms = (vs.iter())
                 .map(|v| variant_arm(v, &|t| spell(&say, t)))
                 .collect::<Vec<_>>()

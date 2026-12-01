@@ -163,6 +163,7 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
         doc: None,
         type_params: Vec::new(),
         base: crate::types::resolve(&members[0], types),
+        is_enum: false,
         predicate,
         members,
         annotations: Vec::new(),

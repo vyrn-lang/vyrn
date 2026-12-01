@@ -847,7 +847,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             Expr::Var { name, .. } => {
                 let payload = decls
                     .values()
-                    .filter_map(|d| vyrn_frontend::types::declared_variants(&d.base))
+                    .filter_map(vyrn_frontend::types::declared_variants)
                     .flatten()
                     .find(|v| &v.name == name)?
                     .payload
@@ -7830,7 +7830,7 @@ impl<'a> Builder<'a> {
     fn is_variant(&self, name: &str) -> bool {
         let decls = self.proto.types();
         decls.values().any(|d| {
-            vyrn_frontend::types::declared_variants(&d.base)
+            vyrn_frontend::types::declared_variants(d)
                 .is_some_and(|vs| vs.iter().any(|v| v.name == name))
         })
     }

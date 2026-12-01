@@ -280,7 +280,7 @@ impl<'a> Session<'a> {
             DeclKind::Global => &p.globals[d.index()].name,
             DeclKind::Variant => self.variants.get_or_init(|| {
                 (p.type_decls.iter())
-                    .filter_map(|t| crate::types::declared_variants(&t.base))
+                    .filter_map(crate::types::declared_variants)
                     .flatten()
                     .map(|v| v.name.as_str())
                     .collect()

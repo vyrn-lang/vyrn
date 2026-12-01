@@ -90,9 +90,10 @@ impl Sum {
     }
 
     /// Whether `t` states this sum's own declaration: its name, parameters and
-    /// variants.
+    /// enum body.
     pub fn declares(&self, t: &TypeDecl) -> bool {
-        t.name == self.name
+        t.is_enum
+            && t.name == self.name
             && t.type_params.iter().eq(self.params.iter())
             && t.base == self.of(self.params.iter().map(|p| Type::Param(p.to_string())))
     }
