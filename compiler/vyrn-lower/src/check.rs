@@ -64,6 +64,7 @@ pub struct Types<'a> {
     pub decls: &'a HashMap<String, TypeDecl>,
     pub global: &'a dyn Fn(&str) -> Option<Type>,
     pub fns: &'a [Function],
+    pub orders: &'a vyrn_frontend::order::Names,
 }
 
 /// Inserts the check rows of `body` and of every lambda body it holds.
@@ -379,7 +380,7 @@ fn clause_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs) -> Vec<Guard> {
     if f.params.iter().all(|p| p.clause.is_none()) {
         return Vec::new();
     }
-    let clauses = vyrn_frontend::core::check::clauses(f, tys.decls).unwrap_or_default();
+    let clauses = vyrn_frontend::core::check::clauses(f, tys.decls, tys.orders).unwrap_or_default();
     let arg = |k: usize| args.get(k)?.0.val().cloned();
     (clauses.into_iter())
         .map(|(k, atoms)| Guard::Clause {

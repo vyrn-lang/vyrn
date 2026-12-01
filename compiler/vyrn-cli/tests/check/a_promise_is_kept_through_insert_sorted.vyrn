@@ -1,4 +1,4 @@
-import { Asc, insertSorted, lowerBound } from "std/order"
+import { Asc, insertSorted, lowerBound, sorted } from "std/order"
 
 fn grow(more: Array<Int64>) -> Int64 {
     let mut ys: Array<Int64> where sorted<Asc<Int64>>(value) = []

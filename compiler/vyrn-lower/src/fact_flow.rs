@@ -128,7 +128,7 @@ impl<'a> Facts<'a> {
         let mut clauses = HashMap::new();
         for (i, f) in program.functions.iter().enumerate() {
             let mut each = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
-            let opaque = each.any(vyrn_frontend::core::check::opaque_in);
+            let opaque = each.any(|e| vyrn_frontend::core::check::opaque_in(e, orders));
             if orders.is_empty() && !opaque {
                 continue;
             }
@@ -140,11 +140,11 @@ impl<'a> Facts<'a> {
                 requires: requirements(f, decls, orders).unwrap_or_default(),
                 guarantees: guarantees(f, decls, orders).unwrap_or_default(),
                 opaque: match opaque {
-                    true => opaques(f, decls).unwrap_or_default(),
+                    true => opaques(f, decls, orders).unwrap_or_default(),
                     false => Vec::new(),
                 },
                 implied: match opaque {
-                    true => implications(f, decls).unwrap_or_default(),
+                    true => implications(f, decls, orders).unwrap_or_default(),
                     false => Vec::new(),
                 },
             };
@@ -475,8 +475,8 @@ pub(crate) fn predicates<'b>(
     let mut out = Vec::new();
     for f in &program.functions {
         let mut each = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
-        if each.any(vyrn_frontend::core::check::opaque_in) {
-            let atoms = opaques(f, decls).unwrap_or_default();
+        if each.any(|e| vyrn_frontend::core::check::opaque_in(e, &program.orders)) {
+            let atoms = opaques(f, decls, &program.orders).unwrap_or_default();
             atoms.iter().for_each(|(_, s)| called(s, &mut out));
         }
     }

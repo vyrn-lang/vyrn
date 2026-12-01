@@ -328,7 +328,7 @@ fn a_root_keystroke_keeps_a_served_bodys_fact_refusal() {
 
 fn b_needs(clause: &str) -> String {
     format!(
-        "import {{ Asc }} from \"std/order\"\n\
+        "import {{ Asc, sorted }} from \"std/order\"\n\
          export fn need(xs: Array<Int64>{clause}) -> Int64 {{\n  return xs.length\n}}\n"
     )
 }

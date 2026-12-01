@@ -1,4 +1,4 @@
-import { Asc } from "std/order"
+import { Asc, sorted } from "std/order"
 
 fn mySort(xs: consume Array<Int64>) -> Array<Int64> where sorted<Asc<Int64>>(value) {
     return xs

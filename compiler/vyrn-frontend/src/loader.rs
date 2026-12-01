@@ -2709,6 +2709,33 @@ impl Bodies {
         Some(GivenNames::new(self.names.clone(), r.given.clone()?))
     }
 
+    /// Each name called after the first `where` of row `r`'s declaration,
+    /// past its doc comment: the functions its clauses may call, read
+    /// without a parse. A word that names no function reaches nothing.
+    fn clause_words<'a>(&'a self, r: &Row) -> impl Iterator<Item = &'a str> {
+        let decl = &self.source[r.from..r.cut.span.start];
+        let doc = (decl.split_inclusive('\n'))
+            .take_while(|l| l.trim_start().starts_with("//"))
+            .map(str::len)
+            .sum::<usize>();
+        let decl = &decl[doc..];
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let clause = (decl.match_indices("where"))
+            .find(|(i, _)| {
+                let before = decl[..*i].chars().next_back().is_none_or(|c| !word(c));
+                let after = decl[i + 5..].chars().next().is_none_or(|c| !word(c));
+                before && after
+            })
+            .map_or("", |(i, _)| &decl[i + 5..]);
+        let called = move |w: &&str| {
+            let end = w.as_ptr() as usize - clause.as_ptr() as usize + w.len();
+            clause[end..].starts_with(['(', '<'])
+        };
+        (clause.split(move |c: char| !word(c)))
+            .filter(|w| w.starts_with(|c: char| c.is_alphabetic()))
+            .filter(called)
+    }
+
     /// Lexes and parses the body `cut` of the function with `type_params`.
     fn parse(&self, cut: &Cut, type_params: &[String]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
@@ -7080,6 +7107,12 @@ fn link(
             for c in fn_body_ref_names(f) {
                 check_name(&c.0, c.1, c.2, &mut errors);
             }
+            // A clause calls its predicate by import too: `sorted<O>(value)`.
+            let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
+            for c in clauses.chain(&f.ret_clause) {
+                let mut called = Called(|n| check_name(n, f.line, "function", &mut errors));
+                body_expr(c, &mut HashSet::new(), &mut called);
+            }
             for p in &f.params {
                 for n in type_names(&p.ty) {
                     check_name(&n, f.line, "type", &mut errors);
@@ -7476,6 +7509,10 @@ fn parse_reached(
     let mut names: Vec<&str> = opts.host_calls.to_vec();
     // What the gen fn bodies outside a cut spell, under `gives`.
     let mut unrun: Vec<&str> = Vec::new();
+    // What the clauses of the functions read spell: a function only they
+    // name is declared, its body unread, and the link drops it after
+    // `orders` names it (`sorted<O>(value)`).
+    let mut clause_names: Vec<&str> = Vec::new();
     for (mi, m) in modules.iter().enumerate() {
         match runtime_module(&m.key, opts).map(|rt| &rt.entries) {
             Some(Entries::Every) => {
@@ -7495,6 +7532,10 @@ fn parse_reached(
                 &mut names
             };
             f.body.spelled(to);
+            let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
+            for c in clauses.chain(&f.ret_clause) {
+                crate::ast::expr_spelled(c, &mut clause_names);
+            }
         }
         for f in (m.program.impls.iter()).flat_map(|im| im.methods.iter().chain(&im.places)) {
             if let Some(b) = f.body.written() {
@@ -7544,6 +7585,7 @@ fn parse_reached(
     loop {
         while let Some((mi, ri)) = work.pop() {
             let (m, (b, r)) = (&modules[mi], row(mi, ri));
+            clause_names.extend(b.clause_words(r));
             if gives && r.gen && !giving {
                 deferred.push((mi, ri));
                 continue;
@@ -7600,9 +7642,11 @@ fn parse_reached(
         .map(|n| n.original.as_str())
         .chain(generators.iter().map(String::as_str))
         .collect();
+    clause_names.sort_unstable();
     let left = (waiting.into_values().flatten()).filter(|&(mi, ri)| {
         let (b, r) = row(mi, ri);
-        r.gen && (named.contains(b.name(r)) || runtime_module(&modules[mi].key, opts).is_some())
+        let kept = || named.contains(b.name(r)) || runtime_module(&modules[mi].key, opts).is_some();
+        r.gen && kept() || clause_names.binary_search(&b.name(r)).is_ok()
     });
     // By module, each row it reads and its body: `None` keeps the empty block.
     let mut read: Vec<Vec<(usize, Option<Body>)>> =
@@ -8102,6 +8146,20 @@ fn fn_body_ref_names(f: &Function) -> Vec<(String, usize, &'static str)> {
         body_block(b, &mut locals, &mut v);
     }
     v.out
+}
+
+/// Each callee an expression names, to a sink.
+struct Called<F>(F);
+
+impl<'a, F: FnMut(&'a str)> BodyVisit<'a> for Called<F> {
+    const SCOPED: bool = false;
+
+    fn expr(&mut self, e: &'a Expr, _: &HashSet<String>) -> bool {
+        if let Expr::Call { name, .. } = e {
+            (self.0)(name);
+        }
+        true
+    }
 }
 
 /// The four variant names of the built-in sums. They are patterns

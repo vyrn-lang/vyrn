@@ -1,6 +1,7 @@
 /// Orders, the comparison under one, and the functions that sort by one.
-/// `Asc`, `Desc`, `Then`, `Elem`, `Order` and `before` are compiler-known:
-/// an order is a type, never a value, and only these three make one.
+/// `Asc`, `Desc`, `Then`, `Elem`, `Order`, `before`, `sorted` and `strict`
+/// are compiler-known: an order is a type, never a value, and only `Asc`,
+/// `Desc` and `Then` make one.
 
 import { assertEq } from "std/assert"
 
@@ -27,6 +28,32 @@ export protocol Order {}
 /// when neither is before the other.
 export fn before<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool {
     return orderBefore<O>(a, b)
+}
+
+/// Whether no value of `xs` is before the one ahead of it under `O`. In a
+/// clause it states a fact the prover tracks and nothing checks at run time.
+export fn sorted<O: Order>(xs: Array<Elem<O>>) -> Bool {
+    let mut i = 1
+    while i < xs.length {
+        if before<O>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// Whether each value of `xs` is before the next under `O`: sorted, with no
+/// two values that tie.
+export fn strict<O: Order>(xs: Array<Elem<O>>) -> Bool {
+    let mut i = 1
+    while i < xs.length {
+        if !before<O>(xs[i - 1], xs[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
 }
 
 /// `xs` sorted by `O`, stably: values that tie keep their order. An

@@ -1,5 +1,5 @@
 //! The orders of `std/order`: `Asc`, `Desc`, `Then`, `Elem`, the `Order`
-//! bound and `before`, which the compiler reads by their `std/order`
+//! bound, `before` and the fact words `sorted` and `strict`, which the compiler reads by their `std/order`
 //! declarations, never by spelling, so a program that does not import them
 //! may declare its own.
 //!
@@ -35,6 +35,10 @@ pub enum Known {
     Order,
     /// `before<O>(a, b)`: `a` strictly before `b` under `O`.
     Before,
+    /// `sorted<O>(xs)` and `strict<O>(xs)`, the facts the prover tracks
+    /// ([`crate::core::check::Word`]).
+    Sorted,
+    Strict,
 }
 
 impl Known {
@@ -46,6 +50,8 @@ impl Known {
             "Elem" => Known::Elem,
             "Order" => Known::Order,
             "before" => Known::Before,
+            "sorted" => Known::Sorted,
+            "strict" => Known::Strict,
             _ => return None,
         })
     }
@@ -344,7 +350,7 @@ fn convert(
         (Known::Asc, _) => return Err(arity("a type and field names")),
         (Known::Desc | Known::Elem, _) => return Err(arity("one order")),
         (Known::Then, _) => return Err(arity("two orders")),
-        (Known::Order | Known::Before, _) => return Ok(None),
+        (Known::Order | Known::Before | Known::Sorted | Known::Strict, _) => return Ok(None),
     };
     Ok(Some(Type::Order(Box::new(o))))
 }

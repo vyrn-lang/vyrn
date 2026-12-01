@@ -1262,7 +1262,8 @@ fn seeded<'a>(
             // clause the checker refused states nothing.
             let params = &b.body.params;
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
-            let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types()).unwrap_or_default();
+            let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
+                .unwrap_or_default();
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
@@ -1271,8 +1272,13 @@ fn seeded<'a>(
             // with a clause spells its name, which costs an allocation.
             if f.ret_clause.is_some() {
                 let func = b.body.spelled(&f.name).to_string();
-                b.body.ensures = vyrn_frontend::core::check::Ensures::of(f, b.proto.types(), &func)
-                    .unwrap_or(None);
+                b.body.ensures = vyrn_frontend::core::check::Ensures::of(
+                    f,
+                    b.proto.types(),
+                    &program.orders,
+                    &func,
+                )
+                .unwrap_or(None);
             }
             b.olds(&mut out);
             // The placer serves every given body its stored row.
@@ -2548,7 +2554,15 @@ impl<'a> Builder<'a> {
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
         let end = body.stmts.last().map_or(line, Stmt::line);
-        let inv = Invariant::of(e, line, end, &typed, self.proto.types()).ok()?;
+        let inv = Invariant::of(
+            e,
+            line,
+            end,
+            &typed,
+            self.proto.types(),
+            &self.program.orders,
+        )
+        .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
         inv.with(&at).map(Box::new)
     }
@@ -8536,6 +8550,7 @@ fn stated(program: &Program, own: &Ownership, body: &Body) -> Body {
             decls: own.proto.types(),
             global: &global,
             fns: &program.functions,
+            orders: &program.orders,
         },
     );
     out
@@ -8564,7 +8579,7 @@ fn declared(program: &Program, own: &Ownership, body: &Body) -> crate::elide::Su
     let decls = own.proto.types();
     crate::elide::Summaries::declared(called.into_iter().filter_map(|g| {
         let f = program.functions.get(g.index())?;
-        Some((g, Ensures::of(f, decls, &f.name).ok()??))
+        Some((g, Ensures::of(f, decls, &program.orders, &f.name).ok()??))
     }))
 }
 
