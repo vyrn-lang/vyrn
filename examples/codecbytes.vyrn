@@ -109,3 +109,4 @@ test "percent-encoding keeps the unreserved set and nothing else" {
     assertEq(show(urlDecode("%zz")), "None")
     assertEq(show(urlDecode("%80")), "None")
 }
+import { stringFromBytes } from "std/text"

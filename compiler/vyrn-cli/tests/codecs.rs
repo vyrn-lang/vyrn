@@ -236,6 +236,7 @@ fn decoder_corpus() -> Vec<String> {
 /// The corpus program's preamble. `dump` renders a payload as hex without
 /// calling `hexEncode`, so the report does not depend on the code under test.
 const PREAMBLE: &str = r#"import { base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode } from "std/codecs"
+import { stringFromBytes } from "std/text"
 
 fn nib(n: UInt8) -> UInt8 {
     if n < 10 {

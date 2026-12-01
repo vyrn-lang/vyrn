@@ -332,10 +332,6 @@ pub const RESERVED: &[&str] = &[
     "match",
     "logger",
     "bytes",
-    "float32Bits",
-    "float32FromBits",
-    "float64Bits",
-    "float64FromBits",
     "args",
     "readLine",
     "readFile",
@@ -345,7 +341,6 @@ pub const RESERVED: &[&str] = &[
     "renameFile",
     "fsyncFile",
     "readFileBytes",
-    "stringFromBytes",
     "stringOf",
     "listDir",
     "listDirKinds",
@@ -8242,12 +8237,10 @@ mod tests {
 
     #[test]
     fn io_builtins_have_their_signatures() {
-        // Types flow: args() -> Array<String>, readLine() -> Option<String>,
-        // stringFromBytes(Array<UInt8>) -> Result<String, String>.
+        // Types flow: args() -> Array<String>, readLine() -> Option<String>.
         let src = "fn main() -> Int64 { \
                        let a: Array<String> = args() \
                        let l: Option<String> = readLine() \
-                       let s: Result<String, String> = stringFromBytes(bytes(\"x\")) \
                        return a.length }";
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }

@@ -371,17 +371,16 @@ fn read_file_rejects_invalid_utf8_and_nul_canonically() {
     let _ = std::fs::remove_file(&nul);
 }
 
-/// `stringFromBytes` is checked by `std/text`'s `stringFault`, so a program built with no
-/// std root cannot make a `String` from bytes and says which module is missing. The
+/// `stringFromBytes` is declared in `std/text`, beside its check `stringFault`, so a
+/// program built with no std root cannot import it and says which module is missing. The
 /// roundtrip and refusal wordings are pinned by `tests/boundaries/string-nul.vyrn`,
 /// `string-utf8.vyrn` and `tests/text.rs`.
 #[test]
 fn string_from_bytes_names_the_module_its_check_lives_in() {
-    let src = "fn main() -> Int64 { let b: Array<UInt8> = [104, 105] \
+    let src = "import { stringFromBytes } from \"std/text\"\n\
+               fn main() -> Int64 { let b: Array<UInt8> = [104, 105] \
                    return match stringFromBytes(b) { Ok(s) => 1, Err(e) => 0 } }";
     let e = run_without("std/text.vyrn", src).unwrap_err();
-    // The backend's wording names the call and the module its check is written in.
-    assert!(e.contains("stringFromBytes"), "{e}");
     assert!(e.contains("std/text"), "{e}");
 }
 

@@ -144,3 +144,4 @@ test "byteLength counts bytes, not characters" {
     assertEq(bl("日本語"), "9 9")
     assertEq(bl("😀"), "4 4")
 }
+import { stringFromBytes } from "std/text"

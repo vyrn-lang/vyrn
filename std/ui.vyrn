@@ -1851,6 +1851,7 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
     let mut out = vyrn"""
         import { el, text, empty, document, toHtmlString, Html, Attr } from "std/html"
         import { Route, httpRoute, GET } from "std/http"
+        import { stringFromBytes } from "std/text"
 
         """
     out = out + uiVyxGenImports(pages, layouts, errors, theme)
@@ -2397,6 +2398,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
     let mut out = vyrn"""
         import { emit, Json, JsonField, copyJson } from "std/json"
         import { parseJson } from "std/jsonread"
+        import { stringFromBytes } from "std/text"
         import { \{name("vyxPageClient" + themed)} } from "std/vyx"
 
         """
@@ -2580,3 +2582,4 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
     assert(match indexOf(out, "if segs[0] != ") { Some(_) => true, None => false })
     assert(match indexOf(out, "urlDecode(segs[1])") { Some(_) => true, None => false })
 }
+import { stringFromBytes } from "std/text"

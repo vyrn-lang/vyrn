@@ -580,3 +580,4 @@ test "hex2 writes two lowercase nibbles" {
     assertEq(hex2(31), "1f")
     assertEq(hex2(255), "ff")
 }
+import { stringFromBytes } from "std/text"

@@ -861,3 +861,4 @@ fn main() -> Int64 {
 }
 import { print } from "std/io"
 import { assertEq } from "std/assert"
+import { float64Bits } from "std/num"

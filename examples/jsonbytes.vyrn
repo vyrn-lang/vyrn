@@ -158,3 +158,4 @@ test "field order is declaration order, None omitted, no whitespace" {
         "{\"name\":\"n\",\"tags\":[\"a\",\"b\"],\"opt\":7,\"on\":true}",
     )
 }
+import { stringFromBytes } from "std/text"

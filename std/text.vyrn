@@ -250,3 +250,8 @@ test "line and column are 1-based, and the column counts bytes" {
     let acc = bytes("\u{e9}x")
     assertEq(colAt(acc, 2).toString(), "3")
 }
+
+/// The `String` of the UTF-8 bytes `b`, or `Err` naming why `b` is not one: a
+/// NUL byte or invalid UTF-8. The check is `stringFault`; the copy is the
+/// compiler's.
+export intrinsic fn stringFromBytes(b: Array<UInt8>) -> Result<String, String>

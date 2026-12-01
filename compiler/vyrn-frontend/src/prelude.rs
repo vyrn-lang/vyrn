@@ -480,14 +480,6 @@ fn table() -> Vec<Builtin> {
     };
     let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
     let lists = &[Array, ArrayN, SmallArray];
-    // IEEE-754 bit views and SIMD: each operand at the stated type, one
-    // instruction. A bit view reads the bits of one width at the other type,
-    // so it is not a conversion.
-    let view = |n, p, from: Type, to: Type| {
-        let spec = Spec::Typed(vec![from.clone()], to.clone());
-        b(n).spec(spec)
-            .sig(row(n, &[], &[(p, Read, from)], to, &[]))
-    };
     // A method on a number that is one instruction at each admitted type.
     // Narrower integers are left out: they live in an `i32` that `clz` would
     // count from bit 31.
@@ -840,10 +832,6 @@ fn table() -> Vec<Builtin> {
         op("@f64x2Min", 2, &d2),
         op("@f64x2Max", 2, &d2),
         op("@f64x2Sqrt", 1, &d2),
-        view("float32Bits", "x", Type::Float32, u32_()),
-        view("float32FromBits", "b", u32_(), Type::Float32),
-        view("float64Bits", "x", Float, u64_()),
-        view("float64FromBits", "b", u64_(), Float),
         unary("@clz", "clz", ints.clone())
             .hover("x.clz() -> T \u{2014} the count of zero bits above the highest set bit of an Int32, UInt32, Int64 or UInt64; the width when `x` is 0"),
         unary("@ctz", "ctz", ints.clone())
@@ -870,17 +858,6 @@ fn table() -> Vec<Builtin> {
             .stops(1)
             .indexes(Indexes::Bytes)
             .resizes(ShapeMap::Same),
-        // A `Result`, because the bytes may not be UTF-8. Spelling it `String`
-        // released the aggregate as a String buffer and crashed native code.
-        b("stringFromBytes")
-            .sig(row(
-                "stringFromBytes",
-                &[],
-                &[("b", Read, arr(u8_()))],
-                Type::result(Str, Str),
-                &[],
-            ))
-            .spec(Spec::Builds(Type::result(Str, Str))),
         // A String cut from a String at two character boundaries is valid UTF-8
         // with no NUL, so the copy runs no check. The range is the `bytes`
         // row's check; a cut on a continuation byte is `None`. `std/strpred`'s
@@ -1242,7 +1219,11 @@ impl IntrinsicOp {
 pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
     static OPS: OnceLock<Vec<IntrinsicOp>> = OnceLock::new();
     OPS.get_or_init(|| {
-        use Type::{Str, Unit};
+        use Type::{Float, Float32, Str, Unit};
+        let uint = |bits| Type::IntN {
+            bits,
+            signed: false,
+        };
         let op = |name, spec| IntrinsicOp {
             name,
             spec,
@@ -1255,6 +1236,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         };
         vec![
             op("print", Spec::Renders(Unit)),
+            op("num$float32Bits", Spec::Typed(vec![Float32], uint(32))),
+            op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
+            op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
+            op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
+            // A `Result`, because the bytes may not be UTF-8. Spelling it `String`
+            // released the aggregate as a String buffer and crashed native code.
+            op("text$stringFromBytes", Spec::Builds(Type::result(Str, Str))),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
             op("hostFetch", Spec::HostWait(Str)),
@@ -1739,7 +1727,6 @@ mod tests {
             ("args", "Array<String>"),
             ("readLine", "Option<String>"),
             ("writeStdout", "Unit"),
-            ("stringFromBytes", "Result<String, String>"),
             ("stringOf", "Option<String>"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),

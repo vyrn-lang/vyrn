@@ -165,3 +165,4 @@ fn main() -> Int64 {
 
     return 0
 }
+import { float64Bits } from "std/num"

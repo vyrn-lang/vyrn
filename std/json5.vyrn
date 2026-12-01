@@ -620,3 +620,4 @@ test "a NUL escape is refused at its backslash" {
     assert(parseErr("[\"a\\u0000\"]") == "line 1, col 4: string holds \\u0000, which a String cannot hold")
     assert(parseErr("'\\x00'") == "line 1, col 2: string holds \\x00, which a String cannot hold")
 }
+import { stringFromBytes } from "std/text"

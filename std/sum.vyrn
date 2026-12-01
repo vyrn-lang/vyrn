@@ -378,3 +378,4 @@ test "an exact sum carries across the slot blocks" {
     let top = float64FromBits(4611686018427387903)
     assertEq(sumBits(repeated(top, 20000)), float64Bits(top * 20000.0))
 }
+import { float64Bits, float64FromBits } from "std/num"

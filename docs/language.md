@@ -133,7 +133,7 @@ Every number type states its width. There is no unsized `Int`.
 - Bitwise operators are `& | ^ ~ << >>` on integers. `>>` is arithmetic on a signed operand and logical on an unsigned one. `~` stays within the width. A shift amount outside `0` to width minus one traps, and a constant one is refused.
 - `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
-- `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
+- `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
 - `print` and interpolation render a float with six decimals: `0.1 + 0.2` prints `0.300000`.
 
 Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `- ! ~`. Bitwise binds tighter than comparison, so `flags & mask == mask` is `(flags & mask) == mask`. `??` is right-associative.
@@ -143,7 +143,7 @@ Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `
 A `String` is UTF-8 bytes with no NUL.
 
 - `s.byteLength` is the length in bytes, read in constant time. `s.charCount()` walks the string and counts Unicode scalar values.
-- `s[i]` is the byte at offset `i`, a `UInt8`. `bytes(s)` is the whole `Array<UInt8>`. `stringFromBytes(b)` answers `Result<String, String>` and refuses invalid UTF-8 and NUL.
+- `s[i]` is the byte at offset `i`, a `UInt8`. `bytes(s)` is the whole `Array<UInt8>`. `std/text`'s `stringFromBytes(b)` answers `Result<String, String>` and refuses invalid UTF-8 and NUL.
 - `+` concatenates. `==`, `!=`, `<` and the other comparisons compare bytes.
 - `s =~ "pattern"` is a whole-string regular-expression match against a string literal, compiled at build time to one exact DFA. The literal is an island of `std/regex.syntax`: the editor colours it with that grammar, and a refusal stands at its place inside the literal. Lookahead `(?=..)` `(?!..)` and lookbehind `(?<=..)` `(?<!..)` nest to any depth; `^` and `$` are the string's ends, or a line's under `(?m)`; `\A`, `\z` and `\Z` are the string's ends; `\b`, `\B`, `\<`, `\>` and the `\b{..}` forms are ASCII word boundaries. A repeat after an assertion and a capturing group inside a lookaround are refused. A pattern with a backreference, an atomic group `(?>..)` or a possessive repeat has no DFA: `=~` runs `std/regex`'s backtracking search at run time, which the build links for it and which traps past its step budget, and a refinement type over such a pattern is never proved, so a constant keeps its run-time check. [std/regex](std.md#text) searches, counts and replaces.
 - `x.toString()` renders a number, a `Bool`, a `String` or a type with `impl Show`.

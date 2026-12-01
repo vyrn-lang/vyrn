@@ -2895,7 +2895,8 @@ impl Expr {
 ///   expression is never walked again. It does not fire when `expr` skipped.
 /// * `arm_pattern` sees an arm's pattern before its bindings join the scope.
 /// * `SCOPED` is `false` for a reader that never reads `locals`; the walk then
-///   binds no name.
+///   binds no name. `shadows` narrows the names it binds to those the reader
+///   asks about.
 #[macro_export]
 macro_rules! body_scope_descent {
     ($visit:ident, $blk:ident, $st:ident, $ex:ident) => {
@@ -2907,6 +2908,14 @@ macro_rules! body_scope_descent {
     (@walk $visit:ident, $blk:ident, $st:ident, $ex:ident, ($($lt:lifetime)?), ($($mut_:tt)?)) => {
         trait $visit$(<$lt>)? {
             const SCOPED: bool = true;
+
+            /// Whether a binder of `name` joins `locals`: a reader that asks
+            /// `locals` about a few names keeps only those, so a scope copies
+            /// no set.
+            fn shadows(&self, name: &str) -> bool {
+                let _ = name;
+                true
+            }
 
             /// Sees a statement before its children. A `let`'s own name joins
             /// `locals` after it.
@@ -3009,7 +3018,7 @@ macro_rules! body_scope_descent {
                         ty.as_ref(),
                     );
                     // Shadows a like-named declaration from here on.
-                    if V::SCOPED {
+                    if V::SCOPED && v.shadows(name) {
                         locals.insert(name.clone());
                     }
                 }
@@ -3056,7 +3065,7 @@ macro_rules! body_scope_descent {
                     $ex(iter, locals, v);
                     v.bind(var.as_str(), *line, *col, $crate::ast::LocalKind::ForVar, None);
                     let mut inner = locals.clone();
-                    if V::SCOPED {
+                    if V::SCOPED && v.shadows(var) {
                         inner.insert(var.clone());
                     }
                     $blk(body, &mut inner, v);
@@ -3124,7 +3133,7 @@ macro_rules! body_scope_descent {
                             );
                         }
                         if V::SCOPED {
-                            for b in arm.pattern.bindings() {
+                            for b in arm.pattern.bindings().into_iter().filter(|b| v.shadows(b)) {
                                 inner.insert(b.to_string());
                             }
                         }
@@ -3165,7 +3174,7 @@ macro_rules! body_scope_descent {
                     }
                     let mut inner = locals.clone();
                     if V::SCOPED {
-                        for p in params.iter() {
+                        for p in params.iter().filter(|p| v.shadows(&p.name)) {
                             inner.insert(p.name.clone());
                         }
                     }

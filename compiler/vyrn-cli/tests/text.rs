@@ -72,7 +72,7 @@ fn run_lines(tag: &str, src: &str) -> Vec<String> {
 
 /// Prints both verdicts for one buffer, `stringFromBytes` + `chars` and
 /// `decodeUtf8`, for the Rust side to judge against `from_utf8`.
-const DECODE_HARNESS: &str = r#"import { chars, decodeUtf8, showCps } from "std/text"
+const DECODE_HARNESS: &str = r#"import { chars, decodeUtf8, showCps, stringFromBytes } from "std/text"
 
 fn mine(b: Array<UInt8>) -> String {
     return match decodeUtf8(b) {
@@ -132,7 +132,7 @@ fn the_chars_builtin_decodes_the_codepoint_space_exactly_as_it_did() {
 
     // `showCps` renders scalar values, so a wrong codepoint that still renders
     // cannot hide.
-    let harness = r#"import { chars, showCps } from "std/text"
+    let harness = r#"import { chars, showCps, stringFromBytes } from "std/text"
 
 fn row(b: Array<UInt8>) -> String {
     return match stringFromBytes(b) {
@@ -378,7 +378,7 @@ fn charcount_agrees_with_chars_over_the_codepoint_corpus() {
         buffers.push(w.iter().flat_map(|c| utf8_of(*c)).collect());
     }
 
-    let harness = r#"import { chars } from "std/text"
+    let harness = r#"import { chars, stringFromBytes } from "std/text"
 
 /// `charCount` beside `chars(s).length` and `byteLength`, so a mismatch says which
 /// of the three disagreed rather than just that something did.

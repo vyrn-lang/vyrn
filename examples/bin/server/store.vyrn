@@ -170,3 +170,4 @@ test "a corrupt/invalid store JSON is rejected by fromJson (no trap)" {
         Invalid(issues) => assert(issues.length >= 1),
     }
 }
+import { stringFromBytes } from "std/text"

@@ -303,3 +303,4 @@ test "a decoded NUL is refused, because a Vyrn String cannot hold one" {
     assertEq(match urlDecode("%00") { Some(s) => s, None => "None" }, "None")
     assertEq(match urlDecode("a%00b") { Some(s) => s, None => "None" }, "None")
 }
+import { stringFromBytes } from "std/text"

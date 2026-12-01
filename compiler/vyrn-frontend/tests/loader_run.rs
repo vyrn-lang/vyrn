@@ -134,10 +134,8 @@ mod tests {
             "`{STRING_FAULT}` vs `{}`",
             text.prefix
         );
-        // The mention that links the module; a desugar, not a route, because each
-        // engine builds it.
-        assert!(text.desugared.contains(&"stringFromBytes"));
-        assert!(routed_builtin("stringFromBytes", false).is_none());
+        // Declared beside its check, and no route, because each engine builds it.
+        assert!(routed_builtin("text$stringFromBytes", false).is_none());
     }
 
     pub(super) fn map(entries: &[(&str, &str)]) -> MapResolver {

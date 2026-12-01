@@ -841,3 +841,4 @@ test "nesting at maxDepth parses, and re-emits" {
     assertEq(emit(parseOr(nest("[", "", "]", 128))), nest("[", "", "]", 128))
     assertEq(parseErr(nest("{\"a\":", "1", "}", 128)), "")
 }
+import { stringFromBytes } from "std/text"

@@ -1535,8 +1535,8 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Every,
     },
-    // `stringFromBytes` is a desugar: only its check ([`STRING_FAULT`]) lives
-    // here, and the backend builds the `String`, which needs `std/mem`.
+    // `stringFromBytes` is an `intrinsic fn` here, beside its check
+    // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/mem`.
     //
     // `always`, because the runtime's `intStr` builds its digits with
     // `stringFromBytes`, the only route from bytes to a `String`, and the runtime
@@ -1544,7 +1544,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: "std/text",
         prefix: "text$",
-        desugared: &["stringFromBytes"],
+        desugared: &[],
         always: true,
         global: true,
         entries: Entries::Named(&[STRING_FAULT]),
@@ -2110,13 +2110,9 @@ fn load_modules(
             w.states.insert(key.to_string(), true);
             return Ok(());
         }
-        let parsed = match skims(key, root_key, opts) {
+        let (mut program, parsed) = match skims(key, root_key, opts) {
             true => interface_parse(key, &text, &hash, root_key, opts, resolver)?,
             false => module_parse(key, &text, &hash, root_key, opts)?,
-        };
-        let mut program = {
-            let _p = crate::prof::phase("parse (clone)");
-            parsed.program.clone()
         };
 
         // Only the root configures logging. A default is indistinguishable from
@@ -2550,8 +2546,7 @@ thread_local! {
 /// One module text's parse, and the facts the loader reads from that text
 /// alone.
 struct Parsed {
-    program: Program,
-    /// [`program_ref_names`] of `program`. No edit `visit` makes to a module
+    /// [`program_ref_names`] of the parsed program. No edit `visit` makes to a module
     /// (attribution, panic sites, the dropped `std/result` import) moves a
     /// reference name.
     refs: Rc<HashSet<String>>,
@@ -2864,8 +2859,8 @@ fn place(functions: &mut Vec<Function>, read: Vec<Function>) {
 }
 
 thread_local! {
-    /// Parsed modules by content hash; see the memo in `visit`.
-    static PARSE_CACHE: std::cell::RefCell<HashMap<String, Rc<Parsed>>> =
+    /// Parsed modules by content hash, for a load in a session; see [`remember`].
+    static PARSE_CACHE: std::cell::RefCell<HashMap<String, (Program, Rc<Parsed>)>> =
         std::cell::RefCell::new(HashMap::new());
     /// Generator cache entries as `(inputs, output)`, by lookup key; see
     /// `run_generator`.
@@ -2960,8 +2955,8 @@ fn writes(owner: &str, root_key: &str, opts: &LoadOptions) -> bool {
     std_given(opts) && (owner == root_key || opts.nest.writing.iter().any(|w| w == owner))
 }
 
-/// Lexes and parses module `key`, memoized on its `text` and its [`text_hash`]:
-/// a keystroke changes one module, and the text is the whole input to the parse.
+/// Lexes and parses module `key`, memoized in a session ([`remember`]) on its
+/// `text` and its [`text_hash`]: the text is the whole input to the parse.
 /// Only successes are cached.
 fn module_parse(
     key: &str,
@@ -2969,7 +2964,7 @@ fn module_parse(
     hash: &str,
     root_key: &str,
     opts: &LoadOptions,
-) -> Result<Rc<Parsed>, Vec<Diagnostic>> {
+) -> Result<(Program, Rc<Parsed>), Vec<Diagnostic>> {
     let is_root = key == root_key;
     let skim = skims(key, root_key, opts);
     // The root parses its `test` and `bench` blocks, an imported module skips
@@ -2979,7 +2974,7 @@ fn module_parse(
         (false, false) => format!("{hash}:imported"),
         (false, true) => format!("{hash}:skim"),
     };
-    if let Some(p) = PARSE_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
+    if let Some(p) = cached_parse(&cache_key) {
         return Ok(p);
     }
     let _p = crate::prof::phase("parse");
@@ -3020,22 +3015,47 @@ fn module_parse(
         }
         None => (None, HashSet::new()),
     };
-    let p = Rc::new(Parsed {
+    let parsed = Parsed {
         refs: Rc::new(program_ref_names(&program)),
-        program,
         bodies,
         mentions,
-    });
+    };
+    Ok(remember(cache_key, program, parsed, opts))
+}
+
+/// The parse [`PARSE_CACHE`] holds under `key`, as a copy the load may edit.
+fn cached_parse(key: &str) -> Option<(Program, Rc<Parsed>)> {
     PARSE_CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        // ponytail: a keystroke leaves the old text's entry behind.
-        // Cleared at 512 entries; an LRU if it ever matters.
-        if c.len() > 512 {
-            c.clear();
-        }
-        c.insert(cache_key, p.clone());
-    });
-    Ok(p)
+        let c = c.borrow();
+        let (program, parsed) = c.get(key)?;
+        let _p = crate::prof::phase("parse (clone)");
+        Some((program.clone(), parsed.clone()))
+    })
+}
+
+/// Hands a fresh parse to its load. A load in a session also keeps a copy under
+/// `key`, because an editor reloads unchanged modules on each keystroke; a
+/// one-shot load parses each text once.
+fn remember(
+    key: String,
+    program: Program,
+    parsed: Parsed,
+    opts: &LoadOptions,
+) -> (Program, Rc<Parsed>) {
+    let parsed = Rc::new(parsed);
+    if opts.session.is_some() {
+        let _p = crate::prof::phase("parse (clone)");
+        PARSE_CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            // ponytail: a keystroke leaves the old text's entry behind.
+            // Cleared at 512 entries; an LRU if it ever matters.
+            if c.len() > 512 {
+                c.clear();
+            }
+            c.insert(key, (program.clone(), parsed.clone()));
+        });
+    }
+    (program, parsed)
 }
 
 /// Whether a load takes module `key` as an imported std module, whose
@@ -3064,9 +3084,9 @@ fn interface_parse(
     root_key: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
-) -> Result<Rc<Parsed>, Vec<Diagnostic>> {
+) -> Result<(Program, Rc<Parsed>), Vec<Diagnostic>> {
     let cache_key = format!("{hash}:interface");
-    if let Some(p) = PARSE_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
+    if let Some(p) = cached_parse(&cache_key) {
         return Ok(p);
     }
     let entry = (!gen_cache_off()).then(|| {
@@ -3137,8 +3157,7 @@ fn interface_parse(
     if at != spells.len() {
         return Err(mismatch());
     }
-    let p = Rc::new(Parsed {
-        program,
+    let parsed = Parsed {
         refs: Rc::new(interface.refs),
         bodies: Some(Bodies {
             source: text.into(),
@@ -3149,9 +3168,8 @@ fn interface_parse(
             given,
         }),
         mentions: interface.mentions,
-    });
-    PARSE_CACHE.with(|c| c.borrow_mut().insert(cache_key, p.clone()));
-    Ok(p)
+    };
+    Ok(remember(cache_key, program, parsed, opts))
 }
 
 /// What a load reads of a std module it takes as its interface: the module's
@@ -3187,7 +3205,7 @@ impl Interface {
         root_key: &str,
         opts: &LoadOptions,
     ) -> Result<Interface, Vec<Diagnostic>> {
-        let full = module_parse(key, text, hash, root_key, opts)?;
+        let (program, full) = module_parse(key, text, hash, root_key, opts)?;
         let b = (full.bodies.as_ref()).expect("an imported std module's parse skims");
         let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
             ds.into_iter()
@@ -3195,12 +3213,12 @@ impl Interface {
                 .collect()
         };
         let mut spells = String::new();
-        let state: HashSet<&str> = (full.program.globals.iter())
+        let state: HashSet<&str> = (program.globals.iter())
             .filter(|g| g.mutable)
             .map(|g| g.name.as_str())
             .collect();
         // The rows' given functions, then the flattened methods'.
-        let given = (full.program.functions.iter()).filter(|f| is_given(f));
+        let given = (program.functions.iter()).filter(|f| is_given(f));
         let (cut, flat): (Vec<&Function>, Vec<&Function>) = given.partition(|f| b.row(f).is_some());
         let mut stateful = HashSet::new();
         for f in cut.into_iter().chain(flat) {
@@ -3250,7 +3268,7 @@ impl Interface {
             mentions: full.mentions.clone(),
             answers: b.answers.clone(),
             stateful,
-            imports: (full.program.imports.iter())
+            imports: (program.imports.iter())
                 .map(|i| format!("{}:{}\n", i.line, i.col))
                 .collect(),
             spells: spells.into(),
@@ -3534,8 +3552,8 @@ fn unlinked_import(
         Some(gens) => gens,
         None => {
             let text = resolver.read(target).ok()?;
-            let found = module_parse(target, &text, &text_hash(&text), root_key, opts).ok()?;
-            gen_fns(&found.program)
+            let (found, _) = module_parse(target, &text, &text_hash(&text), root_key, opts).ok()?;
+            gen_fns(&found)
         }
     };
     let usable = imp.names.iter().all(|n| {
@@ -3975,8 +3993,8 @@ fn unlinked_signature(
     resolver: &dyn ModuleResolver,
 ) -> Option<(Vec<Param>, Type)> {
     let text = resolver.read(target).ok()?;
-    let found = module_parse(target, &text, &text_hash(&text), root_key, opts).ok()?;
-    let f = exported_gen(&found.program, name)?;
+    let (found, _) = module_parse(target, &text, &text_hash(&text), root_key, opts).ok()?;
+    let f = exported_gen(&found, name)?;
     Some((f.params.clone(), f.ret.clone()))
 }
 
@@ -4485,8 +4503,8 @@ fn declared_gens(
 ) -> Option<GenFns> {
     let (_, recorded) = inputs.iter().find(|(p, _)| p == gen_mod_key)?;
     let text = resolver.read(gen_mod_key).ok()?;
-    let found = module_parse(gen_mod_key, &text, &text_hash(&text), "", opts).ok()?;
-    let gens = gen_fns(&found.program);
+    let (found, _) = module_parse(gen_mod_key, &text, &text_hash(&text), "", opts).ok()?;
+    let gens = gen_fns(&found);
     let plain = |g: &GenFn| g.export_to.iter().all(|t| !t.contains(['\t', '\n']));
     (content_hash(gen_mod_key, Some(text.into_bytes()))? == *recorded && gens.iter().all(plain))
         .then_some(gens)
@@ -8332,6 +8350,11 @@ impl BodyVisitMut for ClauseCalls<'_> {
 }
 
 impl BodyVisitMut for Renamer<'_> {
+    // A local matters only where it shadows a name the map renames.
+    fn shadows(&self, name: &str) -> bool {
+        self.map.contains_key(name)
+    }
+
     fn stmt(&mut self, s: &mut Stmt, locals: &HashSet<String>) {
         if let Stmt::Let {
             clause: Some(c), ..
@@ -8427,7 +8450,10 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     for c in clauses.chain(f.ret_clause.as_mut()) {
         body_expr_mut(c, &HashSet::new(), &mut ClauseCalls(rn.map));
     }
-    let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
+    let mut locals: HashSet<String> = (f.params.iter())
+        .filter(|p| rn.shadows(&p.name))
+        .map(|p| p.name.clone())
+        .collect();
     if let Some(b) = f.body.written_mut() {
         body_block_mut(b, &mut locals, rn);
     }
