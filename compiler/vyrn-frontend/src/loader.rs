@@ -8350,6 +8350,11 @@ impl BodyVisitMut for ClauseCalls<'_> {
 }
 
 impl BodyVisitMut for Renamer<'_> {
+    // A local matters only where it shadows a name the map renames.
+    fn shadows(&self, name: &str) -> bool {
+        self.map.contains_key(name)
+    }
+
     fn stmt(&mut self, s: &mut Stmt, locals: &HashSet<String>) {
         if let Stmt::Let {
             clause: Some(c), ..
@@ -8445,7 +8450,10 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     for c in clauses.chain(f.ret_clause.as_mut()) {
         body_expr_mut(c, &HashSet::new(), &mut ClauseCalls(rn.map));
     }
-    let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
+    let mut locals: HashSet<String> = (f.params.iter())
+        .filter(|p| rn.shadows(&p.name))
+        .map(|p| p.name.clone())
+        .collect();
     if let Some(b) = f.body.written_mut() {
         body_block_mut(b, &mut locals, rn);
     }
