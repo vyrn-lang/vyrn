@@ -49,3 +49,22 @@ fn prefix<T>(xs: Array<T>, n: Int64) -> Array<T>
 
 The first `n` elements of `xs`, for a clause only:
 `prefix(value, xs.length) == xs`. No run calls it.
+
+## suffix
+
+```vyrn
+fn suffix<T>(xs: Array<T>, n: Int64) -> Array<T>
+```
+
+`xs` without its first `n` elements, for a clause only:
+`suffix(value, xs.length) == ys`. No run calls it.
+
+## update
+
+```vyrn
+fn update<T>(xs: Array<T>, i: Int64, v: T) -> Array<T>
+```
+
+`xs` with element `i` replaced by `v`, for a clause only:
+`xs == update(old(xs), i, v)`. An `i` out of range replaces nothing. No
+run calls it.

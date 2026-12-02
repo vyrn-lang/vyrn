@@ -309,7 +309,43 @@ pub enum Term {
     Payload(Operand),
     /// The first elements of the array, as many as the side says:
     /// `prefix(xs, n)` ([`crate::order::Known::Prefix`]).
-    Prefix(Operand, Side),
+    Prefix(Box<Term>, Side),
+    /// The array without its first elements, as many as the side says:
+    /// `suffix(xs, n)` ([`crate::order::Known::Suffix`]).
+    Suffix(Box<Term>, Side),
+    /// The array with the element at the index replaced by the value:
+    /// `update(xs, i, v)` ([`crate::order::Known::Update`]). An index out of
+    /// range replaces nothing.
+    Update(Box<Term>, Side, Box<Term>),
+}
+
+impl Term {
+    /// The term with each name replaced as [`Atom::with`] replaces it.
+    fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Term> {
+        let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);
+        let of = |t: &Term| t.with(by).map(Box::new);
+        Some(match self {
+            Term::Side(s) => Term::Side(s.with(by)?),
+            Term::At(o, i) => Term::At(name(o)?, i.with(by)?),
+            Term::Payload(o) => Term::Payload(name(o)?),
+            Term::Prefix(xs, n) => Term::Prefix(of(xs)?, n.with(by)?),
+            Term::Suffix(xs, n) => Term::Suffix(of(xs)?, n.with(by)?),
+            Term::Update(xs, i, v) => Term::Update(of(xs)?, i.with(by)?, of(v)?),
+        })
+    }
+
+    /// Whether an operand of the term reads the name `n`.
+    fn reads(&self, n: Name) -> bool {
+        let named = |o: &Operand| o.of == Val::Name(n);
+        let side = |s: &Side| s.terms().any(|(_, o)| named(o));
+        match self {
+            Term::Side(s) => side(s),
+            Term::At(o, i) => named(o) || side(i),
+            Term::Payload(o) => named(o),
+            Term::Prefix(xs, i) | Term::Suffix(xs, i) => xs.reads(n) || side(i),
+            Term::Update(xs, i, v) => xs.reads(n) || side(i) || v.reads(n),
+        }
+    }
 }
 
 /// `when ==> then` in a result clause: where every atom of `when` holds at
@@ -335,23 +371,11 @@ pub struct Stated {
 impl Opaque {
     /// The atom with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Opaque> {
-        let args = (self.args.iter())
-            .map(|t| match t {
-                Term::Side(s) => Some(Term::Side(s.with(by)?)),
-                Term::At(o, i) => Some(Term::At(Self::name(o, by)?, i.with(by)?)),
-                Term::Payload(o) => Some(Term::Payload(Self::name(o, by)?)),
-                Term::Prefix(o, n) => Some(Term::Prefix(Self::name(o, by)?, n.with(by)?)),
-            })
-            .collect::<Option<_>>()?;
+        let args = (self.args.iter().map(|t| t.with(by))).collect::<Option<_>>()?;
         Some(Opaque {
             args,
             ..self.clone()
         })
-    }
-
-    /// The operand `o` with its name replaced as [`Atom::with`] replaces it.
-    fn name(o: &Operand, by: &dyn Fn(usize) -> Option<Val>) -> Option<Operand> {
-        Some(Side::one(o.clone()).with(by)?.first.1)
     }
 
     /// The atom with each type argument of its call replaced by `by`'s answer.
@@ -368,13 +392,7 @@ impl Opaque {
 
     /// Whether an operand of the atom reads the name `n`.
     pub fn reads(&self, n: Name) -> bool {
-        let named = |o: &Operand| o.of == Val::Name(n);
-        let side = |s: &Side| s.terms().any(|(_, o)| named(o));
-        self.args.iter().any(|t| match t {
-            Term::Side(s) => side(s),
-            Term::At(o, i) | Term::Prefix(o, i) => named(o) || side(i),
-            Term::Payload(o) => named(o),
-        })
+        self.args.iter().any(|t| t.reads(n))
     }
 
     /// The atom with `!` taken off or put on.
@@ -845,6 +863,17 @@ pub enum Flow {
     Copy { from: usize },
     /// The result is empty: `value.length == 0`.
     Empty,
+    /// The result is parameter `from` followed by the elements of parameter
+    /// `rest`: `prefix(value, xs.length) == xs && suffix(value, xs.length) ==
+    /// ys`.
+    Append { from: usize, rest: usize },
+    /// The `modify` parameter `arr` has one element replaced by parameter
+    /// `elem`: `xs == update(old(xs), i, v)`.
+    Write { arr: usize, elem: usize },
+    /// The `modify` parameter `arr` loses its last element, which moves into
+    /// the slot parameter `at` names:
+    /// `xs == prefix(update(old(xs), i, old(xs)[xs.length]), xs.length)`.
+    SwapOut { arr: usize, at: usize },
 }
 
 /// The [`Flow`]s the result clause of `f` states, each where every atom of
@@ -882,6 +911,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         part: part.map(str::to_string),
     };
     let one = |j: usize, part: Option<&str>| Side::one(name(j, part));
+    let whole = |j: usize| Box::new(Term::Side(one(j, None)));
     let eq = |l: Term, r: Term| Opaque {
         neg: false,
         head: Head::Compare(BinOp::Eq),
@@ -902,7 +932,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     for (k, p) in f.params.iter().enumerate() {
         let (x, old) = (k + 1, 1 + params + k);
         let starts = eq(
-            Term::Prefix(name(0, None), one(x, length)),
+            Term::Prefix(whole(0), one(x, length)),
             Term::Side(one(x, None)),
         );
         let same = ensures.as_ref().and_then(|e| e.grows(k, length, &all)) == exact;
@@ -917,9 +947,33 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
             if holds(&opaque, &starts) && holds(&opaque, &ends) {
                 out.push(Flow::Extend { from: k, elem: j });
             }
+            let rest = eq(
+                Term::Suffix(whole(0), one(x, length)),
+                Term::Side(one(j + 1, None)),
+            );
+            if holds(&opaque, &starts) && holds(&opaque, &rest) {
+                out.push(Flow::Append { from: k, rest: j });
+            }
         }
         if p.capability != Capability::Modify {
             continue;
+        }
+        for i in (0..params).filter(|i| *i != k) {
+            let last = Term::At(name(old, None), one(x, length));
+            let swapped = Term::Update(whole(old), one(i + 1, None), Box::new(last));
+            let swap = eq(
+                Term::Side(one(x, None)),
+                Term::Prefix(Box::new(swapped), one(x, length)),
+            );
+            if holds(&opaque, &swap) {
+                out.push(Flow::SwapOut { arr: k, at: i });
+            }
+            for j in (0..params).filter(|j| *j != k && *j != i) {
+                let written = Term::Update(whole(old), one(i + 1, None), whole(j + 1));
+                if holds(&opaque, &eq(Term::Side(one(x, None)), written)) {
+                    out.push(Flow::Write { arr: k, elem: j });
+                }
+            }
         }
         let mut shrunk = one(old, length);
         shrunk.rest.push((
@@ -933,7 +987,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
             eq(Term::Side(one(x, length)), Term::Side(shrunk)),
             eq(
                 Term::Side(one(x, None)),
-                Term::Prefix(name(old, None), one(x, length)),
+                Term::Prefix(whole(old), one(x, length)),
             ),
             eq(
                 Term::Payload(name(0, None)),
@@ -1529,11 +1583,13 @@ fn conj(
 /// The read of an element, `xs[i]`, as the parser writes it.
 const AT: &str = "@at";
 
-/// Whether `name` is `payload` or `prefix`, which only a term of an opaque
+/// Whether `name` is a clause-only intrinsic of `std/option`
+/// ([`crate::order::Known::clause_only`]), which only a term of an opaque
 /// comparison calls.
 fn part(name: &str, orders: &crate::order::Names) -> bool {
-    use crate::order::Known;
-    matches!(orders.known(name), Some(Known::Payload | Known::Prefix))
+    orders
+        .known(name)
+        .is_some_and(crate::order::Known::clause_only)
 }
 
 /// Whether `e` is an opaque atom: a call that is no fact word, `old`,
@@ -1597,9 +1653,12 @@ fn opaque(
 }
 
 /// `e` as an argument of an opaque atom of the clause `of`: an element
-/// `xs[i]` with an integer sum for `i`, `payload(o)`, `prefix(xs, n)` with an
-/// integer sum for `n`, a name of any type, or an integer sum. An array or an
-/// `Option` of a result clause may be `old(..)` of a parameter.
+/// `xs[i]` with an integer sum for `i`, `payload(o)`, `prefix(xs, n)` and
+/// `suffix(xs, n)` with an integer sum for `n`, `update(xs, i, v)` with an
+/// integer sum for `i` and a term for `v`, a name of any type, or an integer
+/// sum. The `xs` of `prefix`, `suffix` and `update` is an array name or one of
+/// them. An array or an `Option` of a result clause may be `old(..)` of a
+/// parameter.
 fn term(
     of: Of,
     e: &Expr,
@@ -1640,9 +1699,25 @@ fn term(
             Ok(Term::At(seq(xs)?, sum(i)?))
         }
         Expr::Call { name, args, .. } if part(name, orders) => {
+            // An array a part reads: a name, or a part that makes one.
+            let arr = |xs: &Expr| -> Result<Box<Term>, crate::rules::Rule> {
+                let t = match xs {
+                    Expr::Call { name, .. } if part(name, orders) => term(of, xs, decls, orders)?,
+                    _ => Term::Side(Side::one(seq(xs)?)),
+                };
+                match t {
+                    Term::Side(_) | Term::Prefix(..) | Term::Suffix(..) | Term::Update(..) => {
+                        Ok(Box::new(t))
+                    }
+                    Term::At(..) | Term::Payload(_) => Err(of.form()),
+                }
+            };
+            let value = |v: &Expr| term(of, v, decls, orders).map(Box::new);
             match (orders.known(name), args.as_slice()) {
                 (Some(Known::Payload), [o]) => Ok(Term::Payload(named(o)?.0)),
-                (Some(Known::Prefix), [xs, n]) => Ok(Term::Prefix(seq(xs)?, sum(n)?)),
+                (Some(Known::Prefix), [xs, n]) => Ok(Term::Prefix(arr(xs)?, sum(n)?)),
+                (Some(Known::Suffix), [xs, n]) => Ok(Term::Suffix(arr(xs)?, sum(n)?)),
+                (Some(Known::Update), [xs, i, v]) => Ok(Term::Update(arr(xs)?, sum(i)?, value(v)?)),
                 _ => Err(of.form()),
             }
         }

@@ -47,10 +47,14 @@ pub enum Known {
     /// `isSome(value) ==> q` states `q` on the arm that binds the variant.
     IsSome,
     IsNone,
-    /// `std/option`'s clause-only `payload(o)`, the value `Some` holds, and
-    /// `prefix(xs, n)`, the first `n` elements of `xs`.
+    /// `std/option`'s clause-only `payload(o)`, the value `Some` holds,
+    /// `prefix(xs, n)`, the first `n` elements of `xs`, `suffix(xs, n)`, `xs`
+    /// without them, and `update(xs, i, v)`, `xs` with element `i` replaced
+    /// by `v`.
     Payload,
     Prefix,
+    Suffix,
+    Update,
 }
 
 impl Known {
@@ -68,8 +72,18 @@ impl Known {
             "isNone" => Known::IsNone,
             "payload" => Known::Payload,
             "prefix" => Known::Prefix,
+            "suffix" => Known::Suffix,
+            "update" => Known::Update,
             _ => return None,
         })
+    }
+
+    /// Whether only a term of a clause may call it: no body runs it.
+    pub fn clause_only(self) -> bool {
+        matches!(
+            self,
+            Known::Payload | Known::Prefix | Known::Suffix | Known::Update
+        )
     }
 }
 
@@ -105,7 +119,7 @@ impl Names {
     /// as the module spells it: the table of `std/methods` is written so.
     #[cfg(test)]
     pub(crate) fn of_option() -> Names {
-        let spelled = ["isSome", "isNone", "payload", "prefix"];
+        let spelled = ["isSome", "isNone", "payload", "prefix", "suffix", "update"];
         Names(
             spelled
                 .iter()
@@ -381,7 +395,8 @@ fn convert(
         (Known::Desc | Known::Elem, _) => return Err(arity("one order")),
         (Known::Then, _) => return Err(arity("two orders")),
         (Known::Order | Known::Before | Known::Sorted | Known::Strict, _) => return Ok(None),
-        (Known::IsSome | Known::IsNone | Known::Payload | Known::Prefix, _) => return Ok(None),
+        (Known::IsSome | Known::IsNone, _) => return Ok(None),
+        (Known::Payload | Known::Prefix | Known::Suffix | Known::Update, _) => return Ok(None),
     };
     Ok(Some(Type::Order(Box::new(o))))
 }
