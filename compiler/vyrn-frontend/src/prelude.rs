@@ -296,21 +296,18 @@ impl Shape {
 /// across the call (obligation O3) follows from it, except where the
 /// builtin's declaration states it ([`resizes`]), and the class of position
 /// map the provenance analysis composes follows from it. Every other operand is
-/// read, so it keeps its length and its elements.
+/// read, so it keeps its length and its elements. A call reads it through
+/// [`shape_map`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ShapeMap {
     /// States nothing, so a pass forgets what it knew.
     #[default]
     Unknown,
-    /// Each position reads itself.
-    Same,
     /// Each position reads itself, and operand `k` follows the last.
     Pushes(usize),
     /// Each position reads itself, and operand `k`'s elements follow, in
     /// order.
     Appends(usize),
-    /// Each position reads itself, and positions no operand counts follow.
-    Extends,
     /// Each position but the last reads itself; an empty receiver stays
     /// empty.
     DropsLast,
@@ -322,8 +319,40 @@ pub enum ShapeMap {
     /// No position stays.
     Empties,
     /// Each position reads the same position of operand `k`, for each of its
-    /// positions.
-    CopiesFrom(usize),
+    /// positions: `0` keeps the receiver's.
+    Copies(usize),
+}
+
+impl ShapeMap {
+    /// The shape map a clause's [`Flow`] states of the receiver, operand 0.
+    fn of(flow: Flow) -> Option<ShapeMap> {
+        match flow {
+            Flow::Extend { from: 0, elem } => Some(ShapeMap::Pushes(elem)),
+            Flow::Truncate { arr: 0 } => Some(ShapeMap::DropsLast),
+            Flow::Copy { from } => Some(ShapeMap::Copies(from)),
+            Flow::Empty => Some(ShapeMap::Empties),
+            Flow::Extend { .. } | Flow::Truncate { .. } => None,
+        }
+    }
+}
+
+/// The shape map of a call to the builtin `callee` with `args`
+/// ([`Builtin::shape_map_at`]), except that a row that builds its result from
+/// a name (`bytes(s)`) states nothing. Read from a name, `bytes` proved 9
+/// more static rows, run 342 times in all, for 1.6% more `elide: summaries`
+/// allocations on the site export; from a String literal (`bytes("..")`) it
+/// costs none.
+pub fn shape_map(callee: &str, args: &[(crate::core::Arg, Capability)]) -> ShapeMap {
+    use crate::core::{Arg, Val};
+    let Some(row) = builtin(callee) else {
+        return ShapeMap::Unknown;
+    };
+    match (&row.spec, args.first()) {
+        (Some(Spec::Builds(_)), Some((Arg::Val(Val::Name(_)) | Arg::Place(_), _))) => {
+            ShapeMap::Unknown
+        }
+        _ => row.shape_map_at(args.len()),
+    }
 }
 
 /// One builtin, keyed by the name a call site carries. The checker's contract,
@@ -351,12 +380,14 @@ pub struct Builtin {
     pub gen_route: Option<&'static str>,
     /// Hover and completion text, under the method's spelling.
     pub hover: Option<String>,
-    /// [`ShapeMap::Unknown`] for a row that neither takes its receiver
-    /// ([`Spec::Rebuilds`]) nor shrinks it ([`Spec::Removes`]), except a row
-    /// that builds its result from its first operand (`bytes`), which states
-    /// the result's positions against the operand's. Read it through
-    /// [`Builtin::shape_map_at`].
-    pub shape_map: ShapeMap,
+    /// The shape map of a row whose declaration in `std/methods` states
+    /// none ([`flows`]); [`ShapeMap::Unknown`] for any other row. No clause
+    /// states [`ShapeMap::Appends`], [`ShapeMap::SwapsOut`] or
+    /// [`ShapeMap::Writes`], which take a term for an array's tail or for an
+    /// array with one element replaced, nor a shape of `copy` or `bytes`,
+    /// which no declaration in `std/methods` types. Read it through
+    /// [`Builtin::shape`].
+    shape_map: ShapeMap,
     /// The operand counts a call admits, checked before anything types it.
     pub arity: Option<Arity>,
     /// How the checker types a call's operands and result from this row
@@ -463,13 +494,20 @@ fn b(name: &'static str) -> Builtin {
 }
 
 impl Builtin {
-    /// [`Builtin::shape_map`] for a call with `args` operands. It states the
+    /// The row's shape map: what the clause of its declaration in
+    /// `std/methods` states ([`flows`]), else the row's own.
+    pub fn shape(&self) -> ShapeMap {
+        let mut stated = flows(self.name).iter().filter_map(|f| ShapeMap::of(*f));
+        stated.next().unwrap_or(self.shape_map)
+    }
+
+    /// [`Builtin::shape`] for a call with `args` operands. It states the
     /// call at its signature's arity; any other arity (`bytes(s, from, to)`)
     /// states nothing.
     pub fn shape_map_at(&self, args: usize) -> ShapeMap {
         match &self.sig {
             Some(f) if f.params.len() != args => ShapeMap::Unknown,
-            _ => self.shape_map,
+            _ => self.shape(),
         }
     }
 
@@ -689,8 +727,7 @@ fn table() -> Vec<Builtin> {
             ))
             .method("push", &[Array, SmallArray])
             .spec(Spec::Rebuilds)
-            .hover("array.push(value) -> Array<T> \u{2014} append to a growable array; a statement writes the result back through the receiver")
-            .resizes(ShapeMap::Pushes(1)),
+            .hover("array.push(value) -> Array<T> \u{2014} append to a growable array; a statement writes the result back through the receiver"),
         // The builtin containers' `place at` / `place atSet`. The body names no
         // type, so one pair serves every container and each backend types
         // [`ELEM`] itself; the `Unit` types are inert. `xs[i]` is `@at` too, and
@@ -717,8 +754,7 @@ fn table() -> Vec<Builtin> {
             .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[]))
             .method("pop", &[Array, SmallArray])
             .spec(Spec::Removes)
-            .hover("array.pop() -> Option<T> \u{2014} remove and return the last element (None if empty)")
-            .resizes(ShapeMap::DropsLast),
+            .hover("array.pop() -> Option<T> \u{2014} remove and return the last element (None if empty)"),
         b("@swapRemove")
             .takes(&[2], |_, _, got| rule!(SwapRemoveArity, got = got.saturating_sub(1)))
             .sig(row(
@@ -760,8 +796,7 @@ fn table() -> Vec<Builtin> {
             ))
             .method("reserve", &[Array])
             .spec(Spec::Rebuilds)
-            .hover("array.reserve(n) -> Array<T> \u{2014} make room for n more elements ahead of time, so a known-size build is one allocation")
-            .resizes(ShapeMap::Same),
+            .hover("array.reserve(n) -> Array<T> \u{2014} make room for n more elements ahead of time, so a known-size build is one allocation"),
         // `clear` releases each element and keeps the buffer for the next fill.
         // `append` moves its argument's elements in, and `copyFrom` overwrites
         // the receiver's with copies of its argument's, reusing the buffer.
@@ -769,8 +804,7 @@ fn table() -> Vec<Builtin> {
             .sig(row("@clear", &["T"], &[("self", Read, arr(t()))], arr(t()), &[]))
             .method("clear", &[Array])
             .spec(Spec::Rebuilds)
-            .hover("array.clear() -> Array<T> \u{2014} release every element and set the length to zero, keeping the buffer for the next fill")
-            .resizes(ShapeMap::Empties),
+            .hover("array.clear() -> Array<T> \u{2014} release every element and set the length to zero, keeping the buffer for the next fill"),
         b("@append")
             .sig(row(
                 "@append",
@@ -793,8 +827,7 @@ fn table() -> Vec<Builtin> {
             ))
             .method("copyFrom", &[Array])
             .spec(Spec::Rebuilds)
-            .hover("array.copyFrom(src) -> Array<T> \u{2014} release the elements and refill the buffer with copies of `src`'s")
-            .resizes(ShapeMap::CopiesFrom(1)),
+            .hover("array.copyFrom(src) -> Array<T> \u{2014} release the elements and refill the buffer with copies of `src`'s"),
         b("@toArray")
             .takes(&[1], takes_none)
             .method("toArray", &[SmallArray])
@@ -871,7 +904,7 @@ fn table() -> Vec<Builtin> {
             .method("copy", &[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
-            .resizes(ShapeMap::Same)
+            .resizes(ShapeMap::Copies(0))
             .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it; deep and structural. A handle copies as the value it is, so the copy names the same thing"),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
         b("@tally")
@@ -984,7 +1017,7 @@ fn table() -> Vec<Builtin> {
             )
             .stops(1)
             .indexes(Indexes::Bytes)
-            .resizes(ShapeMap::Same),
+            .resizes(ShapeMap::Copies(0)),
         // A String cut from a String at two character boundaries is valid UTF-8
         // with no NUL, so the copy runs no check. The range is the `bytes`
         // row's check; a cut on a continuation byte is `None`. `std/strpred`'s
@@ -1088,10 +1121,7 @@ fn table() -> Vec<Builtin> {
             .home("std/stream")
             .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
         b("@pull").spec(Spec::Pulls),
-        // The parts' lengths add up to the growth, which no one operand states.
-        b("@strAppend")
-            .spec(Spec::Rebuilds)
-            .resizes(ShapeMap::Extends),
+        b("@strAppend").spec(Spec::Rebuilds),
         // String `a + b` keys its operands' releases at this row, and an
         // interpolation each of its pieces at `a`.
         b("@concat").fresh().spec(Spec::Joins).sig(row(
@@ -1310,7 +1340,8 @@ pub type Resize = ((Option<i64>, Option<i64>), (i64, Option<i64>));
 /// compile with a push.
 pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
     let mut rows = resizes::RESIZES.iter();
-    rows.find(|(n, ..)| *n == internal).map(|(_, c, _)| *c)
+    let cases = rows.find(|(n, ..)| *n == internal).map(|(_, c, _)| *c);
+    cases.filter(|c| !c.is_empty())
 }
 
 /// What the clause of the builtin `internal`'s method in `std/methods`
@@ -1643,7 +1674,10 @@ mod tests {
     #[test]
     fn the_method_resizes_are_fresh() {
         let names: Vec<&str> = methods().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["push", "pop", "swapRemove"]);
+        assert_eq!(
+            names,
+            ["push", "pop", "swapRemove", "reserve", "clear", "copyFrom"]
+        );
         let mut fresh = String::from(HEADER);
         for f in methods() {
             let row = method_builtin(&f.name).expect("a method spelling");
@@ -1655,18 +1689,20 @@ mod tests {
             let one = |c: usize| move |d: usize| d == c;
             let shift =
                 |c: usize| (e.grows(0, length, &one(c))).or_else(|| e.moves(0, length, &one(c)));
+            // A clause that states no shift of the receiver's length in some
+            // case states none (`clear`, `copyFrom`): a flow states the length.
             let cases: Vec<String> = (0..e.cases())
-                .map(|c| {
-                    format!(
-                        "({:?}, {:?})",
-                        e.needs(c, 0, length),
-                        shift(c).expect("a shift")
-                    )
-                })
-                .collect();
+                .map(|c| Some(format!("({:?}, {:?})", e.needs(c, 0, length), shift(c)?)))
+                .collect::<Option<_>>()
+                .unwrap_or_default();
             let flows: Vec<String> = (crate::core::check::flows(f, &decls, &orders).iter())
                 .map(|f| format!("super::Flow::{f:?}"))
                 .collect();
+            assert!(
+                !(cases.is_empty() && flows.is_empty()),
+                "`{}` states nothing the prover reads",
+                f.name
+            );
             fresh += &format!(
                 "    ({row:?}, &[{}], &[{}]),\n",
                 cases.join(", "),
@@ -1887,12 +1923,13 @@ mod tests {
                     .as_ref()
                     .and_then(|f| f.params.first())
                     .is_some_and(|p| matches!(p.ty, Type::Array(_)));
-            // `bytes` states its result's positions against its operand's,
-            // and `@strAppend`, with no `sig`, its String receiver's.
-            let states = ["bytes", "@strAppend"].contains(&b.name);
+            // `bytes` states its result's positions against its operand's.
+            // A row that states a shape in `std/methods` states none itself.
+            let states = b.name == "bytes";
+            assert!(flows(b.name).is_empty() || b.shape_map == ShapeMap::Unknown);
             assert_eq!(
                 resizes || b.spec == Some(Spec::OwnType) || states,
-                b.shape_map != ShapeMap::Unknown,
+                b.shape() != ShapeMap::Unknown,
                 "`{}` resizes an array: {resizes}",
                 b.name
             );

@@ -4632,7 +4632,7 @@ impl<'a> Builder<'a> {
     /// refused elsewhere (the checker's `mut_array_receiver`,
     /// [`crate::typed::stores`]).
     fn shrink_of(&self, name: &str, args: &[Expr], line: usize) -> Option<Said> {
-        let shrinking = prelude::builtin(name).map(|b| b.shape_map);
+        let shrinking = prelude::builtin(name).map(|b| b.shape());
         if !matches!(
             shrinking,
             Some(prelude::ShapeMap::DropsLast | prelude::ShapeMap::SwapsOut(_))
