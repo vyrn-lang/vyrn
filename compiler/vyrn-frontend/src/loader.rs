@@ -1213,11 +1213,16 @@ pub const RUNTIME_SPEC: &str = "std/runtime";
 pub const MEM_SPEC: &str = "std/mem";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
-/// runtime fence, or `std/methods`, which only `prelude::resizes` reads.
-/// Listings for readers (`vyrn doc --std`, the site's reference) leave these
-/// modules out; one predicate keeps the fence and the listings in agreement.
+/// runtime fence, `std/methods` and `std/builtins`, which only the tables
+/// `prelude::resizes` and `prelude::BUILT_IN` read, and `std/map`, a home
+/// that exports nothing. Listings for readers (`vyrn doc --std`, the site's
+/// reference) leave these modules out; one predicate keeps the fence and the
+/// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
-    spec == MEM_SPEC || spec == RUNTIME_SPEC || spec == METHODS_SPEC
+    matches!(
+        spec,
+        MEM_SPEC | RUNTIME_SPEC | METHODS_SPEC | "std/builtins" | "std/map"
+    )
 }
 
 /// The module of the builtins' method declarations ([`is_fenced`]).
@@ -6728,6 +6733,13 @@ fn link(
                 errors.push(load_error(&m.key, root_key, t.line, rule));
             }
         }
+        let members = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+        for f in members.filter(|f| f.is_intrinsic) {
+            if outside_std() {
+                let rule = rule!(IntrinsicOutsideStd, name = f.name);
+                errors.push(load_error(&m.key, root_key, f.line, rule));
+            }
+        }
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic) {
             if outside_std() {
                 let rule = rule!(IntrinsicOutsideStd, name = f.name);
@@ -7233,7 +7245,7 @@ fn link(
             extra_fns.extend(p.functions);
             extra_protocols.extend(p.protocols);
             extra_contracts.extend(p.contracts);
-            extra_impls.extend(p.impls);
+            extra_impls.extend(p.impls.into_iter().filter(|i| !i.is_built_in()));
             extra_globals.extend(p.globals);
         }
     }
@@ -7269,6 +7281,7 @@ fn link(
     }
     program.protocols.extend(extra_protocols);
     program.contracts.extend(extra_contracts);
+    program.impls.retain(|i| !i.is_built_in());
     program.impls.extend(extra_impls);
     // Init order: `modules` pushes each module after its imports and
     // the root last, so `extra_globals` is already post-order over the import

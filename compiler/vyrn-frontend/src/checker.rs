@@ -652,9 +652,9 @@ fn check_accum_inner(
     };
     for imp in &program.impls {
         let mark = out.len();
-        // An impl of what the language defines is refused whole, below, and
-        // its members are not compared.
-        let defined = crate::types::language_defines(&imp.protocol, &imp.ty);
+        // An impl of what std implements for a built-in type is refused whole,
+        // below, and its members are not compared.
+        let defined = crate::prelude::built_in(&imp.protocol, &imp.ty);
         let decl = protocol_decl(&imp.protocol).filter(|_| !defined);
         // The impl binds exactly the associated types the protocol declares,
         // each by `type A = ..` or by a member whose declaration names it; the

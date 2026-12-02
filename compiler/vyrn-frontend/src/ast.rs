@@ -1000,6 +1000,12 @@ pub struct ImplBlock {
 }
 
 impl ImplBlock {
+    /// Whether the machine supplies a member: a built-in type's impl in its
+    /// std home, which the link drops and `prelude::BUILT_IN` states.
+    pub fn is_built_in(&self) -> bool {
+        (self.methods.iter().chain(&self.places)).any(|f| f.is_intrinsic)
+    }
+
     /// Returns the `impl` keyword's column span, or `(0, 0)` (the whole line)
     /// for a synthesized block.
     pub fn head_span(&self) -> (usize, usize) {
