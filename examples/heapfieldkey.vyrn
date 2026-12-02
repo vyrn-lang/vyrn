@@ -1,5 +1,4 @@
 // Refused on purpose: a `Map` key with a heap field.
-import { Hashable } from "std/hash"
 
 type Tag = { name: String, n: Int64 }
 

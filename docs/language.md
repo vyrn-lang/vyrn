@@ -197,7 +197,7 @@ let ada = scores["ada"]    // Option<Int64>
 - `m[k]` answers `Option<V>`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key is a `String`, an `Int64`, or a user type with no heap that declares `impl Hashable` (from `std/hash`): a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
+- A key is a `String`, an `Int64`, or a user type with no heap that declares `impl Hashable`: a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
@@ -567,7 +567,7 @@ A refutable `let` binds a variant's payloads in the enclosing scope, and traps w
 ## Failure
 
 - `expr?` on an `Option` or `Result` yields the success payload, or returns the `None` or `Err` from the enclosing function. The function must return the same kind: `?` on a `Result` in a function that returns `Option` is refused. The failure is returned whole, so there is no error conversion.
-- `?` on any other enum resolves through `Fallible` from `std/fallible`: the impl says whether a value is a success and how to read the success payload. The failing value reaches the caller unchanged.
+- `?` on any other enum resolves through `Fallible`: the impl says whether a value is a success and how to read the success payload. The failing value reaches the caller unchanged.
 - `a ?? b` yields `a`'s success payload, or `b`. It works on `Option` and `Result`, and `b` may be `panic(..)`.
 - `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
@@ -622,7 +622,7 @@ fn label<T: Pretty>(x: T) -> String {
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares `Show`, `Owned`, `MustUse`, `Hashable` and `Fallible`, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. An impl of `Copy`, `Index` or `Iterate` is checked for each member's receiver and parameter capabilities only, because its members' types are the impl's own and `Index`'s members are each optional.
 
-An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. The language renders every scalar and iterates and indexes `String`, `Array` and `Map`, so `impl Show` for a scalar and `impl Iterate` or `impl Index` for one of those three is refused.
+An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. The language renders every scalar and iterates and indexes `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, so `impl Show` for a scalar and `impl Iterate` or `impl Index` for one of those three is refused.
 
 | Protocol | Members | Effect |
 |---|---|---|

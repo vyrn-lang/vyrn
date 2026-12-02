@@ -249,35 +249,10 @@ pub fn impl_method_member(name: &str) -> Option<&str> {
     rest.rsplit_once('$').map(|(_, m)| m)
 }
 
-/// The protocol `?` resolves through for an operand that is neither `Option`
-/// nor `Result`. The compiler knows these protocol names and their
-/// method names only, so a bare file with no std can declare one itself.
-/// `Option` and `Result` do not route through it: `?` on a `Result` must check
-/// the error type, which `Fallible` cannot state, and they lower to an inline
-/// tag test.
-pub const FALLIBLE: &str = "Fallible";
-
-/// The protocol through which a type says how it is released.
-pub const OWNED: &str = "Owned";
-
-pub const OWNED_RELEASE: &str = "release";
-
-/// The protocol through which a type says a value must be disposed of by name,
-/// the obligation `Stream` has. It declares no methods: the release
-/// is [`OWNED`]'s. It differs from `consume`, which is a calling convention,
-/// not an obligation on a type.
-pub const MUST_USE: &str = "MustUse";
-
 /// The protocol through which a type overrides the structural `x.copy()`.
 pub const COPY: &str = "Copy";
 
 pub const COPY_COPY: &str = "copy";
-
-/// The protocol through which a type says how it renders as text. The
-/// language renders a scalar ([`renders`]), so no impl may.
-pub const SHOW: &str = "Show";
-
-pub const SHOW_SHOW: &str = "show";
 
 /// Whether the language renders `t` itself; such a type never reaches
 /// [`show_dispatch`].
@@ -309,7 +284,8 @@ pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<Strin
     if renders(base) {
         return None;
     }
-    impls.method(SHOW, written, SHOW_SHOW)
+    use crate::prelude::Role::Show;
+    impls.method(Show.name(), written, Show.member(0))
 }
 
 /// The protocol through which a user container is iterated by `for x in xs`:
@@ -320,11 +296,13 @@ const ITERATE: &str = "Iterate";
 const INDEX: &str = "Index";
 
 /// Whether the language defines `protocol` for `ty`, so no impl may: it renders
-/// every scalar, and iterates and indexes `String`, `Array` and `Map`.
+/// every scalar, iterates and indexes a `String` and every array, and indexes
+/// a `Map`. `for` over a `Map` is refused, so it does not iterate one.
 pub fn language_defines(protocol: &str, ty: &Type) -> bool {
     match protocol {
-        SHOW => renders(ty),
-        ITERATE | INDEX => matches!(ty, Type::Str | Type::Array(_) | Type::Map(..)),
+        _ if protocol == crate::prelude::Role::Show.name() => renders(ty),
+        ITERATE => ty.is_seq() || *ty == Type::Str,
+        INDEX => ty.is_seq() || matches!(ty, Type::Str | Type::Map(..)),
         _ => false,
     }
 }
@@ -357,9 +335,6 @@ pub const KNOWN_PROTOCOLS: &[(&str, &[(&str, Capability, &[Capability])])] = &[
         ],
     ),
 ];
-
-/// The protocol that admits a user type as a `Map` key.
-pub const HASHABLE: &str = "Hashable";
 
 /// Returns the `impl Iterate` of `ty`, its flattened `size` name and its
 /// `place nth`, or `None` unless the impl has both.

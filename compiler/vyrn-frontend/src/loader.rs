@@ -1037,11 +1037,13 @@ fn foreign_kernel_impls(
     spellings: &Spellings,
     opts: &LoadOptions,
 ) -> Vec<Diagnostic> {
-    use crate::types::{COPY, MUST_USE, OWNED};
+    use crate::prelude::Role::{MustUse, Owned};
+    use crate::types::COPY;
+    let (must_use, owned) = (MustUse.name(), Owned.name());
     let mut out = Vec::new();
     for m in modules {
         let kernel =
-            (m.program.impls.iter()).filter(|i| [MUST_USE, OWNED, COPY].contains(&&*i.protocol));
+            (m.program.impls.iter()).filter(|i| [must_use, owned, COPY].contains(&&*i.protocol));
         for imp in kernel {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             let Some(key) = crate::types::type_key(ty) else {
@@ -1061,7 +1063,7 @@ fn foreign_kernel_impls(
             let mut d = load_error(&m.key, &spellings.root, imp.line, rule);
             d.speak(spellings);
             out.push(d.with_note(format!(
-                "the kernel reads a type's `{MUST_USE}`, `{OWNED}` and `{COPY}` in every body \
+                "the kernel reads a type's `{must_use}`, `{owned}` and `{COPY}` in every body \
                  that holds it, so only the type's own module may declare them"
             )));
         }

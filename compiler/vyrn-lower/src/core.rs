@@ -923,15 +923,16 @@ fn unbound(
     sp: &Speech,
 ) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
-    use vyrn_frontend::types::{self, SHOW};
+    use vyrn_frontend::types;
     let impls = &program.impls;
+    let show = vyrn_frontend::prelude::Role::Show.name();
     let decls = own.proto.types();
     let fails = |t: &Type, bound: &str| {
         let base = types::resolved(t, decls);
         match bound {
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
-            SHOW => match &*base {
-                Type::Param(p) => !outer.get(p).is_some_and(|bs| bs.iter().any(|b| b == SHOW)),
+            _ if bound == show => match &*base {
+                Type::Param(p) => !outer.get(p).is_some_and(|bs| bs.iter().any(|b| b == show)),
                 _ => !types::renders(&base) && types::show_dispatch(impls, t, &base).is_none(),
             },
             _ => false,
@@ -7099,13 +7100,14 @@ impl<'a> Builder<'a> {
         let Some(key) = vyrn_frontend::types::type_key(&ity) else {
             return gap("a `?` on a type with no impl key", line);
         };
-        let method = |m: &str| {
-            vyrn_frontend::types::impl_method_name(vyrn_frontend::types::FALLIBLE, &key, m)
+        let fallible = vyrn_frontend::prelude::Role::Fallible;
+        let method = |m: usize| {
+            vyrn_frontend::types::impl_method_name(fallible.name(), &key, fallible.member(m))
         };
-        let success = method("success");
+        let (success, is_success_name) = (method(1), method(0));
         let (Some(imp), Some(is_success), Some(success_id)) = (
-            self.program.impls.get(vyrn_frontend::types::FALLIBLE, &key),
-            self.fn_id(&method("isSuccess")),
+            self.program.impls.get(fallible.name(), &key),
+            self.fn_id(&is_success_name),
             self.fn_id(&success),
         ) else {
             return gap("a `?` on a type with no `Fallible` impl", line);
@@ -7117,9 +7119,9 @@ impl<'a> Builder<'a> {
             held,
             Rhs::Call {
                 solved: self
-                    .impl_args(imp, &method("isSuccess"), &ity)
+                    .impl_args(imp, &is_success_name, &ity)
                     .unwrap_or_default(),
-                callee: method("isSuccess"),
+                callee: is_success_name,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
                 write_back: false,
                 kind: Callee::Fn(is_success),
@@ -7474,7 +7476,7 @@ impl<'a> Builder<'a> {
             out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
             kind = Callee::Value(n);
             vec![Capability::Read; args.len()]
-        } else if name == vyrn_frontend::types::SHOW_SHOW && self.renders(args) {
+        } else if name == vyrn_frontend::prelude::Role::Show.member(0) && self.renders(args) {
             // `x.show()` where the language renders `x` and no impl does is
             // `x.toString()` (decided 2026-11-27 by the user).
             return self.call("@str", args, line, ret, dest, out);
@@ -7739,13 +7741,14 @@ impl<'a> Builder<'a> {
     /// selected here: a type the language renders (`types::renders`), or a
     /// type parameter bounded by `Show`, whose instance selects.
     fn renders(&self, args: &[Expr]) -> bool {
-        use vyrn_frontend::types::{renders, resolved, SHOW};
+        use vyrn_frontend::types::{renders, resolved};
+        let show = vyrn_frontend::prelude::Role::Show.name();
         let [recv] = args else {
             return false;
         };
         if let Some(Type::Param(t)) = node_ty(self.own, recv.id()) {
             let bounds = self.bounds.and_then(|b| b.get(&t));
-            return bounds.is_some_and(|bs| bs.iter().any(|b| b == SHOW));
+            return bounds.is_some_and(|bs| bs.iter().any(|b| b == show));
         }
         let decls = self.proto.types();
         self.ty_of(recv)

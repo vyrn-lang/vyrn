@@ -939,7 +939,7 @@ examples/recordorder.vyrn	arrays	yes	no, `xs` is Array<A>, not an integer, Bool 
 examples/recordorder.vyrn	first	yes	no, `bs` is Array<B>, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	lookup	yes	no, `m` is Map<String, B>, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	firstKey	yes	no, its effect set is alloc
-examples/recordorder.vyrn	make	yes	no, the value of line 84 is A, not an integer, Bool or a read array of one
+examples/recordorder.vyrn	make	yes	no, the value of line 83 is A, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	callMake	no, it calls a function value	no, it is not trap-free
 examples/recordorder.vyrn	callShow	no, it calls a function value	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	showInt	yes	no, its effect set is alloc, write-output

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::own::{DropKind, Linear};
+use crate::prelude::Role;
 use crate::types::Decls;
 
 /// The `Owned` protocol: how a type is released, answered only here. The
@@ -42,16 +43,13 @@ impl Owned {
         let impls = program
             .impls
             .iter()
-            .filter(|i| i.protocol == crate::types::OWNED)
+            .filter(|i| i.protocol == Role::Owned.name())
             // A generic head is keyed by its type constructor (`Slots`); each
             // drop site solves the instance from the binding's type.
             .filter_map(|i| crate::types::type_key(&i.ty))
             .map(|k| {
-                let m = crate::types::impl_method_name(
-                    crate::types::OWNED,
-                    &k,
-                    crate::types::OWNED_RELEASE,
-                );
+                let m =
+                    crate::types::impl_method_name(Role::Owned.name(), &k, Role::Owned.member(0));
                 (k, m)
             })
             .collect();
@@ -62,15 +60,13 @@ impl Owned {
             linear: program
                 .impls
                 .iter()
-                .filter(|i| i.protocol == crate::types::MUST_USE)
+                .filter(|i| i.protocol == Role::MustUse.name())
                 .filter_map(|i| crate::types::type_key(&i.ty))
                 .collect(),
             types: std::sync::Arc::new(crate::types::decl_map(program)),
             params_own: false,
             generic: (program.impls.iter())
-                .filter(|i| {
-                    i.protocol == crate::types::OWNED && crate::types::mentions_param(&i.ty)
-                })
+                .filter(|i| i.protocol == Role::Owned.name() && crate::types::mentions_param(&i.ty))
                 .filter_map(|i| crate::types::type_key(&i.ty))
                 .collect(),
         }

@@ -1,5 +1,4 @@
 // Refused on purpose: a payload-bearing enum as a `Map` key.
-import { Hashable } from "std/hash"
 
 type Shape = enum {
     Dot,

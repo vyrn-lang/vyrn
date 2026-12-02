@@ -7,7 +7,6 @@
 
 use crate::ast::{Speech, Spellings, Type};
 use crate::diagnostics::menu;
-use crate::types::{FALLIBLE, SHOW, SHOW_SHOW};
 
 const HINT: &str = "generators run at compile time: they may not use `extern`, \
                     module state, `print`, `writeFile`, `readLine`, `args`, \
@@ -453,7 +452,7 @@ rules! {
         but it returns {ret}";
     TryOperand { other }
         "`?` needs an Option, a Result, or a type that implements \
-        `{FALLIBLE}`, found {other}";
+        `Fallible`, found {other}";
     TryFallibleReturn { other, ret }
         "`?` propagates the whole {other}, but the function \
         returns {ret}";
@@ -617,7 +616,7 @@ rules! {
     ValueType { t } "`value` boxes an Int64, Bool, or String, found {t}";
     ValueTypeNoShow { t, key }
         "`value` boxes an Int64, Bool, or String, found {t}: say how it renders \
-        with `impl {SHOW} for {key}`";
+        with `impl Show for {key}`";
     ListType { other } "`@list` needs an Array, found {other}";
     SomePayload { aty, want } "`Some` payload is {aty} but Option<{want}> was expected";
     InferVariant { name }
@@ -868,7 +867,7 @@ rules! {
         literals, operators, built-ins, and functions imported from another \
         module (whose state initializes first)";
     ShowReturnsString { ret }
-        "`{SHOW}`'s `{SHOW_SHOW}` must hand back a String to render through, found {ret}";
+        "`Show`'s `show` must hand back a String to render through, found {ret}";
     ExternConsume { func, param }
         "extern fn `{func}` parameter `{param}` may not be `consume`: the caller \
         across this boundary is JS, and it releases the String when the \
@@ -882,7 +881,7 @@ rules! {
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
-        renders with `impl {SHOW} for {key}`";
+        renders with `impl Show for {key}`";
     LambdaAssignsCapture { name, line }
         "a lambda captures by read; it cannot assign to the captured \
         binding `{name}` (line {line})";

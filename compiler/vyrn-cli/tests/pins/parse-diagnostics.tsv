@@ -1077,10 +1077,10 @@ compiler/vyrn-cli/tests/shapes/a-logger-and-a-level-below-the-threshold.vyrn	0	c
 compiler/vyrn-cli/tests/shapes/a-made-layout-the-statement-does-not-bind.vyrn	0	cbf29ce484222325	20	16	dd736196fde4cacc
 compiler/vyrn-cli/tests/shapes/a-map-key-read-of-a-layout-value.vyrn	0	cbf29ce484222325	20	16	5a16ee4c28ef3044
 compiler/vyrn-cli/tests/shapes/a-map-key-read-the-rows-carry.vyrn	0	cbf29ce484222325	20	17	1d19e49024dbc3a8
-compiler/vyrn-cli/tests/shapes/a-map-keyed-by-a-record-or-an-enum-the-rows-carry.vyrn	0	cbf29ce484222325	20	18	9ef9a65c0033e341
+compiler/vyrn-cli/tests/shapes/a-map-keyed-by-a-record-or-an-enum-the-rows-carry.vyrn	0	cbf29ce484222325	20	18	3e0e1b7101d6820f
 compiler/vyrn-cli/tests/shapes/a-map-literal-of-layout-values-the-rows-carry.vyrn	0	cbf29ce484222325	20	19	d0804fcbc949e4f4
 compiler/vyrn-cli/tests/shapes/a-map-name-stored-into-looked-up-passed-and-moved.vyrn	0	cbf29ce484222325	20	15	98d616a82854b6a6
-compiler/vyrn-cli/tests/shapes/a-map-of-a-packed-key-and-a-string-value.vyrn	0	cbf29ce484222325	20	16	23459babcafde678
+compiler/vyrn-cli/tests/shapes/a-map-of-a-packed-key-and-a-string-value.vyrn	0	cbf29ce484222325	20	17	2dc8e6e2ea980b99
 compiler/vyrn-cli/tests/shapes/a-map-removal-the-rows-carry.vyrn	0	cbf29ce484222325	20	19	e0177432f778d652
 compiler/vyrn-cli/tests/shapes/a-map-tally-the-rows-carry.vyrn	0	cbf29ce484222325	20	16	ce42d50d379449f2
 compiler/vyrn-cli/tests/shapes/a-map-tallybytes-the-rows-carry.vyrn	0	cbf29ce484222325	20	18	6e2777b687f26061
@@ -1270,8 +1270,8 @@ examples/eventloop.vyrn	0	cbf29ce484222325	20	19	528b7bcc1dbfe00c
 examples/excl_alias.vyrn	0	cbf29ce484222325	20	16	439828fc87d60db1
 examples/externdemo.vyrn	0	cbf29ce484222325	20	17	a2149f9b4a2e6b1d
 examples/externdemo2.vyrn	0	cbf29ce484222325	20	18	e913fe6ba33cb15f
-examples/fallible.vyrn	0	cbf29ce484222325	20	18	90a6476a7d118fc1
-examples/falliblegeneric.vyrn	0	cbf29ce484222325	20	17	394341382569fccd
+examples/fallible.vyrn	0	cbf29ce484222325	20	17	8400990d4fd06425
+examples/falliblegeneric.vyrn	0	cbf29ce484222325	20	16	c9fa817a62dc3539
 examples/fannkuch.vyrn	0	cbf29ce484222325	20	17	bb3b2d0bbe8ac205
 examples/fannkuchperm.vyrn	0	cbf29ce484222325	20	19	492cbaf79ae851b6
 examples/fanout.vyrn	0	cbf29ce484222325	20	17	a5919c6256933c62
@@ -1306,7 +1306,7 @@ examples/gentable.vyrn	0	cbf29ce484222325	20	19	e5aca0ddd0462822
 examples/gentablefail.vyrn	0	cbf29ce484222325	20	15	05a9a64cbb6ef641
 examples/graphql.vyrn	0	cbf29ce484222325	20	15	f259cc27d4dbc477
 examples/handlers.vyrn	0	cbf29ce484222325	20	17	a2c190e7941971fe
-examples/heapfieldkey.vyrn	0	cbf29ce484222325	20	18	1a3ddba29279d084
+examples/heapfieldkey.vyrn	0	cbf29ce484222325	20	16	4712a92cf55a58a9
 examples/heapkey.vyrn	0	cbf29ce484222325	20	16	e460eca8b6b4b6ba
 examples/herofield.vyrn	0	cbf29ce484222325	20	18	f3d8ca4f744b033e
 examples/htmlrefuse.vyrn	0	cbf29ce484222325	20	19	4e93dd9413db9cd0
@@ -1370,7 +1370,7 @@ examples/mallocround.vyrn	0	cbf29ce484222325	20	16	3953db75c3821f17
 examples/mandelbrot.vyrn	0	cbf29ce484222325	20	17	7117aafaf71ad282
 examples/map.vyrn	0	cbf29ce484222325	20	17	64150695e00510a6
 examples/mapdemo.vyrn	0	cbf29ce484222325	20	16	0512729226eaf419
-examples/mapkey.vyrn	0	cbf29ce484222325	20	18	0a1ddbb7bffe2add
+examples/mapkey.vyrn	0	cbf29ce484222325	20	17	af789299be3c94e2
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
 examples/matchown.vyrn	0	cbf29ce484222325	20	18	9bdf1f2e6452b477
@@ -1402,7 +1402,7 @@ examples/pages/users/[id].vyrn	0	cbf29ce484222325	20	18	63dd6458a193d1b3
 examples/pagesdemo.vyrn	0	cbf29ce484222325	20	17	b17e68844ddb19b4
 examples/part_of_a_temporary.vyrn	0	cbf29ce484222325	20	20	9d1fc421403b26ef
 examples/patchdemo.vyrn	0	cbf29ce484222325	20	19	775616f6d328241f
-examples/payloadkey.vyrn	0	cbf29ce484222325	20	17	276ba18b112c1320
+examples/payloadkey.vyrn	0	cbf29ce484222325	20	19	92abfa82ef5c487f
 examples/permute.vyrn	0	cbf29ce484222325	20	16	bf0ab8562551a5b4
 examples/pidigits.vyrn	0	cbf29ce484222325	20	17	c619121947c68cba
 examples/placeorder.vyrn	0	cbf29ce484222325	20	16	e5dd18bd4583beca
@@ -1424,7 +1424,7 @@ examples/recdepth.vyrn	0	cbf29ce484222325	20	14	427b7204a829ed7d
 examples/record.vyrn	0	cbf29ce484222325	20	16	5764682cf0f4cf8d
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	3a5faa102e892c62
 examples/record_width_slots.vyrn	0	cbf29ce484222325	20	17	5908c6b91da924fa
-examples/recordorder.vyrn	0	cbf29ce484222325	20	19	a3c02fb59c7b5804
+examples/recordorder.vyrn	0	cbf29ce484222325	20	18	ec51e638db5cd923
 examples/reflection.vyrn	0	cbf29ce484222325	20	19	15372dc86348d79f
 examples/refutablelet.vyrn	0	cbf29ce484222325	20	14	b65205e3bc86e2fe
 examples/regex.vyrn	0	cbf29ce484222325	20	18	9866de3676058034
@@ -1546,7 +1546,7 @@ site/app/facts.vyrn	0	cbf29ce484222325	20	16	0287a54c36388f80
 site/app/feed.vyrn	0	cbf29ce484222325	20	19	f08049a3669d0df3
 site/app/gensrc.vyrn	0	cbf29ce484222325	20	16	2e022b880d5d7ca9
 site/app/github.vyrn	0	cbf29ce484222325	20	19	d48e90b981d7afe0
-site/app/guide.vyrn	0	cbf29ce484222325	20	16	76d7fdd766bea3ba
+site/app/guide.vyrn	0	cbf29ce484222325	20	16	f1902d26b567a5d9
 site/app/guidecode.vyrn	0	cbf29ce484222325	20	19	503f2c539a23d05a
 site/app/history.vyrn	0	cbf29ce484222325	20	17	dfbae5be8fc5c077
 site/app/hl.vyrn	0	cbf29ce484222325	20	18	6d27c3e61d55874a
@@ -1568,7 +1568,7 @@ site/guide/capabilities.vyrn	0	cbf29ce484222325	20	17	09541d285a7cff31
 site/guide/cliargs.vyrn	0	cbf29ce484222325	20	17	8e299a05ffb2eced
 site/guide/closures.vyrn	0	cbf29ce484222325	20	14	bc39217cdd930ecb
 site/guide/enums.vyrn	0	cbf29ce484222325	20	20	6e86900eb623fc3a
-site/guide/fallible.vyrn	0	cbf29ce484222325	20	19	79a6bfae38e12413
+site/guide/fallible.vyrn	0	cbf29ce484222325	20	19	3cd72c651d552e75
 site/guide/firstfn.vyrn	0	cbf29ce484222325	20	16	ced891b32bcd8fbe
 site/guide/gentiny.vyrn	0	cbf29ce484222325	20	16	3414df0905b37921
 site/guide/genuse.vyrn	0	cbf29ce484222325	20	17	f0720dac5cb56deb
@@ -1599,13 +1599,12 @@ std/columns.vyrn	0	cbf29ce484222325	20	17	005b7e6b1787296b
 std/connect.vyrn	0	cbf29ce484222325	20	20	3daf157a944c16e9
 std/contract.vyrn	0	cbf29ce484222325	20	18	1abebfa8a31214b6
 std/diag.vyrn	0	cbf29ce484222325	20	16	3fa36158ae7ac275
-std/fallible.vyrn	0	cbf29ce484222325	20	11	dcf0d59b6fae7674
 std/fetch.vyrn	0	cbf29ce484222325	20	16	fc76477fc4521e3d
 std/fs.vyrn	0	cbf29ce484222325	20	20	0062c701945b7f8c
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	17	84aa938ae0b34cc2
 std/grammar.vyrn	0	cbf29ce484222325	20	16	81a7fc3fce15d192
 std/graphql.vyrn	0	cbf29ce484222325	20	18	d437ad238710a687
-std/hash.vyrn	0	cbf29ce484222325	20	17	fb6bd2be59aa3f8b
+std/hash.vyrn	0	cbf29ce484222325	20	13	9be6004e50b42570
 std/hints.vyrn	0	cbf29ce484222325	20	18	cfb41a16912068d5
 std/html.vyrn	0	cbf29ce484222325	20	17	7686cf4fa83db119
 std/http.editor.vyrn	0	cbf29ce484222325	20	14	a17c8a55c97c81ae
