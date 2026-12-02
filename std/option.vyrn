@@ -1,8 +1,25 @@
 /// Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
 /// a null.
 ///
-/// Every program names `Option`, `Some` and `None` without an import. `None`
-/// is tag 0 and `Some` tag 1, the order `?`, `??` and `if let` read.
+/// Every program names `Option`, `Some` and `None` without an import;
+/// `isSome` and `isNone` need one. `None` is tag 0 and `Some` tag 1, the
+/// order `?`, `??` and `if let` read.
 
 /// A `T`, or nothing.
 export type Option<T> = enum { None, Some(T) }
+
+/// Whether `o` is `Some`.
+export fn isSome<T>(o: Option<T>) -> Bool {
+    return match o {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Whether `o` is `None`.
+export fn isNone<T>(o: Option<T>) -> Bool {
+    return match o {
+        Some(_) => false,
+        None => true,
+    }
+}

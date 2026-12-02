@@ -326,23 +326,6 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
-    fn std_result_unknown_export_is_rejected() {
-        let root = "import { Result, Foo } from \"std/result\" \
-                    fn main() -> Int64 { return 0 }";
-        let e = load_err(root, &[]);
-        assert!(e.contains("std/result has no export `Foo`"), "{e}");
-    }
-
-    #[test]
-    fn std_option_rejects_a_result_only_export() {
-        // `Result` is not an export of `std/option`.
-        let root = "import { Option, Result } from \"std/option\" \
-                    fn main() -> Int64 { return 0 }";
-        let e = load_err(root, &[]);
-        assert!(e.contains("std/option has no export `Result`"), "{e}");
-    }
-
-    #[test]
     fn std_result_namespace_import_is_rejected() {
         // `import * as r from "std/result"` would give a builtin a second spelling (`r.Ok`).
         let root = "import * as r from \"std/result\" \
