@@ -661,11 +661,17 @@ fn check_accum_inner(
             .collect();
     for imp in &program.impls {
         let mark = out.len();
-        // The impl binds exactly the associated types the protocol declares.
-        // The parser has substituted them into the methods already.
-        if let Some(declared) = protocol_decls.get(imp.protocol.as_str()).map(|p| &p.assoc) {
+        // The impl binds exactly the associated types the protocol declares,
+        // each by `type A = ..` or by a member whose declaration names it; the
+        // parser has substituted the written ones into the methods already.
+        if let Some(p) = protocol_decls.get(imp.protocol.as_str()) {
+            let declared = &p.assoc;
             for name in declared.iter() {
-                if !imp.assoc.contains(name) {
+                let probe = HashMap::from([(name.clone(), Type::Unit)]);
+                let names = |t: &Type| crate::types::substitute(t, &probe) != *t;
+                let by_member =
+                    (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
+                if !imp.assoc.contains(name) && !by_member {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
