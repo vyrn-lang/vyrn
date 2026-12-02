@@ -633,18 +633,7 @@ fn check_accum_inner(
         .iter()
         .map(|f| (f.name.as_str(), &f.type_bounds))
         .collect();
-    // Protocol registries: each method name to its protocol and
-    // signature, and which (protocol, type key) pairs are implemented.
-    let mut protocol_methods: HashMap<&str, Vec<(&str, &MethodSig)>> = HashMap::new();
-    for p in crate::prelude::protocols(&program.protocols).chain(&program.protocols) {
-        for m in &p.methods {
-            // A projection requirement never dispatches as a method.
-            if m.result_cap.is_some() {
-                continue;
-            }
-            (protocol_methods.entry(&m.name).or_default()).push((&p.name, m));
-        }
-    }
+    let protocol_methods = ProtocolMethods::new(&program.protocols);
     // Projection names protocols declare, for refusing one on a bounded
     // receiver: a projection inlines, and a type variable has no body.
     let protocol_places: std::collections::HashSet<String> = program
@@ -654,21 +643,26 @@ fn check_accum_inner(
         .filter(|m| m.result_cap.is_some())
         .map(|m| m.name.clone())
         .collect();
-    let protocol_decls: HashMap<&str, &crate::ast::ProtocolDecl> =
-        (crate::prelude::protocols(&program.protocols))
-            .chain(&program.protocols)
-            .map(|p| (p.name.as_str(), p))
-            .collect();
+    // The declaration an impl of `name` conforms to: the program's own, or
+    // the prelude's it does not replace, parsed here on its first ask.
+    let protocol_decl = |name: &str| {
+        (program.protocols.iter().rev().find(|p| p.name == name)).or_else(|| {
+            crate::prelude::protocol_named(&program.protocols, name).map(crate::prelude::protocol)
+        })
+    };
     for imp in &program.impls {
         let mark = out.len();
+        // An impl of what the language defines is refused whole, below, and
+        // its members are not compared.
+        let defined = crate::types::language_defines(&imp.protocol, &imp.ty);
+        let decl = protocol_decl(&imp.protocol).filter(|_| !defined);
         // The impl binds exactly the associated types the protocol declares,
         // each by `type A = ..` or by a member whose declaration names it; the
         // parser has substituted the written ones into the methods already.
-        if let Some(p) = protocol_decls.get(imp.protocol.as_str()) {
+        if let Some(p) = decl {
             let declared = &p.assoc;
             for name in declared.iter() {
-                let probe = HashMap::from([(name.clone(), Type::Unit)]);
-                let names = |t: &Type| crate::types::substitute(t, &probe) != *t;
+                let names = |t: &Type| mentions_param(t, |n| n == name.as_str());
                 let by_member =
                     (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
                 if !imp.assoc.contains(name) && !by_member {
@@ -698,41 +692,58 @@ fn check_accum_inner(
         // Every method the protocol declares, against what the impl provides.
         // A bounded generic types `x.area()` from the protocol's signature, so
         // the impl must agree with it.
-        if let Some(p) = protocol_decls.get(imp.protocol.as_str()) {
+        if let Some(p) = decl {
             // A position naming an associated type is not compared: the impl's
             // methods hold the substituted binding, and `ImplBlock::assoc`
             // keeps only the names, so nothing here can prove them equal.
-            let probe: HashMap<String, Type> =
-                p.assoc.iter().map(|a| (a.clone(), Type::Unit)).collect();
             // Nor is a position naming `Self`: the protocol is already refused,
             // and every impl would repeat it.
-            let opaque =
-                |t: &Type| crate::types::substitute(t, &probe) != *t || type_mentions_self(t);
+            let opaque = |t: &Type| {
+                mentions_param(t, |n| p.assoc.iter().any(|a| a == n)) || type_mentions_self(t)
+            };
             for sig in &p.methods {
                 let want = || {
                     render_method_sig(&sig.name, sig.recv, &sig.params, &sig.param_caps, &sig.ret)
                 };
                 // Whether a provided method or projection agrees with the
-                // declaration, and how it reads. The receiver's type is the
-                // impl's head and is skipped; its capability is compared, or a
-                // `modify self` impl would mutate through a `self` borrow.
-                let provided = |f: &crate::ast::Function| {
+                // declaration. The receiver's type is the impl's head and is
+                // skipped; its capability is compared, or a `modify self` impl
+                // would mutate through a `self` borrow.
+                let recv_of = |f: &crate::ast::Function| {
+                    f.params.first().map_or(Capability::Read, |p| p.capability)
+                };
+                let agrees = |f: &crate::ast::Function| {
+                    let got = f.params.iter().skip(1);
+                    got.len() == sig.params.len()
+                        && (sig.ret == f.ret || opaque(&sig.ret))
+                        && recv_of(f) == sig.recv
+                        && std::iter::zip(got, std::iter::zip(&sig.params, &sig.param_caps))
+                            .all(|(g, (w, c))| g.capability == *c && (*w == g.ty || opaque(w)))
+                };
+                // How a disagreeing member reads, and the declaration as this
+                // impl binds it: a position naming an associated type reads
+                // the impl's type there.
+                let rendered = |f: &crate::ast::Function| {
                     let got: Vec<Type> = f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
                     let got_caps: Vec<Capability> =
                         f.params.iter().skip(1).map(|p| p.capability).collect();
-                    let recv = f
-                        .params
-                        .first()
-                        .map(|p| p.capability)
-                        .unwrap_or(Capability::Read);
-                    let agrees = got.len() == sig.params.len()
-                        && (sig.ret == f.ret || opaque(&sig.ret))
-                        && recv == sig.recv
-                        && got_caps == sig.param_caps
-                        && std::iter::zip(&sig.params, &got).all(|(w, g)| w == g || opaque(w));
+                    let bound = |w: &Type, g: Option<&Type>| match g {
+                        Some(g) if opaque(w) => g.clone(),
+                        _ => w.clone(),
+                    };
+                    let params: Vec<Type> = (sig.params.iter().enumerate())
+                        .map(|(i, w)| bound(w, got.get(i)))
+                        .collect();
+                    let want = render_method_sig(
+                        &sig.name,
+                        sig.recv,
+                        &params,
+                        &sig.param_caps,
+                        &bound(&sig.ret, Some(&f.ret)),
+                    );
                     (
-                        agrees,
-                        render_method_sig(&f.name, recv, &got, &got_caps, &f.ret),
+                        render_method_sig(&f.name, recv_of(f), &got, &got_caps, &f.ret),
+                        want,
                     )
                 };
                 if sig.result_cap.is_some() {
@@ -747,15 +758,15 @@ fn check_accum_inner(
                         ));
                         continue;
                     };
-                    let (agrees, got) = provided(f);
-                    if !agrees {
+                    if !agrees(f) {
+                        let (got, want) = rendered(f);
                         out.push(cerr_at!(
                             f.line,
                             f.name_span(),
                             ProjectionMismatchesProtocol,
                             name = f.name,
                             protocol = imp.protocol,
-                            want = want(),
+                            want,
                             got
                         ));
                     }
@@ -772,15 +783,15 @@ fn check_accum_inner(
                     ));
                     continue;
                 };
-                let (agrees, got) = provided(f);
-                if !agrees {
+                if !agrees(f) {
+                    let (got, want) = rendered(f);
                     out.push(cerr_at!(
                         f.line,
                         f.name_span(),
                         MethodMismatchesProtocol,
                         head = render_impl_head(imp),
                         protocol = imp.protocol,
-                        want = want(),
+                        want,
                         got
                     ));
                 }
@@ -831,31 +842,7 @@ fn check_accum_inner(
                     fix
                 ));
             }
-        } else if let Some((_, sigs)) = crate::types::KNOWN_PROTOCOLS
-            .iter()
-            .find(|(p, _)| *p == imp.protocol)
-        {
-            for f in imp.methods.iter().chain(imp.places.iter()) {
-                let Some((_, recv, caps)) = sigs.iter().find(|(m, ..)| *m == f.name) else {
-                    continue;
-                };
-                let got: Vec<Type> = f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
-                let got_caps: Vec<Capability> =
-                    f.params.iter().skip(1).map(|p| p.capability).collect();
-                let got_recv = f.params.first().map_or(Capability::Read, |p| p.capability);
-                if got_recv != *recv || got_caps != *caps {
-                    out.push(cerr_at!(
-                        f.line,
-                        f.name_span(),
-                        MethodMismatchesProtocol,
-                        head = render_impl_head(imp),
-                        protocol = imp.protocol,
-                        want = render_method_sig(&f.name, *recv, &got, caps, &f.ret),
-                        got = render_method_sig(&f.name, got_recv, &got, &got_caps, &f.ret)
-                    ));
-                }
-            }
-        } else {
+        } else if !defined && protocol_decl(&imp.protocol).is_none() {
             out.push(cerr_at!(
                 imp.line,
                 imp.head_span(),
@@ -885,7 +872,7 @@ fn check_accum_inner(
             }
         }
         match crate::types::type_key(&imp.ty) {
-            _ if crate::types::language_defines(&imp.protocol, &imp.ty) => out.push(cerr_at!(
+            _ if defined => out.push(cerr_at!(
                 imp.line,
                 imp.head_span(),
                 ImplLanguageDefines,
@@ -948,8 +935,7 @@ fn check_accum_inner(
         if out.len() > mark {
             in_bodies += out.len() - mark;
             if let Some(key) = crate::types::type_key(&imp.ty) {
-                let declared = protocol_decls
-                    .get(imp.protocol.as_str())
+                let declared = protocol_decl(&imp.protocol)
                     .into_iter()
                     .flat_map(|p| p.methods.iter().map(|m| &m.name));
                 for m in imp.methods.iter().map(|m| &m.name).chain(declared) {
@@ -1702,7 +1688,7 @@ struct Cx<'a> {
     /// Function name to (type parameter to bounds).
     all_bounds: &'a HashMap<&'a str, &'a HashMap<String, Vec<String>>>,
     /// Method name to (protocol, signature).
-    protocol_methods: &'a HashMap<&'a str, Vec<(&'a str, &'a MethodSig)>>,
+    protocol_methods: &'a ProtocolMethods<'a>,
     /// The declared protocols, the prelude's included.
     protocols: &'a [crate::ast::ProtocolDecl],
     spellings: &'a crate::ast::Spellings,
@@ -1740,6 +1726,67 @@ struct Cx<'a> {
 }
 
 /// One body's typing state over a [`Cx`], which it reads through `Deref`.
+/// Each protocol method's name to the protocols that declare it, with their
+/// signatures; a projection requirement never dispatches as a method. The
+/// program's own protocols are read at construction, and a prelude protocol is
+/// parsed on the first ask for one of its methods (`prelude::protocol`), so a
+/// compile parses only the protocols its program calls through.
+struct ProtocolMethods<'a> {
+    declared: &'a [crate::ast::ProtocolDecl],
+    own: HashMap<&'a str, Vec<(&'a str, &'a MethodSig)>>,
+}
+
+impl<'a> ProtocolMethods<'a> {
+    fn new(declared: &'a [crate::ast::ProtocolDecl]) -> Self {
+        let mut own: HashMap<&str, Vec<(&str, &MethodSig)>> = HashMap::new();
+        for p in declared {
+            for m in p.methods.iter().filter(|m| m.result_cap.is_none()) {
+                own.entry(&m.name).or_default().push((&p.name, m));
+            }
+        }
+        ProtocolMethods { declared, own }
+    }
+
+    /// Whether some protocol declares the method `name`, asked without a parse.
+    fn contains(&self, name: &str) -> bool {
+        self.own.contains_key(name) || crate::prelude::protocol_declares(self.declared, name)
+    }
+
+    /// Whether `name` is a protocol that declares a method.
+    fn names_protocol(&self, name: &str) -> bool {
+        (self.own.values()).any(|ps| ps.iter().any(|(p, _)| *p == name))
+            || crate::prelude::protocol_named(self.declared, name).is_some_and(|i| {
+                crate::prelude::PROTOCOLS[i]
+                    .members
+                    .iter()
+                    .any(|m| m.result_cap.is_none())
+            })
+    }
+
+    /// Each protocol that declares the method `name` and its signature: the
+    /// prelude's first, then the program's.
+    fn get(&self, name: &str) -> Vec<(&'a str, &'a MethodSig)> {
+        let prelude = (0..crate::prelude::PROTOCOLS.len())
+            .filter(|&i| {
+                let p = &crate::prelude::PROTOCOLS[i];
+                p.members
+                    .iter()
+                    .any(|m| m.name == name && m.result_cap.is_none())
+                    && crate::prelude::protocol_named(self.declared, p.name).is_some()
+            })
+            .map(crate::prelude::protocol);
+        let mut out: Vec<(&'a str, &'a MethodSig)> = prelude
+            .flat_map(|p| {
+                (p.methods.iter())
+                    .filter(|m| m.name == name && m.result_cap.is_none())
+                    .map(move |m| (p.name.as_str(), m))
+            })
+            .collect();
+        out.extend(self.own.get(name).into_iter().flatten().copied());
+        out
+    }
+}
+
 struct Checker<'a> {
     cx: &'a Cx<'a>,
     /// The function being checked ([`Checker::enter`]).
@@ -3058,10 +3105,7 @@ impl<'a> Checker<'a> {
                 t => matches!(t, Type::Order(_)),
             },
             // A user protocol: satisfied if the type implements it.
-            _ if self
-                .protocol_methods
-                .values()
-                .any(|entries| entries.iter().any(|(p, _)| *p == bound))
+            _ if self.protocol_methods.names_protocol(bound)
                 || self.impls.iter().any(|i| i.protocol == bound) =>
             {
                 self.declares_an_impl(ty, &base, bound)
@@ -5441,11 +5485,13 @@ impl<'a> Checker<'a> {
     /// Whether a call of `name` a protocol declares dispatches to the method
     /// rather than the function of that name: where no function has it, or
     /// written `recv.name(..)` in a module that reaches the protocol
-    /// ([`crate::ast::Spellings::reaches_method`]).
-    fn calls_method(&self, name: &str, dot: bool) -> bool {
-        self.protocol_methods.contains_key(name)
+    /// ([`crate::ast::Spellings::reaches_method`]) on a receiver whose type
+    /// answers it ([`crate::types::Impls::answers_dot`]); `recv` is `None`
+    /// where the receiver is not typed here.
+    fn calls_method(&self, name: &str, dot: bool, recv: Option<&Type>) -> bool {
+        self.protocol_methods.contains(name)
             && (self.sig(name).is_none()
-                || dot && {
+                || dot && recv.is_none_or(|t| self.impls.answers_dot(t, name)) && {
                     let here = self.frame.borrow();
                     (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
                 })
@@ -5467,13 +5513,14 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
-        let mut candidates = self.protocol_methods.get(name).cloned().unwrap_or_default();
+        let mut candidates = self.protocol_methods.get(name);
         let written = receiver_text(args.first());
         if let Some(p) = via {
             candidates.retain(|(q, _)| *q == p);
             if candidates.is_empty() {
-                let declared = self.protocols.iter().any(|d| d.name == p)
-                    || crate::types::KNOWN_PROTOCOLS.iter().any(|(k, _)| *k == p);
+                let declared = (crate::prelude::protocols(self.protocols))
+                    .chain(self.protocols)
+                    .any(|d| d.name == p);
                 return Err(match declared {
                     true => cerr!(line, ProtocolLacksMethod, protocol = p, name),
                     false => cerr!(
@@ -5948,8 +5995,12 @@ impl<'a> Checker<'a> {
             // A declared `impl Copy` answers first and overrides every refusal
             // below.
             if let Some(key) = crate::types::type_key(&t) {
-                if self.implements(crate::types::COPY, &key) {
-                    let mangled = crate::types::impl_method_name(crate::types::COPY, &key, "copy");
+                if self.implements(Role::Copy.name(), &key) {
+                    let mangled = crate::types::impl_method_name(
+                        Role::Copy.name(),
+                        &key,
+                        Role::Copy.member(0),
+                    );
                     return self.call_declared(
                         &mangled,
                         (args, false),
@@ -6245,7 +6296,12 @@ impl<'a> Checker<'a> {
             return self.check_construction(decl, args, line, scope, fn_ret);
         }
 
-        if self.calls_method(name, dot) {
+        // The receiver's type decides between a method and a function of one
+        // name, so it is typed first only where both exist.
+        let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
+            .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
+            .flatten();
+        if self.calls_method(name, dot, recv.as_ref()) {
             return self.method_call(name, None, args, scope, expected, fn_ret, line);
         }
 
@@ -6968,7 +7024,12 @@ impl<'a> Checker<'a> {
                 {
                     return false;
                 }
-                let method = via.is_some() || ck.calls_method(name, form.has_receiver());
+                let recv = match args.first() {
+                    Some(Expr::Var { name: r, .. }) => typed(r),
+                    _ => None,
+                };
+                let method =
+                    via.is_some() || ck.calls_method(name, form.has_receiver(), recv.as_ref());
                 if let Some(cs) = ck.caps(name).filter(|_| !method) {
                     return cs.get(k) == Some(&Capability::Consume);
                 }
@@ -6978,7 +7039,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => None,
                 };
-                (ck.protocol_methods.get(name).into_iter().flatten())
+                (ck.protocol_methods.get(name).into_iter())
                     .filter(|(p, _)| via.is_none_or(|v| p == v))
                     .filter(|(p, _)| key.as_ref().is_none_or(|key| ck.implements(p, key)))
                     .any(|(_, m)| {
@@ -7491,6 +7552,17 @@ pub fn pred_summary(expr: &Expr) -> String {
 
 /// Whether `ty` names `Self`, which is no type in Vyrn. The protocol's line
 /// reports it, so an impl compared against it is not blamed.
+/// Whether `ty` names a type parameter `is` accepts, without allocating.
+fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    walk_type(ty, &mut |t| {
+        if matches!(t, Type::Param(n) if is(n)) {
+            found = true;
+        }
+    });
+    found
+}
+
 fn type_mentions_self(ty: &Type) -> bool {
     let mut found = false;
     walk_type(ty, &mut |t| {
@@ -8200,6 +8272,9 @@ mod tests {
                                    return None\n\
                                }}\n\
                                return Some(self.rows[i])\n\
+                           }}\n\
+                           fn at(read self, i: Int64) -> read Row {{\n\
+                               return self.rows[i]\n\
                            }}\n\
                        }}\n";
 

@@ -253,10 +253,20 @@ type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 // generator splices. Only generation makes or reads one.
 type TypeArgNode = { shape: TypeNode, code: Code }
 
+// One coloured run of `codeRuns`: a byte range of its source and the stylesheet
+// class that colours it.
+type CodeRun = {
+    start: Int64,
+    stop: Int64,
+    class: String
+}
+
 // The protocols the compiler gives a meaning, each declared here once: how a
 // type is released (`Owned`), that a value must be disposed of by name
-// (`MustUse`), how it renders (`Show`), that it keys a `Map` (`Hashable`), and
-// how `?` reads it (`Fallible`). An impl of one is checked as any impl is,
+// (`MustUse`), how it renders (`Show`), that it keys a `Map` (`Hashable`),
+// how `?` reads it (`Fallible`), how `x.copy()` copies it (`Copy`), what
+// `x[k]` reads (`Index`) and stores through (`IndexStore`), and what `for`
+// visits (`Iterate`). An impl of one is checked as any impl is,
 // against the declaration here or the program's own of that name. The
 // compiler reads each by its place in this section (`prelude::Role`), so the
 // order is fixed.
@@ -280,14 +290,6 @@ protocol Owned {
     fn release(consume self)
 }
 
-// One coloured run of `codeRuns`: a byte range of its source and the stylesheet
-// class that colours it.
-type CodeRun = {
-    start: Int64,
-    stop: Int64,
-    class: String
-}
-
 protocol MustUse {}
 
 protocol Show {
@@ -302,4 +304,27 @@ protocol Fallible {
     type Output
     fn isSuccess(self) -> Bool
     fn success(self) -> Output
+}
+
+protocol Copy {
+    type Copied
+    fn copy(self) -> Copied
+}
+
+protocol Index {
+    type Key
+    type Item
+    fn at(read self, k: Key) -> read Item
+}
+
+protocol IndexStore {
+    type Key
+    type Item
+    fn atSet(modify self, k: Key) -> modify Item
+}
+
+protocol Iterate {
+    type Item
+    fn size(self) -> Int64
+    fn nth(read self, i: Int64) -> read Item
 }

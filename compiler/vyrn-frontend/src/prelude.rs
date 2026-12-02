@@ -18,6 +18,7 @@ use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
 mod hashed;
+mod protocols;
 mod resizes;
 
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
@@ -37,7 +38,8 @@ pub const FILE: &str = "<prelude>";
 fn prelude() -> &'static Program {
     static PRELUDE: OnceLock<Program> = OnceLock::new();
     PRELUDE.get_or_init(|| {
-        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+        let types = &PRELUDE_SRC[..protocols::SECTION];
+        let tokens = crate::lexer::lex(types).expect("the prelude lexes");
         let (mut program, errors) = crate::parser::parse_bare(tokens);
         assert!(
             errors.is_empty(),
@@ -60,11 +62,101 @@ pub fn type_decls() -> &'static [TypeDecl] {
 }
 
 /// Returns the protocols the compiler gives a meaning (`Show`, `Owned`, ...)
-/// that `declared`, a program's protocols, does not replace by name. None
-/// enters a program: the checker reads one as the declaration an impl of that
-/// name conforms to, and every module reaches its methods.
+/// that `declared`, a program's protocols, does not replace by name, parsing
+/// each on its first ask. None enters a program: the checker reads one as the
+/// declaration an impl of that name conforms to, and every module reaches its
+/// methods.
 pub fn protocols<'a>(declared: &'a [ProtocolDecl]) -> impl Iterator<Item = &'a ProtocolDecl> {
-    (prelude().protocols.iter()).filter(|p| !declared.iter().any(|d| d.name == p.name))
+    (0..PROTOCOLS.len())
+        .filter(|&i| !declared.iter().any(|d| d.name == PROTOCOLS[i].name))
+        .map(|i| -> &'a ProtocolDecl { protocol(i) })
+}
+
+/// A prelude protocol as the compiler reads it without a parse. A test writes
+/// [`PROTOCOLS`] from the prelude's protocol section, in its order.
+pub struct Protocol {
+    pub name: &'static str,
+    pub assoc: &'static [&'static str],
+    pub members: &'static [Member],
+    line: usize,
+}
+
+/// One member's signature, as [`crate::ast::MethodSig`] holds it.
+pub struct Member {
+    pub name: &'static str,
+    recv: Capability,
+    params: &'static [(Ty, Capability)],
+    ret: Ty,
+    /// `Some` for a projection.
+    pub result_cap: Option<Capability>,
+    line: usize,
+}
+
+/// A type a prelude signature spells: one with no name in it, or an
+/// associated type.
+enum Ty {
+    Of(Type),
+    Param(&'static str),
+}
+
+impl Ty {
+    fn ty(&self) -> Type {
+        match self {
+            Ty::Of(t) => t.clone(),
+            Ty::Param(n) => Type::Param(n.to_string()),
+        }
+    }
+}
+
+/// The prelude's protocols; `tests::the_protocol_table_is_fresh` writes it.
+pub use protocols::PROTOCOLS;
+
+/// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
+/// ask, so a compile builds only the protocols its program names and parses
+/// none.
+pub fn protocol(i: usize) -> &'static ProtocolDecl {
+    static DECLS: [OnceLock<ProtocolDecl>; protocols::COUNT] =
+        [const { OnceLock::new() }; protocols::COUNT];
+    DECLS[i].get_or_init(|| {
+        let p = &PROTOCOLS[i];
+        let methods = (p.members.iter())
+            .map(|m| crate::ast::MethodSig {
+                name: m.name.to_string(),
+                doc: None,
+                recv: m.recv,
+                params: m.params.iter().map(|(t, _)| t.ty()).collect(),
+                param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                ret: m.ret.ty(),
+                result_cap: m.result_cap,
+                line: m.line,
+            })
+            .collect();
+        ProtocolDecl {
+            name: p.name.to_string(),
+            exported: false,
+            export_to: Vec::new(),
+            module: None,
+            doc: None,
+            assoc: p.assoc.iter().map(|a| a.to_string()).collect(),
+            methods,
+            line: p.line,
+        }
+    })
+}
+
+/// Returns the index in [`PROTOCOLS`] of the prelude protocol `name` that
+/// `declared` does not replace.
+pub fn protocol_named(declared: &[ProtocolDecl], name: &str) -> Option<usize> {
+    (PROTOCOLS.iter().position(|p| p.name == name))
+        .filter(|_| !declared.iter().any(|d| d.name == name))
+}
+
+/// Whether a prelude protocol `declared` does not replace declares the method
+/// `name`, a member that is not a projection.
+pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
+    (PROTOCOLS.iter())
+        .filter(|p| !declared.iter().any(|d| d.name == p.name))
+        .any(|p| (p.members.iter()).any(|m| m.name == name && m.result_cap.is_none()))
 }
 
 /// The built-in types `std/hash` implements `Hashable` for, which a `Map`
@@ -82,39 +174,22 @@ pub enum Role {
     Show,
     Hashable,
     Fallible,
+    Copy,
+    Index,
+    IndexStore,
+    Iterate,
 }
 
 impl Role {
     /// The protocol's name: `Show`.
     pub fn name(self) -> &'static str {
-        roles()[self as usize].0
+        PROTOCOLS[self as usize].name
     }
 
     /// The name of its `i`th member, in declaration order: `Show`'s 0 is `show`.
     pub fn member(self, i: usize) -> &'static str {
-        roles()[self as usize].1[i]
+        PROTOCOLS[self as usize].members[i].name
     }
-}
-
-/// Each prelude protocol's name and its members' names, in declaration order,
-/// read from the text: the builtin table names `Show`, and parsing the prelude
-/// reads that table, so a role cannot wait for the parse. A protocol line
-/// starts `protocol`, its members are the lines that start `fn` before its
-/// `}`; `tests::the_roles_read_the_prelude` holds the scan to the parse.
-fn roles() -> &'static [(&'static str, Vec<&'static str>)] {
-    static ROLES: OnceLock<Vec<(&str, Vec<&str>)>> = OnceLock::new();
-    let word = |s: &'static str| s.split(|c: char| !c.is_ascii_alphanumeric()).next();
-    ROLES.get_or_init(|| {
-        (PRELUDE_SRC.split("\nprotocol ").skip(1))
-            .map(|decl| {
-                let body = &decl[..decl.find('}').expect("a protocol closes")];
-                let members = body
-                    .lines()
-                    .filter_map(|l| word(l.trim_start().strip_prefix("fn ")?));
-                (word(decl).expect("a protocol is named"), members.collect())
-            })
-            .collect()
-    })
 }
 
 /// One seeded signature. `place` is empty for a row that allocates its result;
@@ -1664,7 +1739,7 @@ mod tests {
     /// reordered prelude moves every declaration index. Anything but a type
     /// or a protocol here would enter every program.
     #[test]
-    fn the_prelude_declares_twenty_four_types_five_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_nine_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1702,7 +1777,17 @@ mod tests {
         let protocols: Vec<&str> = protocols(&[]).map(|p| p.name.as_str()).collect();
         assert_eq!(
             protocols,
-            ["Owned", "MustUse", "Show", "Hashable", "Fallible"]
+            [
+                "Owned",
+                "MustUse",
+                "Show",
+                "Hashable",
+                "Fallible",
+                "Copy",
+                "Index",
+                "IndexStore",
+                "Iterate"
+            ]
         );
         let p = prelude();
         assert!(
@@ -1714,26 +1799,68 @@ mod tests {
         );
     }
 
-    /// Each role reads its protocol and members where the parse puts them.
+    /// [`PROTOCOLS`] is the prelude's protocol section as the parser reads
+    /// it, each role names its protocol, and a lazy parse of one protocol
+    /// equals the full parse.
     #[test]
-    fn the_roles_read_the_prelude() {
-        use Role::*;
-        let parsed = prelude().protocols.iter();
-        let read =
-            [Owned, MustUse, Show, Hashable, Fallible].map(|r| (r, roles()[r as usize].1.len()));
-        assert_eq!(parsed.len(), read.len());
-        for (p, (role, members)) in parsed.zip(read) {
-            assert_eq!(p.name, role.name());
-            let names: Vec<&str> = (0..members).map(|i| role.member(i)).collect();
-            assert_eq!(
-                names,
-                p.methods
-                    .iter()
-                    .map(|m| m.name.as_str())
-                    .collect::<Vec<_>>()
+    fn the_protocol_table_is_fresh() {
+        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+        let parsed = crate::parser::parse_bare(tokens).0.protocols;
+        let section = PRELUDE_SRC.find("\nprotocol ").expect("a protocol") + 1;
+        let ty = |t: &Type| match t {
+            Type::Param(n) => format!("Ty::Param({n:?})"),
+            t => {
+                assert!(
+                    t.children().next().is_none(),
+                    "a prelude signature spells {t}"
+                );
+                format!("Ty::Of(Type::{t:?})")
+            }
+        };
+        let mut rows = String::new();
+        for p in &parsed {
+            let assoc: Vec<String> = p.assoc.iter().map(|a| format!("{a:?}")).collect();
+            rows += &format!(
+                "    Protocol {{ name: {:?}, assoc: &[{}], line: {}, members: &[\n",
+                p.name,
+                assoc.join(", "),
+                p.line
             );
+            for m in &p.methods {
+                let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
+                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
+                    .collect();
+                let result_cap = m
+                    .result_cap
+                    .map_or("None".into(), |c| format!("Some(Capability::{c:?})"));
+                rows += &format!(
+                    "        Member {{ name: {:?}, recv: Capability::{:?}, params: &[{}], ret: {}, result_cap: {result_cap}, line: {} }},\n",
+                    m.name,
+                    m.recv,
+                    params.join(", "),
+                    ty(&m.ret),
+                    m.line
+                );
+            }
+            rows += "    ] },\n";
         }
+        let fresh = format!(
+            "{PROTOCOLS_HEADER}pub const SECTION: usize = {section};\n\npub const COUNT: usize = {};\n\n#[rustfmt::skip]\npub static PROTOCOLS: [Protocol; COUNT] = [\n{rows}];\n",
+            parsed.len()
+        );
+        pin_table("src/prelude/protocols.rs", &fresh);
+        for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
+            assert_eq!(protocol(i), p);
+        }
+        use Role::*;
+        let roles = [
+            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
+        ];
+        let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
+        assert_eq!(roles.map(|r| r.name()).to_vec(), names);
     }
+
+    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Protocol, Ty};\nuse crate::ast::{Capability, Type};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A row is matched by call name, so a user function with that name would
     /// inherit its contract.

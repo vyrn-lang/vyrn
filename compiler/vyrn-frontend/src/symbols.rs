@@ -4208,12 +4208,12 @@ mod tests {
     fn a_types_home_completes_hovers_and_jumps_after_the_type_and_a_value() {
         use crate::loader::{LoadOptions, MapResolver};
         let api = "export type Box = { n: Int64 }\n\
-                   export fn size(b: Box) -> Int64 { return b.n }";
+                   export fn area(b: Box) -> Int64 { return b.n }";
         let resolver = MapResolver([("api.vyrn".to_string(), api.to_string())].into());
         let root = "import { Box } from \"./api\"\n\
                     fn main() -> Int64 {\n\
                     \x20   let b = Box { n: 1 }\n\
-                    \x20   return b.size() + Box.size(b)\n\
+                    \x20   return b.area() + Box.area(b)\n\
                     }";
         let a = analyze_linked(root, "main.vyrn", &LoadOptions::default(), &resolver, None);
         assert!(a.diagnostics.is_empty(), "diags: {:?}", a.diagnostics);
@@ -4221,8 +4221,8 @@ mod tests {
             let labels: Vec<String> = (member_completions(&a, 4, col).into_iter())
                 .map(|c| c.label)
                 .collect();
-            assert!(labels.iter().any(|l| l == "size"), "col {col}: {labels:?}");
-            let r = resolve(&a, 4, col).expect("`size` resolves");
+            assert!(labels.iter().any(|l| l == "area"), "col {col}: {labels:?}");
+            let r = resolve(&a, 4, col).expect("`area` resolves");
             assert_eq!(
                 (r.target_file.as_deref(), r.target_line),
                 (Some("api.vyrn"), 2)

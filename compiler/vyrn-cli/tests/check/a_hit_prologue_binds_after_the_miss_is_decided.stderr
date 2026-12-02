@@ -1,0 +1,1 @@
+a_hit_prologue_binds_after_the_miss_is_decided.vyrn:5:1: `impl Index for B` does not provide the projection `fn at(self, Key) -> Item`, which protocol `Index` declares: a protocol's members are all required

@@ -1,4 +1,4 @@
-// A compiler-known protocol with no declaration has no method rows.
+// A call through a prelude protocol needs the receiver's impl of it.
 protocol Area {
     fn area(read self) -> Int64
 }

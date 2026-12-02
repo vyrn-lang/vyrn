@@ -27,6 +27,7 @@ use vyrn_frontend::effects::Walked;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
+use vyrn_frontend::prelude::Role;
 pub use vyrn_frontend::prelude::Spec;
 use vyrn_frontend::project::is_place_read;
 
@@ -925,7 +926,7 @@ fn unbound(
     use vyrn_frontend::prelude::{signature, DECODABLE};
     use vyrn_frontend::types;
     let impls = &program.impls;
-    let show = vyrn_frontend::prelude::Role::Show.name();
+    let show = Role::Show.name();
     let decls = own.proto.types();
     let fails = |t: &Type, bound: &str| {
         let base = types::resolved(t, decls);
@@ -1975,11 +1976,7 @@ impl<'a> Builder<'a> {
             && self.frame.rebound.contains(name)
             && self.owns(ty)
             && (self.program.impls)
-                .method(
-                    vyrn_frontend::types::COPY,
-                    ty,
-                    vyrn_frontend::types::COPY_COPY,
-                )
+                .method(Role::Copy.name(), ty, Role::Copy.member(0))
                 .is_none()
     }
 
@@ -6273,11 +6270,7 @@ impl<'a> Builder<'a> {
             && self.ty_of(e).is_ok_and(|t| {
                 self.owns(&t)
                     && ((self.program.impls)
-                        .method(
-                            vyrn_frontend::types::COPY,
-                            &t,
-                            vyrn_frontend::types::COPY_COPY,
-                        )
+                        .method(Role::Copy.name(), &t, Role::Copy.member(0))
                         .is_none()
                         || (std::ptr::eq(at, e) && self.frame.scrutinee != Some(e.id())))
             })
@@ -7100,7 +7093,7 @@ impl<'a> Builder<'a> {
         let Some(key) = vyrn_frontend::types::type_key(&ity) else {
             return gap("a `?` on a type with no impl key", line);
         };
-        let fallible = vyrn_frontend::prelude::Role::Fallible;
+        let fallible = Role::Fallible;
         let method = |m: usize| {
             vyrn_frontend::types::impl_method_name(fallible.name(), &key, fallible.member(m))
         };
@@ -7346,7 +7339,8 @@ impl<'a> Builder<'a> {
         // call.
         let rebuilds = prelude::rebuilds(name);
         // `recv.name(..)` is the method and `name(..)` the function, where
-        // the module reaches both (`Checker::calls_method`).
+        // the module reaches both and the receiver's type answers the method
+        // (`Checker::calls_method`).
         let by_receiver = || {
             matches!(
                 dest,
@@ -7354,11 +7348,13 @@ impl<'a> Builder<'a> {
                     form: CallForm::Method | CallForm::Protocol(_),
                     ..
                 })
-            ) && (self.program.spellings).reaches_method(
-                &self.program.protocols,
-                self.body.file.as_deref(),
-                name,
-            )
+            ) && (args.first().and_then(|r| self.ty_of(r).ok()))
+                .is_none_or(|t| self.program.impls.answers_dot(&t, name))
+                && (self.program.spellings).reaches_method(
+                    &self.program.protocols,
+                    self.body.file.as_deref(),
+                    name,
+                )
         };
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
@@ -7476,7 +7472,7 @@ impl<'a> Builder<'a> {
             out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
             kind = Callee::Value(n);
             vec![Capability::Read; args.len()]
-        } else if name == vyrn_frontend::prelude::Role::Show.member(0) && self.renders(args) {
+        } else if name == Role::Show.member(0) && self.renders(args) {
             // `x.show()` where the language renders `x` and no impl does is
             // `x.toString()` (decided 2026-11-27 by the user).
             return self.call("@str", args, line, ret, dest, out);
@@ -7742,7 +7738,7 @@ impl<'a> Builder<'a> {
     /// type parameter bounded by `Show`, whose instance selects.
     fn renders(&self, args: &[Expr]) -> bool {
         use vyrn_frontend::types::{renders, resolved};
-        let show = vyrn_frontend::prelude::Role::Show.name();
+        let show = Role::Show.name();
         let [recv] = args else {
             return false;
         };
@@ -7760,15 +7756,8 @@ impl<'a> Builder<'a> {
     fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, Type)>)> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
-        let f = impls.method(
-            vyrn_frontend::types::COPY,
-            &rty,
-            vyrn_frontend::types::COPY_COPY,
-        )?;
-        let imp = impls.get(
-            vyrn_frontend::types::COPY,
-            &vyrn_frontend::types::type_key(&rty)?,
-        )?;
+        let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
+        let imp = impls.get(Role::Copy.name(), &vyrn_frontend::types::type_key(&rty)?)?;
         let solved = self.impl_args(imp, &f, &rty)?;
         Some((f, solved))
     }

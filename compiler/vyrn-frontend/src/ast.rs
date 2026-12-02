@@ -1783,7 +1783,7 @@ impl Spellings {
         let declares = |p: &&ProtocolDecl| {
             (p.methods.iter()).any(|m| m.name == name && m.result_cap.is_none())
         };
-        crate::prelude::protocols(protocols).any(|p| declares(&p))
+        crate::prelude::protocol_declares(protocols, name)
             || (protocols.iter().filter(declares))
                 .any(|p| self.reaches(home, p.module.as_deref().unwrap_or(&self.root)))
     }

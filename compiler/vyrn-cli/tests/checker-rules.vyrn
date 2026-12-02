@@ -14,6 +14,9 @@ impl Index for Keyed {
     fn at(read self, k: String) -> read Int64 {
         return self.data[0]
     }
+}
+
+impl IndexStore for Keyed {
     fn atSet(modify self, k: String) -> modify Int64 {
         return self.data[0]
     }

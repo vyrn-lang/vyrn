@@ -3,6 +3,9 @@
 type Slice = { data: Array<Int64>, start: Int64 }
 impl Index for Slice {
     fn at(read self, i: Int64) -> read Int64 { return self.data[self.start + i] }
+}
+
+impl IndexStore for Slice {
     fn atSet(modify self, i: Int64) -> modify Int64 { return i }
 }
 fn main() -> Int64 {

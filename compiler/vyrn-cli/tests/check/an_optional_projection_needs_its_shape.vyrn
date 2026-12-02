@@ -11,5 +11,8 @@ impl Index for B {
         }
         return Some(self.rows[i])
     }
+    fn at(read self, i: Int64) -> read Int64 {
+        return self.rows[i]
+    }
 }
 fn main() -> Int64 { return 0 }

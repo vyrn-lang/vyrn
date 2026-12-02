@@ -12,6 +12,10 @@ impl Index for E {
         let Tag(v) = self
         return v
     }
+    fn at(read self, i: Int64) -> read String {
+        let Tag(v) = self
+        return v
+    }
 }
 fn main() -> Int64 {
     let s: Slab<E> = Slab { vals: [Tag("x")] }

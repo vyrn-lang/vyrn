@@ -5,6 +5,9 @@ impl Index for H {
         return Some(self.xs[i])
     }
     fn at(read self, i: Int64) -> read Int64 { return self.xs[i] }
+}
+
+impl IndexStore for H {
     fn atSet(modify self, i: Int64) -> modify Int64 { return self.xs[i] }
 }
 fn main() -> Int64 { let mut h = H { xs: [1, 2] } h[0] = 42 return 0 }
