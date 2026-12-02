@@ -6626,13 +6626,12 @@ fn link(
         m.program.imports.retain(|_| kept.next().unwrap_or(true));
         m.import_targets.retain(|t| !unlinked.contains(t));
     }
-    // The key of `std/order`, whose declarations the compiler reads. The
-    // root's key may spell the file another way (`std/order.vyrn` run as the
-    // root of its own tests); only a root of that file name pays the path
-    // lookup.
-    let order_key = resolve_spec(crate::order::SPEC, root_key, opts)
-        .ok()
-        .map(|k| {
+    // The keys of `std/order` and `std/option`, whose declarations the
+    // compiler reads. The root's key may spell a file another way
+    // (`std/order.vyrn` run as the root of its own tests); only a root of that
+    // file name pays the path lookup.
+    let std_key = |spec: &str| {
+        resolve_spec(spec, root_key, opts).ok().map(|k| {
             let file = |p: &str| {
                 std::path::Path::new(p)
                     .file_name()
@@ -6643,7 +6642,16 @@ fn link(
                 true => root_key.to_string(),
                 false => k,
             }
-        });
+        })
+    };
+    // `std/option` declares nothing its own clauses read, so only an import
+    // of it pays for its key.
+    let option = crate::sums::option().home;
+    let file = option.rsplit('/').next().unwrap_or(option);
+    let stem = |k: &str| k.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file));
+    let imported = (modules.iter()).any(|m| m.key != root_key && stem(&m.key));
+    let option_key = imported.then(|| resolve_spec(option, root_key, opts).ok());
+    let known_keys = [std_key(crate::order::SPEC), option_key.flatten()];
     // Fold import aliases into the flat namespace first.
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
@@ -7277,7 +7285,10 @@ fn link(
         .map(|(t, k)| (t.to_string(), k))
         .collect();
     program.home_misses = home_misses;
-    let ours = |m: &Option<String>| order_key.as_deref() == Some(m.as_deref().unwrap_or(root_key));
+    let ours = |m: &Option<String>| {
+        let key = Some(m.as_deref().unwrap_or(root_key));
+        known_keys.iter().any(|k| k.as_deref() == key)
+    };
     program.orders = crate::order::Names::of(&program, &ours);
     if !opts.proved.is_empty() {
         let keys: BTreeSet<&Option<String>> = (program.functions.iter().map(|f| &f.module))

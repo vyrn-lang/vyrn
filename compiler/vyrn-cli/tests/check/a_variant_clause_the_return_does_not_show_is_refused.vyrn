@@ -1,0 +1,13 @@
+import { isNone } from "std/option"
+
+fn keep(o: Option<Int64>, xs: Array<Int64>) -> Option<Int64> where isNone(value) ==> xs.length == 0 {
+    return o
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = []
+    return match keep(Some(1), xs) {
+        Some(v) => v,
+        None => 0,
+    }
+}

@@ -34,6 +34,7 @@ compiler/vyrn-cli/tests/check/a_braced_enum_takes_a_trailing_comma.vyrn	0	cbf29c
 compiler/vyrn-cli/tests/check/a_clause_calls_only_a_bool_function.vyrn	0	cbf29ce484222325	20	17	19b19a018a58869f
 compiler/vyrn-cli/tests/check/a_clause_may_call_before.vyrn	0	cbf29ce484222325	20	18	fbc3ffbcfa4ec7e8
 compiler/vyrn-cli/tests/check/a_clause_names_a_fields_length_but_no_deeper_part.vyrn	0	cbf29ce484222325	20	17	bcbb14e3a422151c
+compiler/vyrn-cli/tests/check/a_clause_only_intrinsic_is_called_by_no_run.vyrn	0	cbf29ce484222325	20	19	8d9cda47d5e272c0
 compiler/vyrn-cli/tests/check/a_concrete_chain_dispatches.vyrn	0	cbf29ce484222325	20	19	da4cf032ed75f890
 compiler/vyrn-cli/tests/check/a_constant_outside_every_member_of_a_union_is_refused.vyrn	0	cbf29ce484222325	20	20	fb0a5a3d60a8a7d8
 compiler/vyrn-cli/tests/check/a_consume_of_an_element_names_its_container_at_depth_1.vyrn	0	cbf29ce484222325	20	16	16ed95c2dfc1f1cc
@@ -296,6 +297,7 @@ compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn	0	cbf
 compiler/vyrn-cli/tests/check/a_validated_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	17	83ca03e6d6fecbe1
 compiler/vyrn-cli/tests/check/a_value_in_a_nested_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	16	28a7e057b5a354e0
 compiler/vyrn-cli/tests/check/a_value_in_an_element_field_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	18	f57440c03e986bf6
+compiler/vyrn-cli/tests/check/a_variant_clause_the_return_does_not_show_is_refused.vyrn	0	cbf29ce484222325	20	15	1662541fd3ddaa56
 compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_1.vyrn	0	cbf29ce484222325	20	19	9fb0f579a36524c8
 compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn	0	cbf29ce484222325	20	15	cff9e649f728b0f9
 compiler/vyrn-cli/tests/check/a_waiting_call_without_await_is_refused.vyrn	0	cbf29ce484222325	20	15	e4987d6cbc229834
@@ -1624,7 +1626,7 @@ std/methods.vyrn	0	cbf29ce484222325	20	16	9339b949cbea2671
 std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da
 std/num.vyrn	0	cbf29ce484222325	20	17	4ab6f3c99df9575b
 std/openapi.vyrn	0	cbf29ce484222325	20	16	5fed47d2d02f018e
-std/option.vyrn	0	cbf29ce484222325	20	17	225d3d6e2a3e4906
+std/option.vyrn	0	cbf29ce484222325	20	15	920122111317b857
 std/order.vyrn	0	cbf29ce484222325	20	18	fdf290a29b882dfe
 std/random.vyrn	0	cbf29ce484222325	20	13	45da2ebb29b52912
 std/regex.vyrn	0	cbf29ce484222325	20	18	63cb399f3b2e6b07

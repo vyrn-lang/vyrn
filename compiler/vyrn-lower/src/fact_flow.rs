@@ -45,7 +45,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{Capability, FnId, Program, Type};
+use vyrn_frontend::ast::{BinOp, Capability, FnId, Program, Type};
 use vyrn_frontend::core::check::{
     guarantees, implications, opaques, requirements, Fact, Guarantee, Head, Implied, Opaque,
     Operand, Requirement, Side, Stated, Term as Element, Word,
@@ -657,6 +657,10 @@ struct State {
     /// Per Bool name a call of a declared function bound, the opaque atoms
     /// its truth and its falsehood give.
     said: BTreeMap<Name, [Vec<Opaque>; 2]>,
+    /// Per `Option` name a call of a declared function bound, the tag of
+    /// `Some` and the opaque atoms its clause states on `None` and on `Some`
+    /// (`isNone(value) ==> q`), which the arm that binds the variant holds.
+    variants: BTreeMap<Name, (u64, [Vec<Opaque>; 2])>,
 }
 
 impl State {
@@ -680,6 +684,7 @@ impl State {
         self.lost.remove(&n);
         self.forget(n);
         self.said.remove(&n);
+        self.variants.remove(&n);
     }
 
     /// Drops every opaque atom that reads `n`.
@@ -687,6 +692,20 @@ impl State {
         self.opaque.retain(|o| !o.reads(n));
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
         self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
+        self.variants
+            .retain(|_, (_, [none, some])| !about(none) && !about(some));
+    }
+
+    /// States each atom of `atoms`, which hold on one variant: an atom
+    /// `xs.length == 0` also leaves `xs` empty.
+    fn holds(&mut self, atoms: &[Opaque]) {
+        for o in atoms {
+            if let Some(xs) = emptied(o) {
+                self.empty.insert(xs);
+                self.single.insert(xs);
+            }
+            self.state(o.clone());
+        }
     }
 
     /// Whether the opaque atom `o` holds: it is stated, or the state is dead.
@@ -1009,6 +1028,10 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.said.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
+            variants: (a.variants.iter())
+                .filter(|(n, c)| b.variants.get(n) == Some(c))
+                .map(|(n, c)| (*n, c.clone()))
+                .collect(),
         }
     }
 
@@ -1097,26 +1120,37 @@ impl<'a> Judge<'a> {
                     }
                     Val::Lit(_) => None,
                 };
+                let variants = match on {
+                    Val::Name(t) => st.variants.get(t).cloned(),
+                    Val::Lit(_) => None,
+                };
                 let mut out = State::dead();
                 for (i, a) in arms.iter().enumerate() {
                     let mut here = st.clone();
                     // The rows that bind the binders out of the scrutinee
                     // carry nothing a fact reads.
                     let head = a.reads(on).len();
-                    if let Some((t, xs, some, none)) = popped {
+                    // Whether the arm runs on `Some`, whose tag is `some`;
+                    // `None` where the walk cannot tell.
+                    let present = |some: u64| {
                         let tried = |tag: bool| {
                             (arms[..i].iter())
                                 .any(|e| matches!(e.test, Test::Tag(x) if (x == some) == tag))
                         };
-                        // Whether the arm runs on `Some`; `None` where the
-                        // walk cannot tell.
-                        let present = match a.test {
+                        match a.test {
                             Test::Tag(x) => Some(x == some),
                             Test::Else if tried(true) => Some(false),
                             Test::Else if tried(false) => Some(true),
                             Test::Else | Test::Holds(_) => None,
-                        };
-                        match (present, a.binds.as_slice()) {
+                        }
+                    };
+                    if let Some((some, atoms)) = &variants {
+                        if let Some(p) = present(*some) {
+                            here.holds(&atoms[usize::from(p)]);
+                        }
+                    }
+                    if let Some((t, xs, some, none)) = popped {
+                        match (present(some), a.binds.as_slice()) {
                             (Some(true), _) if none => here = State::dead(),
                             (Some(true), [b]) => here.rename(Term::Popped(t), Term::Val(*b)),
                             (Some(false), _) => {
@@ -1258,8 +1292,12 @@ impl<'a> Judge<'a> {
                     match self.facts.fns.declaration(self.facts.program, *g) {
                         // An instance's row holds its type arguments; a call
                         // into a generic body, which no instance judges, its own.
-                        Some((d, [])) => self.call(st, (d.index(), *g), args, solved, n, line),
-                        Some((d, of)) => self.call(st, (d.index(), *g), args, of, n, line),
+                        Some((d, [])) => {
+                            self.call(st, (d.index(), *g), args, solved, (n, some_tag(rhs)), line)
+                        }
+                        Some((d, of)) => {
+                            self.call(st, (d.index(), *g), args, of, (n, some_tag(rhs)), line)
+                        }
                         None => self.writes(st, args, line),
                     }
                 }
@@ -1347,15 +1385,16 @@ impl<'a> Judge<'a> {
         held
     }
 
-    /// A call to row `row` of the declared function `g`: its requirements of
-    /// the arguments, its writes, and its result's guarantees or summary.
+    /// A call to row `row` of the declared function `g`, which binds `n`, an
+    /// `Option` where `some` is its `Some` tag: its requirements of the
+    /// arguments, its writes, and its result's guarantees or summary.
     fn call(
         &mut self,
         st: &mut State,
         (g, row): (usize, FnId),
         args: &[(Arg, Capability)],
         solved: &[(String, Type)],
-        n: Option<Name>,
+        (n, some): (Option<Name>, Option<u64>),
         line: usize,
     ) {
         if let (Some(n), true) = (n, self.answers(g)) {
@@ -1424,6 +1463,13 @@ impl<'a> Judge<'a> {
             .cloned()
             .collect();
         for i in &c.implied {
+            if let (Some(n), Some(some), Some(on)) = (n, some, self.variant(&i.when)) {
+                let each = i.then.iter().filter_map(|s| s.atom.with(&result));
+                let atoms: Vec<Opaque> = each.map(|o| self.typed(&o, &fixed)).collect();
+                let at = st.variants.entry(n).or_insert((some, Default::default()));
+                at.1[usize::from(on)].extend(atoms);
+                continue;
+            }
             let side = |ss: &[Stated]| -> Option<Vec<Opaque>> {
                 let each = ss
                     .iter()
@@ -1445,6 +1491,25 @@ impl<'a> Judge<'a> {
                 };
                 st.held.entry(n).or_default().insert(h);
             }
+        }
+    }
+
+    /// The variant `when` names, where it is `isSome(value)` (`true`) or
+    /// `isNone(value)` (`false`) alone.
+    fn variant(&self, when: &[Stated]) -> Option<bool> {
+        let [s] = when else { return None };
+        let (Head::Call(name, _), [Element::Side(v)], false) =
+            (&s.atom.head, &s.atom.args[..], s.atom.neg)
+        else {
+            return None;
+        };
+        let value = v
+            .alone()
+            .is_some_and(|o| o.of == Val::Name(Name(0)) && o.part.is_none());
+        match (value, self.facts.program.orders.known(name)) {
+            (true, Some(Known::IsSome)) => Some(true),
+            (true, Some(Known::IsNone)) => Some(false),
+            _ => None,
         }
     }
 
@@ -1572,6 +1637,17 @@ impl<'a> Judge<'a> {
             let when: Vec<Option<Opaque>> = (i.when.iter())
                 .map(|s| Some(self.typed(&s.atom.with(&at)?, &[])))
                 .collect();
+            // Under `isSome(value)` or `isNone(value)`, the facts the
+            // variant of `r` holds show `then` too.
+            let mut on = None;
+            if let (Some(v), Some(r)) = (self.variant(&i.when), r) {
+                if let Some((_, atoms)) = st.variants.get(&r) {
+                    let mut here = st.clone();
+                    here.holds(&atoms[usize::from(v)]);
+                    on = Some(here);
+                }
+            }
+            let st = on.as_ref().unwrap_or(st);
             let shown = |s: &Stated| {
                 let o = s.atom.with(&at).map(|o| self.typed(&o, &[]));
                 o.is_some_and(|o| st.shows(&o) || when.contains(&Some(o)))
@@ -1782,7 +1858,7 @@ fn element(xs: Name, i: &Val, v: &Val) -> Opaque {
     };
     Opaque {
         neg: false,
-        head: Head::Compare(vyrn_frontend::ast::BinOp::Eq),
+        head: Head::Compare(BinOp::Eq),
         args: vec![
             Element::At(xs, one(i.clone())),
             Element::Side(one(v.clone())),
@@ -1792,6 +1868,36 @@ fn element(xs: Name, i: &Val, v: &Val) -> Opaque {
 
 /// The tag of `Some` in the `Option` a pop row answers: its one variant
 /// with a payload.
+/// The array `o` leaves empty: `o` is `xs.length == 0`.
+fn emptied(o: &Opaque) -> Option<Name> {
+    let (Head::Compare(BinOp::Eq), [Element::Side(l), Element::Side(r)], false) =
+        (&o.head, &o.args[..], o.neg)
+    else {
+        return None;
+    };
+    let length = |s: &Side| match s.alone()? {
+        Operand {
+            of: Val::Name(xs),
+            part: Some(p),
+        } if p == "length" => Some(*xs),
+        _ => None,
+    };
+    let zero = |s: &Side| {
+        matches!(
+            s.alone(),
+            Some(Operand {
+                of: Val::Lit(Lit::Int(0)),
+                part: None
+            })
+        )
+    };
+    match (length(l), length(r)) {
+        (Some(xs), _) if zero(r) => Some(xs),
+        (_, Some(xs)) if zero(l) => Some(xs),
+        _ => None,
+    }
+}
+
 fn some_tag(rhs: &Rhs) -> Option<u64> {
     let Rhs::Call {
         ret: Some(Type::Enum(vs)),

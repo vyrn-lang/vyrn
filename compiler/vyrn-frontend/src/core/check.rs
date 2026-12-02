@@ -305,6 +305,11 @@ pub enum Term {
     Side(Side),
     /// The element of the array at the index.
     At(Operand, Side),
+    /// The value `Some` holds: `payload(o)` ([`crate::order::Known::Payload`]).
+    Payload(Operand),
+    /// The first elements of the array, as many as the side says:
+    /// `prefix(xs, n)` ([`crate::order::Known::Prefix`]).
+    Prefix(Operand, Side),
 }
 
 /// `when ==> then` in a result clause: where every atom of `when` holds at
@@ -333,16 +338,20 @@ impl Opaque {
         let args = (self.args.iter())
             .map(|t| match t {
                 Term::Side(s) => Some(Term::Side(s.with(by)?)),
-                Term::At(o, i) => {
-                    let one = Side::one(o.clone()).with(by)?;
-                    Some(Term::At(one.first.1, i.with(by)?))
-                }
+                Term::At(o, i) => Some(Term::At(Self::name(o, by)?, i.with(by)?)),
+                Term::Payload(o) => Some(Term::Payload(Self::name(o, by)?)),
+                Term::Prefix(o, n) => Some(Term::Prefix(Self::name(o, by)?, n.with(by)?)),
             })
             .collect::<Option<_>>()?;
         Some(Opaque {
             args,
             ..self.clone()
         })
+    }
+
+    /// The operand `o` with its name replaced as [`Atom::with`] replaces it.
+    fn name(o: &Operand, by: &dyn Fn(usize) -> Option<Val>) -> Option<Operand> {
+        Some(Side::one(o.clone()).with(by)?.first.1)
     }
 
     /// The atom with each type argument of its call replaced by `by`'s answer.
@@ -363,7 +372,8 @@ impl Opaque {
         let side = |s: &Side| s.terms().any(|(_, o)| named(o));
         self.args.iter().any(|t| match t {
             Term::Side(s) => side(s),
-            Term::At(o, i) => named(o) || side(i),
+            Term::At(o, i) | Term::Prefix(o, i) => named(o) || side(i),
+            Term::Payload(o) => named(o),
         })
     }
 
@@ -1286,11 +1296,25 @@ fn conj(
         if neg || rest.joined || !matches!(of, Of::Result(_)) {
             return Err(form());
         }
-        let side = |x: &Expr| -> Result<Vec<Stated>, crate::rules::Rule> {
+        // `then` may also compare integers, as an opaque atom: the fact
+        // judgment shows it where a variant's facts state it.
+        let side = |x: &Expr, then: bool| -> Result<Vec<Stated>, crate::rules::Rule> {
             let mut parts = Vec::new();
             split(x, &mut parts);
             let each = parts.into_iter().map(|p| {
-                let atom = opaque(of, p, false, decls, rest.orders)?.ok_or_else(form)?;
+                let atom = match (opaque(of, p, false, decls, rest.orders)?, p) {
+                    (Some(atom), _) => atom,
+                    (None, Expr::Binary { op, lhs, rhs, .. }) if then && op.compare().is_some() => {
+                        let args = [lhs, rhs].map(|t| term(of, t, decls, rest.orders));
+                        let [l, r] = args;
+                        Opaque {
+                            neg: false,
+                            head: Head::Compare(*op),
+                            args: vec![l?, r?],
+                        }
+                    }
+                    _ => return Err(form()),
+                };
                 Ok(Stated {
                     atom,
                     says: spelled(p).into(),
@@ -1298,7 +1322,7 @@ fn conj(
             });
             each.collect()
         };
-        let (when, then) = (side(lhs)?, side(rhs)?);
+        let (when, then) = (side(lhs, false)?, side(rhs, true)?);
         rest.implied.push(Implied {
             when,
             then,
@@ -1378,14 +1402,21 @@ fn conj(
 /// The read of an element, `xs[i]`, as the parser writes it.
 const AT: &str = "@at";
 
+/// Whether `name` is `payload` or `prefix`, which only a term of an opaque
+/// comparison calls.
+fn part(name: &str, orders: &crate::order::Names) -> bool {
+    use crate::order::Known;
+    matches!(orders.known(name), Some(Known::Payload | Known::Prefix))
+}
+
 /// Whether `e` is an opaque atom: a call that is no fact word, `old`,
 /// `decreases` or element read, or a comparison a side of which reads an
-/// element; under `!` or not.
+/// element, a payload or a prefix; under `!` or not.
 fn is_opaque(e: &Expr, orders: &crate::order::Names) -> bool {
     let reads_at = |e: &Expr| {
         let mut found = false;
         crate::ast::each_expr_in(e, &mut |x| {
-            found |= matches!(x, Expr::Call { name, .. } if name == AT);
+            found |= matches!(x, Expr::Call { name, .. } if name == AT || part(name, orders));
             !found
         });
         found
@@ -1433,35 +1464,60 @@ fn opaque(
         _ => return Ok(None),
     };
     let args = (args.into_iter())
-        .map(|a| term(of, a, decls))
+        .map(|a| term(of, a, decls, orders))
         .collect::<Result<_, _>>()?;
     Ok(Some(Opaque { neg, head, args }))
 }
 
 /// `e` as an argument of an opaque atom of the clause `of`: an element
-/// `xs[i]` with an integer sum for `i`, a name of any type, or an integer
-/// sum.
-fn term(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Term, crate::rules::Rule> {
-    let named = |e: &Expr| match e {
-        Expr::Var { name, .. } => {
-            let (j, ty) = sibling(of, name, false)?;
-            let of = Val::Name(Name(j as u32));
-            Ok((Operand { of, part: None }, ty))
+/// `xs[i]` with an integer sum for `i`, `payload(o)`, `prefix(xs, n)` with an
+/// integer sum for `n`, a name of any type, or an integer sum. An array or an
+/// `Option` of a result clause may be `old(..)` of a parameter.
+fn term(
+    of: Of,
+    e: &Expr,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Term, crate::rules::Rule> {
+    use crate::order::Known;
+    let named = |e: &Expr| {
+        let (name, old) = match e {
+            Expr::Var { name, .. } => (name, false),
+            Expr::Call { name, args, .. } if name == OLD => match args.as_slice() {
+                [Expr::Var { name, .. }] => (name, true),
+                _ => return Err(of.form()),
+            },
+            _ => return Err(of.form()),
+        };
+        let (j, ty) = sibling(of, name, old)?;
+        let of = Val::Name(Name(j as u32));
+        Ok((Operand { of, part: None }, ty))
+    };
+    let seq = |e: &Expr| {
+        let (xs, ty) = named(e)?;
+        match crate::types::resolve(ty, decls).is_seq() {
+            true => Ok(xs),
+            false => Err(of.form()),
         }
-        _ => Err(of.form()),
+    };
+    let sum = |e: &Expr| {
+        let (mut s, mut t) = (None, None);
+        side(of, e, 1, decls, &mut s, &mut t)?;
+        s.ok_or_else(|| of.form())
     };
     match e {
         Expr::Call { name, args, .. } if name == AT => {
             let [xs, i] = args.as_slice() else {
                 return Err(of.form());
             };
-            let (xs, ty) = named(xs)?;
-            if !crate::types::resolve(ty, decls).is_seq() {
-                return Err(of.form());
+            Ok(Term::At(seq(xs)?, sum(i)?))
+        }
+        Expr::Call { name, args, .. } if part(name, orders) => {
+            match (orders.known(name), args.as_slice()) {
+                (Some(Known::Payload), [o]) => Ok(Term::Payload(named(o)?.0)),
+                (Some(Known::Prefix), [xs, n]) => Ok(Term::Prefix(seq(xs)?, sum(n)?)),
+                _ => Err(of.form()),
             }
-            let (mut s, mut t) = (None, None);
-            side(of, i, 1, decls, &mut s, &mut t)?;
-            Ok(Term::At(xs, s.ok_or_else(|| of.form())?))
         }
         Expr::Var { .. } => Ok(Term::Side(Side::one(named(e)?.0))),
         _ => {
@@ -1773,6 +1829,13 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
         (Some(j), Of::Result(_)) if f.params[j].capability == Capability::Modify => {
             let at = if old { shift + f.params.len() } else { shift };
             Ok((j + at, &f.params[j].ty))
+        }
+        // An intrinsic has no body to change a `consume` parameter: `push`
+        // states the element it appends.
+        (Some(j), Of::Result(_))
+            if f.is_intrinsic && f.params[j].capability == Capability::Consume =>
+        {
+            Ok((j + shift, &f.params[j].ty))
         }
         (Some(j), _) if f.params[j].capability != Capability::Read => {
             let cap = f.params[j].capability.word();

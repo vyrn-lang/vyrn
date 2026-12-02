@@ -36,9 +36,21 @@ pub enum Known {
     /// `before<O>(a, b)`: `a` strictly before `b` under `O`.
     Before,
     /// `sorted<O>(xs)` and `strict<O>(xs)`, the facts the prover tracks
-    /// ([`crate::core::check::Word`]).
+    /// ([`crate::core::check::Word`]). The engine reads them by three rules,
+    /// none about a call (`vyrn_lower::fact_flow`): a prefix of a sorted
+    /// array is sorted; a sorted array followed by one element not before
+    /// its last is sorted; each element of a sorted array is not after the
+    /// next.
     Sorted,
     Strict,
+    /// `std/option`'s `isSome(o)` and `isNone(o)`: a result clause
+    /// `isSome(value) ==> q` states `q` on the arm that binds the variant.
+    IsSome,
+    IsNone,
+    /// `std/option`'s clause-only `payload(o)`, the value `Some` holds, and
+    /// `prefix(xs, n)`, the first `n` elements of `xs`.
+    Payload,
+    Prefix,
 }
 
 impl Known {
@@ -52,19 +64,23 @@ impl Known {
             "before" => Known::Before,
             "sorted" => Known::Sorted,
             "strict" => Known::Strict,
+            "isSome" => Known::IsSome,
+            "isNone" => Known::IsNone,
+            "payload" => Known::Payload,
+            "prefix" => Known::Prefix,
             _ => return None,
         })
     }
 }
 
-/// The linked names of `std/order`'s compiler-known declarations in one
-/// program. Empty where the program does not link `std/order`.
+/// The linked names of the compiler-known declarations of `std/order` and
+/// `std/option` in one program. Empty where the program links neither.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names(Vec<(String, Known)>);
 
 impl Names {
-    /// The declarations of `program` that `std/order` makes, where `ours`
-    /// answers whether a declaration's module is `std/order`.
+    /// The declarations of `program` that `std/order` or `std/option` makes,
+    /// where `ours` answers whether a declaration's module is one of them.
     pub fn of(program: &Program, ours: &dyn Fn(&Option<String>) -> bool) -> Names {
         let known = |linked: &str| Known::of(program.spellings.written(linked));
         let types = (program.type_decls.iter())
@@ -73,7 +89,7 @@ impl Names {
         let protocols = (program.protocols.iter())
             .filter(|p| ours(&p.module))
             .map(|p| &p.name);
-        let fns = (program.functions.iter())
+        let fns = (program.functions.iter().chain(program.intrinsics()))
             .filter(|f| ours(&f.module))
             .map(|f| &f.name);
         Names(
@@ -85,7 +101,8 @@ impl Names {
         )
     }
 
-    /// What the declaration linked as `name` is, if `std/order` made it.
+    /// What the declaration linked as `name` is, if `std/order` or
+    /// `std/option` made it.
     pub fn known(&self, name: &str) -> Option<Known> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, k)| *k)
     }
@@ -351,6 +368,7 @@ fn convert(
         (Known::Desc | Known::Elem, _) => return Err(arity("one order")),
         (Known::Then, _) => return Err(arity("two orders")),
         (Known::Order | Known::Before | Known::Sorted | Known::Strict, _) => return Ok(None),
+        (Known::IsSome | Known::IsNone | Known::Payload | Known::Prefix, _) => return Ok(None),
     };
     Ok(Some(Type::Order(Box::new(o))))
 }
