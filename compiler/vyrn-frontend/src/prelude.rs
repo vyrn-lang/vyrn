@@ -1573,7 +1573,8 @@ mod tests {
         for f in methods() {
             let row = method_builtin(&f.name).expect("a method spelling");
             let decls = std::collections::HashMap::new();
-            let e = crate::core::check::Ensures::of(f, &decls, &Default::default(), &f.name);
+            let orders = crate::order::Names::of_option();
+            let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
             let e = e.ok().flatten().expect("a clause the prover reads");
             let length = Some("length");
             let one = |c: usize| move |d: usize| d == c;
@@ -1588,7 +1589,6 @@ mod tests {
                     )
                 })
                 .collect();
-            let orders = crate::order::Names::of_option();
             let flows: Vec<String> = (crate::core::check::flows(f, &decls, &orders).iter())
                 .map(|f| format!("super::Flow::{f:?}"))
                 .collect();

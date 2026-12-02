@@ -1622,7 +1622,7 @@ std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	4a25532910b9298e
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
 std/mem.vyrn	0	cbf29ce484222325	20	19	8b1bb6d86fe2ab68
-std/methods.vyrn	0	cbf29ce484222325	20	16	9339b949cbea2671
+std/methods.vyrn	0	cbf29ce484222325	20	20	41d38874ea01109b
 std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da
 std/num.vyrn	0	cbf29ce484222325	20	17	4ab6f3c99df9575b
 std/openapi.vyrn	0	cbf29ce484222325	20	16	5fed47d2d02f018e

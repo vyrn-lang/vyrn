@@ -11,14 +11,18 @@
 //! gains and loses facts through the rows. A parameter holds what its clause
 //! requires; an array of at most one element holds every fact; a move or a
 //! store carries the facts of its value; a call's result holds what its
-//! callee's result clause guarantees, or a private callee's summary. A push
-//! keeps a fact only where an
-//! order atom shows the value not before the array's last (`sorted`) or
-//! after it (`strict`); any other write drops the facts of the array it
-//! writes. Order atoms relate terms, a value or an array's last element, and
-//! come from `before`'s answers and from pops of a sorted array, whose new
-//! last is not after the value popped. An atom about the last of an array
-//! the walk knows empty holds. A loop's head keeps what holds at entry and
+//! callee's result clause guarantees, or a private callee's summary. A
+//! builtin's clause may state that its result extends an array by one
+//! element, or that it drops an array's last element into the `Some` it
+//! returns ([`Flow`]). The walk reads both by the three rules of `sorted` and
+//! `strict` ([`Known::Sorted`]): an extension keeps a fact only where an
+//! order atom shows the element not before the array's last (`sorted`) or
+//! after it (`strict`); a prefix keeps every fact; and the element after a
+//! sorted prefix is not before the prefix's last. Any other write drops the
+//! facts of the array it writes. Order atoms relate terms, a value, an
+//! array's last element or the element a `Some` holds, and come from
+//! `before`'s answers and from those rules. An atom about the last of an
+//! array the walk knows empty holds. A loop's head keeps what holds at entry and
 //! after every turn (Houdini).
 //!
 //! A private function's summary is what its body shows of every value it
@@ -587,17 +591,17 @@ fn each_call(ss: &[St], f: &mut impl FnMut(FnId, &[(String, Type)])) {
 }
 
 /// A term of an order atom: a value's name, the last element of an array
-/// name, or the element a pop's `Option` holds.
+/// name, or the element an `Option` a [`Flow::Truncate`] bound holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Term {
     Val(Name),
     Last(Name),
-    Popped(Name),
+    Taken(Name),
 }
 
 impl Term {
     fn names(self, n: Name) -> bool {
-        matches!(self, Term::Val(m) | Term::Last(m) | Term::Popped(m) if m == n)
+        matches!(self, Term::Val(m) | Term::Last(m) | Term::Taken(m) if m == n)
     }
 }
 
@@ -648,9 +652,10 @@ struct State {
     atoms: BTreeSet<Atom>,
     /// Per Bool name, the atoms its truth and its falsehood give.
     conds: BTreeMap<Name, [Vec<Atom>; 2]>,
-    /// Per `Option` name a pop bound, the array it popped, the tag of
-    /// `Some`, and whether the array was known empty, so `Some` is dead.
-    pops: BTreeMap<Name, (Name, u64, bool)>,
+    /// Per `Option` name a [`Flow::Truncate`] bound, the array it shortened,
+    /// the tag of `Some`, and whether the array was known empty, so `Some`
+    /// is dead.
+    taken: BTreeMap<Name, (Name, u64, bool)>,
     /// Per array, the row that last dropped one of its facts, and its line.
     lost: BTreeMap<Name, (Write, usize)>,
     /// The opaque atoms that hold, over the body's names.
@@ -681,7 +686,7 @@ impl State {
         self.conds.remove(&n);
         let about = |c: &[Atom]| c.iter().any(|a| a.lo.names(n) || a.hi.names(n));
         self.conds.retain(|_, [yes, no]| !about(yes) && !about(no));
-        self.pops.retain(|t, (xs, _, _)| *t != n && *xs != n);
+        self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
         self.said.remove(&n);
@@ -1016,8 +1021,8 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.conds.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
-            pops: (a.pops.iter())
-                .filter(|(n, x)| b.pops.get(n) == Some(x))
+            taken: (a.taken.iter())
+                .filter(|(n, x)| b.taken.get(n) == Some(x))
                 .map(|(n, x)| (*n, *x))
                 .collect(),
             lost,
@@ -1115,9 +1120,9 @@ impl<'a> Judge<'a> {
                 self.join(t, f)
             }
             St::Switch { on, arms, .. } => {
-                let popped = match on {
+                let taken = match on {
                     Val::Name(t) => {
-                        (st.pops.get(t).copied()).map(|(xs, some, none)| (*t, xs, some, none))
+                        (st.taken.get(t).copied()).map(|(xs, some, none)| (*t, xs, some, none))
                     }
                     Val::Lit(_) => None,
                 };
@@ -1150,10 +1155,10 @@ impl<'a> Judge<'a> {
                             here.holds(&atoms[usize::from(p)]);
                         }
                     }
-                    if let Some((t, xs, some, none)) = popped {
+                    if let Some((t, xs, some, none)) = taken {
                         match (present(some), a.binds.as_slice()) {
                             (Some(true), _) if none => here = State::dead(),
-                            (Some(true), [b]) => here.rename(Term::Popped(t), Term::Val(*b)),
+                            (Some(true), [b]) => here.rename(Term::Taken(t), Term::Val(*b)),
                             (Some(false), _) => {
                                 here.empty.insert(xs);
                                 here.single.insert(xs);
@@ -1161,7 +1166,7 @@ impl<'a> Judge<'a> {
                             _ => {}
                         }
                         here.atoms
-                            .retain(|x| x.lo != Term::Popped(t) && x.hi != Term::Popped(t));
+                            .retain(|x| x.lo != Term::Taken(t) && x.hi != Term::Taken(t));
                     }
                     let end = self.list(here, &a.body[head..]);
                     out = self.join(out, end);
@@ -1278,17 +1283,10 @@ impl<'a> Judge<'a> {
                 solved,
                 ..
             } => match (kind, callee.as_str(), args.as_slice(), n) {
-                (Callee::Builtin, "@push", [(Arg::Val(Val::Name(xs)), _), (v, _)], Some(t)) => {
-                    self.push(st, *xs, v, t, line)
-                }
                 // A copy is the same sequence.
                 (Callee::Reserved, "@copy", [(Arg::Val(Val::Name(xs)), _)], Some(t)) => {
                     st.copy(*xs, t)
                 }
-                (Callee::Builtin, "@pop", [(xs, _)], Some(t)) => match (xs.root(), some_tag(rhs)) {
-                    (Some(xs), Some(some)) => self.pop(st, xs, t, some),
-                    _ => self.writes(st, args, line),
-                },
                 (Callee::Fn(g), _, _, _) => {
                     match self.facts.fns.declaration(self.facts.program, *g) {
                         // An instance's row holds its type arguments; a call
@@ -1324,11 +1322,11 @@ impl<'a> Judge<'a> {
         for f in flows {
             match (*f, some) {
                 (Flow::Extend { from, elem }, _) => match (&args[from].0, &args[elem].0) {
-                    (Arg::Val(Val::Name(xs)), v) => self.push(st, *xs, v, t, line),
+                    (Arg::Val(Val::Name(xs)), v) => self.extend(st, *xs, v, t, line),
                     _ => self.writes(st, args, line),
                 },
                 (Flow::Truncate { arr }, Some(some)) => match args[arr].0.root() {
-                    Some(xs) => self.pop(st, xs, t, some),
+                    Some(xs) => self.truncate(st, xs, t, some),
                     None => self.writes(st, args, line),
                 },
                 (Flow::Truncate { .. }, None) => self.writes(st, args, line),
@@ -1336,9 +1334,9 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// `t = xs.push(v)`: `t` keeps each fact of `xs` the push cannot break,
-    /// and its last element is `v`.
-    fn push(&mut self, st: &mut State, xs: Name, v: &Arg, t: Name, line: usize) {
+    /// `t` is `xs` followed by `v` ([`Flow::Extend`]): `t` keeps each fact of
+    /// `xs` that `xs`'s last and `v` keep, and its last element is `v`.
+    fn extend(&mut self, st: &mut State, xs: Name, v: &Arg, t: Name, line: usize) {
         let value = match v {
             Arg::Val(Val::Name(v)) => Some(Term::Val(*v)),
             _ => None,
@@ -1380,25 +1378,26 @@ impl<'a> Judge<'a> {
         st.kill(xs);
     }
 
-    /// `t = xs.pop()`: the element `t` holds is what `xs`'s last was, and
-    /// each fact of `xs` puts the new last not after it.
-    fn pop(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
+    /// `xs` loses its last element, which `t` holds where it is `Some`
+    /// ([`Flow::Truncate`]): `xs` is a prefix of what it was, so it keeps
+    /// its facts, and each fact puts its new last not after that element.
+    fn truncate(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
         let held = self.held(st, xs);
-        st.rename(Term::Last(xs), Term::Popped(t));
+        st.rename(Term::Last(xs), Term::Taken(t));
         for h in held {
-            let a = self.atom(Term::Last(xs), Term::Popped(t), h.strict, h.order);
+            let a = self.atom(Term::Last(xs), Term::Taken(t), h.strict, h.order);
             st.atoms.insert(a);
         }
         let none = st.empty.contains(&xs);
         if st.single.contains(&xs) {
             st.empty.insert(xs);
         }
-        st.pops.insert(t, (xs, some, none));
+        st.taken.insert(t, (xs, some, none));
     }
 
-    /// The facts of `xs` a push or a pop reads. An array of at most one
+    /// The facts of `xs` an extension or a truncation reads. An array of at most one
     /// element holds every fact, so the walk asks those of the orders it has
-    /// met, both ways; a pop leaves it empty, so its atoms about the new last
+    /// met, both ways; a truncation leaves it empty, so its atoms about the new last
     /// hold, and stating them keeps them through a join with a state where
     /// the other array they relate is empty.
     fn held(&mut self, st: &State, xs: Name) -> Vec<Held> {

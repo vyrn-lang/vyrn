@@ -4,7 +4,7 @@
 
 #[rustfmt::skip]
 pub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[
-    ("@push", &[((None, None), (1, Some(1)))], &[]),
-    ("@pop", &[((None, None), (-1, Some(-1))), ((Some(0), Some(0)), (0, Some(0)))], &[]),
+    ("@push", &[((None, None), (1, Some(1)))], &[super::Flow::Extend { from: 0, elem: 1 }]),
+    ("@pop", &[((None, None), (-1, Some(-1))), ((Some(0), Some(0)), (0, Some(0)))], &[super::Flow::Truncate { arr: 0 }]),
     ("@swapRemove", &[((None, None), (-1, Some(-1)))], &[]),
 ];
