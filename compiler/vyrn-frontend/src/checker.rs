@@ -3853,6 +3853,8 @@ impl<'a> Checker<'a> {
                     (None, Type::Stream(inner)) => (**inner).clone(),
                     // A String yields its bytes.
                     (None, Type::Str) => Type::Int,
+                    // A Map yields its keys, in its order.
+                    (None, Type::Map(key, _)) => (**key).clone(),
                     (None, _) => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.

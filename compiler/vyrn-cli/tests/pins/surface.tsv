@@ -27,7 +27,7 @@ Type::Array	20	2	30	12	3	2	69
 Type::ArrayN	9	5	15	10	1	1	41
 Type::SmallArray	13	2	21	7	2	1	46
 Type::ConstInt	2	1	0	1	0	0	4
-Type::Map	15	1	21	10	8	2	57
+Type::Map	16	1	21	10	8	2	58
 Type::Stream	13	1	9	4	2	0	29
 Type::Task	7	1	2	5	0	0	15
 Type::Logger	0	1	3	1	3	0	8
@@ -35,4 +35,4 @@ Type::Fn	21	3	21	14	1	0	60
 Type::Lazy	5	1	2	9	0	0	17
 Type::Never	2	2	2	3	1	0	10
 Type::Err	81	1	0	4	0	0	86
-all	451	52	418	280	57	27	1285
+all	452	52	418	280	57	27	1286

@@ -24,7 +24,7 @@ checker-rules.vyrn:128:8: `if` condition must be Bool, found Int64
 checker-rules.vyrn:134:0: `break` outside a loop
 checker-rules.vyrn:138:0: `continue` outside a loop
 checker-rules.vyrn:142:11: `while` condition must be Bool, found Int64
-checker-rules.vyrn:148:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Int64
+checker-rules.vyrn:148:14: `for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Int64
 checker-rules.vyrn:154:0: cannot `drop` module state `g`: it lives for the whole module and is reclaimed at process exit
 checker-rules.vyrn:158:0: `drop` of unbound variable `zz`
 checker-rules.vyrn:162:0: cannot `drop` `x`: its type `T` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
@@ -68,10 +68,9 @@ checker-rules.vyrn:396:20: unknown variable `zz`
 checker-rules.vyrn:397:31: unknown variable `zz`
 checker-rules.vyrn:399:37: unknown variable `bound`
 checker-rules.vyrn:403:16: `if` condition must be Bool, found Int64
-checker-rules.vyrn:408:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Map<String, Int64>
 checker-rules.vyrn:413:8: `if` condition must be Bool, found T
 checker-rules.vyrn:423:1: `impl Iterate for SizeOnly` does not provide the projection `fn nth(self, Int64) -> Item`, which protocol `Iterate` declares: a protocol's members are all required
-checker-rules.vyrn:430:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found { data: Array<Int64> }
+checker-rules.vyrn:430:14: `for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found { data: Array<Int64> }
 checker-rules.vyrn:435:9: `a` declared Int64 but initializer is String
 checker-rules.vyrn:443:9: cannot bind `u` to a Unit value
 checker-rules.vyrn:448:12: return type mismatch: expected Int64, found T

@@ -196,6 +196,7 @@ let ada = scores["ada"]    // Option<Int64>
 
 - `m[k]` answers `Option<V>`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
+- `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
 - A key is a `String`, an `Int64`, or a user type with no heap that declares `impl Hashable`: a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
@@ -622,7 +623,7 @@ fn label<T: Pretty>(x: T) -> String {
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
-An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, and `Iterate` for `String` and the arrays. A program's impl of one of those is refused. Only std declares an `intrinsic fn` member.
+An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, and `Iterate` for `String`, the arrays and `Map`. A program's impl of one of those is refused. Only std declares an `intrinsic fn` member.
 
 | Protocol | Members | Effect |
 |---|---|---|

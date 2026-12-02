@@ -42,6 +42,13 @@ impl<K, V> IndexStore for Map<K, V> {
     intrinsic fn atSet(modify self, k: K) -> modify V
 }
 
+/// `for k in m` walks a snapshot of the keys in the map's order, as
+/// `m.keys()` hands it back, so the body may store into `m`.
+impl<K, V> Iterate for Map<K, V> {
+    intrinsic fn size(self) -> Int64
+    intrinsic fn nth(read self, i: Int64) -> read K
+}
+
 /// Every scalar renders: `print` and interpolation take one.
 impl Show for Bool {
     intrinsic fn show(self) -> String

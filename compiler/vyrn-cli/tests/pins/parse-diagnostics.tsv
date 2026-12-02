@@ -1375,6 +1375,7 @@ examples/mallocround.vyrn	0	cbf29ce484222325	20	16	3953db75c3821f17
 examples/mandelbrot.vyrn	0	cbf29ce484222325	20	17	7117aafaf71ad282
 examples/map.vyrn	0	cbf29ce484222325	20	17	64150695e00510a6
 examples/mapdemo.vyrn	0	cbf29ce484222325	20	16	0512729226eaf419
+examples/mapfor.vyrn	0	cbf29ce484222325	20	15	df72b6e82cb801dd
 examples/mapkey.vyrn	0	cbf29ce484222325	20	17	af789299be3c94e2
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
@@ -1597,7 +1598,7 @@ std/args.vyrn	0	cbf29ce484222325	20	15	9ce6b3155ca4ffa4
 std/arrays.vyrn	0	cbf29ce484222325	20	16	913b7a7869351a13
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	17	ef0901f5e26b7e70
-std/builtins.vyrn	0	cbf29ce484222325	20	20	2f712fedc6227261
+std/builtins.vyrn	0	cbf29ce484222325	20	19	dd5afedeeed17311
 std/cli.vyrn	0	cbf29ce484222325	20	15	1dbe1d25e48f2424
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
