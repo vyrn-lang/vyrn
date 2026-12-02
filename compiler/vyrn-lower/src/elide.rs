@@ -1003,7 +1003,7 @@ impl Moves {
     /// How a builtin row that states `map` moves its receiver.
     fn of(map: ShapeMap) -> Moves {
         match map {
-            ShapeMap::Same | ShapeMap::Writes(_) => Moves::Keeps,
+            ShapeMap::Copies(0) | ShapeMap::Writes(_) => Moves::Keeps,
             ShapeMap::Pushes(_) | ShapeMap::Appends(_) => Moves::Grows,
             _ => Moves::Any,
         }
@@ -1180,7 +1180,7 @@ fn frame<'o>(
         let (a0, Capability::Consume) = args.first()? else {
             return None;
         };
-        let m = Moves::of(shape_map(callee, args));
+        let m = Moves::of(prelude::shape_map(callee, args));
         if arg_hit(a0) == Some(h) {
             return Some((m, None));
         }
@@ -1253,7 +1253,7 @@ fn frame<'o>(
                             let Rhs::Call { callee, .. } = rhs else {
                                 continue;
                             };
-                            Moves::of(shape_map(callee, args))
+                            Moves::of(prelude::shape_map(callee, args))
                         }
                         (Hit::Whole, Capability::Modify) if !builtin(rhs) => {
                             match callee(rhs, i).filter(|t| t.len() == out.len()) {
@@ -2062,7 +2062,7 @@ fn element_scan<'b>(b: &'b Body, decls: &HashMap<String, TypeDecl>) -> ElementSc
         // moves elements in place loses the field's facts.
         let builtin = matches!(kind, Callee::Builtin | Callee::Reserved);
         let map = match builtin {
-            true => shape_map(callee, args),
+            true => prelude::shape_map(callee, args),
             false => ShapeMap::Unknown,
         };
         for (a, _) in args.iter().filter(|(_, c)| *c != Capability::Read) {
@@ -2175,7 +2175,7 @@ fn refill(
                 else {
                     return (false, false);
                 };
-                let map = shape_map(callee, args);
+                let map = prelude::shape_map(callee, args);
                 length &= grows(map);
                 elements &= (callee == "@push" && tracked) || keeps_elements(map);
                 cur = *t;
@@ -2349,7 +2349,7 @@ fn through_borrow<'p>(p: &'p Place, defs: &[Option<&'p Rhs>], uses: &[u32]) -> &
 fn grows(map: ShapeMap) -> bool {
     matches!(
         map,
-        ShapeMap::Same | ShapeMap::Writes(_) | ShapeMap::Pushes(_) | ShapeMap::Appends(_)
+        ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Pushes(_) | ShapeMap::Appends(_)
     )
 }
 
@@ -2358,7 +2358,7 @@ fn grows(map: ShapeMap) -> bool {
 fn keeps_elements(map: ShapeMap) -> bool {
     matches!(
         map,
-        ShapeMap::Same | ShapeMap::DropsLast | ShapeMap::SwapsOut(_) | ShapeMap::Empties
+        ShapeMap::Copies(0) | ShapeMap::DropsLast | ShapeMap::SwapsOut(_) | ShapeMap::Empties
     )
 }
 
@@ -2547,7 +2547,7 @@ fn made_lengths(b: &Body) -> BTreeSet<Lin> {
                 },
             ) if returned.contains(n) => {
                 let keeps = prelude::builtin(callee)
-                    .is_some_and(|b| b.shape_map_at(args.len()) == ShapeMap::Same);
+                    .is_some_and(|b| b.shape_map_at(args.len()) == ShapeMap::Copies(0));
                 if let (true, Some((Arg::Val(Val::Lit(Lit::Str(x))), _))) = (keeps, args.first()) {
                     out.insert(Lin::k(x.len() as i64));
                 }
@@ -3987,14 +3987,14 @@ impl<'a> Walk<'a> {
                 }
                 return;
             }
-            Rhs::Val(Val::Name(m)) | Rhs::Take(Place::Name(m)) => (*m, ShapeMap::Same),
+            Rhs::Val(Val::Name(m)) | Rhs::Take(Place::Name(m)) => (*m, ShapeMap::Copies(0)),
             Rhs::Call {
                 callee,
                 args,
                 kind: Callee::Builtin | Callee::Reserved,
                 ..
             } if lands_on_result(args) => match args.first().and_then(|(a, _)| root(a)) {
-                Some(m) => (m, shape_map(callee, args)),
+                Some(m) => (m, prelude::shape_map(callee, args)),
                 None => return,
             },
             // A direct call's result has every template of each argument
@@ -4025,7 +4025,7 @@ impl<'a> Walk<'a> {
         let follows = |t: &Lin, x: Name| {
             let k = t.coef(Term::Len(x));
             match map {
-                ShapeMap::Same | ShapeMap::Writes(_) => true,
+                ShapeMap::Copies(0) | ShapeMap::Writes(_) => true,
                 ShapeMap::Pushes(_) | ShapeMap::Appends(_) => k >= 0,
                 ShapeMap::DropsLast | ShapeMap::SwapsOut(_) => k <= 0,
                 _ => k == 0,
@@ -4048,10 +4048,9 @@ impl<'a> Walk<'a> {
         };
         let ts: BTreeSet<Lin> = match map {
             ShapeMap::Empties => self.cands_for(n),
-            ShapeMap::Same
+            ShapeMap::Copies(0)
             | ShapeMap::Pushes(_)
             | ShapeMap::Appends(_)
-            | ShapeMap::Extends
             | ShapeMap::DropsLast
             | ShapeMap::SwapsOut(_)
             | ShapeMap::Writes(_) => {
@@ -4079,7 +4078,7 @@ impl<'a> Walk<'a> {
                     })
                     .collect()
             }
-            ShapeMap::CopiesFrom(j) => {
+            ShapeMap::Copies(j) => {
                 let Rhs::Call { args, .. } = rhs else { return };
                 match args.get(j).and_then(|(a, _)| root(a)) {
                     Some(y) => from(y, st).into_iter().collect(),
@@ -6344,20 +6343,19 @@ impl<'a> Walk<'a> {
             let (lo, hi) = widest(cases.iter().filter(live).map(|(_, by)| Some(*by)))?;
             return Some((term(0), old.plus(lo)?, old.plus(hi?)?));
         }
-        let (lo, hi) = match shape_map(callee, args) {
+        let (lo, hi) = match prelude::shape_map(callee, args) {
             // Only a declared row pushes or drops.
             ShapeMap::Unknown
-            | ShapeMap::Extends
             | ShapeMap::Pushes(_)
             | ShapeMap::DropsLast
             | ShapeMap::SwapsOut(_) => return None,
-            ShapeMap::Same | ShapeMap::Writes(_) => (old.clone(), old),
+            ShapeMap::Copies(0) | ShapeMap::Writes(_) => (old.clone(), old),
             ShapeMap::Empties => (Lin::k(0), Lin::k(0)),
             ShapeMap::Appends(i) => {
                 let sum = old.add(&len(i)?)?;
                 (sum.clone(), sum)
             }
-            ShapeMap::CopiesFrom(i) => {
+            ShapeMap::Copies(i) => {
                 let l = len(i)?;
                 (l.clone(), l)
             }
@@ -6387,9 +6385,8 @@ impl<'a> Walk<'a> {
         }
         // A `modify` builtin that may change an element keeps no template of it.
         if let (Callee::Builtin | Callee::Reserved, Rhs::Call { callee, .. }) = (kind, rhs) {
-            let keeps = prelude::builtin(callee).is_some_and(|r| {
-                !matches!(r.shape_map, ShapeMap::Unknown | ShapeMap::CopiesFrom(_))
-            });
+            let keeps = prelude::builtin(callee)
+                .is_some_and(|r| !matches!(r.shape(), ShapeMap::Unknown | ShapeMap::Copies(1..)));
             if !keeps {
                 for (a, _) in args.iter().filter(|(_, c)| *c == Capability::Modify) {
                     if let Some(n) = root(a) {
@@ -7658,24 +7655,6 @@ fn conjuncts(e: &vyrn_frontend::ast::Expr) -> usize {
     }
 }
 
-/// The shape map a walk reads for a call to the builtin `callee` with `args`:
-/// the row's ([`prelude::Builtin::shape_map_at`]), except that a row that
-/// builds its result from a name (`bytes(s)`) states nothing. Read from a
-/// name, `bytes` proved 9 more static rows, run 342 times in all, for 1.6%
-/// more `elide: summaries` allocations on the site export; from a String
-/// literal (`bytes("..")`) it costs none.
-fn shape_map(callee: &str, args: &[(Arg, Capability)]) -> ShapeMap {
-    let Some(row) = prelude::builtin(callee) else {
-        return ShapeMap::Unknown;
-    };
-    match (&row.spec, args.first()) {
-        (Some(prelude::Spec::Builds(_)), Some((Arg::Val(Val::Name(_)) | Arg::Place(_), _))) => {
-            ShapeMap::Unknown
-        }
-        _ => row.shape_map_at(args.len()),
-    }
-}
-
 /// Whether a builtin's shape map lands on its result: its receiver is not
 /// passed `modify`, so the call hands the resized array back (`@push`).
 fn lands_on_result(args: &[(Arg, Capability)]) -> bool {
@@ -7899,10 +7878,7 @@ fn mark(
                         callee, args, kind, ..
                     } => {
                         let lengths = matches!(kind, Callee::Builtin | Callee::Reserved)
-                            && !matches!(
-                                shape_map(callee, args),
-                                ShapeMap::Unknown | ShapeMap::Extends
-                            );
+                            && prelude::shape_map(callee, args) != ShapeMap::Unknown;
                         if lengths || linked(rhs) {
                             let from = args.iter().filter_map(|(a, _)| root(a));
                             link(rel, n.into_iter().chain(from));

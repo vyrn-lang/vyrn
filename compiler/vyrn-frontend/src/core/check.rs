@@ -825,9 +825,10 @@ pub fn implications(
     Ok(rest.implied)
 }
 
-/// What the result clause of a call states about arrays, in the shapes the
+/// What the result clause of a call states about arrays: the shapes the
 /// fact judgment reads by the rules of `sorted` and `strict`
-/// ([`crate::order::Known::Sorted`]). Indices are the call's parameters.
+/// ([`crate::order::Known::Sorted`]), and a builtin's shape map
+/// ([`crate::prelude::ShapeMap`]). Indices are the call's parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     /// The result is parameter `from` followed by parameter `elem`:
@@ -839,6 +840,11 @@ pub enum Flow {
     /// `payload(value) == old(arr)[arr.length]`; under `isNone(value)`,
     /// `arr.length == 0`.
     Truncate { arr: usize },
+    /// The result is parameter `from`, element for element:
+    /// `value.length == xs.length && prefix(value, xs.length) == xs`.
+    Copy { from: usize },
+    /// The result is empty: `value.length == 0`.
+    Empty,
 }
 
 /// The [`Flow`]s the result clause of `f` states, each where every atom of
@@ -851,6 +857,9 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         .map(|(_, s)| s.atom)
         .collect();
     let implied = implications(f, decls, orders).unwrap_or_default();
+    let ensures = Ensures::of(f, decls, orders, &f.name).ok().flatten();
+    let all = |_: usize| true;
+    let length = Some("length");
     let on = |known: Known| -> Vec<Opaque> {
         let value = Term::Side(Side::one(Operand {
             of: Val::Name(Name(0)),
@@ -886,20 +895,26 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         atoms.contains(o) || atoms.contains(&flipped)
     };
     let mut out = Vec::new();
+    let exact = Some((0, Some(0)));
+    if ensures.as_ref().and_then(|e| e.span(0, None, length, &all)) == exact {
+        out.push(Flow::Empty);
+    }
     for (k, p) in f.params.iter().enumerate() {
-        let (x, old, length) = (k + 1, 1 + params + k, Some("length"));
+        let (x, old) = (k + 1, 1 + params + k);
+        let starts = eq(
+            Term::Prefix(name(0, None), one(x, length)),
+            Term::Side(one(x, None)),
+        );
+        let same = ensures.as_ref().and_then(|e| e.grows(k, length, &all)) == exact;
+        if same && holds(&opaque, &starts) {
+            out.push(Flow::Copy { from: k });
+        }
         for j in (0..params).filter(|j| *j != k) {
-            let extend = [
-                eq(
-                    Term::Prefix(name(0, None), one(x, length)),
-                    Term::Side(one(x, None)),
-                ),
-                eq(
-                    Term::At(name(0, None), one(x, length)),
-                    Term::Side(one(j + 1, None)),
-                ),
-            ];
-            if extend.iter().all(|o| holds(&opaque, o)) {
+            let ends = eq(
+                Term::At(name(0, None), one(x, length)),
+                Term::Side(one(j + 1, None)),
+            );
+            if holds(&opaque, &starts) && holds(&opaque, &ends) {
                 out.push(Flow::Extend { from: k, elem: j });
             }
         }

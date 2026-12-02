@@ -17,3 +17,14 @@ intrinsic fn pop<T>(xs: modify Array<T>) -> Option<T> where (xs.length == old(xs
 /// Moves the last element into slot `i` and returns the element `i` held. An
 /// index out of range traps, so a call that returns removed one.
 intrinsic fn swapRemove<T>(xs: modify Array<T>, i: Int64) -> T where xs.length == old(xs.length) - 1
+
+/// Makes room for `n` more elements: the array the call hands back is `xs`.
+intrinsic fn reserve<T>(xs: Array<T>, n: Int64) -> Array<T> where value.length == xs.length && prefix(value, xs.length) == xs
+
+/// Releases every element and keeps the buffer: the array the call hands
+/// back is empty.
+intrinsic fn clear<T>(xs: Array<T>) -> Array<T> where value.length == 0
+
+/// Releases the elements and refills the buffer with copies of `ys`'s: the
+/// array the call hands back is `ys`.
+intrinsic fn copyFrom<T>(xs: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length && prefix(value, ys.length) == ys

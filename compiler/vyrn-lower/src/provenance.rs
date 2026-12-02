@@ -1154,7 +1154,7 @@ impl Walk<'_> {
                 .filter(|_| map != ShapeMap::Unknown)
             {
                 match map {
-                    ShapeMap::Same => {}
+                    ShapeMap::Copies(0) => {}
                     ShapeMap::Pushes(k) => {
                         let e = arg(st, k);
                         a.push(&e, &mut st.turn);
@@ -1170,7 +1170,7 @@ impl Walk<'_> {
                         a.srcs.values_mut().for_each(|s| s.ends = false);
                     }
                     ShapeMap::Empties => a = Arr::new(a.id),
-                    ShapeMap::CopiesFrom(k) => {
+                    ShapeMap::Copies(k) => {
                         a = match args.get(k) {
                             Some((Arg::Val(Val::Name(y)), _)) => {
                                 match st.arrays.get(&st.root(*y)) {
@@ -1184,9 +1184,7 @@ impl Walk<'_> {
                             _ => Arr::new(a.id),
                         };
                     }
-                    ShapeMap::Extends | ShapeMap::Writes(_) | ShapeMap::Unknown => {
-                        a.lost("a builtin changes it")
-                    }
+                    ShapeMap::Writes(_) | ShapeMap::Unknown => a.lost("a builtin changes it"),
                 }
                 match cap {
                     Capability::Modify => {
@@ -1240,7 +1238,7 @@ impl Walk<'_> {
         let Rhs::Call { callee, args, .. } = rhs else {
             return;
         };
-        let shapes = prelude::builtin(callee).is_some_and(|b| b.shape_map != ShapeMap::Unknown);
+        let shapes = prelude::builtin(callee).is_some_and(|b| b.shape() != ShapeMap::Unknown);
         for (i, (a, c)) in args.iter().enumerate() {
             if *c != Capability::Modify || (shapes && i == 0) {
                 continue;

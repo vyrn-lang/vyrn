@@ -1329,7 +1329,9 @@ impl<'a> Judge<'a> {
                     Some(xs) => self.truncate(st, xs, t, some),
                     None => self.writes(st, args, line),
                 },
-                (Flow::Truncate { .. }, None) => self.writes(st, args, line),
+                (Flow::Truncate { .. }, None) | (Flow::Copy { .. } | Flow::Empty, _) => {
+                    self.writes(st, args, line)
+                }
             }
         }
     }
