@@ -4,17 +4,26 @@
 type Bag = { data: Array<Array<String>> }
 impl Index for Bag {
     fn at(read self, i: Int64) -> read Array<String> { return self.data[i] }
+}
+
+impl IndexStore for Bag {
     fn atSet(modify self, i: Int64) -> modify Array<String> { return self.data[i] }
 }
 type Row = { xs: Array<String>, m: Map<String, Int64> }
 type Rows = { data: Array<Row> }
 impl Index for Rows {
     fn at(read self, i: Int64) -> read Row { return self.data[i] }
+}
+
+impl IndexStore for Rows {
     fn atSet(modify self, i: Int64) -> modify Row { return self.data[i] }
 }
 type Outer = { inner: Bag }
 impl Index for Outer {
     fn at(read self, i: Int64) -> read Array<String> { return self.inner[i] }
+}
+
+impl IndexStore for Outer {
     fn atSet(modify self, i: Int64) -> modify Array<String> { return self.inner[i] }
 }
 type H = { bag: Bag, rows: Rows, outer: Outer }

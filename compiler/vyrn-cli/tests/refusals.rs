@@ -562,8 +562,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r81_a_protocol_call_through_copy.vyrn",
-            "a compiler-known protocol with no declaration has no method to call",
-            "protocol `Copy` declares no method `copy`",
+            "a call through a prelude protocol needs the receiver's impl of it",
+            "Square does not implement protocol `Copy` (needed for `.copy(..)`)",
             Kernel::Elsewhere,
         ),
         row(

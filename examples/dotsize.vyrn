@@ -1,0 +1,30 @@
+// A dot call reaches a protocol's member only where the receiver's type
+// implements it: `b.size()` calls the function `size`, and `r.size()` calls
+// `Ring`'s `Iterate` member.
+
+import { print } from "std/io"
+
+type Box = { n: Int64 }
+
+type Ring = { data: Array<Int64> }
+
+impl Iterate for Ring {
+    fn size(self) -> Int64 {
+        return self.data.length
+    }
+    fn nth(read self, i: Int64) -> read Int64 {
+        return self.data[i]
+    }
+}
+
+fn size(b: Box) -> Int64 {
+    return b.n * 10
+}
+
+fn main() -> Int64 {
+    let b = Box { n: 4 }
+    let r = Ring { data: [1, 2, 3] }
+    print(b.size())
+    print(r.size())
+    return 0
+}

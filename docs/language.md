@@ -617,21 +617,22 @@ fn label<T: Pretty>(x: T) -> String {
 - A protocol method and a function of one name do not clash. In a module that reaches the protocol, `x.m()` is the method and `m(x)` the function; a module that reaches only the function calls it either way. Every module reaches a prelude protocol such as `Show`.
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
-- A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it.
+- A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
 
-The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares `Show`, `Owned`, `MustUse`, `Hashable` and `Fallible`, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. An impl of `Copy`, `Index` or `Iterate` is checked for each member's receiver and parameter capabilities only, because its members' types are the impl's own and `Index`'s members are each optional.
+The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
 An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. The language renders every scalar and iterates and indexes `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, so `impl Show` for a scalar and `impl Iterate` or `impl Index` for one of those three is refused.
 
 | Protocol | Members | Effect |
 |---|---|---|
 | `Show` | `fn show(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it, and its `x.show()` is `x.toString()`. |
-| `Copy` | `fn copy(self) -> T` | Replaces the structural `x.copy()`. |
+| `Copy` | `fn copy(self) -> Copied` | Replaces the structural `x.copy()`. |
 | `Owned` | `fn release(consume self)` | Says how the type is released. A self-referring type must declare it. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |
-| `Index` | `at`, `atSet` projections | `x[i]` and `x[i] = v` on a user type. |
-| `Iterate` | `fn size(self) -> Int64`, `nth` projection | `for x in c` on a user type. |
+| `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
+| `IndexStore` | `fn atSet(modify self, k: Key) -> modify Item` | `x[k] = v` on a user type. |
+| `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` | `for x in c` on a user type. |
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
 | `Fallible` | `type Output`, `isSuccess`, `success` | `?` on a user enum. |
 
@@ -651,7 +652,7 @@ impl Index for Window {
 ```
 
 - A projection may compute before its `return`; those statements run in the caller's frame, and the index expression runs once.
-- `at` answers `x[i]`, `atSet` (`modify self` to `-> modify T`) answers `x[i] = v`, and `nth` serves `Iterate`. Any other name dispatches at a method call: `ledger.tag(i)`.
+- `at` answers `x[i]` for `Index`, `atSet` (`modify self` to `-> modify T`) answers `x[i] = v` for `IndexStore`, and `nth` serves `Iterate`. Any other name dispatches at a method call: `ledger.tag(i)`.
 - A result `-> read Option<T>` is optional. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
 - A protocol may declare a projection requirement; the impl satisfies it with a projection of the same name, receiver and signature.
 

@@ -270,6 +270,9 @@ examples/dot_call_through_a_local_fn_value.vyrn	count	yes	yes, emulated Int64
 examples/dot_call_through_a_local_fn_value.vyrn	shout	yes	no, its effect set is gen-only
 examples/dot_call_through_a_local_fn_value.vyrn	step	no, it calls a function value	no, its effect set is alloc
 examples/dot_call_through_a_local_fn_value.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+examples/dotsize.vyrn	size	yes	no, `b` is Box, not an integer, Bool or a read array of one
+examples/dotsize.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/dotsize.vyrn	Iterate$Ring$size	yes	no, `self` is Ring, not an integer, Bool or a read array of one
 examples/dropparam.vyrn		does not check	does not check
 examples/dsl/calc.editor.vyrn	placeOf	no, it keeps an index check	no, it is not trap-free
 examples/dsl/calc.editor.vyrn	vyrnCheckCalc	no, it calls `parseLedger`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only

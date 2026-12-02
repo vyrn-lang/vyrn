@@ -1,173 +1,174 @@
 what vyrn check prints
-checker-rules.vyrn:26:9: `a` declared Int64 but initializer is String
-checker-rules.vyrn:30:9: cannot bind `u` to a Unit value
-checker-rules.vyrn:34:0: assignment to unknown variable `zz`
-checker-rules.vyrn:39:5: cannot assign to `x` (declared without `mut`)
-checker-rules.vyrn:44:5: `x` is Int64 but assigned String
-checker-rules.vyrn:48:0: assignment to field of unknown variable `zz`
-checker-rules.vyrn:53:5: cannot mutate a field of `p` (declared without `mut`)
-checker-rules.vyrn:58:5: cannot mutate a field of `Span` in place (its `where` invariant could be broken mid-update); rebuild it: `spanState = Span { .. }`
-checker-rules.vyrn:63:0: `n` is not a record, so it has no field `f`
-checker-rules.vyrn:68:0: record `p` has no field `zz`
-checker-rules.vyrn:74:13: field `age` is Age (a refinement type); assign an already-constructed `Age` value, e.g. `Age(..)`
-checker-rules.vyrn:79:11: field `a` is Int64 but assigned String
-checker-rules.vyrn:83:0: index-assignment to unknown variable `zz`
-checker-rules.vyrn:88:5: cannot store into `a` (declared without `mut`)
-checker-rules.vyrn:93:7: `m` is keyed by String, but the key here is Int64
-checker-rules.vyrn:98:14: `m` holds values of type Int64 but the stored value is String
-checker-rules.vyrn:103:0: `n[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found Int64
-checker-rules.vyrn:108:7: array index must be an Int64, found String
-checker-rules.vyrn:113:7: `k[..] = ..` is keyed by String, found Int64
-checker-rules.vyrn:118:12: `a` holds Int64 but the stored value is String
-checker-rules.vyrn:122:12: return type mismatch: expected Int64, found String
-checker-rules.vyrn:125:8: `if` condition must be Bool, found Int64
-checker-rules.vyrn:131:0: `break` outside a loop
-checker-rules.vyrn:135:0: `continue` outside a loop
-checker-rules.vyrn:139:11: `while` condition must be Bool, found Int64
-checker-rules.vyrn:145:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Int64
-checker-rules.vyrn:151:0: cannot `drop` module state `g`: it lives for the whole module and is reclaimed at process exit
-checker-rules.vyrn:155:0: `drop` of unbound variable `zz`
-checker-rules.vyrn:159:0: cannot `drop` `x`: its type `T` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
-checker-rules.vyrn:164:0: `drop` needs a value that owns heap (a String, an Array, a Map, or a record or enum holding one) or a type declaring `impl MustUse`, but `n` is Int64
-checker-rules.vyrn:168:20: integer literal 300 does not fit UInt8 (its range is 0..=255)
-checker-rules.vyrn:176:19: byte literal 255 does not fit Int8 (its range is -128..=127)
-checker-rules.vyrn:184:13: variant `A` needs 1 argument(s)
-checker-rules.vyrn:192:13: unknown variable `zz`
-checker-rules.vyrn:196:13: unary `-` needs a numeric type, found String
-checker-rules.vyrn:200:13: unary `!` needs Bool, found Int64
-checker-rules.vyrn:204:13: unary `~` needs an integer type, found String
-checker-rules.vyrn:215:13: the right side of `=~` must be a string-literal pattern
-checker-rules.vyrn:219:13: shift amount 64 is out of range for a 64-bit value (valid range is 0..64)
-checker-rules.vyrn:224:15: String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode scalars
-checker-rules.vyrn:229:15: type P has no field `zz`
-checker-rules.vyrn:234:15: cannot access field `f` on non-record type Int64
-checker-rules.vyrn:238:13: `P?(..)` is only for scalar refinement types and nominal scalar types
-checker-rules.vyrn:242:13: unknown type `Zz`
-checker-rules.vyrn:246:13: `Age?` takes 1 argument, got 2
-checker-rules.vyrn:250:13: `Age` is built from Int64, but the argument is String
-checker-rules.vyrn:262:13: this array literal has 513 elements, past the limit of 512
+checker-rules.vyrn:29:9: `a` declared Int64 but initializer is String
+checker-rules.vyrn:33:9: cannot bind `u` to a Unit value
+checker-rules.vyrn:37:0: assignment to unknown variable `zz`
+checker-rules.vyrn:42:5: cannot assign to `x` (declared without `mut`)
+checker-rules.vyrn:47:5: `x` is Int64 but assigned String
+checker-rules.vyrn:51:0: assignment to field of unknown variable `zz`
+checker-rules.vyrn:56:5: cannot mutate a field of `p` (declared without `mut`)
+checker-rules.vyrn:61:5: cannot mutate a field of `Span` in place (its `where` invariant could be broken mid-update); rebuild it: `spanState = Span { .. }`
+checker-rules.vyrn:66:0: `n` is not a record, so it has no field `f`
+checker-rules.vyrn:71:0: record `p` has no field `zz`
+checker-rules.vyrn:77:13: field `age` is Age (a refinement type); assign an already-constructed `Age` value, e.g. `Age(..)`
+checker-rules.vyrn:82:11: field `a` is Int64 but assigned String
+checker-rules.vyrn:86:0: index-assignment to unknown variable `zz`
+checker-rules.vyrn:91:5: cannot store into `a` (declared without `mut`)
+checker-rules.vyrn:96:7: `m` is keyed by String, but the key here is Int64
+checker-rules.vyrn:101:14: `m` holds values of type Int64 but the stored value is String
+checker-rules.vyrn:106:0: `n[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found Int64
+checker-rules.vyrn:111:7: array index must be an Int64, found String
+checker-rules.vyrn:116:7: `k[..] = ..` is keyed by String, found Int64
+checker-rules.vyrn:121:12: `a` holds Int64 but the stored value is String
+checker-rules.vyrn:125:12: return type mismatch: expected Int64, found String
+checker-rules.vyrn:128:8: `if` condition must be Bool, found Int64
+checker-rules.vyrn:134:0: `break` outside a loop
+checker-rules.vyrn:138:0: `continue` outside a loop
+checker-rules.vyrn:142:11: `while` condition must be Bool, found Int64
+checker-rules.vyrn:148:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Int64
+checker-rules.vyrn:154:0: cannot `drop` module state `g`: it lives for the whole module and is reclaimed at process exit
+checker-rules.vyrn:158:0: `drop` of unbound variable `zz`
+checker-rules.vyrn:162:0: cannot `drop` `x`: its type `T` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
+checker-rules.vyrn:167:0: `drop` needs a value that owns heap (a String, an Array, a Map, or a record or enum holding one) or a type declaring `impl MustUse`, but `n` is Int64
+checker-rules.vyrn:171:20: integer literal 300 does not fit UInt8 (its range is 0..=255)
+checker-rules.vyrn:179:19: byte literal 255 does not fit Int8 (its range is -128..=127)
+checker-rules.vyrn:187:13: variant `A` needs 1 argument(s)
+checker-rules.vyrn:195:13: unknown variable `zz`
+checker-rules.vyrn:199:13: unary `-` needs a numeric type, found String
+checker-rules.vyrn:203:13: unary `!` needs Bool, found Int64
+checker-rules.vyrn:207:13: unary `~` needs an integer type, found String
+checker-rules.vyrn:218:13: the right side of `=~` must be a string-literal pattern
+checker-rules.vyrn:222:13: shift amount 64 is out of range for a 64-bit value (valid range is 0..64)
+checker-rules.vyrn:227:15: String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode scalars
+checker-rules.vyrn:232:15: type P has no field `zz`
+checker-rules.vyrn:237:15: cannot access field `f` on non-record type Int64
+checker-rules.vyrn:241:13: `P?(..)` is only for scalar refinement types and nominal scalar types
+checker-rules.vyrn:245:13: unknown type `Zz`
+checker-rules.vyrn:249:13: `Age?` takes 1 argument, got 2
+checker-rules.vyrn:253:13: `Age` is built from Int64, but the argument is String
+checker-rules.vyrn:265:13: this array literal has 513 elements, past the limit of 512
   note: a literal is lowered element by element into one call frame, so its length is a compile-time cost on both backends
   note: a table this long belongs in a file the program reads, not in the program
-checker-rules.vyrn:266:35: this literal has 3 elements but the slot is SmallArray<_, 2>
-checker-rules.vyrn:299:5: cannot assign to `x` (declared without `mut`)
-checker-rules.vyrn:300:8: `if` condition must be Bool, found Int64
-checker-rules.vyrn:314:5: cannot assign to `x` (declared without `mut`)
-checker-rules.vyrn:326:5: cannot mutate a field of `h` (declared without `mut`)
-checker-rules.vyrn:331:5: cannot store into `k` (declared without `mut`)
-checker-rules.vyrn:336:13: cannot mutate a field of `h` (declared without `mut`)
-checker-rules.vyrn:340:5: cannot store into `untyped` (declared without `mut`)
-checker-rules.vyrn:346:5: cannot assign to `x` (declared without `mut`)
-checker-rules.vyrn:352:5: cannot assign to `x` (declared without `mut`)
-checker-rules.vyrn:352:5: `x` is Int64 but assigned String
-checker-rules.vyrn:360:0: `break` outside a loop
-checker-rules.vyrn:368:0: cannot `drop` `x`: its type `T` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
-checker-rules.vyrn:378:14: unknown variable `zz`
-checker-rules.vyrn:380:13: unknown variable `yy`
-checker-rules.vyrn:386:9: `v` declared Int64 but initializer is String
-checker-rules.vyrn:393:20: unknown variable `zz`
-checker-rules.vyrn:394:31: unknown variable `zz`
-checker-rules.vyrn:396:37: unknown variable `bound`
-checker-rules.vyrn:400:16: `if` condition must be Bool, found Int64
-checker-rules.vyrn:405:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Map<String, Int64>
-checker-rules.vyrn:410:8: `if` condition must be Bool, found T
-checker-rules.vyrn:427:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found { data: Array<Int64> }
-checker-rules.vyrn:432:9: `a` declared Int64 but initializer is String
-checker-rules.vyrn:440:9: cannot bind `u` to a Unit value
-checker-rules.vyrn:445:12: return type mismatch: expected Int64, found T
-checker-rules.vyrn:451:12: return type mismatch: expected Unit, found Int64
-checker-rules.vyrn:458:9: cannot assign to `x` (declared without `mut`)
-checker-rules.vyrn:459:16: return type mismatch: expected String, found Int64
-checker-rules.vyrn:467:15: field `a` is Int64 but assigned String
-checker-rules.vyrn:468:0: record `ps[0]` has no field `zz`
-checker-rules.vyrn:470:0: `ns[0]` is not a record, so it has no field `f`
-checker-rules.vyrn:475:21: `stateArray` holds Int64 but the stored value is String
-checker-rules.vyrn:481:11: field `v` is T but assigned Int64
-checker-rules.vyrn:491:16: unary `-` needs a numeric type, found String
-checker-rules.vyrn:493:14: cannot access field `a` on non-record type T
-checker-rules.vyrn:500:17: variant `A` needs 1 argument(s)
-checker-rules.vyrn:505:21: shift amount 70 is out of range for a 64-bit value (valid range is 0..64)
-checker-rules.vyrn:505:9: `s` declared String but initializer is Int64
-checker-rules.vyrn:507:13: shift amount 32 is out of range for a 32-bit value (valid range is 0..32)
-checker-rules.vyrn:514:13: unknown type `Zz`
-checker-rules.vyrn:518:13: `Age` is not a record type
-checker-rules.vyrn:522:13: record `Span` has no field `zz`
-checker-rules.vyrn:526:13: field `lo` set twice
-checker-rules.vyrn:530:13: missing field `hi` for `Span`
-checker-rules.vyrn:533:23: unknown type `Zz`
-checker-rules.vyrn:534:25: `Age` is not a record type
-checker-rules.vyrn:535:23: record `Boxed` has no field `zz`
-checker-rules.vyrn:536:21: field `v` set twice
-checker-rules.vyrn:537:23: missing field `lo` for `Span`
-checker-rules.vyrn:539:13: unknown type `Zz`
-checker-rules.vyrn:540:13: `Age` is not a record type
-checker-rules.vyrn:541:13: record `Boxed` has no field `zz`
-checker-rules.vyrn:542:13: field `v` set twice
-checker-rules.vyrn:543:13: missing field `hi` for `Span`
-checker-rules.vyrn:551:17: missing field `hi` for `Span`
-checker-rules.vyrn:559:13: `Age` construction takes 1 argument, got 2
-checker-rules.vyrn:567:13: `Age` is built from Int64, but the argument is String
-checker-rules.vyrn:578:13: cannot `pop` from `xs` (declared without `mut`)
-checker-rules.vyrn:583:13: cannot `swapRemove` from `xs` (declared without `mut`)
-checker-rules.vyrn:588:5: cannot `remove` from `m` (declared without `mut`)
-checker-rules.vyrn:592:13: unknown variable `zz`
-checker-rules.vyrn:599:13: duplicate `B` arm
-checker-rules.vyrn:603:13: `match` is missing variant `B`
-checker-rules.vyrn:607:13: `match` is missing variant `A`
-checker-rules.vyrn:611:13: `match` is missing variant `Just`
-checker-rules.vyrn:615:34: `match` is missing variant `A`
-checker-rules.vyrn:623:17: duplicate `A` arm
-checker-rules.vyrn:628:13: `match` is missing variant `A`
-checker-rules.vyrn:637:5: `print` needs a number, Bool, or String, found Plain: say how it renders with `impl Show for Plain`
-checker-rules.vyrn:641:16: `toString` needs a number, Bool, or String, found T
-checker-rules.vyrn:653:12: `declaredOne` expects 1 argument(s), got 2
-checker-rules.vyrn:656:12: `declaredOne` declares no type parameters, so it takes no type arguments
-checker-rules.vyrn:659:12: `declaredGeneric` takes 1 type argument(s), got 2
-checker-rules.vyrn:662:12: `declaredOne` argument 1 expects Int64, found String
-checker-rules.vyrn:673:14: `measure` argument 1 expects Int64, found String
-checker-rules.vyrn:676:14: `measure` expects 1 argument(s), got 2
-checker-rules.vyrn:679:12: `declaredOne` argument 1 expects Int64, found T
-checker-rules.vyrn:682:38: `declaredOne` expects 1 argument(s), got 2
-checker-rules.vyrn:685:17: `float64Bits` argument 1 expects Float64, found Int64
-checker-rules.vyrn:687:14: `declaredOne` expects 1 argument(s), got 2
-checker-rules.vyrn:692:4: function `fallsThrough` must return Int64 on all paths
-checker-rules.vyrn:698:33: this lambda must return Int64 on all paths
-checker-rules.vyrn:711:13: `pop` is not available on Array<Int64, 2>, a fixed-size array (it cannot shrink); use a growable `Array<T>`
-checker-rules.vyrn:716:13: `swapRemove` needs an `Array<T>`, found String
-checker-rules.vyrn:721:13: `pop` needs an `Array<T>`, found T
-checker-rules.vyrn:727:17: `pop` needs an `Array<T>`, found Map<String, Int64>
-checker-rules.vyrn:735:15: `pop` is not available on Array<Int64, 2>, a fixed-size array (it cannot shrink); use a growable `Array<T>`
-checker-rules.vyrn:739:19: `pop` is not available on Array<Int64, 2>, a fixed-size array (it cannot shrink); use a growable `Array<T>`
-checker-rules.vyrn:757:24: this lambda takes 2 parameter(s), but `applyTo` argument 2 expects 1
-checker-rules.vyrn:761:24: this lambda returns String, but `applyTo` expects it to return Int64
-checker-rules.vyrn:766:24: `g` is a 2-argument function value, but `applyTo` argument 2 expects 1
-checker-rules.vyrn:771:24: `g` expects a String argument, but `applyTo` will pass it Int64
-checker-rules.vyrn:775:24: `same` is generic and cannot be passed as a function value in v1
-checker-rules.vyrn:779:24: `addPair` takes 2 argument(s), but `applyTo` argument 2 expects a 1-argument function
-checker-rules.vyrn:783:24: `byteCount` expects a String argument, but `applyTo` will pass it Int64
-checker-rules.vyrn:787:24: `applyTo` argument 2 must be a lambda `x -> ..`, a function name, or an expression of `fn` type; found Int64
-checker-rules.vyrn:796:33: this lambda returns String, but the expected function type `fn(Int64) -> Int64` returns Int64
-checker-rules.vyrn:800:33: `addPair` takes 2 argument(s), but the expected function type `fn(Int64) -> Int64` takes 1
-checker-rules.vyrn:804:33: `byteCount` expects a String argument, but `fn(Int64) -> Int64` will pass it Int64
-checker-rules.vyrn:808:33: `boolOf` returns Bool, but the expected function type `fn(Int64) -> Int64` returns Int64
-checker-rules.vyrn:816:28: `byteCount` expects a String argument, but `passThrough` will pass it U
-checker-rules.vyrn:825:5: cannot assign to `k` (declared without `mut`)
-checker-rules.vyrn:835:8: `impl Weighed for Rod` does not match protocol `Weighed`: it declares `fn weight(self) -> Int64`, this provides `fn weight(self) -> Bool`
-checker-rules.vyrn:821:20: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
-checker-rules.vyrn:172:13: integer literal 9223372036854775808 exceeds Int64's maximum (9223372036854775807); only `UInt64` can hold it: annotate the binding (`let x: UInt64 = ...`)
-checker-rules.vyrn:180:13: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
-checker-rules.vyrn:188:13: cannot infer the type of `Nothing`; add an annotation
-checker-rules.vyrn:254:33: `[]` is an array literal, but Map<String, Int64> is not an array type
-checker-rules.vyrn:258:13: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
-checker-rules.vyrn:270:13: array elements must share a type: expected Int64, found String
-checker-rules.vyrn:274:27: `[:]` is a map literal, but Array<Int64> is not a map type
-checker-rules.vyrn:278:13: cannot infer the type of `[:]`; annotate it, e.g. `let m: Map<String, Int64> = [:];`
-checker-rules.vyrn:282:33: the map is keyed by String, but this key is Int64
-checker-rules.vyrn:286:13: map values must share a type: expected Int64, found String
-checker-rules.vyrn:290:13: a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
-checker-rules.vyrn:309:13: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
-checker-rules.vyrn:433:13: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
-checker-rules.vyrn:563:13: call to unknown function `Label`
-checker-rules.vyrn:571:13: call to unknown function `Label`
-checker-rules.vyrn:851:12: `addPair` is a local of type Int64, not a function
+checker-rules.vyrn:269:35: this literal has 3 elements but the slot is SmallArray<_, 2>
+checker-rules.vyrn:302:5: cannot assign to `x` (declared without `mut`)
+checker-rules.vyrn:303:8: `if` condition must be Bool, found Int64
+checker-rules.vyrn:317:5: cannot assign to `x` (declared without `mut`)
+checker-rules.vyrn:329:5: cannot mutate a field of `h` (declared without `mut`)
+checker-rules.vyrn:334:5: cannot store into `k` (declared without `mut`)
+checker-rules.vyrn:339:13: cannot mutate a field of `h` (declared without `mut`)
+checker-rules.vyrn:343:5: cannot store into `untyped` (declared without `mut`)
+checker-rules.vyrn:349:5: cannot assign to `x` (declared without `mut`)
+checker-rules.vyrn:355:5: cannot assign to `x` (declared without `mut`)
+checker-rules.vyrn:355:5: `x` is Int64 but assigned String
+checker-rules.vyrn:363:0: `break` outside a loop
+checker-rules.vyrn:371:0: cannot `drop` `x`: its type `T` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
+checker-rules.vyrn:381:14: unknown variable `zz`
+checker-rules.vyrn:383:13: unknown variable `yy`
+checker-rules.vyrn:389:9: `v` declared Int64 but initializer is String
+checker-rules.vyrn:396:20: unknown variable `zz`
+checker-rules.vyrn:397:31: unknown variable `zz`
+checker-rules.vyrn:399:37: unknown variable `bound`
+checker-rules.vyrn:403:16: `if` condition must be Bool, found Int64
+checker-rules.vyrn:408:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found Map<String, Int64>
+checker-rules.vyrn:413:8: `if` condition must be Bool, found T
+checker-rules.vyrn:423:1: `impl Iterate for SizeOnly` does not provide the projection `fn nth(self, Int64) -> Item`, which protocol `Iterate` declares: a protocol's members are all required
+checker-rules.vyrn:430:14: `for` needs an Array, a String, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found { data: Array<Int64> }
+checker-rules.vyrn:435:9: `a` declared Int64 but initializer is String
+checker-rules.vyrn:443:9: cannot bind `u` to a Unit value
+checker-rules.vyrn:448:12: return type mismatch: expected Int64, found T
+checker-rules.vyrn:454:12: return type mismatch: expected Unit, found Int64
+checker-rules.vyrn:461:9: cannot assign to `x` (declared without `mut`)
+checker-rules.vyrn:462:16: return type mismatch: expected String, found Int64
+checker-rules.vyrn:470:15: field `a` is Int64 but assigned String
+checker-rules.vyrn:471:0: record `ps[0]` has no field `zz`
+checker-rules.vyrn:473:0: `ns[0]` is not a record, so it has no field `f`
+checker-rules.vyrn:478:21: `stateArray` holds Int64 but the stored value is String
+checker-rules.vyrn:484:11: field `v` is T but assigned Int64
+checker-rules.vyrn:494:16: unary `-` needs a numeric type, found String
+checker-rules.vyrn:496:14: cannot access field `a` on non-record type T
+checker-rules.vyrn:503:17: variant `A` needs 1 argument(s)
+checker-rules.vyrn:508:21: shift amount 70 is out of range for a 64-bit value (valid range is 0..64)
+checker-rules.vyrn:508:9: `s` declared String but initializer is Int64
+checker-rules.vyrn:510:13: shift amount 32 is out of range for a 32-bit value (valid range is 0..32)
+checker-rules.vyrn:517:13: unknown type `Zz`
+checker-rules.vyrn:521:13: `Age` is not a record type
+checker-rules.vyrn:525:13: record `Span` has no field `zz`
+checker-rules.vyrn:529:13: field `lo` set twice
+checker-rules.vyrn:533:13: missing field `hi` for `Span`
+checker-rules.vyrn:536:23: unknown type `Zz`
+checker-rules.vyrn:537:25: `Age` is not a record type
+checker-rules.vyrn:538:23: record `Boxed` has no field `zz`
+checker-rules.vyrn:539:21: field `v` set twice
+checker-rules.vyrn:540:23: missing field `lo` for `Span`
+checker-rules.vyrn:542:13: unknown type `Zz`
+checker-rules.vyrn:543:13: `Age` is not a record type
+checker-rules.vyrn:544:13: record `Boxed` has no field `zz`
+checker-rules.vyrn:545:13: field `v` set twice
+checker-rules.vyrn:546:13: missing field `hi` for `Span`
+checker-rules.vyrn:554:17: missing field `hi` for `Span`
+checker-rules.vyrn:562:13: `Age` construction takes 1 argument, got 2
+checker-rules.vyrn:570:13: `Age` is built from Int64, but the argument is String
+checker-rules.vyrn:581:13: cannot `pop` from `xs` (declared without `mut`)
+checker-rules.vyrn:586:13: cannot `swapRemove` from `xs` (declared without `mut`)
+checker-rules.vyrn:591:5: cannot `remove` from `m` (declared without `mut`)
+checker-rules.vyrn:595:13: unknown variable `zz`
+checker-rules.vyrn:602:13: duplicate `B` arm
+checker-rules.vyrn:606:13: `match` is missing variant `B`
+checker-rules.vyrn:610:13: `match` is missing variant `A`
+checker-rules.vyrn:614:13: `match` is missing variant `Just`
+checker-rules.vyrn:618:34: `match` is missing variant `A`
+checker-rules.vyrn:626:17: duplicate `A` arm
+checker-rules.vyrn:631:13: `match` is missing variant `A`
+checker-rules.vyrn:640:5: `print` needs a number, Bool, or String, found Plain: say how it renders with `impl Show for Plain`
+checker-rules.vyrn:644:16: `toString` needs a number, Bool, or String, found T
+checker-rules.vyrn:656:12: `declaredOne` expects 1 argument(s), got 2
+checker-rules.vyrn:659:12: `declaredOne` declares no type parameters, so it takes no type arguments
+checker-rules.vyrn:662:12: `declaredGeneric` takes 1 type argument(s), got 2
+checker-rules.vyrn:665:12: `declaredOne` argument 1 expects Int64, found String
+checker-rules.vyrn:676:14: `measure` argument 1 expects Int64, found String
+checker-rules.vyrn:679:14: `measure` expects 1 argument(s), got 2
+checker-rules.vyrn:682:12: `declaredOne` argument 1 expects Int64, found T
+checker-rules.vyrn:685:38: `declaredOne` expects 1 argument(s), got 2
+checker-rules.vyrn:688:17: `float64Bits` argument 1 expects Float64, found Int64
+checker-rules.vyrn:690:14: `declaredOne` expects 1 argument(s), got 2
+checker-rules.vyrn:695:4: function `fallsThrough` must return Int64 on all paths
+checker-rules.vyrn:701:33: this lambda must return Int64 on all paths
+checker-rules.vyrn:714:13: `pop` is not available on Array<Int64, 2>, a fixed-size array (it cannot shrink); use a growable `Array<T>`
+checker-rules.vyrn:719:13: `swapRemove` needs an `Array<T>`, found String
+checker-rules.vyrn:724:13: `pop` needs an `Array<T>`, found T
+checker-rules.vyrn:730:17: `pop` needs an `Array<T>`, found Map<String, Int64>
+checker-rules.vyrn:738:15: `pop` is not available on Array<Int64, 2>, a fixed-size array (it cannot shrink); use a growable `Array<T>`
+checker-rules.vyrn:742:19: `pop` is not available on Array<Int64, 2>, a fixed-size array (it cannot shrink); use a growable `Array<T>`
+checker-rules.vyrn:760:24: this lambda takes 2 parameter(s), but `applyTo` argument 2 expects 1
+checker-rules.vyrn:764:24: this lambda returns String, but `applyTo` expects it to return Int64
+checker-rules.vyrn:769:24: `g` is a 2-argument function value, but `applyTo` argument 2 expects 1
+checker-rules.vyrn:774:24: `g` expects a String argument, but `applyTo` will pass it Int64
+checker-rules.vyrn:778:24: `same` is generic and cannot be passed as a function value in v1
+checker-rules.vyrn:782:24: `addPair` takes 2 argument(s), but `applyTo` argument 2 expects a 1-argument function
+checker-rules.vyrn:786:24: `byteCount` expects a String argument, but `applyTo` will pass it Int64
+checker-rules.vyrn:790:24: `applyTo` argument 2 must be a lambda `x -> ..`, a function name, or an expression of `fn` type; found Int64
+checker-rules.vyrn:799:33: this lambda returns String, but the expected function type `fn(Int64) -> Int64` returns Int64
+checker-rules.vyrn:803:33: `addPair` takes 2 argument(s), but the expected function type `fn(Int64) -> Int64` takes 1
+checker-rules.vyrn:807:33: `byteCount` expects a String argument, but `fn(Int64) -> Int64` will pass it Int64
+checker-rules.vyrn:811:33: `boolOf` returns Bool, but the expected function type `fn(Int64) -> Int64` returns Int64
+checker-rules.vyrn:819:28: `byteCount` expects a String argument, but `passThrough` will pass it U
+checker-rules.vyrn:828:5: cannot assign to `k` (declared without `mut`)
+checker-rules.vyrn:838:8: `impl Weighed for Rod` does not match protocol `Weighed`: it declares `fn weight(self) -> Int64`, this provides `fn weight(self) -> Bool`
+checker-rules.vyrn:824:20: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
+checker-rules.vyrn:175:13: integer literal 9223372036854775808 exceeds Int64's maximum (9223372036854775807); only `UInt64` can hold it: annotate the binding (`let x: UInt64 = ...`)
+checker-rules.vyrn:183:13: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
+checker-rules.vyrn:191:13: cannot infer the type of `Nothing`; add an annotation
+checker-rules.vyrn:257:33: `[]` is an array literal, but Map<String, Int64> is not an array type
+checker-rules.vyrn:261:13: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
+checker-rules.vyrn:273:13: array elements must share a type: expected Int64, found String
+checker-rules.vyrn:277:27: `[:]` is a map literal, but Array<Int64> is not a map type
+checker-rules.vyrn:281:13: cannot infer the type of `[:]`; annotate it, e.g. `let m: Map<String, Int64> = [:];`
+checker-rules.vyrn:285:33: the map is keyed by String, but this key is Int64
+checker-rules.vyrn:289:13: map values must share a type: expected Int64, found String
+checker-rules.vyrn:293:13: a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+checker-rules.vyrn:312:13: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
+checker-rules.vyrn:436:13: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
+checker-rules.vyrn:566:13: call to unknown function `Label`
+checker-rules.vyrn:574:13: call to unknown function `Label`
+checker-rules.vyrn:854:12: `addPair` is a local of type Int64, not a function
   fix: rename the local to call the function `addPair`
-checker-rules.vyrn:857:14: `clz` needs Int32, UInt32, Int64 or UInt64, found Float64
+checker-rules.vyrn:860:14: `clz` needs Int32, UInt32, Int64 or UInt64, found Float64

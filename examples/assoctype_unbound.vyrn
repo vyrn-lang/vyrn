@@ -1,4 +1,4 @@
-// Refused on purpose: an impl that leaves an associated type unbound.
+// Refused on purpose: an impl that binds a type its protocol does not declare.
 
 import { print } from "std/io"
 

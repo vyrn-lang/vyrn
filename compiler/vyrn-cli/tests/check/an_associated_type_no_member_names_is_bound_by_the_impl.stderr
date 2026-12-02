@@ -1,0 +1,1 @@
+an_associated_type_no_member_names_is_bound_by_the_impl.vyrn:3:1: `impl Measured for Box` does not bind the associated type `Tag`: add `type Tag = ..` (protocol `Measured` declares it)

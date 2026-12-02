@@ -5,6 +5,9 @@ type P = { x: Int64 }
 type Bag = { items: Array<P> }
 impl Index for Bag {
     fn at(read self, i: Int64) -> read P { return self.items[i] }
+}
+
+impl IndexStore for Bag {
     fn atSet(modify self, i: Int64) -> modify P {
         let n = self.items.length
         return self.items[n - 1 - i]
@@ -13,6 +16,9 @@ impl Index for Bag {
 type Outer = { bags: Array<Bag> }
 impl Index for Outer {
     fn at(read self, i: Int64) -> read Bag { return self.bags[i] }
+}
+
+impl IndexStore for Outer {
     fn atSet(modify self, i: Int64) -> modify Bag {
         let n = self.bags.length
         return self.bags[n - 1 - i]

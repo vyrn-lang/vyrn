@@ -496,7 +496,7 @@ impl Expansions {
             name: name.to_string(),
             line,
         };
-        let nth = crate::types::ITERATE_NTH;
+        let nth = crate::prelude::Role::Iterate.member(1);
         self.site(
             impls,
             Some(ty),

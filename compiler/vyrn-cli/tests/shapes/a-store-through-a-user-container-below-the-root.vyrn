@@ -7,18 +7,27 @@ type P = { x: Int64 }
 type Bag = { items: Array<P>, n: Int64 }
 impl Index for Bag {
     fn at(read self, i: Int64) -> read P { return self.items[i] }
+}
+
+impl IndexStore for Bag {
     fn atSet(modify self, i: Int64) -> modify P { return self.items[i] }
 }
 type Q = { m: Map<String, Int64> }
 type QBag = { items: Array<Q> }
 impl Index for QBag {
     fn at(read self, i: Int64) -> read Q { return self.items[i] }
+}
+
+impl IndexStore for QBag {
     fn atSet(modify self, i: Int64) -> modify Q { return self.items[i] }
 }
 type H = { bag: Bag, qs: QBag }
 type Outer = { bags: Array<Bag> }
 impl Index for Outer {
     fn at(read self, i: Int64) -> read Bag { return self.bags[i] }
+}
+
+impl IndexStore for Outer {
     fn atSet(modify self, i: Int64) -> modify Bag { return self.bags[i] }
 }
 fn vyrnTestMain() -> Int64 {

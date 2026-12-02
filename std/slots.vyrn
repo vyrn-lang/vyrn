@@ -159,6 +159,9 @@ impl<T> Index for Slots<T> {
         }
         return self.vals[self.denseAt[h.slot]]
     }
+}
+
+impl<T> IndexStore for Slots<T> {
     fn atSet(modify self, h: Handle<T>) -> modify T {
         if !alive(self, h) {
             panic("slots: handle is not alive")

@@ -1037,13 +1037,12 @@ fn foreign_kernel_impls(
     spellings: &Spellings,
     opts: &LoadOptions,
 ) -> Vec<Diagnostic> {
-    use crate::prelude::Role::{MustUse, Owned};
-    use crate::types::COPY;
-    let (must_use, owned) = (MustUse.name(), Owned.name());
+    use crate::prelude::Role::{Copy, MustUse, Owned};
+    let (must_use, owned, copy) = (MustUse.name(), Owned.name(), Copy.name());
     let mut out = Vec::new();
     for m in modules {
         let kernel =
-            (m.program.impls.iter()).filter(|i| [must_use, owned, COPY].contains(&&*i.protocol));
+            (m.program.impls.iter()).filter(|i| [must_use, owned, copy].contains(&&*i.protocol));
         for imp in kernel {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             let Some(key) = crate::types::type_key(ty) else {
@@ -1063,7 +1062,7 @@ fn foreign_kernel_impls(
             let mut d = load_error(&m.key, &spellings.root, imp.line, rule);
             d.speak(spellings);
             out.push(d.with_note(format!(
-                "the kernel reads a type's `{must_use}`, `{owned}` and `{COPY}` in every body \
+                "the kernel reads a type's `{must_use}`, `{owned}` and `{copy}` in every body \
                  that holds it, so only the type's own module may declare them"
             )));
         }
@@ -7034,7 +7033,7 @@ fn link(
             // (`prelude::protocols`), so the program's needs no import there.
             if what == "protocol"
                 && in_std(&m.key, opts)
-                && crate::prelude::protocols(&[]).any(|p| p.name == name)
+                && crate::prelude::protocol_named(&[], name).is_some()
             {
                 return;
             }
@@ -7361,7 +7360,7 @@ fn home_mentions(modules: &[Module]) -> (Vec<&'static str>, Vec<String>) {
     }
     let method = |pr: &crate::ast::ProtocolDecl, n: &str| pr.methods.iter().any(|s| s.name == n);
     let declared = |n: &str| {
-        crate::prelude::protocols(&[]).any(|pr| method(pr, n))
+        (crate::prelude::PROTOCOLS.iter()).any(|p| p.members.iter().any(|m| m.name == n))
             || (modules.iter()).any(|m| {
                 decls(&m.program).any(|d| d.name == n)
                     || m.program.protocols.iter().any(|pr| method(pr, n))

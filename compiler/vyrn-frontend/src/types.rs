@@ -172,6 +172,17 @@ impl Impls {
     /// Returns the first impl of `ty` that declares the projection `name`, and
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.
+    /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather
+    /// than to a function of that name: an impl of `ty` has the method, or `ty`
+    /// is a type parameter, whose bound answers, or an error.
+    pub fn answers_dot(&self, ty: &Type, name: &str) -> bool {
+        matches!(ty, Type::Param(_) | Type::Err)
+            || type_key(ty).is_some_and(|k| {
+                self.of_key(&k)
+                    .any(|i| i.methods.iter().any(|m| m.name == name))
+            })
+    }
+
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
         if crate::project::is_builtin_container(ty) {
             return None;
@@ -249,11 +260,6 @@ pub fn impl_method_member(name: &str) -> Option<&str> {
     rest.rsplit_once('$').map(|(_, m)| m)
 }
 
-/// The protocol through which a type overrides the structural `x.copy()`.
-pub const COPY: &str = "Copy";
-
-pub const COPY_COPY: &str = "copy";
-
 /// Whether the language renders `t` itself; such a type never reaches
 /// [`show_dispatch`].
 pub fn renders(t: &Type) -> bool {
@@ -288,53 +294,23 @@ pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<Strin
     impls.method(Show.name(), written, Show.member(0))
 }
 
-/// The protocol through which a user container is iterated by `for x in xs`:
-/// `fn size(read self) -> Int64` and the projection
-/// `fn nth(read self, i: Int64) -> read Item`.
-const ITERATE: &str = "Iterate";
-
-const INDEX: &str = "Index";
-
 /// Whether the language defines `protocol` for `ty`, so no impl may: it renders
 /// every scalar, iterates and indexes a `String` and every array, and indexes
 /// a `Map`. `for` over a `Map` is refused, so it does not iterate one.
 pub fn language_defines(protocol: &str, ty: &Type) -> bool {
+    use crate::prelude::Role;
     match protocol {
-        _ if protocol == crate::prelude::Role::Show.name() => renders(ty),
-        ITERATE => ty.is_seq() || *ty == Type::Str,
-        INDEX => ty.is_seq() || matches!(ty, Type::Str | Type::Map(..)),
+        _ if protocol == Role::Show.name() => renders(ty),
+        _ if protocol == Role::Iterate.name() => ty.is_seq() || *ty == Type::Str,
+        _ if [Role::Index, Role::IndexStore]
+            .iter()
+            .any(|r| r.name() == protocol) =>
+        {
+            ty.is_seq() || matches!(ty, Type::Str | Type::Map(..))
+        }
         _ => false,
     }
 }
-
-const ITERATE_SIZE: &str = "size";
-
-/// A projection, not a method: it is found in the impl's `places`.
-pub const ITERATE_NTH: &str = "nth";
-
-/// The protocols a program implements with no declaration, each with its
-/// members' receiver and parameter capabilities; an impl's members take
-/// these. No declaration states them: `Copy`'s result, `Index`'s key and
-/// element and `Iterate`'s element are each impl's own types, and `Index`'s
-/// members are each optional. The prelude declares the others
-/// (`prelude::protocols`).
-pub const KNOWN_PROTOCOLS: &[(&str, &[(&str, Capability, &[Capability])])] = &[
-    (COPY, &[(COPY_COPY, Capability::Read, &[])]),
-    (
-        INDEX,
-        &[
-            ("at", Capability::Read, &[Capability::Read]),
-            ("atSet", Capability::Modify, &[Capability::Read]),
-        ],
-    ),
-    (
-        ITERATE,
-        &[
-            (ITERATE_SIZE, Capability::Read, &[]),
-            (ITERATE_NTH, Capability::Read, &[Capability::Read]),
-        ],
-    ),
-];
 
 /// Returns the `impl Iterate` of `ty`, its flattened `size` name and its
 /// `place nth`, or `None` unless the impl has both.
@@ -342,11 +318,16 @@ pub fn iterate_impl<'a>(
     impls: &'a Impls,
     ty: &Type,
 ) -> Option<(&'a ImplBlock, String, &'a Function)> {
+    use crate::prelude::Role::Iterate;
     let key = type_key(ty)?;
-    let imp = impls.get(ITERATE, &key)?;
-    let nth = imp.places.iter().find(|f| f.name == ITERATE_NTH)?;
-    imp.methods.iter().find(|m| m.name == ITERATE_SIZE)?;
-    Some((imp, impl_method_name(ITERATE, &key, ITERATE_SIZE), nth))
+    let imp = impls.get(Iterate.name(), &key)?;
+    let nth = imp.places.iter().find(|f| f.name == Iterate.member(1))?;
+    imp.methods.iter().find(|m| m.name == Iterate.member(0))?;
+    Some((
+        imp,
+        impl_method_name(Iterate.name(), &key, Iterate.member(0)),
+        nth,
+    ))
 }
 
 /// Returns `ty`, a member type of `imp`, under the type arguments of the

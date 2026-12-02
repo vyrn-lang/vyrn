@@ -1,3 +1,1 @@
-assoctype_unbound.vyrn:10:1: `impl Unwrap for Int64` does not bind the associated type `Output`: add `type Output = ..` (protocol `Unwrap` declares it)
-assoctype_unbound.vyrn:14:1: `impl Unwrap for String` does not bind the associated type `Output`: add `type Output = ..` (protocol `Unwrap` declares it)
 assoctype_unbound.vyrn:14:1: `impl Unwrap for String` binds `type Elem`, which protocol `Unwrap` does not declare
