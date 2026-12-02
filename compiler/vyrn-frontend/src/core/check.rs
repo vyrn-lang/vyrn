@@ -825,6 +825,118 @@ pub fn implications(
     Ok(rest.implied)
 }
 
+/// What the result clause of a call states about arrays, in the shapes the
+/// fact judgment reads by the rules of `sorted` and `strict`
+/// ([`crate::order::Known::Sorted`]). Indices are the call's parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    /// The result is parameter `from` followed by parameter `elem`:
+    /// `prefix(value, xs.length) == xs && value[xs.length] == v`.
+    Extend { from: usize, elem: usize },
+    /// The `modify` parameter `arr` loses its last element, which `Some`
+    /// holds: under `isSome(value)`, `arr.length == old(arr.length) - 1`,
+    /// `arr == prefix(old(arr), arr.length)` and
+    /// `payload(value) == old(arr)[arr.length]`; under `isNone(value)`,
+    /// `arr.length == 0`.
+    Truncate { arr: usize },
+}
+
+/// The [`Flow`]s the result clause of `f` states, each where every atom of
+/// its shape is a conjunct, in either order of its sides.
+pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> Vec<Flow> {
+    use crate::order::Known;
+    let params = f.params.len();
+    let opaque: Vec<Opaque> = (opaques(f, decls, orders).unwrap_or_default().into_iter())
+        .filter(|(k, _)| k.is_none())
+        .map(|(_, s)| s.atom)
+        .collect();
+    let implied = implications(f, decls, orders).unwrap_or_default();
+    let on = |known: Known| -> Vec<Opaque> {
+        let value = Term::Side(Side::one(Operand {
+            of: Val::Name(Name(0)),
+            part: None,
+        }));
+        let when = |i: &&Implied| match &i.when[..] {
+            [s] => {
+                matches!(&s.atom.head, Head::Call(n, _) if orders.known(n) == Some(known))
+                    && s.atom.args == [value.clone()]
+                    && !s.atom.neg
+            }
+            _ => false,
+        };
+        let then = implied.iter().filter(when).flat_map(|i| &i.then);
+        then.map(|s| s.atom.clone()).collect()
+    };
+    let (some, none) = (on(Known::IsSome), on(Known::IsNone));
+    let name = |j: usize, part: Option<&str>| Operand {
+        of: Val::Name(Name(j as u32)),
+        part: part.map(str::to_string),
+    };
+    let one = |j: usize, part: Option<&str>| Side::one(name(j, part));
+    let eq = |l: Term, r: Term| Opaque {
+        neg: false,
+        head: Head::Compare(BinOp::Eq),
+        args: vec![l, r],
+    };
+    let holds = |atoms: &[Opaque], o: &Opaque| {
+        let flipped = Opaque {
+            args: o.args.iter().rev().cloned().collect(),
+            ..o.clone()
+        };
+        atoms.contains(o) || atoms.contains(&flipped)
+    };
+    let mut out = Vec::new();
+    for (k, p) in f.params.iter().enumerate() {
+        let (x, old, length) = (k + 1, 1 + params + k, Some("length"));
+        for j in (0..params).filter(|j| *j != k) {
+            let extend = [
+                eq(
+                    Term::Prefix(name(0, None), one(x, length)),
+                    Term::Side(one(x, None)),
+                ),
+                eq(
+                    Term::At(name(0, None), one(x, length)),
+                    Term::Side(one(j + 1, None)),
+                ),
+            ];
+            if extend.iter().all(|o| holds(&opaque, o)) {
+                out.push(Flow::Extend { from: k, elem: j });
+            }
+        }
+        if p.capability != Capability::Modify {
+            continue;
+        }
+        let mut shrunk = one(old, length);
+        shrunk.rest.push((
+            -1,
+            Operand {
+                of: Val::Lit(Lit::Int(1)),
+                part: None,
+            },
+        ));
+        let truncate = [
+            eq(Term::Side(one(x, length)), Term::Side(shrunk)),
+            eq(
+                Term::Side(one(x, None)),
+                Term::Prefix(name(old, None), one(x, length)),
+            ),
+            eq(
+                Term::Payload(name(0, None)),
+                Term::At(name(old, None), one(x, length)),
+            ),
+        ];
+        let zero = Side::one(Operand {
+            of: Val::Lit(Lit::Int(0)),
+            part: None,
+        });
+        let emptied = eq(Term::Side(one(x, length)), Term::Side(zero));
+        if truncate.iter().all(|o| holds(&some, o)) && holds(&none, &emptied) {
+            out.push(Flow::Truncate { arr: k });
+        }
+    }
+    out
+}
+
 /// Whether the clause `e` may state an opaque atom: some part of it is one
 /// ([`is_opaque`]), where `orders` names the fact words. Allocates nothing.
 pub fn opaque_in(e: &Expr, orders: &crate::order::Names) -> bool {

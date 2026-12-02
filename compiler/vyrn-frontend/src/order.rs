@@ -101,6 +101,19 @@ impl Names {
         )
     }
 
+    /// The names an unlinked parse reads `std/option`'s declarations by, each
+    /// as the module spells it: the table of `std/methods` is written so.
+    #[cfg(test)]
+    pub(crate) fn of_option() -> Names {
+        let spelled = ["isSome", "isNone", "payload", "prefix"];
+        Names(
+            spelled
+                .iter()
+                .filter_map(|n| Some((n.to_string(), Known::of(n)?)))
+                .collect(),
+        )
+    }
+
     /// What the declaration linked as `name` is, if `std/order` or
     /// `std/option` made it.
     pub fn known(&self, name: &str) -> Option<Known> {

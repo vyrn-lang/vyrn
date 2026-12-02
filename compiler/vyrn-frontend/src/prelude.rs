@@ -11,6 +11,7 @@
 //! result type is one no signature spells.
 
 use crate::ast::{Capability, Expr, Function, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl};
+use crate::core::check::Flow;
 use crate::effects::Effect;
 use crate::project::ELEM;
 use crate::rules::{rule, Rule};
@@ -1234,7 +1235,16 @@ pub type Resize = ((Option<i64>, Option<i64>), (i64, Option<i64>));
 /// compile with a push.
 pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
     let mut rows = resizes::RESIZES.iter();
-    rows.find(|(n, _)| *n == internal).map(|(_, c)| *c)
+    rows.find(|(n, ..)| *n == internal).map(|(_, c, _)| *c)
+}
+
+/// What the clause of the builtin `internal`'s method in `std/methods`
+/// states about arrays ([`crate::core::check::flows`]), written into the
+/// table [`resizes`] reads, for the same reason. Empty for any other name.
+pub fn flows(internal: &str) -> &'static [Flow] {
+    let mut rows = resizes::RESIZES.iter();
+    rows.find(|(n, ..)| *n == internal)
+        .map_or(&[], |(.., f)| *f)
 }
 
 /// The machine operation of one `intrinsic fn`: the row of the emitter's one
@@ -1578,7 +1588,15 @@ mod tests {
                     )
                 })
                 .collect();
-            fresh += &format!("    ({row:?}, &[{}]),\n", cases.join(", "));
+            let orders = crate::order::Names::of_option();
+            let flows: Vec<String> = (crate::core::check::flows(f, &decls, &orders).iter())
+                .map(|f| format!("super::Flow::{f:?}"))
+                .collect();
+            fresh += &format!(
+                "    ({row:?}, &[{}], &[{}]),\n",
+                cases.join(", "),
+                flows.join(", ")
+            );
         }
         fresh += "];\n";
         pin_table("src/prelude/resizes.rs", &fresh);
@@ -1640,7 +1658,7 @@ mod tests {
         assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
     }
 
-    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize])] = &[\n";
+    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[\n";
 
     /// The order matters: the linker keeps the root module's copies, so a
     /// reordered prelude moves every declaration index. Anything but a type

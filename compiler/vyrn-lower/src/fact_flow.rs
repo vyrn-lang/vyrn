@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Program, Type};
 use vyrn_frontend::core::check::{
-    guarantees, implications, opaques, requirements, Fact, Guarantee, Head, Implied, Opaque,
+    guarantees, implications, opaques, requirements, Fact, Flow, Guarantee, Head, Implied, Opaque,
     Operand, Requirement, Side, Stated, Term as Element, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
@@ -55,6 +55,7 @@ use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::effects::Effects;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::order::{Known, Order};
+use vyrn_frontend::prelude;
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 use vyrn_frontend::types::Decls;
@@ -1301,9 +1302,37 @@ impl<'a> Judge<'a> {
                         None => self.writes(st, args, line),
                     }
                 }
+                (Callee::Builtin, name, _, Some(t)) if !prelude::flows(name).is_empty() => {
+                    self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
+                }
                 _ => self.writes(st, args, line),
             },
             _ => {}
+        }
+    }
+
+    /// A builtin call that binds `t`, an `Option` where `some` is its `Some`
+    /// tag, and whose clause states `flows` about its arguments.
+    fn flows(
+        &mut self,
+        st: &mut State,
+        flows: &[Flow],
+        args: &[(Arg, Capability)],
+        (t, some): (Name, Option<u64>),
+        line: usize,
+    ) {
+        for f in flows {
+            match (*f, some) {
+                (Flow::Extend { from, elem }, _) => match (&args[from].0, &args[elem].0) {
+                    (Arg::Val(Val::Name(xs)), v) => self.push(st, *xs, v, t, line),
+                    _ => self.writes(st, args, line),
+                },
+                (Flow::Truncate { arr }, Some(some)) => match args[arr].0.root() {
+                    Some(xs) => self.pop(st, xs, t, some),
+                    None => self.writes(st, args, line),
+                },
+                (Flow::Truncate { .. }, None) => self.writes(st, args, line),
+            }
         }
     }
 
