@@ -5,12 +5,14 @@
 /// a table written from this module (`prelude::resizes`), and no module
 /// imports it.
 
-/// Appends `v`: the array the call hands back is one longer.
-intrinsic fn push<T>(xs: Array<T>, v: consume T) -> Array<T> where value.length == xs.length + 1
+import { isSome, isNone, payload, prefix } from "std/option"
+
+/// Appends `v`: the array the call hands back is `xs` followed by `v`.
+intrinsic fn push<T>(xs: Array<T>, v: consume T) -> Array<T> where value.length == xs.length + 1 && prefix(value, xs.length) == xs && value[xs.length] == v
 
 /// Removes the last element and returns it, or `None` on an empty array, which
 /// stays empty.
-intrinsic fn pop<T>(xs: modify Array<T>) -> Option<T> where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == old(xs.length)
+intrinsic fn pop<T>(xs: modify Array<T>) -> Option<T> where (xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == old(xs.length)) && (isSome(value) ==> xs.length == old(xs.length) - 1 && xs == prefix(old(xs), xs.length) && payload(value) == old(xs)[xs.length]) && (isNone(value) ==> xs.length == 0)
 
 /// Moves the last element into slot `i` and returns the element `i` held. An
 /// index out of range traps, so a call that returns removed one.

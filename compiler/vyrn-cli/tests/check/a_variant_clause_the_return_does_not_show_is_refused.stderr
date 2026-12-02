@@ -1,0 +1,1 @@
+a_variant_clause_the_return_does_not_show_is_refused.vyrn:4:0: the result clause of `keep` needs `isNone(value) ==> (xs.length == 0)`, and nothing shows it holds here

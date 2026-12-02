@@ -6293,6 +6293,13 @@ impl<'a> Checker<'a> {
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
                 .or_else(|| crate::prelude::checkable(name)),
         };
+        let clause_only = matches!(
+            seeded.and_then(|f| self.orders.known(&f.name)),
+            Some(crate::order::Known::Payload | crate::order::Known::Prefix)
+        );
+        if clause_only {
+            return Err(cerr!(line, ClauseOnlyCall, name = DeclName(name)));
+        }
         let seeded_sig = seeded.map(|f| {
             (
                 f.params.iter().map(|p| p.ty.clone()).collect::<Vec<Type>>(),

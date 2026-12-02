@@ -11,14 +11,18 @@
 //! gains and loses facts through the rows. A parameter holds what its clause
 //! requires; an array of at most one element holds every fact; a move or a
 //! store carries the facts of its value; a call's result holds what its
-//! callee's result clause guarantees, or a private callee's summary. A push
-//! keeps a fact only where an
-//! order atom shows the value not before the array's last (`sorted`) or
-//! after it (`strict`); any other write drops the facts of the array it
-//! writes. Order atoms relate terms, a value or an array's last element, and
-//! come from `before`'s answers and from pops of a sorted array, whose new
-//! last is not after the value popped. An atom about the last of an array
-//! the walk knows empty holds. A loop's head keeps what holds at entry and
+//! callee's result clause guarantees, or a private callee's summary. A
+//! builtin's clause may state that its result extends an array by one
+//! element, or that it drops an array's last element into the `Some` it
+//! returns ([`Flow`]). The walk reads both by the three rules of `sorted` and
+//! `strict` ([`Known::Sorted`]): an extension keeps a fact only where an
+//! order atom shows the element not before the array's last (`sorted`) or
+//! after it (`strict`); a prefix keeps every fact; and the element after a
+//! sorted prefix is not before the prefix's last. Any other write drops the
+//! facts of the array it writes. Order atoms relate terms, a value, an
+//! array's last element or the element a `Some` holds, and come from
+//! `before`'s answers and from those rules. An atom about the last of an
+//! array the walk knows empty holds. A loop's head keeps what holds at entry and
 //! after every turn (Houdini).
 //!
 //! A private function's summary is what its body shows of every value it
@@ -45,9 +49,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{Capability, FnId, Program, Type};
+use vyrn_frontend::ast::{BinOp, Capability, FnId, Program, Type};
 use vyrn_frontend::core::check::{
-    guarantees, implications, opaques, requirements, Fact, Guarantee, Head, Implied, Opaque,
+    guarantees, implications, opaques, requirements, Fact, Flow, Guarantee, Head, Implied, Opaque,
     Operand, Requirement, Side, Stated, Term as Element, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
@@ -55,6 +59,7 @@ use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::effects::Effects;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::order::{Known, Order};
+use vyrn_frontend::prelude;
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 use vyrn_frontend::types::Decls;
@@ -586,17 +591,17 @@ fn each_call(ss: &[St], f: &mut impl FnMut(FnId, &[(String, Type)])) {
 }
 
 /// A term of an order atom: a value's name, the last element of an array
-/// name, or the element a pop's `Option` holds.
+/// name, or the element an `Option` a [`Flow::Truncate`] bound holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Term {
     Val(Name),
     Last(Name),
-    Popped(Name),
+    Taken(Name),
 }
 
 impl Term {
     fn names(self, n: Name) -> bool {
-        matches!(self, Term::Val(m) | Term::Last(m) | Term::Popped(m) if m == n)
+        matches!(self, Term::Val(m) | Term::Last(m) | Term::Taken(m) if m == n)
     }
 }
 
@@ -647,9 +652,10 @@ struct State {
     atoms: BTreeSet<Atom>,
     /// Per Bool name, the atoms its truth and its falsehood give.
     conds: BTreeMap<Name, [Vec<Atom>; 2]>,
-    /// Per `Option` name a pop bound, the array it popped, the tag of
-    /// `Some`, and whether the array was known empty, so `Some` is dead.
-    pops: BTreeMap<Name, (Name, u64, bool)>,
+    /// Per `Option` name a [`Flow::Truncate`] bound, the array it shortened,
+    /// the tag of `Some`, and whether the array was known empty, so `Some`
+    /// is dead.
+    taken: BTreeMap<Name, (Name, u64, bool)>,
     /// Per array, the row that last dropped one of its facts, and its line.
     lost: BTreeMap<Name, (Write, usize)>,
     /// The opaque atoms that hold, over the body's names.
@@ -657,6 +663,10 @@ struct State {
     /// Per Bool name a call of a declared function bound, the opaque atoms
     /// its truth and its falsehood give.
     said: BTreeMap<Name, [Vec<Opaque>; 2]>,
+    /// Per `Option` name a call of a declared function bound, the tag of
+    /// `Some` and the opaque atoms its clause states on `None` and on `Some`
+    /// (`isNone(value) ==> q`), which the arm that binds the variant holds.
+    variants: BTreeMap<Name, (u64, [Vec<Opaque>; 2])>,
 }
 
 impl State {
@@ -676,10 +686,11 @@ impl State {
         self.conds.remove(&n);
         let about = |c: &[Atom]| c.iter().any(|a| a.lo.names(n) || a.hi.names(n));
         self.conds.retain(|_, [yes, no]| !about(yes) && !about(no));
-        self.pops.retain(|t, (xs, _, _)| *t != n && *xs != n);
+        self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
         self.said.remove(&n);
+        self.variants.remove(&n);
     }
 
     /// Drops every opaque atom that reads `n`.
@@ -687,6 +698,20 @@ impl State {
         self.opaque.retain(|o| !o.reads(n));
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
         self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
+        self.variants
+            .retain(|_, (_, [none, some])| !about(none) && !about(some));
+    }
+
+    /// States each atom of `atoms`, which hold on one variant: an atom
+    /// `xs.length == 0` also leaves `xs` empty.
+    fn holds(&mut self, atoms: &[Opaque]) {
+        for o in atoms {
+            if let Some(xs) = emptied(o) {
+                self.empty.insert(xs);
+                self.single.insert(xs);
+            }
+            self.state(o.clone());
+        }
     }
 
     /// Whether the opaque atom `o` holds: it is stated, or the state is dead.
@@ -996,8 +1021,8 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.conds.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
-            pops: (a.pops.iter())
-                .filter(|(n, x)| b.pops.get(n) == Some(x))
+            taken: (a.taken.iter())
+                .filter(|(n, x)| b.taken.get(n) == Some(x))
                 .map(|(n, x)| (*n, *x))
                 .collect(),
             lost,
@@ -1007,6 +1032,10 @@ impl<'a> Judge<'a> {
                 .collect(),
             said: (a.said.iter())
                 .filter(|(n, c)| b.said.get(n) == Some(c))
+                .map(|(n, c)| (*n, c.clone()))
+                .collect(),
+            variants: (a.variants.iter())
+                .filter(|(n, c)| b.variants.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
         }
@@ -1091,10 +1120,14 @@ impl<'a> Judge<'a> {
                 self.join(t, f)
             }
             St::Switch { on, arms, .. } => {
-                let popped = match on {
+                let taken = match on {
                     Val::Name(t) => {
-                        (st.pops.get(t).copied()).map(|(xs, some, none)| (*t, xs, some, none))
+                        (st.taken.get(t).copied()).map(|(xs, some, none)| (*t, xs, some, none))
                     }
+                    Val::Lit(_) => None,
+                };
+                let variants = match on {
+                    Val::Name(t) => st.variants.get(t).cloned(),
                     Val::Lit(_) => None,
                 };
                 let mut out = State::dead();
@@ -1103,22 +1136,29 @@ impl<'a> Judge<'a> {
                     // The rows that bind the binders out of the scrutinee
                     // carry nothing a fact reads.
                     let head = a.reads(on).len();
-                    if let Some((t, xs, some, none)) = popped {
+                    // Whether the arm runs on `Some`, whose tag is `some`;
+                    // `None` where the walk cannot tell.
+                    let present = |some: u64| {
                         let tried = |tag: bool| {
                             (arms[..i].iter())
                                 .any(|e| matches!(e.test, Test::Tag(x) if (x == some) == tag))
                         };
-                        // Whether the arm runs on `Some`; `None` where the
-                        // walk cannot tell.
-                        let present = match a.test {
+                        match a.test {
                             Test::Tag(x) => Some(x == some),
                             Test::Else if tried(true) => Some(false),
                             Test::Else if tried(false) => Some(true),
                             Test::Else | Test::Holds(_) => None,
-                        };
-                        match (present, a.binds.as_slice()) {
+                        }
+                    };
+                    if let Some((some, atoms)) = &variants {
+                        if let Some(p) = present(*some) {
+                            here.holds(&atoms[usize::from(p)]);
+                        }
+                    }
+                    if let Some((t, xs, some, none)) = taken {
+                        match (present(some), a.binds.as_slice()) {
                             (Some(true), _) if none => here = State::dead(),
-                            (Some(true), [b]) => here.rename(Term::Popped(t), Term::Val(*b)),
+                            (Some(true), [b]) => here.rename(Term::Taken(t), Term::Val(*b)),
                             (Some(false), _) => {
                                 here.empty.insert(xs);
                                 here.single.insert(xs);
@@ -1126,7 +1166,7 @@ impl<'a> Judge<'a> {
                             _ => {}
                         }
                         here.atoms
-                            .retain(|x| x.lo != Term::Popped(t) && x.hi != Term::Popped(t));
+                            .retain(|x| x.lo != Term::Taken(t) && x.hi != Term::Taken(t));
                     }
                     let end = self.list(here, &a.body[head..]);
                     out = self.join(out, end);
@@ -1243,25 +1283,25 @@ impl<'a> Judge<'a> {
                 solved,
                 ..
             } => match (kind, callee.as_str(), args.as_slice(), n) {
-                (Callee::Builtin, "@push", [(Arg::Val(Val::Name(xs)), _), (v, _)], Some(t)) => {
-                    self.push(st, *xs, v, t, line)
-                }
                 // A copy is the same sequence.
                 (Callee::Reserved, "@copy", [(Arg::Val(Val::Name(xs)), _)], Some(t)) => {
                     st.copy(*xs, t)
                 }
-                (Callee::Builtin, "@pop", [(xs, _)], Some(t)) => match (xs.root(), some_tag(rhs)) {
-                    (Some(xs), Some(some)) => self.pop(st, xs, t, some),
-                    _ => self.writes(st, args, line),
-                },
                 (Callee::Fn(g), _, _, _) => {
                     match self.facts.fns.declaration(self.facts.program, *g) {
                         // An instance's row holds its type arguments; a call
                         // into a generic body, which no instance judges, its own.
-                        Some((d, [])) => self.call(st, (d.index(), *g), args, solved, n, line),
-                        Some((d, of)) => self.call(st, (d.index(), *g), args, of, n, line),
+                        Some((d, [])) => {
+                            self.call(st, (d.index(), *g), args, solved, (n, some_tag(rhs)), line)
+                        }
+                        Some((d, of)) => {
+                            self.call(st, (d.index(), *g), args, of, (n, some_tag(rhs)), line)
+                        }
                         None => self.writes(st, args, line),
                     }
+                }
+                (Callee::Builtin, name, _, Some(t)) if !prelude::flows(name).is_empty() => {
+                    self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
                 }
                 _ => self.writes(st, args, line),
             },
@@ -1269,9 +1309,34 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// `t = xs.push(v)`: `t` keeps each fact of `xs` the push cannot break,
-    /// and its last element is `v`.
-    fn push(&mut self, st: &mut State, xs: Name, v: &Arg, t: Name, line: usize) {
+    /// A builtin call that binds `t`, an `Option` where `some` is its `Some`
+    /// tag, and whose clause states `flows` about its arguments.
+    fn flows(
+        &mut self,
+        st: &mut State,
+        flows: &[Flow],
+        args: &[(Arg, Capability)],
+        (t, some): (Name, Option<u64>),
+        line: usize,
+    ) {
+        for f in flows {
+            match (*f, some) {
+                (Flow::Extend { from, elem }, _) => match (&args[from].0, &args[elem].0) {
+                    (Arg::Val(Val::Name(xs)), v) => self.extend(st, *xs, v, t, line),
+                    _ => self.writes(st, args, line),
+                },
+                (Flow::Truncate { arr }, Some(some)) => match args[arr].0.root() {
+                    Some(xs) => self.truncate(st, xs, t, some),
+                    None => self.writes(st, args, line),
+                },
+                (Flow::Truncate { .. }, None) => self.writes(st, args, line),
+            }
+        }
+    }
+
+    /// `t` is `xs` followed by `v` ([`Flow::Extend`]): `t` keeps each fact of
+    /// `xs` that `xs`'s last and `v` keep, and its last element is `v`.
+    fn extend(&mut self, st: &mut State, xs: Name, v: &Arg, t: Name, line: usize) {
         let value = match v {
             Arg::Val(Val::Name(v)) => Some(Term::Val(*v)),
             _ => None,
@@ -1313,25 +1378,26 @@ impl<'a> Judge<'a> {
         st.kill(xs);
     }
 
-    /// `t = xs.pop()`: the element `t` holds is what `xs`'s last was, and
-    /// each fact of `xs` puts the new last not after it.
-    fn pop(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
+    /// `xs` loses its last element, which `t` holds where it is `Some`
+    /// ([`Flow::Truncate`]): `xs` is a prefix of what it was, so it keeps
+    /// its facts, and each fact puts its new last not after that element.
+    fn truncate(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
         let held = self.held(st, xs);
-        st.rename(Term::Last(xs), Term::Popped(t));
+        st.rename(Term::Last(xs), Term::Taken(t));
         for h in held {
-            let a = self.atom(Term::Last(xs), Term::Popped(t), h.strict, h.order);
+            let a = self.atom(Term::Last(xs), Term::Taken(t), h.strict, h.order);
             st.atoms.insert(a);
         }
         let none = st.empty.contains(&xs);
         if st.single.contains(&xs) {
             st.empty.insert(xs);
         }
-        st.pops.insert(t, (xs, some, none));
+        st.taken.insert(t, (xs, some, none));
     }
 
-    /// The facts of `xs` a push or a pop reads. An array of at most one
+    /// The facts of `xs` an extension or a truncation reads. An array of at most one
     /// element holds every fact, so the walk asks those of the orders it has
-    /// met, both ways; a pop leaves it empty, so its atoms about the new last
+    /// met, both ways; a truncation leaves it empty, so its atoms about the new last
     /// hold, and stating them keeps them through a join with a state where
     /// the other array they relate is empty.
     fn held(&mut self, st: &State, xs: Name) -> Vec<Held> {
@@ -1347,15 +1413,16 @@ impl<'a> Judge<'a> {
         held
     }
 
-    /// A call to row `row` of the declared function `g`: its requirements of
-    /// the arguments, its writes, and its result's guarantees or summary.
+    /// A call to row `row` of the declared function `g`, which binds `n`, an
+    /// `Option` where `some` is its `Some` tag: its requirements of the
+    /// arguments, its writes, and its result's guarantees or summary.
     fn call(
         &mut self,
         st: &mut State,
         (g, row): (usize, FnId),
         args: &[(Arg, Capability)],
         solved: &[(String, Type)],
-        n: Option<Name>,
+        (n, some): (Option<Name>, Option<u64>),
         line: usize,
     ) {
         if let (Some(n), true) = (n, self.answers(g)) {
@@ -1424,6 +1491,13 @@ impl<'a> Judge<'a> {
             .cloned()
             .collect();
         for i in &c.implied {
+            if let (Some(n), Some(some), Some(on)) = (n, some, self.variant(&i.when)) {
+                let each = i.then.iter().filter_map(|s| s.atom.with(&result));
+                let atoms: Vec<Opaque> = each.map(|o| self.typed(&o, &fixed)).collect();
+                let at = st.variants.entry(n).or_insert((some, Default::default()));
+                at.1[usize::from(on)].extend(atoms);
+                continue;
+            }
             let side = |ss: &[Stated]| -> Option<Vec<Opaque>> {
                 let each = ss
                     .iter()
@@ -1445,6 +1519,25 @@ impl<'a> Judge<'a> {
                 };
                 st.held.entry(n).or_default().insert(h);
             }
+        }
+    }
+
+    /// The variant `when` names, where it is `isSome(value)` (`true`) or
+    /// `isNone(value)` (`false`) alone.
+    fn variant(&self, when: &[Stated]) -> Option<bool> {
+        let [s] = when else { return None };
+        let (Head::Call(name, _), [Element::Side(v)], false) =
+            (&s.atom.head, &s.atom.args[..], s.atom.neg)
+        else {
+            return None;
+        };
+        let value = v
+            .alone()
+            .is_some_and(|o| o.of == Val::Name(Name(0)) && o.part.is_none());
+        match (value, self.facts.program.orders.known(name)) {
+            (true, Some(Known::IsSome)) => Some(true),
+            (true, Some(Known::IsNone)) => Some(false),
+            _ => None,
         }
     }
 
@@ -1572,6 +1665,17 @@ impl<'a> Judge<'a> {
             let when: Vec<Option<Opaque>> = (i.when.iter())
                 .map(|s| Some(self.typed(&s.atom.with(&at)?, &[])))
                 .collect();
+            // Under `isSome(value)` or `isNone(value)`, the facts the
+            // variant of `r` holds show `then` too.
+            let mut on = None;
+            if let (Some(v), Some(r)) = (self.variant(&i.when), r) {
+                if let Some((_, atoms)) = st.variants.get(&r) {
+                    let mut here = st.clone();
+                    here.holds(&atoms[usize::from(v)]);
+                    on = Some(here);
+                }
+            }
+            let st = on.as_ref().unwrap_or(st);
             let shown = |s: &Stated| {
                 let o = s.atom.with(&at).map(|o| self.typed(&o, &[]));
                 o.is_some_and(|o| st.shows(&o) || when.contains(&Some(o)))
@@ -1782,7 +1886,7 @@ fn element(xs: Name, i: &Val, v: &Val) -> Opaque {
     };
     Opaque {
         neg: false,
-        head: Head::Compare(vyrn_frontend::ast::BinOp::Eq),
+        head: Head::Compare(BinOp::Eq),
         args: vec![
             Element::At(xs, one(i.clone())),
             Element::Side(one(v.clone())),
@@ -1792,6 +1896,36 @@ fn element(xs: Name, i: &Val, v: &Val) -> Opaque {
 
 /// The tag of `Some` in the `Option` a pop row answers: its one variant
 /// with a payload.
+/// The array `o` leaves empty: `o` is `xs.length == 0`.
+fn emptied(o: &Opaque) -> Option<Name> {
+    let (Head::Compare(BinOp::Eq), [Element::Side(l), Element::Side(r)], false) =
+        (&o.head, &o.args[..], o.neg)
+    else {
+        return None;
+    };
+    let length = |s: &Side| match s.alone()? {
+        Operand {
+            of: Val::Name(xs),
+            part: Some(p),
+        } if p == "length" => Some(*xs),
+        _ => None,
+    };
+    let zero = |s: &Side| {
+        matches!(
+            s.alone(),
+            Some(Operand {
+                of: Val::Lit(Lit::Int(0)),
+                part: None
+            })
+        )
+    };
+    match (length(l), length(r)) {
+        (Some(xs), _) if zero(r) => Some(xs),
+        (_, Some(xs)) if zero(l) => Some(xs),
+        _ => None,
+    }
+}
+
 fn some_tag(rhs: &Rhs) -> Option<u64> {
     let Rhs::Call {
         ret: Some(Type::Enum(vs)),
