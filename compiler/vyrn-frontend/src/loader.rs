@@ -2154,43 +2154,33 @@ fn load_modules(
         let site = site_file(key, site_root, opts.std_root.as_deref());
         stamp_sites(&mut program, &site, key);
 
-        // An import from an ambient sum's home (`crate::sums::exports`) is a
-        // validated no-op. Recognize the specifier before file resolution, so
-        // the sums are never shadowed; check the names against the declaration; refuse
-        // `import * as`, since `r.Ok` would be a second spelling; then drop the
-        // import.
+        // An import from an ambient sum's home (`crate::sums::exports`) binds
+        // nothing for the sum's type and variants, which every program names.
+        // Recognize the specifier before file resolution, so the sums are
+        // never shadowed; refuse `import * as`, since `r.Ok` would be a second
+        // spelling; drop the sum's names, and the import where no other is left.
         let mut idx = 0;
         while idx < program.imports.len() {
-            let hit = {
-                let imp = &program.imports[idx];
-                match &imp.source {
-                    ImportSource::Path(spec) => crate::sums::exports(spec).map(|exports| {
-                        (
-                            spec.clone(),
-                            imp.namespace.is_some(),
-                            imp.names.clone(),
-                            imp.line,
-                            exports.collect::<Vec<_>>(),
-                        )
-                    }),
-                    _ => None,
-                }
-            };
-            let Some((spec, is_namespace, names, line, exports)) = hit else {
+            let imp = &mut program.imports[idx];
+            let ImportSource::Path(spec) = &imp.source else {
                 idx += 1;
                 continue;
             };
-            let load_err =
-                |rule: Rule| -> Vec<Diagnostic> { vec![load_error(key, root_key, line, rule)] };
-            if is_namespace {
-                return Err(load_err(rule!(ImportNamespaceBuiltin, spec)));
+            if crate::sums::exports(spec).is_none() {
+                idx += 1;
+                continue;
             }
-            for n in &names {
-                if !exports.contains(&n.original.as_str()) {
-                    return Err(load_err(rule!(ImportNoExport, spec, name = n.original)));
-                }
+            if imp.namespace.is_some() {
+                let rule = rule!(ImportNamespaceBuiltin, spec);
+                return Err(vec![load_error(key, root_key, imp.line, rule)]);
             }
-            program.imports.remove(idx);
+            let sum = |n: &str| crate::sums::exports(spec).is_some_and(|mut e| e.any(|x| x == n));
+            imp.names.retain(|n| !sum(&n.original));
+            if imp.names.is_empty() {
+                program.imports.remove(idx);
+            } else {
+                idx += 1;
+            }
         }
 
         // Resolve and load path imports depth-first. Generator imports run in a

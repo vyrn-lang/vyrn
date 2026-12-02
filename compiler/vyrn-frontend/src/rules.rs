@@ -1126,7 +1126,6 @@ rules! {
     ImportNamespaceBuiltin { spec }
         "`{spec}` cannot be imported as a namespace (`import * as`): its names \
         are builtins; import them by name or use them directly";
-    ImportNoExport { spec, name } "{spec} has no export `{name}`";
     GenImportConstArgs { name }
         "generator import `{name}(..)` needs compile-time-constant arguments (v1: \
         string / integer / boolean literals)";
