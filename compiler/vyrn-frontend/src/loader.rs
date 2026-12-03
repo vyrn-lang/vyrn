@@ -2900,7 +2900,24 @@ fn text_hash(text: &str) -> String {
 
 /// Whether `key` is a module of the std tree.
 pub fn in_std(key: &str, opts: &LoadOptions) -> bool {
-    import_specifier("", key, opts.std_root.as_deref()).starts_with("std/")
+    StdTree::new(opts).holds(&normalize(key))
+}
+
+/// The std tree's key prefix, normalized once, so a link asks [`in_std`] of
+/// each module without allocating.
+struct StdTree(Option<String>);
+
+impl StdTree {
+    fn new(opts: &LoadOptions) -> Self {
+        StdTree(opts.std_root.as_deref().map(|r| normalize(r) + "/"))
+    }
+
+    /// Whether `key` is under the std root, or is spelled `std/..` from the
+    /// working directory. A linked module's key is [`normalize`]d, remote or
+    /// generated, and neither of the last two starts with either prefix.
+    fn holds(&self, key: &str) -> bool {
+        key.starts_with("std/") || self.0.as_deref().is_some_and(|p| key.starts_with(p))
+    }
 }
 
 /// Whether the file `key` names is a std module's, under whatever spelling: a
@@ -6722,11 +6739,12 @@ fn link(
         (crate::prelude::PROTOCOLS.iter()).any(|p| p.name == name)
             && !(modules.iter()).any(|m| m.program.protocols.iter().any(|p| p.name == name))
     };
+    let std_tree = StdTree::new(opts);
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
     for m in &modules {
         let mut in_std_tree = None;
         let mut outside_std = || {
-            !*in_std_tree.get_or_insert_with(|| in_std(&m.key, opts) || is_std_file(&m.key, opts))
+            !*in_std_tree.get_or_insert_with(|| std_tree.holds(&m.key) || is_std_file(&m.key, opts))
         };
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
@@ -7055,7 +7073,7 @@ fn link(
             // program's protocol of that name replaces everywhere
             // (`prelude::protocols`), so the program's needs no import there.
             if what == "protocol"
-                && in_std(&m.key, opts)
+                && std_tree.holds(&m.key)
                 && crate::prelude::protocol_named(&[], name).is_some()
             {
                 return;
