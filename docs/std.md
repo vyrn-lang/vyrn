@@ -9,7 +9,7 @@ The compiler emits WebAssembly, and everything that module needs at run time is 
 - `std/mem` holds the raw primitives: `load8` to `load64`, `store8` to `store64`, the float loads and stores, `copy`, `fill`, `memorySize`, `grow`, `heapBase`, `trap`, and the host imports. Each function is an `intrinsic fn`, whose `effects` clause says what a call does: a load, a store, `copy`, `fill` and a host call trap, and `grow` allocates. The emitter lowers each call to one wasm instruction or one import call. An address is an `Int32`, because the target is wasm32.
 - `std/runtime` stands on `std/mem` and holds the allocator, the arena, strings, arrays, the map, integer formatting, UTF-8 checks, the regular-expression runner, and every I/O builtin. The compiler links it into every program.
 - Only `std/runtime` may import `std/mem`, and no user module may import either. The loader refuses the import.
-- `std/methods` declares the array builtins' methods (`push`, `pop`, `swapRemove`) with the length clause each call assumes. The compiler reads it, and no module imports it.
+- `std/methods` declares the array builtins' methods (`push`, `pop`, `swapRemove`) and `bytes` with the length clause each call assumes. The compiler reads it, and no module imports it.
 
 A builtin or a file intrinsic routes to a runtime function with the same name plus `V`: `readLine` calls `readLineV`, and `std/fs`'s `readFile` calls `readFileV`. Other builtins route to ordinary std modules. A float rendered by `print` or `toString()` runs `std/num`'s `f64Str`. `toJson` links `std/json`, and `fromJson` links `std/jsondec`. So one Vyrn source serves every engine, and the engines agree byte for byte.
 

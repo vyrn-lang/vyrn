@@ -994,7 +994,8 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     let exact = Some((0, Some(0)));
     let span = |p: usize, q: Option<usize>| {
         let e = ensures.as_ref()?;
-        e.span(p, q, Some(crate::prelude::LENGTH), &all)
+        let length = Some(crate::prelude::LENGTH);
+        e.span(p, q, length, length, &all)
     };
     if span(0, None) == exact {
         out.push(Flow::Empty);
@@ -1232,24 +1233,25 @@ impl Ensures {
         part: Option<&str>,
         live: &dyn Fn(usize) -> bool,
     ) -> Option<(i64, Option<i64>)> {
-        self.span(k + 1, Some(1 + self.params + k), part, live)
+        self.span(k + 1, Some(1 + self.params + k), part, part, live)
     }
 
     /// The bounds `lo` and `hi` of `r - p`, where `r` is the `part` of the
-    /// result and `p` that of parameter `k`, over the cases `live` keeps.
+    /// result and `p` the `of` of parameter `k`, over the cases `live` keeps.
     pub fn grows(
         &self,
         k: usize,
         part: Option<&str>,
+        of: Option<&str>,
         live: &dyn Fn(usize) -> bool,
     ) -> Option<(i64, Option<i64>)> {
-        self.span(0, Some(k + 1), part, live)
+        self.span(0, Some(k + 1), part, of, live)
     }
 
     /// The bounds case `case` states on `old(..)` of the `part` of the
     /// `modify` parameter `k` alone: a value outside them refutes the case.
     pub fn needs(&self, case: usize, k: usize, part: Option<&str>) -> (Option<i64>, Option<i64>) {
-        self.bounds(case, 1 + self.params + k, None, part)
+        self.bounds(case, 1 + self.params + k, None, part, part)
     }
 
     /// The bounds of `p - q` over the cases `live` keeps: in each, from each
@@ -1261,23 +1263,25 @@ impl Ensures {
         p: usize,
         q: Option<usize>,
         part: Option<&str>,
+        of: Option<&str>,
         live: &dyn Fn(usize) -> bool,
     ) -> Option<(i64, Option<i64>)> {
         widest((0..self.cases()).filter(|c| live(*c)).map(|c| {
-            let (lo, hi) = self.bounds(c, p, q, part);
+            let (lo, hi) = self.bounds(c, p, q, part, of);
             let lo = lo?;
             hi.is_none_or(|h| lo <= h).then_some((lo, hi))
         }))
     }
 
     /// The bounds case `case` states on `p - q`, or on `p` alone without a
-    /// `q`, where `p` and `q` are the `part` of the names they number.
+    /// `q`, where `p` is the `part` and `q` the `of` of the names they number.
     fn bounds(
         &self,
         case: usize,
         p: usize,
         q: Option<usize>,
         part: Option<&str>,
+        of: Option<&str>,
     ) -> (Option<i64>, Option<i64>) {
         // The factor of `q` in `l - r` when it matches `p - q`'s.
         let want = if q.is_some() { -1 } else { 0 };
@@ -1295,7 +1299,7 @@ impl Ensures {
                         Val::Name(j) if o.part.as_deref() == part && j.index() == p => {
                             x = x.saturating_add(f)
                         }
-                        Val::Name(j) if o.part.as_deref() == part && Some(j.index()) == q => {
+                        Val::Name(j) if o.part.as_deref() == of && Some(j.index()) == q => {
                             y = y.saturating_add(f)
                         }
                         _ => other = true,

@@ -373,8 +373,8 @@ compile, except `--contract`.
   literal, its only write. The report emits nothing for a GPU.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
   which no proof checks and every call assumes: a clause of an `intrinsic
-  fn` the program links, and the clause each array builtin's declaration in
-  `std/methods` states (`push`, `pop`, `swapRemove`), then their count.
+  fn` the program links, and the clause each builtin's declaration in
+  `std/methods` states (`push`, `pop`, `swapRemove`, `bytes`), then their count.
   `compiler/vyrn-cli/tests/pins/postulates.tsv` counts std's and refuses a
   write that grows it.
 - `vyrn why --proofs <file>`: per function of the file, each check the

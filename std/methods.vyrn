@@ -1,9 +1,9 @@
-/// The methods of builtin types whose calls the prover reads a clause of.
-/// Each is the call as the compiler writes it: `xs.push(v)` is
-/// `xs = push(xs, v)`. The machine supplies the body, so each clause is a
-/// postulate (`vyrn why --postulates`). The compiler reads the clauses from
-/// a table written from this module (`prelude::resizes`), and no module
-/// imports it.
+/// The builtins whose calls the prover reads a clause of: the methods of
+/// builtin types, and `bytes`. Each is the call as the compiler writes it:
+/// `xs.push(v)` is `xs = push(xs, v)`. The machine supplies the body, so each
+/// clause is a postulate (`vyrn why --postulates`). The compiler reads the
+/// clauses from a table written from this module (`prelude::resizes`), and no
+/// module imports it.
 
 import { isSome, isNone, payload, prefix, suffix, update } from "std/option"
 
@@ -36,3 +36,7 @@ intrinsic fn copyFrom<T>(xs: Array<T>, ys: Array<T>) -> Array<T> where value.len
 /// Moves every element of `ys` on, in order: the array the call hands back
 /// is `xs` followed by `ys`.
 intrinsic fn append<T>(xs: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == xs.length + ys.length && prefix(value, xs.length) == xs && suffix(value, xs.length) == ys
+
+/// Copies the bytes of `s` into a new array, one element per byte. The
+/// three-operand call copies a range and states nothing.
+intrinsic fn bytes(s: String) -> Array<UInt8> where value.length == s.byteLength
