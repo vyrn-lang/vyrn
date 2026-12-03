@@ -593,7 +593,7 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 }
 ```
 
-A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic) are prelude protocols; `Num` implies `Ord` and `Ord` implies `Eq`. `std/builtins` implements `Eq` for every scalar and `Ord` and `Num` for every number. Any protocol is also a bound.
+A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic) are prelude protocols; `Num` implies `Ord` and `Ord` implies `Eq`. `std/builtins` implements `Eq` for every scalar, `Ord` for every number and `String`, which orders by its bytes, and `Num` for every number. Any protocol is also a bound.
 
 A protocol names methods. `impl P for T` provides them for one type, a built-in type included.
 
