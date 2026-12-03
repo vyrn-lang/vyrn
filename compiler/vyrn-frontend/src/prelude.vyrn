@@ -309,7 +309,7 @@ protocol Fallible {
 
 protocol Copy {
     type Copied
-    fn copy(self) -> Copied
+    fn copy(self) -> Copied where value == self
 }
 
 protocol Index {

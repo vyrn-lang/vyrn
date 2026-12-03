@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Program, Type, UnOp};
+use vyrn_frontend::core::check::Flow;
 use vyrn_frontend::core::{Arg, Body, Ctor, Lit, Name, Op, Place, Rhs, St, Val};
 use vyrn_frontend::prelude::{self, ShapeMap};
 
@@ -1133,7 +1134,9 @@ impl Walk<'_> {
             }
             _ => None,
         };
-        if callee == "@copy" {
+        // The result is the receiver, `value == self` ([`Flow::Same`]): an
+        // array of its own that reads the receiver's positions, or its element.
+        if prelude::flows(callee).contains(&Flow::Same { from: 0 }) {
             if let Some((m, _)) = recv {
                 if let Some(a) = st.arrays.get(&m) {
                     let a = Arr { id: n, ..a.clone() };

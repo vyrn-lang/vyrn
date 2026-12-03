@@ -1167,6 +1167,12 @@ impl Recognizer<'_> {
                     && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Where)
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });

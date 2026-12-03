@@ -4,4 +4,4 @@ intrinsic fn	80
 extern fn	0
 empty std body	1
 noBody stub	0
-postulated clause	8
+postulated clause	9

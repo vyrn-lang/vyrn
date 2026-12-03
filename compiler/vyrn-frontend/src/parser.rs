@@ -1211,6 +1211,7 @@ impl<'a> Build<'a> {
             } else {
                 Type::Unit
             };
+            let clause = self.eat(&Tok::Where).then(|| self.expr());
             self.eat_semi();
             methods.push(MethodSig {
                 name: mname,
@@ -1220,6 +1221,7 @@ impl<'a> Build<'a> {
                 param_caps,
                 ret,
                 result_cap,
+                clause,
                 line: mline,
             });
         }

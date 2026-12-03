@@ -129,6 +129,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
+                clause: None,
                 line: m.line,
             })
             .collect();
@@ -367,7 +368,7 @@ impl ShapeMap {
         match flow {
             Flow::Extend { from: 0, elem } => Some(ShapeMap::Pushes(elem)),
             Flow::Truncate { arr: 0 } => Some(ShapeMap::DropsLast),
-            Flow::Copy { from } => Some(ShapeMap::Copies(from)),
+            Flow::Copy { from } | Flow::Same { from } => Some(ShapeMap::Copies(from)),
             Flow::Empty => Some(ShapeMap::Empties),
             Flow::Append { from: 0, rest } => Some(ShapeMap::Appends(rest)),
             Flow::Write { arr: 0, elem, .. } => Some(ShapeMap::Writes(elem)),
@@ -425,10 +426,10 @@ pub struct Builtin {
     pub gen_route: Option<&'static str>,
     /// Hover and completion text, under the method's spelling.
     pub hover: Option<String>,
-    /// The shape map of a row whose declaration in `std/methods` states
-    /// none ([`flows`]): `copy` and `bytes`, which no declaration in
-    /// `std/methods` types; [`ShapeMap::Unknown`] for any other row. Read it
-    /// through [`Builtin::shape`].
+    /// The shape map of a row whose declaration states none ([`flows`]):
+    /// `bytes`, which no declaration in `std/methods` types;
+    /// [`ShapeMap::Unknown`] for any other row. Read it through
+    /// [`Builtin::shape`].
     shape_map: ShapeMap,
     /// The operand counts a call admits, checked before anything types it.
     pub arity: Option<Arity>,
@@ -943,7 +944,6 @@ fn table() -> Vec<Builtin> {
             .method("copy", &[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
-            .resizes(ShapeMap::Copies(0))
             .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it; deep and structural. A handle copies as the value it is, so the copy names the same thing"),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
         b("@tally")
@@ -1383,9 +1383,10 @@ pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
     cases.filter(|c| !c.is_empty())
 }
 
-/// What the clause of the builtin `internal`'s method in `std/methods`
-/// states about arrays ([`crate::core::check::flows`]), written into the
-/// table [`resizes`] reads, for the same reason. Empty for any other name.
+/// What the clause of the builtin `internal`'s method in `std/methods`, or of
+/// its prelude protocol member (`Copy`'s `copy`), states about its result
+/// ([`crate::core::check::flows`]), written into the table [`resizes`]
+/// reads, for the same reason. Empty for any other name.
 pub fn flows(internal: &str) -> &'static [Flow] {
     let mut rows = resizes::RESIZES.iter();
     rows.find(|(n, ..)| *n == internal)
@@ -1726,21 +1727,37 @@ mod tests {
                 "append"
             ]
         );
+        // A prelude protocol member with a clause, as the function its
+        // builtin row calls, with `self` its one parameter.
+        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+        let protocols = crate::parser::parse_bare(tokens).0.protocols;
+        let self_ = || vec![Param::synth("self", Type::Param("Self".into()))];
+        let members: Vec<Function> = (protocols.iter().flat_map(|p| &p.methods))
+            .filter_map(|m| {
+                Some(Function {
+                    ret_clause: Some(m.clause.clone()?),
+                    ..Function::synth(&m.name, self_(), m.ret.clone(), Vec::new())
+                })
+            })
+            .collect();
         let mut fresh = String::from(HEADER);
-        for f in methods() {
+        for f in methods().cloned().chain(members) {
+            let f = &f;
             let row = method_builtin(&f.name).expect("a method spelling");
             let decls = std::collections::HashMap::new();
             let orders = crate::order::Names::of_option();
             let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
-            let e = e.ok().flatten().expect("a clause the prover reads");
+            let e = e.expect("a clause the prover reads");
             let length = Some(LENGTH);
             let one = |c: usize| move |d: usize| d == c;
-            let shift =
-                |c: usize| (e.grows(0, length, &one(c))).or_else(|| e.moves(0, length, &one(c)));
+            let shift = |e: &crate::core::check::Ensures, c: usize| {
+                (e.grows(0, length, &one(c))).or_else(|| e.moves(0, length, &one(c)))
+            };
             // A clause that states no shift of the receiver's length in some
             // case states none (`clear`, `copyFrom`): a flow states the length.
-            let cases: Vec<String> = (0..e.cases())
-                .map(|c| Some(format!("({:?}, {:?})", e.needs(c, 0, length), shift(c)?)))
+            let cases: Vec<String> = (e.iter())
+                .flat_map(|e| (0..e.cases()).map(move |c| (e, c)))
+                .map(|(e, c)| Some(format!("({:?}, {:?})", e.needs(c, 0, length), shift(e, c)?)))
                 .collect::<Option<_>>()
                 .unwrap_or_default();
             let flows: Vec<String> = (crate::core::check::flows(f, &decls, &orders).iter())
@@ -1870,7 +1887,7 @@ mod tests {
 #[rustfmt::skip]
 pub static BUILT_IN: &[(&str, &str)] = &[";
 
-    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[\n";
+    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn\n// and the protocol members of prelude.vyrn. Do not edit: the test fails when\n// this file differs from a fresh run, and VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[\n";
 
     /// The order matters: the linker keeps the root module's copies, so a
     /// reordered prelude moves every declaration index. Anything but a type
@@ -1994,8 +2011,11 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             parsed.len()
         );
         pin_table("src/prelude/protocols.rs", &fresh);
+        // The table holds no clause: [`flows`] holds what one states.
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
-            assert_eq!(protocol(i), p);
+            let mut p = p.clone();
+            p.methods.iter_mut().for_each(|m| m.clause = None);
+            assert_eq!(protocol(i), &p);
         }
         use Role::*;
         let roles = [

@@ -1,6 +1,6 @@
-// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.
-// Do not edit: the test fails when this file differs from a fresh run, and
-// VYRN_PIN=write rewrites it.
+// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn
+// and the protocol members of prelude.vyrn. Do not edit: the test fails when
+// this file differs from a fresh run, and VYRN_PIN=write rewrites it.
 
 #[rustfmt::skip]
 pub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[
@@ -12,4 +12,5 @@ pub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[
     ("@clear", &[], &[super::Flow::Empty]),
     ("@copyFrom", &[], &[super::Flow::Copy { from: 1 }]),
     ("@append", &[], &[super::Flow::Append { from: 0, rest: 1 }]),
+    ("@copy", &[], &[super::Flow::Same { from: 0 }]),
 ];
