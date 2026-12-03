@@ -3245,6 +3245,38 @@ fn equality_of_two_instances_of_a_generic_impl_eq_is_refused() {
     );
 }
 
+#[test]
+fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
+    let src = "fn keys<K>(m: Map<K, Int64>) -> Int64 {\n    return m.length\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("map-key-unbounded", src),
+        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a heapless `Hashable` type, found `K`\n"
+    );
+}
+
+#[test]
+fn a_program_impl_of_num_is_refused() {
+    let src = "type P = { x: Int64 }\n\nimpl Num for P {}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("impl-num", src),
+        "main.vyrn:3:1: `impl Num for P` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies\n"
+    );
+}
+
+/// std/builtins states a built-in key's hash, which the map runs itself, so
+/// no program calls it.
+#[test]
+fn a_built_in_key_has_no_hash_member() {
+    let src = "import { fnv1aStr } from \"std/hash\"\n\n\
+               fn main() -> Int64 {\n    let s = \"a\"\n    let h = s.hash()\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("built-in-hash-member", src),
+        "main.vyrn:5:15: String does not implement protocol `Hashable` (needed for `.hash(..)`)\n"
+    );
+}
+
 /// Without a std root no island reads the pattern of `=~`, so the core states the
 /// grammar's row.
 #[test]

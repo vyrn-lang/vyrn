@@ -6,7 +6,8 @@
 //! last `$`: `"@push"`, `"runtime$readFileV"`) or when it holds a `std/` path.
 //! `tests/pins/std-names.tsv` counts those literals per crate, except the names
 //! of the two built-in sums and their variants, which `tests/pins/sum-names.tsv`
-//! counts one column per name. A postulate is a
+//! counts one column per name, and of the prelude's protocols, which
+//! `tests/pins/protocol-names.tsv` counts the same way. A postulate is a
 //! function with no Vyrn body: a prelude row, an `intrinsic fn`, an `extern fn`,
 //! or a std body that is empty or starts with the `noBody()` stub. A clause on
 //! an `intrinsic fn`, an `extern fn` or a prelude protocol member is a
@@ -312,6 +313,35 @@ fn the_sum_name_census_only_shrinks() {
         .collect();
     let header = format!("crate\t{}", SUM_NAMES.join("\t"));
     shrinking_pin("sum-names", &header, rows);
+}
+
+/// Pins the literals per crate that are exactly a prelude protocol's name: the
+/// checker reads a protocol by its role (`prelude::Role`), not its spelling.
+/// A table a test writes from Vyrn (`// Written by`) is the Vyrn's spelling,
+/// and `vyrn-syntax`'s `"Fallible"` names a grammar rule.
+#[test]
+fn the_protocol_name_census_only_shrinks() {
+    let names: Vec<&str> = (vyrn_frontend::prelude::PROTOCOLS.iter())
+        .map(|p| p.name)
+        .collect();
+    let rows = (CRATES.iter())
+        .map(|krate| {
+            let mut files = Vec::new();
+            files_with(
+                &repo_root().join("compiler").join(krate).join("src"),
+                "rs",
+                &mut files,
+            );
+            let lits: Vec<String> = (files.iter().map(|f| read(f)))
+                .filter(|src| !src.starts_with("// Written by"))
+                .flat_map(|src| literals(&src))
+                .collect();
+            let counts = names.iter().map(|n| lits.iter().filter(|l| l == n).count());
+            (krate.to_string(), counts.collect())
+        })
+        .collect();
+    let header = format!("crate\t{}", names.join("\t"));
+    shrinking_pin("protocol-names", &header, rows);
 }
 
 /// Pins the functions with no Vyrn body, per kind.

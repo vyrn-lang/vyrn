@@ -198,7 +198,7 @@ let ada = scores["ada"]    // Option<Int64>
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key is a `String`, an `Int64`, or a user type with no heap that declares `impl Hashable`: a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
+- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user type with no heap that declares `impl Hashable`, a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
@@ -593,7 +593,7 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 }
 ```
 
-A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. The built-in bounds are `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic); `Num` implies `Ord` and `Ord` implies `Eq`. Any protocol is also a bound.
+A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic) are prelude protocols; `Num` implies `Ord` and `Ord` implies `Eq`. `std/builtins` implements `Eq` for every scalar and `Ord` and `Num` for every number. Any protocol is also a bound.
 
 A protocol names methods. `impl P for T` provides them for one type, a built-in type included.
 
@@ -640,6 +640,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know: `where value == self.data.length`. |
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
 | `Fallible` | `type Output`, `isSuccess`, `success` | `?` on a user enum. |
+| `Num` | none | The arithmetic operators on a parameter bounded by it. Only std implements it, for the numeric types. |
 
 ## Projections
 

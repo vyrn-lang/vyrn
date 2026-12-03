@@ -1004,10 +1004,16 @@ pub struct ImplBlock {
 }
 
 impl ImplBlock {
-    /// Whether the machine supplies a member: a built-in type's impl in its
-    /// std home, which the link drops and `prelude::BUILT_IN` states.
+    /// Whether the machine supplies the impl: a built-in type's impl in its
+    /// std home, with an intrinsic member or none (`impl Num for Int8 {}`),
+    /// which the link drops and `prelude::BUILT_IN` states. The link refuses
+    /// a program's impl for a built-in type before it drops one.
     pub fn is_built_in(&self) -> bool {
-        (self.methods.iter().chain(&self.places)).any(|f| f.is_intrinsic)
+        let mut members = self.methods.iter().chain(&self.places);
+        match members.next() {
+            Some(f) => f.is_intrinsic || members.any(|f| f.is_intrinsic),
+            None => crate::types::built_in_key(&self.ty).is_some(),
+        }
     }
 
     /// Returns the `impl` keyword's column span, or `(0, 0)` (the whole line)

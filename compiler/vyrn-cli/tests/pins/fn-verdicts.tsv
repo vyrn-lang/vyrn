@@ -484,6 +484,9 @@ examples/handlers.vyrn	local	yes	no, its effect set is alloc
 examples/handlers.vyrn	step	no, it calls a function value	no, its effect set is alloc, waits
 examples/handlers.vyrn	reply	yes	no, its effect set is alloc, waits
 examples/handlers.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state, trap, waits
+examples/hashkey.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/hashkey.vyrn	Hashable$Point$hash	yes	no, `self` is Point, not an integer, Bool or a read array of one
+examples/hashkey.vyrn	tally	yes	no, its effect set is alloc
 examples/heapfieldkey.vyrn		does not check	does not check
 examples/heapkey.vyrn		does not check	does not check
 examples/herofield.vyrn	ramp	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -2173,8 +2176,6 @@ std/hash.vyrn	sha1Hex	yes	no, its effect set is alloc
 std/hash.vyrn	sha1Rotl1	yes	yes, native
 std/hash.vyrn	sha1Rotl5	yes	yes, native
 std/hash.vyrn	sha1Rotl30	yes	yes, native
-std/hash.vyrn	Hashable$Int64$hash	yes	yes, emulated Int64
-std/hash.vyrn	Hashable$String$hash	yes	no, its effect set is alloc
 std/hints.vyrn	noPolicy	yes	no, its effect set is alloc
 std/hints.vyrn	policyOf	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 std/hints.vyrn	levelOf	yes	no, its effect set is alloc

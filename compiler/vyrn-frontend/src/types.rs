@@ -102,20 +102,32 @@ pub fn type_key(ty: &Type) -> Option<String> {
 /// [`type_key`], or the name of a sized integer, a float, `Array` or `Map`, which no
 /// impl keys on.
 pub fn home_key(ty: &Type) -> Option<String> {
-    match ty {
-        Type::IntN { .. } | Type::Float | Type::Float32 => Some(ty.to_string()),
-        _ => (container_key(ty).map(str::to_string)).or_else(|| type_key(ty)),
-    }
+    (built_in_key(ty).map(str::to_string)).or_else(|| type_key(ty))
 }
 
-/// The [`home_key`] of an array, a `Map` or a `String`, without allocating.
-pub fn container_key(ty: &Type) -> Option<&'static str> {
-    match ty {
-        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => Some("Array"),
-        Type::Map(..) => Some("Map"),
-        Type::Str => Some("String"),
-        _ => None,
-    }
+/// The [`home_key`] of a built-in type, without allocating.
+pub fn built_in_key(ty: &Type) -> Option<&'static str> {
+    Some(match ty {
+        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => "Array",
+        Type::Map(..) => "Map",
+        Type::Str => "String",
+        Type::Bool => "Bool",
+        Type::Int => "Int64",
+        Type::Float => "Float64",
+        Type::Float32 => "Float32",
+        Type::IntN { bits, signed } => match (bits, signed) {
+            (8, true) => "Int8",
+            (16, true) => "Int16",
+            (32, true) => "Int32",
+            (64, true) => "Int64",
+            (8, false) => "UInt8",
+            (16, false) => "UInt16",
+            (32, false) => "UInt32",
+            (64, false) => "UInt64",
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// The flattened name of an `impl` method, e.g. `Show$Int64$show`. `$` is no
