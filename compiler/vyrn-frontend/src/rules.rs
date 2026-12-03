@@ -231,8 +231,6 @@ rules! {
         impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
-    ImplLanguageDefines { protocol, ty }
-        "`impl {protocol} for {ty}` is refused: the language already defines `{protocol}` for `{ty}`";
     NoMain {} "no `main` function found";
     MainSignature {} "`main` must have signature `fn main() -> Int64`";
     ExternTakesFn {}
@@ -1078,8 +1076,8 @@ rules! {
     AwayFromHome { name, home } "only `{home}` may call `{name}`";
     ImplAwayFromType { protocol, ty, home, key }
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
-    ImplOfBuiltinType { protocol, ty, key }
-        "`impl {protocol} for {ty}` is refused: the language declares `{key}`, so no module may";
+    ImplOfBuiltinType { protocol, ty }
+        "`impl {protocol} for {ty}` is refused: `{ty}` is a built-in type, and only std implements a prelude protocol for one";
     GenImportsDeep { max }
         "generator imports nest more than {max} deep: a generator \
         likely imports itself with a growing argument";

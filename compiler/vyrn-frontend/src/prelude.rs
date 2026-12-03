@@ -166,12 +166,12 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 /// so no compile parses those impls.
 pub use built_in::BUILT_IN;
 
-/// Whether std implements `protocol` for the built-in `ty`, so no program may.
-pub fn built_in(protocol: &str, ty: &Type) -> bool {
-    let Some(key) = crate::types::home_key(ty) else {
-        return false;
-    };
-    (BUILT_IN.iter()).any(|(p, k)| *p == protocol && *k == key)
+/// Whether std/builtins implements `role` for the container or `String`
+/// `ty`, as [`BUILT_IN`] states. A scalar answers `false`. It allocates
+/// nothing, so a checker arm may ask it.
+pub fn built_in(role: Role, ty: &Type) -> bool {
+    let key = crate::types::container_key(ty);
+    (BUILT_IN.iter()).any(|&(p, k)| p == role.name() && Some(k) == key)
 }
 
 /// The built-in types `std/hash` implements `Hashable` for, which a `Map`

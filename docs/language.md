@@ -623,7 +623,7 @@ fn label<T: Pretty>(x: T) -> String {
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
-An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, and `Iterate` for `String`, the arrays and `Map`. A program's impl of one of those is refused. Only std declares an `intrinsic fn` member.
+An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, and `Iterate` for `String`, the arrays and `Map`. A program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Only std declares an `intrinsic fn` member.
 
 | Protocol | Members | Effect |
 |---|---|---|

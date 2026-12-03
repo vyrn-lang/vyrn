@@ -652,10 +652,7 @@ fn check_accum_inner(
     };
     for imp in &program.impls {
         let mark = out.len();
-        // An impl of what std implements for a built-in type is refused whole,
-        // below, and its members are not compared.
-        let defined = crate::prelude::built_in(&imp.protocol, &imp.ty);
-        let decl = protocol_decl(&imp.protocol).filter(|_| !defined);
+        let decl = protocol_decl(&imp.protocol);
         // The impl binds exactly the associated types the protocol declares,
         // each by `type A = ..` or by a member whose declaration names it; the
         // parser has substituted the written ones into the methods already.
@@ -842,7 +839,7 @@ fn check_accum_inner(
                     fix
                 ));
             }
-        } else if !defined && protocol_decl(&imp.protocol).is_none() {
+        } else {
             out.push(cerr_at!(
                 imp.line,
                 imp.head_span(),
@@ -872,13 +869,6 @@ fn check_accum_inner(
             }
         }
         match crate::types::type_key(&imp.ty) {
-            _ if defined => out.push(cerr_at!(
-                imp.line,
-                imp.head_span(),
-                ImplLanguageDefines,
-                protocol = imp.protocol,
-                ty = imp.ty
-            )),
             Some(key) if dispatches_on(&imp.ty, &types) => {
                 // A second impl for one (protocol, type constructor) key is
                 // refused at its declaration, naming the first. Not "overlaps":
@@ -3848,14 +3838,16 @@ impl<'a> Checker<'a> {
                 let ity = self.expr(iter, scope, None, Some(ret))?;
                 let base = self.base(&ity);
                 let elem = match (base.elem(), &base) {
-                    (Some(e), _) => e.clone(),
                     // The loop consumes a stream; movecheck checks that.
                     (None, Type::Stream(inner)) => (**inner).clone(),
-                    // A String yields its bytes.
-                    (None, Type::Str) => Type::Int,
-                    // A Map yields its keys, in its order.
-                    (None, Type::Map(key, _)) => (**key).clone(),
-                    (None, _) => {
+                    // Where std/builtins implements `Iterate`: an array yields
+                    // its elements, a Map its keys in order, a String its bytes.
+                    (e, t) if crate::prelude::built_in(Role::Iterate, t) => match (e, t) {
+                        (Some(e), _) => e.clone(),
+                        (None, Type::Map(key, _)) => (**key).clone(),
+                        _ => Type::Int,
+                    },
+                    _ => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.
                         match crate::types::iterate_impl(self.impls, &ity) {
@@ -3938,14 +3930,16 @@ impl<'a> Checker<'a> {
         }
         let base = self.base(at);
         let elem = match (base.elem(), &base) {
+            (_, Type::Err) => return Ok(Type::Err),
+            (_, other) if !crate::prelude::built_in(Role::Index, other) => {
+                return Err(cerr!(line, IndexReceiver, other))
+            }
             (Some(e), _) => e.clone(),
             // `s[i]` is a byte, as in `bytes(s)`.
-            (None, Type::Str) => Type::IntN {
+            _ => Type::IntN {
                 bits: 8,
                 signed: false,
             },
-            (None, Type::Err) => return Ok(Type::Err),
-            (None, other) => return Err(cerr!(line, IndexReceiver, other)),
         };
         let i = self.base(&self.expr(index, scope, Some(&Type::Int), fn_ret)?);
         if matches!(i, Type::Err) {

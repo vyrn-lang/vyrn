@@ -104,9 +104,17 @@ pub fn type_key(ty: &Type) -> Option<String> {
 pub fn home_key(ty: &Type) -> Option<String> {
     match ty {
         Type::IntN { .. } | Type::Float | Type::Float32 => Some(ty.to_string()),
-        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => Some("Array".to_string()),
-        Type::Map(..) => Some("Map".to_string()),
-        _ => type_key(ty),
+        _ => (container_key(ty).map(str::to_string)).or_else(|| type_key(ty)),
+    }
+}
+
+/// The [`home_key`] of an array, a `Map` or a `String`, without allocating.
+pub fn container_key(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => Some("Array"),
+        Type::Map(..) => Some("Map"),
+        Type::Str => Some("String"),
+        _ => None,
     }
 }
 

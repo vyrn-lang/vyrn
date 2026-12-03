@@ -1026,10 +1026,9 @@ fn away_from_home(
 /// Refuses an impl of `MustUse`, `Owned` or `Copy` outside the module that
 /// declares its type. The kernel reads these three in every body that holds
 /// the type, the declaring module's included, so a foreign impl would change
-/// verdicts that module's own load gave. A type key no module declares is a
-/// built-in's, which no program may implement them for. `owner` is the link's
-/// flat namespace after [`resolve_aliases`], whose `spellings` the sentence
-/// speaks; a `clashed` name is refused already.
+/// verdicts that module's own load gave. `owner` is the link's flat namespace
+/// after [`resolve_aliases`], whose `spellings` the sentence speaks; a
+/// `clashed` name is refused already.
 fn foreign_kernel_impls(
     modules: &[Module],
     owner: &HashMap<&str, (&str, bool)>,
@@ -1053,9 +1052,6 @@ fn foreign_kernel_impls(
                 Some((home, _)) => {
                     let home = spoken(&m.key, home, opts);
                     rule!(ImplAwayFromType, protocol, ty, home, key = DeclName(&key))
-                }
-                None if !matches!(ty, Type::Named(_) | Type::App(..)) => {
-                    rule!(ImplOfBuiltinType, protocol, ty, key)
                 }
                 None => continue,
             };
@@ -6718,15 +6714,30 @@ fn link(
         .map(|(name, _)| name)
         .collect();
 
-    // Only std declares an `intrinsic fn` or `intrinsic type`, and each word of an `effects`
-    // clause names an effect. A linked home declares its own type, so only a
-    // module the home rows do not name pays for the std test.
+    // Only std declares an `intrinsic fn` or `intrinsic type`, or implements a
+    // prelude protocol no module replaces for a built-in type, and each word
+    // of an `effects` clause names an effect. A linked home declares its own
+    // type, so only a module the home rows do not name pays for the std test.
+    let prelude = |name: &str| {
+        (crate::prelude::PROTOCOLS.iter()).any(|p| p.name == name)
+            && !(modules.iter()).any(|m| m.program.protocols.iter().any(|p| p.name == name))
+    };
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
     for m in &modules {
         let mut in_std_tree = None;
         let mut outside_std = || {
             !*in_std_tree.get_or_insert_with(|| in_std(&m.key, opts) || is_std_file(&m.key, opts))
         };
+        for imp in &m.program.impls {
+            let (protocol, ty) = (&imp.protocol, &imp.ty);
+            let built_in = ty.is_scalar() || ty.is_seq() || matches!(ty, Type::Map(..));
+            if built_in && prelude(protocol) && outside_std() {
+                let rule = rule!(ImplOfBuiltinType, protocol, ty);
+                let mut d = load_error(&m.key, root_key, imp.line, rule);
+                d.speak(&spellings);
+                errors.push(Diagnostic { col: imp.col, ..d });
+            }
+        }
         for t in &m.program.intrinsic_types {
             if homes.get(t.name.as_str()) != Some(&m.key) && outside_std() {
                 let rule = rule!(IntrinsicTypeOutsideStd, name = t.name);
