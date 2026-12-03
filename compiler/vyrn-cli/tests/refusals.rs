@@ -3255,6 +3255,16 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
     );
 }
 
+#[test]
+fn a_program_impl_of_num_is_refused() {
+    let src = "type P = { x: Int64 }\n\nimpl Num for P {}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("impl-num", src),
+        "main.vyrn:3:1: `impl Num for P` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies\n"
+    );
+}
+
 /// std/builtins states a built-in key's hash, which the map runs itself, so
 /// no program calls it.
 #[test]

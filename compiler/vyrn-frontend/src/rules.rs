@@ -1079,6 +1079,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplOfBuiltinType { protocol, ty }
         "`impl {protocol} for {ty}` is refused: `{ty}` is a built-in type, and only std implements a prelude protocol for one";
+    ImplOfNum { ty }
+        "`impl Num for {ty}` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies";
     LengthFieldAndImpl { ty }
         "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }

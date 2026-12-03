@@ -6732,7 +6732,8 @@ fn link(
         .collect();
 
     // Only std declares an `intrinsic fn` or `intrinsic type`, or implements a
-    // prelude protocol no module replaces for a built-in type, and each word
+    // prelude protocol no module replaces for a built-in type, or `Num`
+    // (whose operators only the numeric types have), and each word
     // of an `effects` clause names an effect. A linked home declares its own
     // type, so only a module the home rows do not name pays for the std test.
     let prelude = |name: &str| {
@@ -6748,9 +6749,13 @@ fn link(
         };
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
-            let built_in = ty.is_scalar() || ty.is_seq() || matches!(ty, Type::Map(..));
-            if built_in && prelude(protocol) && outside_std() {
-                let rule = rule!(ImplOfBuiltinType, protocol, ty);
+            let built_in = crate::types::built_in_key(ty).is_some();
+            let num = protocol == crate::prelude::Role::Num.name();
+            if (built_in || num) && prelude(protocol) && outside_std() {
+                let rule = match built_in {
+                    true => rule!(ImplOfBuiltinType, protocol, ty),
+                    false => rule!(ImplOfNum, ty),
+                };
                 let mut d = load_error(&m.key, root_key, imp.line, rule);
                 d.speak(&spellings);
                 errors.push(Diagnostic { col: imp.col, ..d });

@@ -189,6 +189,15 @@ pub enum Role {
     Length,
     Eq,
     Ord,
+    Num,
+}
+
+/// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
+/// and `Ord` implies `Eq`.
+pub fn grants(held: &str, wanted: &str) -> bool {
+    const CHAIN: [Role; 3] = [Role::Num, Role::Ord, Role::Eq];
+    let at = |n: &str| CHAIN.iter().position(|r| r.name() == n);
+    held == wanted || matches!((at(held), at(wanted)), (Some(h), Some(w)) if h <= w)
 }
 
 /// The protocol and the operands' order an operator on a user type calls,
@@ -1906,7 +1915,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Iterate",
                 "Length",
                 "Eq",
-                "Ord"
+                "Ord",
+                "Num"
             ]
         );
         let p = prelude();
@@ -1975,7 +1985,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord,
+            Ord, Num,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

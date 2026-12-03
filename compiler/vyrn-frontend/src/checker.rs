@@ -1759,17 +1759,6 @@ impl<'a> ProtocolMethods<'a> {
         self.own.contains_key(name) || crate::prelude::protocol_declares(self.declared, name)
     }
 
-    /// Whether `name` is a protocol that declares a method.
-    fn names_protocol(&self, name: &str) -> bool {
-        (self.own.values()).any(|ps| ps.iter().any(|(p, _)| *p == name))
-            || crate::prelude::protocol_named(self.declared, name).is_some_and(|i| {
-                crate::prelude::PROTOCOLS[i]
-                    .members
-                    .iter()
-                    .any(|m| m.result_cap.is_none())
-            })
-    }
-
     /// Each protocol that declares the method `name` and its signature: the
     /// prelude's first, then the program's.
     fn get(&self, name: &str) -> Vec<(&'a str, &'a MethodSig)> {
@@ -3079,57 +3068,32 @@ impl<'a> Checker<'a> {
 
     // ---- functions / statements ----------------------------------------
 
-    /// Whether the current function's parameter `t` carries `bound`, where
-    /// `Num` implies `Ord` and `Ord` implies `Eq`.
+    /// Whether the current function's parameter `t` carries a bound that
+    /// grants `bound` ([`crate::prelude::grants`]).
     fn param_has_bound(&self, t: &str, bound: &str) -> bool {
         let frame = self.frame.borrow();
-        let bs = match frame.bounds.get(t) {
-            Some(b) => b,
-            None => return false,
-        };
-        bs.iter().any(|b| match bound {
-            "Eq" => b == "Eq" || b == "Ord" || b == "Num",
-            "Ord" => b == "Ord" || b == "Num",
-            "Num" => b == "Num",
-            other => b == other,
-        })
+        (frame.bounds.get(t)).is_some_and(|bs| bs.iter().any(|b| crate::prelude::grants(b, bound)))
     }
 
     /// Whether a concrete type satisfies a built-in bound.
     fn type_satisfies(&self, ty: &Type, bound: &str) -> bool {
         let base = self.base(ty);
-        match bound {
-            // What `print` and `@str` take: a type the language renders, or one
-            // with an `impl Show`. The emitter checks `renders` first, so a
-            // scalar needs no impl.
-            _ if bound == Role::Show.name() => match &base {
-                // The impl is selected per specialization.
-                Type::Param(p) => self.param_has_bound(p, bound),
-                _ => crate::types::renders(&base) || self.declares_an_impl(ty, &base, bound),
-            },
-            "Num" => base.is_numeric(),
-            // A `T: Ord` body may also compare with `==`, so a user type
-            // needs both impls.
-            "Ord" => {
-                base.is_numeric()
-                    || ["Ord", "Eq"]
-                        .iter()
-                        .all(|b| self.declares_an_impl(ty, &base, b))
-            }
-            "Eq" => base.is_scalar() || self.declares_an_impl(ty, &base, bound),
+        let order = self.orders.known(bound) == Some(crate::order::Known::Order);
+        match &base {
+            // `print` and `@str` take a parameter with a `Show` bound: the impl
+            // is selected per specialization.
+            Type::Param(p) if order || bound == Role::Show.name() => self.param_has_bound(p, bound),
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
-            _ if self.orders.known(bound) == Some(crate::order::Known::Order) => match &base {
-                Type::Param(p) => self.param_has_bound(p, bound),
-                t => matches!(t, Type::Order(_)),
-            },
+            t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
-            // or, for a built-in type, in std/builtins.
-            _ if self.protocol_methods.names_protocol(bound)
-                || self.impls.iter().any(|i| i.protocol == bound) =>
-            {
-                crate::prelude::built_in(bound, &base) || self.declares_an_impl(ty, &base, bound)
+            // or, for a built-in type, in std/builtins. A `T: Ord` body may
+            // also compare with `==`, so a user type needs both impls.
+            _ => {
+                let ord = Role::Ord.name();
+                crate::prelude::built_in(bound, &base)
+                    || (self.declares_an_impl(ty, &base, bound)
+                        && (bound != ord || self.declares_an_impl(ty, &base, Role::Eq.name())))
             }
-            _ => false,
         }
     }
 
@@ -5084,11 +5048,13 @@ impl<'a> Checker<'a> {
                 return Err(cerr!(line, ParamOperand, t, r));
             }
             return match op {
-                Add | Sub | Mul | Div | Rem if self.param_has_bound(t, "Num") => {
+                Add | Sub | Mul | Div | Rem if self.param_has_bound(t, Role::Num.name()) => {
                     Ok(Type::Param(t.clone()))
                 }
-                Lt | LtEq | Gt | GtEq if self.param_has_bound(t, "Ord") => Ok(Type::Bool),
-                Eq | NotEq if self.param_has_bound(t, "Eq") => Ok(Type::Bool),
+                Lt | LtEq | Gt | GtEq if self.param_has_bound(t, Role::Ord.name()) => {
+                    Ok(Type::Bool)
+                }
+                Eq | NotEq if self.param_has_bound(t, Role::Eq.name()) => Ok(Type::Bool),
                 Add | Sub | Mul | Div | Rem => Err(cerr!(line, ParamNeedsNum, t)),
                 Lt | LtEq | Gt | GtEq => Err(cerr!(line, ParamNeedsOrd, t)),
                 Eq | NotEq => Err(cerr!(line, ParamNeedsEq, t)),

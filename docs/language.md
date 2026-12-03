@@ -593,7 +593,7 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 }
 ```
 
-A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. The built-in bounds are `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic); `Num` implies `Ord` and `Ord` implies `Eq`. Any protocol is also a bound.
+A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic) are prelude protocols; `Num` implies `Ord` and `Ord` implies `Eq`. `std/builtins` implements `Eq` for every scalar and `Ord` and `Num` for every number. Any protocol is also a bound.
 
 A protocol names methods. `impl P for T` provides them for one type, a built-in type included.
 
@@ -639,6 +639,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know: `where value == self.data.length`. |
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
 | `Fallible` | `type Output`, `isSuccess`, `success` | `?` on a user enum. |
+| `Num` | none | The arithmetic operators on a parameter bounded by it. Only std implements it, for the numeric types. |
 
 ## Projections
 
