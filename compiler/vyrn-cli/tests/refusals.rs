@@ -3223,6 +3223,28 @@ fn a_generic_type_with_a_length_field_and_an_impl_length_is_refused() {
     );
 }
 
+#[test]
+fn a_generic_impl_eq_comparing_an_unbounded_parameter_is_refused() {
+    let src = "type Pair<T> = { a: T, b: T }\n\n\
+               impl<T> Eq for Pair<T> {\n    fn eq(self, other: Pair<T>) -> Bool {\n        return self.a == other.a\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("generic-eq-unbounded", src),
+        "main.vyrn:5:16: `T` needs an `Eq` bound\n"
+    );
+}
+
+#[test]
+fn equality_of_two_instances_of_a_generic_impl_eq_is_refused() {
+    let src = "type Box<T> = { v: T }\n\n\
+               impl<T> Eq for Box<T> {\n    fn eq(self, other: Box<T>) -> Bool {\n        return true\n    }\n}\n\n\
+               fn main() -> Int64 {\n    let a = Box { v: 1 }\n    let b = Box { v: \"x\" }\n    if a == b {\n        return 1\n    }\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("generic-eq-instances", src),
+        "main.vyrn:12:8: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found { v: Int64 } and { v: String }\n"
+    );
+}
+
 /// Without a std root no island reads the pattern of `=~`, so the core states the
 /// grammar's row.
 #[test]

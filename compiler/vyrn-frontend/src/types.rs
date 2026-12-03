@@ -178,6 +178,21 @@ impl Impls {
             .then(|| impl_method_name(protocol, &key, method))
     }
 
+    /// Whether the declared type `ty` has an `impl protocol` with the member
+    /// `method`. It allocates nothing, so a path may ask it of every operator.
+    pub fn has_member(&self, protocol: &str, ty: &Type, method: &str) -> bool {
+        let (Type::Named(k) | Type::App(k, _)) = ty else {
+            return false;
+        };
+        (self.of_key(k))
+            .any(|i| i.protocol == protocol && i.methods.iter().any(|m| m.name == method))
+    }
+
+    /// Whether any impl is of `protocol`.
+    pub fn any_of(&self, protocol: &str) -> bool {
+        self.blocks.iter().any(|b| b.protocol == protocol)
+    }
+
     /// Returns the first impl of `ty` that declares the projection `name`, and
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.

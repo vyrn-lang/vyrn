@@ -634,6 +634,8 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
 | `IndexStore` | `fn atSet(modify self, k: Key) -> modify Item` | `x[k] = v` on a user type. |
 | `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` | `for x in c` on a user type. |
+| `Eq` | `fn eq(self, other: Other) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
+| `Ord` | `fn less(self, other: Other) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know: `where value == self.data.length`. |
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
 | `Fallible` | `type Output`, `isSuccess`, `success` | `?` on a user enum. |

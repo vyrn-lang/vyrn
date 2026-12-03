@@ -1248,6 +1248,7 @@ examples/clockorder.vyrn	0	cbf29ce484222325	20	15	36ea6f2f4c8c9f73
 examples/closures2.vyrn	0	cbf29ce484222325	20	17	8af6d34099ac06d9
 examples/codecbytes.vyrn	0	cbf29ce484222325	20	17	b69a6b8dcb113e7a
 examples/columns.vyrn	0	cbf29ce484222325	20	15	00108fd4b652c469
+examples/compare.vyrn	0	cbf29ce484222325	20	18	9a42b624f7b8d3a8
 examples/concurrent.vyrn	0	cbf29ce484222325	20	16	b99c1d8b23a4b64b
 examples/consume.vyrn	0	cbf29ce484222325	20	18	168cfbe7d3a32f43
 examples/consume_borrowed.vyrn	0	cbf29ce484222325	20	18	deb8c4e9c0ed7c13

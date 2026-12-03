@@ -3104,8 +3104,16 @@ impl<'a> Checker<'a> {
                 Type::Param(p) => self.param_has_bound(p, bound),
                 _ => crate::types::renders(&base) || self.declares_an_impl(ty, &base, bound),
             },
-            "Num" | "Ord" => base.is_numeric(),
-            "Eq" => base.is_scalar(),
+            "Num" => base.is_numeric(),
+            // A `T: Ord` body may also compare with `==`, so a user type
+            // needs both impls.
+            "Ord" => {
+                base.is_numeric()
+                    || ["Ord", "Eq"]
+                        .iter()
+                        .all(|b| self.declares_an_impl(ty, &base, b))
+            }
+            "Eq" => base.is_scalar() || self.declares_an_impl(ty, &base, bound),
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             _ if self.orders.known(bound) == Some(crate::order::Known::Order) => match &base {
                 Type::Param(p) => self.param_has_bound(p, bound),
@@ -4357,8 +4365,16 @@ impl<'a> Checker<'a> {
                 if *op == BinOp::Implies {
                     return Err(cerr!(*line, ImpliesOutside));
                 }
-                let mut l = self.base(&self.expr(lhs, scope, None, fn_ret)?);
-                let mut r = self.base(&self.expr(rhs, scope, None, fn_ret)?);
+                let lt = self.expr(lhs, scope, None, fn_ret)?;
+                let rt = self.expr(rhs, scope, None, fn_ret)?;
+                // A comparison of a user type calls its `Eq` or `Ord` member.
+                if let Some((role, ..)) = crate::prelude::compared_by(*op) {
+                    if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
+                        return Ok(Type::Bool);
+                    }
+                }
+                let mut l = self.base(&lt);
+                let mut r = self.base(&rt);
                 if l == Type::Int {
                     if let Some(t) = adapt_int_literal(lhs, &r) {
                         l = t;
@@ -4476,11 +4492,13 @@ impl<'a> Checker<'a> {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
                 // `x.length` on a type with an `impl Length` calls its member,
                 // and the type has no field of that name (`LengthFieldAndImpl`).
-                let user = matches!(ety, Type::Named(_) | Type::App(..));
-                let length = (user && field == crate::prelude::LENGTH)
-                    .then(|| self.impls.method(Role::Length.name(), &ety, field))
-                    .flatten();
-                if let Some(f) = length {
+                let length = Role::Length;
+                let calls = field == crate::prelude::LENGTH
+                    && self.impls.has_member(length.name(), &ety, field);
+                if let Some(f) = calls
+                    .then(|| self.impls.method(length.name(), &ety, field))
+                    .flatten()
+                {
                     let recv = (std::slice::from_ref(&**expr), false);
                     return self.call_declared(&f, recv, &[], *line, scope, None, fn_ret);
                 }

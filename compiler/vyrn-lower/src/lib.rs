@@ -654,17 +654,18 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
     }
 
     fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
-        // `x.length` on a user type calls its `Length` member, and no
-        // written call records it.
+        // A comparison of a user type calls its `Eq` or `Ord` member, and
+        // `x.length` its `Length` member: no written call records either.
         let member = match e {
+            Expr::Binary { op, lhs, .. } => {
+                vyrn_frontend::prelude::compared_by(*op).map(|(role, ..)| (role, lhs))
+            }
             Expr::Field { expr, field, .. } if field == vyrn_frontend::prelude::LENGTH => {
                 Some((vyrn_frontend::prelude::Role::Length, expr))
             }
             _ => None,
         };
-        if let Some((role, recv)) =
-            member.filter(|(r, _)| self.impls.iter().any(|i| i.protocol == r.name()))
-        {
+        if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
             if let Some(ty) = self.recorded(recv) {
                 self.member_instance(role, &ty);
             }

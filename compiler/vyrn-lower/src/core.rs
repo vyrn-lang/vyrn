@@ -5564,18 +5564,60 @@ impl<'a> Builder<'a> {
         vyrn_frontend::types::deferred(&f.ty).cloned()
     }
 
+    /// How `op` on `lhs` calls an `Eq` or `Ord` member, as
+    /// `prelude::compared_by` says, where the type of `lhs` has the impl.
+    fn compared_by_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
+        let by @ (role, ..) = prelude::compared_by(op)?;
+        let impls = &self.program.impls;
+        let (name, member) = (role.name(), role.member(0));
+        (impls.any_of(name) && (self.ty_of(lhs)).is_ok_and(|t| impls.has_member(name, &t, member)))
+            .then_some(by)
+    }
+
+    /// The call of the member `name` of protocol `via` that `recv`'s type
+    /// dispatches to, on the operands `args` the caller has read.
+    fn member_call(
+        &self,
+        name: &str,
+        recv: &Expr,
+        via: Option<&str>,
+        [x, y]: [Val; 2],
+    ) -> Result<Rhs, Gap> {
+        let Some((f, solved)) = self.dispatched(name, recv, via) else {
+            return gap_d("a comparison no impl member answers", name, recv.line());
+        };
+        let Some(id) = self.fn_id(&f) else {
+            return gap_d(
+                "a comparison whose impl member has no body",
+                &f,
+                recv.line(),
+            );
+        };
+        Ok(Rhs::Call {
+            callee: f,
+            args: vec![
+                (Arg::Val(x), Capability::Read),
+                (Arg::Val(y), Capability::Read),
+            ],
+            write_back: false,
+            kind: Callee::Fn(id),
+            ret: Some(Type::Bool),
+            solved,
+            targets: Vec::new(),
+            awaits: None,
+        })
+    }
+
     /// Whether `e` is `x.length` on a type whose `impl Length` answers it,
     /// which the checker types as the member's call.
     fn calls_length(&self, e: &Expr) -> bool {
         let Expr::Field { expr, field, .. } = e else {
             return false;
         };
-        let length = Role::Length;
+        let (impls, length) = (&self.program.impls, Role::Length.name());
         field == prelude::LENGTH
-            && (self.ty_of(expr)).is_ok_and(|t| {
-                matches!(*t, Type::Named(_) | Type::App(..))
-                    && (self.program.impls.method(length.name(), &t, field)).is_some()
-            })
+            && impls.any_of(length)
+            && (self.ty_of(expr)).is_ok_and(|t| impls.has_member(length, &t, field))
     }
 
     /// Whether reading `e` forces a `lazy` field at some step. Such a read
@@ -6630,6 +6672,20 @@ impl<'a> Builder<'a> {
                     self.read_val(rhs, out)?
                 };
                 self.frame.drain -= 1;
+                if let Some((role, swap, negate)) = self.compared_by_impl(*op, lhs) {
+                    let (x, y) = if swap { (b, a) } else { (a, b) };
+                    let call = self.member_call(role.member(0), lhs, Some(role.name()), [x, y])?;
+                    if !negate {
+                        return Ok(call);
+                    }
+                    let t = self.temp(Type::Bool, *line);
+                    self.bind(t, call, out);
+                    return Ok(Rhs::Prim(
+                        Op::Un(UnOp::Not),
+                        vec![Val::Name(t)],
+                        self.produced(e),
+                    ));
+                }
                 Ok(Rhs::Prim(Op::Bin(*op), vec![a, b], self.produced(e)))
             }
             Expr::Field { expr, field, .. } => {

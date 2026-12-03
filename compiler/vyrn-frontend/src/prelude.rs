@@ -194,6 +194,24 @@ pub enum Role {
     IndexStore,
     Iterate,
     Length,
+    Eq,
+    Ord,
+}
+
+/// The protocol and the operands' order an operator on a user type calls,
+/// and whether the call's answer is negated: `a > b` is `less(b, a)` and
+/// `a <= b` is `!less(b, a)`. `None` for any other operator.
+pub fn compared_by(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
+    use crate::ast::BinOp::*;
+    Some(match op {
+        Eq => (Role::Eq, false, false),
+        NotEq => (Role::Eq, false, true),
+        Lt => (Role::Ord, false, false),
+        Gt => (Role::Ord, true, false),
+        LtEq => (Role::Ord, true, true),
+        GtEq => (Role::Ord, false, true),
+        _ => return None,
+    })
 }
 
 /// `Length`'s member, as a constant a pattern can name: the field a fact
@@ -1863,7 +1881,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_ten_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_twelve_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1911,7 +1929,9 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Index",
                 "IndexStore",
                 "Iterate",
-                "Length"
+                "Length",
+                "Eq",
+                "Ord"
             ]
         );
         let p = prelude();
@@ -1979,7 +1999,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         use Role::*;
         let roles = [
-            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length,
+            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
+            Ord,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

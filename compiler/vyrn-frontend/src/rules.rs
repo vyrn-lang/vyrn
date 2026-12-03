@@ -490,9 +490,10 @@ rules! {
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
     CompareOperands { l, r }
-        "comparison needs matching numeric or String operands, \
+        "comparison needs matching numeric or String operands, or a type with `impl Ord`, \
         found {l} and {r}";
-    EqualityOperands { l, r } "`==`/`!=` needs matching scalar operands, found {l} and {r}";
+    EqualityOperands { l, r }
+        "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
