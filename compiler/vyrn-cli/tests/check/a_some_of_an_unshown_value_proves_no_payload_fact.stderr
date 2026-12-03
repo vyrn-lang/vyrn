@@ -1,0 +1,1 @@
+a_some_of_an_unshown_value_proves_no_payload_fact.vyrn:8:0: the result clause of `wrap` needs `isSome(value) ==> small(payload(value))`, and nothing shows it holds here

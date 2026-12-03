@@ -335,7 +335,7 @@ impl Term {
     }
 
     /// Whether an operand of the term reads the name `n`.
-    fn reads(&self, n: Name) -> bool {
+    pub fn reads(&self, n: Name) -> bool {
         let named = |o: &Operand| o.of == Val::Name(n);
         let side = |s: &Side| s.terms().any(|(_, o)| named(o));
         match self {
@@ -867,13 +867,89 @@ pub enum Flow {
     /// `rest`: `prefix(value, xs.length) == xs && suffix(value, xs.length) ==
     /// ys`.
     Append { from: usize, rest: usize },
-    /// The `modify` parameter `arr` has one element replaced by parameter
-    /// `elem`: `xs == update(old(xs), i, v)`.
-    Write { arr: usize, elem: usize },
+    /// The `modify` parameter `arr` has the element at parameter `at`
+    /// replaced by parameter `elem`: `xs == update(old(xs), i, v)`.
+    Write { arr: usize, at: usize, elem: usize },
     /// The `modify` parameter `arr` loses its last element, which moves into
     /// the slot parameter `at` names:
     /// `xs == prefix(update(old(xs), i, old(xs)[xs.length]), xs.length)`.
     SwapOut { arr: usize, at: usize },
+}
+
+impl Flow {
+    /// The opaque atoms the flow states whatever the call answers, over
+    /// [`Ensures`]' names for a call of `params` parameters. [`Flow::Truncate`]
+    /// states its atoms under a variant, and [`Flow::Empty`] an integer
+    /// comparison, so neither states one here.
+    pub fn atoms(self, params: usize) -> Vec<Opaque> {
+        let old = |k: usize| 1 + params + k;
+        let starts = |k: usize| {
+            eq(
+                Term::Prefix(whole(0), length(k + 1)),
+                Term::Side(one(k + 1)),
+            )
+        };
+        match self {
+            Flow::Copy { from } => vec![starts(from)],
+            Flow::Extend { from, elem } => vec![
+                starts(from),
+                eq(
+                    Term::At(named(0, None), length(from + 1)),
+                    Term::Side(one(elem + 1)),
+                ),
+            ],
+            Flow::Append { from, rest } => vec![
+                starts(from),
+                eq(
+                    Term::Suffix(whole(0), length(from + 1)),
+                    Term::Side(one(rest + 1)),
+                ),
+            ],
+            Flow::Write { arr, at, elem } => {
+                let written = Term::Update(whole(old(arr)), one(at + 1), whole(elem + 1));
+                vec![eq(Term::Side(one(arr + 1)), written)]
+            }
+            Flow::SwapOut { arr, at } => {
+                let last = Term::At(named(old(arr), None), length(arr + 1));
+                let swapped = Term::Update(whole(old(arr)), one(at + 1), Box::new(last));
+                let kept = Term::Prefix(Box::new(swapped), length(arr + 1));
+                vec![eq(Term::Side(one(arr + 1)), kept)]
+            }
+            Flow::Truncate { .. } | Flow::Empty => Vec::new(),
+        }
+    }
+}
+
+/// The operand of [`Ensures`]' name `j`, or of its `part`.
+fn named(j: usize, part: Option<&str>) -> Operand {
+    Operand {
+        of: Val::Name(Name(j as u32)),
+        part: part.map(str::to_string),
+    }
+}
+
+/// The side that is name `j` alone.
+fn one(j: usize) -> Side {
+    Side::one(named(j, None))
+}
+
+/// The side that is the length of name `j`.
+fn length(j: usize) -> Side {
+    Side::one(named(j, Some("length")))
+}
+
+/// The array that is name `j`.
+fn whole(j: usize) -> Box<Term> {
+    Box::new(Term::Side(one(j)))
+}
+
+/// `l == r` as an opaque atom.
+fn eq(l: Term, r: Term) -> Opaque {
+    Opaque {
+        neg: false,
+        head: Head::Compare(BinOp::Eq),
+        args: vec![l, r],
+    }
 }
 
 /// The [`Flow`]s the result clause of `f` states, each where every atom of
@@ -888,12 +964,8 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     let implied = implications(f, decls, orders).unwrap_or_default();
     let ensures = Ensures::of(f, decls, orders, &f.name).ok().flatten();
     let all = |_: usize| true;
-    let length = Some("length");
     let on = |known: Known| -> Vec<Opaque> {
-        let value = Term::Side(Side::one(Operand {
-            of: Val::Name(Name(0)),
-            part: None,
-        }));
+        let value = Term::Side(one(0));
         let when = |i: &&Implied| match &i.when[..] {
             [s] => {
                 matches!(&s.atom.head, Head::Call(n, _) if orders.known(n) == Some(known))
@@ -906,17 +978,6 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         then.map(|s| s.atom.clone()).collect()
     };
     let (some, none) = (on(Known::IsSome), on(Known::IsNone));
-    let name = |j: usize, part: Option<&str>| Operand {
-        of: Val::Name(Name(j as u32)),
-        part: part.map(str::to_string),
-    };
-    let one = |j: usize, part: Option<&str>| Side::one(name(j, part));
-    let whole = |j: usize| Box::new(Term::Side(one(j, None)));
-    let eq = |l: Term, r: Term| Opaque {
-        neg: false,
-        head: Head::Compare(BinOp::Eq),
-        args: vec![l, r],
-    };
     let holds = |atoms: &[Opaque], o: &Opaque| {
         let flipped = Opaque {
             args: o.args.iter().rev().cloned().collect(),
@@ -926,56 +987,41 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     };
     let mut out = Vec::new();
     let exact = Some((0, Some(0)));
-    if ensures.as_ref().and_then(|e| e.span(0, None, length, &all)) == exact {
+    let span = |p: usize, q: Option<usize>| {
+        let e = ensures.as_ref()?;
+        e.span(p, q, Some("length"), &all)
+    };
+    if span(0, None) == exact {
         out.push(Flow::Empty);
     }
     for (k, p) in f.params.iter().enumerate() {
-        let (x, old) = (k + 1, 1 + params + k);
-        let starts = eq(
-            Term::Prefix(whole(0), one(x, length)),
-            Term::Side(one(x, None)),
-        );
-        let same = ensures.as_ref().and_then(|e| e.grows(k, length, &all)) == exact;
-        if same && holds(&opaque, &starts) {
-            out.push(Flow::Copy { from: k });
+        let mut shapes = Vec::new();
+        if span(0, Some(k + 1)) == exact {
+            shapes.push(Flow::Copy { from: k });
         }
         for j in (0..params).filter(|j| *j != k) {
-            let ends = eq(
-                Term::At(name(0, None), one(x, length)),
-                Term::Side(one(j + 1, None)),
-            );
-            if holds(&opaque, &starts) && holds(&opaque, &ends) {
-                out.push(Flow::Extend { from: k, elem: j });
-            }
-            let rest = eq(
-                Term::Suffix(whole(0), one(x, length)),
-                Term::Side(one(j + 1, None)),
-            );
-            if holds(&opaque, &starts) && holds(&opaque, &rest) {
-                out.push(Flow::Append { from: k, rest: j });
-            }
+            shapes.push(Flow::Extend { from: k, elem: j });
+            shapes.push(Flow::Append { from: k, rest: j });
         }
-        if p.capability != Capability::Modify {
-            continue;
-        }
-        for i in (0..params).filter(|i| *i != k) {
-            let last = Term::At(name(old, None), one(x, length));
-            let swapped = Term::Update(whole(old), one(i + 1, None), Box::new(last));
-            let swap = eq(
-                Term::Side(one(x, None)),
-                Term::Prefix(Box::new(swapped), one(x, length)),
-            );
-            if holds(&opaque, &swap) {
-                out.push(Flow::SwapOut { arr: k, at: i });
-            }
-            for j in (0..params).filter(|j| *j != k && *j != i) {
-                let written = Term::Update(whole(old), one(i + 1, None), whole(j + 1));
-                if holds(&opaque, &eq(Term::Side(one(x, None)), written)) {
-                    out.push(Flow::Write { arr: k, elem: j });
+        if p.capability == Capability::Modify {
+            for i in (0..params).filter(|i| *i != k) {
+                shapes.push(Flow::SwapOut { arr: k, at: i });
+                for j in (0..params).filter(|j| *j != k && *j != i) {
+                    shapes.push(Flow::Write {
+                        arr: k,
+                        at: i,
+                        elem: j,
+                    });
                 }
             }
         }
-        let mut shrunk = one(old, length);
+        let stated = |s: &Flow| s.atoms(params).iter().all(|o| holds(&opaque, o));
+        out.extend(shapes.into_iter().filter(stated));
+        if p.capability != Capability::Modify {
+            continue;
+        }
+        let (x, old) = (k + 1, 1 + params + k);
+        let mut shrunk = length(old);
         shrunk.rest.push((
             -1,
             Operand {
@@ -984,21 +1030,18 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
             },
         ));
         let truncate = [
-            eq(Term::Side(one(x, length)), Term::Side(shrunk)),
+            eq(Term::Side(length(x)), Term::Side(shrunk)),
+            eq(Term::Side(one(x)), Term::Prefix(whole(old), length(x))),
             eq(
-                Term::Side(one(x, None)),
-                Term::Prefix(whole(old), one(x, length)),
-            ),
-            eq(
-                Term::Payload(name(0, None)),
-                Term::At(name(old, None), one(x, length)),
+                Term::Payload(named(0, None)),
+                Term::At(named(old, None), length(x)),
             ),
         ];
         let zero = Side::one(Operand {
             of: Val::Lit(Lit::Int(0)),
             part: None,
         });
-        let emptied = eq(Term::Side(one(x, length)), Term::Side(zero));
+        let emptied = eq(Term::Side(length(x)), Term::Side(zero));
         if truncate.iter().all(|o| holds(&some, o)) && holds(&none, &emptied) {
             out.push(Flow::Truncate { arr: k });
         }

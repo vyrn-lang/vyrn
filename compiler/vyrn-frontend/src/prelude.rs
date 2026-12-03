@@ -347,7 +347,7 @@ impl ShapeMap {
             Flow::Copy { from } => Some(ShapeMap::Copies(from)),
             Flow::Empty => Some(ShapeMap::Empties),
             Flow::Append { from: 0, rest } => Some(ShapeMap::Appends(rest)),
-            Flow::Write { arr: 0, elem } => Some(ShapeMap::Writes(elem)),
+            Flow::Write { arr: 0, elem, .. } => Some(ShapeMap::Writes(elem)),
             Flow::SwapOut { arr: 0, at } => Some(ShapeMap::SwapsOut(at)),
             Flow::Extend { .. }
             | Flow::Truncate { .. }

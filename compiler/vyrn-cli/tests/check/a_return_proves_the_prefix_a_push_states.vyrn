@@ -1,0 +1,15 @@
+import { prefix } from "std/option"
+
+fn grow(xs: Array<Int64>, v: Int64) -> Array<Int64> where prefix(value, xs.length) == xs {
+    return xs.push(v)
+}
+
+fn joined(xs: Array<Int64>, ys: Array<Int64>) -> Array<Int64> where prefix(value, xs.length) == xs {
+    return xs.append(ys.copy())
+}
+
+fn main() -> Int64 {
+    let a = grow([1, 2], 3)
+    let b = joined(a, [4])
+    return b.length
+}
