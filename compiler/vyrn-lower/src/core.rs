@@ -3117,13 +3117,13 @@ impl<'a> Builder<'a> {
                         && self.ty_of(index).is_ok_and(|t| !self.owns(&t));
                     let at = if bound {
                         self.bind_temp(&format!("{tmp}[]idx"), index, line, out)?
-                    } else if self.is_map(&ty) {
+                    } else if self.by_entry(&ty) {
                         self.val(index, out)?
                     } else {
                         self.read_val(index, out)?
                     };
                     *tmp = format!("{tmp}[]");
-                    place = match self.is_map(&ty) {
+                    place = match self.by_entry(&ty) {
                         true => Place::Key(Box::new(place), at),
                         false => Place::Elem(Box::new(place), at),
                     };
@@ -3186,7 +3186,7 @@ impl<'a> Builder<'a> {
                 };
                 // A map entry is no place: it reads as the `Option` a lookup
                 // answers, which the leaf refuses.
-                Ok(match self.is_map(ty) {
+                Ok(match self.by_entry(ty) {
                     true => Type::option(next),
                     false => next,
                 })
@@ -4434,9 +4434,12 @@ impl<'a> Builder<'a> {
         let coercible = |a: &Type, b: &Type| vyrn_frontend::types::coercible(a, b, decls);
         let (ity, vty) = (node_ty(self.own, index.id()), node_ty(self.own, value.id()));
         let sp = self.body.speech();
-        let refusal = match vyrn_frontend::types::resolve(bty, decls) {
-            Type::Err => None,
-            Type::Map(key, val) => {
+        let mut shape = vyrn_frontend::types::resolve(bty, decls);
+        let keyed = prelude::keyed(Role::IndexStore, &shape);
+        let refusal = match keyed {
+            _ if shape == Type::Err => None,
+            Some((kp, vp)) if kp.names_entry() => {
+                let (key, val) = (kp.take(&mut shape), vp.take(&mut shape));
                 let k = ity.map(|t| vyrn_frontend::types::resolve(&t, decls));
                 match (k, vty) {
                     // Both at their base, as a lookup takes its key.
@@ -4454,9 +4457,9 @@ impl<'a> Builder<'a> {
                     _ => None,
                 }
             }
-            shape => {
-                let (key, elem) = match shape.elem() {
-                    Some(e) => (Type::Int, e.clone()),
+            _ => {
+                let (key, elem) = match keyed {
+                    Some((kp, ip)) => (kp.take(&mut shape), ip.take(&mut shape)),
                     None => match self.program.impls.place(bty, "atSet") {
                         Some((imp, f)) => (
                             (f.params.get(1)).map_or(Type::Int, |p| {
@@ -4532,10 +4535,10 @@ impl<'a> Builder<'a> {
             None => {
                 let at = match pinned {
                     Some(at) => at,
-                    None if self.is_map(&bty) => self.val(index, out)?,
+                    None if self.by_entry(&bty) => self.val(index, out)?,
                     None => self.read_val(index, out)?,
                 };
-                match self.is_map(&bty) {
+                match self.by_entry(&bty) {
                     true => Place::Key(Box::new(base), at),
                     false => Place::Elem(Box::new(base), at),
                 }
@@ -4939,9 +4942,9 @@ impl<'a> Builder<'a> {
         self.declared(name).map(|(id, _)| id)
     }
 
-    fn is_map(&self, ty: &Type) -> bool {
+    fn by_entry(&self, ty: &Type) -> bool {
         let decls = self.proto.types();
-        matches!(&*vyrn_frontend::types::resolved(ty, &decls), Type::Map(..))
+        prelude::by_entry(&vyrn_frontend::types::resolved(ty, &decls))
     }
 
     fn field_ty(&self, ty: &Type, field: &str, line: usize) -> Result<Type, Gap> {
@@ -4970,8 +4973,10 @@ impl<'a> Builder<'a> {
             // A `for` over a String yields each byte as an `Int64`, the
             // checker's type; `s[i]` is a `UInt8` and never reaches here.
             (None, Type::Str) => Ok(Type::Int),
-            (None, Type::Map(_, v)) => Ok((**v).clone()),
-            (None, t) => gap_d("an element of a non-container", &t.to_string(), line),
+            (None, t) => match prelude::keyed(Role::IndexStore, t) {
+                Some((_, item)) => Ok(item.of(t)),
+                None => gap_d("an element of a non-container", &t.to_string(), line),
+            },
         }
     }
 
@@ -7337,7 +7342,7 @@ impl<'a> Builder<'a> {
                 let receiver = self.frame.pending_receiver.take();
                 let i = self.read_val(&args[1], out)?;
                 self.frame.pending_receiver = receiver;
-                if self.is_map(&bty) {
+                if self.by_entry(&bty) {
                     Ok(Place::Key(Box::new(base), i))
                 } else {
                     Ok(Place::Elem(Box::new(base), i))
@@ -8946,8 +8951,9 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
         let next = match (step, vyrn_frontend::types::resolve(&at, decls)) {
             (Place::Field(_, f), _) => vyrn_frontend::types::record_fields(&at, decls)
                 .and_then(|fs| fs.iter().find(|x| &x.name == f).map(|x| x.ty.clone())),
-            (Place::Elem(..), t) => t.elem().cloned(),
-            (Place::Key(..), Type::Map(_, v)) => Some(*v),
+            (Place::Elem(..) | Place::Key(..), mut t) => {
+                prelude::keyed(Role::IndexStore, &t).map(|(_, item)| item.take(&mut t))
+            }
             _ => None,
         };
         let Some(next) = next else { break };
