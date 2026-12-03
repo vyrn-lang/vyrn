@@ -37,6 +37,18 @@ impl Iterate for String {
     intrinsic fn nth(read self, i: Int64) -> read Int64
 }
 
+/// A `Map` keyed by `Int64` hashes the key with SplitMix64's finalizer, the
+/// mix `std/random` uses.
+impl Hashable for Int64 {
+    intrinsic fn hash(self) -> UInt64
+}
+
+/// A `Map` keyed by `String` hashes the UTF-8 bytes with FNV-1a
+/// (`std/hash`'s `fnv1aStr`).
+impl Hashable for String {
+    intrinsic fn hash(self) -> UInt64
+}
+
 /// `m[k]` answers the value at `k`, or `None`.
 impl<K, V> Index for Map<K, V> {
     intrinsic fn at(read self, k: K) -> read Option<V>
@@ -107,3 +119,115 @@ impl Show for UInt32 {
 impl Show for UInt64 {
     intrinsic fn show(self) -> String
 }
+
+/// `a == b` on a scalar compares the values; a float compares as IEEE-754.
+impl Eq for Int8 {
+    intrinsic fn eq(self, other: Int8) -> Bool
+}
+
+impl Eq for Int16 {
+    intrinsic fn eq(self, other: Int16) -> Bool
+}
+
+impl Eq for Int32 {
+    intrinsic fn eq(self, other: Int32) -> Bool
+}
+
+impl Eq for Int64 {
+    intrinsic fn eq(self, other: Int64) -> Bool
+}
+
+impl Eq for UInt8 {
+    intrinsic fn eq(self, other: UInt8) -> Bool
+}
+
+impl Eq for UInt16 {
+    intrinsic fn eq(self, other: UInt16) -> Bool
+}
+
+impl Eq for UInt32 {
+    intrinsic fn eq(self, other: UInt32) -> Bool
+}
+
+impl Eq for UInt64 {
+    intrinsic fn eq(self, other: UInt64) -> Bool
+}
+
+impl Eq for Float32 {
+    intrinsic fn eq(self, other: Float32) -> Bool
+}
+
+impl Eq for Float64 {
+    intrinsic fn eq(self, other: Float64) -> Bool
+}
+
+impl Eq for Bool {
+    intrinsic fn eq(self, other: Bool) -> Bool
+}
+
+impl Eq for String {
+    intrinsic fn eq(self, other: String) -> Bool
+}
+
+/// `a < b` on a number compares the values.
+impl Ord for Int8 {
+    intrinsic fn less(self, other: Int8) -> Bool
+}
+
+impl Ord for Int16 {
+    intrinsic fn less(self, other: Int16) -> Bool
+}
+
+impl Ord for Int32 {
+    intrinsic fn less(self, other: Int32) -> Bool
+}
+
+impl Ord for Int64 {
+    intrinsic fn less(self, other: Int64) -> Bool
+}
+
+impl Ord for UInt8 {
+    intrinsic fn less(self, other: UInt8) -> Bool
+}
+
+impl Ord for UInt16 {
+    intrinsic fn less(self, other: UInt16) -> Bool
+}
+
+impl Ord for UInt32 {
+    intrinsic fn less(self, other: UInt32) -> Bool
+}
+
+impl Ord for UInt64 {
+    intrinsic fn less(self, other: UInt64) -> Bool
+}
+
+impl Ord for Float32 {
+    intrinsic fn less(self, other: Float32) -> Bool
+}
+
+impl Ord for Float64 {
+    intrinsic fn less(self, other: Float64) -> Bool
+}
+
+/// The arithmetic operators apply to a number, and to a parameter bounded
+/// by `Num`.
+impl Num for Int8 {}
+
+impl Num for Int16 {}
+
+impl Num for Int32 {}
+
+impl Num for Int64 {}
+
+impl Num for UInt8 {}
+
+impl Num for UInt16 {}
+
+impl Num for UInt32 {}
+
+impl Num for UInt64 {}
+
+impl Num for Float32 {}
+
+impl Num for Float64 {}

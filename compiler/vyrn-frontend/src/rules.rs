@@ -331,7 +331,7 @@ rules! {
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
-        "a `Map` key is `String`, `Int64`, or a heapless `Hashable` type, found `{key}`";
+        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a heapless `Hashable` type, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
     FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
@@ -1079,6 +1079,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplOfBuiltinType { protocol, ty }
         "`impl {protocol} for {ty}` is refused: `{ty}` is a built-in type, and only std implements a prelude protocol for one";
+    ImplOfNum { ty }
+        "`impl Num for {ty}` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies";
     LengthFieldAndImpl { ty }
         "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }

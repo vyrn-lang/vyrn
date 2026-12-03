@@ -18,7 +18,6 @@ use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
 mod built_in;
-mod hashed;
 mod protocols;
 mod resizes;
 
@@ -166,18 +165,12 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 /// so no compile parses those impls.
 pub use built_in::BUILT_IN;
 
-/// Whether std/builtins implements `role` for the container or `String`
-/// `ty`, as [`BUILT_IN`] states. A scalar answers `false`. It allocates
-/// nothing, so a checker arm may ask it.
-pub fn built_in(role: Role, ty: &Type) -> bool {
-    let key = crate::types::container_key(ty);
-    (BUILT_IN.iter()).any(|&(p, k)| p == role.name() && Some(k) == key)
+/// Whether std/builtins implements `protocol` for the built-in type `ty`, as
+/// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
+pub fn built_in(protocol: &str, ty: &Type) -> bool {
+    let key = crate::types::built_in_key(ty);
+    (BUILT_IN.iter()).any(|&(p, k)| p == protocol && Some(k) == key)
 }
-
-/// The built-in types `std/hash` implements `Hashable` for, which a `Map`
-/// hashes itself: no other built-in type keys one. A test writes the table from
-/// `std/hash`, so no compile parses it.
-pub use hashed::HASHED;
 
 /// A protocol the compiler gives a meaning, by its place in the prelude's
 /// protocol section, as a sum's variant is read by its tag
@@ -196,6 +189,15 @@ pub enum Role {
     Length,
     Eq,
     Ord,
+    Num,
+}
+
+/// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
+/// and `Ord` implies `Eq`.
+pub fn grants(held: &str, wanted: &str) -> bool {
+    const CHAIN: [Role; 3] = [Role::Num, Role::Ord, Role::Eq];
+    let at = |n: &str| CHAIN.iter().position(|r| r.name() == n);
+    held == wanted || matches!((at(held), at(wanted)), (Some(h), Some(w)) if h <= w)
 }
 
 /// The protocol and the operands' order an operator on a user type calls,
@@ -1775,24 +1777,6 @@ mod tests {
         }
     }
 
-    /// [`HASHED`] is each `impl Hashable` of `std/hash` on a built-in type.
-    #[test]
-    fn the_hashed_keys_are_fresh() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/hash.vyrn");
-        let src = std::fs::read_to_string(path).expect("std/hash reads");
-        let tokens = crate::lexer::lex(&src).expect("std/hash lexes");
-        let impls = crate::parser::parse_accum(tokens).0.impls;
-        let built_in = |t: &Type| !matches!(t, Type::Named(_) | Type::App(..));
-        let rows: Vec<String> = (impls.iter())
-            .filter(|i| i.protocol == Role::Hashable.name() && built_in(&i.ty))
-            .map(|i| format!("Type::{:?}", i.ty))
-            .collect();
-        let fresh = format!("{HASHED_HEADER}{}];\n", rows.join(", "));
-        pin_table("src/prelude/hashed.rs", &fresh);
-    }
-
-    const HASHED_HEADER: &str = "// Written by prelude::tests::the_hashed_keys_are_fresh from std/hash.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse crate::ast::Type;\n\n#[rustfmt::skip]\npub static HASHED: &[Type] = &[";
-
     /// Each top-level std module, parsed, with its stem.
     fn std_modules() -> Vec<(String, crate::ast::Program)> {
         let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
@@ -1931,7 +1915,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Iterate",
                 "Length",
                 "Eq",
-                "Ord"
+                "Ord",
+                "Num"
             ]
         );
         let p = prelude();
@@ -2000,7 +1985,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord,
+            Ord, Num,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

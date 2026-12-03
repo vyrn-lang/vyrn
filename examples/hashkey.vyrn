@@ -1,0 +1,35 @@
+// A `Map` key implements `Hashable`: `String` and `Int64` through
+// std/builtins, a user record through its own impl, and a parameter through
+// its bound, so one generic function tallies all three.
+
+import { print } from "std/io"
+
+type Point = { x: Int64, y: Int64 }
+
+impl Hashable for Point {
+    fn hash(self) -> UInt64 {
+        return UInt64(self.x) * 31 + UInt64(self.y)
+    }
+}
+
+fn tally<K: Hashable>(xs: consume Array<K>) -> Map<K, Int64> {
+    let mut m: Map<K, Int64> = [:]
+    for x in consume xs {
+        let n = match m[x] {
+            Some(v) => v,
+            None => 0
+        }
+        m[x] = n + 1
+    }
+    return m
+}
+
+fn main() -> Int64 {
+    let words = tally(["a", "b", "a"])
+    print(words.length)
+    let ns = tally([3, 3, 3])
+    print(ns.length)
+    let ps = tally([Point { x: 1, y: 2 }, Point { x: 1, y: 2 }])
+    print(ps.length)
+    return 0
+}

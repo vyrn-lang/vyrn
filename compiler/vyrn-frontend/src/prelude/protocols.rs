@@ -8,9 +8,9 @@ use crate::ast::{Capability, Type};
 /// The byte offset of the prelude's first protocol: a compile parses the text
 /// before it.
 #[rustfmt::skip]
-pub const SECTION: usize = 13775;
+pub const SECTION: usize = 13801;
 
-pub const COUNT: usize = 12;
+pub const COUNT: usize = 13;
 
 #[rustfmt::skip]
 pub static PROTOCOLS: [Protocol; COUNT] = [
@@ -50,5 +50,7 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
     ] },
     Protocol { name: "Ord", assoc: &["Other"], line: 342, members: &[
         Member { name: "less", recv: Capability::Read, params: &[(Ty::Param("Other"), Capability::Read)], ret: Ty::Of(Type::Bool), result_cap: None, line: 344 },
+    ] },
+    Protocol { name: "Num", assoc: &[], line: 347, members: &[
     ] },
 ];
