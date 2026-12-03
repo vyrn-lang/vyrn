@@ -331,7 +331,7 @@ rules! {
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
-        "a `Map` key is `String`, `Int64`, or a heapless `Hashable` type, found `{key}`";
+        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a heapless `Hashable` type, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
     FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";

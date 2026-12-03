@@ -37,6 +37,18 @@ impl Iterate for String {
     intrinsic fn nth(read self, i: Int64) -> read Int64
 }
 
+/// A `Map` keyed by `Int64` hashes the key with SplitMix64's finalizer, the
+/// mix `std/random` uses.
+impl Hashable for Int64 {
+    intrinsic fn hash(self) -> UInt64
+}
+
+/// A `Map` keyed by `String` hashes the UTF-8 bytes with FNV-1a
+/// (`std/hash`'s `fnv1aStr`).
+impl Hashable for String {
+    intrinsic fn hash(self) -> UInt64
+}
+
 /// `m[k]` answers the value at `k`, or `None`.
 impl<K, V> Index for Map<K, V> {
     intrinsic fn at(read self, k: K) -> read Option<V>

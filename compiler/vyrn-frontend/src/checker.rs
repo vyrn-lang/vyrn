@@ -2686,18 +2686,21 @@ impl<'a> Checker<'a> {
                 self.ensure_type_exists(inner, line)?;
             }
             Type::ConstInt(_) => return Err(cerr!(line, IntegerNotType)),
-            // A key is `String`, `Int64`, or a heapless user type that
-            // declares `impl Hashable`. Floats are refused by name.
+            // A key implements `Hashable`: a built-in type where std/builtins
+            // says so, a parameter by its bound, or a heapless user type by
+            // its impl. Floats are refused by name.
             Type::Map(key, val) => {
                 self.ensure_type_exists(key, line)?;
                 self.ensure_type_exists(val, line)?;
+                let hashable = Role::Hashable.name();
                 match crate::types::resolve(key, self) {
-                    t if crate::prelude::HASHED.contains(&t) => {}
+                    t if crate::prelude::built_in(hashable, &t) => {}
+                    Type::Param(p) if self.param_has_bound(&p, hashable) => {}
                     shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
                         self.check_key_shape(key, &shape, line)?;
                         if self
                             .impls
-                            .method(Role::Hashable.name(), key, Role::Hashable.member(0))
+                            .method(hashable, key, Role::Hashable.member(0))
                             .is_none()
                         {
                             return Err(cerr!(line, MapKeyNeedsHashable, key));
@@ -3119,11 +3122,12 @@ impl<'a> Checker<'a> {
                 Type::Param(p) => self.param_has_bound(p, bound),
                 t => matches!(t, Type::Order(_)),
             },
-            // A user protocol: satisfied if the type implements it.
+            // A protocol: satisfied if the type implements it, in the program
+            // or, for a built-in type, in std/builtins.
             _ if self.protocol_methods.names_protocol(bound)
                 || self.impls.iter().any(|i| i.protocol == bound) =>
             {
-                self.declares_an_impl(ty, &base, bound)
+                crate::prelude::built_in(bound, &base) || self.declares_an_impl(ty, &base, bound)
             }
             _ => false,
         }
@@ -3867,7 +3871,7 @@ impl<'a> Checker<'a> {
                     (None, Type::Stream(inner)) => (**inner).clone(),
                     // Where std/builtins implements `Iterate`: an array yields
                     // its elements, a Map its keys in order, a String its bytes.
-                    (e, t) if crate::prelude::built_in(Role::Iterate, t) => match (e, t) {
+                    (e, t) if crate::prelude::built_in(Role::Iterate.name(), t) => match (e, t) {
                         (Some(e), _) => e.clone(),
                         (None, Type::Map(key, _)) => (**key).clone(),
                         _ => Type::Int,
@@ -3956,7 +3960,7 @@ impl<'a> Checker<'a> {
         let base = self.base(at);
         let elem = match (base.elem(), &base) {
             (_, Type::Err) => return Ok(Type::Err),
-            (_, other) if !crate::prelude::built_in(Role::Index, other) => {
+            (_, other) if !crate::prelude::built_in(Role::Index.name(), other) => {
                 return Err(cerr!(line, IndexReceiver, other))
             }
             (Some(e), _) => e.clone(),
@@ -4507,7 +4511,7 @@ impl<'a> Checker<'a> {
                     // Only where std/builtins implements `Length`, so a
                     // record's `length` field still reads.
                     t if field == crate::prelude::LENGTH
-                        && crate::prelude::built_in(Role::Length, &t) =>
+                        && crate::prelude::built_in(Role::Length.name(), &t) =>
                     {
                         Ok(Type::Int)
                     }

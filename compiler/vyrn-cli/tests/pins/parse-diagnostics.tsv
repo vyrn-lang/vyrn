@@ -1315,6 +1315,7 @@ examples/gentable.vyrn	0	cbf29ce484222325	20	19	e5aca0ddd0462822
 examples/gentablefail.vyrn	0	cbf29ce484222325	20	15	05a9a64cbb6ef641
 examples/graphql.vyrn	0	cbf29ce484222325	20	15	f259cc27d4dbc477
 examples/handlers.vyrn	0	cbf29ce484222325	20	17	a2c190e7941971fe
+examples/hashkey.vyrn	0	cbf29ce484222325	20	17	6c725a5150b3f60c
 examples/heapfieldkey.vyrn	0	cbf29ce484222325	20	16	4712a92cf55a58a9
 examples/heapkey.vyrn	0	cbf29ce484222325	20	16	e460eca8b6b4b6ba
 examples/herofield.vyrn	0	cbf29ce484222325	20	18	f3d8ca4f744b033e
@@ -1603,7 +1604,7 @@ std/args.vyrn	0	cbf29ce484222325	20	15	9ce6b3155ca4ffa4
 std/arrays.vyrn	0	cbf29ce484222325	20	16	913b7a7869351a13
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	17	ef0901f5e26b7e70
-std/builtins.vyrn	0	cbf29ce484222325	20	19	54f14a44f20189d9
+std/builtins.vyrn	0	cbf29ce484222325	20	19	6f363b297a3c1eb5
 std/cli.vyrn	0	cbf29ce484222325	20	15	1dbe1d25e48f2424
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
@@ -1616,7 +1617,7 @@ std/fs.vyrn	0	cbf29ce484222325	20	20	0062c701945b7f8c
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	17	84aa938ae0b34cc2
 std/grammar.vyrn	0	cbf29ce484222325	20	16	81a7fc3fce15d192
 std/graphql.vyrn	0	cbf29ce484222325	20	18	d437ad238710a687
-std/hash.vyrn	0	cbf29ce484222325	20	13	9be6004e50b42570
+std/hash.vyrn	0	cbf29ce484222325	20	17	1fb5069f41c5f7d4
 std/hints.vyrn	0	cbf29ce484222325	20	18	cfb41a16912068d5
 std/html.vyrn	0	cbf29ce484222325	20	17	7686cf4fa83db119
 std/http.editor.vyrn	0	cbf29ce484222325	20	14	a17c8a55c97c81ae

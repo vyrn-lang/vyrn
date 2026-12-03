@@ -90,7 +90,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/sum` | `sum(xs)` adds an `Array<Float64>` exactly: the true sum rounded once to nearest-even, the same bits in any order. A separate module, so `std/math` importers do not compile it. |
 | `std/narrow` | Storage formats: `Float16`, `BFloat16`, `Float8E4M3` and `Float8E5M2`, each with `toFloat32` and a rounding and a saturating narrowing (`toFloat16`, `toFloat16Sat`); the OCP MX blocks (`toMxFp8E4M3` to `toMxInt8`) and `NvFp4Block`, each with `valueAt`; `packInt4` and `int4At`. Integer code over the `Float32` bit view, with no arithmetic on the narrow types. |
 | `std/tile` | `mmaInt8` and `mmaUInt8`: an `Int32` 16x16 accumulator plus a 16x32 A tile times a 32x16 B tile of 8-bit integers, row-major, wrapping. The CPU oracle a GPU tile must equal bit for bit. |
-| `std/hash` | `fnv1a`, `fnv1aStr` (non-cryptographic), `sha1`, `sha1Hex`, and the `Hashable` impls of `Int64` and `String`. |
+| `std/hash` | `fnv1a`, `fnv1aStr` (non-cryptographic), `sha1` and `sha1Hex`. |
 
 ### Collections and protocols
 
@@ -98,7 +98,7 @@ The compiler injects these declarations into every program, so a file names them
 |---|---|
 | `std/arrays` | `map`, `filter`, `fold`, `any`, `all`, `includes`, `sortWith` (a comparator), `sortBy` (an `Int64` key). It is the home of `Array`, so `xs.map(f)` needs no import. |
 | `std/map` | The home of `Map`. |
-| `std/builtins` | What the built-in types can do: `Show`, `Index`, `IndexStore`, `Iterate` and `Length` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN`, and no module imports it. |
+| `std/builtins` | What the built-in types can do: `Show`, `Hashable`, `Index`, `IndexStore`, `Iterate` and `Length` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN`, and no module imports it. |
 | `std/option` | The home of `Option`, which every program names without an import. `isSome(o)` and `isNone(o)` answer its variant, and need one. `payload(o)`, `prefix(xs, n)`, `suffix(xs, n)` and `update(xs, i, v)` are intrinsics only a clause calls: `isSome(value) ==> payload(value) == old(xs)[xs.length]`. |
 | `std/order` | Orders as types: `Asc<T, field..>`, `Desc<O>`, `Then<A, B>`, the `Order` bound and `Elem<O>`, the type an order compares. `before<O>(a, b)` compares under one, and `sorted<O>(xs)` and `strict<O>(xs)` answer whether `xs` is in order: a clause states them as facts. `sort`, `insertSorted`, `mergeSorted` and `dedupSorted` establish `sorted<O>` or `strict<O>` facts the flow proves, and `lowerBound` requires one. Each is an insertion or push-and-pop body, quadratic or linear, not in place. |
 | `std/columns` | `@columns`, a generator annotation: the record type `T` it sits on gets `TColumns`, one array per field under a `where` rule of equal lengths, with `tColumns(capacity)`, `pushT(c, v)` (an in-place push onto every column) and `tAt(c, i)`. `c.f[i]` reads and writes one field in place, and a loop bounded by `c.f.length` indexes every column with no check. |

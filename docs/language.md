@@ -198,7 +198,7 @@ let ada = scores["ada"]    // Option<Int64>
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key is a `String`, an `Int64`, or a user type with no heap that declares `impl Hashable`: a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
+- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user type with no heap that declares `impl Hashable`, a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
