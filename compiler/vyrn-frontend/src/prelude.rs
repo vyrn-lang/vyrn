@@ -173,6 +173,65 @@ pub fn built_in(protocol: &str, ty: &Type) -> bool {
     (BUILT_IN.iter()).any(|&(p, k)| p == protocol && Some(k) == key)
 }
 
+/// A key or an item of a built-in container's `at` or `atSet`, as its impl
+/// in std/builtins spells it: a type with no name, the receiver's `i`th type
+/// argument, or an `Option` of it.
+pub enum Part {
+    Of(Type),
+    Arg(usize),
+    OptionOf(usize),
+}
+
+impl Part {
+    /// The part under the receiver `ty`, whose type arguments `Arg` reads.
+    pub fn of(&self, ty: &Type) -> Type {
+        self.with(|i| ty.children().nth(i).cloned())
+    }
+
+    /// [`Part::of`] on a receiver the caller owns: it moves the argument out
+    /// and leaves `Type::Err`, so a `Map`'s key and value are not cloned. Two
+    /// parts of one receiver read distinct arguments.
+    pub fn take(&self, ty: &mut Type) -> Type {
+        self.with(|i| (ty.children_mut().nth(i)).map(|a| std::mem::replace(a, Type::Err)))
+    }
+
+    fn with(&self, mut arg: impl FnMut(usize) -> Option<Type>) -> Type {
+        let mut arg = |i: usize| arg(i).unwrap_or(Type::Err);
+        match self {
+            Part::Of(t) => t.clone(),
+            Part::Arg(i) => arg(*i),
+            Part::OptionOf(i) => Type::option(arg(*i)),
+        }
+    }
+
+    /// Whether a key of this part names an entry, which a read answers as an
+    /// `Option` and a store inserts: it is a type argument. Any other key is
+    /// an offset.
+    pub fn names_entry(&self) -> bool {
+        matches!(self, Part::Arg(_))
+    }
+}
+
+/// The `at` of std/builtins' `Index` impls and the `atSet` of its
+/// `IndexStore` impls, as `(protocol, home key, key, item)`; the test that
+/// writes [`BUILT_IN`] writes it.
+pub use built_in::KEYED;
+
+/// The key and the item of `x[k]` on the built-in type `ty`, as std/builtins'
+/// `at` (`Index`) or `atSet` (`IndexStore`) states them; `None` where it does
+/// not implement `role` for `ty`. It allocates nothing.
+pub fn keyed(role: Role, ty: &Type) -> Option<(&'static Part, &'static Part)> {
+    let key = crate::types::built_in_key(ty)?;
+    (KEYED.iter())
+        .find(|r| r.0 == role.name() && r.1 == key)
+        .map(|(_, _, k, i)| (k, i))
+}
+
+/// Whether `x[k]` on `ty` names an entry, as a `Map`'s does, not an offset.
+pub fn by_entry(ty: &Type) -> bool {
+    keyed(Role::Index, ty).is_some_and(|(k, _)| k.names_entry())
+}
+
 /// A protocol the compiler gives a meaning, by its place in the prelude's
 /// protocol section, as a sum's variant is read by its tag
 /// (`crate::sums`). Its name and its members' names are the prelude's.
@@ -1828,10 +1887,11 @@ mod tests {
     }
 
     /// [`BUILT_IN`] is each impl of std whose members are intrinsic: a
-    /// prelude protocol, every member of it and nothing else.
+    /// prelude protocol, every member of it and nothing else. [`KEYED`] is
+    /// the key and the item of each `at` and `atSet` among them.
     #[test]
     fn the_built_in_impls_are_fresh() {
-        let mut rows = Vec::new();
+        let (mut rows, mut keyed) = (Vec::new(), Vec::new());
         for (stem, program) in std_modules() {
             for imp in program.impls.iter().filter(|i| i.is_built_in()) {
                 let p = protocol_named(&[], &imp.protocol)
@@ -1852,13 +1912,43 @@ mod tests {
                 );
                 let key = crate::types::home_key(&imp.ty).expect("a built-in type has a home key");
                 rows.push(format!("(\"{}\", \"{key}\")", imp.protocol));
+                let Some(member) = [Role::Index, Role::IndexStore]
+                    .into_iter()
+                    .find(|r| r.name() == imp.protocol)
+                    .map(|r| r.member(0))
+                else {
+                    continue;
+                };
+                let f = (imp.methods.iter().chain(&imp.places))
+                    .find(|f| f.name == member)
+                    .expect("the member");
+                let args: Vec<&Type> = imp.ty.children().collect();
+                let part = |t: &Type| match args.iter().position(|a| *a == t) {
+                    Some(i) => format!("Part::Arg({i})"),
+                    None => match args.iter().position(|a| Type::option((*a).clone()) == *t) {
+                        Some(i) => format!("Part::OptionOf({i})"),
+                        None if t.children().next().is_none() => format!("Part::Of(Type::{t:?})"),
+                        None => panic!("std/{stem}: {member} spells {t}"),
+                    },
+                };
+                keyed.push(format!(
+                    "(\"{}\", \"{key}\", {}, {})",
+                    imp.protocol,
+                    part(&f.params[1].ty),
+                    part(&f.ret)
+                ));
             }
         }
         rows.sort();
+        keyed.sort();
         let fresh = format!(
             "{BUILT_IN_HEADER}{}];
+
+#[rustfmt::skip]
+pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
 ",
-            rows.join(", ")
+            rows.join(", "),
+            keyed.join(", ")
         );
         pin_table("src/prelude/built_in.rs", &fresh);
     }
@@ -1867,6 +1957,9 @@ mod tests {
         "// Written by prelude::tests::the_built_in_impls_are_fresh from std.
 // Do not edit: the test fails when this file differs from a fresh run, and
 // VYRN_PIN=write rewrites it.
+
+use super::Part;
+use crate::ast::Type;
 
 #[rustfmt::skip]
 pub static BUILT_IN: &[(&str, &str)] = &[";

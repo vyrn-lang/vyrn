@@ -44,18 +44,11 @@ pub struct Projection {
     pub place: Expr,
 }
 
-/// Whether `ty` indexes through the seeded row rather than a user `impl`. One
-/// pattern match, because every `a[i]` asks it.
+/// Whether `ty` indexes through the seeded row rather than a user `impl`:
+/// std/builtins implements `Index` for it. It allocates nothing, because
+/// every `a[i]` asks it.
 pub fn is_builtin_container(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Array(_)
-            | Type::ArrayN(..)
-            | Type::SmallArray(..)
-            | Type::Str
-            | Type::Map(..)
-            | Type::Err
-    )
+    *ty == Type::Err || crate::prelude::keyed(crate::prelude::Role::Index, ty).is_some()
 }
 
 /// The projection expansions of one compile: one tree per access site, which

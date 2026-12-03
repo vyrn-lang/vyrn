@@ -3717,45 +3717,37 @@ impl<'a> Checker<'a> {
                     }
                     // `name[index] = value`, in place.
                     Step::Index(index) => {
-                        if let Type::Map(key, val) = self.base(&bty) {
-                            let k = self.base(&self.expr(index, scope, Some(&key), Some(ret))?);
-                            if !matches!(k, Type::Err) && !self.key_fits(&k, &key) {
-                                return Ok(());
-                            }
-                            self.prove_coercion(index, &key, *line)?;
-                            let vty = self.expr(value, scope, Some(&val), Some(ret))?;
-                            if !self.coercible(&vty, &val) {
-                                return Ok(());
-                            }
-                            self.prove_coercion(value, &val, *line)?;
-                            self.prove_string_interpolation(value, &val, scope, Some(ret), *line)?;
-                            self.record_store(name, base, leaf, value, &tys, ret, scope);
-                            return self.region_store_guard(name, &val, scope, *line, *id);
-                        }
-                        // A builtin container is keyed by `Int64`, a user one by what
-                        // its `atSet` takes.
-                        let mut key = Type::Int;
-                        let base_ty = self.base(&bty);
-                        let elem = match (base_ty.elem(), &base_ty) {
-                            (Some(e), _) => e.clone(),
-                            (None, Type::Err) => return Ok(()),
-                            (None, _) => {
-                                // The element type is what `atSet` yields, looked up
-                                // by the declared type, which the impl head names.
-                                match self.impls.place(&bty, "atSet") {
-                                    Some((imp, f)) => {
-                                        if let Some(p) = f.params.get(1) {
-                                            key = crate::types::under_head(imp, &bty, &p.ty);
-                                        }
-                                        crate::types::under_head(imp, &bty, &f.ret)
-                                    }
-                                    None => return Ok(()),
+                        // A builtin container is keyed as its std/builtins
+                        // `atSet` states, a user one by what its `atSet` takes,
+                        // looked up by the declared type, which the impl head names.
+                        let mut base_ty = self.base(&bty);
+                        let (key, elem, entry) =
+                            match crate::prelude::keyed(Role::IndexStore, &base_ty) {
+                                _ if base_ty == Type::Err => return Ok(()),
+                                Some((k, i)) => {
+                                    (k.take(&mut base_ty), i.take(&mut base_ty), k.names_entry())
                                 }
-                            }
-                        };
+                                None => match self.impls.place(&bty, "atSet") {
+                                    Some((imp, f)) => (
+                                        (f.params.get(1)).map_or(Type::Int, |p| {
+                                            crate::types::under_head(imp, &bty, &p.ty)
+                                        }),
+                                        crate::types::under_head(imp, &bty, &f.ret),
+                                        false,
+                                    ),
+                                    None => return Ok(()),
+                                },
+                            };
                         let i = self.expr(index, scope, Some(&key), Some(ret))?;
-                        if !self.coercible(&i, &key) && !matches!(self.base(&i), Type::Err) {
+                        let fits = match entry {
+                            true => self.key_fits(&i, &key),
+                            false => self.coercible(&i, &key),
+                        };
+                        if !fits && !matches!(self.base(&i), Type::Err) {
                             return Ok(());
+                        }
+                        if entry {
+                            self.prove_coercion(index, &key, *line)?;
                         }
                         let vty = self.expr(value, scope, Some(&elem), Some(ret))?;
                         if !self.coercible(&vty, &elem) {
@@ -3902,9 +3894,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The type of `at[index]` on a builtin container: an Array's or a String's
-    /// element, and for a Map the `Option` of its value, because a missing key
-    /// is `None`, never a trap. `Type::Err` where the typed judgment states why.
+    /// The type of `at[index]` on a builtin container, the item its
+    /// std/builtins `at` states: a Map's is the `Option` of its value, because
+    /// a missing key is `None`, never a trap. `Type::Err` where the typed
+    /// judgment states why.
     fn builtin_at(
         &self,
         at: &Type,
@@ -3913,38 +3906,28 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, Diagnostic> {
-        if let Type::Map(key, val) = self.base(at) {
-            let k = self.base(&self.expr(index, scope, Some(&key), fn_ret)?);
-            if matches!(k, Type::Err) {
-                return Ok(Type::Err);
-            }
-            if !self.key_fits(&k, &key) {
-                return Err(cerr!(line, MapKeyMismatch, key, k));
-            }
-            self.prove_coercion(index, &key, line)?;
-            return Ok(Type::option(*val));
-        }
-        let base = self.base(at);
-        let elem = match (base.elem(), &base) {
-            (_, Type::Err) => return Ok(Type::Err),
-            (_, other) if !crate::prelude::built_in(Role::Index.name(), other) => {
-                return Err(cerr!(line, IndexReceiver, other))
-            }
-            (Some(e), _) => e.clone(),
-            // `s[i]` is a byte, as in `bytes(s)`.
-            _ => Type::IntN {
-                bits: 8,
-                signed: false,
-            },
+        let mut base = self.base(at);
+        let (kp, item) = match crate::prelude::keyed(Role::Index, &base) {
+            _ if base == Type::Err => return Ok(Type::Err),
+            None => return Err(cerr!(line, IndexReceiver, other = base)),
+            Some(parts) => parts,
         };
-        let i = self.base(&self.expr(index, scope, Some(&Type::Int), fn_ret)?);
-        if matches!(i, Type::Err) {
+        let key = kp.take(&mut base);
+        let k = self.base(&self.expr(index, scope, Some(&key), fn_ret)?);
+        if matches!(k, Type::Err) {
             return Ok(Type::Err);
         }
-        if i != Type::Int {
-            return Err(cerr!(line, IndexType, i));
+        if !kp.names_entry() {
+            return match k == key {
+                true => Ok(item.take(&mut base)),
+                false => Err(cerr!(line, IndexType, i = k)),
+            };
         }
-        Ok(elem)
+        if !self.key_fits(&k, &key) {
+            return Err(cerr!(line, MapKeyMismatch, key, k));
+        }
+        self.prove_coercion(index, &key, line)?;
+        Ok(item.take(&mut base))
     }
 
     /// The type of the place `step` names inside a place of type `ty`, on the

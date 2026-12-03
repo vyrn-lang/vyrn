@@ -210,6 +210,11 @@ impl Ord for Float64 {
     intrinsic fn less(self, other: Float64) -> Bool
 }
 
+/// `a < b` on a `String` compares the UTF-8 bytes, not by locale.
+impl Ord for String {
+    intrinsic fn less(self, other: String) -> Bool
+}
+
 /// The arithmetic operators apply to a number, and to a parameter bounded
 /// by `Num`.
 impl Num for Int8 {}
