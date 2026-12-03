@@ -346,7 +346,14 @@ impl ShapeMap {
             Flow::Truncate { arr: 0 } => Some(ShapeMap::DropsLast),
             Flow::Copy { from } => Some(ShapeMap::Copies(from)),
             Flow::Empty => Some(ShapeMap::Empties),
-            Flow::Extend { .. } | Flow::Truncate { .. } => None,
+            Flow::Append { from: 0, rest } => Some(ShapeMap::Appends(rest)),
+            Flow::Write { arr: 0, elem, .. } => Some(ShapeMap::Writes(elem)),
+            Flow::SwapOut { arr: 0, at } => Some(ShapeMap::SwapsOut(at)),
+            Flow::Extend { .. }
+            | Flow::Truncate { .. }
+            | Flow::Append { .. }
+            | Flow::Write { .. }
+            | Flow::SwapOut { .. } => None,
         }
     }
 }
@@ -396,12 +403,9 @@ pub struct Builtin {
     /// Hover and completion text, under the method's spelling.
     pub hover: Option<String>,
     /// The shape map of a row whose declaration in `std/methods` states
-    /// none ([`flows`]); [`ShapeMap::Unknown`] for any other row. No clause
-    /// states [`ShapeMap::Appends`], [`ShapeMap::SwapsOut`] or
-    /// [`ShapeMap::Writes`], which take a term for an array's tail or for an
-    /// array with one element replaced, nor a shape of `copy` or `bytes`,
-    /// which no declaration in `std/methods` types. Read it through
-    /// [`Builtin::shape`].
+    /// none ([`flows`]): `copy` and `bytes`, which no declaration in
+    /// `std/methods` types; [`ShapeMap::Unknown`] for any other row. Read it
+    /// through [`Builtin::shape`].
     shape_map: ShapeMap,
     /// The operand counts a call admits, checked before anything types it.
     pub arity: Option<Arity>,
@@ -782,7 +786,6 @@ fn table() -> Vec<Builtin> {
             .method("swapRemove", &[Array, SmallArray])
             .spec(Spec::Removes)
             .hover("array.swapRemove(index) -> T \u{2014} O(1) unordered remove: move the last element into the slot")
-            .resizes(ShapeMap::SwapsOut(1))
             .indexes(Indexes::Element),
         b("@replace")
             .takes(&[3], |n, _, got| takes_two(n, 0, got.saturating_sub(1)))
@@ -796,7 +799,6 @@ fn table() -> Vec<Builtin> {
             .method("replace", &[Array])
             .spec(Spec::Removes)
             .hover("array.replace(index, value) -> T \u{2014} store value at index and return the element it held")
-            .resizes(ShapeMap::Writes(2))
             .indexes(Indexes::Element),
         // Rebuilds like `push`: the result carries the possibly reallocated
         // buffer and the statement form writes it back. A named array type
@@ -830,8 +832,7 @@ fn table() -> Vec<Builtin> {
             ))
             .method("append", &[Array])
             .spec(Spec::Rebuilds)
-            .hover("array.append(other) -> Array<T> \u{2014} move every element of `other` on, in order; `other.copy()` keeps the original")
-            .resizes(ShapeMap::Appends(1)),
+            .hover("array.append(other) -> Array<T> \u{2014} move every element of `other` on, in order; `other.copy()` keeps the original"),
         b("@copyFrom")
             .sig(row(
                 "@copyFrom",
@@ -1691,7 +1692,16 @@ mod tests {
         let names: Vec<&str> = methods().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
-            ["push", "pop", "swapRemove", "reserve", "clear", "copyFrom"]
+            [
+                "push",
+                "pop",
+                "swapRemove",
+                "replace",
+                "reserve",
+                "clear",
+                "copyFrom",
+                "append"
+            ]
         );
         let mut fresh = String::from(HEADER);
         for f in methods() {

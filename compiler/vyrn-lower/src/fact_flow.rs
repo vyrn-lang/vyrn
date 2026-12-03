@@ -90,6 +90,10 @@ pub(crate) struct Facts<'a> {
     at: HashMap<usize, Vec<(Vec<Type>, usize)>>,
     /// What each summarized row's result holds.
     summaries: Vec<Vec<Fact>>,
+    /// Whether a clause or a promise states an opaque atom. Where none does,
+    /// no row reads one, so a builtin's flow and a `Some` state none: in
+    /// `examples/knucleotide.vyrn` they cost 5% of its placer's allocations.
+    opaque: bool,
 }
 
 /// What a function's clauses state that the judgment reads: the parameters'
@@ -170,6 +174,9 @@ impl<'a> Facts<'a> {
             implied.for_each(|s| called(s, &mut named));
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
+        let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
+        let opaque = (clauses.values()).any(|c| !c.opaque.is_empty() || !c.implied.is_empty())
+            || built.iter().any(|b| promised(b.body));
         let mut facts = Facts {
             program,
             clauses,
@@ -179,6 +186,7 @@ impl<'a> Facts<'a> {
             fns,
             at: HashMap::new(),
             summaries: Vec::new(),
+            opaque,
         };
         facts.summarize(built, served, decls);
         Some(facts)
@@ -1303,6 +1311,18 @@ impl<'a> Judge<'a> {
                 (Callee::Builtin, name, _, Some(t)) if !prelude::flows(name).is_empty() => {
                     self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
                 }
+                // `t = Some(v)`: what holds of `v` holds of `payload(t)`.
+                (Callee::Ctor, _, _, Some(t)) => {
+                    let some = variant_of(rhs).filter(|_| self.facts.opaque);
+                    if let Some((true, Some(Arg::Val(Val::Name(v))))) = some {
+                        let of_v: Vec<Opaque> = (st.opaque.iter())
+                            .filter(|o| o.reads(*v))
+                            .filter_map(|o| paid(o, *v, t))
+                            .collect();
+                        of_v.into_iter().for_each(|o| st.state(o));
+                    }
+                    self.writes(st, args, line)
+                }
                 _ => self.writes(st, args, line),
             },
             _ => {}
@@ -1329,9 +1349,29 @@ impl<'a> Judge<'a> {
                     Some(xs) => self.truncate(st, xs, t, some),
                     None => self.writes(st, args, line),
                 },
-                (Flow::Truncate { .. }, None) | (Flow::Copy { .. } | Flow::Empty, _) => {
-                    self.writes(st, args, line)
-                }
+                (Flow::Truncate { .. }, None)
+                | (
+                    Flow::Copy { .. }
+                    | Flow::Empty
+                    | Flow::Append { .. }
+                    | Flow::Write { .. }
+                    | Flow::SwapOut { .. },
+                    _,
+                ) => self.writes(st, args, line),
+            }
+        }
+        // The atoms each flow states of `t` and the arguments; one that
+        // names `old(..)` has no name after the call and is not stated.
+        if !self.facts.opaque {
+            return;
+        }
+        let by = |j: usize| match j {
+            0 => Some(Val::Name(t)),
+            j => args.get(j - 1).and_then(|(a, _)| arg_val(a)),
+        };
+        for o in flows.iter().flat_map(|f| f.atoms(args.len())) {
+            if let Some(o) = o.with(&by) {
+                st.state(o);
             }
         }
     }
@@ -1662,11 +1702,17 @@ impl<'a> Judge<'a> {
             }
         }
         // An implication holds where each atom of `then` is shown, or is an
-        // atom of `when`, which holds wherever the implication is read.
+        // atom of `when`, which holds wherever the implication is read. A
+        // literal `Some(..)` or `None` holds one under the other variant.
+        let made = r.and_then(|r| literal(body, r));
         for i in self.implied {
-            let when: Vec<Option<Opaque>> = (i.when.iter())
-                .map(|s| Some(self.typed(&s.atom.with(&at)?, &[])))
-                .collect();
+            if let (Some(on), Some(some)) = (self.variant(&i.when), made) {
+                if on != some {
+                    continue;
+                }
+            }
+            let at = |s: &Stated| Some(self.typed(&s.atom.with(&at)?, &[]));
+            let when: Vec<Option<Opaque>> = i.when.iter().map(at).collect();
             // Under `isSome(value)` or `isNone(value)`, the facts the
             // variant of `r` holds show `then` too.
             let mut on = None;
@@ -1678,10 +1724,7 @@ impl<'a> Judge<'a> {
                 }
             }
             let st = on.as_ref().unwrap_or(st);
-            let shown = |s: &Stated| {
-                let o = s.atom.with(&at).map(|o| self.typed(&o, &[]));
-                o.is_some_and(|o| st.shows(&o) || when.contains(&Some(o)))
-            };
+            let shown = |s: &Stated| at(s).is_some_and(|o| st.shows(&o) || when.contains(&Some(o)));
             if !i.then.iter().all(shown) {
                 let name = body.spelled(self.name);
                 self.unshown(line, &i.says, format!("the result clause of `{name}`"));
@@ -1870,6 +1913,64 @@ fn arg_val(a: &Arg) -> Option<Val> {
         Arg::Place(Place::Name(n)) => Some(Val::Name(*n)),
         Arg::Place(_) => None,
     }
+}
+
+/// Whether the one `let` of `r` in `body` makes a literal `Some(..)`
+/// (`true`) or `None` (`false`), where no row stores into `r`.
+fn literal(body: &Body, r: Name) -> Option<bool> {
+    let mut made = None;
+    for (s, _) in vyrn_frontend::core::rows(&body.stmts) {
+        match s {
+            St::Let(n, rhs) if *n == r => made = Some(rhs),
+            St::Store {
+                place: Place::Name(n),
+                ..
+            } if *n == r => return None,
+            _ => {}
+        }
+    }
+    variant_of(made?).map(|(some, _)| some)
+}
+
+/// What `rhs` makes where it is a variant of an `Option`: whether it is
+/// `Some`, and the argument a `Some` holds.
+fn variant_of(rhs: &Rhs) -> Option<(bool, Option<&Arg>)> {
+    let Rhs::Call {
+        kind: Callee::Ctor,
+        callee,
+        args,
+        ret: Some(Type::Enum(vs)),
+        ..
+    } = rhs
+    else {
+        return None;
+    };
+    let tag = (0..).zip(vs).find(|(_, v)| v.name == *callee)?.0;
+    match (some_tag(rhs)?, args.as_slice()) {
+        (some, [(a, _)]) if some == tag => Some((true, Some(a))),
+        (some, []) if some != tag => Some((false, None)),
+        _ => None,
+    }
+}
+
+/// `o` with each side that is `v` alone read as `payload(t)`, where `t` is
+/// the `Some` that holds `v`; `None` where `o` reads `v` otherwise.
+fn paid(o: &Opaque, v: Name, t: Name) -> Option<Opaque> {
+    let alone = |s: &Side| {
+        s.alone()
+            .is_some_and(|o| o.of == Val::Name(v) && o.part.is_none())
+    };
+    let payload = Element::Payload(Operand {
+        of: Val::Name(t),
+        part: None,
+    });
+    let args = (o.args.iter())
+        .map(|a| match a {
+            Element::Side(s) if alone(s) => Some(payload.clone()),
+            a => (!a.reads(v)).then(|| a.clone()),
+        })
+        .collect::<Option<_>>()?;
+    Some(Opaque { args, ..o.clone() })
 }
 
 /// The side that is `v` alone.
