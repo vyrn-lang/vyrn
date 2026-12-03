@@ -1,0 +1,52 @@
+// `==` and `<` on a user type call its `impl Eq` and `impl Ord` members.
+// `!=` negates `eq`; `>`, `<=` and `>=` follow from `less`. A bound
+// `T: Eq` or `T: Ord` admits such a type.
+
+import { print } from "std/io"
+
+type Money = { cents: Int64, note: String }
+
+impl Eq for Money {
+    fn eq(self, other: Money) -> Bool {
+        return self.cents == other.cents
+    }
+}
+
+impl Ord for Money {
+    fn less(self, other: Money) -> Bool {
+        return self.cents < other.cents
+    }
+}
+
+type Pair<T> = { a: T, b: T }
+
+impl<T: Eq> Eq for Pair<T> {
+    fn eq(self, other: Pair<T>) -> Bool {
+        return self.a == other.a && self.b == other.b
+    }
+}
+
+fn same<T: Eq>(a: T, b: T) -> Bool {
+    return a == b
+}
+
+fn above<T: Ord>(a: T, b: T) -> Bool {
+    return a > b
+}
+
+fn main() -> Int64 {
+    let a = Money { cents: 100, note: "rent" }
+    let b = Money { cents: 100, note: "food" }
+    let c = Money { cents: 250, note: "rent" }
+    print(a == b)
+    print(a != c)
+    print(a < c)
+    print(c <= a)
+    print(c > a)
+    print(a >= b)
+    print(same(a, c))
+    print(above(c, a))
+    print(Pair { a: 1, b: 2 } == Pair { a: 1, b: 2 })
+    print(Pair { a: "x", b: "y" } != Pair { a: "x", b: "z" })
+    return 0
+}

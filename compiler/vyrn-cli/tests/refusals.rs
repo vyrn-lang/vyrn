@@ -3186,17 +3186,62 @@ fn a_parse_refusal_spells_the_token_it_found() {
 }
 
 #[test]
-fn an_impl_of_what_the_language_defines_is_refused() {
+fn a_prelude_protocol_impl_for_a_built_in_type_is_refused() {
     let src = "impl Show for Int64 {\n    fn show(self) -> String { return \"\" }\n}\n\n\
                impl Index for String {\n    fn at(read self, i: Int64) -> String { return \"\" }\n}\n\n\
                impl Iterate for Array<Int64> {\n    fn size(read self) -> Int64 { return 0 }\n}\n\n\
                impl Hashable for String {\n    fn hash(self) -> UInt64 { return 0 }\n}\n\n\
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
-        refused_src("language-defines", src),
-        "main.vyrn:1:1: `impl Show for Int64` is refused: the language already defines `Show` for `Int64`\n\
-         main.vyrn:5:1: `impl Index for String` is refused: the language already defines `Index` for `String`\n\
-         main.vyrn:9:1: `impl Iterate for Array<Int64>` is refused: the language already defines `Iterate` for `Array<Int64>`\n"
+        refused_src("built-in-impl", src),
+        "main.vyrn:1:1: `impl Show for Int64` is refused: `Int64` is a built-in type, and only std implements a prelude protocol for one\n\
+         main.vyrn:5:1: `impl Index for String` is refused: `String` is a built-in type, and only std implements a prelude protocol for one\n\
+         main.vyrn:9:1: `impl Iterate for Array<Int64>` is refused: `Array<Int64>` is a built-in type, and only std implements a prelude protocol for one\n\
+         main.vyrn:13:1: `impl Hashable for String` is refused: `String` is a built-in type, and only std implements a prelude protocol for one\n"
+    );
+}
+
+#[test]
+fn a_type_with_a_length_field_and_an_impl_length_is_refused() {
+    let src = "type Bag = { length: Int64 }\n\n\
+               impl Length for Bag {\n    fn length(self) -> Int64 {\n        return 1\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("length-field-and-impl", src),
+        "main.vyrn:3:1: `impl Length for Bag` is refused: `Bag` has a field `length`, and `x.length` reads one or the other\n"
+    );
+}
+
+#[test]
+fn a_generic_type_with_a_length_field_and_an_impl_length_is_refused() {
+    let src = "type Bag<T> = { items: Array<T>, length: Int64 }\n\n\
+               impl<T> Length for Bag<T> {\n    fn length(self) -> Int64 {\n        return self.length\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("generic-length-field-and-impl", src),
+        "main.vyrn:3:1: `impl Length for Bag<T>` is refused: `Bag<T>` has a field `length`, and `x.length` reads one or the other\n"
+    );
+}
+
+#[test]
+fn a_generic_impl_eq_comparing_an_unbounded_parameter_is_refused() {
+    let src = "type Pair<T> = { a: T, b: T }\n\n\
+               impl<T> Eq for Pair<T> {\n    fn eq(self, other: Pair<T>) -> Bool {\n        return self.a == other.a\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("generic-eq-unbounded", src),
+        "main.vyrn:5:16: `T` needs an `Eq` bound\n"
+    );
+}
+
+#[test]
+fn equality_of_two_instances_of_a_generic_impl_eq_is_refused() {
+    let src = "type Box<T> = { v: T }\n\n\
+               impl<T> Eq for Box<T> {\n    fn eq(self, other: Box<T>) -> Bool {\n        return true\n    }\n}\n\n\
+               fn main() -> Int64 {\n    let a = Box { v: 1 }\n    let b = Box { v: \"x\" }\n    if a == b {\n        return 1\n    }\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("generic-eq-instances", src),
+        "main.vyrn:12:8: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found { v: Int64 } and { v: String }\n"
     );
 }
 

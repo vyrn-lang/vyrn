@@ -166,12 +166,12 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 /// so no compile parses those impls.
 pub use built_in::BUILT_IN;
 
-/// Whether std implements `protocol` for the built-in `ty`, so no program may.
-pub fn built_in(protocol: &str, ty: &Type) -> bool {
-    let Some(key) = crate::types::home_key(ty) else {
-        return false;
-    };
-    (BUILT_IN.iter()).any(|(p, k)| *p == protocol && *k == key)
+/// Whether std/builtins implements `role` for the container or `String`
+/// `ty`, as [`BUILT_IN`] states. A scalar answers `false`. It allocates
+/// nothing, so a checker arm may ask it.
+pub fn built_in(role: Role, ty: &Type) -> bool {
+    let key = crate::types::container_key(ty);
+    (BUILT_IN.iter()).any(|&(p, k)| p == role.name() && Some(k) == key)
 }
 
 /// The built-in types `std/hash` implements `Hashable` for, which a `Map`
@@ -193,7 +193,30 @@ pub enum Role {
     Index,
     IndexStore,
     Iterate,
+    Length,
+    Eq,
+    Ord,
 }
+
+/// The protocol and the operands' order an operator on a user type calls,
+/// and whether the call's answer is negated: `a > b` is `less(b, a)` and
+/// `a <= b` is `!less(b, a)`. `None` for any other operator.
+pub fn compared_by(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
+    use crate::ast::BinOp::*;
+    Some(match op {
+        Eq => (Role::Eq, false, false),
+        NotEq => (Role::Eq, false, true),
+        Lt => (Role::Ord, false, false),
+        Gt => (Role::Ord, true, false),
+        LtEq => (Role::Ord, true, true),
+        GtEq => (Role::Ord, false, true),
+        _ => return None,
+    })
+}
+
+/// `Length`'s member, as a constant a pattern can name: the field a fact
+/// about a container's size reads (`x.length`).
+pub const LENGTH: &str = "length";
 
 impl Role {
     /// The protocol's name: `Show`.
@@ -1710,7 +1733,7 @@ mod tests {
             let orders = crate::order::Names::of_option();
             let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
             let e = e.ok().flatten().expect("a clause the prover reads");
-            let length = Some("length");
+            let length = Some(LENGTH);
             let one = |c: usize| move |d: usize| d == c;
             let shift =
                 |c: usize| (e.grows(0, length, &one(c))).or_else(|| e.moves(0, length, &one(c)));
@@ -1853,7 +1876,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     /// reordered prelude moves every declaration index. Anything but a type
     /// or a protocol here would enter every program.
     #[test]
-    fn the_prelude_declares_twenty_four_types_nine_protocols_and_nothing_else() {
+    fn the_length_key_is_the_member_of_length() {
+        assert_eq!(Role::Length.member(0), LENGTH);
+    }
+
+    #[test]
+    fn the_prelude_declares_twenty_four_types_twelve_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1900,7 +1928,10 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Copy",
                 "Index",
                 "IndexStore",
-                "Iterate"
+                "Iterate",
+                "Length",
+                "Eq",
+                "Ord"
             ]
         );
         let p = prelude();
@@ -1968,7 +1999,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         use Role::*;
         let roles = [
-            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
+            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
+            Ord,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

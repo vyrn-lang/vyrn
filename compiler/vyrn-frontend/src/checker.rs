@@ -652,10 +652,24 @@ fn check_accum_inner(
     };
     for imp in &program.impls {
         let mark = out.len();
-        // An impl of what std implements for a built-in type is refused whole,
-        // below, and its members are not compared.
-        let defined = crate::prelude::built_in(&imp.protocol, &imp.ty);
-        let decl = protocol_decl(&imp.protocol).filter(|_| !defined);
+        let decl = protocol_decl(&imp.protocol);
+        // `x.length` names one thing: the impl's member or the field.
+        let length = crate::prelude::Role::Length;
+        let has_field = |name: &str| match types.get(name).map(|(_, d)| &d.base) {
+            Some(Type::Record(fs)) => fs.iter().any(|f| f.name == length.member(0)),
+            _ => false,
+        };
+        if imp.protocol == length.name()
+            && crate::prelude::protocol_named(&program.protocols, length.name()).is_some()
+            && crate::types::type_key(&imp.ty).is_some_and(|k| has_field(&k))
+        {
+            out.push(cerr_at!(
+                imp.line,
+                imp.head_span(),
+                LengthFieldAndImpl,
+                ty = imp.ty
+            ));
+        }
         // The impl binds exactly the associated types the protocol declares,
         // each by `type A = ..` or by a member whose declaration names it; the
         // parser has substituted the written ones into the methods already.
@@ -842,7 +856,7 @@ fn check_accum_inner(
                     fix
                 ));
             }
-        } else if !defined && protocol_decl(&imp.protocol).is_none() {
+        } else {
             out.push(cerr_at!(
                 imp.line,
                 imp.head_span(),
@@ -872,13 +886,6 @@ fn check_accum_inner(
             }
         }
         match crate::types::type_key(&imp.ty) {
-            _ if defined => out.push(cerr_at!(
-                imp.line,
-                imp.head_span(),
-                ImplLanguageDefines,
-                protocol = imp.protocol,
-                ty = imp.ty
-            )),
             Some(key) if dispatches_on(&imp.ty, &types) => {
                 // A second impl for one (protocol, type constructor) key is
                 // refused at its declaration, naming the first. Not "overlaps":
@@ -3097,8 +3104,16 @@ impl<'a> Checker<'a> {
                 Type::Param(p) => self.param_has_bound(p, bound),
                 _ => crate::types::renders(&base) || self.declares_an_impl(ty, &base, bound),
             },
-            "Num" | "Ord" => base.is_numeric(),
-            "Eq" => base.is_scalar(),
+            "Num" => base.is_numeric(),
+            // A `T: Ord` body may also compare with `==`, so a user type
+            // needs both impls.
+            "Ord" => {
+                base.is_numeric()
+                    || ["Ord", "Eq"]
+                        .iter()
+                        .all(|b| self.declares_an_impl(ty, &base, b))
+            }
+            "Eq" => base.is_scalar() || self.declares_an_impl(ty, &base, bound),
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             _ if self.orders.known(bound) == Some(crate::order::Known::Order) => match &base {
                 Type::Param(p) => self.param_has_bound(p, bound),
@@ -3848,14 +3863,16 @@ impl<'a> Checker<'a> {
                 let ity = self.expr(iter, scope, None, Some(ret))?;
                 let base = self.base(&ity);
                 let elem = match (base.elem(), &base) {
-                    (Some(e), _) => e.clone(),
                     // The loop consumes a stream; movecheck checks that.
                     (None, Type::Stream(inner)) => (**inner).clone(),
-                    // A String yields its bytes.
-                    (None, Type::Str) => Type::Int,
-                    // A Map yields its keys, in its order.
-                    (None, Type::Map(key, _)) => (**key).clone(),
-                    (None, _) => {
+                    // Where std/builtins implements `Iterate`: an array yields
+                    // its elements, a Map its keys in order, a String its bytes.
+                    (e, t) if crate::prelude::built_in(Role::Iterate, t) => match (e, t) {
+                        (Some(e), _) => e.clone(),
+                        (None, Type::Map(key, _)) => (**key).clone(),
+                        _ => Type::Int,
+                    },
+                    _ => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.
                         match crate::types::iterate_impl(self.impls, &ity) {
@@ -3938,14 +3955,16 @@ impl<'a> Checker<'a> {
         }
         let base = self.base(at);
         let elem = match (base.elem(), &base) {
+            (_, Type::Err) => return Ok(Type::Err),
+            (_, other) if !crate::prelude::built_in(Role::Index, other) => {
+                return Err(cerr!(line, IndexReceiver, other))
+            }
             (Some(e), _) => e.clone(),
             // `s[i]` is a byte, as in `bytes(s)`.
-            (None, Type::Str) => Type::IntN {
+            _ => Type::IntN {
                 bits: 8,
                 signed: false,
             },
-            (None, Type::Err) => return Ok(Type::Err),
-            (None, other) => return Err(cerr!(line, IndexReceiver, other)),
         };
         let i = self.base(&self.expr(index, scope, Some(&Type::Int), fn_ret)?);
         if matches!(i, Type::Err) {
@@ -4346,8 +4365,16 @@ impl<'a> Checker<'a> {
                 if *op == BinOp::Implies {
                     return Err(cerr!(*line, ImpliesOutside));
                 }
-                let mut l = self.base(&self.expr(lhs, scope, None, fn_ret)?);
-                let mut r = self.base(&self.expr(rhs, scope, None, fn_ret)?);
+                let lt = self.expr(lhs, scope, None, fn_ret)?;
+                let rt = self.expr(rhs, scope, None, fn_ret)?;
+                // A comparison of a user type calls its `Eq` or `Ord` member.
+                if let Some((role, ..)) = crate::prelude::compared_by(*op) {
+                    if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
+                        return Ok(Type::Bool);
+                    }
+                }
+                let mut l = self.base(&lt);
+                let mut r = self.base(&rt);
                 if l == Type::Int {
                     if let Some(t) = adapt_int_literal(lhs, &r) {
                         l = t;
@@ -4459,13 +4486,31 @@ impl<'a> Checker<'a> {
                 line,
                 id: _,
             } => self.check_struct_lit(expr, name, fields, *line, scope, expected, fn_ret),
-            Expr::Field { expr, field, .. } => {
+            Expr::Field {
+                expr, field, line, ..
+            } => {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
+                // `x.length` on a type with an `impl Length` calls its member,
+                // and the type has no field of that name (`LengthFieldAndImpl`).
+                let length = Role::Length;
+                let calls = field == crate::prelude::LENGTH
+                    && self.impls.has_member(length.name(), &ety, field);
+                if let Some(f) = calls
+                    .then(|| self.impls.method(length.name(), &ety, field))
+                    .flatten()
+                {
+                    let recv = (std::slice::from_ref(&**expr), false);
+                    return self.call_declared(&f, recv, &[], *line, scope, None, fn_ret);
+                }
                 match self.base(&ety) {
                     Type::Err => Ok(Type::Err),
-                    // Only on an array, so a record's `length` field still reads.
-                    t if t.is_seq() && field == "length" => Ok(Type::Int),
-                    Type::Map(..) if field == "length" => Ok(Type::Int),
+                    // Only where std/builtins implements `Length`, so a
+                    // record's `length` field still reads.
+                    t if field == crate::prelude::LENGTH
+                        && crate::prelude::built_in(Role::Length, &t) =>
+                    {
+                        Ok(Type::Int)
+                    }
                     Type::Str if field == "byteLength" => Ok(Type::Int),
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields

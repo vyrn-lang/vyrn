@@ -1,0 +1,48 @@
+// `x.length` on a user type calls its `impl Length` member. The member's
+// result clause tells each caller the length it answers, so a loop up to
+// `w.length` indexes `w.data` through the inlined `at` with no check.
+
+import { print } from "std/io"
+
+type Window = { data: Array<Int64> }
+
+impl Length for Window {
+    fn length(self) -> Int64 where value == self.data.length {
+        return self.data.length
+    }
+}
+
+impl Index for Window {
+    fn at(read self, i: Int64) -> read Int64 {
+        return self.data[i]
+    }
+}
+
+type Bag<T> = { items: Array<T> }
+
+impl<T> Length for Bag<T> {
+    fn length(self) -> Int64 where value == self.items.length {
+        return self.items.length
+    }
+}
+
+fn sum(w: Window) -> Int64 {
+    let mut s = 0
+    let mut i = 0
+    while i < w.length {
+        s = s + w[i]
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let w = Window { data: [3, 4, 5, 6] }
+    print(w.length)
+    print(sum(w))
+    let g = Bag { items: ["a", "b", "c"] }
+    let h: Bag<Int64> = Bag { items: [] }
+    print(g.length)
+    print(h.length)
+    return 0
+}

@@ -474,14 +474,18 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.calls.push((f, solved));
             return;
         }
-        let imp =
-            vyrn_frontend::types::type_key(&ty).and_then(|k| self.impls.get(owned.name(), &k));
-        let (Some(f), Some(imp)) = (self.impls.method(owned.name(), &ty, owned.member(0)), imp)
-        else {
+        self.member_instance(owned, &ty);
+    }
+
+    /// Follows the first member of `role`'s impl for `ty`, instantiated at
+    /// `ty`, where the impl exists.
+    fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, ty: &Type) {
+        let imp = vyrn_frontend::types::type_key(ty).and_then(|k| self.impls.get(role.name(), &k));
+        let (Some(f), Some(imp)) = (self.impls.method(role.name(), ty, role.member(0)), imp) else {
             return;
         };
         let mut solved = HashMap::new();
-        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+        vyrn_frontend::types::solve_param(&imp.ty, ty, &mut solved);
         self.calls.push((f, solved));
     }
 
@@ -650,6 +654,22 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
     }
 
     fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
+        // A comparison of a user type calls its `Eq` or `Ord` member, and
+        // `x.length` its `Length` member: no written call records either.
+        let member = match e {
+            Expr::Binary { op, lhs, .. } => {
+                vyrn_frontend::prelude::compared_by(*op).map(|(role, ..)| (role, lhs))
+            }
+            Expr::Field { expr, field, .. } if field == vyrn_frontend::prelude::LENGTH => {
+                Some((vyrn_frontend::prelude::Role::Length, expr))
+            }
+            _ => None,
+        };
+        if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
+            if let Some(ty) = self.recorded(recv) {
+                self.member_instance(role, &ty);
+            }
+        }
         if let Expr::Call { name, args, .. } = e {
             // A named projection is the same site as `x[i]` under
             // its own method name.

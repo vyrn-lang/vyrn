@@ -182,6 +182,12 @@ examples/columns.vyrn	moveColumns	no, it keeps an index check	no, it is not trap
 examples/columns.vyrn	run	no, it calls `moveRows`, which is not trap-free	no, its effect set is alloc
 examples/columns.vyrn	numberAt	yes	no, `argv` is Array<String>, not an integer, Bool or a read array of one
 examples/columns.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, args
+examples/compare.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/compare.vyrn	Eq$Money$eq	yes	no, `self` is Money, not an integer, Bool or a read array of one
+examples/compare.vyrn	Ord$Money$less	yes	no, `self` is Money, not an integer, Bool or a read array of one
+examples/compare.vyrn	Eq$Pair$eq	yes	no, `self` is Pair<Int64>, not an integer, Bool or a read array of one
+examples/compare.vyrn	above	yes	no, `a` is Money, not an integer, Bool or a read array of one
+examples/compare.vyrn	same	yes	no, `a` is Money, not an integer, Bool or a read array of one
 examples/concurrent.vyrn	pause	yes	no, its effect set is alloc, write-output, waits
 examples/concurrent.vyrn	word	yes	no, its effect set is alloc, waits
 examples/concurrent.vyrn	count	yes	no, its effect set is alloc, waits
@@ -637,6 +643,10 @@ examples/leak/server/db.vyrn	loadNote	yes	no, its effect set is alloc, fs-read
 examples/leak/server/main.vyrn	main	yes	no, its effect set is alloc, write-output, fs-read
 examples/leak/shared/format.vyrn	title	yes	no, its effect set is alloc
 examples/leak/shared/format.vyrn	titleOf	yes	no, its effect set is alloc, fs-read
+examples/length.vyrn	sum	yes	no, `w` is Window, not an integer, Bool or a read array of one
+examples/length.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/length.vyrn	Length$Window$length	yes	no, `self` is Window, not an integer, Bool or a read array of one
+examples/length.vyrn	Length$Bag$length	yes	no, `self` is Bag<Int64>, not an integer, Bool or a read array of one
 examples/lib/area_spelling.vyrn	Area__Pt__area	yes	no, `p` is Pt, not an integer, Bool or a read array of one
 examples/lib/gen_palette.vyrn	palette	yes	no, its effect set is alloc, fs-read, fs-list, gen-only
 examples/lib/gen_projection_site.vyrn	d1	yes	no, its effect set is write-output

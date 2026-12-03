@@ -231,8 +231,6 @@ rules! {
         impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
-    ImplLanguageDefines { protocol, ty }
-        "`impl {protocol} for {ty}` is refused: the language already defines `{protocol}` for `{ty}`";
     NoMain {} "no `main` function found";
     MainSignature {} "`main` must have signature `fn main() -> Int64`";
     ExternTakesFn {}
@@ -492,9 +490,10 @@ rules! {
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
     CompareOperands { l, r }
-        "comparison needs matching numeric or String operands, \
+        "comparison needs matching numeric or String operands, or a type with `impl Ord`, \
         found {l} and {r}";
-    EqualityOperands { l, r } "`==`/`!=` needs matching scalar operands, found {l} and {r}";
+    EqualityOperands { l, r }
+        "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
@@ -1078,8 +1077,10 @@ rules! {
     AwayFromHome { name, home } "only `{home}` may call `{name}`";
     ImplAwayFromType { protocol, ty, home, key }
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
-    ImplOfBuiltinType { protocol, ty, key }
-        "`impl {protocol} for {ty}` is refused: the language declares `{key}`, so no module may";
+    ImplOfBuiltinType { protocol, ty }
+        "`impl {protocol} for {ty}` is refused: `{ty}` is a built-in type, and only std implements a prelude protocol for one";
+    LengthFieldAndImpl { ty }
+        "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }
         "generator imports nest more than {max} deep: a generator \
         likely imports itself with a growing argument";

@@ -247,7 +247,7 @@ IBind = IHead '=' Type
 IHead = 'type' Ident
 IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / IMethod )
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Block
-ISig = 'fn' Ident '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type)?
+ISig = 'fn' Ident '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type ('where' Expr)?)?
 
 // ------------------------------------------------------------------ types
 

@@ -104,9 +104,17 @@ pub fn type_key(ty: &Type) -> Option<String> {
 pub fn home_key(ty: &Type) -> Option<String> {
     match ty {
         Type::IntN { .. } | Type::Float | Type::Float32 => Some(ty.to_string()),
-        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => Some("Array".to_string()),
-        Type::Map(..) => Some("Map".to_string()),
-        _ => type_key(ty),
+        _ => (container_key(ty).map(str::to_string)).or_else(|| type_key(ty)),
+    }
+}
+
+/// The [`home_key`] of an array, a `Map` or a `String`, without allocating.
+pub fn container_key(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => Some("Array"),
+        Type::Map(..) => Some("Map"),
+        Type::Str => Some("String"),
+        _ => None,
     }
 }
 
@@ -168,6 +176,21 @@ impl Impls {
         let imp = self.get(protocol, &key)?;
         (imp.methods.iter().any(|m| m.name == method))
             .then(|| impl_method_name(protocol, &key, method))
+    }
+
+    /// Whether the declared type `ty` has an `impl protocol` with the member
+    /// `method`. It allocates nothing, so a path may ask it of every operator.
+    pub fn has_member(&self, protocol: &str, ty: &Type, method: &str) -> bool {
+        let (Type::Named(k) | Type::App(k, _)) = ty else {
+            return false;
+        };
+        (self.of_key(k))
+            .any(|i| i.protocol == protocol && i.methods.iter().any(|m| m.name == method))
+    }
+
+    /// Whether any impl is of `protocol`.
+    pub fn any_of(&self, protocol: &str) -> bool {
+        self.blocks.iter().any(|b| b.protocol == protocol)
     }
 
     /// Returns the first impl of `ty` that declares the projection `name`, and
