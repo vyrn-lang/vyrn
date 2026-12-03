@@ -1291,10 +1291,6 @@ impl<'a> Judge<'a> {
                 solved,
                 ..
             } => match (kind, callee.as_str(), args.as_slice(), n) {
-                // A copy is the same sequence.
-                (Callee::Reserved, "@copy", [(Arg::Val(Val::Name(xs)), _)], Some(t)) => {
-                    st.copy(*xs, t)
-                }
                 (Callee::Fn(g), _, _, _) => {
                     match self.facts.fns.declaration(self.facts.program, *g) {
                         // An instance's row holds its type arguments; a call
@@ -1308,7 +1304,9 @@ impl<'a> Judge<'a> {
                         None => self.writes(st, args, line),
                     }
                 }
-                (Callee::Builtin, name, _, Some(t)) if !prelude::flows(name).is_empty() => {
+                (Callee::Builtin | Callee::Reserved, name, _, Some(t))
+                    if !prelude::flows(name).is_empty() =>
+                {
                     self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
                 }
                 // `t = Some(v)`: what holds of `v` holds of `payload(t)`.
@@ -1348,6 +1346,10 @@ impl<'a> Judge<'a> {
                 (Flow::Truncate { arr }, Some(some)) => match args[arr].0.root() {
                     Some(xs) => self.truncate(st, xs, t, some),
                     None => self.writes(st, args, line),
+                },
+                (Flow::Same { from }, _) => match &args[from].0 {
+                    Arg::Val(Val::Name(x)) => st.copy(*x, t),
+                    _ => self.writes(st, args, line),
                 },
                 (Flow::Truncate { .. }, None)
                 | (
@@ -1522,6 +1524,9 @@ impl<'a> Judge<'a> {
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_none()) {
             if let Some(o) = s.atom.with(&result) {
                 let o = self.typed(&o, solved);
+                if let Some((n, x)) = n.and_then(|n| Some((n, same_as(&o, n)?))) {
+                    st.copy(x, n);
+                }
                 st.state(o);
             }
         }
@@ -1971,6 +1976,28 @@ fn paid(o: &Opaque, v: Name, t: Name) -> Option<Opaque> {
         })
         .collect::<Option<_>>()?;
     Some(Opaque { args, ..o.clone() })
+}
+
+/// `x`, where `o` is `n == x` or `x == n` of two whole names
+/// ([`Flow::Same`]).
+fn same_as(o: &Opaque, n: Name) -> Option<Name> {
+    let whole = |t: &Element| match t {
+        Element::Side(s) => match s.alone()? {
+            Operand {
+                of: Val::Name(m),
+                part: None,
+            } => Some(*m),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (Head::Compare(BinOp::Eq), false, [l, r]) = (&o.head, o.neg, &o.args[..]) else {
+        return None;
+    };
+    match (whole(l)?, whole(r)?) {
+        (l, x) | (x, l) if l == n && x != n => Some(x),
+        _ => None,
+    }
 }
 
 /// The side that is `v` alone.

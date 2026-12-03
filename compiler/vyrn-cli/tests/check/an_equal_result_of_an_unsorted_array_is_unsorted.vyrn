@@ -1,0 +1,11 @@
+import { Asc, lowerBound } from "std/order"
+
+fn keep<T>(x: T) -> T where value == x {
+    return x.copy()
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 1, 2]
+    let ys = keep(xs)
+    return lowerBound<Asc<Int64>>(ys, 2)
+}

@@ -10,7 +10,8 @@
 //! `tests/pins/protocol-names.tsv` counts the same way. A postulate is a
 //! function with no Vyrn body: a prelude row, an `intrinsic fn`, an `extern fn`,
 //! or a std body that is empty or starts with the `noBody()` stub. A clause on
-//! an `intrinsic fn` or `extern fn` is a postulated clause: no body proves it.
+//! an `intrinsic fn`, an `extern fn` or a prelude protocol member is a
+//! postulated clause: no body proves it.
 //! `tests/pins/postulates.tsv` counts them per kind.
 //!
 //! Both pins only shrink: `VYRN_PIN=write` rewrites a pin whose counts fell and
@@ -377,6 +378,11 @@ fn the_postulate_census_only_shrinks() {
             }
         }
     }
+    let prelude = read(&repo_root().join("compiler/vyrn-frontend/src/prelude.vyrn"));
+    let tokens = vyrn_frontend::lexer::lex(&prelude).expect("the prelude lexes");
+    let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
+    let members = program.protocols.iter().flat_map(|p| &p.methods);
+    clauses += members.filter(|m| m.clause.is_some()).count();
     let rows = vec![
         (
             "prelude row".to_string(),

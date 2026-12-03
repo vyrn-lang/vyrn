@@ -1,0 +1,7 @@
+type P = { a: Int64 }
+fn other(x: P) -> P where value == x {
+    return P { a: x.a }
+}
+fn main() -> Int64 {
+    return other(P { a: 1 }).a
+}

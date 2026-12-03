@@ -861,6 +861,10 @@ pub enum Flow {
     /// The result is parameter `from`, element for element:
     /// `value.length == xs.length && prefix(value, xs.length) == xs`.
     Copy { from: usize },
+    /// The result is parameter `from`, of any type: `value == x`. The
+    /// fact judgment reads it as a substitution, so what holds of `x` holds
+    /// of the result.
+    Same { from: usize },
     /// The result is empty: `value.length == 0`.
     Empty,
     /// The result is parameter `from` followed by the elements of parameter
@@ -891,6 +895,7 @@ impl Flow {
         };
         match self {
             Flow::Copy { from } => vec![starts(from)],
+            Flow::Same { from } => vec![eq(Term::Side(one(0)), Term::Side(one(from + 1)))],
             Flow::Extend { from, elem } => vec![
                 starts(from),
                 eq(
@@ -999,6 +1004,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         if span(0, Some(k + 1)) == exact {
             shapes.push(Flow::Copy { from: k });
         }
+        shapes.push(Flow::Same { from: k });
         for j in (0..params).filter(|j| *j != k) {
             shapes.push(Flow::Extend { from: k, elem: j });
             shapes.push(Flow::Append { from: k, rest: j });
@@ -1054,10 +1060,46 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
 pub fn opaque_in(e: &Expr, orders: &crate::order::Names) -> bool {
     let mut found = false;
     crate::ast::each_expr_in(e, &mut |x| {
-        found |= is_opaque(x, orders);
+        found |= is_opaque(x, orders) || names_eq(x);
         !found
     });
     found
+}
+
+/// Whether `e` is `l == r` of two names, either under `old(..)`: an opaque
+/// atom where neither is an integer or an array ([`same`]).
+fn names_eq(e: &Expr) -> bool {
+    let name = |e: &Expr| match e {
+        Expr::Var { .. } => true,
+        Expr::Call { name, args, .. } => name == OLD && matches!(args[..], [Expr::Var { .. }]),
+        _ => false,
+    };
+    matches!(e, Expr::Binary { op: BinOp::Eq, lhs, rhs, .. } if name(lhs) && name(rhs))
+}
+
+/// `e`, a result clause of `of` or a part of one, as an opaque equality
+/// where it is `l == r` of two names neither of which is an integer or an
+/// array ([`Flow::Same`]); `None` for any other clause, or one under `neg`.
+fn same(of: Of, e: &Expr, neg: bool, decls: &dyn Decls) -> Option<Opaque> {
+    let (Of::Result(_), Expr::Binary { lhs, rhs, .. }, true, false) = (of, e, names_eq(e), neg)
+    else {
+        return None;
+    };
+    let whole = |x: &Expr| {
+        let (name, old) = match x {
+            Expr::Var { name, .. } => (name, false),
+            Expr::Call { args, .. } => match &args[..] {
+                [Expr::Var { name, .. }] => (name, true),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (j, ty) = sibling(of, name, old).ok()?;
+        let t = crate::types::resolve(ty, decls);
+        let scalar = crate::validate::width(&t).is_some() || t.is_seq();
+        (!scalar).then(|| Term::Side(one(j)))
+    };
+    Some(eq(whole(lhs)?, whole(rhs)?))
 }
 
 /// The facts the clause `e` of `of` states, each of an array of its order's
@@ -1599,6 +1641,17 @@ fn conj(
             return conj(of, rhs, neg, decls, out, rest);
         }
         _ => {}
+    }
+    if let Some(atom) = same(of, e, neg, decls) {
+        let says = spelled(e);
+        if rest.joined {
+            return Err(rule!(OpaqueConjunct, clause = says));
+        }
+        rest.opaque.push(Stated {
+            atom,
+            says: says.into(),
+        });
+        return Ok(());
     }
     let Expr::Binary { op, lhs, rhs, .. } = e else {
         return Err(form(of, e, rest.orders));

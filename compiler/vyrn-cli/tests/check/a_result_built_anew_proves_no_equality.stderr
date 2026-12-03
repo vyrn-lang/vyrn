@@ -1,0 +1,1 @@
+a_result_built_anew_proves_no_equality.vyrn:3:0: the result clause of `other` needs `value == x`, and nothing shows it holds here
