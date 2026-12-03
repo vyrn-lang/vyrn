@@ -99,12 +99,13 @@ pub fn type_key(ty: &Type) -> Option<String> {
 }
 
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
-/// [`type_key`], or the name of a sized integer, a float or `Array`, which no
+/// [`type_key`], or the name of a sized integer, a float, `Array` or `Map`, which no
 /// impl keys on.
 pub fn home_key(ty: &Type) -> Option<String> {
     match ty {
         Type::IntN { .. } | Type::Float | Type::Float32 => Some(ty.to_string()),
         Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => Some("Array".to_string()),
+        Type::Map(..) => Some("Map".to_string()),
         _ => type_key(ty),
     }
 }
@@ -292,24 +293,6 @@ pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<Strin
     }
     use crate::prelude::Role::Show;
     impls.method(Show.name(), written, Show.member(0))
-}
-
-/// Whether the language defines `protocol` for `ty`, so no impl may: it renders
-/// every scalar, iterates and indexes a `String` and every array, and indexes
-/// a `Map`. `for` over a `Map` is refused, so it does not iterate one.
-pub fn language_defines(protocol: &str, ty: &Type) -> bool {
-    use crate::prelude::Role;
-    match protocol {
-        _ if protocol == Role::Show.name() => renders(ty),
-        _ if protocol == Role::Iterate.name() => ty.is_seq() || *ty == Type::Str,
-        _ if [Role::Index, Role::IndexStore]
-            .iter()
-            .any(|r| r.name() == protocol) =>
-        {
-            ty.is_seq() || matches!(ty, Type::Str | Type::Map(..))
-        }
-        _ => false,
-    }
 }
 
 /// Returns the `impl Iterate` of `ty`, its flattened `size` name and its

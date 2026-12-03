@@ -1474,6 +1474,28 @@ impl Recognizer<'_> {
         let open = me.mark();
         let start = me.cur;
         let hit = ({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "intrinsic") && matches!(me.ahead(1), Tok::Fn))
+                    && (me.word("intrinsic") || (me.committed(p0) && me.expected("\"intrinsic\"")?))
+                    && (me._i_sig()? || (me.committed(p0) && me.expected("Fn")?))
+                    && ({ let _ = me.eat(&Tok::Semi); true }))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                (me._i_sig()?
+                    && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
+                || { me.back(p0); false }
+            });
+        if hit {
+            me.closed(Hook::IMethod, open, start)?;
+        }
+        Ok(hit)
+    }
+
+    fn _i_sig(&mut self) -> R {
+        let me = self;
+        let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Fn)
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
@@ -1496,13 +1518,9 @@ impl Recognizer<'_> {
                     && ({ let _ = me._r_cap()?; true })
                     && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }); true })
-                && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
+            }); true }))
             || { me.back(p0); false }
         });
-        if hit {
-            me.closed(Hook::IMethod, open, start)?;
-        }
         Ok(hit)
     }
 

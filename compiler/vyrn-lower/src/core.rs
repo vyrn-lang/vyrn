@@ -3698,13 +3698,22 @@ impl<'a> Builder<'a> {
                 col: _,
                 id: _,
             } => {
-                let ity = self.ty_of(iter)?.into_owned();
+                let mut ity = self.ty_of(iter)?.into_owned();
                 // A user container's element is what its `nth` projection
-                // yields. A `for` walks no map.
-                let elem = self
-                    .elem_ty(&ity, *line)
-                    .ok()
-                    .filter(|_| !self.is_map(&ity));
+                // yields. A `for` over a map walks a snapshot of its keys, the
+                // array `m.keys()` hands back, so the body may store into it.
+                let elem = self.elem_ty(&ity, *line).ok();
+                let keys = elem.as_ref().and_then(|_| {
+                    let decls = self.proto.types();
+                    match &*vyrn_frontend::types::resolved(&ity, &decls) {
+                        Type::Map(k, v) => Some(((**k).clone(), (**v).clone())),
+                        _ => None,
+                    }
+                });
+                let elem = match &keys {
+                    Some((k, _)) => Some(k.clone()),
+                    None => elem,
+                };
                 let projected = elem.is_none();
                 let Some(ety) = elem.or_else(|| self.projected_elem(&ity)) else {
                     let t = vyrn_frontend::types::resolve(&ity, self.proto.types());
@@ -3744,9 +3753,11 @@ impl<'a> Builder<'a> {
                             // so the kernel refuses a store over the name in
                             // the body (`ys = []` would free the buffer the
                             // loop still walks).
-                            owner = Some(n);
                             let t = self.borrow_name(iter, ity.clone(), *line);
-                            self.body.names[t.index()].walked = Some(Walk::For);
+                            if keys.is_none() {
+                                owner = Some(n);
+                                self.body.names[t.index()].walked = Some(Walk::For);
+                            }
                             out.push(St::Let(t, Rhs::Read(Place::Name(n))));
                             t
                         }
@@ -3759,7 +3770,9 @@ impl<'a> Builder<'a> {
                         // stays held and the judgment sees it.
                         self.frame.pending_receiver = None;
                         let t = self.borrow_name(iter, ity.clone(), *line);
-                        self.body.names[t.index()].walked = Some(Walk::For);
+                        if keys.is_none() {
+                            self.body.names[t.index()].walked = Some(Walk::For);
+                        }
                         out.push(St::Let(t, Rhs::Read(place)));
                         t
                     }
@@ -3785,6 +3798,28 @@ impl<'a> Builder<'a> {
                 if *consuming {
                     self.body.names[it.index()].for_consume = true;
                 }
+                let it = match keys {
+                    Some((k, v)) => {
+                        ity = Type::Array(Box::new(k.clone()));
+                        let snapshot = self.temp(ity.clone(), *line);
+                        out.push(St::Let(
+                            snapshot,
+                            Rhs::Call {
+                                callee: "@keys".into(),
+                                args: vec![(Arg::Val(Val::Name(it)), Capability::Read)],
+                                write_back: false,
+                                kind: Callee::Builtin,
+                                ret: Some(ity.clone()),
+                                solved: vec![("K".to_string(), k), ("V".to_string(), v)],
+                                targets: Vec::new(),
+                                awaits: None,
+                            },
+                        ));
+                        self.keyed(snapshot, sid);
+                        snapshot
+                    }
+                    None => it,
+                };
                 let streaming = matches!(
                     &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
                     Type::Stream(_)

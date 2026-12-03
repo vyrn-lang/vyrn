@@ -1,0 +1,41 @@
+// `for k in m` walks the keys in the map's order, a snapshot the body may
+// store into.
+
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut ages: Map<String, Int64> = [:]
+    ages["ada"] = 36
+    ages["bob"] = 41
+    ages["cy"] = 7
+    ages.remove("bob")
+    ages["bob"] = 42
+    for name in ages {
+        print(name)
+        ages[name] = (ages[name] ?? 0) + 1
+    }
+    let mut total = 0
+    for name in ages {
+        total = total + (ages[name] ?? 0)
+    }
+    print(total)
+    let mut squares: Map<Int64, Int64> = [:]
+    let mut i = 0
+    while i < 4 {
+        squares[i] = i * i
+        i = i + 1
+    }
+    let mut sum = 0
+    for k in squares {
+        if k == 1 {
+            continue
+        }
+        sum = sum + k
+    }
+    print(sum)
+    let empty: Map<String, Int64> = [:]
+    for k in empty {
+        print(k)
+    }
+    return 0
+}

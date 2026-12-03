@@ -1,0 +1,99 @@
+/// What the built-in types can do: each protocol impl the compiler supplies,
+/// whose members are intrinsic. The compiler reads them from a table written
+/// from this module (`prelude::BUILT_IN`), and no module imports it, so no
+/// compile lexes it. A program may not implement these protocols for these
+/// types again.
+
+/// `xs[i]` reads the element at `i`. `Array<T, N>` and `SmallArray<T, N>`
+/// have the home and the impls of `Array<T>`.
+impl<T> Index for Array<T> {
+    intrinsic fn at(read self, i: Int64) -> read T
+}
+
+/// `xs[i] = v` writes the element at `i`.
+impl<T> IndexStore for Array<T> {
+    intrinsic fn atSet(modify self, i: Int64) -> modify T
+}
+
+/// `for x in xs` walks the elements in order.
+impl<T> Iterate for Array<T> {
+    intrinsic fn size(self) -> Int64
+    intrinsic fn nth(read self, i: Int64) -> read T
+}
+
+/// `s[i]` reads the byte at offset `i`.
+impl Index for String {
+    intrinsic fn at(read self, i: Int64) -> read UInt8
+}
+
+/// `for c in s` walks the code points.
+impl Iterate for String {
+    intrinsic fn size(self) -> Int64
+    intrinsic fn nth(read self, i: Int64) -> read Int64
+}
+
+/// `m[k]` answers the value at `k`, or `None`.
+impl<K, V> Index for Map<K, V> {
+    intrinsic fn at(read self, k: K) -> read Option<V>
+}
+
+/// `m[k] = v` inserts or updates the value at `k`.
+impl<K, V> IndexStore for Map<K, V> {
+    intrinsic fn atSet(modify self, k: K) -> modify V
+}
+
+/// `for k in m` walks a snapshot of the keys in the map's order, as
+/// `m.keys()` hands it back, so the body may store into `m`.
+impl<K, V> Iterate for Map<K, V> {
+    intrinsic fn size(self) -> Int64
+    intrinsic fn nth(read self, i: Int64) -> read K
+}
+
+/// Every scalar renders: `print` and interpolation take one.
+impl Show for Bool {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for Float32 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for Float64 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for Int8 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for Int16 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for Int32 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for Int64 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for String {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for UInt8 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for UInt16 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for UInt32 {
+    intrinsic fn show(self) -> String
+}
+
+impl Show for UInt64 {
+    intrinsic fn show(self) -> String
+}

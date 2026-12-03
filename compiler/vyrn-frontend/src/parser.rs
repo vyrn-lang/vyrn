@@ -309,7 +309,8 @@ fn finish(
     // checker.
     //
     // Two impls for one (protocol, type constructor) mangle to one name, so only
-    // the first is kept; the checker refuses the overlap by name and line.
+    // the first is kept; the checker refuses the overlap by name and line. A
+    // built-in impl has no bodies to flatten.
     //
     // This runs before the loader renames anything, so the name holds the
     // protocol and type key as the module spelled them. The loader re-mangles
@@ -317,7 +318,7 @@ fn finish(
     // (`Copy$json$Json$copy`, not `json$Copy$Json$copy`).
     let mut flat = Vec::new();
     let mut seen: HashSet<String> = Default::default();
-    for imp in &program.impls {
+    for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
         if let Some(key) = crate::types::type_key(&imp.ty) {
             for m in &imp.methods {
                 let mut f = m.clone();
@@ -1368,7 +1369,9 @@ impl<'a> Build<'a> {
                 self.eat_semi();
                 continue;
             }
-            let (mut m, place_cap) = self.impl_method(&ty);
+            let intrinsic = self.at_word("intrinsic");
+            self.at += intrinsic as usize;
+            let (mut m, place_cap) = self.impl_method(&ty, intrinsic);
             m.type_params = type_params.clone();
             m.type_bounds = type_bounds.clone();
             // A capability result makes a member a projection: it goes in
@@ -1419,8 +1422,9 @@ impl<'a> Build<'a> {
 
     /// One `fn m(read|modify|consume self, ..) -> R { .. }` in an `impl`: a
     /// [`Function`] whose first parameter is `self`, typed to the implementing type
-    /// and carrying the receiver's capability. A bare `self` is `read`.
-    fn impl_method(&mut self, self_ty: &Type) -> (Function, Option<Capability>) {
+    /// and carrying the receiver's capability. A bare `self` is `read`. An
+    /// `intrinsic` member has no body.
+    fn impl_method(&mut self, self_ty: &Type, intrinsic: bool) -> (Function, Option<Capability>) {
         let line = self.line();
         self.at += 1;
         let col = self.col();
@@ -1461,7 +1465,16 @@ impl<'a> Build<'a> {
         } else {
             (Type::Unit, None)
         };
-        let body = self.block();
+        let body = match intrinsic {
+            true => {
+                self.eat_semi();
+                Block {
+                    id: Id::NEW,
+                    stmts: Vec::new(),
+                }
+            }
+            false => self.block(),
+        };
         (
             Function {
                 exported: false,
@@ -1482,7 +1495,7 @@ impl<'a> Build<'a> {
                 is_gen: false,
                 is_mut: false,
                 caller_line: false,
-                is_intrinsic: false,
+                is_intrinsic: intrinsic,
                 effects: Vec::new(),
             },
             result_cap,

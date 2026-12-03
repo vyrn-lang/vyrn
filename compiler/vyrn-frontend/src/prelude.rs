@@ -17,6 +17,7 @@ use crate::project::ELEM;
 use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
+mod built_in;
 mod hashed;
 mod protocols;
 mod resizes;
@@ -157,6 +158,20 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
     (PROTOCOLS.iter())
         .filter(|p| !declared.iter().any(|d| d.name == p.name))
         .any(|p| (p.members.iter()).any(|m| m.name == name && m.result_cap.is_none()))
+}
+
+/// Each protocol a built-in type implements in its std home, as `(protocol,
+/// home key)` ([`crate::types::home_key`]): an impl whose members are
+/// `intrinsic fn`, which the link drops. A test writes the table from std,
+/// so no compile parses those impls.
+pub use built_in::BUILT_IN;
+
+/// Whether std implements `protocol` for the built-in `ty`, so no program may.
+pub fn built_in(protocol: &str, ty: &Type) -> bool {
+    let Some(key) = crate::types::home_key(ty) else {
+        return false;
+    };
+    (BUILT_IN.iter()).any(|(p, k)| *p == protocol && *k == key)
 }
 
 /// The built-in types `std/hash` implements `Hashable` for, which a `Map`
@@ -1745,11 +1760,10 @@ mod tests {
 
     const HASHED_HEADER: &str = "// Written by prelude::tests::the_hashed_keys_are_fresh from std/hash.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse crate::ast::Type;\n\n#[rustfmt::skip]\npub static HASHED: &[Type] = &[";
 
-    /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
-    #[test]
-    fn the_type_homes_are_fresh() {
+    /// Each top-level std module, parsed, with its stem.
+    fn std_modules() -> Vec<(String, crate::ast::Program)> {
         let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-        let mut fresh = Vec::new();
+        let mut out = Vec::new();
         for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
             let path = entry.expect("a std entry").path();
             let Some(stem) = (path.file_name()).and_then(|n| n.to_str()?.strip_suffix(".vyrn"))
@@ -1758,8 +1772,18 @@ mod tests {
             };
             let src = std::fs::read_to_string(&path).expect("a std module reads");
             let tokens = crate::lexer::lex(&src).expect("a std module lexes");
-            let types = crate::parser::parse_accum(tokens).0.intrinsic_types;
-            let exported = types.into_iter().filter(|t| t.exported);
+            out.push((stem.to_string(), crate::parser::parse_accum(tokens).0));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
+    #[test]
+    fn the_type_homes_are_fresh() {
+        let mut fresh = Vec::new();
+        for (stem, program) in std_modules() {
+            let exported = program.intrinsic_types.into_iter().filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name, format!("std/{stem}"))));
         }
         fresh.sort();
@@ -1768,6 +1792,50 @@ mod tests {
             .collect();
         assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
     }
+
+    /// [`BUILT_IN`] is each impl of std whose members are intrinsic: a
+    /// prelude protocol, every member of it and nothing else.
+    #[test]
+    fn the_built_in_impls_are_fresh() {
+        let mut rows = Vec::new();
+        for (stem, program) in std_modules() {
+            for imp in program.impls.iter().filter(|i| i.is_built_in()) {
+                let p = protocol_named(&[], &imp.protocol)
+                    .map(protocol)
+                    .unwrap_or_else(|| {
+                        panic!("std/{stem}: {} is no prelude protocol", imp.protocol)
+                    });
+                let mut got: Vec<&str> = (imp.methods.iter().chain(&imp.places))
+                    .inspect(|f| assert!(f.is_intrinsic, "std/{stem}: {} has a body", f.name))
+                    .map(|f| f.name.as_str())
+                    .collect();
+                let mut want: Vec<&str> = p.methods.iter().map(|m| m.name.as_str()).collect();
+                (got.sort(), want.sort());
+                assert_eq!(
+                    got, want,
+                    "std/{stem}: impl {} for {}",
+                    imp.protocol, imp.ty
+                );
+                let key = crate::types::home_key(&imp.ty).expect("a built-in type has a home key");
+                rows.push(format!("(\"{}\", \"{key}\")", imp.protocol));
+            }
+        }
+        rows.sort();
+        let fresh = format!(
+            "{BUILT_IN_HEADER}{}];
+",
+            rows.join(", ")
+        );
+        pin_table("src/prelude/built_in.rs", &fresh);
+    }
+
+    const BUILT_IN_HEADER: &str =
+        "// Written by prelude::tests::the_built_in_impls_are_fresh from std.
+// Do not edit: the test fails when this file differs from a fresh run, and
+// VYRN_PIN=write rewrites it.
+
+#[rustfmt::skip]
+pub static BUILT_IN: &[(&str, &str)] = &[";
 
     const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[\n";
 

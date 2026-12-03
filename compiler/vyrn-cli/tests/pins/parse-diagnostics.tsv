@@ -1375,6 +1375,7 @@ examples/mallocround.vyrn	0	cbf29ce484222325	20	16	3953db75c3821f17
 examples/mandelbrot.vyrn	0	cbf29ce484222325	20	17	7117aafaf71ad282
 examples/map.vyrn	0	cbf29ce484222325	20	17	64150695e00510a6
 examples/mapdemo.vyrn	0	cbf29ce484222325	20	16	0512729226eaf419
+examples/mapfor.vyrn	0	cbf29ce484222325	20	15	df72b6e82cb801dd
 examples/mapkey.vyrn	0	cbf29ce484222325	20	17	af789299be3c94e2
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
@@ -1549,7 +1550,7 @@ site/app/docshell.vyrn	0	cbf29ce484222325	20	18	b98448119f47835b
 site/app/editors.vyrn	0	cbf29ce484222325	20	19	ea613bb81babc12d
 site/app/facts.vyrn	0	cbf29ce484222325	20	16	0287a54c36388f80
 site/app/feed.vyrn	0	cbf29ce484222325	20	19	f08049a3669d0df3
-site/app/gensrc.vyrn	0	cbf29ce484222325	20	16	2e022b880d5d7ca9
+site/app/gensrc.vyrn	0	cbf29ce484222325	20	19	666d8fe46ea6d758
 site/app/github.vyrn	0	cbf29ce484222325	20	19	d48e90b981d7afe0
 site/app/guide.vyrn	0	cbf29ce484222325	20	16	f1902d26b567a5d9
 site/app/guidecode.vyrn	0	cbf29ce484222325	20	19	503f2c539a23d05a
@@ -1597,6 +1598,7 @@ std/args.vyrn	0	cbf29ce484222325	20	15	9ce6b3155ca4ffa4
 std/arrays.vyrn	0	cbf29ce484222325	20	16	913b7a7869351a13
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	17	ef0901f5e26b7e70
+std/builtins.vyrn	0	cbf29ce484222325	20	19	dd5afedeeed17311
 std/cli.vyrn	0	cbf29ce484222325	20	15	1dbe1d25e48f2424
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
@@ -1623,6 +1625,7 @@ std/json.vyrn	0	cbf29ce484222325	20	17	5ed41d763e268081
 std/json5.vyrn	0	cbf29ce484222325	20	19	a1cbbec875125d25
 std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	4a25532910b9298e
+std/map.vyrn	0	cbf29ce484222325	20	9	8a426d4195eb8ae2
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
 std/mem.vyrn	0	cbf29ce484222325	20	19	8b1bb6d86fe2ab68
 std/methods.vyrn	0	cbf29ce484222325	20	18	9546227e2e4a8737
