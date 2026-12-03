@@ -1349,6 +1349,7 @@ examples/leak/client/boot.vyrn	0	cbf29ce484222325	20	14	452fca5a91c4aa2f
 examples/leak/server/db.vyrn	0	cbf29ce484222325	20	15	44af559d87b17fa5
 examples/leak/server/main.vyrn	0	cbf29ce484222325	20	18	0cdc3866a0c90b6a
 examples/leak/shared/format.vyrn	0	cbf29ce484222325	20	16	78f88e126b8e28cb
+examples/length.vyrn	0	cbf29ce484222325	20	19	04b34bc5fc56fcd2
 examples/lib/area_spelling.vyrn	0	cbf29ce484222325	20	20	8a04dfd1c80b61ef
 examples/lib/bodies.vyrn	0	cbf29ce484222325	20	18	52c1e549d73d4eca
 examples/lib/gen_palette.vyrn	0	cbf29ce484222325	20	18	605ba3f8d1a766b2
@@ -1601,7 +1602,7 @@ std/args.vyrn	0	cbf29ce484222325	20	15	9ce6b3155ca4ffa4
 std/arrays.vyrn	0	cbf29ce484222325	20	16	913b7a7869351a13
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	17	ef0901f5e26b7e70
-std/builtins.vyrn	0	cbf29ce484222325	20	19	dd5afedeeed17311
+std/builtins.vyrn	0	cbf29ce484222325	20	19	54f14a44f20189d9
 std/cli.vyrn	0	cbf29ce484222325	20	15	1dbe1d25e48f2424
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247

@@ -935,7 +935,7 @@ fn one(j: usize) -> Side {
 
 /// The side that is the length of name `j`.
 fn length(j: usize) -> Side {
-    Side::one(named(j, Some("length")))
+    Side::one(named(j, Some(crate::prelude::LENGTH)))
 }
 
 /// The array that is name `j`.
@@ -989,7 +989,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     let exact = Some((0, Some(0)));
     let span = |p: usize, q: Option<usize>| {
         let e = ensures.as_ref()?;
-        e.span(p, q, Some("length"), &all)
+        e.span(p, q, Some(crate::prelude::LENGTH), &all)
     };
     if span(0, None) == exact {
         out.push(Flow::Empty);
@@ -1923,7 +1923,9 @@ fn read(
         Expr::Field { expr, field, .. } => match &**expr {
             Expr::Var { name, .. } => (name, Some(field.clone())),
             // A field's length, one level deep: `value.shape.length`.
-            Expr::Field { expr, field: f, .. } if field == "length" || field == "byteLength" => {
+            Expr::Field { expr, field: f, .. }
+                if field == crate::prelude::LENGTH || field == "byteLength" =>
+            {
                 match &**expr {
                     Expr::Var { name, .. } => (name, Some(format!("{f}.{field}"))),
                     _ => return Err(form()),
@@ -1941,7 +1943,7 @@ fn read(
         Ok(crate::types::resolve(t, decls))
     };
     let length = |t: &Type, part: &str| match (t, part) {
-        (t, "length") if t.is_seq() => true,
+        (t, crate::prelude::LENGTH) if t.is_seq() => true,
         (Type::Str, "byteLength") => true,
         _ => false,
     };

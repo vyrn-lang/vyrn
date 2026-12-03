@@ -3201,6 +3201,28 @@ fn a_prelude_protocol_impl_for_a_built_in_type_is_refused() {
     );
 }
 
+#[test]
+fn a_type_with_a_length_field_and_an_impl_length_is_refused() {
+    let src = "type Bag = { length: Int64 }\n\n\
+               impl Length for Bag {\n    fn length(self) -> Int64 {\n        return 1\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("length-field-and-impl", src),
+        "main.vyrn:3:1: `impl Length for Bag` is refused: `Bag` has a field `length`, and `x.length` reads one or the other\n"
+    );
+}
+
+#[test]
+fn a_generic_type_with_a_length_field_and_an_impl_length_is_refused() {
+    let src = "type Bag<T> = { items: Array<T>, length: Int64 }\n\n\
+               impl<T> Length for Bag<T> {\n    fn length(self) -> Int64 {\n        return self.length\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("generic-length-field-and-impl", src),
+        "main.vyrn:3:1: `impl Length for Bag<T>` is refused: `Bag<T>` has a field `length`, and `x.length` reads one or the other\n"
+    );
+}
+
 /// Without a std root no island reads the pattern of `=~`, so the core states the
 /// grammar's row.
 #[test]

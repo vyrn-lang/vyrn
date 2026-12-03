@@ -1459,11 +1459,12 @@ impl<'a> Build<'a> {
             });
         }
         self.eat(&Tok::RParen);
-        let (ret, result_cap) = if self.eat(&Tok::Arrow) {
+        let (ret, result_cap, ret_clause) = if self.eat(&Tok::Arrow) {
             let rc = self.result_capability();
-            (self.type_(), rc)
+            let ty = self.type_();
+            (ty, rc, self.eat(&Tok::Where).then(|| self.expr()))
         } else {
-            (Type::Unit, None)
+            (Type::Unit, None, None)
         };
         let body = match intrinsic {
             true => {
@@ -1486,7 +1487,7 @@ impl<'a> Build<'a> {
                 type_bounds: Default::default(),
                 params,
                 ret,
-                ret_clause: None,
+                ret_clause,
                 body: Body::Written(body),
                 line,
                 col,

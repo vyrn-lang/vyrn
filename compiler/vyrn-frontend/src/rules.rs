@@ -1078,6 +1078,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplOfBuiltinType { protocol, ty }
         "`impl {protocol} for {ty}` is refused: `{ty}` is a built-in type, and only std implements a prelude protocol for one";
+    LengthFieldAndImpl { ty }
+        "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }
         "generator imports nest more than {max} deep: a generator \
         likely imports itself with a growing argument";

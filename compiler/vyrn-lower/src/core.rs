@@ -786,7 +786,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                         let ty = sp.ty(recorded(expr)?).to_string();
                         rule!(NoField, ty, field)
                     }
-                    Type::Str if field == "length" => rule!(StringLength),
+                    Type::Str if field == prelude::LENGTH => rule!(StringLength),
                     other => {
                         let ([other], []) = sp.say([&other], []);
                         rule!(FieldOnNonRecord, field, other)
@@ -4856,7 +4856,7 @@ impl<'a> Builder<'a> {
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
             Type::Str => field("byteLength"),
-            t if t.is_seq() || matches!(t, Type::Map(..)) => field("length"),
+            t if t.is_seq() || matches!(t, Type::Map(..)) => field(prelude::LENGTH),
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
                 Some((imp, size, _)) => {
                     let solved = self.impl_args(imp, &size, ity);
@@ -5562,6 +5562,20 @@ impl<'a> Builder<'a> {
         };
         let f = fields.iter().find(|f| &f.name == field)?;
         vyrn_frontend::types::deferred(&f.ty).cloned()
+    }
+
+    /// Whether `e` is `x.length` on a type whose `impl Length` answers it,
+    /// which the checker types as the member's call.
+    fn calls_length(&self, e: &Expr) -> bool {
+        let Expr::Field { expr, field, .. } = e else {
+            return false;
+        };
+        let length = Role::Length;
+        field == prelude::LENGTH
+            && (self.ty_of(expr)).is_ok_and(|t| {
+                matches!(*t, Type::Named(_) | Type::App(..))
+                    && (self.program.impls.method(length.name(), &t, field)).is_some()
+            })
     }
 
     /// Whether reading `e` forces a `lazy` field at some step. Such a read
@@ -6622,6 +6636,10 @@ impl<'a> Builder<'a> {
                 if let Some(inner) = self.deferred_of(e) {
                     return Ok(self.force(e, inner, out)?);
                 }
+                if self.calls_length(e) {
+                    let recv = std::slice::from_ref(&**expr);
+                    return self.call(field, recv, e.line(), Some(Type::Int), None, out);
+                }
                 if self.copies_a_part(e) {
                     return self.copy_of(e, out);
                 }
@@ -7243,7 +7261,9 @@ impl<'a> Builder<'a> {
             },
             // A `lazy` field's place holds the thunk; a read through it is a
             // read of the forced value (`h.f.n`).
-            Expr::Field { expr, field, .. } if self.deferred_of(e).is_none() => {
+            Expr::Field { expr, field, .. }
+                if self.deferred_of(e).is_none() && !self.calls_length(e) =>
+            {
                 let base = self.place(expr, out)?;
                 Ok(Place::Field(Box::new(base), field.clone()))
             }
@@ -8385,7 +8405,7 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
     fn place(p: &mut Place, rebase: Option<(&Place, Name)>, out: &mut Vec<Place>) {
         let header = match p {
             Place::Elem(b, _) => Some(b),
-            Place::Field(b, f) if f == "length" || f == "byteLength" => Some(b),
+            Place::Field(b, f) if f == prelude::LENGTH || f == "byteLength" => Some(b),
             _ => None,
         };
         if let Some(b) = header.filter(|b| fixed(b)) {

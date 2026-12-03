@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 
 use vyrn_frontend::ast::{BinOp, Capability, Field, FnId, Type, TypeDecl, UnOp};
 use vyrn_frontend::effects::Effect;
-use vyrn_frontend::prelude::{self, ShapeMap};
+use vyrn_frontend::prelude::{self, ShapeMap, LENGTH};
 use vyrn_frontend::prim::Cmp;
 
 use crate::effects::StateUse;
@@ -2444,7 +2444,7 @@ fn needed_lengths(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<(Place, i6
                         (None, Some(_), BinOp::Lt) => (r, l, true),
                         _ => continue,
                     };
-                    let (Val::Name(n), Some("length" | "byteLength")) =
+                    let (Val::Name(n), Some(LENGTH | "byteLength")) =
                         (&len.of, len.part.as_deref())
                     else {
                         continue;
@@ -4315,7 +4315,7 @@ impl<'a> Walk<'a> {
         match (&o.of, o.part.as_deref()) {
             (v, None) => self.lin(v),
             (Val::Lit(Lit::Str(s)), Some("byteLength")) => Some(Lin::k(s.len() as i64)),
-            (Val::Name(n), Some("length" | "byteLength")) => {
+            (Val::Name(n), Some(LENGTH | "byteLength")) => {
                 self.length(&Place::Name(*n)).map(Lin::of)
             }
             (Val::Name(n), Some(p)) if p.contains('.') => {
@@ -5575,7 +5575,7 @@ impl<'a> Walk<'a> {
                 self.assign(st, n, &Val::Name(*m))
             }
             Rhs::Read(Place::Field(b, f)) | Rhs::Take(Place::Field(b, f))
-                if f == "length" || f == "byteLength" =>
+                if f == LENGTH || f == "byteLength" =>
             {
                 if let Some(t) = self.length(b).or_else(|| self.inner(b)) {
                     st.define(Term::Val(n), &Lin::of(t), self.src(Premise::Let(n)));
@@ -6493,7 +6493,7 @@ impl<'a> Walk<'a> {
         match self.kind(n) {
             Kind::Seq => {
                 let t = self.length(&Place::Name(n))?;
-                let (lo, hi) = (e.moves(k, Some("length"), &live(t, Some("length"))))
+                let (lo, hi) = (e.moves(k, Some(LENGTH), &live(t, Some(LENGTH))))
                     .or_else(|| e.moves(k, Some("byteLength"), &live(t, Some("byteLength"))))?;
                 Some((g, t, lo, hi))
             }
@@ -7037,7 +7037,7 @@ impl<'a> Walk<'a> {
             Rhs::Val(v) => self.origin_of_val(v),
             Rhs::Read(Place::Name(m)) | Rhs::Take(Place::Name(m)) => self.slot[m.index()].origin,
             Rhs::Read(Place::Field(b, f)) | Rhs::Take(Place::Field(b, f))
-                if f == "length" || f == "byteLength" =>
+                if f == LENGTH || f == "byteLength" =>
             {
                 place_root(b).map_or(Origin::Place(n), |m| self.slot[m.index()].origin)
             }
@@ -7279,7 +7279,7 @@ impl<'a> Walk<'a> {
                 if *ty == Type::Str {
                     "byteLength"
                 } else {
-                    "length"
+                    LENGTH
                 }
             };
             let field = |i: u32| {
@@ -7536,7 +7536,7 @@ fn each_write(ss: &[St], f: &mut dyn FnMut(Name)) {
 fn bound_test(body: &[St]) -> Option<(Name, Name, Lin)> {
     let (body, measure) = match body {
         [St::Let(l, Rhs::Read(Place::Field(_, f))), rest @ ..]
-            if f == "length" || f == "byteLength" =>
+            if f == LENGTH || f == "byteLength" =>
         {
             (rest, Some(*l))
         }
@@ -7624,7 +7624,7 @@ fn measured<'b>(body: &'b [St], b: &Lin) -> Option<&'b Place> {
     };
     match body.first() {
         Some(St::Let(m, Rhs::Read(Place::Field(base, f))))
-            if *m == n && b.c == 0 && (f == "length" || f == "byteLength") =>
+            if *m == n && b.c == 0 && (f == LENGTH || f == "byteLength") =>
         {
             Some(base)
         }
@@ -7850,9 +7850,7 @@ fn mark(
                     Rhs::Read(p) | Rhs::Take(p) => {
                         let from = match p {
                             Place::Name(m) => Some(*m),
-                            Place::Field(b, f) if f == "length" || f == "byteLength" => {
-                                place_root(b)
-                            }
+                            Place::Field(b, f) if f == LENGTH || f == "byteLength" => place_root(b),
                             Place::Field(b, _) if matches!(**b, Place::Name(_)) => place_root(p),
                             _ => None,
                         };

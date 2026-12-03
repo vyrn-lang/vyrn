@@ -21,6 +21,11 @@ impl<T> Iterate for Array<T> {
     intrinsic fn nth(read self, i: Int64) -> read T
 }
 
+/// `xs.length` reads the element count.
+impl<T> Length for Array<T> {
+    intrinsic fn length(self) -> Int64
+}
+
 /// `s[i]` reads the byte at offset `i`.
 impl Index for String {
     intrinsic fn at(read self, i: Int64) -> read UInt8
@@ -47,6 +52,11 @@ impl<K, V> IndexStore for Map<K, V> {
 impl<K, V> Iterate for Map<K, V> {
     intrinsic fn size(self) -> Int64
     intrinsic fn nth(read self, i: Int64) -> read K
+}
+
+/// `m.length` reads the entry count.
+impl<K, V> Length for Map<K, V> {
+    intrinsic fn length(self) -> Int64
 }
 
 /// Every scalar renders: `print` and interpolation take one.

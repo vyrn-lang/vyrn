@@ -637,6 +637,10 @@ examples/leak/server/db.vyrn	loadNote	yes	no, its effect set is alloc, fs-read
 examples/leak/server/main.vyrn	main	yes	no, its effect set is alloc, write-output, fs-read
 examples/leak/shared/format.vyrn	title	yes	no, its effect set is alloc
 examples/leak/shared/format.vyrn	titleOf	yes	no, its effect set is alloc, fs-read
+examples/length.vyrn	sum	yes	no, `w` is Window, not an integer, Bool or a read array of one
+examples/length.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/length.vyrn	Length$Window$length	yes	no, `self` is Window, not an integer, Bool or a read array of one
+examples/length.vyrn	Length$Bag$length	yes	no, `self` is Bag<Int64>, not an integer, Bool or a read array of one
 examples/lib/area_spelling.vyrn	Area__Pt__area	yes	no, `p` is Pt, not an integer, Bool or a read array of one
 examples/lib/gen_palette.vyrn	palette	yes	no, its effect set is alloc, fs-read, fs-list, gen-only
 examples/lib/gen_projection_site.vyrn	d1	yes	no, its effect set is write-output

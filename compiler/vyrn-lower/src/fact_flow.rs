@@ -2010,7 +2010,7 @@ fn emptied(o: &Opaque) -> Option<Name> {
         Operand {
             of: Val::Name(xs),
             part: Some(p),
-        } if p == "length" => Some(*xs),
+        } if p == vyrn_frontend::prelude::LENGTH => Some(*xs),
         _ => None,
     };
     let zero = |s: &Side| {

@@ -62,6 +62,7 @@ pull request.
 ### Strings and bytes
 
 - A `String` is immutable UTF-8 bytes. There is no `.length`: `byteLength` is O(1) bytes and `charCount()` is O(n) scalar values, because one name answered two questions.
+- `x.length` on a user type calls its `impl Length` member, and a type with both a field `length` and the impl is refused, so the read names one thing (decided 2026-12-03). The arrays and `Map` implement `Length` in std/builtins; a `String` keeps `byteLength`.
 - `s[i]` is a `UInt8`. String comparison is bytewise and never uses locale collation.
 - `'c'` is one ASCII byte of type `UInt8`. There is no `Char` type, and `'ab'` is an error.
 - A NUL byte is refused in a `String`, and UTF-8 validity is checked when bytes become a `String`.

@@ -1381,7 +1381,7 @@ impl Walk<'_> {
     fn int(&self, st: &State, rhs: &Rhs) -> Option<Lin> {
         match rhs {
             Rhs::Val(v) => self.int_of(st, v),
-            Rhs::Read(Place::Field(b, f)) if f == "length" => match &**b {
+            Rhs::Read(Place::Field(b, f)) if f == vyrn_frontend::prelude::LENGTH => match &**b {
                 Place::Name(n) => {
                     let p = st.arrays.get(&st.root(*n))?.pristine?;
                     self.consts.contains(&p).then(|| Lin::of(Term::Len(p)))

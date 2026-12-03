@@ -653,6 +653,23 @@ fn check_accum_inner(
     for imp in &program.impls {
         let mark = out.len();
         let decl = protocol_decl(&imp.protocol);
+        // `x.length` names one thing: the impl's member or the field.
+        let length = crate::prelude::Role::Length;
+        let has_field = |name: &str| match types.get(name).map(|(_, d)| &d.base) {
+            Some(Type::Record(fs)) => fs.iter().any(|f| f.name == length.member(0)),
+            _ => false,
+        };
+        if imp.protocol == length.name()
+            && crate::prelude::protocol_named(&program.protocols, length.name()).is_some()
+            && crate::types::type_key(&imp.ty).is_some_and(|k| has_field(&k))
+        {
+            out.push(cerr_at!(
+                imp.line,
+                imp.head_span(),
+                LengthFieldAndImpl,
+                ty = imp.ty
+            ));
+        }
         // The impl binds exactly the associated types the protocol declares,
         // each by `type A = ..` or by a member whose declaration names it; the
         // parser has substituted the written ones into the methods already.
@@ -4453,13 +4470,29 @@ impl<'a> Checker<'a> {
                 line,
                 id: _,
             } => self.check_struct_lit(expr, name, fields, *line, scope, expected, fn_ret),
-            Expr::Field { expr, field, .. } => {
+            Expr::Field {
+                expr, field, line, ..
+            } => {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
+                // `x.length` on a type with an `impl Length` calls its member,
+                // and the type has no field of that name (`LengthFieldAndImpl`).
+                let user = matches!(ety, Type::Named(_) | Type::App(..));
+                let length = (user && field == crate::prelude::LENGTH)
+                    .then(|| self.impls.method(Role::Length.name(), &ety, field))
+                    .flatten();
+                if let Some(f) = length {
+                    let recv = (std::slice::from_ref(&**expr), false);
+                    return self.call_declared(&f, recv, &[], *line, scope, None, fn_ret);
+                }
                 match self.base(&ety) {
                     Type::Err => Ok(Type::Err),
-                    // Only on an array, so a record's `length` field still reads.
-                    t if t.is_seq() && field == "length" => Ok(Type::Int),
-                    Type::Map(..) if field == "length" => Ok(Type::Int),
+                    // Only where std/builtins implements `Length`, so a
+                    // record's `length` field still reads.
+                    t if field == crate::prelude::LENGTH
+                        && crate::prelude::built_in(Role::Length, &t) =>
+                    {
+                        Ok(Type::Int)
+                    }
                     Type::Str if field == "byteLength" => Ok(Type::Int),
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields
