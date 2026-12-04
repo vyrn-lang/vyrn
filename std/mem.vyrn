@@ -72,6 +72,12 @@ export intrinsic fn addr<T>(x: T) -> Int32
 /// one; both types must have one wasm representation.
 export intrinsic fn adopt<T, U>(x: U) -> T
 
+/// The address of a header field of the built-in value at `base`, which a
+/// literal `"Type.field"` names as the type's `intrinsic type` declaration
+/// states it: `base` plus the field's offset. A `String`'s header ends at
+/// `base`, so its offsets are negative. A build refuses another name.
+export intrinsic fn fieldAt(base: Int32, field: String) -> Int32
+
 /// The address of `trap.rs`'s `IO` table: for each wording with a `%s`, in
 /// the table's order, the interned text before it and after it, two `Int32`s.
 export intrinsic fn ioTable() -> Int32

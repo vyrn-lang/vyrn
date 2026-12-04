@@ -43,3 +43,11 @@ pub mod string {
     pub const LEN: usize = 0;
     pub const CAP: usize = 1;
 }
+
+/// Each type by name, with its fields' names and parts in declared order.
+pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
+    ("Array", &["data", "len", "cap"], array::PARTS),
+    ("Map", &["keys", "vals", "len", "cap", "idx"], map::PARTS),
+    ("SmallArray", &["len", "cap", "data", "inline"], small_array::PARTS),
+    ("String", &["len", "cap"], string::PARTS),
+];
