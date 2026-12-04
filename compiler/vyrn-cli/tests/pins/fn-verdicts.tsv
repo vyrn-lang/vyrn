@@ -2943,7 +2943,8 @@ std/runtime.vyrn	runtime$mapReindex	no, it calls `fill`	no, its effect set is tr
 std/runtime.vyrn	runtime$mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$mapRemoveAt	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	runtime$mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrPush	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrPush	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrGrow	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$saPush	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$arrReserve	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$arrAppend	no, it calls `load32`	no, its effect set is alloc, trap

@@ -855,30 +855,34 @@ export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
 // a 2 GiB buffer traps `out of memory`. `a[i]`'s bounds check stays at its
 // site.
 
-/// `push` without the element: the triple at `dst` with `len + 1`, and the
-/// buffer the growth replaced, or 0. The emitter stores the element, then frees
-/// that buffer: the element expression may read the old buffer through the
-/// caller's header (`std/hash` reads `w[t - 3]` inside `w.push(..)`).
-export fn arrPush(dst: Int32, src: Int32, stride: Int32) -> Int32 {
-    let mut data = Int32(load32At(src, "Array.data"))
-    let len = Int64(load64At(src, "Array.len"))
-    let mut cap = Int64(load64At(src, "Array.cap"))
-    let mut stale: Int32 = 0
-    if len == cap {
-        if cap == 0 {
-            cap = 4
-        } else {
-            cap = cap * 2
-        }
-        let grown = malloc(cap * Int64(stride))
-        copy(grown, data, Int32(len) * stride)
-        stale = data
-        data = grown
+/// `push` without the element: `len + 1` in the triple at `a`, and the buffer
+/// a growth replaced, or 0. The emitter stores the element, then frees that
+/// buffer: the element expression may read the old buffer through the
+/// caller's header (`std/hash` reads `w[t - 3]` inside `w.push(..)`). With
+/// room it stores only `len`.
+export fn arrPush(a: Int32, stride: Int32) -> Int32 {
+    let len = load64At(a, "Array.len")
+    if len < load64At(a, "Array.cap") {
+        store64At(a, "Array.len", len + 1)
+        return 0
     }
-    store32At(dst, "Array.data", UInt32(data))
-    store64At(dst, "Array.len", UInt64(len + 1))
-    store64At(dst, "Array.cap", UInt64(cap))
-    return stale
+    return arrGrow(a, stride, len)
+}
+
+/// `arrPush` at `len == cap`: the triple at `a` moves to a buffer of twice the
+/// capacity, or four, with `len + 1`. Returns the buffer it left.
+fn arrGrow(a: Int32, stride: Int32, len: UInt64) -> Int32 {
+    let data = Int32(load32At(a, "Array.data"))
+    let mut cap: UInt64 = 4
+    if len != 0 {
+        cap = len * 2
+    }
+    let grown = malloc(Int64(cap) * Int64(stride))
+    copy(grown, data, Int32(len) * stride)
+    store32At(a, "Array.data", UInt32(grown))
+    store64At(a, "Array.len", len + 1)
+    store64At(a, "Array.cap", cap)
+    return data
 }
 
 /// `push` on the `SmallArray<T, n>` whose header is at `hdr`, all but the
