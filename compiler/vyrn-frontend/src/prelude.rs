@@ -18,6 +18,8 @@ use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
 mod built_in;
+#[rustfmt::skip]
+pub mod layouts;
 mod protocols;
 mod resizes;
 
@@ -165,6 +167,17 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 /// `intrinsic fn`, which the link drops. A test writes the table from std,
 /// so no compile parses those impls.
 pub use built_in::BUILT_IN;
+
+/// One part of a built-in type's run-time layout, as its `intrinsic type`
+/// declaration states the field ([`layouts`]). An `Int32` field is an address,
+/// as `std/mem` reads one; the type's elements stored in place are `Inline`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutPart {
+    Ptr,
+    U32,
+    I64,
+    Inline,
+}
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
 /// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
@@ -1963,6 +1976,78 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         );
         pin_table("src/prelude/built_in.rs", &fresh);
     }
+
+    /// [`layouts`] is the fields of each `intrinsic type` of std that states
+    /// them, in declared order, with one index constant per field. They are
+    /// read from source because the parser skips them.
+    #[test]
+    fn the_layouts_are_fresh() {
+        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
+            let src =
+                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+            for line in src.lines() {
+                let t = line.strip_prefix("export ").unwrap_or(line);
+                let Some((head, body)) =
+                    (t.strip_prefix("intrinsic type ")).and_then(|r| r.split_once('{'))
+                else {
+                    continue;
+                };
+                let name = head.split(['<', ' ']).next().unwrap_or(head).to_string();
+                let body = body.split_once('}').expect("a one-line field list").0;
+                let fields = (body.split(','))
+                    .map(|f| f.split_once(':').expect("a field `name: Type`"))
+                    .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
+                    .collect();
+                types.push((name, fields));
+            }
+        }
+        types.sort();
+        let mut out = String::from(LAYOUTS_HEADER);
+        for (name, fields) in types {
+            let snake: String = (name.chars().enumerate())
+                .flat_map(|(i, c)| {
+                    let cut = (i > 0 && c.is_ascii_uppercase()).then_some('_');
+                    cut.into_iter()
+                        .chain(std::iter::once(c.to_ascii_lowercase()))
+                })
+                .collect();
+            let last = fields.len() - 1;
+            let parts: Vec<String> = (fields.iter().enumerate())
+                .map(|(i, (f, ty))| match ty.as_str() {
+                    "Int32" => "Ptr",
+                    "UInt32" => "U32",
+                    "Int64" => "I64",
+                    _ if i == last => "Inline",
+                    _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                })
+                .map(|p| format!("LayoutPart::{p}"))
+                .collect();
+            out.push_str(&format!("\n/// `{name}`.\npub mod {snake} {{\n"));
+            out.push_str("    use super::LayoutPart;\n");
+            let parts = parts.join(", ");
+            out.push_str(&format!(
+                "    pub const PARTS: &[LayoutPart] = &[{parts}];\n"
+            ));
+            for (i, (f, _)) in fields.iter().enumerate() {
+                let f = f.to_ascii_uppercase();
+                out.push_str(&format!("    pub const {f}: usize = {i};\n"));
+            }
+            out.push_str("}\n");
+        }
+        pin_table("src/prelude/layouts.rs", &out);
+    }
+
+    const LAYOUTS_HEADER: &str =
+        "//! The run-time layout of each built-in type whose `intrinsic type`
+//! declaration states its fields: the parts in declared order and the index
+//! of each field. Written by prelude::tests::the_layouts_are_fresh from std.
+//! Do not edit: the test fails when this file differs from a fresh run, and
+//! VYRN_PIN=write rewrites it.
+
+pub use super::LayoutPart;
+";
 
     const BUILT_IN_HEADER: &str =
         "// Written by prelude::tests::the_built_in_impls_are_fresh from std.

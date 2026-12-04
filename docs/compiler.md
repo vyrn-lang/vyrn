@@ -550,6 +550,8 @@ The module's shape:
 - Layout (`layout.rs`): `shape_of` maps a type to a `Shape` of `Leaf`s, and
   sizes, alignments, offsets, loads, stores and the call ABI are all read off
   it. Equal shapes are one representation. Every size is a checked `u32`.
+  A built-in header's parts and field indexes come from `prelude::layouts`,
+  which a test writes from the `intrinsic type` declarations in std.
 - Control flow: `St::If`, `St::Loop`, `St::Block` and `St::Switch` map onto
   wasm's `if`, `block` and `loop`, and `break` and `continue` onto `br`. A body never emits `return`, which would skip the frame's
   epilogue; a `return` is a `br` to the body's outer block.

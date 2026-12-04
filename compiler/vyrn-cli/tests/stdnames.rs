@@ -396,3 +396,252 @@ fn the_postulate_census_only_shrinks() {
     ];
     shrinking_pin("postulates", "kind\tcount", rows);
 }
+
+/// The source of `rel` under the repo root up to its first `#[cfg(test)]`, as
+/// `(enclosing fn, line)` pairs. A line belongs to the last `fn` above it.
+fn fn_lines(rel: &str) -> Vec<(String, String)> {
+    let src = read(&repo_root().join(rel));
+    let body = src.split("#[cfg(test)]").next().unwrap_or_default();
+    let mut f = String::new();
+    let mut out = Vec::new();
+    for line in body.lines() {
+        let t = line.trim_start();
+        let t = t.strip_prefix("export ").unwrap_or(t);
+        let t = t
+            .strip_prefix("pub(crate) ")
+            .or_else(|| t.strip_prefix("pub "))
+            .unwrap_or(t);
+        let t = t.strip_prefix("const ").unwrap_or(t);
+        if let Some(rest) = t.strip_prefix("fn ") {
+            f = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+        }
+        if !line.trim_start().starts_with("//") {
+            out.push((f.clone(), line.to_string()));
+        }
+    }
+    out
+}
+
+/// How often `line` holds `head` followed by one decimal digit and `tail`.
+fn digit_between(line: &str, head: &str, tail: &str) -> usize {
+    line.match_indices(head)
+        .filter(|(i, _)| {
+            let rest = &line[i + head.len()..];
+            rest.starts_with(|c: char| c.is_ascii_digit()) && rest[1..].starts_with(tail)
+        })
+        .count()
+}
+
+/// A built-in type's layout stated by hand: one row per family, the count of
+/// literals that encode a header field's index or offset, a block's size, a
+/// tag's place, or a layout rule, in Rust and in `std/runtime`. A use of a
+/// named constant or helper reads the one home and is not counted.
+/// `prelude::layouts`, written from the `intrinsic type` declarations, is the
+/// home the families shrink into.
+#[test]
+fn the_layout_census_only_shrinks() {
+    const LIB: &str = "compiler/vyrn-codegen/src/lib.rs";
+    const DIRECT: &str = "compiler/vyrn-codegen/src/direct.rs";
+    let count = |rel: &str, hit: &dyn Fn(&str, &str) -> usize| -> usize {
+        fn_lines(rel).iter().map(|(f, l)| hit(f, l)).sum()
+    };
+    let any = |l: &str, pats: &[&str]| pats.iter().map(|p| l.matches(p).count()).sum::<usize>();
+    let starts =
+        |l: &str, pats: &[&str]| usize::from(pats.iter().any(|p| l.trim_start().starts_with(p)));
+    let arms = [
+        "Str",
+        "Array",
+        "Stream",
+        "Map",
+        "ArrayN",
+        "SmallArray",
+        "Record",
+        "Enum",
+        "Fn",
+        "Named",
+    ];
+    let mut rows: Vec<(&str, usize)> = vec![
+        (
+            "R1 shape arms",
+            count(LIB, &|f, l| {
+                let t = l.trim_start();
+                let head = t
+                    .strip_prefix("Type::")
+                    .map(|r| r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or(""));
+                usize::from(
+                    f == "shape_of"
+                        && t.contains("=>")
+                        && !t.contains("header(")
+                        && head.is_some_and(|h| arms.contains(&h)),
+                )
+            }),
+        ),
+        (
+            "R1 layout rules",
+            count(LIB, &|_, l| {
+                starts(
+                    l,
+                    &[
+                        "pub(crate) fn in_layout_order",
+                        "fn variant_slots_of",
+                        "fn enum_slots_of",
+                    ],
+                )
+            }),
+        ),
+        (
+            "R1 sum payload rule",
+            count("compiler/vyrn-frontend/src/types.rs", &|_, l| {
+                starts(l, &["pub fn payload_words", "pub fn payload_boxed"])
+            }),
+        ),
+        (
+            "R1 hand-built shapes",
+            count(DIRECT, &|_, l| any(l, &["Shape::Struct(", "Shape::Array("])),
+        ),
+        (
+            "R2 literal field index",
+            count(DIRECT, &|_, l| digit_between(l, "fields[", "]")),
+        ),
+        (
+            "R3 type-keyed header index",
+            count(DIRECT, &|_, l| {
+                let t = l.trim_start();
+                usize::from(
+                    (t.starts_with("Type::Array(") || t.starts_with("Type::SmallArray("))
+                        && (digit_between(t, "=> ", ",") + digit_between(t, ", ", "),")) > 0,
+                )
+            }),
+        ),
+        (
+            "R4 String header",
+            count(DIRECT, &|_, l| {
+                digit_between(l, "const SHDR: u32 = ", ";")
+                    + any(l, &["u32::MAX.to_le_bytes", "word_at(4)"])
+            }) + count("compiler/vyrn-genwasm/src/lib.rs", &|_, l| {
+                starts(l, &["fn cstr("])
+            }),
+        ),
+        (
+            "R5 sum tag word",
+            count(DIRECT, &|_, l| any(l, &["Load(at(0))", "Store(at(0))"])),
+        ),
+        (
+            "R6 literal block bytes",
+            count(DIRECT, &|_, l| {
+                ["I32Const(", "I64Const("]
+                    .iter()
+                    .map(|h| {
+                        ["4)", "8)", "16)", "24)", "32)"]
+                            .iter()
+                            .map(|n| l.matches(&format!("{h}{n}")).count())
+                            .sum::<usize>()
+                    })
+                    .sum::<usize>()
+                    + l.matches(".copy(16)").count()
+            }),
+        ),
+        (
+            "R7 runtime heap map in Rust",
+            count(DIRECT, &|_, l| starts(l, &["const ARENA_ON: u32 = 4"]))
+                + count("compiler/vyrn-codegen/src/wasm.rs", &|_, l| {
+                    starts(l, &["const HEAP_HEADER_BYTES: u32 = 8"])
+                }),
+        ),
+        (
+            "R8 map key column",
+            count(DIRECT, &|f, l| {
+                let t = l.trim_start();
+                usize::from(
+                    (f == "kind" || f == "stride") && t.starts_with("MapKey::") && t.contains("=>"),
+                )
+            }),
+        ),
+    ];
+    // `std/runtime`: a load or store at a header variable plus a literal offset,
+    // or a String's header below its address. The allocator, the audit and the
+    // region arena lay out their own blocks.
+    let mut vyrn = [0usize; 6];
+    for (f, l) in fn_lines("std/runtime.vyrn") {
+        if l.contains("heap + 476") || l.contains("base + 8768") {
+            vyrn[5] += 1;
+        }
+        let own = ["audit", "malloc", "free", "classSize", "arena", "region"];
+        if f.is_empty() || own.iter().any(|o| f.starts_with(o)) {
+            continue;
+        }
+        if f == "mapKeyStride" {
+            vyrn[4] += ["return 8", "return 4", "return klen"]
+                .iter()
+                .filter(|r| l.contains(*r))
+                .count();
+        }
+        if f == "strNew" {
+            vyrn[1] += usize::from(l.contains("+ 9)") || l.contains("base + 8"));
+        }
+        vyrn[1] += (l.match_indices("free("))
+            .filter(|(i, _)| {
+                let rest = &l[i + 5..];
+                let var = rest
+                    .split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap_or("");
+                rest[var.len()..].starts_with(" - 8)")
+            })
+            .count();
+        vyrn[0] += l.matches("copy(dst, src, 24)").count();
+        for access in [
+            "load32(", "load64(", "store32(", "store64(", "load8(", "store8(",
+        ] {
+            for (i, _) in l.match_indices(access) {
+                let rest = &l[i + access.len()..];
+                let var: String = rest.chars().take_while(|c| c.is_alphanumeric()).collect();
+                let after = rest[var.len()..].trim_start();
+                let off = after
+                    .strip_prefix("+ ")
+                    .map(|r| r.split(|c: char| !c.is_ascii_digit()).next().unwrap_or(""));
+                let bare = after.starts_with(',') || after.starts_with(')');
+                if after.starts_with("- 8") || after.starts_with("- 4") {
+                    vyrn[1] += 1;
+                    continue;
+                }
+                let header = bare || matches!(off, Some("4" | "8" | "16" | "24"));
+                if !header {
+                    continue;
+                }
+                if f.starts_with("map") && var == "hdr" {
+                    vyrn[2] += 1;
+                } else if f == "saPush" && var == "hdr" {
+                    vyrn[3] += 1;
+                } else if ["src", "dst", "xs", "h", "boxed", "dest"].contains(&var.as_str())
+                    && matches!(off, None | Some("8" | "16"))
+                {
+                    vyrn[0] += 1;
+                } else if f == "strNew" && var == "base" && matches!(off, None | Some("4")) {
+                    vyrn[1] += 1;
+                }
+            }
+        }
+    }
+    for (label, n) in [
+        "V Array",
+        "V String",
+        "V Map",
+        "V SmallArray",
+        "V map key column",
+        "V heap map",
+    ]
+    .into_iter()
+    .zip(vyrn)
+    {
+        rows.push((label, n));
+    }
+    let rows = rows
+        .into_iter()
+        .map(|(l, n)| (l.to_string(), vec![n]))
+        .collect();
+    shrinking_pin("layout-facts", "family\tcount", rows);
+}

@@ -1068,6 +1068,14 @@ impl<'a> Build<'a> {
                         self.eat(&Tok::Comma);
                     }
                 }
+                // The fields are read from source by `prelude::layouts`'s test, so
+                // a load allocates nothing for them.
+                if self.eat(&Tok::LBrace) {
+                    while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+                        self.at += 1;
+                    }
+                    self.eat(&Tok::RBrace);
+                }
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,

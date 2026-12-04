@@ -348,11 +348,13 @@ Module state is not released at exit; it lives until the process ends.
 
 The target is wasm32. A pointer is 4 bytes.
 
-- A `String` is the address of its bytes, which end in a NUL. The eight bytes
-  before the address are its header: `len` at -8 and `cap` at -4, both
-  32-bit. A literal lives in the data segment with `cap` all ones, and
-  `free` ignores any address below `heapBase()`, so a literal is never freed.
-- An `Array<T>` is `{ ptr, len: i64, cap: i64 }`, 24 bytes with a hole.
+- The `intrinsic type` declarations of `String`, `Array`, `SmallArray` and
+  `Map` in std state each header's fields in run-time order, and the emitter
+  reads them through `prelude::layouts`. An `Int32` field is an address.
+- A `String` is the address of its bytes, which end in a NUL. Its header sits
+  just before that address, 32 bits a field. A literal lives in the data
+  segment with `cap` all ones, and `free` ignores any address below
+  `heapBase()`, so a literal is never freed.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
@@ -364,7 +366,6 @@ The target is wasm32. A pointer is 4 bytes.
   used at its address: during the call only the callee touches it, because
   every call passes an out-pointer apart from it, and the caller never reads
   it after. An `export` or `gen` function with an aggregate result copies it.
-- A `Map` header is `{ keys, vals, len, cap, idx }`.
 - A boxed enum payload lives in its own block.
 - A function that waits keeps its frame in a heap block, not on the shadow
   stack. The block holds every local and parameter, 8 bytes each and 16 for a
