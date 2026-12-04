@@ -1506,7 +1506,8 @@ site/app/apidoc.vyrn	offsetOf	no, it keeps an index check	no, it is not trap-fre
 site/app/apidoc.vyrn	sigEnd	no, it keeps an index check	no, it is not trap-free
 site/app/apidoc.vyrn	trimTail	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	declAt	no, it keeps an index check	no, its effect set is alloc, trap
-site/app/apidoc.vyrn	exportsOf	no, it calls `declAt`, which is not trap-free	no, its effect set is alloc, trap
+site/app/apidoc.vyrn	implOwner	no, it keeps an index check	no, its effect set is alloc
+site/app/apidoc.vyrn	exportsOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	statesLanguage	yes	no, `toks` is Array<Token>, not an integer, Bool or a read array of one
 site/app/apidoc.vyrn	testNames	yes	no, its effect set is alloc
 site/app/apidoc.vyrn	headerDoc	yes	no, its effect set is alloc
@@ -1519,7 +1520,7 @@ site/app/apidoc.vyrn	isBanner	yes	no, its effect set is alloc
 site/app/apidoc.vyrn	linked	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	summaryOf	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	trusted	yes	no, its effect set is gen-only
-site/app/apidoc.vyrn	apiDocs	no, it calls `proseHtml`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+site/app/apidoc.vyrn	apiDocs	no, it calls `exportsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/bench.vyrn	run1File	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/bench.vyrn	run1Href	yes	no, its effect set is alloc
 site/app/bench.vyrn	historyFile	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -1709,13 +1710,15 @@ site/app/guide.vyrn	blockCount	yes	no, its effect set is alloc
 site/app/guide.vyrn	noDemo	yes	no, its effect set is alloc
 site/app/guide.vyrn	demoFor	no, it calls `demosFor`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	guideUseCount	no, it calls `demosFor`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	demosFor	no, it calls `playHref`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	demosFor	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	outsideCode	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guidecode.vyrn	mainTail	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	hasDemo	yes	no, `toks` is Array<Token>, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	fromAfter	no, it keeps an index check	no, it is not trap-free
 site/app/guidecode.vyrn	namesBetween	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	importsOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/guidecode.vyrn	callsOf	no, it keeps an index check	no, its effect set is alloc
+site/app/guidecode.vyrn	callsIn	no, it calls `callsOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/guidecode.vyrn	guideCode	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/history.vyrn	readData	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/history.vyrn	textOf	yes	no, its effect set is alloc, fs-read
