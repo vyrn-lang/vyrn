@@ -10,38 +10,20 @@
 /// `i32.load8_u`: the byte at `addr`.
 export intrinsic fn load8(addr: Int32) -> UInt8 effects trap
 
-/// `i32.load16_u`.
-export intrinsic fn load16(addr: Int32) -> UInt16 effects trap
-
 /// `i32.load`.
 export intrinsic fn load32(addr: Int32) -> UInt32 effects trap
 
 /// `i64.load`.
 export intrinsic fn load64(addr: Int32) -> UInt64 effects trap
 
-/// `f32.load`.
-export intrinsic fn loadF32(addr: Int32) -> Float32 effects trap
-
-/// `f64.load`.
-export intrinsic fn loadF64(addr: Int32) -> Float64 effects trap
-
 /// `i32.store8`.
 export intrinsic fn store8(addr: Int32, v: UInt8) effects trap
-
-/// `i32.store16`.
-export intrinsic fn store16(addr: Int32, v: UInt16) effects trap
 
 /// `i32.store`.
 export intrinsic fn store32(addr: Int32, v: UInt32) effects trap
 
 /// `i64.store`.
 export intrinsic fn store64(addr: Int32, v: UInt64) effects trap
-
-/// `f32.store`.
-export intrinsic fn storeF32(addr: Int32, v: Float32) effects trap
-
-/// `f64.store`.
-export intrinsic fn storeF64(addr: Int32, v: Float64) effects trap
 
 /// `memory.copy`: `n` bytes from `src` to `dst`. The ranges may overlap.
 export intrinsic fn copy(dst: Int32, src: Int32, n: Int32) effects trap
@@ -77,6 +59,20 @@ export intrinsic fn adopt<T, U>(x: U) -> T
 /// states it: `base` plus the field's offset. A `String`'s header ends at
 /// `base`, so its offsets are negative. A build refuses another name.
 export intrinsic fn fieldAt(base: Int32, field: String) -> Int32
+
+/// The `UInt32` at the header part `part` of the built-in value at `base`:
+/// the load at the address `fieldAt(base, part)` gives. `part` is a literal
+/// `"Type.field"` naming a 4-byte field; a build refuses another.
+export intrinsic fn load32At(base: Int32, part: String) -> UInt32 effects trap
+
+/// `load32At` of an 8-byte field.
+export intrinsic fn load64At(base: Int32, part: String) -> UInt64 effects trap
+
+/// Stores `v` where `load32At(base, part)` reads.
+export intrinsic fn store32At(base: Int32, part: String, v: UInt32) effects trap
+
+/// Stores `v` where `load64At(base, part)` reads.
+export intrinsic fn store64At(base: Int32, part: String, v: UInt64) effects trap
 
 /// The address of `trap.rs`'s `IO` table: for each wording with a `%s`, in
 /// the table's order, the interned text before it and after it, two `Int32`s.

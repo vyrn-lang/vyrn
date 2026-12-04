@@ -2650,17 +2650,11 @@ fn mem_ins(
         "genRead" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.read)),
         "genFetch" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.fetch)),
         "load8" => I::I32Load8U(at(0)),
-        "load16" => I::I32Load16U(at(1)),
         "load32" => I::I32Load(at(2)),
         "load64" => I::I64Load(at(3)),
-        "loadF32" => I::F32Load(at(2)),
-        "loadF64" => I::F64Load(at(3)),
         "store8" => I::I32Store8(at(0)),
-        "store16" => I::I32Store16(at(1)),
         "store32" => I::I32Store(at(2)),
         "store64" => I::I64Store(at(3)),
-        "storeF32" => I::F32Store(at(2)),
-        "storeF64" => I::F64Store(at(3)),
         "copy" => MEMORY_COPY,
         "fill" => I::MemoryFill(0),
         "memorySize" => I::MemorySize(0),
@@ -17039,7 +17033,7 @@ mod tests {
     }
 
     /// `addr` and `adopt` change a type and emit nothing, so [`Fn_::core_mem`] answers them
-    /// before the table; the core builder lowers `fieldAt` to arithmetic.
+    /// before the table; the core builder lowers each `...At`.
     #[test]
     fn every_mem_declaration_has_a_row() {
         let program = linked("fn main() -> Int64 {\n    return 0\n}\n").unwrap();
@@ -17049,7 +17043,7 @@ mod tests {
                 let emits = mem_ins(&c, prim).is_some();
                 assert_eq!(
                     emits,
-                    !matches!(prim, "addr" | "adopt" | "fieldAt"),
+                    !(matches!(prim, "addr" | "adopt") || prim.ends_with("At")),
                     "`std/mem.{prim}`"
                 );
             }
