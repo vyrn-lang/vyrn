@@ -639,9 +639,53 @@ fn the_layout_census_only_shrinks() {
     {
         rows.push((label, n));
     }
-    let rows = rows
+    let mut rows: Vec<(String, Vec<usize>)> = rows
         .into_iter()
         .map(|(l, n)| (l.to_string(), vec![n]))
         .collect();
+    // Each std module's calls of the `std/mem` intrinsics it imports, so a reader
+    // beyond the loader's audience shows in review.
+    let mut modules: Vec<_> = std::fs::read_dir(repo_root().join("std"))
+        .expect("the std tree")
+        .map(|e| {
+            e.expect("a std entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|f| f.ends_with(".vyrn"))
+        .collect();
+    modules.sort();
+    for file in modules {
+        let rel = format!("std/{file}");
+        let src = read(&repo_root().join(&rel));
+        let Some(names) = src
+            .split_once("} from \"std/mem\"")
+            .and_then(|(head, _)| head.rsplit_once("import {"))
+            .map(|(_, list)| list)
+        else {
+            continue;
+        };
+        let names: Vec<&str> = names
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect();
+        let calls = (fn_lines(&rel).iter())
+            .filter(|(f, _)| !f.is_empty())
+            .map(|(_, l)| {
+                (l.match_indices('('))
+                    .filter(|(i, _)| {
+                        let word = l[..*i].rsplit(|c: char| !c.is_alphanumeric()).next();
+                        word.is_some_and(|w| names.contains(&w))
+                    })
+                    .count()
+            })
+            .sum();
+        rows.push((
+            format!("M std/mem calls in {}", rel.trim_end_matches(".vyrn")),
+            vec![calls],
+        ));
+    }
     shrinking_pin("layout-facts", "family\tcount", rows);
 }

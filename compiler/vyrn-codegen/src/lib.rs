@@ -770,6 +770,20 @@ mod tests {
     use super::*;
     use vyrn_frontend::check;
 
+    /// The core builder lowers `fieldAt` by [`vyrn_frontend::prelude::header_offset`], so that
+    /// offset is the one [`header`] lays out, for every field of every type.
+    #[test]
+    fn each_header_offset_is_the_layouts() {
+        for &(ty, names, parts) in layouts::NAMED {
+            let l = header(parts, Shape::Void).layout().unwrap();
+            let past = if ty == "String" { l.size } else { 0 };
+            for (f, at) in names.iter().zip(&l.fields) {
+                let off = vyrn_frontend::prelude::header_offset(&format!("{ty}.{f}"));
+                assert_eq!(off, Some(i64::from(*at) - i64::from(past)), "{ty}.{f}");
+            }
+        }
+    }
+
     /// Written out rather than derived, so a change to `shape_of` or to the
     /// layout arithmetic has to disagree with numbers a person wrote down.
     #[test]

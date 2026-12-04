@@ -17039,7 +17039,7 @@ mod tests {
     }
 
     /// `addr` and `adopt` change a type and emit nothing, so [`Fn_::core_mem`] answers them
-    /// before the table.
+    /// before the table; the core builder lowers `fieldAt` to arithmetic.
     #[test]
     fn every_mem_declaration_has_a_row() {
         let program = linked("fn main() -> Int64 {\n    return 0\n}\n").unwrap();
@@ -17047,7 +17047,11 @@ mod tests {
         for f in program.intrinsics() {
             if let Some(prim) = f.name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX) {
                 let emits = mem_ins(&c, prim).is_some();
-                assert_eq!(emits, !matches!(prim, "addr" | "adopt"), "`std/mem.{prim}`");
+                assert_eq!(
+                    emits,
+                    !matches!(prim, "addr" | "adopt" | "fieldAt"),
+                    "`std/mem.{prim}`"
+                );
             }
         }
     }
