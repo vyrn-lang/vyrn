@@ -157,6 +157,20 @@ test "a member of an inherent impl block is an entry named T.f" {
     }
 }
 
+test "no two std inherent impls share a member name, so a demo's x.f( call names one member" {
+    let mut seen: Array<String> = []
+    for m in apiModules() {
+        for e in apiEntries(m.name) {
+            let parts = e.name.split(".")
+            if parts.length == 2 {
+                assert(!seen.includes(parts[1]))
+                seen.push(parts[1].copy())
+            }
+        }
+    }
+    assert(seen.length > 0)
+}
+
 test "the reference covers the modules it lists and nothing else" {
     assert(apiKnown("math"))
     assert(!apiKnown("nope"))

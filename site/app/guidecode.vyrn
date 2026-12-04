@@ -87,6 +87,46 @@ export gen fn importsOf(toks: Array<Token>) -> Imports {
     return Imports { uses: uses, names: names, standalone: standalone }
 }
 
+/// Each `x.f(` call as `.f`, and as `x.f` too when `x` is a name, such as `String.join`.
+gen fn callsOf(toks: Array<Token>) -> Array<String> {
+    let mut out: Array<String> = []
+    let mut i = 1
+    while i + 2 < toks.length {
+        if toks[i].text == "." && toks[i + 1].kind == "ident" && toks[i + 2].text == "(" {
+            out.push("." + toks[i + 1].text)
+            if toks[i - 1].kind == "ident" {
+                out.push(toks[i - 1].text + "." + toks[i + 1].text)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// The calls of `src`, lexed as `toks`, with those in the holes of its
+/// interpolated strings, which `lex` folds into one template token. An
+/// opening hole mark is the two bytes `\{`; `codeRuns` gives a nested
+/// hole's marks inside its outer pair.
+gen fn callsIn(src: String, toks: Array<Token>) -> Array<String> {
+    let mut out = callsOf(toks)
+    let mut opens: Array<Int64> = []
+    for run in codeRuns(src) {
+        if run.class == "i" && run.stop - run.start == 2 {
+            opens.push(run.stop)
+        } else if run.class == "i" {
+            match opens.pop() {
+                Some(at) => {
+                    for c in callsOf(lex(src.substring(at, run.start))) {
+                        out.push(c)
+                    }
+                },
+                None => {},
+            }
+        }
+    }
+    return out
+}
+
 export gen fn guideCode(dir: String) -> Code {
     let mut blocks: Array<Block> = []
     for id in vyrnStems(dir) {
@@ -96,11 +136,15 @@ export gen fn guideCode(dir: String) -> Code {
         }
         let toks = lex(file)
         let found = importsOf(toks)
+        let mut uses = found.names.copy()
+        for c in callsIn(file, toks) {
+            uses.push(c)
+        }
         let shown = if hasDemo(toks) { file + mainTail() } else { file.copy() }
         blocks.push(Block {
             id: id.copy(),
             src: shown,
-            names: found.names.copy(),
+            names: uses,
             playable: found.standalone && hasDemo(toks),
         })
     }
@@ -122,7 +166,7 @@ export gen fn guideCode(dir: String) -> Code {
     let strings = vyrn"Array<String>"
     let srcFn = lookup("guideSrc", "id", vyrn"String", srcs, vyrn"\"\"")
     let linesFn = lookup("guideLines", "id", strings, lines, vyrn"[]")
-    let importsFn = lookup("guideImports", "id", strings, names, vyrn"[]")
+    let usesFn = lookup("guideUses", "id", strings, names, vyrn"[]")
     let playableFn = lookup("guidePlayable", "id", vyrn"Bool", playable, vyrn"false")
     return vyrn"""
         /// Every block id, sorted.
@@ -131,8 +175,8 @@ export gen fn guideCode(dir: String) -> Code {
         \{srcFn}
         /// A block's program, coloured, one string per line.
         \{linesFn}
-        /// The names a block imports, each as `<module>:<name>`.
-        \{importsFn}
+        /// The names a block imports, each as `<module>:<name>`, then the calls `callsIn` finds.
+        \{usesFn}
         /// Whether a block is a whole program, so the playground can run it.
         \{playableFn}
 
