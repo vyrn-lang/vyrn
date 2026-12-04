@@ -1,6 +1,9 @@
 /// The home of `Map<K, V>`, the hash map that keeps insertion order. What a
 /// map can do is in `std/builtins`.
 
+// Two parallel columns sharing one length and capacity; `idx` is `cap * 2`
+// `Int64` hash buckets.
+
 /// A hash map from `K` to `V` that keeps insertion order, whose operations
 /// are the compiler's.
-export intrinsic type Map<K, V>
+export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int64, idx: Int32 }

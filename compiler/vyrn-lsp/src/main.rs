@@ -1823,7 +1823,7 @@ fn kept_import(synth: Rc<AnalyzedSynth>, input_line: &str, col: usize) -> Option
     })?;
     let gen_lines: Vec<&str> = synth.gen_source.lines().collect();
     let tok = (synth.analysis.tokens.iter()).find(|t| {
-        t.text == *name
+        *name == t.text
             && (gen_lines.get(t.line - 1)).is_some_and(|l| l.trim_start().starts_with("import "))
     })?;
     let (line, col) = (tok.line, tok.col + into);

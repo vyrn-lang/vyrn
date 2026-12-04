@@ -61,7 +61,7 @@ impl Origins {
             if let Ok(tokens) = crate::lexer::lex(src) {
                 for t in tokens {
                     if let crate::lexer::Tok::Ident(s) = &t.tok {
-                        cols.entry((t.line, s.clone())).or_insert(t.col);
+                        cols.entry((t.line, s.to_string())).or_insert(t.col);
                     }
                 }
             }

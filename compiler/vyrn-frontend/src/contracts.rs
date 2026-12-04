@@ -477,7 +477,7 @@ fn name_columns(source: &str) -> std::collections::HashMap<(usize, String), (usi
     };
     for t in tokens {
         if let crate::lexer::Tok::Ident(s) = &t.tok {
-            out.entry((t.line, s.clone()))
+            out.entry((t.line, s.to_string()))
                 .or_insert((t.col, t.col + s.chars().count()));
         }
     }

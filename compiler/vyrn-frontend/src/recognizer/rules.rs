@@ -920,6 +920,7 @@ impl Recognizer<'_> {
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }
             }); true })
+                && ({ let _ = me._record_body()?; true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });

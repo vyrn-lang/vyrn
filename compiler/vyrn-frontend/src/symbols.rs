@@ -422,7 +422,7 @@ fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenI
     for t in tokens {
         let (line, col) = lexer::moved((t.line, t.col), at);
         let text = match &t.tok {
-            Tok::Ident(s) => s.clone(),
+            Tok::Ident(s) => s.to_string(),
             Tok::Dot => ".".to_string(),
             Tok::ColonColon => "::".to_string(),
             Tok::TemplateStr { exprs, .. } => {
@@ -1973,7 +1973,7 @@ fn expected_string_type(
     // `: T =`.
     if str_idx >= 3 && toks[str_idx - 1].tok == Tok::Eq && toks[str_idx - 3].tok == Tok::Colon {
         if let Tok::Ident(tn) = &toks[str_idx - 2].tok {
-            return Some(tn.clone());
+            return Some(tn.to_string());
         }
     }
 
@@ -1993,7 +1993,7 @@ fn expected_string_type(
                             let params = analysis
                                 .fn_param_types
                                 .iter()
-                                .find(|(n, _)| n == callee)
+                                .find(|(n, _)| *callee == *n)
                                 .map(|(_, p)| p)?;
                             if let Some(Type::Named(tn)) = params.get(arg_index) {
                                 return Some(tn.clone());

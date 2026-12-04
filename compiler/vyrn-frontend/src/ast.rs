@@ -722,9 +722,10 @@ pub struct TypeDecl {
     pub line: usize,
 }
 
-/// `intrinsic type Name<T>`: a type the compiler supplies, declared in the std
-/// module that is its home ([`crate::prelude::TYPE_HOMES`]). Its spelling,
-/// layout and operations stay the compiler's.
+/// `intrinsic type Name<T> { field: T, .. }`: a type the compiler supplies,
+/// declared in the std module that is its home ([`crate::prelude::TYPE_HOMES`]).
+/// Its spelling and operations stay the compiler's. Its fields, which the parser
+/// skips, are its run-time layout: a test writes them into `prelude::layouts`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntrinsicType {
     pub name: String,

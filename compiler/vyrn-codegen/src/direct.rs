@@ -41,6 +41,9 @@ use vyrn_frontend::types as ftypes;
 use vyrn_frontend::types::INT32;
 use vyrn_lower::core::Spec;
 
+use vyrn_frontend::prelude::layouts::{array, map, small_array, string};
+use vyrn_frontend::prelude::LayoutPart;
+
 use crate::layout::{self, Layout, Shape};
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, HEAP_BASE, MEMORY_COPY,
@@ -4247,17 +4250,17 @@ impl<'p> Fn_<'_, 'p> {
         let l = self.cx.layout(ty, line)?;
         let base = b.local(ValType::I32);
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Const(l.fields[3] as i32));
+        b.ins(&Instruction::I32Const(l.fields[small_array::INLINE] as i32));
         b.ins(&Instruction::I32Add);
         b.ins(&Instruction::LocalSet(base));
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I64Load(at(l.fields[1])));
+        b.ins(&Instruction::I64Load(at(l.fields[small_array::CAP])));
         b.ins(&Instruction::I64Const(cap_n as i64));
         b.ins(&Instruction::I64Ne);
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Load(word_at(l.fields[2])));
+        b.ins(&Instruction::I32Load(word_at(l.fields[small_array::DATA])));
         b.ins(&Instruction::LocalSet(base));
         self.depth -= 1;
         b.ins(&Instruction::End);
@@ -4290,11 +4293,10 @@ impl<'p> Fn_<'_, 'p> {
         Ok(match self.cx.world.ownership.proto.release_kind(&t) {
             Some(DropKind::Release(f, _)) => Some(Rel::Call(f, t.clone())),
             Some(DropKind::FreeStr) => Some(Rel::Str),
-            Some(DropKind::FreeArr) => Some(bufs(&[0])?),
-            Some(DropKind::FreeMap) => Some(bufs(&[0, 1, 4])?),
-            // `{ i64 len, i64 cap, ptr data, [N x T] inline }`: `data` is null until the array
-            // spills, and `free` refuses null.
-            Some(DropKind::FreeSmallArr) => Some(bufs(&[2])?),
+            Some(DropKind::FreeArr) => Some(bufs(&[array::DATA])?),
+            Some(DropKind::FreeMap) => Some(bufs(&[map::KEYS, map::VALS, map::IDX])?),
+            // `data` is null until the array spills, and `free` refuses null.
+            Some(DropKind::FreeSmallArr) => Some(bufs(&[small_array::DATA])?),
             Some(DropKind::Deep(d)) => Some(Rel::Deep(d, Vec::new())),
             // A `Stream<T>` is released by the stream lowering; a row here would release it twice.
             Some(DropKind::CloseStream) | None => match t {
@@ -4437,10 +4439,10 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[1]);
+                load_wrapped(b, a, l.fields[array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 b.ins(&Instruction::LocalSet(data));
                 self.each(m, b, ShapeWalk::Rel, data, n, stride, &inner, line)?;
                 b.ins(&Instruction::LocalGet(data));
@@ -4453,12 +4455,12 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let n = b.local(ValType::I32);
-                load_wrapped(b, a, l.fields[0]);
+                load_wrapped(b, a, l.fields[small_array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 let base = self.sa_base(b, a, ty, line)?;
                 self.each(m, b, ShapeWalk::Rel, base, n, stride, &inner, line)?;
                 b.ins(&Instruction::LocalGet(a))
-                    .ins(&Instruction::I32Load(word_at(l.fields[2])))
+                    .ins(&Instruction::I32Load(word_at(l.fields[small_array::DATA])))
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
@@ -4469,18 +4471,18 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let vstride = self.stride(&vt, line)?;
                 let n = b.local(ValType::I32);
-                load_wrapped(b, a, l.fields[2]);
+                load_wrapped(b, a, l.fields[map::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 let kstride = mk.stride() as u32;
-                for (i, (stride, elem)) in [(kstride, Type::Str), (vstride, (*vt).clone())]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (col, stride, elem) in [
+                    (map::KEYS, kstride, Type::Str),
+                    (map::VALS, vstride, (*vt).clone()),
+                ] {
                     let buf = b.local(ValType::I32);
                     b.ins(&Instruction::LocalGet(a));
-                    b.ins(&Instruction::I32Load(word_at(l.fields[i])));
+                    b.ins(&Instruction::I32Load(word_at(l.fields[col])));
                     b.ins(&Instruction::LocalSet(buf));
-                    if i == 1 || mk == MapKey::Str {
+                    if col == map::VALS || mk == MapKey::Str {
                         self.each(m, b, ShapeWalk::Rel, buf, n, stride, &elem, line)?;
                     }
                     b.ins(&Instruction::LocalGet(buf))
@@ -4488,7 +4490,7 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 // The index holds positions, so it is freed and not walked.
                 b.ins(&Instruction::LocalGet(a))
-                    .ins(&Instruction::I32Load(word_at(l.fields[4])))
+                    .ins(&Instruction::I32Load(word_at(l.fields[map::IDX])))
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
@@ -4949,8 +4951,8 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(fault));
         b.ins(&Instruction::LocalGet(src));
-        b.ins(&Instruction::I32Load(word_at(al.fields[0])));
-        load_wrapped(b, src, al.fields[1]);
+        b.ins(&Instruction::I32Load(word_at(al.fields[array::DATA])));
+        load_wrapped(b, src, al.fields[array::LEN]);
         b.ins(&Instruction::LocalGet(fault));
         b.ins(&Instruction::I32Const(self.cx.rt.bnul as i32))
             .ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
@@ -5136,7 +5138,7 @@ impl<'p> Fn_<'_, 'p> {
                 .ins(&Instruction::If(BlockType::Empty))
                 .ins(&Instruction::LocalGet(op));
             str_hdr(b);
-            b.ins(&Instruction::I32Load(cap_at()))
+            b.ins(&Instruction::I32Load(str_word(string::CAP)))
                 .ins(&Instruction::I32Const(-1))
                 .ins(&Instruction::I32Ne)
                 .ins(&Instruction::If(BlockType::Empty))
@@ -6701,21 +6703,19 @@ impl<'p> Fn_<'_, 'p> {
             }
             ("length", Type::Array(_)) => {
                 let l = self.cx.layout(base, line)?;
-                b.ins(&Instruction::I64Load(at(l.fields[1])));
+                b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
             }
             ("length", Type::ArrayN(_, n)) => {
                 b.ins(&Instruction::Drop);
                 b.ins(&Instruction::I64Const(n as i64));
             }
-            // A `SmallArray` keeps its length in field 0, where an Array keeps its data.
             ("length", Type::SmallArray(..)) => {
                 let l = self.cx.layout(base, line)?;
-                b.ins(&Instruction::I64Load(at(l.fields[0])));
+                b.ins(&Instruction::I64Load(at(l.fields[small_array::LEN])));
             }
-            // A Map keeps the shared length of its two buffers in field 2, not 1.
             ("length", Type::Map(..)) => {
                 let l = self.cx.layout(base, line)?;
-                b.ins(&Instruction::I64Load(at(l.fields[2])));
+                b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
             }
             _ => return Ok(None),
         }
@@ -6777,11 +6777,11 @@ impl<'p> Fn_<'_, 'p> {
         let off = b.alloc(sl.size, sl.align);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(arr));
-        b.ins(&Instruction::I32Load(word_at(al.fields[0])));
+        b.ins(&Instruction::I32Load(word_at(al.fields[array::DATA])));
         b.ins(&Instruction::I32Store(word_at(off + sl.fields[0])));
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(arr));
-        b.ins(&Instruction::I64Load(at(al.fields[1])));
+        b.ins(&Instruction::I64Load(at(al.fields[array::LEN])));
         b.ins(&Instruction::I64Store(at(off + sl.fields[1])));
         // Tag -1 marks a buffer for the stream's whole life; a buffer leaves words 3-5 zero.
         for (i, v) in [(2usize, -1i64), (3, 0), (4, 0), (5, 0)] {
@@ -7327,10 +7327,10 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let data = b.local(ValType::I32);
                 b.ins(&Instruction::LocalGet(addr));
-                b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 b.ins(&Instruction::LocalSet(data));
                 b.ins(&Instruction::LocalGet(addr));
-                b.ins(&Instruction::I64Load(at(l.fields[1])));
+                b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
                 b.ins(&Instruction::LocalSet(len));
                 let stride = self.stride(&inner, line)?;
                 Walk {
@@ -7973,10 +7973,10 @@ impl<'p> Fn_<'_, 'p> {
         if n > 0 {
             self.fixed_elems(m, b, Dest::Addr(buf, 0), inner, elems, line)?;
         }
-        let to = dest.base(b, l.fields[0]);
+        let to = dest.base(b, l.fields[array::DATA]);
         b.ins(&Instruction::LocalGet(buf));
         b.ins(&Instruction::I32Store(word_at(to)));
-        for f in [l.fields[1], l.fields[2]] {
+        for f in [l.fields[array::LEN], l.fields[array::CAP]] {
             let to = dest.base(b, f);
             b.ins(&Instruction::I64Const(n as i64));
             b.ins(&Instruction::I64Store(at(to)));
@@ -8018,9 +8018,9 @@ impl<'p> Fn_<'_, 'p> {
         let off = b.alloc(l.size, l.align);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(buf));
-        b.ins(&Instruction::I32Store(word_at(off + l.fields[0])));
+        b.ins(&Instruction::I32Store(word_at(off + l.fields[array::DATA])));
         // A literal's buffer is exactly full, so the first `push` grows it.
-        for f in [l.fields[1], l.fields[2]] {
+        for f in [l.fields[array::LEN], l.fields[array::CAP]] {
             b.ins(&Instruction::LocalGet(b.base()));
             b.ins(&Instruction::I64Const(n as i64));
             b.ins(&Instruction::I64Store(at(off + f)));
@@ -8080,7 +8080,7 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalTee(hdr));
             b.ins(&Instruction::I32Const(stride));
             b.ins(&Instruction::I64Const(n as i64));
-            b.ins(&Instruction::I32Const(l.fields[3] as i32));
+            b.ins(&Instruction::I32Const(l.fields[small_array::INLINE] as i32));
             b.ins(&Instruction::Call(self.cx.rt.sa_push));
             let stale = b.local(ValType::I32);
             b.ins(&Instruction::LocalSet(stale));
@@ -8120,7 +8120,7 @@ impl<'p> Fn_<'_, 'p> {
                 let other = b.local(ValType::I32);
                 for h in [src, x] {
                     b.ins(&Instruction::LocalGet(h));
-                    b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+                    b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 }
                 b.ins(&Instruction::I32Ne);
                 b.ins(&Instruction::LocalSet(other));
@@ -8151,7 +8151,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             ("append", Some(x)) => {
                 b.ins(&Instruction::LocalGet(x));
-                b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 b.ins(&Instruction::Call(self.cx.rt.free));
             }
             _ => {}
@@ -8161,10 +8161,10 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalSet(stale));
             let (data, last) = (b.local(ValType::I32), b.local(ValType::I64));
             b.ins(&Instruction::LocalGet(src));
-            b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+            b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
             b.ins(&Instruction::LocalSet(data));
             b.ins(&Instruction::LocalGet(src));
-            b.ins(&Instruction::I64Load(at(l.fields[1])));
+            b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
             b.ins(&Instruction::I64Const(1));
             b.ins(&Instruction::I64Sub);
             b.ins(&Instruction::LocalSet(last));
@@ -8192,10 +8192,10 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         }
         let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
-        load_wrapped(b, a, l.fields[1]);
+        load_wrapped(b, a, l.fields[array::LEN]);
         b.ins(&Instruction::LocalSet(n));
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+        b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
         b.ins(&Instruction::LocalSet(data));
         let walk = if rel { ShapeWalk::Rel } else { ShapeWalk::Copy };
         self.each(m, b, walk, data, n, stride as u32, elem, line)
@@ -8274,8 +8274,8 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let (elem, len_at) = match self.cx.resolve(aty) {
-            Type::Array(elem) => (elem, 1),
-            Type::SmallArray(elem, _) => (elem, 0),
+            Type::Array(elem) => (elem, array::LEN),
+            Type::SmallArray(elem, _) => (elem, small_array::LEN),
             _ => return unsupported(&format!("`pop` on `{aty}`"), line),
         };
         let elem = *elem;
@@ -8338,8 +8338,8 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         // An `Array` keeps its pointer first, a `SmallArray` its length.
         let len_at = match self.cx.resolve(aty) {
-            Type::Array(_) => 1,
-            Type::SmallArray(..) => 0,
+            Type::Array(_) => array::LEN,
+            Type::SmallArray(..) => small_array::LEN,
             _ => return unsupported(&format!("`swapRemove` on `{aty}`"), line),
         };
         let al = self.cx.layout(aty, line)?;
@@ -8731,10 +8731,10 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(inner, line)?;
                 let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[1]);
+                load_wrapped(b, a, l.fields[array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 b.ins(&Instruction::LocalSet(data));
                 self.each(m, b, ShapeWalk::Hold, data, n, stride, inner, line)
             }
@@ -8742,7 +8742,7 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(inner, line)?;
                 let n = b.local(ValType::I32);
-                load_wrapped(b, a, l.fields[0]);
+                load_wrapped(b, a, l.fields[small_array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 let base = self.sa_base(b, a, &t, line)?;
                 self.each(m, b, ShapeWalk::Hold, base, n, stride, inner, line)
@@ -8759,10 +8759,10 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(vt, line)?;
                 let (n, buf) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[2]);
+                load_wrapped(b, a, l.fields[map::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[1])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[map::VALS])));
                 b.ins(&Instruction::LocalSet(buf));
                 self.each(m, b, ShapeWalk::Hold, buf, n, stride, vt, line)
             }
@@ -8842,25 +8842,25 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let (n, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[1]);
+                load_wrapped(b, a, l.fields[array::LEN]);
                 b.ins(&Instruction::LocalTee(n));
                 b.ins(&Instruction::I32Const(stride as i32));
                 b.ins(&Instruction::I32Mul);
                 b.ins(&Instruction::LocalSet(bytes));
                 let src = b.local(ValType::I32);
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 b.ins(&Instruction::LocalSet(src));
                 let nb = self.dup_buf(b, src, bytes, bytes);
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(nb));
-                b.ins(&Instruction::I32Store(word_at(l.fields[0])));
+                b.ins(&Instruction::I32Store(word_at(l.fields[array::DATA])));
                 // The copy's capacity is its length: a copy is a fresh buffer,
                 // and the room the original had spare is not part of its value.
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I64Load(at(l.fields[1])));
-                b.ins(&Instruction::I64Store(at(l.fields[2])));
+                b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
+                b.ins(&Instruction::I64Store(at(l.fields[array::CAP])));
                 self.each(m, b, ShapeWalk::Copy, nb, n, stride, &inner, line)
             }
             // A `SmallArray<T, N>` that has not spilled owns no buffer, so the
@@ -8869,24 +8869,24 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let (n, base) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[0]);
+                load_wrapped(b, a, l.fields[small_array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 // Inline while `cap == N`; the data pointer is live otherwise.
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Const(l.fields[3] as i32));
+                b.ins(&Instruction::I32Const(l.fields[small_array::INLINE] as i32));
                 b.ins(&Instruction::I32Add);
                 b.ins(&Instruction::LocalSet(base));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I64Load(at(l.fields[1])));
+                b.ins(&Instruction::I64Load(at(l.fields[small_array::CAP])));
                 b.ins(&Instruction::I64Const(cap_n as i64));
                 b.ins(&Instruction::I64Ne);
                 b.ins(&Instruction::If(BlockType::Empty));
                 self.depth += 1;
                 let (src, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[2])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[small_array::DATA])));
                 b.ins(&Instruction::LocalSet(src));
-                load_wrapped(b, a, l.fields[1]);
+                load_wrapped(b, a, l.fields[small_array::CAP]);
                 b.ins(&Instruction::I32Const(stride as i32));
                 b.ins(&Instruction::I32Mul);
                 b.ins(&Instruction::LocalSet(bytes));
@@ -8898,7 +8898,7 @@ impl<'p> Fn_<'_, 'p> {
                 let nb = self.dup_buf(b, src, live, bytes);
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(nb));
-                b.ins(&Instruction::I32Store(word_at(l.fields[2])));
+                b.ins(&Instruction::I32Store(word_at(l.fields[small_array::DATA])));
                 b.ins(&Instruction::LocalGet(nb));
                 b.ins(&Instruction::LocalSet(base));
                 self.depth -= 1;
@@ -8912,22 +8912,22 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(ty, line)?;
                 let vstride = self.stride(&vt, line)?;
                 let (n, cap) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[2]);
+                load_wrapped(b, a, l.fields[map::LEN]);
                 b.ins(&Instruction::LocalSet(n));
-                load_wrapped(b, a, l.fields[3]);
+                load_wrapped(b, a, l.fields[map::CAP]);
                 b.ins(&Instruction::LocalSet(cap));
                 let kstride = mk.stride() as u32;
-                for (i, (stride, elem)) in [(kstride, Type::Str), (vstride, (*vt).clone())]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (col, stride, elem) in [
+                    (map::KEYS, kstride, Type::Str),
+                    (map::VALS, vstride, (*vt).clone()),
+                ] {
                     let (src, live, room) = (
                         b.local(ValType::I32),
                         b.local(ValType::I32),
                         b.local(ValType::I32),
                     );
                     b.ins(&Instruction::LocalGet(a));
-                    b.ins(&Instruction::I32Load(word_at(l.fields[i])));
+                    b.ins(&Instruction::I32Load(word_at(l.fields[col])));
                     b.ins(&Instruction::LocalSet(src));
                     b.ins(&Instruction::LocalGet(n));
                     b.ins(&Instruction::I32Const(stride as i32));
@@ -8940,8 +8940,8 @@ impl<'p> Fn_<'_, 'p> {
                     let nb = self.dup_buf(b, src, live, room);
                     b.ins(&Instruction::LocalGet(a));
                     b.ins(&Instruction::LocalGet(nb));
-                    b.ins(&Instruction::I32Store(word_at(l.fields[i])));
-                    if i == 1 || mk == MapKey::Str {
+                    b.ins(&Instruction::I32Store(word_at(l.fields[col])));
+                    if col == map::VALS || mk == MapKey::Str {
                         self.each(m, b, ShapeWalk::Copy, nb, n, stride, &elem, line)?;
                     }
                 }
@@ -8949,7 +8949,7 @@ impl<'p> Fn_<'_, 'p> {
                 // copy keeps capacity and order. `cap * 2` buckets of 8 bytes.
                 let (isrc, ibytes) = (b.local(ValType::I32), b.local(ValType::I32));
                 b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[4])));
+                b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
                 b.ins(&Instruction::LocalSet(isrc));
                 b.ins(&Instruction::LocalGet(cap));
                 b.ins(&Instruction::I32Const(16));
@@ -8958,7 +8958,7 @@ impl<'p> Fn_<'_, 'p> {
                 let ib = self.dup_buf(b, isrc, ibytes, ibytes);
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(ib));
-                b.ins(&Instruction::I32Store(word_at(l.fields[4])));
+                b.ins(&Instruction::I32Store(word_at(l.fields[map::IDX])));
                 Ok(())
             }
             Type::Record(_) => {
@@ -9523,9 +9523,9 @@ impl<'p> Fn_<'_, 'p> {
         let al = self.cx.layout(&bytes, line)?;
         let (wdata, wlen) = (b.local(ValType::I32), b.local(ValType::I32));
         b.ins(&Instruction::LocalGet(wsrc));
-        b.ins(&Instruction::I32Load(word_at(al.fields[0])));
+        b.ins(&Instruction::I32Load(word_at(al.fields[array::DATA])));
         b.ins(&Instruction::LocalSet(wdata));
-        load_wrapped(b, wsrc, al.fields[1]);
+        load_wrapped(b, wsrc, al.fields[array::LEN]);
         b.ins(&Instruction::LocalSet(wlen));
         let n = b.local(ValType::I64);
         self.core_val(m, b, count, &Type::Int, line)?;
@@ -9536,13 +9536,13 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(3));
         b.ins(&Instruction::LocalGet(wlen));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
-        load_wrapped(b, hdr, l.fields[2]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalGet(wdata));
         b.ins(&Instruction::I64ExtendI32U);
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[4])));
-        load_wrapped(b, hdr, l.fields[3]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        load_wrapped(b, hdr, l.fields[map::CAP]);
         b.ins(&Instruction::Call(self.cx.rt.map_find));
         b.ins(&Instruction::LocalSet(idx));
         b.ins(&Instruction::LocalGet(idx));
@@ -9576,8 +9576,8 @@ impl<'p> Fn_<'_, 'p> {
         // The probe found no entry and the key is ours, so it is stored, not copied.
         self.map_reserve(b, hdr, &l, 8, MapKey::Str);
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
-        load_wrapped(b, hdr, l.fields[2]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalTee(idx));
         b.ins(&Instruction::I32Const(4));
         b.ins(&Instruction::I32Mul);
@@ -9587,10 +9587,10 @@ impl<'p> Fn_<'_, 'p> {
         self.map_put(b, hdr, &l, idx, MapKey::Str);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[2])));
+        b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Add);
-        b.ins(&Instruction::I64Store(at(l.fields[2])));
+        b.ins(&Instruction::I64Store(at(l.fields[map::LEN])));
         self.map_val_addr(b, hdr, &l, idx, 8);
         b.ins(&Instruction::LocalGet(n));
         b.ins(&Instruction::I64Store(at(0)));
@@ -9642,8 +9642,8 @@ impl<'p> Fn_<'_, 'p> {
         // packed keys are stored by value, never dup'd or freed.
         self.map_reserve(b, hdr, &l, 8, mk);
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
-        load_wrapped(b, hdr, l.fields[2]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalTee(idx));
         b.ins(&Instruction::I32Const(mk.stride()));
         b.ins(&Instruction::I32Mul);
@@ -9666,10 +9666,10 @@ impl<'p> Fn_<'_, 'p> {
         self.map_put(b, hdr, &l, idx, mk);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[2])));
+        b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Add);
-        b.ins(&Instruction::I64Store(at(l.fields[2])));
+        b.ins(&Instruction::I64Store(at(l.fields[map::LEN])));
         self.map_val_addr(b, hdr, &l, idx, 8);
         b.ins(&Instruction::LocalGet(n));
         b.ins(&Instruction::I64Store(at(0)));
@@ -9749,8 +9749,8 @@ impl<'p> Fn_<'_, 'p> {
         self.map_reserve(b, hdr, l, esz, mk);
         // keys[len] = k, and the new entry's index IS the old length.
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
-        load_wrapped(b, hdr, l.fields[2]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalTee(idx));
         b.ins(&Instruction::I32Const(mk.stride()));
         b.ins(&Instruction::I32Mul);
@@ -9774,10 +9774,10 @@ impl<'p> Fn_<'_, 'p> {
         self.map_put(b, hdr, l, idx, mk);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[2])));
+        b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Add);
-        b.ins(&Instruction::I64Store(at(l.fields[2])));
+        b.ins(&Instruction::I64Store(at(l.fields[map::LEN])));
         // Hit: the map keeps its key, so it frees the surplus one. If `drop_old`, the old
         // value is released too; no reserve ran here, so `vals` still holds it.
         b.ins(&Instruction::Else);
@@ -9819,15 +9819,15 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(kind));
         b.ins(&Instruction::I32Const(klen));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
-        load_wrapped(b, hdr, l.fields[2]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalGet(k));
         if mk != MapKey::I64 {
             b.ins(&Instruction::I64ExtendI32U);
         }
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[4])));
-        load_wrapped(b, hdr, l.fields[3]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        load_wrapped(b, hdr, l.fields[map::CAP]);
         b.ins(&Instruction::Call(self.cx.rt.map_find));
         b.ins(&Instruction::LocalSet(idx));
     }
@@ -9839,10 +9839,10 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(kind));
         b.ins(&Instruction::I32Const(klen));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[0])));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[4])));
-        load_wrapped(b, hdr, l.fields[3]);
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        load_wrapped(b, hdr, l.fields[map::CAP]);
         b.ins(&Instruction::I32Const(2));
         b.ins(&Instruction::I32Mul);
         b.ins(&Instruction::LocalGet(idx));
@@ -9908,7 +9908,7 @@ impl<'p> Fn_<'_, 'p> {
 
     fn map_val_addr(&mut self, b: &mut Frame, hdr: u32, l: &Layout, idx: u32, esz: i32) {
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[1])));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::VALS])));
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32Const(esz));
         b.ins(&Instruction::I32Mul);
@@ -9919,11 +9919,11 @@ impl<'p> Fn_<'_, 'p> {
     /// index. The `len + 1 > cap` test stays inline so an insert that fits makes no call.
     fn map_reserve(&mut self, b: &mut Frame, hdr: u32, l: &Layout, esz: i32, mk: MapKey) {
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[2])));
+        b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Add);
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[3])));
+        b.ins(&Instruction::I64Load(at(l.fields[map::CAP])));
         b.ins(&Instruction::I64GtS);
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
@@ -10318,7 +10318,7 @@ impl<'p> Fn_<'_, 'p> {
         let aty = Type::Array(key_t);
         let al = self.cx.layout(&aty, line)?;
         let (len, buf) = (b.local(ValType::I32), b.local(ValType::I32));
-        load_wrapped(b, hdr, l.fields[2]);
+        load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalSet(len));
         let (kind, klen) = mk.kind();
         b.ins(&Instruction::I32Const(kind));
@@ -10332,8 +10332,10 @@ impl<'p> Fn_<'_, 'p> {
         let off = b.alloc(al.size, al.align);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(buf));
-        b.ins(&Instruction::I32Store(word_at(off + al.fields[0])));
-        for f in [al.fields[1], al.fields[2]] {
+        b.ins(&Instruction::I32Store(word_at(
+            off + al.fields[array::DATA],
+        )));
+        for f in [al.fields[array::LEN], al.fields[array::CAP]] {
             b.ins(&Instruction::LocalGet(b.base()));
             b.ins(&Instruction::LocalGet(len));
             b.ins(&Instruction::I64ExtendI32U);
@@ -10374,9 +10376,9 @@ impl<'p> Fn_<'_, 'p> {
         // own nothing. Nothing aliases the entry, because `keys()` copies. No `region`
         // check: the arena refuses `String` keys, and a map built in one holds buffers
         // the arena never had.
-        let mut cols = vec![(l.fields[1], esz, val.as_ref().clone())];
+        let mut cols = vec![(l.fields[map::VALS], esz, val.as_ref().clone())];
         if mk == MapKey::Str {
-            cols.insert(0, (l.fields[0], 4i32, Type::Str));
+            cols.insert(0, (l.fields[map::KEYS], 4i32, Type::Str));
         }
         for (field, stride, ety) in cols {
             let a = b.local(ValType::I32);
@@ -10408,13 +10410,13 @@ impl<'p> Fn_<'_, 'p> {
 /// Writes the inline state of a `SmallArray<T, N>` header at `dest`: `len`, `cap == n`
 /// and a null `data`.
 fn sa_head(b: &mut Frame, dest: Dest, l: &Layout, len: usize, n: usize) {
-    let to = dest.base(b, l.fields[0]);
+    let to = dest.base(b, l.fields[small_array::LEN]);
     b.ins(&Instruction::I64Const(len as i64));
     b.ins(&Instruction::I64Store(at(to)));
-    let to = dest.base(b, l.fields[1]);
+    let to = dest.base(b, l.fields[small_array::CAP]);
     b.ins(&Instruction::I64Const(n as i64));
     b.ins(&Instruction::I64Store(at(to)));
-    let to = dest.base(b, l.fields[2]);
+    let to = dest.base(b, l.fields[small_array::DATA]);
     b.ins(&Instruction::I32Const(0));
     b.ins(&Instruction::I32Store(word_at(to)));
 }
@@ -10435,21 +10437,21 @@ impl<'p> Fn_<'_, 'p> {
             b.local(ValType::I32),
         );
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[0])));
+        b.ins(&Instruction::I64Load(at(l.fields[small_array::LEN])));
         b.ins(&Instruction::LocalSet(len));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I64Load(at(l.fields[1])));
+        b.ins(&Instruction::I64Load(at(l.fields[small_array::CAP])));
         b.ins(&Instruction::LocalSet(cap));
         b.ins(&Instruction::LocalGet(cap));
         b.ins(&Instruction::I64Const(n as i64));
         b.ins(&Instruction::I64Eq);
         b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Const(l.fields[3] as i32));
+        b.ins(&Instruction::I32Const(l.fields[small_array::INLINE] as i32));
         b.ins(&Instruction::I32Add);
         b.ins(&Instruction::Else);
         b.ins(&Instruction::LocalGet(hdr));
-        b.ins(&Instruction::I32Load(word_at(l.fields[2])));
+        b.ins(&Instruction::I32Load(word_at(l.fields[small_array::DATA])));
         b.ins(&Instruction::End);
         b.ins(&Instruction::LocalSet(base));
         (len, cap, base)
@@ -10476,7 +10478,7 @@ impl<'p> Fn_<'_, 'p> {
         let off = b.alloc(l.size, l.align);
         sa_head(b, Dest::Slot(off), &l, len, n);
         if len > 0 {
-            b.slot(off + l.fields[3]);
+            b.slot(off + l.fields[small_array::INLINE]);
             b.ins(&Instruction::LocalGet(src));
             b.copy(self.extent(inner, len, line)?);
         }
@@ -10500,7 +10502,14 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let l = self.cx.layout(ty, line)?;
         sa_head(b, dest, &l, parts.len(), n);
-        self.fixed_elems(m, b, dest.at(l.fields[3]), inner, parts, line)
+        self.fixed_elems(
+            m,
+            b,
+            dest.at(l.fields[small_array::INLINE]),
+            inner,
+            parts,
+            line,
+        )
     }
 
     /// The layout of the `SmallArray` at header address `hdr`, and a walk over its live slots.
@@ -10563,8 +10572,10 @@ impl<'p> Fn_<'_, 'p> {
         let off = b.alloc(al.size, al.align);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(buf));
-        b.ins(&Instruction::I32Store(word_at(off + al.fields[0])));
-        for f in [al.fields[1], al.fields[2]] {
+        b.ins(&Instruction::I32Store(word_at(
+            off + al.fields[array::DATA],
+        )));
+        for f in [al.fields[array::LEN], al.fields[array::CAP]] {
             b.ins(&Instruction::LocalGet(b.base()));
             b.ins(&Instruction::LocalGet(len));
             b.ins(&Instruction::I64Store(at(off + f)));
@@ -10882,20 +10893,37 @@ impl Rt {
     }
 }
 
-/// A string literal as the data segment holds it: the `{ len, cap }` header, the bytes, and the
-/// NUL. An all-ones `cap` marks it static. A run-time empty `String` has `cap` 0, so 0 cannot be
-/// the mark.
+/// A string literal as the data segment holds it: the header, the bytes, and the NUL. An
+/// all-ones `cap` marks it static. A run-time empty `String` has `cap` 0, so 0 cannot be the
+/// mark.
 fn literal(s: &str) -> Vec<u8> {
-    let mut bytes = (s.len() as u32).to_le_bytes().to_vec();
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    let mut bytes = Vec::with_capacity(SHDR as usize + s.len() + 1);
+    bytes.resize(SHDR as usize, 0);
+    for (field, v) in [(string::LEN, s.len() as u32), (string::CAP, u32::MAX)] {
+        let at = 4 * field;
+        bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
     bytes.extend_from_slice(s.as_bytes());
     bytes.push(0);
     bytes
 }
 
-/// Size of the `{ i32 len, i32 cap }` header in front of every `String`'s bytes.
-/// An all-ones `cap` marks a data-segment literal, which a drop site must not free.
-const SHDR: u32 = 8;
+/// Size of the header in front of every `String`'s bytes: `std/strings` declares its fields,
+/// each a 4-byte word. An all-ones `cap` marks a data-segment literal, which a drop site must
+/// not free.
+const SHDR: u32 = {
+    let mut i = 0;
+    while i < string::PARTS.len() {
+        assert!(matches!(string::PARTS[i], LayoutPart::U32));
+        i += 1;
+    }
+    4 * string::PARTS.len() as u32
+};
+
+/// The word of a String's header that holds `field`, from the header's address.
+fn str_word(field: usize) -> MemArg {
+    word_at(4 * field as u32)
+}
 
 /// How many `region` scopes may be open at once; the language owns the number.
 use vyrn_frontend::trap::REGION_MAX;
@@ -10906,8 +10934,8 @@ use vyrn_frontend::trap::REGION_MAX;
 /// allocation to the open region's arena. See [`Fn_::arena_route`] and `std/runtime.vyrn`.
 const ARENA_ON: u32 = 476;
 
-/// Replace a `String` pointer on the stack with the address of its header.
-/// [`word`] then reads `len` and [`cap_at`] reads `cap`.
+/// Replace a `String` pointer on the stack with the address of its header, which
+/// [`str_word`] reads.
 fn str_hdr(b: &mut Frame) {
     b.ins(&Instruction::I32Const(SHDR as i32));
     b.ins(&Instruction::I32Sub);
@@ -10916,7 +10944,7 @@ fn str_hdr(b: &mut Frame) {
 /// Replace a `String` pointer on the stack with its byte length.
 fn str_len(b: &mut Frame) {
     str_hdr(b);
-    b.ins(&Instruction::I32Load(word()));
+    b.ins(&Instruction::I32Load(str_word(string::LEN)));
 }
 
 fn byte() -> MemArg {
@@ -10934,12 +10962,6 @@ fn tag_eq(b: &mut Frame, a: u32, tag: i64) {
 
 fn word() -> MemArg {
     word_at(0)
-}
-
-/// The `cap` word of a String's `{ len, cap }` header. Named so an offset of 0 where 4 was
-/// meant cannot pass silently.
-fn cap_at() -> MemArg {
-    word_at(4)
 }
 
 fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
@@ -14947,7 +14969,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let Ok(Repr::Agg(l)) = self.cx.repr(ty, 0) else {
                     return None;
                 };
-                let off = l.fields[3] + self.stride(&inner, 0).ok()? * at as u32;
+                let off = l.fields[small_array::INLINE] + self.stride(&inner, 0).ok()? * at as u32;
                 (*inner, off, PartIn::Parent)
             }
             _ => return None,

@@ -12,6 +12,7 @@ pub mod wasm;
 use std::collections::HashMap;
 
 use vyrn_frontend::ast::*;
+use vyrn_frontend::prelude::{layouts, LayoutPart};
 use vyrn_frontend::types::solve_param;
 
 use layout::{Leaf, Shape};
@@ -674,8 +675,7 @@ pub(crate) fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::Str | Type::Logger | Type::Task(_) => leaf(Leaf::Ptr),
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
-        // `{ ptr data, i64 len, i64 cap }`.
-        Type::Array(_) => st(vec![leaf(Leaf::Ptr), leaf(Leaf::I64), leaf(Leaf::I64)]),
+        Type::Array(_) => header(layouts::array::PARTS, Shape::Void),
         // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
         // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
         // read position. Otherwise it is a step: `tag`/`pay` are a `fn` value,
@@ -684,25 +684,12 @@ pub(crate) fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // `&s + 16` and `&s + 32` are those values. Nothing reads a field whose
         // variant it has not tested.
         Type::Stream(_) => st([vec![leaf(Leaf::Ptr)], words(5)].concat()),
-        // `{ ptr keys, ptr values, i64 len, i64 cap, ptr idx }`: two parallel
-        // buffers sharing one length and capacity; `idx` is `cap * 2` `i64` hash
-        // buckets.
-        Type::Map(..) => st(vec![
-            leaf(Leaf::Ptr),
-            leaf(Leaf::Ptr),
-            leaf(Leaf::I64),
-            leaf(Leaf::I64),
-            leaf(Leaf::Ptr),
-        ]),
+        Type::Map(..) => header(layouts::map::PARTS, Shape::Void),
         Type::ArrayN(inner, n) => Shape::Array(*n, Box::new(shape_of(inner, types))),
-        // `{ i64 len, i64 cap, ptr data, [N x T] inline }`: `cap == N` means
-        // inline, `cap > N` spilled onto `data`.
-        Type::SmallArray(inner, n) => st(vec![
-            leaf(Leaf::I64),
-            leaf(Leaf::I64),
-            leaf(Leaf::Ptr),
+        Type::SmallArray(inner, n) => header(
+            layouts::small_array::PARTS,
             Shape::Array(*n, Box::new(shape_of(inner, types))),
-        ]),
+        ),
         Type::Record(fields) => st(in_layout_order(fields, types)
             .into_iter()
             .map(|(_, s)| s)
@@ -735,6 +722,21 @@ pub(crate) fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // `lazy T` field, so the `Lazy` arm is unreachable.
         Type::Fn(..) | Type::Lazy(_) => st(words(2)),
     }
+}
+
+/// The shape of a built-in type's header: its declared `parts` in order, the
+/// type's inline elements (`inline`) where a part says so.
+fn header(parts: &[LayoutPart], mut inline: Shape) -> Shape {
+    Shape::Struct(
+        (parts.iter())
+            .map(|p| match p {
+                LayoutPart::Ptr => Shape::Leaf(Leaf::Ptr),
+                LayoutPart::U32 => Shape::Leaf(Leaf::I32),
+                LayoutPart::I64 => Shape::Leaf(Leaf::I64),
+                LayoutPart::Inline => std::mem::replace(&mut inline, Shape::Void),
+            })
+            .collect(),
+    )
 }
 
 /// A record's fields with their shapes, in memory order: descending alignment, then name.

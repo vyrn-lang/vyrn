@@ -1245,7 +1245,7 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
             if !src.contains(&spelled) {
                 return false;
             }
-            let Ok(tokens) = crate::lexer::lex(&src) else {
+            let Ok(tokens) = crate::lexer::lex_imported(&src) else {
                 return false;
             };
             let (program, ..) = crate::parser::parse_imported(tokens, true);
@@ -3014,7 +3014,12 @@ fn module_parse(
         return Ok(p);
     }
     let _p = crate::prof::phase("parse");
-    let tokens = lexer::lex(text).map_err(|d| vec![in_module(d, key, root_key)])?;
+    let lex = if is_root {
+        lexer::lex
+    } else {
+        lexer::lex_imported
+    };
+    let tokens = lex(text).map_err(|d| vec![in_module(d, key, root_key)])?;
     let in_key = |errors: Vec<Diagnostic>| -> Vec<Diagnostic> {
         (errors.into_iter())
             .map(|d| in_module(d, key, root_key))
@@ -3153,7 +3158,7 @@ fn interface_parse(
         let why = format!("internal error: the interface of `{key}` does not match the module");
         in_key(vec![Diagnostic::error(0, 0, "load", why)])
     };
-    let tokens = lexer::lex(&interface.text).map_err(|d| in_key(vec![d]))?;
+    let tokens = lexer::lex_imported(&interface.text).map_err(|d| in_key(vec![d]))?;
     let (mut program, errors) = parser::parse_answered(tokens, &interface.answers);
     if !errors.is_empty() {
         return Err(in_key(errors));
@@ -7418,16 +7423,40 @@ fn home_mentions(modules: &[Module]) -> (Vec<&'static str>, Vec<String>) {
 }
 
 /// Whether the module source `text` exports a function one of `names` names.
-/// A text that does not lex exports none; its load reports why.
+/// A text that does not lex exports none; its load reports why. It lexes only
+/// a text that spells `export`, `fn` and a name with only blanks and `//`
+/// comments between, as those tokens lex from, so a name in a comment or a
+/// longer word does not cost a lex.
 fn exports_any(text: &str, names: &[String]) -> bool {
-    if !names.iter().any(|n| text.contains(n.as_str())) {
+    // `s` past its leading blanks and comments.
+    fn trivia(mut s: &str) -> &str {
+        loop {
+            s = s.trim_start();
+            match s.strip_prefix("//") {
+                Some(c) => s = c.split_once('\n').map_or("", |(_, rest)| rest),
+                None => return s,
+            }
+        }
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let spelled = text.match_indices("export").any(|(at, w)| {
+        let Some(rest) = trivia(&text[at + w.len()..]).strip_prefix("fn") else {
+            return false;
+        };
+        let rest = trivia(rest);
+        (names.iter()).any(|n| {
+            rest.strip_prefix(n.as_str())
+                .is_some_and(|r| !r.starts_with(word))
+        })
+    });
+    if !spelled {
         return false;
     }
-    let Ok(tokens) = lexer::lex(text) else {
+    let Ok(tokens) = lexer::lex_imported(text) else {
         return false;
     };
     (tokens.windows(3)).any(|w| match (&w[0].tok, &w[1].tok, &w[2].tok) {
-        (lexer::Tok::Export, lexer::Tok::Fn, lexer::Tok::Ident(n)) => names.contains(n),
+        (lexer::Tok::Export, lexer::Tok::Fn, lexer::Tok::Ident(n)) => names.iter().any(|x| n == x),
         _ => false,
     })
 }
@@ -8854,6 +8883,20 @@ mod tests {
         assert!(mentions(r#"return vyrn"let \{a} = \{toJson(b)}""#));
         assert!(mentions(r#"return vyrn"let x = \{name("v\{n}")}""#));
         assert!(mentions(r#"return "let \{a}""#));
+    }
+
+    #[test]
+    fn an_export_is_found_past_comments_and_a_comment_exports_nothing() {
+        let names = ["field".to_string()];
+        assert!(exports_any("export // a\n  fn\n// b\nfield(", &names));
+        assert!(!exports_any(
+            "// export fn field\nexport fn fields() {}",
+            &names
+        ));
+        assert!(!exports_any(
+            "/// An export of a field.\nfn field() {}",
+            &names
+        ));
     }
 
     /// A result of `source` alone, as a cache entry holds it.

@@ -209,9 +209,10 @@ Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
 // effects a call has. Its name is no DeclName, so it answers to no method spelling: the
 // module that declares a builtin's method (std/arrays) still calls the builtin.
 Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params Ret? ('where' Expr)? Effects? ';'?
-// A type the compiler supplies: its spelling, layout and operations are the compiler's,
-// and the module that declares it is its home (`T.f` reaches that module's exports).
-IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName ('<' list TName sep ',' until '>' Close)? ';'?
+// A type the compiler supplies: its spelling and operations are the compiler's, and the
+// module that declares it is its home (`T.f` reaches that module's exports). Its fields,
+// where it states them, are its run-time layout in declared order.
+IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName ('<' list TName sep ',' until '>' Close)? RecordBody? ';'?
 Effects = &('effects' ident) 'effects' Ident (&(',' ident) ',' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody

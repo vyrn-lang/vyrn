@@ -1075,7 +1075,7 @@ impl<'t> Recognizer<'t> {
             [Token {
                 tok: Tok::Ident(name),
                 ..
-            }] => name.clone(),
+            }] => name.to_string(),
             toks => parser::type_text(toks, self.cx.answers),
         }
     }
