@@ -10,7 +10,7 @@
 
 import {
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, fieldAt, ioTable, utf8Table, site,
+    addr, adopt, fieldAt, load32At, load64At, store32At, store64At, ioTable, utf8Table, site,
     procExit,
     fdWrite, fdRead, fdClose, pathOpen, pathRename, fdSync, fdPrestatGet, argsSizesGet, argsGet,
     environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
@@ -546,8 +546,8 @@ export fn strNew(len: Int32, cap: Int32) -> Int32 {
 /// `concat`: `a + b` as a fresh String of exact size; the second copy carries
 /// `b`'s NUL.
 export fn strConcat(a: Int32, b: Int32) -> Int32 {
-    let la = Int32(load32(fieldAt(a, "String.len")))
-    let lb = Int32(load32(fieldAt(b, "String.len")))
+    let la = Int32(load32At(a, "String.len"))
+    let lb = Int32(load32At(b, "String.len"))
     let r = strNew(la + lb, la + lb)
     copy(r, a, la)
     copy(r + la, b, lb + 1)
@@ -563,11 +563,11 @@ export fn strConcat(a: Int32, b: Int32) -> Int32 {
 /// copy O(N) bytes. The grow is `strNew`, `copy`, `free`: a doubling always
 /// leaves its size class, so an in-place realloc would never hit.
 export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
-    let vlen = Int32(load32(fieldAt(v, "String.len")))
-    let len = Int32(load32(fieldAt(p, "String.len")))
+    let vlen = Int32(load32At(v, "String.len"))
+    let len = Int32(load32At(p, "String.len"))
     let mut q = p
     let mut cap: Int32 = 0
-    if Int32(load32(own)) == 0 || Int32(load32(fieldAt(p, "String.cap"))) == -1 {
+    if Int32(load32(own)) == 0 || Int32(load32At(p, "String.cap")) == -1 {
         cap = len + vlen
         if UInt32(cap) < 32 {
             cap = 32
@@ -576,7 +576,7 @@ export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
         copy(q, p, len)
         store32(own, 1)
     } else {
-        cap = Int32(load32(fieldAt(p, "String.cap")))
+        cap = Int32(load32At(p, "String.cap"))
     }
     let need = len + vlen
     if UInt32(need) > UInt32(cap) {
@@ -591,7 +591,7 @@ export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
     }
     // The operand's bytes and its NUL over the old terminator.
     copy(q + len, v, vlen + 1)
-    store32(fieldAt(q, "String.len"), UInt32(need))
+    store32At(q, "String.len", UInt32(need))
     return q
 }
 
@@ -785,8 +785,8 @@ export fn mapReindex(kind: Int32, klen: Int32, keys: Int32, len: Int32, idx: Int
 /// index is rebuilt, because `nb` changed. The emitter checks `len + 1 > cap`
 /// first, so an insert that fits pays no call.
 export fn mapReserve(kind: Int32, klen: Int32, hdr: Int32, esz: Int32) {
-    let len = Int32(load64(fieldAt(hdr, "Map.len")))
-    let cap = Int32(load64(fieldAt(hdr, "Map.cap")))
+    let len = Int32(load64At(hdr, "Map.len"))
+    let cap = Int32(load64At(hdr, "Map.cap"))
     if len + 1 <= cap {
         return
     }
@@ -797,19 +797,19 @@ export fn mapReserve(kind: Int32, klen: Int32, hdr: Int32, esz: Int32) {
     let ks = mapKeyStride(kind, klen)
     // In 64 bits: the product may not fit 32; `malloc` judges it.
     let nk = malloc(Int64(nc) * Int64(ks))
-    let ok = Int32(load32(fieldAt(hdr, "Map.keys")))
+    let ok = Int32(load32At(hdr, "Map.keys"))
     copy(nk, ok, len * ks)
     free(ok)
-    store32(fieldAt(hdr, "Map.keys"), UInt32(nk))
+    store32At(hdr, "Map.keys", UInt32(nk))
     let nv = malloc(Int64(nc) * Int64(esz))
-    let ov = Int32(load32(fieldAt(hdr, "Map.vals")))
+    let ov = Int32(load32At(hdr, "Map.vals"))
     copy(nv, ov, len * esz)
     free(ov)
-    store32(fieldAt(hdr, "Map.vals"), UInt32(nv))
-    store64(fieldAt(hdr, "Map.cap"), UInt64(Int64(nc)))
+    store32At(hdr, "Map.vals", UInt32(nv))
+    store64At(hdr, "Map.cap", UInt64(Int64(nc)))
     let ni = malloc(Int64(nc) * 16)
-    free(Int32(load32(fieldAt(hdr, "Map.idx"))))
-    store32(fieldAt(hdr, "Map.idx"), UInt32(ni))
+    free(Int32(load32At(hdr, "Map.idx")))
+    store32At(hdr, "Map.idx", UInt32(ni))
     mapReindex(kind, klen, nk, len, ni, nc * 2)
 }
 
@@ -817,25 +817,25 @@ export fn mapReserve(kind: Int32, klen: Int32, hdr: Int32, esz: Int32) {
 /// columns, keeping insertion order, then rebuilds the index. The emitter
 /// releases the entry's key and value first.
 export fn mapRemoveAt(kind: Int32, klen: Int32, hdr: Int32, esz: Int32, i: Int32) {
-    let len = Int32(load64(fieldAt(hdr, "Map.len")))
+    let len = Int32(load64At(hdr, "Map.len"))
     let rest = len - i - 1
     let ks = mapKeyStride(kind, klen)
-    let kb = Int32(load32(fieldAt(hdr, "Map.keys"))) + i * ks
+    let kb = Int32(load32At(hdr, "Map.keys")) + i * ks
     copy(kb, kb + ks, rest * ks)
-    let vb = Int32(load32(fieldAt(hdr, "Map.vals"))) + i * esz
+    let vb = Int32(load32At(hdr, "Map.vals")) + i * esz
     copy(vb, vb + esz, rest * esz)
-    store64(fieldAt(hdr, "Map.len"), UInt64(Int64(len - 1)))
-    mapReindex(kind, klen, Int32(load32(fieldAt(hdr, "Map.keys"))), len - 1, Int32(load32(fieldAt(hdr, "Map.idx"))), Int32(load64(fieldAt(hdr, "Map.cap"))) * 2)
+    store64At(hdr, "Map.len", UInt64(Int64(len - 1)))
+    mapReindex(kind, klen, Int32(load32At(hdr, "Map.keys")), len - 1, Int32(load32At(hdr, "Map.idx")), Int32(load64At(hdr, "Map.cap")) * 2)
 }
 
 /// `map_keys_copy`: the key column copied into a buffer of its own. An empty
 /// map still gets a buffer, so an `Array`'s pointer is never null. The emitter
 /// dups String keys afterwards.
 export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
-    let len = Int32(load64(fieldAt(hdr, "Map.len")))
+    let len = Int32(load64At(hdr, "Map.len"))
     let ks = mapKeyStride(kind, klen)
     let buf = malloc(Int64(UInt32((len + 1) * ks)))
-    copy(buf, Int32(load32(fieldAt(hdr, "Map.keys"))), len * ks)
+    copy(buf, Int32(load32At(hdr, "Map.keys")), len * ks)
     return buf
 }
 
@@ -860,9 +860,9 @@ export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
 /// that buffer: the element expression may read the old buffer through the
 /// caller's header (`std/hash` reads `w[t - 3]` inside `w.push(..)`).
 export fn arrPush(dst: Int32, src: Int32, stride: Int32) -> Int32 {
-    let mut data = Int32(load32(fieldAt(src, "Array.data")))
-    let len = Int64(load64(fieldAt(src, "Array.len")))
-    let mut cap = Int64(load64(fieldAt(src, "Array.cap")))
+    let mut data = Int32(load32At(src, "Array.data"))
+    let len = Int64(load64At(src, "Array.len"))
+    let mut cap = Int64(load64At(src, "Array.cap"))
     let mut stale: Int32 = 0
     if len == cap {
         if cap == 0 {
@@ -875,9 +875,9 @@ export fn arrPush(dst: Int32, src: Int32, stride: Int32) -> Int32 {
         stale = data
         data = grown
     }
-    store32(fieldAt(dst, "Array.data"), UInt32(data))
-    store64(fieldAt(dst, "Array.len"), UInt64(len + 1))
-    store64(fieldAt(dst, "Array.cap"), UInt64(cap))
+    store32At(dst, "Array.data", UInt32(data))
+    store64At(dst, "Array.len", UInt64(len + 1))
+    store64At(dst, "Array.cap", UInt64(cap))
     return stale
 }
 
@@ -887,29 +887,29 @@ export fn arrPush(dst: Int32, src: Int32, stride: Int32) -> Int32 {
 /// so a `pop` below `n` stays on the heap. Returns the heap buffer the growth
 /// left, or 0 when nothing grew or the elements were inline.
 export fn saPush(hdr: Int32, stride: Int32, n: Int64, inl: Int32) -> Int32 {
-    let len = Int64(load64(fieldAt(hdr, "SmallArray.len")))
-    let cap = Int64(load64(fieldAt(hdr, "SmallArray.cap")))
+    let len = Int64(load64At(hdr, "SmallArray.len"))
+    let cap = Int64(load64At(hdr, "SmallArray.cap"))
     let mut stale: Int32 = 0
     if len == cap {
         let mut base = hdr + inl
         if cap != n {
-            base = Int32(load32(fieldAt(hdr, "SmallArray.data")))
+            base = Int32(load32At(hdr, "SmallArray.data"))
             stale = base
         }
         let grown = malloc(cap * 2 * Int64(stride))
         copy(grown, base, Int32(len) * stride)
-        store32(fieldAt(hdr, "SmallArray.data"), UInt32(grown))
-        store64(fieldAt(hdr, "SmallArray.cap"), UInt64(cap * 2))
+        store32At(hdr, "SmallArray.data", UInt32(grown))
+        store64At(hdr, "SmallArray.cap", UInt64(cap * 2))
     }
-    store64(fieldAt(hdr, "SmallArray.len"), UInt64(len + 1))
+    store64At(hdr, "SmallArray.len", UInt64(len + 1))
     return stale
 }
 
 /// `reserve`: room for `n` more elements, grown once to exactly `len + n`.
 export fn arrReserve(dst: Int32, src: Int32, stride: Int32, n: Int64) {
-    let mut data = Int32(load32(fieldAt(src, "Array.data")))
-    let len = Int64(load64(fieldAt(src, "Array.len")))
-    let mut cap = Int64(load64(fieldAt(src, "Array.cap")))
+    let mut data = Int32(load32At(src, "Array.data"))
+    let len = Int64(load64At(src, "Array.len"))
+    let mut cap = Int64(load64At(src, "Array.cap"))
     let need = len + n
     if need > cap {
         // Past the length limit `need * stride` can wrap before `malloc` sees it.
@@ -922,20 +922,20 @@ export fn arrReserve(dst: Int32, src: Int32, stride: Int32, n: Int64) {
         data = grown
         cap = need
     }
-    store32(fieldAt(dst, "Array.data"), UInt32(data))
-    store64(fieldAt(dst, "Array.len"), UInt64(len))
-    store64(fieldAt(dst, "Array.cap"), UInt64(cap))
+    store32At(dst, "Array.data", UInt32(data))
+    store64At(dst, "Array.len", UInt64(len))
+    store64At(dst, "Array.cap", UInt64(cap))
 }
 
 /// `append`: the elements of the array at `xs` after the receiver's; one growth
 /// to the larger of `cap * 2` and the need. The caller frees `xs`'s buffer, and
 /// `xs` is never the receiver, because `append` consumes it.
 export fn arrAppend(dst: Int32, src: Int32, stride: Int32, xs: Int32) {
-    let mut data = Int32(load32(fieldAt(src, "Array.data")))
-    let len = Int64(load64(fieldAt(src, "Array.len")))
-    let mut cap = Int64(load64(fieldAt(src, "Array.cap")))
-    let xdata = Int32(load32(fieldAt(xs, "Array.data")))
-    let xlen = Int64(load64(fieldAt(xs, "Array.len")))
+    let mut data = Int32(load32At(src, "Array.data"))
+    let len = Int64(load64At(src, "Array.len"))
+    let mut cap = Int64(load64At(src, "Array.cap"))
+    let xdata = Int32(load32At(xs, "Array.data"))
+    let xlen = Int64(load64At(xs, "Array.len"))
     let need = len + xlen
     if need > cap {
         let mut nc = cap * 2
@@ -949,18 +949,18 @@ export fn arrAppend(dst: Int32, src: Int32, stride: Int32, xs: Int32) {
         cap = nc
     }
     copy(data + Int32(len) * stride, xdata, Int32(xlen) * stride)
-    store32(fieldAt(dst, "Array.data"), UInt32(data))
-    store64(fieldAt(dst, "Array.len"), UInt64(need))
-    store64(fieldAt(dst, "Array.cap"), UInt64(cap))
+    store32At(dst, "Array.data", UInt32(data))
+    store64At(dst, "Array.len", UInt64(need))
+    store64At(dst, "Array.cap", UInt64(cap))
 }
 
 /// `copyFrom`: the receiver's buffer refilled with the elements at `xs`. Grows
 /// without copying the dead contents; a self-copy moves nothing.
 export fn arrCopyFrom(dst: Int32, src: Int32, stride: Int32, xs: Int32) {
-    let mut data = Int32(load32(fieldAt(src, "Array.data")))
-    let mut cap = Int64(load64(fieldAt(src, "Array.cap")))
-    let xdata = Int32(load32(fieldAt(xs, "Array.data")))
-    let xlen = Int64(load64(fieldAt(xs, "Array.len")))
+    let mut data = Int32(load32At(src, "Array.data"))
+    let mut cap = Int64(load64At(src, "Array.cap"))
+    let xdata = Int32(load32At(xs, "Array.data"))
+    let xlen = Int64(load64At(xs, "Array.len"))
     if xlen > cap {
         let grown = malloc(xlen * Int64(stride))
         free(data)
@@ -970,16 +970,16 @@ export fn arrCopyFrom(dst: Int32, src: Int32, stride: Int32, xs: Int32) {
     if xdata != data {
         copy(data, xdata, Int32(xlen) * stride)
     }
-    store32(fieldAt(dst, "Array.data"), UInt32(data))
-    store64(fieldAt(dst, "Array.len"), UInt64(xlen))
-    store64(fieldAt(dst, "Array.cap"), UInt64(cap))
+    store32At(dst, "Array.data", UInt32(data))
+    store64At(dst, "Array.len", UInt64(xlen))
+    store64At(dst, "Array.cap", UInt64(cap))
 }
 
 /// `clear`: the triple with its length zeroed; buffer and capacity are kept
 /// for the next fill.
 export fn arrClear(dst: Int32, src: Int32) {
     copy(dst, src, 24)
-    store64(fieldAt(dst, "Array.len"), 0)
+    store64At(dst, "Array.len", 0)
 }
 
 /// `bytes(s, from, to)`: the string's bytes `from..to`, copied into a fresh
@@ -988,10 +988,10 @@ export fn arrClear(dst: Int32, src: Int32) {
 /// triple's pointer is never null.
 export fn bytesOf(dst: Int32, s: Int32, from: Int64, to: Int64) {
     let n = to - from
-    store32(fieldAt(dst, "Array.data"), UInt32(malloc(n + 1)))
-    copy(Int32(load32(fieldAt(dst, "Array.data"))), s + Int32(from), Int32(n))
-    store64(fieldAt(dst, "Array.len"), UInt64(n))
-    store64(fieldAt(dst, "Array.cap"), UInt64(n))
+    store32At(dst, "Array.data", UInt32(malloc(n + 1)))
+    copy(Int32(load32At(dst, "Array.data")), s + Int32(from), Int32(n))
+    store64At(dst, "Array.len", UInt64(n))
+    store64At(dst, "Array.cap", UInt64(n))
 }
 
 /// `stringOf(s, from, to)`: the string's bytes `from..to` as a fresh String, or
@@ -999,7 +999,7 @@ export fn bytesOf(dst: Int32, s: Int32, from: Int64, to: Int64) {
 /// `0 <= from <= to <= s.byteLength`. Cut at character boundaries, valid UTF-8
 /// with no NUL stays so, so the copy runs no check.
 export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
-    let n = Int64(load32(fieldAt(s, "String.len")))
+    let n = Int64(load32At(s, "String.len"))
     if from < n && (load8(s + Int32(from)) & 192) == 128 {
         return None
     }
@@ -1098,7 +1098,7 @@ export fn writeAll(fd: Int32, p: Int32, n: Int32) -> Int32 {
 /// `print_str`: the bytes, then a newline.
 export fn printStr(s: Int32) {
     let base = heapBase()
-    writeAll(1, s, Int32(load32(fieldAt(s, "String.len"))))
+    writeAll(1, s, Int32(load32At(s, "String.len")))
     store8(base + 8692, '\n')
     writeAll(1, base + 8692, 1)
 }
@@ -1221,9 +1221,9 @@ fn argsAt(dest: Int32) {
     if UInt32(cnt) > 1 {
         n = cnt - 1
     }
-    store32(fieldAt(dest, "Array.data"), UInt32(ptrs))
-    store64(fieldAt(dest, "Array.len"), UInt64(Int64(n)))
-    store64(fieldAt(dest, "Array.cap"), UInt64(Int64(n)))
+    store32At(dest, "Array.data", UInt32(ptrs))
+    store64At(dest, "Array.len", UInt64(Int64(n)))
+    store64At(dest, "Array.cap", UInt64(Int64(n)))
 }
 
 /// `args()`: `argsAt` writes the triple over the empty one.
@@ -1309,7 +1309,7 @@ export fn readLineV() -> Option<String> {
         len = len - 1
     }
     store8(buf + len, 0)
-    store32(fieldAt(buf, "String.len"), UInt32(len))
+    store32At(buf, "String.len", UInt32(len))
     if nul || !utf8Valid(buf, len, utf8Table()) {
         free(fieldAt(buf, "String.len"))
         return None
@@ -1468,8 +1468,8 @@ fn readFileAt(path: Int32) -> Result<Int64, Int64> {
         return Err(ioErr(0, path))
     }
     let len = Int32(load32(heapBase() + 8684))
-    store32(fieldAt(buf, "String.len"), UInt32(len))
-    store32(fieldAt(buf, "String.cap"), UInt32(len))
+    store32At(buf, "String.len", UInt32(len))
+    store32At(buf, "String.cap", UInt32(len))
     return readFileFrom(path, buf, len)
 }
 
@@ -1488,9 +1488,9 @@ fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
 /// because a sum's payload is one word.
 fn bytesBox(buf: Int32, len: Int32) -> Result<Int64, Int64> {
     let boxed = malloc(24)
-    store32(fieldAt(boxed, "Array.data"), UInt32(buf))
-    store64(fieldAt(boxed, "Array.len"), UInt64(UInt32(len)))
-    store64(fieldAt(boxed, "Array.cap"), UInt64(UInt32(len)))
+    store32At(boxed, "Array.data", UInt32(buf))
+    store64At(boxed, "Array.len", UInt64(UInt32(len)))
+    store64At(boxed, "Array.cap", UInt64(UInt32(len)))
     return Ok(Int64(UInt32(boxed)))
 }
 
@@ -1532,7 +1532,7 @@ fn writeBytesAt(path: Int32, p: Int32, n: Int32) -> Result<Int64, Int64> {
 /// `writeFileBytes`: the triple's data pointer and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), Int32(load32(fieldAt(h, "Array.data"))), Int32(load64(fieldAt(h, "Array.len")))))
+    return adopt(writeBytesAt(addr(path), Int32(load32At(h, "Array.data")), Int32(load64At(h, "Array.len"))))
 }
 
 /// `write_file`: a String never holds a NUL, so `strLen` is its whole length.
@@ -1544,7 +1544,7 @@ export fn writeFileV(path: String, s: String) -> Result<Bool, String> {
 /// Its status is dropped, as `print` drops it.
 export fn writeStdoutV(b: Array<UInt8>) {
     let h = addr(b)
-    writeAll(1, Int32(load32(fieldAt(h, "Array.data"))), Int32(load64(fieldAt(h, "Array.len"))))
+    writeAll(1, Int32(load32At(h, "Array.data")), Int32(load64At(h, "Array.len")))
 }
 
 /// `rename_file`: the atomic overwrite, as a `Result<Bool, String>`.
@@ -1739,9 +1739,9 @@ fn splitNames(buf: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
     }
     free(buf)
     let boxed = malloc(24)
-    store32(fieldAt(boxed, "Array.data"), UInt32(names))
-    store64(fieldAt(boxed, "Array.len"), UInt64(UInt32(n)))
-    store64(fieldAt(boxed, "Array.cap"), UInt64(UInt32(n)))
+    store32At(boxed, "Array.data", UInt32(names))
+    store64At(boxed, "Array.len", UInt64(UInt32(n)))
+    store64At(boxed, "Array.cap", UInt64(UInt32(n)))
     return Ok(Int64(UInt32(boxed)))
 }
 

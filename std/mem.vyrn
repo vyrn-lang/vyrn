@@ -60,6 +60,20 @@ export intrinsic fn adopt<T, U>(x: U) -> T
 /// `base`, so its offsets are negative. A build refuses another name.
 export intrinsic fn fieldAt(base: Int32, field: String) -> Int32
 
+/// The `UInt32` at the header part `part` of the built-in value at `base`:
+/// the load at the address `fieldAt(base, part)` gives. `part` is a literal
+/// `"Type.field"` naming a 4-byte field; a build refuses another.
+export intrinsic fn load32At(base: Int32, part: String) -> UInt32 effects trap
+
+/// `load32At` of an 8-byte field.
+export intrinsic fn load64At(base: Int32, part: String) -> UInt64 effects trap
+
+/// Stores `v` where `load32At(base, part)` reads.
+export intrinsic fn store32At(base: Int32, part: String, v: UInt32) effects trap
+
+/// Stores `v` where `load64At(base, part)` reads.
+export intrinsic fn store64At(base: Int32, part: String, v: UInt64) effects trap
+
 /// The address of `trap.rs`'s `IO` table: for each wording with a `%s`, in
 /// the table's order, the interned text before it and after it, two `Int32`s.
 export intrinsic fn ioTable() -> Int32

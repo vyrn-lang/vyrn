@@ -73,7 +73,7 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
 }
 
 /// The base and offset of a `std/mem` `fieldAt(base, "T.f")` whose field
-/// [`prelude::header_offset`] states. The core builder lowers it to `base`
+/// [`prelude::header_part`] states. The core builder lowers it to `base`
 /// plus the offset, so its row holds no name; a name no layout states stays a
 /// call the emitter refuses.
 fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
@@ -82,7 +82,29 @@ fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
     else {
         return None;
     };
-    Some((base, prelude::header_offset(field)?))
+    Some((base, prelude::header_part(field)?.0))
+}
+
+/// A `std/mem` header load `load32At(base, "T.f")` or store
+/// `store64At(base, "T.f", v)` whose part [`prelude::header_part`] states with
+/// the width the name gives: the load or store, its width, the base, the
+/// part's offset and the stored value. The core builder lowers it to that load
+/// or store at base plus the offset, so its row holds no name; any other part
+/// stays a call the emitter refuses.
+fn part_at<'e>(
+    name: &str,
+    args: &'e [Expr],
+) -> Option<(&'static str, u32, &'e Expr, i64, Option<&'e Expr>)> {
+    let (verb, width, base, part, v) =
+        match (name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?, args) {
+            ("load32At", [b, Expr::Str(p, _)]) => ("load", 32, b, p, None),
+            ("load64At", [b, Expr::Str(p, _)]) => ("load", 64, b, p, None),
+            ("store32At", [b, Expr::Str(p, _), v]) => ("store", 32, b, p, Some(v)),
+            ("store64At", [b, Expr::Str(p, _), v]) => ("store", 64, b, p, Some(v)),
+            _ => return None,
+        };
+    let (off, size) = prelude::header_part(part)?;
+    (size * 8 == width).then_some((verb, width, base, off, v))
 }
 
 /// The literal a literal expression is; `None` for any other expression.
@@ -7404,6 +7426,40 @@ impl<'a> Builder<'a> {
         dest: Option<&'a Expr>,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
+        if let Some((verb, width, base, off, v)) = part_at(name, args) {
+            let callee = format!("{}{verb}{width}", vyrn_frontend::loader::MEM_PREFIX);
+            // As the call of `load64(base + k)` reads its operands.
+            self.frame.drain += 1;
+            let mut addr = self.read_val(base, out)?;
+            if off != 0 {
+                let int32 = Type::IntN {
+                    bits: 32,
+                    signed: true,
+                };
+                let op = if off < 0 { BinOp::Sub } else { BinOp::Add };
+                let k = Val::Lit(Lit::Int(off.abs()));
+                let t = self.temp(int32.clone(), line);
+                self.bind(t, Rhs::Prim(Op::Bin(op), vec![addr, k], Some(int32)), out);
+                addr = Val::Name(t);
+            }
+            let mut args = vec![(Arg::Val(addr), Capability::Read)];
+            if let Some(v) = v {
+                let of = self.own.arg_caps.named(&callee);
+                let v = self.read_at(v, out, Some((&callee, of, 1)))?;
+                args.push((Arg::Val(v), Capability::Read));
+            }
+            self.frame.drain -= 1;
+            return Ok(Rhs::Call {
+                callee,
+                args,
+                write_back: false,
+                kind: Callee::Builtin,
+                ret,
+                solved: Vec::new(),
+                targets: Vec::new(),
+                awaits: None,
+            });
+        }
         if let Some((base, off)) = field_at(name, args) {
             let base = self.read_val(base, out)?;
             if off == 0 {

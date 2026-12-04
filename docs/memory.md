@@ -351,9 +351,10 @@ The target is wasm32. A pointer is 4 bytes.
 - The `intrinsic type` declarations of `String`, `Array`, `SmallArray` and
   `Map` in std state each header's fields in run-time order, and the emitter
   reads them through `prelude::layouts`. An `Int32` field is an address.
-  `std/runtime` names a field as `fieldAt(base, "Array.len")`, which the
-  core builder lowers to `base` plus the field's offset; a name no
-  declaration states fails the build. The fields are layout, not record fields: `xs.len`
+  `std/runtime` loads a field as `load64At(base, "Array.len")` and takes
+  its address as `fieldAt(base, "String.len")`; the core builder lowers
+  each to `base` plus the field's offset, and a name no declaration states
+  or a width the field does not have fails the build. The fields are layout, not record fields: `xs.len`
   is refused everywhere.
 - A `String` is the address of its bytes, which end in a NUL. Its header sits
   just before that address, 32 bits a field. A literal lives in the data

@@ -17033,7 +17033,7 @@ mod tests {
     }
 
     /// `addr` and `adopt` change a type and emit nothing, so [`Fn_::core_mem`] answers them
-    /// before the table; the core builder lowers `fieldAt` to arithmetic.
+    /// before the table; the core builder lowers each `...At`.
     #[test]
     fn every_mem_declaration_has_a_row() {
         let program = linked("fn main() -> Int64 {\n    return 0\n}\n").unwrap();
@@ -17043,7 +17043,7 @@ mod tests {
                 let emits = mem_ins(&c, prim).is_some();
                 assert_eq!(
                     emits,
-                    !matches!(prim, "addr" | "adopt" | "fieldAt"),
+                    !(matches!(prim, "addr" | "adopt") || prim.ends_with("At")),
                     "`std/mem.{prim}`"
                 );
             }
