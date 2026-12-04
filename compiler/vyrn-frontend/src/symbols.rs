@@ -2424,6 +2424,7 @@ fn place(d: &mut Decl, tokens: &[TokenInfo], lines: &[usize]) {
     let anchor = match d.of {
         Of::Test => "test",
         Of::Bench => "bench",
+        Of::Function => ast::owner_of(&s.name).map_or(s.name.as_str(), |(_, f)| f),
         _ => &s.name,
     };
     (s.col, s.end_col) = name_col_on_line(tokens, anchor, s.line);
@@ -2547,6 +2548,7 @@ fn index_namespaces(
         if let Some(ns) = &imp.namespace {
             let gen = generated_text(graph, target);
             let mut members = namespace_members(target, (&root_key, opts), resolver, gen);
+            members.retain(|m| ast::owner_of(&m.name).is_none());
             for m in &mut members {
                 let generated = m.name.clone();
                 origins.apply(target, &generated, m);
@@ -2563,9 +2565,9 @@ fn index_namespaces(
 }
 
 /// The home of every [`crate::prelude::TYPE_HOMES`] type, read even where no
-/// mention linked it, and of each declared type of another module the
-/// document's tokens spell, with the functions each home exports and the
-/// declaration of a type the compiler supplies.
+/// mention linked it, and of each declared type the document's tokens spell,
+/// with the functions of the type's `impl T` blocks under their short names
+/// and the declaration of a type the compiler supplies.
 fn index_homes(
     linked: Option<&ast::Program>,
     tokens: &[TokenInfo],
@@ -2584,8 +2586,14 @@ fn index_homes(
     });
     let spelled = |n: &str| tokens.iter().any(|t| t.text == n);
     let declared = (linked.type_decls.iter())
-        .filter(|t| t.exported && t.line != 0 && spelled(&t.name))
-        .filter_map(|t| Some((t.name.clone(), t.module.clone()?, false)));
+        .filter(|t| t.line != 0 && spelled(&t.name))
+        .map(|t| {
+            (
+                t.name.clone(),
+                t.module.clone().unwrap_or_else(|| root_key.clone()),
+                false,
+            )
+        });
     let mut read: HashMap<String, Vec<Symbol>> = HashMap::new();
     let mut out = Vec::new();
     for (name, key, intrinsic) in primitive.chain(declared) {
@@ -2596,7 +2604,13 @@ fn index_homes(
         out.push(NamespaceInfo {
             members: (all.iter())
                 .filter(|s| s.kind == SymbolKind::Function)
-                .cloned()
+                .filter_map(|s| match ast::owner_of(&s.name) {
+                    Some((t, f)) if t == name => Some(Symbol {
+                        name: f.to_string(),
+                        ..s.clone()
+                    }),
+                    _ => None,
+                })
                 .collect(),
             decl: decl.cloned(),
             name,
@@ -2644,7 +2658,9 @@ fn namespace_members(
         .map(|(name, _)| name.as_str())
         .collect();
     let exported = |of, name: &str, exported| {
-        exported && matches!(of, Of::Function | Of::Protocol | Of::Type) && !shut_out.contains(name)
+        (exported || (of == Of::Function && ast::owner_of(name).is_some()))
+            && matches!(of, Of::Function | Of::Protocol | Of::Type)
+            && !shut_out.contains(name)
     };
     let mut out = Vec::new();
     for mut d in decl_symbols(&program, &Spellings::default(), exported) {
@@ -3367,8 +3383,9 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     let header_doc = module_header_doc(&tokens);
     let (program, _errs) = parser::parse_accum(tokens);
     let mut exports: Vec<DocExport> = Vec::new();
+    // A type's own function (`String.join`) is public with its type.
     for f in &program.functions {
-        if f.exported && f.export_to.is_empty() {
+        if (f.exported || ast::owner_of(&f.name).is_some()) && f.export_to.is_empty() {
             exports.push(DocExport {
                 name: f.name.clone(),
                 kind: SymbolKind::Function,
@@ -4205,10 +4222,12 @@ mod tests {
     }
 
     #[test]
-    fn a_types_home_completes_hovers_and_jumps_after_the_type_and_a_value() {
+    fn a_types_impl_completes_hovers_and_jumps_after_the_type_and_a_value() {
         use crate::loader::{LoadOptions, MapResolver};
         let api = "export type Box = { n: Int64 }\n\
-                   export fn area(b: Box) -> Int64 { return b.n }";
+                   impl Box {\n\
+                   fn area(self) -> Int64 { return self.n }\n\
+                   }";
         let resolver = MapResolver([("api.vyrn".to_string(), api.to_string())].into());
         let root = "import { Box } from \"./api\"\n\
                     fn main() -> Int64 {\n\
@@ -4225,7 +4244,7 @@ mod tests {
             let r = resolve(&a, 4, col).expect("`area` resolves");
             assert_eq!(
                 (r.target_file.as_deref(), r.target_line),
-                (Some("api.vyrn"), 2)
+                (Some("api.vyrn"), 3)
             );
         }
     }

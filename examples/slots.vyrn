@@ -25,11 +25,11 @@ fn main() -> Int64 {
     print(people[ada].name) // lovelace
     print(people[ada].age) // 36
 
-    print((people.get(bob) ?? Person { name: "?", age: 0 }).name) // bob
+    print((get(people, bob) ?? Person { name: "?", age: 0 }).name) // bob
 
-    people.remove(bob)
+    remove(people, bob)
     print(alive(people, bob)) // false
-    print((people.get(bob) ?? Person { name: "gone", age: 0 }).name) // gone
+    print((get(people, bob) ?? Person { name: "gone", age: 0 }).name) // gone
     let carl = insert(people, Person { name: "carl", age: 7 })
     print(carl.slot == bob.slot) // true — the slot came back
     print(alive(people, bob)) // false — and the old handle did not
@@ -54,7 +54,7 @@ fn main() -> Int64 {
     print(alive(words, w)) // true
     print(alive(twin, w)) // false — same slot, same generation, other container
 
-    words.remove(w)
+    remove(words, w)
     print(words[w]) // stops here: slots: handle is not alive
     return 0
 }

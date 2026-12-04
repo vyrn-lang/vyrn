@@ -35,9 +35,9 @@ fn main() -> Int64 {
     print(everyEvenIsA("banana")) // true  (positions 2,4,6 = a,a,a)
     print(everyEvenIsA("bandit")) // false
 
-    print(s.contains("nan")) // true
-    print(s.startsWith("ban")) // true
-    print(s.endsWith("na")) // true
+    print(contains(s, "nan")) // true
+    print(startsWith(s, "ban")) // true
+    print(endsWith(s, "na")) // true
 
     let g = Greeting("Hello") // valid: non-empty and starts with 'H'
     print(g) // Hello

@@ -19,7 +19,7 @@ export gen fn palette(dir: String) -> Code {
         Err(e) => "",
     }
     let mut commas = 0
-    for c in csv.chars() {
+    for c in chars(csv) {
         if c == 44 {
             commas = commas + 1
         }

@@ -1,7 +1,6 @@
 // `?` works on your own type too: implement `Fallible`, say which side of the
 // sum a value is on and how to read the success, and the operator resolves
 // through it. The failure reaches the caller with its payload intact.
-import { joinWith } from "std/strings"
 import { panic } from "std/assert"
 
 type Http = enum {
@@ -55,5 +54,5 @@ fn describeHttp(h: Http) -> String {
 }
 
 export fn demo() -> String {
-    return joinWith([describeHttp(shout(200)), describeHttp(shout(404)), describeHttp(shout(500))], "\n")
+    return String.join([describeHttp(shout(200)), describeHttp(shout(404)), describeHttp(shout(500))], "\n")
 }

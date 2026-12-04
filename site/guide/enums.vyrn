@@ -1,6 +1,5 @@
 // A value is exactly one variant. A variant may carry a payload, and `match`
 // must cover every one — leave an arm out and the file does not compile.
-import { joinWith } from "std/strings"
 
 type Shape = enum {
     Circle(Int64),
@@ -21,5 +20,5 @@ export fn demo() -> String {
     for s in shapes {
         out.push(describeShape(s))
     }
-    return joinWith(out, "\n")
+    return String.join(out, "\n")
 }

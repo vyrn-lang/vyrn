@@ -1362,10 +1362,9 @@ fn a_script_import_is_judged_as_its_vyx() {
 /// The app that prints the components' sheet and `widget()`.
 const STYLED_APP: &str = "import { components } from \"std/vyx\"\n\
      import { toHtmlString } from \"std/html\"\n\
-     import { joinWith } from \"std/strings\"\n\
      import { widget, vyxCss } from components(\"./comp\")\n\
      fn main() -> Int64 {\n\
-     print(joinWith(vyxCss(), \"\"))\n\
+     print(String.join(vyxCss(), \"\"))\n\
      print(toHtmlString(widget()))\n\
      return 0\n\
      }\nimport { print } from \"std/io\"\n";

@@ -7,7 +7,6 @@
 
 // Every buffer decoded here is an ASCII escape of valid UTF-8, so the `Err`
 // arm of the decode is unreachable.
-import { fromBytesOr } from "std/strings"
 import { panic } from "std/assert"
 
 /// An attribute on an element. `On(event, handler, payload)` renders as
@@ -133,7 +132,7 @@ fn escapeText(s: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 /// Escapes the two characters that can leave a double-quoted value: `&` `"`.
@@ -149,7 +148,7 @@ fn escapeAttr(s: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 // A name lands outside the quotes, where escaping cannot protect it, so a name

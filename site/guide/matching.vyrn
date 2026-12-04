@@ -1,13 +1,12 @@
 // `match` is an expression: it answers with a value, so a binding can take it
 // directly. `if let` reads one variant when the others need no arm of their own.
-import { joinWith, indexOf } from "std/strings"
 
 type Level = enum {
     Info,
     Warn(String) }
 
 fn found(haystack: String, needle: String) -> String {
-    if let Some(at) = indexOf(haystack, needle) {
+    if let Some(at) = haystack.indexOf(needle) {
         return "\{needle} at byte \{at}"
     }
     return "\{needle} is not there"
@@ -19,5 +18,5 @@ export fn demo() -> String {
         Info => "nothing to say",
         Warn(what) => "warning: \{what}",
     }
-    return joinWith([line, found("hello, world", "world"), found("hello, world", "zebra")], "\n")
+    return String.join([line, found("hello, world", "world"), found("hello, world", "zebra")], "\n")
 }

@@ -20,8 +20,6 @@
 // A `.vyx` page's routing shape comes from `std/vyx`, and the router imports
 // it through a nested `vyxPage(...)` generator import.
 import { vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDataFormHasParams, vyxDataFormIsLazy } from "std/vyx"
-import { joinWith, trim, fromBytesOr, indexOf, toLower } from "std/strings"
-import { includes } from "std/arrays"
 import { el, empty, Html, Attr } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
 import { endsWith, slice, startsWith } from "std/strpred"
@@ -251,7 +249,7 @@ fn uiNoRespond() -> Response {
 
 /// `accept` is lowercased; only the presence of `ty` matters.
 fn uiAcceptNames(accept: String, ty: String) -> Bool {
-    return match indexOf(accept, ty) {
+    return match accept.indexOf(ty) {
         Some(at) => true,
         None => false,
     }
@@ -262,7 +260,7 @@ fn uiAcceptNames(accept: String, ty: String) -> Bool {
 /// No q-value ranking: no client of this router separates the two by weight.
 export to "./ui" fn uiWantsData(req: Request) -> Bool {
     let accept = match req.headers["accept"] {
-        Some(v) => toLower(v),
+        Some(v) => v.toLower(),
         None => "",
     }
     return uiAcceptNames(accept, "application/json") && uiAcceptNames(accept, "text/html") == false
@@ -303,7 +301,7 @@ gen fn uiSliceStr(ba: Array<UInt8>, s: Int64, e: Int64) -> String {
         out.push(ba[i])
         i = i + 1
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 gen fn uiUpperFirst(s: String) -> String {
@@ -318,7 +316,7 @@ gen fn uiUpperFirst(s: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 /// A copy-append: siblings in `uiScanAll`'s recursion share the prefix, so an
@@ -343,7 +341,7 @@ gen fn uiRegexEscapeLit(seg: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, seg)
+    return String.fromBytesOr(out, seg)
 }
 
 /// `[id].vyrn` -> `[id]`.
@@ -353,7 +351,7 @@ gen fn uiStem(name: String) -> String {
 }
 
 gen fn uiIsDynSeg(s: String) -> Bool {
-    return s.startsWith("[") && s.endsWith("]")
+    return startsWith(s, "[") && endsWith(s, "]")
 }
 
 /// `[id]` -> `id`.
@@ -390,7 +388,7 @@ gen fn uiCollisionKey(segs: Array<String>) -> String {
             parts.push(s.copy())
         }
     }
-    return "/" + joinWith(parts, "/")
+    return "/" + String.join(parts, "/")
 }
 
 /// `/users/:id`, for titles and diagnostics.
@@ -406,7 +404,7 @@ gen fn uiUrlPatternOf(segs: Array<String>) -> String {
             parts.push(s.copy())
         }
     }
-    return "/" + joinWith(parts, "/")
+    return "/" + String.join(parts, "/")
 }
 
 /// `/users/{id}`, the `std/http` spelling that `mount` matches and `vyrn
@@ -424,7 +422,7 @@ gen fn uiWirePatternOf(segs: Array<String>) -> String {
             parts.push(s.copy())
         }
     }
-    return "/" + joinWith(parts, "/")
+    return "/" + String.join(parts, "/")
 }
 
 /// The `procedure` column name: the page's place in the tree (`p/[id]`).
@@ -432,7 +430,7 @@ gen fn uiPageKeyOf(segs: Array<String>) -> String {
     if segs.length == 0 {
         return "index"
     }
-    return joinWith(segs, "/")
+    return String.join(segs, "/")
 }
 
 /// Static tokens literal, a param as its type's regex. The root is `/`.
@@ -451,7 +449,7 @@ gen fn uiRoutePathBranch(segs: Array<String>, dynTypes: Array<String>) -> String
             parts.push(uiRegexEscapeLit(s))
         }
     }
-    return "/" + joinWith(parts, "/")
+    return "/" + String.join(parts, "/")
 }
 
 /// One URL slug as an identifier fragment: every run of non-alphanumeric ASCII
@@ -473,7 +471,7 @@ gen fn uiSegIdent(s: String) -> String {
             atWordStart = true
         }
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 /// A leading digit gets a `_` (`2faPath` -> `_2faPath`). Reserved words need no
@@ -787,7 +785,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         } else {
             let f = uiFieldsOf(iface, "Params")
             for d in dyns {
-                if includes(f.names, d) == false {
+                if f.names.includes(d) == false {
                     errs.push(uiPageErrAt(
                         srcPath,
                         "route segment `[\{d}]` has no field `\{d}` in `Params` \u{2014} every dynamic segment binds to a field of the same name",
@@ -806,7 +804,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
             let mut i = 0
             while i < f.names.length {
                 let fn2 = f.names[i]
-                if includes(dyns, fn2) == false {
+                if dyns.includes(fn2) == false {
                     errs.push(uiPageErrAt(
                         srcPath,
                         "`Params` declares `\{fn2}`, and route `\{uiUrlPatternOf(segs)}` has no `[\{fn2}]` segment \u{2014} a `Params` field binds a dynamic segment, so add the segment or drop the field",
@@ -896,7 +894,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
 
     let loadRet = if hasData { vyxQueryDataType(uiFnRet(iface, "data")) } else { "" }
     let loadKind = if hasLoad {
-        if loadRet.startsWith("Result<") { "result" } else if loadRet.startsWith("Validation<") { "validation" } else { "plain" }
+        if startsWith(loadRet, "Result<") { "result" } else if startsWith(loadRet, "Validation<") { "validation" } else { "plain" }
     } else {
         ""
     }
@@ -967,7 +965,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
     let loadLazy = hasLoad && shape.loadLazy
     let loadHasParams = hasLoad && shape.loadHasParams
     let loadKind = if hasLoad {
-        if shape.loadRet.startsWith("Result<") { "result" } else if shape.loadRet.startsWith("Validation<") { "validation" } else { "plain" }
+        if startsWith(shape.loadRet, "Result<") { "result" } else if startsWith(shape.loadRet, "Validation<") { "validation" } else { "plain" }
     } else {
         ""
     }
@@ -985,7 +983,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
     let needParams = dyns.length > 0 || loadHasParams
     if needParams {
         for d in dyns {
-            if includes(shape.paramNames, d) == false {
+            if shape.paramNames.includes(d) == false {
                 errs.push(uiPageErrAt(
                     srcPath,
                     "route segment `[\{d}]` has no field `\{d}` in this page's `params` \u{2014} every dynamic segment binds to a field of the same name",
@@ -1006,7 +1004,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
         let mut i = 0
         while i < shape.paramNames.length {
             let nm = shape.paramNames[i]
-            if includes(dyns, nm) == false {
+            if dyns.includes(nm) == false {
                 errs.push(uiPageErrAt(
                     srcPath,
                     "`params` declares `\{nm}`, and route `\{uiUrlPatternOf(segs)}` has no `[\{nm}]` segment \u{2014} a `params` field binds a dynamic segment, so add the segment or drop the field",
@@ -1102,7 +1100,7 @@ gen fn uiScanAll(dir: String, prefix: Array<String>) -> UiScan {
     let mut layouts: Array<UiChrome> = []
     let mut errors: Array<UiChrome> = []
     for name in listed.entries {
-        if name.endsWith("/") {
+        if endsWith(name, "/") {
             let bare = slice(name, 0, name.byteLength - 1) ?? panic("uiScanAll: the cut is at the listing's own ASCII `/`")
             let kid = uiScanAll(dir + "/" + bare, uiAppendStr(prefix, bare))
             for e in kid.errs {
@@ -1117,11 +1115,11 @@ gen fn uiScanAll(dir: String, prefix: Array<String>) -> UiScan {
             for e in kid.errors {
                 errors.push(e.copy())
             }
-        } else if name.endsWith(".vyrn") {
+        } else if endsWith(name, ".vyrn") {
             let st = uiStem(name)
             let modPath = dir + "/" + st
             pages.push(uiInspectPage(modPath, uiRouteSegsFor(prefix, st), prefix))
-        } else if name.endsWith(".vyx") {
+        } else if endsWith(name, ".vyx") {
             let nb = bytes(name)
             let st = uiSliceStr(nb, 0, nb.length - 4)
             let modPath = dir + "/" + st
@@ -1896,7 +1894,7 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
         if uiClientRenderable(pages[i]) {
             anyClientPage = true
         }
-        if pages[i].hasData && includes(runnerNames, pages[i].dataRunner) == false {
+        if pages[i].hasData && runnerNames.includes(pages[i].dataRunner) == false {
             runnerNames.push(pages[i].dataRunner.copy())
             runners.push(vyrn"\{name(pages[i].dataRunner)}")
         }
@@ -1933,7 +1931,7 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
     for p in pages {
         branches.push(uiRoutePathBranch(p.segs, p.dynTypes))
     }
-    let pattern = "(" + joinWith(branches, "|") + ")"
+    let pattern = "(" + String.join(branches, "|") + ")"
     out = out + vyrn"""
         type UiRouteInt = Int64
         export type RoutePath = String where value =~ \{pattern}
@@ -2579,7 +2577,7 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
     assert(uiSegNeedsDecode("caf\u{e9}"))
     let p = UiPageInfo { modPath: "routes/my page", segs: ["about", "my page"], urlPattern: "/about/my page", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: false, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, errs: [] }
     let out = uiTryFnText(p)
-    assert(match indexOf(out, "if segs[0] != ") { Some(_) => true, None => false })
-    assert(match indexOf(out, "urlDecode(segs[1])") { Some(_) => true, None => false })
+    assert(match out.indexOf("if segs[0] != ") { Some(_) => true, None => false })
+    assert(match out.indexOf("urlDecode(segs[1])") { Some(_) => true, None => false })
 }
 import { stringFromBytes } from "std/text"

@@ -389,12 +389,10 @@ fn edit_distance_matches_the_vyrn_one() {
         ("component", "contract"),
         ("tïtlë", "title"),
     ];
-    let mut body = String::from(
-        "import { editDistance } from \"std/strings\"\nfn main() -> Int64 {\n    let mut bad = 0\n",
-    );
+    let mut body = String::from("fn main() -> Int64 {\n    let mut bad = 0\n");
     for (a, b) in PAIRS {
         body.push_str(&format!(
-            "    if editDistance(\"{a}\", \"{b}\") != {} {{\n        bad = bad + 1\n    }}\n",
+            "    if \"{a}\".editDistance(\"{b}\") != {} {{\n        bad = bad + 1\n    }}\n",
             edit_distance(a, b)
         ));
     }

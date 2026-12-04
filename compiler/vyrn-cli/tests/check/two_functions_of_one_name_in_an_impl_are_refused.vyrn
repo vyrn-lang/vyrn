@@ -1,0 +1,12 @@
+type Point = { x: Int64, y: Int64 }
+impl Point {
+    fn a(self) -> Int64 {
+        return 1
+    }
+    fn a() -> Int64 {
+        return 2
+    }
+}
+fn main() -> Int64 {
+    return 0
+}

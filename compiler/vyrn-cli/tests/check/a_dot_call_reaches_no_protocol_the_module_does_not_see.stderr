@@ -1,0 +1,1 @@
+a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn:8:0: function `len` is defined in `./a_protocol_module_declaring_len` but not imported here: add it to an `import { .. } from` list

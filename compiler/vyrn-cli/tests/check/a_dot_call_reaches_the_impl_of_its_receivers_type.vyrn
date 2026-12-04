@@ -1,6 +1,5 @@
-// No import names `norm`, `origin`, `trim` or `map`: `T.f(..)` calls `f` of
-// the home of `T`, and `x.f()` reaches the home of `x`'s type where no
-// function in scope is named `f`.
+// No import names `norm`, `origin`, `trim` or `map`: `T.f(..)` and `x.f()`
+// reach the functions of `T`'s impl blocks.
 import { Point } from "./a_module_that_declares_a_point.vyrn"
 
 fn twice(x: Int64) -> Int64 {
@@ -11,6 +10,7 @@ fn main() -> Int64 {
     let p = Point { x: 3, y: 4 }
     print(p.norm())
     print(Point.norm(Point.origin()))
+    print(p::Point.norm())
     print("  a  ".trim())
     print(String.trim("  b  "))
     let xs: Array<Int64> = [1, 2, 3]

@@ -1,0 +1,1 @@
+a_static_function_called_by_dot_is_refused.vyrn:9:15: `Point.origin` takes no `self`, so a dot call cannot call it; write `Point.origin(..)`

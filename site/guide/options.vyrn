@@ -1,6 +1,5 @@
 // There is no null. An absent value is `Option<T>`, a failure is
 // `Result<T, E>`, and `?` returns the failure to the caller untouched.
-import { joinWith } from "std/strings"
 import { parseInt64 } from "std/num"
 
 fn doubled(text: String) -> Result<Int64, String> {
@@ -24,5 +23,5 @@ fn showResult(r: Result<Int64, String>) -> String {
 }
 
 export fn demo() -> String {
-    return joinWith([showResult(quadrupled("7")), showResult(quadrupled("seven"))], "\n")
+    return String.join([showResult(quadrupled("7")), showResult(quadrupled("seven"))], "\n")
 }

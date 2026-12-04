@@ -1161,8 +1161,18 @@ rules! {
         "namespace `{ns}` (module `{target}`) has no exported member `{member}`: \
         namespaces reach exported declarations only, one level deep";
     NotNamespace { ns } "`{ns}` is not an in-scope namespace";
+    DotCallsFunction { recv, name }
+        "`{recv}.{name}(..)` is refused: `{name}` is a plain function, and a dot call reaches only its receiver type's own functions and protocol members; call `{name}({recv}, ..)`";
+    StaticByDot { ty, name }
+        "`{ty}.{name}` takes no `self`, so a dot call cannot call it; write `{ty}.{name}(..)`";
+    AmbiguousOwned { recv, name, ty, protocol }
+        "`{recv}.{name}(..)` is ambiguous: `{ty}` has its own `{name}`, and protocol `{protocol}` declares one; write `{recv}::{ty}.{name}(..)` or `{recv}::{protocol}.{name}(..)`";
+    OwnedAwayFromType { ty, module }
+        "`impl {ty} {{ .. }}` is refused here: a type's own functions live in the module that declares it, `{module}`";
+    OwnedNamesField { ty, name }
+        "`{ty}.{name}` is refused: `{ty}` has a field `{name}`, and `.{name}` on a `{ty}` names one or the other";
     TypeLacksFunction { ty, name, module }
-        "`{ty}` has no function `{name}`: `{module}` exports none";
+        "`{ty}` has no function `{name}`: no `impl {ty}` in `{module}` declares one";
     NamespacedVariant { head, enum_name, variant }
         "`{head}.{enum_name}.{variant}` is not a namespaced enum \
         variant (namespaces are one level deep)";

@@ -1,7 +1,6 @@
 // A protocol names methods a type can implement. A generic bounded by it calls
 // those methods, and the compiler picks the implementation while it compiles —
 // one function per concrete type, no table lookup at run time.
-import { joinWith } from "std/strings"
 
 protocol Pretty {
     fn pretty(self) -> String
@@ -27,5 +26,5 @@ fn label<T: Pretty>(x: T) -> String {
 }
 
 export fn demo() -> String {
-    return joinWith([label(41), label(true)], "\n")
+    return String.join([label(41), label(true)], "\n")
 }

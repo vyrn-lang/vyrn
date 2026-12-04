@@ -60,7 +60,6 @@
 /// a class and `.` each match one whole character, so offsets are bytes and every
 /// match starts and ends on a character boundary.
 
-import { substring } from "std/strings"
 import { catalogue } from "std/i18n"
 import { syntax } from "std/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
@@ -840,7 +839,7 @@ fn fragGroup(bd: modify Builder, pattern: String, g: rx.RegexSubpattern) -> Frag
     if bd.lookDepth > 0 {
         refuse(bd, LookCapture)
     }
-    let name = if named { substring(open, if open[2] == 'P' { 4 } else { 3 }, open.byteLength - 1) } else { "" }
+    let name = if named { open.substring(if open[2] == 'P' { 4 } else { 3 }, open.byteLength - 1) } else { "" }
     let k = groupNumber(bd, g.start, name)
     let first = emit(bd, opSave, 2 * k - 2, 0, noBytes())
     let f = fragAlt(bd, pattern, g.alt)
@@ -894,7 +893,7 @@ fn fragLookaround(bd: modify Builder, pattern: String, l: rx.RegexLook) -> Frag 
     let open = l.open.text
     let behind = open[2] == '<'
     let negate = open[open.byteLength - 1] == '!'
-    let key = (if behind { "<" } else { ">" }) + flagKey(bd) + substring(pattern, l.alt.start, l.alt.end)
+    let key = (if behind { "<" } else { ">" }) + flagKey(bd) + pattern.substring(l.alt.start, l.alt.end)
     let mut k = lookOf(bd, key)
     if k < 0 {
         let fold = bd.fold
@@ -1004,7 +1003,7 @@ fn fragAnchor(bd: modify Builder, a: String) -> Frag {
 
 /// The assertion `a` matches, without its backslash.
 fn anchorText(pattern: String, a: rx.RegexAnchor) -> String {
-    return substring(pattern, if pattern[a.start] == '\\' { a.start + 1 } else { a.start }, a.end)
+    return pattern.substring(if pattern[a.start] == '\\' { a.start + 1 } else { a.start }, a.end)
 }
 
 /// The terms of the assertion `a`, as the compiler's builder counts them: a
@@ -1066,7 +1065,7 @@ fn fragBackref(bd: modify Builder, pattern: String, start: Int64, end: Int64) ->
     let mut name = ""
     let mut k = 0
     if c == '?' || c == 'k' {
-        name = substring(pattern, if c == '?' { start + 4 } else { start + 3 }, end - 1)
+        name = pattern.substring(if c == '?' { start + 4 } else { start + 3 }, end - 1)
     } else if braced && pattern[start + 3] == '-' {
         k = groupsBefore(bd, start) + 1 - numberAt(pattern, start + 4)
     } else {
@@ -2399,11 +2398,11 @@ export fn replaceAll(re: Regex, hay: String, with: String) -> String {
     let mut kept = 0
     let mut i = 0
     while let Some(m) = nextMatch(re, raw, i, se) {
-        out = out + substring(hay, kept, m.at) + with
+        out = out + hay.substring(kept, m.at) + with
         kept = m.end
         i = if m.end > m.at { m.end } else { m.at + 1 }
     }
-    return out + substring(hay, kept, raw.length)
+    return out + hay.substring(kept, raw.length)
 }
 
 /// A match and the span of each group of its pattern that took part in it.

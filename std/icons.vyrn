@@ -38,9 +38,7 @@ import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, numText, tagOf } from "std/jsondec"
 import { el, toHtmlString, Html, Attr } from "std/html"
-import { splitWhitespace, editDistance, joinWith, fromBytesOr } from "std/strings"
 import { contains } from "std/strpred"
-import { includes } from "std/arrays"
 import { report, reportHere, Severity } from "std/diag"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
@@ -100,7 +98,7 @@ gen fn iconsCode(
     col: Int64,
     errs: modify Array<IconErr>,
 ) -> Code {
-    let wanted = splitWhitespace(names)
+    let wanted = names.splitWhitespace()
     if wanted.length == 0 {
         errs.push(iconErr(
             anchorFile,
@@ -229,7 +227,7 @@ fn boxOf(l: String, t: String, w: String, h: String) -> String {
 /// the parent glyph's for an alias), over Iconify's defaults. The origin is
 /// kept because Iconify positions art inside the box with `left`/`top`.
 fn glyphBox(base: String, l: String, t: String, w: String, h: String) -> String {
-    let parts = splitWhitespace(base)
+    let parts = base.splitWhitespace()
     let mut cl = ""
     let mut ct = ""
     let mut cw = ""
@@ -315,15 +313,15 @@ gen fn iconsEmit(
             ))
         } else {
             let fnName = camel(want)
-            if includes(reservedNames(), fnName) {
+            if reservedNames().includes(fnName) {
                 errs.push(iconErr(
                     anchorFile,
                     path,
                     line,
                     col,
-                    "`\{want}` becomes `\{fnName}()`, which the generated module itself needs (\{joinWith(reservedNames(), "`, `")}) \u{2014} import the collection twice and take one glyph in each",
+                    "`\{want}` becomes `\{fnName}()`, which the generated module itself needs (\{String.join(reservedNames(), "`, `")}) \u{2014} import the collection twice and take one glyph in each",
                 ))
-            } else if includes(taken, fnName) {
+            } else if taken.includes(fnName) {
                 errs.push(iconErr(
                     anchorFile,
                     path,
@@ -449,7 +447,7 @@ fn aliasGlyph(coll: Collection, want: String, entry: Json, hop: Int64) -> Found 
     }
     if extra.length > 0 {
         return notFound(
-            "`\{want}` is an alias asking for `\{joinWith(extra, "`, `")}`, which std/icons does not apply \u{2014} name its parent `\{parent}` instead, or draw the transform in your own markup",
+            "`\{want}` is an alias asking for `\{String.join(extra, "`, `")}`, which std/icons does not apply \u{2014} name its parent `\{parent}` instead, or draw the transform in your own markup",
         )
     }
     if parent == "" {
@@ -525,14 +523,14 @@ fn nearest(coll: Collection, want: String) -> String {
     let mut best = ""
     let mut bestD = 1000000
     for f in coll.icons {
-        let d = editDistance(f.key, want)
+        let d = f.key.editDistance(want)
         if d < bestD {
             bestD = d
             best = f.key.copy()
         }
     }
     for f in coll.aliases {
-        let d = editDistance(f.key, want)
+        let d = f.key.editDistance(want)
         if d < bestD {
             bestD = d
             best = f.key.copy()
@@ -552,7 +550,7 @@ export gen fn iconProvider(
     col: Int64,
     collections: String,
 ) -> Code {
-    let bound = splitWhitespace(collections)
+    let bound = collections.splitWhitespace()
     if bound.length == 0 {
         return report(
             Error,
@@ -611,11 +609,11 @@ type IconWhere = { collection: String, glyph: String, error: String }
 
 /// `collection:glyph` picks a bound collection; a bare name needs exactly one.
 fn iconCollectionOf(name: String, bound: Array<String>) -> IconWhere {
-    let vocab = joinWith(bound, "`, `")
+    let vocab = String.join(bound, "`, `")
     if contains(name, ":") {
         let prefix = beforeColon(name)
         let glyph = afterColon(name)
-        if !includes(bound, prefix) {
+        if !bound.includes(prefix) {
             return iconNowhere(
                 "`\{name}` names the collection `\{prefix}`, and this provider binds `\{vocab}` \u{2014} write one of those, or bind `\{prefix}` in the provider module",
             )
@@ -767,7 +765,7 @@ fn camel(name: String) -> String {
         }
         i = i + 1
     }
-    let core = fromBytesOr(out, "")
+    let core = String.fromBytesOr(out, "")
     if core == "" {
         return "glyph"
     }
@@ -786,7 +784,7 @@ fn beforeColon(name: String) -> String {
         out.push(bs[i])
         i = i + 1
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 fn afterColon(name: String) -> String {
@@ -803,7 +801,7 @@ fn afterColon(name: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 fn jsonKind(j: Json) -> String {

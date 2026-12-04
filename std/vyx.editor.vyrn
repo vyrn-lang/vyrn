@@ -105,7 +105,7 @@ gen fn vyxCursorAt(src: String, line: Int64, col: Int64) -> VyxCursor {
 gen fn vyxCursorIn(open: Option<vx.VyxOpenTag>, ba: Array<UInt8>, at: Int64) -> VyxCursor {
     if let Some(o) = open {
         if let Some(w) = o.word {
-            let kind = if w.text.startsWith("@") { "event" } else { "attr" }
+            let kind = if startsWith(w.text, "@") { "event" } else { "attr" }
             return VyxCursor { kind: kind, tag: o.tag.text.copy(), prefix: w.text.copy(), from: vyxCharColAt(ba, w.start) }
         }
         // A `<` the cursor splits from `/` or `!` opens a close tag or a comment.
@@ -223,7 +223,7 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
             Err(e) => [],
         }
         for name in listed {
-            if name.endsWith(".vyx") && vyxCapitalized(name) && name != own {
+            if endsWith(name, ".vyx") && vyxCapitalized(name) && name != own {
                 let nb = bytes(name)
                 items.push(vyxItem(vyxSlice(nb, 0, nb.length - 4), "class", "component", cur.from))
             }
@@ -314,7 +314,7 @@ export to "./ui.editor" gen fn vyxStemOf(path: String) -> String {
     let pb = bytes(path)
     let name = vyxSlice(pb, vyxFindLast(pb, bytes("/"), 0) + 1, pb.length)
     let nb = bytes(name)
-    if name.endsWith(".vyx") {
+    if endsWith(name, ".vyx") {
         return vyxSlice(nb, 0, nb.length - 4)
     }
     return name

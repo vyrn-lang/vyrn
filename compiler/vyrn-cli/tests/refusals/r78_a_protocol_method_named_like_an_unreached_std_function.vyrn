@@ -1,7 +1,5 @@
-// std/strings declares fromBytesOr, and nothing this program reaches calls or
-// spells it, so the link drops it and the method collides with nothing: the
-// program's own refusal is the one it gets.
-import { repeat } from "std/strings"
+// std/strings declares String.fromBytesOr in its impl block, so the method
+// collides with nothing: the program's own refusal is the one it gets.
 
 type R = {
     n: Int64
@@ -20,7 +18,7 @@ impl Cut for R {
 fn main() -> Int64 {
     let r = R { n: 1 }
     print(r.n)
-    print(repeat("ab", 2))
+    print("ab".repeat(2))
     return 0
 }
 import { print } from "std/io"

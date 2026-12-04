@@ -1,0 +1,1 @@
+a_dot_call_of_a_plain_function_is_refused.vyrn:7:14: `p.twice(..)` is refused: `twice` is a plain function, and a dot call reaches only its receiver type's own functions and protocol members; call `twice(p, ..)`

@@ -1,7 +1,6 @@
 // A wider record, or one with its fields in another order, lands in every
 // slot of a record type.
 
-import { map } from "std/arrays"
 import { print } from "std/io"
 
 type B = { y: Int64, x: String }
@@ -58,7 +57,7 @@ fn main() -> Int64 {
         print("map \{b.x} \{b.y}")
     }
     let f: fn(Int64) -> B = i -> wide(i)
-    let ys: Array<B> = map([6, 7], f)
+    let ys: Array<B> = [6, 7].map(f)
     print("lambda \{ys[1].x} \{ys[1].y}")
     let mut zs: Array<B> = []
     zs.push(wide(8))

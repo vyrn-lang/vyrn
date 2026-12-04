@@ -1,0 +1,1 @@
+a_type_whose_impl_lacks_the_function_is_refused.vyrn:4:19: `Point` has no function `at`: no `impl Point` in `./a_module_that_declares_a_point` declares one

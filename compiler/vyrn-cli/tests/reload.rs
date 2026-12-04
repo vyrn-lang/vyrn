@@ -119,10 +119,9 @@ fn replay(path: &str, edits: Vec<Edit>) {
 const ROOT: &str = r#"import { helper } from "./other"
 import { consts } from "./gen"
 import { n } from consts("./data")
-import { trim } from "std/strings"
 
 fn main() -> Int64 {
-    print(trim(" a "))
+    print(" a ".trim())
     return helper(n())
 }
 import { print } from "std/io"

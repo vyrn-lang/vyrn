@@ -395,7 +395,7 @@ fn the_codec_builtins_answer_exactly_this_over_the_whole_surface() {
 }
 
 /// Reaches `std/json` by injection (`toJson`), `std/text` both injected and
-/// imported (`chars`), `std/strings` as the home of `String` (`charCount`), and
+/// imported (`chars`), `std/strings` by its `impl String` (`charCount`), and
 /// `std/codecs` and `std/strpred` by plain import. The user declares names those modules hold privately or
 /// export; injection keeps them apart with the `$` prefix, a plain import with
 /// name-privacy renaming.

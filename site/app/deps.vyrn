@@ -1,6 +1,4 @@
 import { endsWith } from "std/strpred"
-import { includes } from "std/arrays"
-import { substring } from "std/strings"
 import { importsOf } from "./guidecode"
 import { quotedList, branch, lookup, entriesOf, vyrnStems, fenced } from "./gensrc"
 import { readFile, listDirKinds } from "std/fs"
@@ -29,7 +27,7 @@ gen fn usesOf(dir: String, name: String, shown: String) -> Uses {
     let uses = importsOf(code).uses
     let mut tests: Array<String> = []
     for u in importsOf(toks).uses {
-        if !includes(uses, u) && !includes(tests, u) {
+        if !uses.includes(u) && !tests.includes(u) {
             tests.push(u.copy())
         }
     }
@@ -46,7 +44,7 @@ gen fn dirsOf(dir: String) -> Array<String> {
     let mut out: Array<String> = []
     for name in names {
         if endsWith(name, "/") {
-            out.push(substring(name, 0, name.byteLength - 1))
+            out.push(name.substring(0, name.byteLength - 1))
         }
     }
     return out
@@ -60,7 +58,7 @@ gen fn walk(root: String, sub: String, depth: Int64) -> Array<Uses> {
         let shown = if sub.byteLength == 0 { entry.copy() } else { sub + "/" + entry }
         if endsWith(entry, ".vyrn") {
             out.push(usesOf(dir, entry, shown))
-        } else if depth > 0 && includes(dirs, entry) {
+        } else if depth > 0 && dirs.includes(entry) {
             for deeper in walk(root, shown, depth - 1) {
                 out.push(deeper)
             }
@@ -70,7 +68,7 @@ gen fn walk(root: String, sub: String, depth: Int64) -> Array<Uses> {
 }
 
 gen fn depthOf(m: String, all: Array<String>, edges: Array<Uses>, walking: Array<String>) -> Int64 {
-    if includes(walking, m) {
+    if walking.includes(m) {
         return 0
     }
     let mut here = walking.copy()
@@ -84,7 +82,7 @@ gen fn depthOf(m: String, all: Array<String>, edges: Array<Uses>, walking: Array
                 both.push(t.copy())
             }
             for u in both {
-                if includes(all, u) {
+                if all.includes(u) {
                     let d = depthOf(u, all, edges, here)
                     if d > deepest {
                         deepest = d
@@ -120,7 +118,7 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
         for e in edges {
             if e.path == m {
                 for u in e.uses {
-                    if includes(all, u) && !includes(mine, u) {
+                    if all.includes(u) && !mine.includes(u) {
                         mine.push(u.copy())
                     }
                 }
@@ -132,7 +130,7 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
         for e in edges {
             if e.path == m {
                 for u in e.tests {
-                    if includes(all, u) && !includes(testOnly, u) {
+                    if all.includes(u) && !testOnly.includes(u) {
                         testOnly.push(u.copy())
                     }
                 }
@@ -142,7 +140,7 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
 
         let mut back: Array<String> = []
         for e in edges {
-            if e.path != m && includes(e.uses, m) {
+            if e.path != m && e.uses.includes(m) {
                 back.push(e.path.copy())
             }
         }
@@ -150,7 +148,7 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
 
         let mut users: Array<String> = []
         for s in samples {
-            if includes(s.uses, m) {
+            if s.uses.includes(m) {
                 users.push(s.path.copy())
             }
         }

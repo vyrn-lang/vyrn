@@ -1,7 +1,6 @@
 // Who owns a block while a `region` is open, once per escape route.
 
 import { slice } from "std/strpred"
-import { joinWith } from "std/strings"
 import { print } from "std/io"
 
 type Tagged = { label: String, size: Int64 }
@@ -89,7 +88,7 @@ fn main() -> Int64 {
         let mut parts: Array<String> = []
         parts.push(six + sixb)
         parts.push(sixb + six)
-        n = n + joinWith(parts, "-").byteLength
+        n = n + String.join(parts, "-").byteLength
     }
     n = n + detect("callee    ")
 

@@ -269,7 +269,6 @@ fn a_waiver_in_the_component_drops_one_report_and_only_that_one() {
 const SQL_HINTS: &str = r#"import { reportHere, Severity } from "std/diag"
 import { Finding, noPolicy, policyOf, reports, HintPolicy } from "std/hints"
 import { contains, slice } from "std/strpred"
-import { toLower } from "std/strings"
 
 /// A parsed policy, or the refusal that explains why there is none.
 type SqlPolicy = { policy: HintPolicy, err: String }
@@ -300,7 +299,7 @@ export gen fn sqlHints(path: String, config: String) -> Code {
         // A line ends at a newline, or at the end of a file that does not end
         // with one. The empty run after a trailing newline is not a line.
         if (i == n && i > start) || (i < n && src[i] == '\n') {
-            let text = toLower(sqlSlice(src, start, i))
+            let text = sqlSlice(src, start, i).toLower()
             if contains(text, "select *") {
                 found.push(Finding { code: "sql/select-star", dflt: Warning, line: line, col: 1,
                     message: "`SELECT *` ships every column, including the ones added later" })

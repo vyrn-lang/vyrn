@@ -1,0 +1,1 @@
+an_impl_block_away_from_its_type_is_refused.vyrn:2:8: `impl String { .. }` is refused here: a type's own functions live in the module that declares it, `std/strings`

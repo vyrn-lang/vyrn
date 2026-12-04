@@ -1,6 +1,5 @@
 import { apiGroups, apiHref } from "./docs"
 import { areaChapters, areaGroups, groupChapters, chapterHref } from "./guide"
-import { split } from "std/strings"
 import { contains } from "std/strpred"
 import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
 import { Html, Markup, markupString, toMarkup } from "std/html"
@@ -221,7 +220,7 @@ test "the subnav names every area and marks exactly one" {
     assert(contains(html, "/tooling.html"))
     assert(contains(html, "/docs.html"))
     assert(contains(html, "/benchmarks.html"))
-    assertEq((split(html, "aria-current").length - 1), 1)
+    assertEq((html.split("aria-current").length - 1), 1)
     assert(contains(html, "/docs.html\" aria-current"))
-    assertEq((split(docSubnav("nope"), "aria-current").length - 1), 0)
+    assertEq((docSubnav("nope").split("aria-current").length - 1), 0)
 }

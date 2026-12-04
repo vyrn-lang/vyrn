@@ -1,5 +1,4 @@
 // Every number type states its width. There is no unsized `Int`.
-import { joinWith } from "std/strings"
 
 export fn demo() -> String {
     let small: Int8 = 100
@@ -10,7 +9,7 @@ export fn demo() -> String {
     // A conversion is written, never implied.
     let widened = Int64(small) + 1
 
-    return joinWith([
+    return String.join([
         "small  \{small}",
         "widened \{widened}",
         "count  \{count}",

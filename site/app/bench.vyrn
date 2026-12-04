@@ -1,7 +1,5 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
-import { indexOf, substring, trim, split, joinWith, padStart } from "std/strings"
 import { contains } from "std/strpred"
-import { sortBy } from "std/arrays"
 import { parseFloat64 } from "std/num"
 import { ghBlob } from "./github"
 import { assert, assertEq } from "std/assert"
@@ -57,15 +55,15 @@ fn historyFile() -> String {
 }
 
 fn after(src: String, needle: String) -> String {
-    return match indexOf(src, needle) {
-        Some(at) => substring(src, at + needle.byteLength, src.byteLength),
+    return match src.indexOf(needle) {
+        Some(at) => src.substring(at + needle.byteLength, src.byteLength),
         None => "",
     }
 }
 
 fn upTo(src: String, needle: String) -> String {
-    return match indexOf(src, needle) {
-        Some(at) => substring(src, 0, at),
+    return match src.indexOf(needle) {
+        Some(at) => src.substring(0, at),
         None => src.copy(),
     }
 }
@@ -76,18 +74,18 @@ fn objectAt(src: String, indent: String, key: String) -> String {
 
 fn scalarAt(src: String, indent: String, key: String) -> String {
     let raw = upTo(after(src, "\n" + indent + "\"" + key + "\": "), "\n")
-    let cut = if raw.byteLength > 0 && substring(raw, raw.byteLength - 1, raw.byteLength) == "," {
-        substring(raw, 0, raw.byteLength - 1)
+    let cut = if raw.byteLength > 0 && raw.substring(raw.byteLength - 1, raw.byteLength) == "," {
+        raw.substring(0, raw.byteLength - 1)
     } else {
         raw.copy()
     }
-    return trim(cut)
+    return cut.trim()
 }
 
 fn textAt(src: String, indent: String, key: String) -> String {
     let raw = scalarAt(src, indent, key)
-    if raw.byteLength >= 2 && substring(raw, 0, 1) == "\"" {
-        return unescaped(substring(raw, 1, raw.byteLength - 1))
+    if raw.byteLength >= 2 && raw.substring(0, 1) == "\"" {
+        return unescaped(raw.substring(1, raw.byteLength - 1))
     }
     return unescaped(raw)
 }
@@ -101,7 +99,7 @@ fn unescaped(text: String) -> String {
     let mut i = 0
     while i < raw.length {
         if raw[i] != '\\' || i + 1 >= raw.length {
-            out = out + substring(text, i, i + 1)
+            out = out + text.substring(i, i + 1)
             i = i + 1
             continue
         }
@@ -118,7 +116,7 @@ fn unescaped(text: String) -> String {
         } else if c == 'r' {
             out = out + "\r"
         } else {
-            out = out + substring(text, i + 1, i + 2)
+            out = out + text.substring(i + 1, i + 2)
         }
         i = i + 2
     }
@@ -299,7 +297,7 @@ fn tenthsText(t: Int64) -> String {
 }
 
 fn hundredthsText(h: Int64) -> String {
-    return (h / 100).toString() + "." + padStart((h % 100).toString(), 2, "0")
+    return (h / 100).toString() + "." + (h % 100).toString().padStart(2, "0")
 }
 
 fn msOf(us: Int64) -> String {
@@ -368,7 +366,7 @@ fn ratioText(h: Int64) -> String {
 }
 
 fn grouped(digits: String) -> String {
-    let raw = trim(digits)
+    let raw = digits.trim()
     let mut out = ""
     let mut i = 0
     let n = raw.byteLength
@@ -376,7 +374,7 @@ fn grouped(digits: String) -> String {
         if i > 0 && (n - i) % 3 == 0 {
             out = out + ","
         }
-        out = out + substring(raw, i, i + 1)
+        out = out + raw.substring(i, i + 1)
         i = i + 1
     }
     return out
@@ -412,7 +410,7 @@ fn shareOf(part: Int64, whole: Int64) -> String {
 }
 
 fn thousandthsText(k: Int64) -> String {
-    return (k / 1000).toString() + "." + padStart((k % 1000).toString(), 3, "0")
+    return (k / 1000).toString() + "." + (k % 1000).toString().padStart(3, "0")
 }
 
 fn buildOf(us: Int64) -> String {
@@ -472,7 +470,7 @@ fn seriesOf(key: String) -> Series {
 
 /// The lanes on one linear scale whose full width is the largest end, so `--w` is at most 1. `full` adds the numbers only the benchmarks page shows: startup, p99, cpu and sizes.
 fn lanesOf(ms: Array<Measure>, full: Bool) -> Array<Lane> {
-    let order = sortBy(ms, m -> totalOf(m))
+    let order = ms.sortBy(m -> totalOf(m))
     let best = totalOf(order[0])
     let mut top = 1
     for c in order {
@@ -504,7 +502,7 @@ fn lanesOf(ms: Array<Measure>, full: Bool) -> Array<Lane> {
             runText: "run " + msOf(p50),
             total: msOf(total),
             mem: memOf(c.peakBytes),
-            say: s.name + ": " + joinWith(said, ", "),
+            say: s.name + ": " + String.join(said, ", "),
             groups: groups,
         })
     }
@@ -580,9 +578,9 @@ fn listAt(src: String, indent: String, key: String) -> Array<String> {
     if raw.byteLength < 3 {
         return out
     }
-    for part in split(substring(raw, 1, raw.byteLength - 1), ", ") {
-        let t = trim(part)
-        out.push(if substring(t, 0, 1) == "\"" { substring(t, 1, t.byteLength - 1) } else { t })
+    for part in raw.substring(1, raw.byteLength - 1).split(", ") {
+        let t = part.trim()
+        out.push(if t.substring(0, 1) == "\"" { t.substring(1, t.byteLength - 1) } else { t })
     }
     return out
 }
@@ -624,14 +622,14 @@ fn sparkOf(program: String) -> Spark {
             i = i + 1
         }
         if at.length > 0 {
-            traces.push(Trace { key: keys[j].copy(), tone: seriesOf(keys[j]).tone.copy(), points: joinWith(at, " "), x: x, y: y })
+            traces.push(Trace { key: keys[j].copy(), tone: seriesOf(keys[j]).tone.copy(), points: String.join(at, " "), x: x, y: y })
         }
         j = j + 1
     }
     let mut pts: Array<SparkStep> = []
     let mut i = 0
     while i < n {
-        let commit = if i < commits.length { substring(commits[i], 0, 9) } else { "\u{2014}" }
+        let commit = if i < commits.length { commits[i].substring(0, 9) } else { "\u{2014}" }
         let mut p50s: Array<Array<String>> = []
         j = 0
         while j < keys.length {
@@ -645,8 +643,8 @@ fn sparkOf(program: String) -> Spark {
                 said.push(g.name + " " + r[0] + " " + r[1])
             }
         }
-        let name = substring(files[i], 0, files[i].byteLength - 5)
-        pts.push(SparkStep { key: name.copy(), name: name.copy(), say: name + ": " + joinWith(said, ", "), groups: groups })
+        let name = files[i].substring(0, files[i].byteLength - 5)
+        pts.push(SparkStep { key: name.copy(), name: name.copy(), say: name + ": " + String.join(said, ", "), groups: groups })
         i = i + 1
     }
     return Spark {
@@ -1085,8 +1083,8 @@ test "no lane's bar or total crosses into the memory column" {
     for lanes in all {
         let mut widest = 0
         for l in lanes {
-            let w = substring(l.style, 5, 10)
-            assert(w == "1.000" || substring(w, 0, 2) == "0.")
+            let w = l.style.substring(5, 10)
+            assert(w == "1.000" || w.substring(0, 2) == "0.")
             if w == "1.000" {
                 widest = widest + 1
             }

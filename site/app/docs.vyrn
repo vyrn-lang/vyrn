@@ -1,8 +1,6 @@
 import { apiDocs } from "./apidoc"
 import { docModules, docLanguages, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
 import { startsWith } from "std/strpred"
-import { split } from "std/strings"
-import { includes } from "std/arrays"
 import { hrefOf } from "./nav"
 import { blob } from "./repo"
 import { blurbFrom } from "./meta"
@@ -16,7 +14,7 @@ export type ApiModule = { name: String, summary: String, count: Int64, language:
 export fn apiModules() -> Array<ApiModule> {
     let mut out: Array<ApiModule> = []
     for m in docModules() {
-        out.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), language: includes(docLanguages(), m) })
+        out.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), language: docLanguages().includes(m) })
     }
     return out
 }
@@ -71,7 +69,7 @@ export fn apiGroups() -> Array<ApiGroup> {
 }
 
 export fn apiKnown(m: String) -> Bool {
-    return includes(docModules(), m)
+    return docModules().includes(m)
 }
 
 export fn apiEntries(m: String) -> Array<ApiEntry> {
@@ -115,9 +113,9 @@ test "every signature the reference renders is a whole declaration" {
         for e in apiEntries(m.name) {
             let sig = markupString(e.sig)
             assert(sig.byteLength > 0)
-            assertEq(split(sig, "{").length, split(sig, "}").length)
-            assertEq(split(sig, "(").length, split(sig, ")").length)
-            assertEq(split(sig, "[").length, split(sig, "]").length)
+            assertEq(sig.split("{").length, sig.split("}").length)
+            assertEq(sig.split("(").length, sig.split(")").length)
+            assertEq(sig.split("[").length, sig.split("]").length)
             total = total + 1
         }
     }
@@ -132,7 +130,7 @@ test "every module has a name, a summary and an export, or states a language" {
         assert(m.summary.byteLength > 0)
         assert(m.count > 0 || m.language)
     }
-    assert(includes(docLanguages(), "grammar"))
+    assert(docLanguages().includes("grammar"))
 }
 
 test "a module's exports arrive in declaration order" {

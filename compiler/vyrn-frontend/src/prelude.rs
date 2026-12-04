@@ -388,10 +388,14 @@ pub const DECODABLE: &str = "@Decodable";
 /// The home module of each type the compiler supplies, by type key
 /// ([`crate::types::home_key`]): the std module that declares it `export
 /// intrinsic type`, which `build.rs` reads from the std tree the compiler is
-/// built from. `T.f(..)` calls `f` that module exports, and `x.f(..)` reaches it
-/// where no function in scope is named `f`. A declared type's home is the
-/// module that declares it. A home links on a mention.
+/// built from. Its `impl T { .. }` declares the functions `T.f(..)` and
+/// `x.f(..)` call ([`TYPE_HOME_FNS`]). A declared type's home is the module that
+/// declares it. A home links on a mention.
 pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_homes.rs"));
+
+/// Each function of an `impl T { .. }` of a [`TYPE_HOMES`] module, as `(type
+/// key, name)`, sorted: a dot call that spells the name links the home.
+pub static TYPE_HOME_FNS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_home_fns.rs"));
 
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
@@ -1938,6 +1942,24 @@ mod tests {
         fresh.sort();
         let built: Vec<(String, String)> = (TYPE_HOMES.iter())
             .map(|(t, spec)| (t.to_string(), spec.to_string()))
+            .collect();
+        assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
+        let mut fresh = Vec::new();
+        for (stem, program) in std_modules() {
+            if TYPE_HOMES
+                .iter()
+                .any(|(_, spec)| *spec == format!("std/{stem}"))
+            {
+                let owned = program
+                    .functions
+                    .iter()
+                    .filter_map(|f| crate::ast::owner_of(&f.name));
+                fresh.extend(owned.map(|(t, f)| (t.to_string(), f.to_string())));
+            }
+        }
+        fresh.sort();
+        let built: Vec<(String, String)> = (TYPE_HOME_FNS.iter())
+            .map(|(t, f)| (t.to_string(), f.to_string()))
             .collect();
         assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
     }

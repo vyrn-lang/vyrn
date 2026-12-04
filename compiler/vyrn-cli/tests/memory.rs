@@ -2401,10 +2401,9 @@ fn a_capturing_lambda_read_through_an_alias_or_a_capture_is_freed() {
 // fv.c.filter.nm: no lowering).
 #[test]
 fn a_lambda_handing_on_a_captured_fn_value_is_freed() {
-    let src = "import { filter } from \"std/arrays\"\n\
-               fn yes(f: fn() -> Unit) -> Bool { f()\n return true }\n\
+    let src = "fn yes(f: fn() -> Unit) -> Bool { f()\n return true }\n\
                fn take(p: consume fn() -> Unit) -> Int64 {\n\
-                 return filter([1, 2], x -> yes(p)).length\n\
+                 return Array.filter([1, 2], x -> yes(p)).length\n\
                }\n\
                fn vyrnTestMain() -> Int64 {\n\
                  let s = \"s\".copy()\n\
@@ -2534,8 +2533,7 @@ import { print } from \"std/io\"\n";
 /// copy: each comes back to the caller owned, and each is disposed of once.
 #[test]
 fn a_must_use_element_is_replaced_sorted_and_removed_by_moves() {
-    let src = r#"import { sortBy } from "std/arrays"
-import { Slots, newSlots, insert, remove } from "std/slots"
+    let src = r#"import { Slots, newSlots, insert, remove } from "std/slots"
 
 type Txn = { label: String, n: Int64 }
 
@@ -2552,7 +2550,7 @@ fn vyrnTestMain() -> Int64 {
     let old = ts.replace(0, txn("c", 2))
     let mut total = old.n
     drop old
-    let up = sortBy(ts, (t) -> t.n)
+    let up = ts.sortBy((t) -> t.n)
     total = total * 10 + up[0].n
     drop up
     let mut s: Slots<Txn> = newSlots()
@@ -2673,14 +2671,12 @@ import { print } from "std/io"
 /// array holds a length and nothing else.
 #[test]
 fn an_array_of_unit_builds_and_runs() {
-    let src = r#"import { map } from "std/arrays"
-
-fn named() {
+    let src = r#"fn named() {
     print("nm")
 }
 
 fn take(p: fn() -> Unit) {
-    let r = map([1], x -> p())
+    let r = Array.map([1], x -> p())
     print(r.length.toString())
 }
 

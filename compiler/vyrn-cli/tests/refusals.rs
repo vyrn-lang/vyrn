@@ -648,7 +648,7 @@ fn census() -> Vec<Row> {
         row(
             "r95_an_import_of_a_name_another_module_defines.vyrn",
             "an import names a declaration of the module it imports from",
-            "`trim` is not defined in `std/arrays` (it lives in `std/strings`)",
+            "`toHex` is not defined in `std/arrays` (it lives in `std/strings`)",
             Kernel::Elsewhere,
         ),
         row(
@@ -766,7 +766,7 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         ),
         (
             "r95_an_import_of_a_name_another_module_defines.vyrn",
-            "4:10",
+            "3:10",
         ),
         ("r99_a_dropped_must_use_method_call_result.vyrn", "9:5"),
         ("r113_an_interpolated_value_with_no_to_string.vyrn", "4:16"),
@@ -3024,13 +3024,17 @@ fn a_std_modules_own_refusal_names_its_file() {
     let std_dir = std_copy(&dir);
     let strings = std_dir.join("strings.vyrn");
     let text = std::fs::read_to_string(&strings).expect("read strings.vyrn");
-    let head = "export fn repeat(s: String, n: Int64) -> String {\n";
+    let head = "    fn repeat(self, n: Int64) -> String {\n";
     let at = text.find(head).expect("strings.vyrn declares repeat") + head.len();
     let line = text[..at].lines().count() + 1;
-    let bad = format!("{}    let bad: Int64 = \"x\"\n{}", &text[..at], &text[at..]);
+    let bad = format!(
+        "{}        let bad: Int64 = \"x\"\n{}",
+        &text[..at],
+        &text[at..]
+    );
     std::fs::write(&strings, bad).expect("write strings.vyrn");
-    let main = "import { repeat } from \"std/strings\"\nfn main() -> Int64 {\n    \
-                print(repeat(\"a\", 2))\n    return 0\n}\nimport { print } from \"std/io\"\n";
+    let main = "fn main() -> Int64 {\n    \
+                print(\"a\".repeat(2))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     std::fs::write(dir.join("main.vyrn"), main).expect("write main.vyrn");
     let out = vyrn()
         .current_dir(&*dir)
@@ -3039,7 +3043,7 @@ fn a_std_modules_own_refusal_names_its_file() {
         .output()
         .expect("vyrn check");
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
-    let says = format!("strings.vyrn:{line}:9: `bad` declared Int64 but initializer is String\n");
+    let says = format!("strings.vyrn:{line}:13: `bad` declared Int64 but initializer is String\n");
     assert!(!out.status.success(), "accepted");
     assert_eq!(err, format!("std/{says}"));
 }

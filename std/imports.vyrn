@@ -13,7 +13,6 @@
 /// }
 /// ```
 
-import { includes } from "std/arrays"
 import { join } from "std/code"
 
 /// Returns the names `iface`'s procedures import under: each as is, or with
@@ -37,7 +36,7 @@ export gen fn procImports(iface: ModuleInterface, procAlias: Bool) -> Array<Code
 export gen fn importBlock(iface: ModuleInterface, contract: String, procs: Array<Code>) -> Code {
     let mut specs: Array<String> = [contract.copy()]
     for t in iface.types {
-        if includes(specs, t.module) == false {
+        if specs.includes(t.module) == false {
             specs.push(t.module.copy())
         }
     }

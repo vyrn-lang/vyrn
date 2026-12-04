@@ -1,0 +1,24 @@
+import { print } from "std/io"
+
+type Point = { x: Int64, y: Int64 }
+
+impl Point {
+    fn origin() -> Point {
+        return Point { x: 0, y: 0 }
+    }
+    fn norm(self) -> Int64 {
+        return self.x * self.x + self.y * self.y
+    }
+    fn plus(self, other: Point) -> Point {
+        return Point { x: self.x + other.x, y: self.y + other.y }
+    }
+}
+
+fn main() -> Int64 {
+    let p = Point.origin()
+    let q = Point { x: 3, y: 4 }
+    print(p.plus(q).norm())
+    print(Point.norm(q))
+    print(q::Point.norm())
+    return 0
+}

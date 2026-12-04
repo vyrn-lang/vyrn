@@ -1,0 +1,9 @@
+// `Sized` declares `len`, and this module neither declares nor imports it,
+// so `b.len()` reaches nothing: a dependency's protocol joins no dot call
+// until the module names it.
+import { Bag } from "./a_protocol_module_declaring_len"
+
+fn main() -> Int64 {
+    let b = Bag { n: 3 }
+    return b.len()
+}

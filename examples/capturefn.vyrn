@@ -1,6 +1,5 @@
 // A lambda that captures a `fn`-typed parameter.
 
-import { map } from "std/arrays"
 import { print } from "std/io"
 
 fn twice(n: Int64) -> Int64 {
@@ -23,7 +22,7 @@ fn applyAll(xs: Array<Int64>, f: fn(Int64) -> Int64) -> Array<Int64> {
 }
 
 fn shiftAll(xs: Array<Int64>, f: fn(Int64) -> Int64, by: Int64) -> Array<Int64> {
-    return map(xs, n -> f(n) + by)
+    return xs.map(n -> f(n) + by)
 }
 
 fn zipApply(
@@ -31,7 +30,7 @@ fn zipApply(
     f: fn(Int64) -> Int64,
     g: fn(Int64) -> Int64,
 ) -> Array<Int64> {
-    return map(xs, n -> f(n) + g(n))
+    return xs.map(n -> f(n) + g(n))
 }
 
 fn viaOnward(xs: Array<Int64>, f: fn(Int64) -> Int64) -> Array<Int64> {

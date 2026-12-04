@@ -71,7 +71,7 @@ The compiler injects these declarations into every program, so a file names them
 
 | Module | Provides |
 |---|---|
-| `std/strings` | `split`, `lines`, `splitWhitespace`, `joinWith`, `substring`, `indexOf`, `lastIndexOf`, `trim`, `trimStart`, `trimEnd`, `toLower`, `toUpper`, `replace`, `repeat`, `padStart`, `padEnd`, `toHex`, `editDistance`, `fromBytesOr`, `charCount`. It is the home of `String`, so `s.trim()` needs no import. Offsets are bytes; case and whitespace helpers are ASCII-only and pass other bytes through. |
+| `std/strings` | The `impl String` block: the methods `split`, `lines`, `splitWhitespace`, `substring`, `indexOf`, `lastIndexOf`, `trim`, `trimStart`, `trimEnd`, `toLower`, `toUpper`, `replace`, `repeat`, `padStart`, `padEnd`, `editDistance`, `charCount`, and the static `String.join(parts, sep)` and `String.fromBytesOr(bytes, fallback)`. None needs an import: `s.trim()`. `toHex(n)` is a plain export. Offsets are bytes; case and whitespace helpers are ASCII-only and pass other bytes through. |
 | `std/strpred` | `startsWith`, `endsWith`, `contains`, and `slice(s, start, end) -> Result<String, SliceError>`, which refuses a cut inside a UTF-8 character. `findPlain` and `findSkipping` are the substring searches the others use. |
 | `std/text` | `decodeUtf8`, `chars`, `utf8Width`, and `lineAt` and `colAt`, the 1-based line and column of a byte offset in an `Array<UInt8>`. It is the one statement of what UTF-8 admits, and `stringFromBytes` is the one way from bytes to a `String`. |
 | `std/regex` | `compile(pattern) -> Result<Regex, String>`, `find`, `countMatches`, `replaceAll`, and `captures`, whose groups `capture` reads by number and `named` by name. Its language is `std/regex.syntax`, which `=~` reads too, so a pattern means one thing in both. A Thompson NFA that a search runs as a lazy DFA: linear time, leftmost-first matches, lazy repeats, counted repetition, code point classes with POSIX names and set operations, named and non-capturing groups, the flags `i`, `m` and `s`, lookahead and lookbehind nested to any depth, anchors and word boundaries, backreferences by number or name, atomic groups and possessive repeats; a refusal says its sentence from `std/regex.errors`. A pattern with an assertion runs one pass per lookaround body over the text, then the NFA: still linear. A pattern with a backreference, an atomic group or a possessive repeat backtracks from each offset, exponential in the worst case, and a search call traps past 1000000 steps and 1000 more per haystack byte. `=~` is the separate whole-string match compiled at build time. |
@@ -83,7 +83,7 @@ The compiler injects these declarations into every program, so a file names them
 | Module | Provides |
 |---|---|
 | `std/math` | `min`, `max`, `abs`, `clamp` on `Int64`; `pi`, `trunc`, `floor`, `ceil`, `round`, `sin`, `cos`, `tan`, `atan2`, `exp`, `log` and `pow` on `Float64`. `abs` of `Int64` min saturates. The rounding functions are exact; `exp`, `log`, `pow` and `tan` are within 1 ulp, and `atan2` within 2. The square root is the builtin `x.sqrt()`. |
-| `std/int64` | `parse(s) -> Option<Int64>`: an optional `-`, then decimal digits, all consumed. It is the home of `Int64`, so `Int64.parse(s)` needs no import. |
+| `std/int64` | The static `Int64.parse(s) -> Option<Int64>`: an optional `-`, then decimal digits, all consumed. It needs no import. |
 | `std/num` | `parseInt64`, `parseUInt64`, `parseFloat64`, `parseFloat32` (each an `Option`), each with a `Range` form that reads a byte range in place, `f64Str`, and the bit views `float32Bits`, `float32FromBits`, `float64Bits` and `float64FromBits`. Parsing is correctly rounded, with no `strtod` underneath. |
 | `std/time` | `now() -> Instant` (UTC milliseconds), `monotonic()`, the calendar breakdown (`civil`, `year` to `second`) and `format`, `formatIso`. UTC only. `now` and `monotonic` are host effects, so a generator cannot call them. |
 | `std/random` | `Rng`, `seededRng`, `nextInt`, `nextInRange`: SplitMix64 as a value, so a seeded run reproduces everywhere. `randomSeed()` is the one host effect. Not for secrets. |
@@ -96,7 +96,7 @@ The compiler injects these declarations into every program, so a file names them
 
 | Module | Provides |
 |---|---|
-| `std/arrays` | `map`, `filter`, `fold`, `any`, `all`, `includes`, `sortWith` (a comparator), `sortBy` (an `Int64` key). It is the home of `Array`, so `xs.map(f)` needs no import. |
+| `std/arrays` | The `impl<T> Array<T>` methods `map`, `filter`, `fold`, `any`, `all`, `sortWith` (a comparator), `sortBy` (an `Int64` key), and `includes(x)` where `T: Eq`. None needs an import: `xs.map(f)`. |
 | `std/map` | The home of `Map`. |
 | `std/builtins` | What the built-in types can do: `Show`, `Hashable`, `Index`, `IndexStore`, `Iterate` and `Length` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN` and `prelude::KEYED`, and no module imports it. |
 | `std/option` | The home of `Option`, which every program names without an import. `isSome(o)` and `isNone(o)` answer its variant, and need one. `payload(o)`, `prefix(xs, n)`, `suffix(xs, n)` and `update(xs, i, v)` are intrinsics only a clause calls: `isSome(value) ==> payload(value) == old(xs)[xs.length]`. |

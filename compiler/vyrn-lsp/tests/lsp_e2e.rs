@@ -5379,7 +5379,7 @@ import { print } from \"std/io\"\n";
     assert_eq!(marked, vec![3], "marked last uses: {marked:?}");
 }
 
-/// The method-form call resolves to the container's own export, not the `Map`
+/// The method-form call resolves to the container's impl function, not the `Map`
 /// builtin, while a `Map` receiver elsewhere keeps the builtin.
 #[test]
 fn a_containers_own_remove_takes_the_method_form() {
@@ -5389,12 +5389,14 @@ fn a_containers_own_remove_takes_the_method_form() {
     std::fs::write(
         dir.join("bag.vyrn"),
         "export type Bag = { items: Array<Int64> }\n\
-         export fn add(b: modify Bag, v: Int64) -> Int64 { b.items.push(v)\n return b.items.length }\n\
-         export fn remove(b: modify Bag, i: Int64) -> Bool { let x = b.items.swapRemove(i)\n return true }\n",
+         impl Bag {\n\
+         fn add(modify self, v: Int64) -> Int64 { self.items.push(v)\n return self.items.length }\n\
+         fn remove(modify self, i: Int64) -> Bool { let x = self.items.swapRemove(i)\n return true }\n\
+         }\n",
     )
     .unwrap();
     let app = "\
-import { Bag, add, remove } from \"./bag\"
+import { Bag } from \"./bag\"
 fn main() -> Int64 {
     let mut b = Bag { items: [] }
     let n = b.add(7)
@@ -5422,7 +5424,7 @@ fn main() -> Int64 {
         "b.remove → bag.vyrn: {target}"
     );
 
-    // A module that does not import a `remove` keeps the builtin.
+    // A `Map` receiver keeps the builtin.
     let maps = "\
 fn main() -> Int64 {
     let mut m: Map<String, Int64> = [:]
@@ -5442,31 +5444,6 @@ fn main() -> Int64 {
     assert!(
         labels.contains(&"remove".to_string()),
         "map completes `remove`: {labels:?}"
-    );
-
-    // Scope decides, not the receiver's type, so one module cannot mean both:
-    // the call is refused and names the type it wanted.
-    let clash = "\
-import { Bag, remove } from \"./bag\"
-fn main() -> Int64 {
-    let mut m: Map<String, Int64> = [:]
-    let had = m.remove(\"k\")
-    return 0
-}
-";
-    let clash_path = dir.join("clash.vyrn");
-    std::fs::write(&clash_path, clash).unwrap();
-    let clash_uri = file_uri(&clash_path);
-    did_open(&mut client, &clash_uri, "vyrn", clash);
-    let notif = client.read_notification("textDocument/publishDiagnostics");
-    let diags = notif["params"]["diagnostics"].as_array().unwrap();
-    let msg = diags
-        .first()
-        .and_then(|d| d["message"].as_str())
-        .unwrap_or("");
-    assert!(
-        msg.contains("expects Bag"),
-        "the clash names the type it wanted: {diags:?}"
     );
 
     let _ = client.child.kill();
@@ -6385,7 +6362,7 @@ fn a_kept_check_hint_says_why_it_stays() {
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 92, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 74, "character": 0 }, "end": { "line": 75, "character": 0 } } }
+            "start": { "line": 73, "character": 0 }, "end": { "line": 74, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(92));
     let hint = &resp["result"].as_array().expect("hints")[0];
@@ -6393,7 +6370,7 @@ fn a_kept_check_hint_says_why_it_stays() {
     assert_eq!(hint["tooltip"]["kind"], "markdown");
     let tip = hint["tooltip"]["value"].as_str().unwrap();
     assert!(
-        tip.contains("the result of `modulusOf(..)` at line 73"),
+        tip.contains("the result of `modulusOf(..)` at line 72"),
         "{tip}"
     );
 }
@@ -6544,12 +6521,12 @@ fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 94, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 74, "character": 0 }, "end": { "line": 75, "character": 0 } } }
+            "start": { "line": 73, "character": 0 }, "end": { "line": 74, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(94));
     let hints = resp["result"].as_array().expect("hints");
     let proofs: Vec<&serde_json::Value> = (hints.iter())
-        .filter(|h| h["position"]["line"] == 74 && !h["data"].is_null())
+        .filter(|h| h["position"]["line"] == 73 && !h["data"].is_null())
         .collect();
     assert!(!proofs.is_empty(), "{hints:?}");
     let hint = proofs[0].clone();
@@ -6557,13 +6534,13 @@ fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
         hint["label"].as_str().unwrap().contains('\u{21d2}'),
         "{hint}"
     );
-    assert_eq!(hint["data"]["line"], 75);
+    assert_eq!(hint["data"]["line"], 74);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 95, "method": "inlayHint/resolve", "params": hint
     }));
     let resolved = client.read_response(&serde_json::json!(95));
     let tip = resolved["result"]["tooltip"]["value"].as_str().unwrap();
-    assert!(tip.starts_with("```\n   75  division check: "), "{tip}");
+    assert!(tip.starts_with("```\n   74  division check: "), "{tip}");
 }
 
 /// Each expression a fact is about has its own hint after it, whose hover holds the facts that
@@ -6574,7 +6551,7 @@ fn each_costly_expression_has_its_own_hint() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     let hints = compact_hints(&mut client, &uri);
-    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == 75).collect();
+    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == 74).collect();
     let labels: Vec<&str> = line.iter().map(|h| h.1.as_str()).collect();
     assert_eq!(
         labels,
@@ -6616,13 +6593,13 @@ fn knucleotide_line_hovers_hold_their_pin() {
 fn a_hover_on_a_costly_expression_answers_its_row_with_its_range() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_with_style(&path, &text, "compact");
-    let line = text.lines().nth(74).unwrap();
+    let line = text.lines().nth(73).unwrap();
     let mut answer = |needle: &str| {
         let ch = line.find(needle).unwrap() as u32;
         let id = serde_json::json!(format!("cost-hover-{ch}"));
         client.send(&serde_json::json!({
             "jsonrpc": "2.0", "id": id, "method": "textDocument/hover",
-            "params": { "textDocument": { "uri": uri }, "position": { "line": 74, "character": ch } }
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 73, "character": ch } }
         }));
         let resp = client.read_response(&id);
         let range = &resp["result"]["range"];
@@ -6695,11 +6672,11 @@ fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
     assert_eq!(compact_hints(&mut client, &uri), Vec::new());
     let rows = cost_rows(&mut client, &uri);
     let row = (rows.iter())
-        .find(|r| r["line"] == 74 && r["glyph"] == "?")
+        .find(|r| r["line"] == 73 && r["glyph"] == "?")
         .expect("the kept check");
     assert_eq!(row["count"], 1);
     let span = &row["spans"][0];
-    let line = text.lines().nth(74).unwrap();
+    let line = text.lines().nth(73).unwrap();
     let (a, b) = (
         span["start"]["character"].as_u64().unwrap(),
         span["end"]["character"].as_u64().unwrap(),

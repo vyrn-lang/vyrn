@@ -59,7 +59,7 @@ fn main() -> Int64 {
     show("field of an element", pins()[1].p)
     show("element of an element", grid()[1][0])
     two(pair()[0], pair()[1])
-    print("receiver: \{pair()[1].sum()}")
+    print("receiver: \{sum(pair()[1])}")
     print("operands: \{sum(pair()[1]) + sum(pair()[0])}")
     if sum(pair()[1]) == 13 {
         print("compared")

@@ -48,7 +48,7 @@ bench "a read through the projection" {
 
 bench "the same read as an owned copy" {
     ensureBench()
-    blackBox(benchLedger.tagCopy(17).byteLength)
+    blackBox(tagCopy(benchLedger, 17).byteLength)
 }
 
 fn main() -> Int64 {

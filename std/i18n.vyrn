@@ -28,8 +28,6 @@
 
 import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
-import { joinWith, split, substring, fromBytesOr } from "std/strings"
-import { includes } from "std/arrays"
 import { contains, endsWith, startsWith } from "std/strpred"
 import { report, reportHere, Severity } from "std/diag"
 import { arm, ifChainOr, join } from "std/code"
@@ -52,12 +50,12 @@ gen fn upperFirst(s: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 /// The PascalCase type-name base of a dotted key: `cart.items` -> `CartItems`.
 gen fn keyTypeBase(key: String) -> String {
-    let segs = split(key, ".")
+    let segs = key.split(".")
     let mut out = ""
     for seg in segs {
         out = out + upperFirst(seg)
@@ -90,7 +88,7 @@ gen fn lowerFirst(s: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 /// `key` with every regex metacharacter escaped, for a `value =~ "..."`
@@ -108,7 +106,7 @@ gen fn regexEscapeKey(key: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, key)
+    return String.fromBytesOr(out, key)
 }
 
 // The locale reader: `std/jsonread` parses each `<locale>.json`, and this
@@ -302,14 +300,14 @@ gen fn mfUnescape(s: String) -> String {
         out.push(ba[i])
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 /// The value of a variant key: `*`, a quoted literal's text, or the name as written.
 gen fn mfKey(k: mf.I18nKey) -> String {
     return match k {
         I18nKeyI18nStar(s) => "*",
-        I18nKeyI18nLiteral(l) => mfUnescape(substring(l.text, 1, l.text.byteLength - 1)),
+        I18nKeyI18nLiteral(l) => mfUnescape(l.text.substring(1, l.text.byteLength - 1)),
         I18nKeyI18nUnquoted(u) => u.text.copy(),
     }
 }
@@ -434,7 +432,7 @@ gen fn mfDeclare(
     args: modify Array<Arg>,
 ) -> Option<Miss> {
     let src = e.var.name.text
-    if declIndex(decls, name) >= 0 || includes(read, name) || (name == src && !input) {
+    if declIndex(decls, name) >= 0 || read.includes(name) || (name == src && !input) {
         return Some(Miss { row: DuplicateDeclaration(name.copy()), at: at })
     }
     let use = mfResolve(decls, src, mfFunc(e))
@@ -483,7 +481,7 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         if func == "number" && !mfNumberKey(k) {
             return Some(Miss { row: BadNumberKey(k), at: v.start })
         }
-        if includes(keys, k) {
+        if keys.includes(k) {
             return Some(Miss { row: DuplicateVariant, at: v.start })
         }
         if let Some(miss) = mfPatternUses(v.pattern.pattern, decls, args) {
@@ -491,7 +489,7 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         }
         keys.push(k)
     }
-    if !includes(keys, "*") {
+    if !keys.includes("*") {
         return Some(Miss { row: MissingFallback, at: m.start })
     }
     if func == "string" {
@@ -757,9 +755,9 @@ gen fn sorted(items: Array<String>) -> Array<String> {
 gen fn argSignature(args: Array<Arg>) -> String {
     let mut items: Array<String> = []
     for a in args {
-        items.push(a.name + ":" + a.kind + ":" + joinWith(sorted(a.keys), ","))
+        items.push(a.name + ":" + a.kind + ":" + String.join(sorted(a.keys), ","))
     }
-    return joinWith(sorted(items), ";")
+    return String.join(sorted(items), ";")
 }
 
 // CLDR cardinal plural rules for the covered locales, compiled into the
@@ -929,8 +927,8 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
     let mut tags: Array<String> = []
     let mut datas: Array<LocaleData> = []
     for name in files {
-        if name.endsWith(".json") {
-            let tag = substring(name, 0, name.byteLength - 5)
+        if endsWith(name, ".json") {
+            let tag = name.substring(0, name.byteLength - 5)
             let src = match readFile(dir + "/" + name) {
                 Ok(v) => v,
                 Err(err) => "",
@@ -1101,7 +1099,7 @@ gen fn buildModule(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Ar
     for e in base.entries {
         keys.push(regexEscapeKey(e.key))
     }
-    let keySet = "(" + joinWith(keys, "|") + ")"
+    let keySet = "(" + String.join(keys, "|") + ")"
     let mut decls: Array<Code> = []
     decls.push(vyrn"""
         export type Locale = enum { \{variants} }
@@ -1132,7 +1130,7 @@ gen fn buildSelectTypes(base: LocaleData, read: Array<Message>) -> Code {
                 for k in sorted(a.keys) {
                     sels.push(regexEscapeKey(k))
                 }
-                let selSet = "(" + joinWith(sels, "|") + ")"
+                let selSet = "(" + String.join(sels, "|") + ")"
                 decls.push(vyrn"export type \{selectType(base.entries[ki].key, a.name)} = String where value =~ \{selSet}")
             }
         }
@@ -1257,7 +1255,7 @@ gen fn docComment(msg: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, msg)
+    return String.fromBytesOr(out, msg)
 }
 
 /// Emits `t(key)`: the current locale's text of an argument-less key, and the
@@ -1338,18 +1336,18 @@ test "argSignature is order-independent for drift" {
 
 test "a number selector compiles to an if-chain over the absolute value" {
     let code = bodyText(".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}", "en")
-    assert(code.contains("(if count < 0 { 0 - count } else { count }) == 1"))
-    assert(code.contains("count.toString()"))
+    assert(contains(code, "(if count < 0 { 0 - count } else { count }) == 1"))
+    assert(contains(code, "count.toString()"))
 }
 
 test "an integer key matches the count itself, not its absolute value" {
     let code = bodyText(".input {$n :number}\n.match $n\n1 {{one file}}\n* {{{$n} files}}", "en")
-    assert(code.contains("if n == 1"))
+    assert(contains(code, "if n == 1"))
 }
 
 test "a category with no variant falls to the catch-all, not to other" {
     let code = bodyText(".input {$n :number}\n.match $n\none {{one}}\nother {{other}}\n* {{star}}", "uk")
-    assert(code.contains("star"))
+    assert(contains(code, "star"))
 }
 
 test "a quoted key may hold any text" {
@@ -1357,7 +1355,7 @@ test "a quoted key may hold any text" {
 }
 
 test "a number key that is neither an integer nor a category is refused" {
-    assert(argsText(".input {$n :number}\n.match $n\n1.5 {{x}}\n* {{y}}").contains("is no key of a `:number` selector"))
+    assert(contains(argsText(".input {$n :number}\n.match $n\n1.5 {{x}}\n* {{y}}"), "is no key of a `:number` selector"))
 }
 
 test "an apostrophe is text, and a backslash escapes a brace" {
@@ -1366,20 +1364,20 @@ test "an apostrophe is text, and a backslash escapes a brace" {
 }
 
 test "readMessage refuses an unmatched or stray brace" {
-    assert(argsText("50% off { sale").contains("line 1, column 11: a literal placeholder"))
-    assert(argsText("a } b").contains("closes nothing"))
+    assert(contains(argsText("50% off { sale"), "line 1, column 11: a literal placeholder"))
+    assert(contains(argsText("a } b"), "closes nothing"))
     assertEq(argsText("x \\{ y"), "")
 }
 
 test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
-    assert(argsText("{#b}bold{/b}").contains("markup"))
-    assert(argsText("{$n :number minimumFractionDigits=2}").contains("option"))
-    assert(argsText("{$n :datetime}").contains("not a function std/i18n knows"))
-    assert(argsText(".match $n\n* {{x}}").contains("needs a declaration with a function"))
-    assert(argsText(".input {$a :number}\n.input {$b :number}\n.match $a $b\n* * {{x}}").contains("one selector"))
-    assert(argsText(".input {$n :number}\n.match $n\none {{x}}").contains("all `*`"))
-    assert(argsText(".input {$n :number}\n.input {$n :number}\n{{x}}").contains("declared twice"))
-    assert(argsText("{$a-b}").contains("no parameter name"))
+    assert(contains(argsText("{#b}bold{/b}"), "markup"))
+    assert(contains(argsText("{$n :number minimumFractionDigits=2}"), "option"))
+    assert(contains(argsText("{$n :datetime}"), "not a function std/i18n knows"))
+    assert(contains(argsText(".match $n\n* {{x}}"), "needs a declaration with a function"))
+    assert(contains(argsText(".input {$a :number}\n.input {$b :number}\n.match $a $b\n* * {{x}}"), "one selector"))
+    assert(contains(argsText(".input {$n :number}\n.match $n\none {{x}}"), "all `*`"))
+    assert(contains(argsText(".input {$n :number}\n.input {$n :number}\n{{x}}"), "declared twice"))
+    assert(contains(argsText("{$a-b}"), "no parameter name"))
 }
 
 test "a local reads its argument under its function" {
@@ -1388,7 +1386,7 @@ test "a local reads its argument under its function" {
 
 test "a list joins its items as the locale does" {
     assertEq(argsText("{$xs :list}"), "xs:list:")
-    assert(bodyText("{$xs :list}", "en").contains(", and "))
+    assert(contains(bodyText("{$xs :list}", "en"), ", and "))
 }
 
 /// The condition `pluralCondition` writes over `count`, which a test can read.
@@ -1428,11 +1426,11 @@ test "plural conditions take the absolute value, so negatives pick the CLDR bran
     // `%` truncates toward zero, so without |n| -3 and -5 would fall to
     // `other` in uk.
     let few = conditionText("uk", "few")
-    assert(few.contains("(if count < 0 { 0 - count } else { count }) % 10 >= 2"))
-    assert(few.contains("(if count < 0 { 0 - count } else { count }) % 100 < 12"))
+    assert(contains(few, "(if count < 0 { 0 - count } else { count }) % 10 >= 2"))
+    assert(contains(few, "(if count < 0 { 0 - count } else { count }) % 100 < 12"))
     let many = conditionText("uk", "many")
-    assert(many.contains("(if count < 0 { 0 - count } else { count }) % 10 >= 5"))
-    assert(many.contains("(if count < 0 { 0 - count } else { count }) % 100 >= 11"))
+    assert(contains(many, "(if count < 0 { 0 - count } else { count }) % 10 >= 5"))
+    assert(contains(many, "(if count < 0 { 0 - count } else { count }) % 100 >= 11"))
 }
 
 test "keyFnName pascalizes dotted keys" {
@@ -1447,23 +1445,17 @@ test "regexEscapeKey escapes a dot" {
 test "keyCollisionErrors names every collision class" {
     // Dotted vs nested flatten to the same `a.b`.
     let dup = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "a.b", value: "x" }, LocaleEntry { key: "a.b", value: "y" }] }
-    assert(joinWith(keyCollisionErrors(dup), "\n").contains("key `a.b` is defined twice"))
+    assert(contains(String.join(keyCollisionErrors(dup), "\n"), "key `a.b` is defined twice"))
     // home.title and homeTitle both make tHomeTitle.
     let clash = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "home.title", value: "A" }, LocaleEntry { key: "homeTitle", value: "B" }] }
-    assert(
-        joinWith(keyCollisionErrors(clash), "\n")
-        .contains("keys `home.title` and `homeTitle` both name the function `tHomeTitle`"),
-    )
+    assert(contains(String.join(keyCollisionErrors(clash), "\n"), "keys `home.title` and `homeTitle` both name the function `tHomeTitle`"))
     // The first key's unprefixed alias (`tCartItems`) is the second's
     // function.
     let cross = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "tCart.items", value: "A" }, LocaleEntry { key: "cart.items", value: "B" }] }
-    assert(joinWith(keyCollisionErrors(cross), "\n").contains("collide through different doors"))
+    assert(contains(String.join(keyCollisionErrors(cross), "\n"), "collide through different doors"))
     // A key `Locale` derives the alias `locale`, the module's own export.
     let reserved = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "Locale", value: "A" }] }
-    assert(
-        joinWith(keyCollisionErrors(reserved), "\n")
-        .contains("derives the name `locale`, which is the module's own export"),
-    )
+    assert(contains(String.join(keyCollisionErrors(reserved), "\n"), "derives the name `locale`, which is the module's own export"))
     // A clean key set collides with nothing.
     let ok = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "home.title", value: "A" }, LocaleEntry { key: "cart.items", value: "B" }] }
     assertEq(keyCollisionErrors(ok).length, 0)

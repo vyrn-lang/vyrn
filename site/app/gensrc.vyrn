@@ -1,6 +1,5 @@
 /// Call each generator from one site: the cache keys on argument strings, so a second spelling emits colliding exports.
 import { join } from "std/code"
-import { substring } from "std/strings"
 import { endsWith } from "std/strpred"
 import { assertEq } from "std/assert"
 import { listDir } from "std/fs"
@@ -48,7 +47,7 @@ export fn vyrnStems(dir: String) -> Array<String> {
     let mut out: Array<String> = []
     for entry in entriesOf(dir) {
         if endsWith(entry, ".vyrn") {
-            out.push(substring(entry, 0, entry.byteLength - 5))
+            out.push(entry.substring(0, entry.byteLength - 5))
         }
     }
     return out

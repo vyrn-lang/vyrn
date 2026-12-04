@@ -5,8 +5,6 @@
 
 import { vyxScriptView, vyxHasTemplate, vyxStemOf } from "std/vyx.editor"
 import { vyxPageShape } from "std/vyx"
-import { joinWith } from "std/strings"
-import { includes } from "std/arrays"
 import { join } from "std/code"
 import { readFile } from "std/fs"
 
@@ -20,7 +18,7 @@ gen fn uiChrome() -> Array<String> {
 /// The chrome stems of a `pages` directory, `layout` and `error`, one per
 /// line: a tool grades every other file there against `Page`.
 export gen fn vyrnChromeUi() -> String {
-    return joinWith(uiChrome(), "\n")
+    return String.join(uiChrome(), "\n")
 }
 
 /// The view of the page source `src`, read from `path` with file stem `stem`:
@@ -28,7 +26,7 @@ export gen fn vyrnChromeUi() -> String {
 /// compiles to. A [`uiChrome`] file is not a page and declares nothing more.
 gen fn uiPageView(path: String, src: String, stem: String) -> Code {
     let view = vyxScriptView(path, src)
-    if includes(uiChrome(), stem) || vyxHasTemplate(src) == false {
+    if uiChrome().includes(stem) || vyxHasTemplate(src) == false {
         return view
     }
     let shape = vyxPageShape(src)

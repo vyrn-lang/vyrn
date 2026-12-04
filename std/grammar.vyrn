@@ -20,7 +20,7 @@ fn grammarIsName(b: UInt8) -> Bool {
 export to "./grammar.editor" fn grammarHead(l: String) -> String {
     let b = bytes(l)
     let mut s = 0
-    if l.startsWith("nest ") {
+    if startsWith(l, "nest ") {
         s = 5
     }
     let mut e = s
