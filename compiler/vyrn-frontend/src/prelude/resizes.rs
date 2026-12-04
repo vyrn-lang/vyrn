@@ -12,5 +12,6 @@ pub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[
     ("@clear", &[], &[super::Flow::Empty]),
     ("@copyFrom", &[], &[super::Flow::Copy { from: 1 }]),
     ("@append", &[], &[super::Flow::Append { from: 0, rest: 1 }]),
+    ("bytes", &[((None, None), (0, Some(0)))], &[]),
     ("@copy", &[], &[super::Flow::Same { from: 0 }]),
 ];

@@ -444,22 +444,9 @@ impl ShapeMap {
 }
 
 /// The shape map of a call to the builtin `callee` with `args`
-/// ([`Builtin::shape_map_at`]), except that a row that builds its result from
-/// a name (`bytes(s)`) states nothing. Read from a name, `bytes` proved 9
-/// more static rows, run 342 times in all, for 1.6% more `elide: summaries`
-/// allocations on the site export; from a String literal (`bytes("..")`) it
-/// costs none.
+/// ([`Builtin::shape_map_at`]).
 pub fn shape_map(callee: &str, args: &[(crate::core::Arg, Capability)]) -> ShapeMap {
-    use crate::core::{Arg, Val};
-    let Some(row) = builtin(callee) else {
-        return ShapeMap::Unknown;
-    };
-    match (&row.spec, args.first()) {
-        (Some(Spec::Builds(_)), Some((Arg::Val(Val::Name(_)) | Arg::Place(_), _))) => {
-            ShapeMap::Unknown
-        }
-        _ => row.shape_map_at(args.len()),
-    }
+    builtin(callee).map_or(ShapeMap::Unknown, |row| row.shape_map_at(args.len()))
 }
 
 /// One builtin, keyed by the name a call site carries. The checker's contract,
@@ -487,11 +474,6 @@ pub struct Builtin {
     pub gen_route: Option<&'static str>,
     /// Hover and completion text, under the method's spelling.
     pub hover: Option<String>,
-    /// The shape map of a row whose declaration states none ([`flows`]):
-    /// `bytes`, which no declaration in `std/methods` types;
-    /// [`ShapeMap::Unknown`] for any other row. Read it through
-    /// [`Builtin::shape`].
-    shape_map: ShapeMap,
     /// The operand counts a call admits, checked before anything types it.
     pub arity: Option<Arity>,
     /// How the checker types a call's operands and result from this row
@@ -599,10 +581,10 @@ fn b(name: &'static str) -> Builtin {
 
 impl Builtin {
     /// The row's shape map: what the clause of its declaration in
-    /// `std/methods` states ([`flows`]), else the row's own.
+    /// `std/methods` states ([`flows`]), else [`ShapeMap::Unknown`].
     pub fn shape(&self) -> ShapeMap {
         let mut stated = flows(self.name).iter().filter_map(|f| ShapeMap::of(*f));
-        stated.next().unwrap_or(self.shape_map)
+        stated.next().unwrap_or_default()
     }
 
     /// [`Builtin::shape`] for a call with `args` operands. It states the
@@ -708,9 +690,6 @@ impl Builtin {
             indexes: Some(indexes),
             ..self
         }
-    }
-    fn resizes(self, shape_map: ShapeMap) -> Self {
-        Builtin { shape_map, ..self }
     }
     fn home(self, spec: &'static str) -> Self {
         Builtin {
@@ -1116,8 +1095,7 @@ fn table() -> Vec<Builtin> {
                 }),
             )
             .stops(1)
-            .indexes(Indexes::Bytes)
-            .resizes(ShapeMap::Copies(0)),
+            .indexes(Indexes::Bytes),
         // A String cut from a String at two character boundaries is valid UTF-8
         // with no NUL, so the copy runs no check. The range is the `bytes`
         // row's check; a cut on a continuation byte is `None`. `std/strpred`'s
@@ -1408,7 +1386,13 @@ pub fn intrinsics() -> &'static [Function] {
 /// Whether the intrinsic `f` declares a builtin's method ([`resizes`]): no
 /// link binds it, so no program calls it by name.
 pub fn declares_method(f: &Function) -> bool {
-    f.is_intrinsic && method_builtin(&f.name).is_some()
+    f.is_intrinsic && declared_row(&f.name).is_some()
+}
+
+/// The builtin a declaration in `std/methods` named `name` states: the row
+/// its method spelling defaults to, else the row of that name (`bytes`).
+fn declared_row(name: &str) -> Option<&'static str> {
+    method_builtin(name).or_else(|| builtin(name).map(|b| b.name))
 }
 
 /// The declarations of builtins' methods in `std/methods` ([`declares_method`]).
@@ -1435,10 +1419,31 @@ pub type Resize = ((Option<i64>, Option<i64>), (i64, Option<i64>));
 
 /// The cases of the clause the declaration of the builtin `internal`'s method
 /// in `std/methods` states ([`methods`]), over the call's shape (`xs.push(v)`
-/// is `xs = @push(xs, v)`). No body proves it: it is a postulate. The table is
-/// written from the declarations, because parsing them would cost every
-/// compile with a push.
-pub fn resizes(internal: &str) -> Option<&'static [Resize]> {
+/// is `xs = @push(xs, v)`), for a call with `args`. No body proves it: it is
+/// a postulate. The table is written from the declarations, because parsing
+/// them would cost every compile with a push. A call at another arity than
+/// the declaration's (`bytes(s, from, to)`) states nothing, and so does a
+/// row that builds its result from a name (`bytes(s)`): read from a name,
+/// `bytes` proved 9 more static rows, run 342 times in all, for 1.6% more
+/// `elide: summaries` allocations on the site export; from a String literal
+/// (`bytes("..")`) it costs none.
+pub fn resizes(
+    internal: &str,
+    args: &[(crate::core::Arg, Capability)],
+) -> Option<&'static [Resize]> {
+    use crate::core::{Arg, Val};
+    let row = builtin(internal)?;
+    let named = matches!(
+        args.first(),
+        Some((Arg::Val(Val::Name(_)) | Arg::Place(_), _))
+    );
+    let arity = row
+        .sig
+        .as_ref()
+        .is_some_and(|f| f.params.len() != args.len());
+    if arity || (named && matches!(row.spec, Some(Spec::Builds(_)))) {
+        return None;
+    }
     let mut rows = resizes::RESIZES.iter();
     let cases = rows.find(|(n, ..)| *n == internal).map(|(_, c, _)| *c);
     cases.filter(|c| !c.is_empty())
@@ -1785,7 +1790,8 @@ mod tests {
                 "reserve",
                 "clear",
                 "copyFrom",
-                "append"
+                "append",
+                "bytes"
             ]
         );
         // A prelude protocol member with a clause, as the function its
@@ -1804,15 +1810,20 @@ mod tests {
         let mut fresh = String::from(HEADER);
         for f in methods().cloned().chain(members) {
             let f = &f;
-            let row = method_builtin(&f.name).expect("a method spelling");
+            let row = declared_row(&f.name).expect("a builtin's row");
             let decls = std::collections::HashMap::new();
             let orders = crate::order::Names::of_option();
             let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
             let e = e.expect("a clause the prover reads");
             let length = Some(LENGTH);
+            // A String receiver's length is its `byteLength`.
+            let of = match f.params.first().map(|p| &p.ty) {
+                Some(Type::Str) => Some("byteLength"),
+                _ => length,
+            };
             let one = |c: usize| move |d: usize| d == c;
             let shift = |e: &crate::core::check::Ensures, c: usize| {
-                (e.grows(0, length, &one(c))).or_else(|| e.moves(0, length, &one(c)))
+                (e.grows(0, length, of, &one(c))).or_else(|| e.moves(0, length, &one(c)))
             };
             // A clause that states no shift of the receiver's length in some
             // case states none (`clear`, `copyFrom`): a flow states the length.
@@ -2131,12 +2142,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     .as_ref()
                     .and_then(|f| f.params.first())
                     .is_some_and(|p| matches!(p.ty, Type::Array(_)));
-            // `bytes` states its result's positions against its operand's.
-            // A row that states a shape in `std/methods` states none itself.
-            let states = b.name == "bytes";
-            assert!(flows(b.name).is_empty() || b.shape_map == ShapeMap::Unknown);
             assert_eq!(
-                resizes || b.spec == Some(Spec::OwnType) || states,
+                resizes || b.spec == Some(Spec::OwnType),
                 b.shape() != ShapeMap::Unknown,
                 "`{}` resizes an array: {resizes}",
                 b.name

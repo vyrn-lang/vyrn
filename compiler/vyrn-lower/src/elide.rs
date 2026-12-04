@@ -2546,8 +2546,9 @@ fn made_lengths(b: &Body) -> BTreeSet<Lin> {
                     ..
                 },
             ) if returned.contains(n) => {
-                let keeps = prelude::builtin(callee)
-                    .is_some_and(|b| b.shape_map_at(args.len()) == ShapeMap::Copies(0));
+                let keeps = prelude::shape_map(callee, args) == ShapeMap::Copies(0)
+                    || prelude::resizes(callee, args)
+                        .is_some_and(|c| c.iter().all(|(_, by)| *by == (0, Some(0))));
                 if let (true, Some((Arg::Val(Val::Lit(Lit::Str(x))), _))) = (keeps, args.first()) {
                     out.insert(Lin::k(x.len() as i64));
                 }
@@ -6336,7 +6337,7 @@ impl<'a> Walk<'a> {
         let old = len(0)?;
         // A declared clause states the length against the receiver's: of the
         // result where the call hands the array back, else of the receiver.
-        if let Some(cases) = prelude::resizes(callee) {
+        if let Some(cases) = prelude::resizes(callee, args) {
             let live = |(needs, _): &&prelude::Resize| {
                 cases.len() == 1 || !self.excludes(st, *needs, &old)
             };
