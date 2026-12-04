@@ -1,12 +1,12 @@
 # std/int64
 
-The functions of `Int64`, its home: `Int64.parse(s)` calls them with no
+The `impl Int64` block: `Int64.parse(s)` calls its functions with no
 import.
 
-## parse
+## Int64.parse
 
 ```vyrn
-fn parse(s: String) -> Option<Int64>
+fn Int64.parse(s: String) -> Option<Int64>
 ```
 
 `s` as a decimal `Int64`: an optional `-`, then digits, all consumed;

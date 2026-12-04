@@ -1,0 +1,8 @@
+type Point = { x: Int64, y: Int64 }
+fn twice(p: Point) -> Int64 {
+    return p.x * 2
+}
+fn main() -> Int64 {
+    let p = Point { x: 1, y: 2 }
+    return p.twice()
+}

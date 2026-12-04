@@ -1,25 +1,7 @@
 // std/strings. The run ends in the UTF-8 boundary trap on purpose.
 
 import { slice } from "std/strpred"
-import {
-    split,
-    lines,
-    splitWhitespace,
-    trim,
-    trimStart,
-    trimEnd,
-    toLower,
-    toUpper,
-    indexOf,
-    lastIndexOf,
-    replace,
-    padStart,
-    padEnd,
-    substring,
-    repeat,
-    joinWith,
-    toHex,
-} from "std/strings"
+import { toHex } from "std/strings"
 import { print } from "std/io"
 
 fn showIdx(label: String, o: Option<Int64>) -> Int64 {
@@ -31,37 +13,37 @@ fn showIdx(label: String, o: Option<Int64>) -> Int64 {
 }
 
 fn main() -> Int64 {
-    let parts = split("a,b,,c", ",")
-    print("split: \{joinWith(parts, "|")}") // a|b||c
+    let parts = "a,b,,c".split(",")
+    print("split: \{String.join(parts, "|")}") // a|b||c
     print("count: \{parts.length}") // 4
-    print("empty-sep: \{joinWith(split("xyz", ""), "|")}") // xyz (unsplit)
+    print("empty-sep: \{String.join("xyz".split(""), "|")}") // xyz (unsplit)
 
-    let ls = lines("café\r\nrésumé\nlast")
+    let ls = "café\r\nrésumé\nlast".lines()
     print("lines: \{ls.length}") // 3
     print("line0: \{ls[0]}") // café
     print("line1: \{ls[1]}") // résumé
 
-    let ws = splitWhitespace("  the  quick \t brown  ")
-    print("ws: \{joinWith(ws, "-")}") // the-quick-brown
-    print("trim: [\{trim("  hi \t")}]") // [hi]
-    print("trimStart: [\{trimStart("  hi  ")}]") // [hi  ]
-    print("trimEnd: [\{trimEnd("  hi  ")}]") // [  hi]
+    let ws = "  the  quick \t brown  ".splitWhitespace()
+    print("ws: \{String.join(ws, "-")}") // the-quick-brown
+    print("trim: [\{"  hi \t".trim()}]") // [hi]
+    print("trimStart: [\{"  hi  ".trimStart()}]") // [hi  ]
+    print("trimEnd: [\{"  hi  ".trimEnd()}]") // [  hi]
 
-    print("lower: \{toLower("Café LATTE")}") // café latte
-    print("upper: \{toUpper("Café latte")}") // CAFé LATTE
+    print("lower: \{"Café LATTE".toLower()}") // café latte
+    print("upper: \{"Café latte".toUpper()}") // CAFé LATTE
 
     let s = "héllo wörld"
-    let x = showIdx("indexOf llo", indexOf(s, "llo")) // byte 3 (h=0, é=1..2, l=3)
-    let y = showIdx("indexOf zzz", indexOf(s, "zzz")) // none
-    let z = showIdx("lastIndexOf l", lastIndexOf("level", "l")) // 4
+    let x = showIdx("indexOf llo", s.indexOf("llo")) // byte 3 (h=0, é=1..2, l=3)
+    let y = showIdx("indexOf zzz", s.indexOf("zzz")) // none
+    let z = showIdx("lastIndexOf l", "level".lastIndexOf("l")) // 4
 
-    print("substr: \{substring(s, 3, 6)}") // "llo" (bytes 3..6)
-    print("firstChar: \{substring(s, 0, 1)}") // "h"
+    print("substr: \{s.substring(3, 6)}") // "llo" (bytes 3..6)
+    print("firstChar: \{s.substring(0, 1)}") // "h"
 
-    print("replace: \{replace("a.b.c", ".", "/")}") // a/b/c
-    print("padStart: [\{padStart("7", 4, "0")}]") // [0007]
-    print("padEnd: [\{padEnd("7", 4, ".")}]") // [7...]
-    print("repeat: \{repeat("ab", 3)}") // ababab
+    print("replace: \{"a.b.c".replace(".", "/")}") // a/b/c
+    print("padStart: [\{"7".padStart(4, "0")}]") // [0007]
+    print("padEnd: [\{"7".padEnd(4, ".")}]") // [7...]
+    print("repeat: \{"ab".repeat(3)}") // ababab
     print("hex: \{toHex(255)}") // 00000000000000ff
 
     print(match slice(s, 0, 2) {
@@ -69,6 +51,6 @@ fn main() -> Int64 {
         Err(e) => "slice declined: the cut is inside a character",
     })
     print("about to split a codepoint...")
-    print(substring(s, 0, 2))
+    print(s.substring(0, 2))
     return 0
 }

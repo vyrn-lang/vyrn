@@ -103,7 +103,7 @@ impl Skimmed {
     /// The tokens of `f`'s skimmed body, or `None` when the parse did not skim
     /// it.
     pub fn tokens(&self, f: &Function) -> Option<&[Token]> {
-        let (_, _, range) = self.body(f)?;
+        let (_, _, range, _) = self.body(f)?;
         Some(&self.tokens[range.clone()])
     }
 
@@ -125,15 +125,39 @@ impl Skimmed {
         Some(self.body(f)?.1)
     }
 
-    /// Every identifier a skimmed body spells.
+    /// The line and column of the `impl` and of the `{` of the `impl T { .. }`
+    /// that declares `f`, whose declaration reads only after that head;
+    /// `None` for a top-level function or one the parse did not skim.
+    pub fn head(&self, f: &Function) -> Option<((usize, usize), (usize, usize))> {
+        self.body(f)?.3
+    }
+
+    /// Every identifier a skimmed body spells, and `.f` for each function `f`
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it
+    /// spells after a `.`, as a dot call or a `T.f` call does.
     pub fn idents(&self) -> HashSet<String> {
-        (self.bodies.iter())
-            .flat_map(|(_, _, range)| &self.tokens[range.clone()])
-            .filter_map(|t| match &t.tok {
-                Tok::Ident(s) => Some(s.to_string()),
-                _ => None,
-            })
-            .collect()
+        let tokens = (self.bodies.iter()).flat_map(|(_, _, range, _)| &self.tokens[range.clone()]);
+        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
+        let mut dot = false;
+        let mut out = HashSet::new();
+        let mut buf = String::new();
+        for t in tokens {
+            if let Tok::Ident(s) = &t.tok {
+                if dot && home_fn(s) {
+                    buf.clear();
+                    buf.push('.');
+                    buf.push_str(s);
+                    if !out.contains(&buf) {
+                        out.insert(buf.clone());
+                    }
+                }
+                if !out.contains(&**s) {
+                    out.insert(s.to_string());
+                }
+            }
+            dot = t.tok == Tok::Dot;
+        }
+        out
     }
 
     /// The method-form names the module answers to, which [`body`] reads.
@@ -675,7 +699,6 @@ fn build(
         unclosed: Default::default(),
         islands: Default::default(),
         homes: Default::default(),
-        home_misses: Default::default(),
     };
     let mut bodies = Vec::new();
     let events = std::mem::take(&mut run.events);
@@ -689,8 +712,14 @@ fn build(
 }
 
 /// A body a skim left unread: its function's line and column, the line and
-/// column of its declaration's first token, and its tokens.
-type SkimmedBody = ((usize, usize), (usize, usize), std::ops::Range<usize>);
+/// column of its declaration's first token, its tokens, and the head of the
+/// `impl T { .. }` that declares it ([`Skimmed::head`]).
+type SkimmedBody = (
+    (usize, usize),
+    (usize, usize),
+    std::ops::Range<usize>,
+    Option<((usize, usize), (usize, usize))>,
+);
 
 /// Where a read gets its tokens. A check during the run reads them; the one read
 /// after the run takes their payloads.
@@ -1016,7 +1045,8 @@ impl<'a> Build<'a> {
         let is_mut = self.eat(&Tok::Mut);
         match self.peek() {
             Tok::Fn => {
-                let mut f = self.function(is_gen, start, skips, bodies);
+                let mut f = self.function(None, start, skips, bodies);
+                f.is_gen = is_gen;
                 f.doc = doc;
                 f.exported = exported;
                 f.export_to = export_to;
@@ -1040,7 +1070,7 @@ impl<'a> Build<'a> {
                 p.export_to = export_to;
                 program.protocols.push(p);
             }
-            Tok::Impl => program.impls.push(self.impl_block()),
+            Tok::Impl => self.impl_block(program, skips, bodies),
             Tok::Let => {
                 let mut g = self.global_decl();
                 g.doc = doc;
@@ -1354,10 +1384,46 @@ impl<'a> Build<'a> {
     /// A `type` member must come before the methods that name it. Deferring would
     /// need a substitution pass over every body, where a missed `Type::Param`
     /// lowers to `void` silently; one ordering rule with a diagnostic is cheaper.
-    fn impl_block(&mut self) -> ImplBlock {
+    /// `impl P for T { .. }`, or `impl T { .. }`, whose functions join
+    /// `program.functions` as `T.f` ([`owned_name`]).
+    fn impl_block(
+        &mut self,
+        program: &mut Program,
+        skips: &[std::ops::Range<usize>],
+        bodies: &mut Vec<SkimmedBody>,
+    ) {
         let (line, col) = (self.line(), self.col());
         self.at += 1;
         let (type_params, type_bounds) = self.type_param_binder();
+        if !matches!(self.peek_next(), Tok::For) {
+            let ty = self.type_();
+            let key = crate::types::home_key(&ty).unwrap_or_else(|| ty.to_string());
+            let head = Some(((line, col), (self.line(), self.col())));
+            self.eat(&Tok::LBrace);
+            loop {
+                let start = (self.line(), self.col());
+                let doc = self.take_docs();
+                if self.eat(&Tok::RBrace) {
+                    break;
+                }
+                let skimmed = bodies.len();
+                let mut f = self.function(Some((&ty, &key)), start, skips, bodies);
+                if let Some(b) = bodies.get_mut(skimmed) {
+                    b.3 = head;
+                }
+                f.doc = doc;
+                let own = std::mem::replace(&mut f.type_params, type_params.clone());
+                f.type_params.extend(own);
+                for (p, bs) in &type_bounds {
+                    f.type_bounds
+                        .entry(p.clone())
+                        .or_default()
+                        .extend(bs.iter().cloned());
+                }
+                program.functions.push(f);
+            }
+            return;
+        }
         let protocol = self.ident();
         self.eat(&Tok::For);
         let ty = self.type_();
@@ -1392,7 +1458,7 @@ impl<'a> Build<'a> {
                 methods.push(m);
             }
         }
-        ImplBlock {
+        program.impls.push(ImplBlock {
             protocol,
             type_params,
             type_bounds,
@@ -1403,7 +1469,7 @@ impl<'a> Build<'a> {
             module: None,
             line,
             col,
-        }
+        });
     }
 
     /// The word a rule consumed before a type or `self`: `read self`, `consume T`;
@@ -1770,10 +1836,27 @@ impl<'a> Build<'a> {
     }
 
     /// `(name: [capability] Type [where clause], ..)`: a function's
-    /// parameter list, parentheses included.
-    fn params(&mut self) -> Vec<Param> {
+    /// parameter list, parentheses included. In `impl T { .. }`, `owner` is
+    /// `T`, and a first `[capability] self` is a parameter of type `T`.
+    fn params(&mut self, owner: Option<&Type>) -> Vec<Param> {
         self.eat(&Tok::LParen);
         let mut params = Vec::new();
+        if let Some(ty) = owner {
+            let capability = self.capability();
+            let (line, col) = self.binder_pos();
+            if self.eat(&Tok::Vself) {
+                params.push(Param {
+                    id: Id::started((line, col)),
+                    name: "self".to_string(),
+                    capability,
+                    ty: ty.clone(),
+                    line,
+                    col,
+                    clause: None,
+                });
+                self.eat(&Tok::Comma);
+            }
+        }
         self.list_to(&Tok::RParen, |b| {
             let (line, col) = b.binder_pos();
             let name = b.ident();
@@ -1794,11 +1877,12 @@ impl<'a> Build<'a> {
         params
     }
 
-    /// `[gen] fn name<...>(params) -> Ret { body }`. `is_gen` says a contextual
-    /// `gen` preceded `fn`. With `skipped`, the recognizer skimmed the body.
+    /// `fn name<...>(params) -> Ret { body }`, of `impl owner { .. }` where
+    /// `owner` is given with its home key, which names the function
+    /// ([`owned_name`]). With `skipped`, the recognizer skimmed the body.
     fn function(
         &mut self,
-        is_gen: bool,
+        owner: Option<(&Type, &str)>,
         start: (usize, usize),
         skips: &[std::ops::Range<usize>],
         bodies: &mut Vec<SkimmedBody>,
@@ -1806,9 +1890,13 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let col = self.col();
-        let name = self.ident();
+        let name = match (owner, self.advance()) {
+            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f),
+            (None, Tok::Ident(f)) => f.into(),
+            (_, other) => unreachable!("the grammar's name is {other:?}"),
+        };
         let (type_params, type_bounds) = self.type_param_binder();
-        let params = self.params();
+        let params = self.params(owner.map(|(ty, _)| ty));
         // No `-> Type` means Unit.
         let ret = match self.eat(&Tok::Arrow) {
             true => self.type_(),
@@ -1818,7 +1906,7 @@ impl<'a> Build<'a> {
         let body = match self.event() {
             Event::Skipped(k) => {
                 self.at += 1;
-                bodies.push(((line, col), start, skips[k as usize].clone()));
+                bodies.push(((line, col), start, skips[k as usize].clone(), None));
                 Block {
                     id: Id::NEW,
                     stmts: Vec::new(),
@@ -1842,8 +1930,8 @@ impl<'a> Build<'a> {
             col,
             is_extern: false,
             is_export_extern: false,
-            is_gen,
-            // The caller sets this when `mut` preceded `fn`.
+            // The caller sets these when `gen` or `mut` preceded `fn`.
+            is_gen: false,
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
@@ -1859,7 +1947,7 @@ impl<'a> Build<'a> {
         let col = self.col();
         let name = self.ident();
         let (type_params, type_bounds) = self.type_param_binder();
-        let params = self.params();
+        let params = self.params(None);
         let ret = match self.eat(&Tok::Arrow) {
             true => match self.type_() {
                 Type::Named(n) if n == "Never" => Type::Never,
@@ -1899,7 +1987,7 @@ impl<'a> Build<'a> {
         let col = self.col();
         let name = self.ident();
         // An extern has no generic parameters: the ABI is monomorphic.
-        let params = self.params();
+        let params = self.params(None);
         let ret = match self.eat(&Tok::Arrow) {
             true => self.type_(),
             false => Type::Unit,

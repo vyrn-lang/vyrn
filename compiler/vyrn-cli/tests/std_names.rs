@@ -42,14 +42,6 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
-    (
-        "map",
-        "std/arrays and std/stream — the same operation on two containers",
-    ),
-    (
-        "filter",
-        "std/arrays and std/stream — the same operation on two containers",
-    ),
     ("cli", "std/args' accessor and std/cli's generator"),
     (
         "join",

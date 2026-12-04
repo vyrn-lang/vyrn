@@ -32,8 +32,6 @@
 ///     fn head(p: P) -> Head
 ///     fn head(p: P, d: T) -> Head
 
-import { editDistance } from "std/strings"
-import { includes } from "std/arrays"
 import { slice } from "std/strpred"
 import { panic, assertEq } from "std/assert"
 
@@ -227,7 +225,7 @@ fn didYouMean(c: ContractInfo, name: String) -> Option<String> {
     let mut bestD = nearThreshold() + 1
     for m in c.members {
         if m.name != "*" {
-            let d = editDistance(name, m.name)
+            let d = name.editDistance(m.name)
             if d < bestD {
                 bestD = d
                 best = m.name
@@ -265,7 +263,7 @@ fn alternatives(c: ContractInfo, name: String) -> Array<MemberInfo> {
 fn memberNames(c: ContractInfo) -> Array<String> {
     let mut out: Array<String> = []
     for m in c.members {
-        if m.name != "*" && includes(out, m.name) == false {
+        if m.name != "*" && out.includes(m.name) == false {
             out.push(m.name.copy())
         }
     }

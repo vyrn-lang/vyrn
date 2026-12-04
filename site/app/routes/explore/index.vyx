@@ -2,7 +2,6 @@
 import { Head } from "std/ui"
 import { pageHeadOf } from "../../nav"
 import { Package, packages, offerOf } from "../../packages"
-import { toLower } from "std/strings"
 
 export fn head() -> Head {
     return pageHeadOf("/explore")
@@ -15,7 +14,7 @@ fn numsOf(p: Package) -> String {
 }
 
 fn haystack(p: Package) -> String {
-    return toLower(p.name + " " + p.kind + " " + p.summary)
+    return (p.name + " " + p.kind + " " + p.summary).toLower()
 }
 
 fn exportsOf(p: Package) -> String {

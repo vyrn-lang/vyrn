@@ -1,6 +1,5 @@
 // A `test` block lives beside the code it tests. `vyrn run` and `vyrn build`
 // strip them; `vyrn test` runs them.
-import { joinWith } from "std/strings"
 import { assert, assertEq } from "std/assert"
 
 fn clamp(x: Int64, lo: Int64, hi: Int64) -> Int64 {
@@ -24,5 +23,5 @@ test "clamp leaves a value inside them alone" {
 }
 
 export fn demo() -> String {
-    return joinWith(["clamp(5) is \{clamp(5, 0, 10)}", "clamp(99) is \{clamp(99, 0, 10)}"], "\n")
+    return String.join(["clamp(5) is \{clamp(5, 0, 10)}", "clamp(99) is \{clamp(99, 0, 10)}"], "\n")
 }

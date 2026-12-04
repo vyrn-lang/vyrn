@@ -2,7 +2,6 @@ import { Release, releaseRows, fixtureReleaseRows, wholeOf } from "./history"
 import { siteOrigin, releaseUrlOf, isPrerelease } from "./repo"
 import { hrefOf } from "./nav"
 import { escapeHtml } from "./code"
-import { substring, split } from "std/strings"
 import { startsWith, contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
@@ -26,7 +25,7 @@ fn feedOf(rows: Array<Release>) -> String {
     let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
     out = out + "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n"
     out = out + "<title>Vyrn releases</title>\n"
-    out = out + "<link>\{siteOrigin()}\{substring(hrefOf("/releases"), 1, hrefOf("/releases").byteLength)}</link>\n"
+    out = out + "<link>\{siteOrigin()}\{hrefOf("/releases").substring(1, hrefOf("/releases").byteLength)}</link>\n"
     out = out + "<atom:link href=\"\{feedUrl()}\" rel=\"self\" type=\"application/rss+xml\"/>\n"
     out = out + "<description>\{channelWords(rows.length)}</description>\n"
     out = out + "<language>en</language>\n"
@@ -59,7 +58,7 @@ fn item(tag: String, date: String) -> String {
 }
 
 fn rfc822(date: String) -> String {
-    let parts = split(date, "-")
+    let parts = date.split("-")
     if parts.length != 3 {
         return date.copy()
     }
@@ -169,5 +168,5 @@ fn linkFault(xml: String, rows: Array<Release>) -> String {
 }
 
 fn timesIn(hay: String, needle: String) -> Int64 {
-    return split(hay, needle).length - 1
+    return hay.split(needle).length - 1
 }

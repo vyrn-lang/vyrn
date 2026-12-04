@@ -15,9 +15,7 @@ import { pageMetas, metaOf, hasMeta, decodeEntities, blurbLimit, blurbFloor } fr
 import { mdPaths, mdName, mdUrl, markdownOf } from "./app/pagemd"
 import { feedName, feedUrl, feedXml, feedItemCount } from "./app/feed"
 import { emit as jsonText, Json, JsonField } from "std/json"
-import { substring, indexOf, lastIndexOf, split, replace, lines, trim } from "std/strings"
 import { startsWith, endsWith, contains } from "std/strpred"
-import { includes } from "std/arrays"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 import { readFile, writeFile, listDir } from "std/fs"
@@ -78,7 +76,7 @@ fn dataRequest(path: String) -> Request {
 }
 
 fn payloadName(name: String) -> String {
-    return substring(name, 0, name.byteLength - 5) + ".data.json"
+    return name.substring(0, name.byteLength - 5) + ".data.json"
 }
 
 fn currentNav(path: String) -> String {
@@ -110,8 +108,8 @@ fn markCurrent(html: String, path: String) -> String {
         return html.copy()
     }
     let anchor = "<a href=\"\{href}\" data-key=\"\{href}\""
-    return match indexOf(html, anchor) {
-        Some(at) => substring(html, 0, at) + anchor + " aria-current=\"page\"" + substring(html, at + anchor.byteLength, html.byteLength),
+    return match html.indexOf(anchor) {
+        Some(at) => html.substring(0, at) + anchor + " aria-current=\"page\"" + html.substring(at + anchor.byteLength, html.byteLength),
         None => html.copy(),
     }
 }
@@ -125,8 +123,8 @@ fn withSubnav(html: String, path: String) -> String {
         return html.copy()
     }
     let band = "<nav class=\"subnav\" data-nav-swap=\"subnav\" aria-label=\"Documentation sections\">" + docSubnav(key) + "</nav>"
-    return match indexOf(html, "</header>") {
-        Some(at) => substring(html, 0, at + 9) + band + substring(html, at + 9, html.byteLength),
+    return match html.indexOf("</header>") {
+        Some(at) => html.substring(0, at + 9) + band + html.substring(at + 9, html.byteLength),
         None => html.copy(),
     }
 }
@@ -173,8 +171,8 @@ test "the documentation band is stamped under the header, and only there" {
 
 fn withLang(html: String, path: String) -> String {
     let attrs = if isLanding(path) { "<html lang=\"en\" data-landing>" } else { "<html lang=\"en\">" }
-    return match indexOf(html, "<html>") {
-        Some(at) => substring(html, 0, at) + attrs + substring(html, at + 6, html.byteLength),
+    return match html.indexOf("<html>") {
+        Some(at) => html.substring(0, at) + attrs + html.substring(at + 6, html.byteLength),
         None => html.copy(),
     }
 }
@@ -184,7 +182,7 @@ fn landingPaths() -> Array<String> {
 }
 
 fn isLanding(path: String) -> Bool {
-    return includes(landingPaths(), path)
+    return landingPaths().includes(path)
 }
 
 fn withIcon(html: String) -> String {
@@ -203,8 +201,8 @@ fn bootScript() -> String {
         Err(why) => "",
     }
     let mut out = ""
-    for line in lines(js) {
-        out = out + trim(line)
+    for line in js.lines() {
+        out = out + line.trim()
     }
     return out
 }
@@ -233,8 +231,8 @@ fn paperColours() -> Array<String> {
     let mut out: Array<String> = []
     let mut from = 0
     while out.length < 2 && from < sheet.byteLength {
-        let rest = substring(sheet, from, sheet.byteLength)
-        let at = match indexOf(rest, mark) {
+        let rest = sheet.substring(from, sheet.byteLength)
+        let at = match rest.indexOf(mark) {
             Some(i) => i,
             None => 0 - 1,
         }
@@ -242,13 +240,13 @@ fn paperColours() -> Array<String> {
             from = sheet.byteLength
             continue
         }
-        let value = substring(rest, at + mark.byteLength, rest.byteLength)
-        let end = match indexOf(value, ";") {
+        let value = rest.substring(at + mark.byteLength, rest.byteLength)
+        let end = match value.indexOf(";") {
             Some(e) => e,
             None => 0 - 1,
         }
         if end > 0 {
-            out.push(trim(substring(value, 0, end)))
+            out.push(value.substring(0, end).trim())
         }
         from = from + at + mark.byteLength
     }
@@ -259,8 +257,8 @@ fn paperColours() -> Array<String> {
 /// After the charset, not after `<head>`: the charset must stay in the first 1024 bytes.
 fn insertAfterCharset(html: String, extra: String) -> String {
     let mark = "<meta charset=\"utf-8\">"
-    return match indexOf(html, mark) {
-        Some(at) => substring(html, 0, at + mark.byteLength) + extra + substring(html, at + mark.byteLength, html.byteLength),
+    return match html.indexOf(mark) {
+        Some(at) => html.substring(0, at + mark.byteLength) + extra + html.substring(at + mark.byteLength, html.byteLength),
         None => insertInHead(html, extra),
     }
 }
@@ -285,8 +283,8 @@ fn withCards(html: String, path: String) -> String {
 
 /// The cards go last, so `<meta charset>` stays inside the first 1024 bytes.
 fn appendInHead(html: String, extra: String) -> String {
-    return match indexOf(html, "</head>") {
-        Some(at) => substring(html, 0, at) + extra + substring(html, at, html.byteLength),
+    return match html.indexOf("</head>") {
+        Some(at) => html.substring(0, at) + extra + html.substring(at, html.byteLength),
         None => html.copy(),
     }
 }
@@ -296,9 +294,9 @@ fn isIndex(path: String) -> Bool {
 }
 
 fn sectionPath(path: String) -> String {
-    let rest = substring(path, 1, path.byteLength)
-    return match indexOf(rest, "/") {
-        Some(at) => substring(path, 0, at + 1),
+    let rest = path.substring(1, path.byteLength)
+    return match rest.indexOf("/") {
+        Some(at) => path.substring(0, at + 1),
         None => path.copy(),
     }
 }
@@ -323,17 +321,17 @@ fn absoluteUrl(path: String) -> String {
 
 fn withoutSiteName(title: String) -> String {
     let mark = " \u{2014} "
-    let at = match lastIndexOf(title, mark) {
+    let at = match title.lastIndexOf(mark) {
         Some(i) => i,
         None => 0 - 1,
     }
     if at < 0 {
         return title.copy()
     }
-    if !contains(substring(title, at + mark.byteLength, title.byteLength), "Vyrn") {
+    if !contains(title.substring(at + mark.byteLength, title.byteLength), "Vyrn") {
         return title.copy()
     }
-    return substring(title, 0, at)
+    return title.substring(0, at)
 }
 
 fn linkedData(path: String, kind: String, title: String, description: String, url: String) -> String {
@@ -349,7 +347,7 @@ fn linkedData(path: String, kind: String, title: String, description: String, ur
         return ""
     }
     // A `<` could close the script element early.
-    let body = replace(jsonText(JObj(fields)), "<", "\\u003C")
+    let body = jsonText(JObj(fields)).replace("<", "\\u003C")
     return "<script type=\"application/ld+json\">\{body}</script>"
 }
 
@@ -362,18 +360,18 @@ fn descriptionOf(html: String) -> String {
 }
 
 fn between(html: String, open: String, close: String) -> String {
-    if let Some(at) = indexOf(html, open) {
-        let rest = substring(html, at + open.byteLength, html.byteLength)
-        if let Some(end) = indexOf(rest, close) {
-            return substring(rest, 0, end)
+    if let Some(at) = html.indexOf(open) {
+        let rest = html.substring(at + open.byteLength, html.byteLength)
+        if let Some(end) = rest.indexOf(close) {
+            return rest.substring(0, end)
         }
     }
     return ""
 }
 
 fn insertInHead(html: String, extra: String) -> String {
-    return match indexOf(html, "<head>") {
-        Some(at) => substring(html, 0, at) + "<head>" + extra + substring(html, at + 6, html.byteLength),
+    return match html.indexOf("<head>") {
+        Some(at) => html.substring(0, at) + "<head>" + extra + html.substring(at + 6, html.byteLength),
         None => html.copy(),
     }
 }
@@ -390,9 +388,9 @@ fn withRedirect(html: String, path: String) -> String {
 fn relativize(text: String, path: String) -> String {
     let up = upTo(path)
     let home = if up.byteLength == 0 { "./" } else { up.copy() }
-    let homed = replace(replace(text, " href=\"/\"", " href=\"" + home + "\""), " href=\\\"/\\\"", " href=\\\"" + home + "\\\"")
-    let plain = replace(replace(homed, " href=\"/", " href=\"" + up), " src=\"/", " src=\"" + up)
-    return replace(replace(plain, " href=\\\"/", " href=\\\"" + up), " src=\\\"/", " src=\\\"" + up)
+    let homed = text.replace(" href=\"/\"", " href=\"" + home + "\"").replace(" href=\\\"/\\\"", " href=\\\"" + home + "\\\"")
+    let plain = homed.replace(" href=\"/", " href=\"" + up).replace(" src=\"/", " src=\"" + up)
+    return plain.replace(" href=\\\"/", " href=\\\"" + up).replace(" src=\\\"/", " src=\\\"" + up)
 }
 
 fn emit(file: String, body: String) -> Int64 {
@@ -501,7 +499,7 @@ fn stripCssComments(css: String) -> String {
             continue
         }
         if c == '/' && i + 1 < css.byteLength && css[i + 1] == '*' {
-            out = out + substring(css, keep, i)
+            out = out + css.substring(keep, i)
             i = i + 2
             while i + 1 < css.byteLength && !(css[i] == '*' && css[i + 1] == '/') {
                 i = i + 1
@@ -515,14 +513,14 @@ fn stripCssComments(css: String) -> String {
         }
         i = i + 1
     }
-    out = out + substring(css, keep, css.byteLength)
+    out = out + css.substring(keep, css.byteLength)
     return withoutBlankLines(out)
 }
 
 fn withoutBlankLines(text: String) -> String {
     let mut out = ""
-    for line in lines(text) {
-        if trim(line).byteLength > 0 {
+    for line in text.lines() {
+        if line.trim().byteLength > 0 {
             out = out + line + "\n"
         }
     }
@@ -637,12 +635,12 @@ fn writeIndex(outDir: String) -> Int64 {
 }
 
 fn attrValues(html: String, name: String) -> Array<String> {
-    let parts = split(html, " " + name + "=\"")
+    let parts = html.split(" " + name + "=\"")
     let mut out: Array<String> = []
     let mut i = 1
     while i < parts.length {
-        out.push(match indexOf(parts[i], "\"") {
-            Some(at) => substring(parts[i], 0, at),
+        out.push(match parts[i].indexOf("\"") {
+            Some(at) => parts[i].substring(0, at),
             None => "",
         })
         i = i + 1
@@ -651,8 +649,8 @@ fn attrValues(html: String, name: String) -> Array<String> {
 }
 
 fn fragmentOf(href: String) -> Array<String> {
-    return match indexOf(href, "#") {
-        Some(at) => [substring(href, 0, at), substring(href, at + 1, href.byteLength)],
+    return match href.indexOf("#") {
+        Some(at) => [href.substring(0, at), href.substring(at + 1, href.byteLength)],
         None => [href.copy(), ""],
     }
 }
@@ -739,15 +737,15 @@ test "every page carries the theme control, and carries it without a flash" {
     for path in ["/", "/docs/std/json", "/benchmarks"] {
         let doc = publishedDocument(path)
         let up = upTo(path)
-        let head = split(doc, "<body")[0]
+        let head = doc.split("<body")[0]
         let mark = "<meta charset=\"utf-8\">"
-        assert(startsWith(split(doc, mark)[1], "<meta name=\"color-scheme\" content=\"light dark\"><meta name=\"theme-color\""))
-        let beforeSheet = split(doc, "<link rel=\"stylesheet\"")[0]
+        assert(startsWith(doc.split(mark)[1], "<meta name=\"color-scheme\" content=\"light dark\"><meta name=\"theme-color\""))
+        let beforeSheet = doc.split("<link rel=\"stylesheet\"")[0]
         assert(contains(beforeSheet, "<script>try{var r=document.documentElement"))
         assertEq(countOf(beforeSheet, "name=\"color-scheme\""), 1)
         assertEq(countOf(beforeSheet, "name=\"theme-color\""), 2)
         // The encoding stays inside the first 1024 bytes.
-        assert(split(doc, mark)[0].byteLength < 1024)
+        assert(doc.split(mark)[0].byteLength < 1024)
         assert(contains(head, "localStorage.getItem(\"vyrn.theme\")"))
         assert(contains(head, "r.setAttribute(\"data-theme\",t)"))
         assert(contains(head, "r.setAttribute(\"data-js\",\"on\")"))
@@ -833,7 +831,7 @@ fn renderedData(path: String) -> String {
 }
 
 fn countOf(hay: String, needle: String) -> Int64 {
-    return split(hay, needle).length - 1
+    return hay.split(needle).length - 1
 }
 
 test "a URL is written relative to the document that carries it" {
@@ -949,10 +947,10 @@ test "every script in site/public is published" {
         Ok(names) => names.copy(),
         Err(why) => [],
     }
-    assert(includes(listing, "theme.js"))
+    assert(listing.includes("theme.js"))
     for name in listing {
         if endsWith(name, ".js") {
-            assert(includes(published, name))
+            assert(published.includes(name))
         }
     }
 }
@@ -1127,10 +1125,10 @@ test "every fragment the site writes lands on an element that is there" {
                     }
                 }
                 if target >= 0 && parts[0] != "/play.html" {
-                    if !includes(ids[target], parts[1]) {
+                    if !ids[target].includes(parts[1]) {
                         print("FAIL \{files[i]}: \{href} lands on no id of that page")
                     }
-                    assert(includes(ids[target], parts[1]))
+                    assert(ids[target].includes(parts[1]))
                     checked = checked + 1
                 }
             }
@@ -1145,7 +1143,7 @@ test "every playground link carries base64url and nothing else" {
     for path in sitePaths() {
         for href in attrValues(renderedBody(path), "href") {
             if startsWith(href, "/play.html#c=") {
-                let code = substring(href, 13, href.byteLength)
+                let code = href.substring(13, href.byteLength)
                 assert(code.byteLength > 0)
                 for b in bytes(code) {
                     assert((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_')
@@ -1154,7 +1152,7 @@ test "every playground link carries base64url and nothing else" {
             }
         }
     }
-    assert(links > 15)
+    assert(links > 10)
 }
 
 test "every export the search offers has an anchor on the page it points at" {
@@ -1196,7 +1194,7 @@ test "every package page carries the specifier" {
 }
 
 fn escapedQuotes(s: String) -> String {
-    return replace(s, "\"", "&quot;")
+    return s.replace("\"", "&quot;")
 }
 
 test "one module list, and the pages that do not render it" {

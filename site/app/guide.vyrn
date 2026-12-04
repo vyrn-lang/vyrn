@@ -25,9 +25,7 @@ import * as gTests from "../guide/tests"
 import * as gText from "../guide/text"
 import * as gValidated from "../guide/validated"
 import { base64Encode } from "std/codecs"
-import { replace, joinWith, substring, trimEnd, split } from "std/strings"
 import { startsWith, contains } from "std/strpred"
-import { includes } from "std/arrays"
 import { escapeHtml, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
 import { blurbFrom, stripTags } from "./meta"
@@ -70,7 +68,7 @@ fn blockOutput(id: String) -> String {
 
 fn playHref(src: String) -> String {
     let raw = base64Encode(src)
-    return "/play.html#c=" + replace(replace(replace(raw, "+", "-"), "/", "_"), "=", "")
+    return "/play.html#c=" + raw.replace("+", "-").replace("/", "_").replace("=", "")
 }
 
 export fn blockSource(id: String) -> String {
@@ -89,11 +87,11 @@ export fn blockOf(id: String) -> Block {
 }
 
 fn escapeSrc(s: String) -> String {
-    return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
 fn lineCount(s: String) -> Int64 {
-    let body = trimEnd(s)
+    let body = s.trimEnd()
     let mut n = 1
     for b in bytes(body) {
         if b == '\n' {
@@ -107,7 +105,7 @@ fn blockHtml(b: Block) -> String {
     if b.play.byteLength == 0 {
         let mut plain = "<div class=\"plate block\">"
         plain = plain + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + b.source + "\">site/guide/" + b.id + ".vyrn</a></div>"
-        plain = plain + "<pre class=\"code\">" + joinWith(b.lines, "\n") + "</pre>"
+        plain = plain + "<pre class=\"code\">" + String.join(b.lines, "\n") + "</pre>"
         if b.output.byteLength > 0 {
             plain = plain + "<div class=\"out\">" + terminalHtml(b.output) + "</div>"
         }
@@ -120,7 +118,7 @@ fn blockHtml(b: Block) -> String {
     out = out + "<button type=\"button\" class=\"btn jsonly\" data-play-reset>Reset</button>"
     out = out + "<button type=\"button\" class=\"btn primary jsonly\" data-play-run title=\"Ctrl+Enter\">Run</button></div>"
     out = out + "<div class=\"editor\" data-play-editor>"
-    out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>" + joinWith(b.lines, "\n") + "</code></pre>"
+    out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>" + String.join(b.lines, "\n") + "</code></pre>"
     out = out + "<textarea data-play-src readonly=\"readonly\" rows=\"" + lineCount(src).toString() + "\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">" + escapeSrc(src) + "</textarea></div>"
     out = out + "<div class=\"diags\" data-play-diags hidden=\"hidden\" aria-live=\"polite\"></div>"
     if b.output.byteLength > 0 {
@@ -132,7 +130,7 @@ fn blockHtml(b: Block) -> String {
 }
 
 export fn blockCode(id: String) -> Markup {
-    return TrustedMarkup(joinWith(guideLines(id), "\n"))
+    return TrustedMarkup(String.join(guideLines(id), "\n"))
 }
 
 export fn sectionBody(s: Section) -> Markup {
@@ -563,7 +561,7 @@ export fn areaChapters(area: String) -> Array<Chapter> {
 export fn areaGroups(area: String) -> Array<String> {
     let mut out: Array<String> = []
     for c in areaChapters(area) {
-        if !includes(out, c.group) {
+        if !out.includes(c.group) {
             out.push(c.group.copy())
         }
     }
@@ -743,11 +741,11 @@ test "every chapter names an area, a slug, a title and at least one section" {
 fn outsideCode(p: String) -> String {
     let mut out = ""
     let mut first = true
-    for piece in split(p, "<code>") {
+    for piece in p.split("<code>") {
         if first {
             out = out + piece
         } else {
-            let rest = split(piece, "</code>")
+            let rest = piece.split("</code>")
             if rest.length > 1 {
                 out = out + rest[1]
             }
@@ -800,7 +798,7 @@ test "every block the book names is a file the generator read" {
     for c in chapters() {
         for s in c.sections {
             for b in s.blocks {
-                assert(includes(known, b))
+                assert(known.includes(b))
                 assert(guideSrc(b).byteLength > 0)
                 assert(guideLines(b).length > 0)
                 shown = shown + 1
@@ -825,7 +823,7 @@ test "a playground link is base64url of the source, with no padding" {
         let href = blockOf(id).play
         if href.byteLength > 0 {
             assert(startsWith(href, "/play.html#c="))
-            let code = substring(href, 13, href.byteLength)
+            let code = href.substring(13, href.byteLength)
             assert(code.byteLength > 0)
             for b in bytes(code) {
                 let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
@@ -844,7 +842,7 @@ test "a block that needs a second file carries no run link" {
 
 test "the block on the page is the program that ran" {
     for id in guideBlocks() {
-        assertEq(stripTags(joinWith(guideLines(id), "\n")), escapeHtml(trimEnd(guideSrc(id))))
+        assertEq(stripTags(String.join(guideLines(id), "\n")), escapeHtml(guideSrc(id).trimEnd()))
     }
 }
 
@@ -856,7 +854,7 @@ test "every block a chapter shows sits under a section of that chapter" {
 }
 
 test "an export a program in the book imports carries that program" {
-    let d = demoFor("strings", "joinWith")
+    let d = demoFor("num", "parseInt64")
     assert(d.block.byteLength > 0)
     assert(d.chapter.byteLength > 0)
     assert(d.section.byteLength > 0)

@@ -20,8 +20,8 @@ fn step(x: Int64) -> Int64 {
 fn main() -> Int64 {
     let inc: fn(Int64) -> Int64 = y -> y + 100
     let xs: Array<Int64> = [1, 2]
-    let count = xs.count()
+    let n = count(xs)
     let ys: Array<Int64> = [1, 2, 3]
-    print("\{5.inc()} \{ys.count() + count} \{step(4)}")
+    print("\{5.inc()} \{count(ys) + n} \{step(4)}")
     return 0
 }

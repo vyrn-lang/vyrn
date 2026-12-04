@@ -1,7 +1,5 @@
 // A `fn`-typed parameter takes a lambda or a named function. Every use is
 // monomorphized, so no function value survives to run time.
-import { map, filter, fold } from "std/arrays"
-import { joinWith } from "std/strings"
 
 fn double(n: Int64) -> Int64 {
     return n * 2
@@ -9,11 +7,11 @@ fn double(n: Int64) -> Int64 {
 
 export fn demo() -> String {
     let nums: Array<Int64> = [1, 2, 3, 4, 5]
-    let doubled = map(nums, double)
-    let evens = filter(nums, x -> x % 2 == 0)
-    let total = fold(nums, 0, (acc, x) -> acc + x)
+    let doubled = nums.map(double)
+    let evens = nums.filter(x -> x % 2 == 0)
+    let total = nums.fold(0, (acc, x) -> acc + x)
 
-    return joinWith([
+    return String.join([
         "doubled last \{doubled[4]}",
         "evens        \{evens.length}",
         "total        \{total}",

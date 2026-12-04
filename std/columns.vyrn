@@ -22,7 +22,6 @@
 /// of records reads the whole row.
 
 import { join } from "std/code"
-import { substring, toLower } from "std/strings"
 import { panic } from "std/assert"
 
 /// Writes the column layout of the record type it annotates.
@@ -36,7 +35,7 @@ export gen fn columns(t: TypeCode, iface: ModuleInterface) -> Code {
 gen fn columnsOf(t: TypeCode) -> Code {
     let row = name(t.info.name)
     let cols = name(t.info.name + "Columns")
-    let lower = toLower(substring(t.info.name, 0, 1)) + substring(t.info.name, 1, t.info.name.byteLength)
+    let lower = t.info.name.substring(0, 1).toLower() + t.info.name.substring(1, t.info.name.byteLength)
     let make = name(lower + "Columns")
     let push = name("push" + t.info.name)
     let at = name(lower + "At")

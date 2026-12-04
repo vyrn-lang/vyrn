@@ -209,9 +209,9 @@ fn the_profile_counts_blocks_per_line() {
         "{table}"
     );
     for row in [
-        "  62  countKmers  ",
+        "  61  countKmers  ",
         "`tally(..)` may allocate",
-        "allocates in `toUpper(..)` from std/strings",
+        "allocates in `String.toUpper(..)` from std/strings",
     ] {
         assert!(table.contains(row), "no `{row}`:\n{table}");
     }

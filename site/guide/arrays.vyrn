@@ -1,6 +1,5 @@
 // An array is subject-first: `xs.push(x)`, `xs[i]`, `xs.length`, `xs.pop()`.
 // `pop` answers `Option`, because an empty array has nothing to give.
-import { joinWith } from "std/strings"
 
 export fn demo() -> String {
     let mut xs: Array<Int64> = [1, 2, 3]
@@ -17,5 +16,5 @@ export fn demo() -> String {
         None => "nothing",
     }
 
-    return joinWith(["length \{xs.length}", "total \{total}", "popped \{last}"], "\n")
+    return String.join(["length \{xs.length}", "total \{total}", "popped \{last}"], "\n")
 }

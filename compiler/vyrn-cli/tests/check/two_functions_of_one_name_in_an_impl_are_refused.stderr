@@ -1,0 +1,1 @@
+two_functions_of_one_name_in_an_impl_are_refused.vyrn:6:8: function `Point.a` defined twice

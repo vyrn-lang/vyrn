@@ -23,8 +23,6 @@
 import { Scanner, cssScanner, skipWs, peek, atEnd, advance, looksAt } from "std/scan"
 import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
-import { joinWith, substring, fromBytesOr } from "std/strings"
-import { includes } from "std/arrays"
 import { contains, startsWith } from "std/strpred"
 
 // `reportHere` throughout: the flattened theme has no line to point at.
@@ -255,7 +253,7 @@ fn twDropHead(key: String) -> String {
     let mut i = 0
     while i < ba.length {
         if ba[i] == '.' {
-            return substring(key, i + 1, key.byteLength)
+            return key.substring(i + 1, key.byteLength)
         }
         i = i + 1
     }
@@ -273,7 +271,7 @@ fn twDashDots(key: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, key)
+    return String.fromBytesOr(out, key)
 }
 
 /// The entries under `family.`, in theme order.
@@ -281,7 +279,7 @@ fn twAxisOf(theme: TwTheme, family: String) -> Array<TwPair> {
     let mut out: Array<TwPair> = []
     let prefix = family + "."
     for e in theme.entries {
-        if e.key.startsWith(prefix) {
+        if startsWith(e.key, prefix) {
             let rest = twDropHead(e.key)
             out.push(TwPair { token: twDashDots(rest), value: e.value.copy() })
         }
@@ -305,8 +303,8 @@ fn twUnknownKeyErrors(theme: TwTheme, out: modify Array<String>) {
     let mut seen: Array<String> = []
     for e in theme.entries {
         let head = twHeadOf(e.key)
-        if includes(known, head) == false && includes(seen, head) == false {
-            out.push("the theme has a top-level key `\{head}`, which names no utility family \u{2014} the families are \{joinWith(twKnownTopLevel(), ", ")}")
+        if known.includes(head) == false && seen.includes(head) == false {
+            out.push("the theme has a top-level key `\{head}`, which names no utility family \u{2014} the families are \{String.join(twKnownTopLevel(), ", ")}")
             seen.push(head)
         }
     }
@@ -317,7 +315,7 @@ fn twHeadOf(key: String) -> String {
     let mut i = 0
     while i < ba.length {
         if ba[i] == '.' {
-            return substring(key, 0, i)
+            return key.substring(0, i)
         }
         i = i + 1
     }
@@ -492,7 +490,7 @@ fn twUnsafeBreakpointErrors(breakpoints: Array<TwPair>, out: modify Array<String
 fn twUnsafeValueErrors(theme: TwTheme, out: modify Array<String>) {
     let families = twKnownFamilies()
     for e in theme.entries {
-        if includes(families, twHeadOf(e.key)) {
+        if families.includes(twHeadOf(e.key)) {
             if twCssValueSafe(e.value) == false {
                 out.push("theme key `\{e.key}` has the value `\{e.value}`, which is not safe to bake into CSS \u{2014} a value is written into a rule body or a `@media` query, so it may not carry `{`, `}`, `;` or a comment")
             }
@@ -512,7 +510,7 @@ fn twCssEscape(name: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, name)
+    return String.fromBytesOr(out, name)
 }
 
 /// Layer 0 is the base, 1 `hover:`, 2 `focus:`: the class prefix and the pseudo-class.
@@ -574,7 +572,7 @@ fn twTokenRegex(vocab: Array<TwClassDef>, breakpoints: Array<TwPair>, safelist: 
         for bp in breakpoints {
             bps.push(bp.token + ":")
         }
-        out = out + "(" + joinWith(bps, "|") + ")?"
+        out = out + "(" + String.join(bps, "|") + ")?"
     }
     out = out + "(hover:|focus:)?"
     let mut bases: Array<String> = []
@@ -584,7 +582,7 @@ fn twTokenRegex(vocab: Array<TwClassDef>, breakpoints: Array<TwPair>, safelist: 
     for s in safelist {
         bases.push(s.copy())
     }
-    out = out + "(" + joinWith(bases, "|") + ")"
+    out = out + "(" + String.join(bases, "|") + ")"
     return out
 }
 
@@ -673,7 +671,7 @@ gen fn twLoaded(theme: String, read: Result<String, String>) -> Code {
     if vocab.length == 0 {
         return reportHere(
             Error,
-            "`\{theme}` yields no utility classes \u{2014} give it at least one entry under \{joinWith(twKnownFamilies(), ", ")}",
+            "`\{theme}` yields no utility classes \u{2014} give it at least one entry under \{String.join(twKnownFamilies(), ", ")}",
         )
     }
     return twBuildModule(parsed, vocab, twAxisOf(parsed, "breakpoints"), twSafelist(parsed))
@@ -769,9 +767,9 @@ test "twBuildCss is deterministic and puts media queries last" {
     let t = twParseTheme("{ \"colors\": { \"white\": \"#fff\" }, \"breakpoints\": { \"md\": \"768px\" } }")
     let v = twBuildVocab(t)
     let css = twBuildCss(v, twAxisOf(t, "breakpoints"))
-    assert(css.startsWith(".bg-white {background-color:#fff}\n"))
-    assert(css.contains("@media (min-width:768px) {\n"))
-    assert(css.contains(".md\\:bg-white {background-color:#fff}\n"))
+    assert(startsWith(css, ".bg-white {background-color:#fff}\n"))
+    assert(contains(css, "@media (min-width:768px) {\n"))
+    assert(contains(css, ".md\\:bg-white {background-color:#fff}\n"))
     assertEq(twBuildCss(v, twAxisOf(t, "breakpoints")), css)
 }
 
@@ -779,8 +777,8 @@ test "twTokenRegex factors the prefixes over the base alternation" {
     let t = twParseTheme("{ \"colors\": { \"white\": \"#fff\" }, \"breakpoints\": { \"md\": \"768px\" } }")
     let v = twBuildVocab(t)
     let r = twTokenRegex(v, twAxisOf(t, "breakpoints"), [])
-    assert(r.startsWith("(md:)?(hover:|focus:)?("))
-    assert(r.contains("bg-white"))
+    assert(startsWith(r, "(md:)?(hover:|focus:)?("))
+    assert(contains(r, "bg-white"))
 }
 
 test "safelist folds names into the token grammar after the derived vocabulary" {
@@ -792,13 +790,13 @@ test "safelist folds names into the token grammar after the derived vocabulary" 
     assertEq(sl[1], "row")
     let v = twBuildVocab(t)
     let r = twTokenRegex(v, twAxisOf(t, "breakpoints"), sl)
-    assert(r.contains("book-card"))
-    assert(r.contains("row"))
+    assert(contains(r, "book-card"))
+    assert(contains(r, "row"))
     // Safelisted names get no CSS rule.
     let css = twBuildCss(v, twAxisOf(t, "breakpoints"))
-    assertEq(css.contains(".book-card"), false)
-    assertEq(css.contains(".row "), false)
-    assert(css.contains(".bg-white"))
+    assertEq(contains(css, ".book-card"), false)
+    assertEq(contains(css, ".row "), false)
+    assert(contains(css, ".bg-white"))
 }
 
 test "safelist rejects a name that is not CSS-safe" {
@@ -806,7 +804,7 @@ test "safelist rejects a name that is not CSS-safe" {
     assert(t.ok)
     let mut e: Array<String> = []
     twUnsafeSafelistErrors(twSafelist(t), e)
-    assert(e[0].contains("safelisted class `Book_Card` is not a CSS-safe class name"))
+    assert(contains(e[0], "safelisted class `Book_Card` is not a CSS-safe class name"))
 }
 
 test "safelist is a recognised top-level key (not an unknown-key error)" {
@@ -821,7 +819,7 @@ test "twUnknownKeyErrors names an unrecognised top-level key" {
     let t = twParseTheme("{ \"shadows\": { \"lg\": \"x\" } }")
     let mut e: Array<String> = []
     twUnknownKeyErrors(t, e)
-    assert(e[0].contains("top-level key `shadows`, which names no utility family"))
+    assert(contains(e[0], "top-level key `shadows`, which names no utility family"))
 }
 
 test "twValueSafe accepts hex/length/ident and rejects injection" {
@@ -860,7 +858,7 @@ test "twUnsafeValueErrors names a CSS-injecting leaf value by key" {
     assert(t.ok)
     let mut e: Array<String> = []
     twUnsafeValueErrors(t, e)
-    assert(e[0].contains("theme key `colors.evil` has the value"))
+    assert(contains(e[0], "theme key `colors.evil` has the value"))
     let ok = twParseTheme("{ \"colors\": { \"white\": \"#fff\" }, \"spacing\": { \"2\": \"0.5rem\" } }")
     let mut none: Array<String> = []
     twUnsafeValueErrors(ok, none)
@@ -872,7 +870,7 @@ test "twUnsafeBreakpointErrors names a forging breakpoint key" {
     assert(t.ok)
     let mut e: Array<String> = []
     twUnsafeBreakpointErrors(twAxisOf(t, "breakpoints"), e)
-    assert(e[0].contains("breakpoint `ev|xhack` is not a CSS-safe class name"))
+    assert(contains(e[0], "breakpoint `ev|xhack` is not a CSS-safe class name"))
     let good = twParseTheme("{ \"breakpoints\": { \"md\": \"768px\" } }")
     let mut none: Array<String> = []
     twUnsafeBreakpointErrors(twAxisOf(good, "breakpoints"), none)

@@ -25,5 +25,5 @@ fn moved(p: Point) -> Int64 {
 export fn total(p: Point) -> Result<Int64, String> {
     let a = await fetched(2)?
     await pause(3)
-    return Ok(a + await p.moved())
+    return Ok(a + await moved(p))
 }

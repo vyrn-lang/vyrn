@@ -16,7 +16,6 @@
 
 // The `connect`-prefixed copies of `std/rpc`'s helpers keep this generator
 // self-contained.
-import { fromBytesOr } from "std/strings"
 import { importBlock, procImports } from "std/imports"
 import { endsWith, startsWith } from "std/strpred"
 
@@ -36,7 +35,7 @@ fn connectCapFirst(s: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 fn connectIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {
@@ -65,8 +64,8 @@ fn connectServiceName(contract: String) -> String {
         seg.push(ba[j])
         j = j + 1
     }
-    let name = fromBytesOr(seg, contract)
-    if name.endsWith(".vyrn") {
+    let name = String.fromBytesOr(seg, contract)
+    if endsWith(name, ".vyrn") {
         let nb = bytes(name)
         let mut trimmed: Array<UInt8> = []
         let mut k = 0
@@ -74,7 +73,7 @@ fn connectServiceName(contract: String) -> String {
             trimmed.push(nb[k])
             k = k + 1
         }
-        return fromBytesOr(trimmed, name)
+        return String.fromBytesOr(trimmed, name)
     }
     return name
 }
@@ -171,7 +170,7 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
             """
     }
     body = body + vyrn"""
-        if req.path.startsWith(\{prefix}) {
+        if startsWith(req.path, \{prefix}) {
             return Some(connectCodeErr(501, "unimplemented"))
         }
         return None

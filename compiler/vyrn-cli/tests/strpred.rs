@@ -58,43 +58,42 @@ fn substring_names_the_offset_it_refused() {
             "hello",
             "3",
             "2",
-            "error: substring: byte offset 2 is out of range for a String of 5 bytes (std/strings.vyrn:55)",
+            "error: substring: byte offset 2 is out of range for a String of 5 bytes (std/strings.vyrn:75)",
         ),
         (
             "oob_end_past_len",
             "hello",
             "0",
             "6",
-            "error: substring: byte offset 6 is out of range for a String of 5 bytes (std/strings.vyrn:55)",
+            "error: substring: byte offset 6 is out of range for a String of 5 bytes (std/strings.vyrn:75)",
         ),
         (
             "oob_negative_start",
             "hello",
             "-1",
             "2",
-            "error: substring: byte offset -1 is out of range for a String of 5 bytes (std/strings.vyrn:55)",
+            "error: substring: byte offset -1 is out of range for a String of 5 bytes (std/strings.vyrn:75)",
         ),
         (
             "split_end_in_2byte",
             "héllo",
             "0",
             "2",
-            "error: substring: byte offset 2 is inside a multi-byte UTF-8 character (std/strings.vyrn:58)",
+            "error: substring: byte offset 2 is inside a multi-byte UTF-8 character (std/strings.vyrn:78)",
         ),
         (
             "split_both_in_3byte",
             "日本語",
             "1",
             "2",
-            "error: substring: byte offset 1 is inside a multi-byte UTF-8 character (std/strings.vyrn:58)",
+            "error: substring: byte offset 1 is inside a multi-byte UTF-8 character (std/strings.vyrn:78)",
         ),
     ] {
         let path = dir.join(format!("{name}.vyrn"));
         let src = format!(
-            "import {{ substring }} from \"std/strings\"\n\
-             fn main() -> Int64 {{\n\
+            "fn main() -> Int64 {{\n\
              \x20   print(\"before\")\n\
-             \x20   print(substring(\"{literal}\", {start}, {end}))\n\
+             \x20   print(\"{literal}\".substring({start}, {end}))\n\
              \x20   return 0\n\
              }}\nimport {{ print }} from \"std/io\"\n"
         );

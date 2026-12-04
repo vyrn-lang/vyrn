@@ -1,6 +1,5 @@
 // `schemaOf` and `jsonSchema` read a type's own declaration at compile time. The
 // rule is written once, in the type, and the document follows from it.
-import { joinWith } from "std/strings"
 
 /// The port to listen on.
 type Port = Int64 where value >= 1 && value <= 65535
@@ -14,7 +13,7 @@ fn bound(o: Option<Int64>) -> String {
 
 export fn demo() -> String {
     let s = schemaOf<Port>()
-    return joinWith([
+    return String.join([
         "name    \{s.name}",
         "base    \{s.base}",
         "minimum \{bound(s.min)}",

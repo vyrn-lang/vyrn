@@ -243,12 +243,17 @@ CFn = 'fn' ( '*' '(' (Alone / &('.' '.') '.' '.' / list CParam sep ',' until ')'
 CParam = Ident ':' Type
 
 // The host sets `methods` as a method that is no projection closes.
-Impl = 'impl' TypeBinder? proto:Ident 'for' ty:Type '{' -methods(Alone / many IItem until '}') '}'
+Impl = 'impl' TypeBinder? ( &(ident 'for') proto:Ident 'for' ty:Type '{' -methods(Alone / many IItem until '}') '}'
+                          / ty:Type '{' (Alone / many OItem until '}') '}' )
 IBind = IHead '=' Type
 IHead = 'type' Ident
 IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / IMethod )
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Block
 ISig = 'fn' Ident '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type ('where' Expr)?)?
+// A type's own function: a method takes `self` first, a static takes none.
+OItem = doc* (&'}' / OFn)
+OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
+      Ret? ('where' +nostruct(Expr))? SkimBody
 
 // ------------------------------------------------------------------ types
 

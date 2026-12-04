@@ -1,6 +1,5 @@
 // The website hero's luminance field.
 import { sin, cos, floor } from "std/math"
-import { substring } from "std/strings"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
@@ -69,7 +68,7 @@ export fn frame(cols: Int64, rows: Int64, t: Float64, charAr: Float64) -> String
                 out = out + " "
             } else {
                 let at = (lum * glyphs.byteLength - 1) / 256
-                out = out + substring(glyphs, at, at + 1)
+                out = out + glyphs.substring(at, at + 1)
             }
             col = col + 1
         }

@@ -2586,7 +2586,6 @@ fn fmt_cmd(call: &Call) -> Outcome {
 /// is then exactly what `vyrn fmt` leaves behind.
 const FROM_JSON_SRC: &str = r#"import { parseJson } from "std/jsonread"
 import { jsonToVon } from "std/von"
-import { substring } from "std/strings"
 import { print } from "std/io"
 import { panic } from "std/assert"
 
@@ -2596,7 +2595,7 @@ fn convert(src: String, name: String, module: String) -> Result<String, String> 
 }
 
 fn put(s: String) -> Int64 {
-    print(substring(s, 0, s.byteLength - 1))
+    print(s.substring(0, s.byteLength - 1))
     return 0
 }
 

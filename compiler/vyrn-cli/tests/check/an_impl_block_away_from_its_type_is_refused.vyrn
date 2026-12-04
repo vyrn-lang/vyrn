@@ -1,0 +1,8 @@
+impl String {
+    fn shout(self) -> String {
+        return self
+    }
+}
+fn main() -> Int64 {
+    return 0
+}

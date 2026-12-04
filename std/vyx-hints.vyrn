@@ -36,8 +36,6 @@ import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/code"
 import { contains, endsWith, slice, startsWith } from "std/strpred"
-import { substring, toLower, trim } from "std/strings"
-import { parse } from "std/int64"
 import { lineAt } from "std/text"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
@@ -100,10 +98,10 @@ gen fn vhScan(p: HintPolicy, dir: String, out: modify Array<Code>) -> Int64 {
     }
     let mut checked = 0
     for name in listed.names {
-        if name.endsWith("/") {
+        if endsWith(name, "/") {
             let bare = slice(name, 0, name.byteLength - 1) ?? panic("vhScan: the cut is at the listing's own ASCII `/`")
             checked = checked + vhScan(p, dir + "/" + bare, out)
-        } else if name.endsWith(".vyx") {
+        } else if endsWith(name, ".vyx") {
             let path = dir + "/" + name
             let got = match readFile(path) {
                 Ok(v) => VhFileRead { src: v, err: "" },
@@ -307,7 +305,7 @@ fn vhElemRules(
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
         // referrer the new document receives.
         if a.name.text == "target" && vyxDyn(a) == false && v.text == "_blank" {
-            if contains(toLower(vhValue(attrs, "rel")), "noreferrer") == false {
+            if contains(vhValue(attrs, "rel").toLower(), "noreferrer") == false {
                 out.push(Finding {
                     code: "sec/blank-target",
                     dflt: Warning,
@@ -618,7 +616,7 @@ fn vhSriUrlAttr(tag: String, attrs: Array<vx.VyxAttr>) -> String {
 /// Whether a static URL names another host: scheme-relative `//host/...` or
 /// absolute `http`/`https`.
 fn vhIsExternalUrl(value: String) -> Bool {
-    let s = toLower(trim(value))
+    let s = value.trim().toLower()
     return startsWith(s, "//") || startsWith(s, "http://") || startsWith(s, "https://")
 }
 
@@ -642,7 +640,7 @@ fn vhIsUrlAttr(name: String) -> Bool {
 /// bytes at the ends, tab/CR/LF anywhere. Interior spaces stay, because they
 /// make the URL inert, and a false report here is an error.
 fn vhIsJavascriptUrl(value: String) -> Bool {
-    return startsWith(toLower(vhStripForScheme(value)), "javascript:")
+    return startsWith(vhStripForScheme(value).toLower(), "javascript:")
 }
 
 fn vhStripForScheme(s: String) -> String {
@@ -715,7 +713,7 @@ fn vhEntityIn(s: String) -> String {
                     e = e + 1
                 }
                 if e < n && s[e] == ';' && e > i + 1 {
-                    return substring(s, i, e + 1)
+                    return s.substring(i, e + 1)
                 }
                 i = e
                 continue
@@ -1713,7 +1711,7 @@ fn vhEventOf(name: String) -> String {
 
 /// Whether a static attribute value is an integer above zero.
 fn vhPositive(value: String) -> Bool {
-    return match parse(trim(value)) {
+    return match Int64.parse(value.trim()) {
         Some(n) => n > 0,
         None => false,
     }
@@ -1774,7 +1772,7 @@ fn vhHasContent(kids: Array<vx.VyxNode>) -> Bool {
 
 fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
     if let VyxNodeVyxText(t) = n {
-        return trim(t.value.text) != ""
+        return t.value.text.trim() != ""
     }
     return true
 }

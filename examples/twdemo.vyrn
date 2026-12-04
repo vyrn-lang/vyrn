@@ -14,10 +14,10 @@ fn badge(label: consume String) -> String {
 fn main() -> Int64 {
     let sheet = theme.css()
     print("css bytes: \{sheet.byteLength}")
-    print("has base rule: \{sheet.contains(".bg-brand-500 {background-color:#4f46e5}")}")
-    print("has hover rule: \{sheet.contains(".hover\\:bg-brand-500:hover {background-color:#4f46e5}")}")
-    print("has media block: \{sheet.contains("@media (min-width:768px) {")}")
-    print("has responsive+state: \{sheet.contains(".md\\:hover\\:bg-brand-600:hover {background-color:#4338ca}")}")
+    print("has base rule: \{contains(sheet, ".bg-brand-500 {background-color:#4f46e5}")}")
+    print("has hover rule: \{contains(sheet, ".hover\\:bg-brand-500:hover {background-color:#4f46e5}")}")
+    print("has media block: \{contains(sheet, "@media (min-width:768px) {")}")
+    print("has responsive+state: \{contains(sheet, ".md\\:hover\\:bg-brand-600:hover {background-color:#4338ca}")}")
     print(badge("new"))
     return 0
 }
@@ -29,13 +29,13 @@ test "css() is a deterministic baked constant" {
 
 test "css() carries base, state, and responsive rules" {
     let s = theme.css()
-    assert(s.contains(".bg-white {background-color:#ffffff}"))
-    assert(s.contains(".focus\\:rounded:focus {border-radius:0.5rem}"))
-    assert(s.contains("@media (min-width:768px) {"))
-    assert(s.contains(".md\\:p-2 {padding:0.5rem}"))
+    assert(contains(s, ".bg-white {background-color:#ffffff}"))
+    assert(contains(s, ".focus\\:rounded:focus {border-radius:0.5rem}"))
+    assert(contains(s, "@media (min-width:768px) {"))
+    assert(contains(s, ".md\\:p-2 {padding:0.5rem}"))
 }
 
 test "cls accepts a proven multi-token literal with variants" {
     let html = badge("ok")
-    assert(html.contains("class=\"px-2 rounded bg-brand-500 text-white md:hover:bg-brand-600\""))
+    assert(contains(html, "class=\"px-2 rounded bg-brand-500 text-white md:hover:bg-brand-600\""))
 }

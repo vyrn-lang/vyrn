@@ -1,6 +1,5 @@
 import { highlightSrc } from "./hl"
 import { branch, lookup } from "./gensrc"
-import { substring, split, joinWith, indexOf } from "std/strings"
 import { startsWith, contains } from "std/strpred"
 import { readFile } from "std/fs"
 
@@ -52,19 +51,19 @@ fn fieldAfter(s: String, key: String) -> Array<String> {
     none.push("")
     none.push("")
     let mut at = 0
-    if let Some(i) = indexOf(s, key) {
+    if let Some(i) = s.indexOf(key) {
         at = i
     } else {
         return none
     }
-    let after = substring(s, at + key.byteLength, s.byteLength)
+    let after = s.substring(at + key.byteLength, s.byteLength)
     let mut open = 0
-    if let Some(i) = indexOf(after, "\"") {
+    if let Some(i) = after.indexOf("\"") {
         open = i
     } else {
         return none
     }
-    let body = substring(after, open + 1, after.byteLength)
+    let body = after.substring(open + 1, after.byteLength)
     let raw = bytes(body)
     let mut i = 0
     while i < raw.length {
@@ -72,8 +71,8 @@ fn fieldAfter(s: String, key: String) -> Array<String> {
             i = i + 2
         } else if raw[i] == '"' {
             let mut got: Array<String> = []
-            got.push(substring(body, 0, i))
-            got.push(substring(body, i + 1, body.byteLength))
+            got.push(body.substring(0, i))
+            got.push(body.substring(i + 1, body.byteLength))
             return got
         } else {
             i = i + 1
@@ -83,7 +82,7 @@ fn fieldAfter(s: String, key: String) -> Array<String> {
 }
 
 fn unescapeJson(s: String) -> String {
-    return joinWith(split(joinWith(split(s, "\\n"), "\n"), "\\\""), "\"")
+    return String.join(String.join(s.split("\\n"), "\n").split("\\\""), "\"")
 }
 
 fn looksLikeSource(text: String) -> Bool {

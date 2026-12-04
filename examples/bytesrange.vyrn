@@ -1,13 +1,12 @@
-import { substring } from "std/strings"
 import { print } from "std/io"
 
 fn main() -> Int64 {
     let s = "héllo, wörld — a string with multi-byte characters"
     print("\{bytes(s).length} \{bytes(s, 0, s.byteLength).length}")
     print("\{bytes(s, 0, 1).length} \{bytes(s, 3, 3).length} \{bytes(s, 7, 12).length}")
-    print(substring(s, 0, 6))
-    print(substring(s, 7, 12))
-    print("\{substring(s, 0, s.byteLength).byteLength}")
+    print(s.substring(0, 6))
+    print(s.substring(7, 12))
+    print("\{s.substring(0, s.byteLength).byteLength}")
     let mid = bytes(s, 1, 3)
     print("\{Int64(mid[0])} \{Int64(mid[1])}")
     return 0

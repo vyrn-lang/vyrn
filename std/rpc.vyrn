@@ -11,8 +11,6 @@
 /// Inspect a generated module with `vyrn emit-gen <file>`, the derived table
 /// with `vyrn routes <file>`.
 
-import { fromBytesOr, joinWith } from "std/strings"
-import { includes } from "std/arrays"
 import { importBlock, procImports } from "std/imports"
 import { join } from "std/code"
 import { checkContract } from "std/contract"
@@ -47,7 +45,7 @@ fn capFirst(s: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 /// Whether `spelling` names one of the contract's exported types.
@@ -77,7 +75,7 @@ fn rpcWhyNotSerializable(spelling: String, uncodable: String, iface: ModuleInter
     if spelling == "" {
         return ""
     }
-    if spelling.startsWith("Stream<") {
+    if startsWith(spelling, "Stream<") {
         return "a procedure answers all at once, and a stream is still producing \u{2014} publish a feed with `sse` or `ws` from a dotted projection module beside the procedures"
     }
     if uncodable != "" {
@@ -256,7 +254,7 @@ gen fn rpcSchemaFn(entries: Code) -> Code {
 /// procedure under `prefix`, and `None` for any other path.
 gen fn rpcRouterFn(prefix: String, arms: Code) -> Code {
     let tail = vyrn"""
-        if req.path.startsWith(\{prefix + "/"}) {
+        if startsWith(req.path, \{prefix + "/"}) {
             return Some(Response { status: 404, contentType: "text/plain", body: "no such procedure", vary: "", headers: [:] })
         }
         return None
@@ -525,7 +523,6 @@ gen fn rpcInProcessModule(m: ModuleCode, contract: String) -> Code {
 import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldAt, fieldsOf, tagOf } from "std/jsondec"
-import { replace, split } from "std/strings"
 import { readFile, listDirKinds } from "std/fs"
 
 /// One procedure module: the path a generator reflects
@@ -546,7 +543,7 @@ fn rpcStem(name: String) -> String {
         out.push(b[i])
         i = i + 1
     }
-    return fromBytesOr(out, name)
+    return String.fromBytesOr(out, name)
 }
 
 /// Every procedure module under `dir`, with the api-relative prefix so far.
@@ -561,15 +558,15 @@ gen fn rpcScan(dir: String, prefix: String) -> Array<RpcModule> {
     }
     let mut out: Array<RpcModule> = []
     for name in entries {
-        if name.endsWith("/") {
+        if endsWith(name, "/") {
             let bare = slice(name, 0, name.byteLength - 1) ?? panic("rpcScan: the cut is at the listing's own ASCII `/`")
             let deeper = if prefix == "" { bare.copy() } else { prefix + "/" + bare }
             for m in rpcScan(dir + "/" + bare, deeper) {
                 out.push(m)
             }
-        } else if name.endsWith(".vyrn") {
+        } else if endsWith(name, ".vyrn") {
             let st = rpcStem(name)
-            if st != "module" && st.contains(".") == false {
+            if st != "module" && contains(st, ".") == false {
                 let rel = if prefix == "" { st.copy() } else { prefix + "/" + st }
                 out.push(RpcModule { modPath: dir + "/" + st, rel: rel })
             }
@@ -626,7 +623,7 @@ gen fn rpcConfig(dir: String) -> RpcConfig {
 }
 
 fn rpcTemplatePath(cfg: RpcConfig, rel: String, name: String) -> String {
-    return cfg.prefix + "/" + replace(replace(cfg.path, "{module}", rel), "{name}", name)
+    return cfg.prefix + "/" + cfg.path.replace("{module}", rel).replace("{name}", name)
 }
 
 /// The wire path of one procedure: its last matching pin, else the template.
@@ -742,7 +739,7 @@ gen fn rpcTypeCollision(mods: Array<RpcModule>) -> Option<Code> {
 /// binds one level only, so `api.orders.refund.run` is not available.
 fn rpcQualified(rel: String, name: String) -> String {
     let mut out = ""
-    for seg in split(rel, "/") {
+    for seg in rel.split("/") {
         if out == "" {
             out = seg
         } else {
@@ -846,7 +843,7 @@ gen fn rpcDirImports(mods: Array<RpcModule>) -> Code {
     }
     let mut specs: Array<String> = []
     for s in typeMods {
-        if includes(specs, s) == false {
+        if specs.includes(s) == false {
             specs.push(s.copy())
         }
     }
@@ -957,7 +954,7 @@ gen fn rpcDirClient(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
     for m in mods {
         let mc = moduleCode(m.modPath)
         for t in mc.types {
-            if includes(seen, t.info.name) == false {
+            if seen.includes(t.info.name) == false {
                 seen.push(t.info.name.copy())
                 out = out + t.decl + vyrn"\n"
                 syms.push(symbol(t.info.name, t.info.origin, []))
@@ -1014,7 +1011,7 @@ test "distinct module/export pairs can derive one qualified name" {
 
 test "rpcQualClashMessage names both sources of one derived name" {
     let msg = rpcQualClashMessage(["aBC", "aBC"], ["a/b/c", "a/bC"])
-    assert(msg.contains("`a/b/c` and `a/bC`"))
-    assert(msg.contains("both derive the flat name `aBC`"))
+    assert(contains(msg, "`a/b/c` and `a/bC`"))
+    assert(contains(msg, "both derive the flat name `aBC`"))
     assertEq(rpcQualClashMessage(["aB", "aC"], ["a/b", "a/c"]), "")
 }

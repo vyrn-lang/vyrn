@@ -16,7 +16,6 @@
 /// message.
 
 import { report, reportHere, Severity } from "std/diag"
-import { joinWith, substring, trim } from "std/strings"
 import { readFile } from "std/fs"
 
 export gen fn table(path: String) -> Code {
@@ -61,8 +60,8 @@ export gen fn table(path: String) -> Code {
             p = p + 1
         }
         let typeStart = p
-        let name = substring(text, nameStart, nameEnd)
-        let ty = trim(substring(text, typeStart, lineEnd))
+        let name = text.substring(nameStart, nameEnd)
+        let ty = text.substring(typeStart, lineEnd).trim()
 
         if name != "" && text[nameStart] != '#' {
             let nameCol = nameStart - start + 1
@@ -94,7 +93,7 @@ export gen fn table(path: String) -> Code {
     }
 
     let count = names.length
-    let joined = joinWith(names, ",")
+    let joined = String.join(names, ",")
     return reports + vyrn"""
         export fn columnCount() -> Int64 { return \{count} }
         export fn columnNames() -> String { return \{joined} }

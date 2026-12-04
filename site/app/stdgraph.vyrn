@@ -1,7 +1,6 @@
 import { moduleDeps } from "./deps"
 import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
 import { apiModules, apiGroups, apiEntries, apiHref } from "./docs"
-import { joinWith, toLower } from "std/strings"
 import { contains } from "std/strpred"
 import { stripTags, decodeEntities } from "./meta"
 import { Markup } from "std/html"
@@ -22,14 +21,14 @@ export fn searchRows() -> Array<SearchRow> {
         for e in apiEntries(m.name) {
             names.push(e.name.copy())
         }
-        let joined = joinWith(names, " ")
+        let joined = String.join(names, " ")
         out.push(SearchRow {
             name: m.name.copy(),
             href: apiHref(m.name),
             summary: TrustedMarkup(m.summary.copy()),
             count: m.count,
             exports: names.copy(),
-            q: toLower(m.name + " " + joined + " " + decodeEntities(stripTags(m.summary))),
+            q: (m.name + " " + joined + " " + decodeEntities(stripTags(m.summary))).toLower(),
             e: joined,
         })
     }
@@ -200,8 +199,8 @@ export fn graphNodes() -> Array<GraphNode> {
             hx: (nodeX(m.name) - 6).toString(),
             hy: (nodeY(m.name) - 9).toString(),
             w: (labelWidth(m.name) + 28).toString(),
-            uses: joinWith(depUses(m.name), " "),
-            usedBy: joinWith(depUsedBy(m.name), " "),
+            uses: String.join(depUses(m.name), " "),
+            usedBy: String.join(depUsedBy(m.name), " "),
             label: nodeLabel(m.name),
         })
     }
@@ -318,7 +317,7 @@ test "every module is a row, and every row carries its own search text" {
         assert(r.name.byteLength > 0)
         assert(r.count > 0 || mods[i].language)
         assertEq(r.exports.length, r.count)
-        assertEq(r.q, toLower(r.q))
+        assertEq(r.q, r.q.toLower())
         assert(r.q.byteLength > r.name.byteLength)
         i = i + 1
     }

@@ -1,6 +1,5 @@
 // `Map<String, V>` keeps insertion order. A lookup answers `Option<V>`, so a
 // missing key is a value you handle and never a null you forget.
-import { joinWith } from "std/strings"
 
 fn score(m: Map<String, Int64>, k: String) -> String {
     return match m[k] {
@@ -19,11 +18,11 @@ export fn demo() -> String {
     for k in scores.keys() {
         order.push(k)
     }
-    let keys = joinWith(order, ", ")
+    let keys = String.join(order, ", ")
     let ada = score(scores, "ada")
     let hopper = score(scores, "hopper")
 
-    return joinWith([
+    return String.join([
         "keys    \{keys}",
         "ada     \{ada}",
         "hopper  \{hopper}",

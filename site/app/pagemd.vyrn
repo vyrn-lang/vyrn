@@ -3,7 +3,6 @@ import { apiModules, apiEntries, apiIntro, apiHref } from "./docs"
 import { published } from "./nav"
 import { siteOrigin } from "./repo"
 import { decodeEntities } from "./meta"
-import { substring, indexOf, replace, trimEnd } from "std/strings"
 import { startsWith, endsWith, contains } from "std/strpred"
 import { urlEncode } from "std/codecs"
 import { markupString } from "std/html"
@@ -23,7 +22,7 @@ fn swapExtension(name: String, ext: String) -> String {
     if !endsWith(name, ".html") {
         return name.copy()
     }
-    return substring(name, 0, name.byteLength - 5) + ext
+    return name.substring(0, name.byteLength - 5) + ext
 }
 
 export fn mdPaths() -> Array<String> {
@@ -47,16 +46,16 @@ export fn markdownOf(path: String) -> String {
         return graphMd()
     }
     if startsWith(path, "/guide/") {
-        return chapterMd(substring(path, 7, path.byteLength))
+        return chapterMd(path.substring(7, path.byteLength))
     }
     if startsWith(path, "/web/") {
-        return chapterMd(substring(path, 5, path.byteLength))
+        return chapterMd(path.substring(5, path.byteLength))
     }
     if startsWith(path, "/tooling/") {
-        return chapterMd(substring(path, 9, path.byteLength))
+        return chapterMd(path.substring(9, path.byteLength))
     }
     if startsWith(path, "/docs/std/") {
-        return moduleMd(substring(path, 10, path.byteLength))
+        return moduleMd(path.substring(10, path.byteLength))
     }
     return ""
 }
@@ -122,7 +121,7 @@ fn moduleMd(name: String) -> String {
 }
 
 fn fenced(lang: String, body: String) -> String {
-    return "```\{lang}\n" + trimEnd(body) + "\n```\n\n"
+    return "```\{lang}\n" + body.trimEnd() + "\n```\n\n"
 }
 
 fn trailer(url: String) -> String {
@@ -131,7 +130,7 @@ fn trailer(url: String) -> String {
 
 fn absolute(url: String) -> String {
     if startsWith(url, "/") {
-        return siteOrigin() + substring(url, 1, url.byteLength)
+        return siteOrigin() + url.substring(1, url.byteLength)
     }
     return url.copy()
 }
@@ -151,8 +150,8 @@ export fn asMarkdown(html: String) -> String {
         if close < 0 {
             break
         }
-        out = out + decodeEntities(substring(html, text, i))
-        let tag = substring(html, i + 1, close)
+        out = out + decodeEntities(html.substring(text, i))
+        let tag = html.substring(i + 1, close)
         let name = tagName(tag)
         if name == "a" {
             href = absolute(attr(tag, "href"))
@@ -181,7 +180,7 @@ export fn asMarkdown(html: String) -> String {
         i = close + 1
         text = i
     }
-    return collapse(trimEnd(out + decodeEntities(substring(html, text, html.byteLength))))
+    return collapse((out + decodeEntities(html.substring(text, html.byteLength))).trimEnd())
 }
 
 fn closeFrom(html: String, at: Int64) -> Int64 {
@@ -196,24 +195,24 @@ fn closeFrom(html: String, at: Int64) -> Int64 {
 }
 
 fn tagName(tag: String) -> String {
-    let cut = match indexOf(tag, " ") {
+    let cut = match tag.indexOf(" ") {
         Some(at) => at,
         None => tag.byteLength,
     }
-    return substring(tag, 0, cut)
+    return tag.substring(0, cut)
 }
 
 fn attr(tag: String, key: String) -> String {
     let needle = "\{key}=\""
-    return match indexOf(tag, needle) {
-        Some(at) => upTo(substring(tag, at + needle.byteLength, tag.byteLength), "\""),
+    return match tag.indexOf(needle) {
+        Some(at) => upTo(tag.substring(at + needle.byteLength, tag.byteLength), "\""),
         None => "",
     }
 }
 
 fn upTo(text: String, close: String) -> String {
-    return match indexOf(text, close) {
-        Some(end) => substring(text, 0, end),
+    return match text.indexOf(close) {
+        Some(end) => text.substring(0, end),
         None => text.copy(),
     }
 }
@@ -221,7 +220,7 @@ fn upTo(text: String, close: String) -> String {
 fn collapse(s: String) -> String {
     let mut out = s.copy()
     while contains(out, "\n\n\n") {
-        out = replace(out, "\n\n\n", "\n\n")
+        out = out.replace("\n\n\n", "\n\n")
     }
     return out
 }
@@ -288,19 +287,19 @@ test "a module's markdown carries every export it documents" {
 }
 
 export fn askClaudeUrl(pageHref: String, title: String) -> String {
-    let md = siteOrigin() + substring(mdUrl(pageHref), 1, mdUrl(pageHref).byteLength)
+    let md = siteOrigin() + mdUrl(pageHref).substring(1, mdUrl(pageHref).byteLength)
     return "https://claude.ai/new?q=" + urlEncode("Read " + md + " (the Vyrn documentation page \"" + title + "\") so I can ask questions about it.")
 }
 
 test "the hand-off link carries the twin's absolute URL, encoded" {
     let url = askClaudeUrl("/docs/std/json.html", "std/json")
     assert(startsWith(url, "https://claude.ai/new?q=Read%20"))
-    if let Some(i) = indexOf(url, urlEncode(siteOrigin())) {
+    if let Some(i) = url.indexOf(urlEncode(siteOrigin())) {
         assert(i > 0)
     } else {
         assert(false)
     }
-    if let Some(j) = indexOf(url, urlEncode("\"std/json\"")) {
+    if let Some(j) = url.indexOf(urlEncode("\"std/json\"")) {
         assert(j > 0)
     } else {
         assert(false)

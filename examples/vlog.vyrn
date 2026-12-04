@@ -2,17 +2,7 @@
 
 import { fromMillis, hour, minute, second, format, Instant } from "std/time"
 import { fnv1aStr } from "std/hash"
-import {
-    joinWith,
-    trim,
-    toLower,
-    toUpper,
-    substring,
-    indexOf,
-    lines,
-    padStart,
-    toHex,
-} from "std/strings"
+import { toHex } from "std/strings"
 import { cli, cliOf, flag, opt, positionals, Args } from "std/args"
 import { contains } from "std/strpred"
 import { print } from "std/io"
@@ -32,7 +22,7 @@ type Level = enum { Trace, Debug, Info, Warn, Error }
 type Decoded = { ok: Bool, line: LogLine, err: String }
 
 fn parseLevel(s: String) -> Option<Level> {
-    let x = toLower(s)
+    let x = s.toLower()
     if x == "trace" {
         return Some(Trace)
     }
@@ -63,9 +53,9 @@ fn levelName(l: Level) -> String {
 
 fn hms(ts: Int64) -> String {
     let i: Instant = fromMillis(ts)
-    let hh = padStart("\{hour(i)}", 2, "0")
-    let mm = padStart("\{minute(i)}", 2, "0")
-    let ss = padStart("\{second(i)}", 2, "0")
+    let hh = ("\{hour(i)}").padStart(2, "0")
+    let mm = ("\{minute(i)}").padStart(2, "0")
+    let ss = ("\{second(i)}").padStart(2, "0")
     return "\{hh}:\{mm}:\{ss}"
 }
 
@@ -97,7 +87,7 @@ fn humanizeDuration(ms: Int64) -> String {
     if msPart > 0 {
         out = out + "\{msPart}ms"
     }
-    return trim(out)
+    return out.trim()
 }
 
 fn decodeLine(raw: String) -> Decoded {
@@ -137,7 +127,7 @@ fn recordsFrom(lines: Array<String>) -> Array<Rec> {
     let mut lineNo = 0
     for raw in lines {
         lineNo = lineNo + 1
-        let t = trim(raw)
+        let t = raw.trim()
         if t.byteLength > 0 {
             let d = decodeLine(t)
             if d.ok {
@@ -171,13 +161,13 @@ fn countOf(m: Map<String, Int64>, k: String) -> Int64 {
 fn levelsOf(recs: Array<Rec>) -> Array<String> {
     let mut out: Array<String> = []
     for r in recs {
-        out.push(toLower(r.line.level))
+        out.push(r.line.level.toLower())
     }
     return out
 }
 
 fn matchesLevel(r: Rec, wantLower: String) -> Bool {
-    return toLower(r.line.level) == wantLower
+    return r.line.level.toLower() == wantLower
 }
 
 fn cmdCount(recs: Array<Rec>) -> Int64 {
@@ -190,7 +180,7 @@ fn cmdCount(recs: Array<Rec>) -> Int64 {
 
 fn cmdFmt(recs: Array<Rec>) -> Int64 {
     for r in recs {
-        print("\{hms(r.line.ts)} \{toUpper(r.line.level)} \{r.line.msg}")
+        print("\{hms(r.line.ts)} \{r.line.level.toUpper()} \{r.line.msg}")
     }
     return 0
 }
@@ -238,7 +228,7 @@ fn cmdFilter(recs: Array<Rec>, a: Args) -> Int64 {
             matchesLevel(r, wantLower)
         }
         let containsOk = if hasContains {
-            r.line.msg.contains(containsSub)
+            contains(r.line.msg, containsSub)
         } else {
             true
         }
@@ -269,7 +259,7 @@ fn cmdStats(recs: Array<Rec>) -> Int64 {
     print("first: \{format(fromMillis(minTs))}")
     print("last:  \{format(fromMillis(maxTs))}")
     print("span:  \{humanizeDuration(maxTs - minTs)}")
-    let corpus = joinWith(raws, "\n")
+    let corpus = String.join(raws, "\n")
     print("fingerprint: \{toHex(fnv1aStr(corpus))}")
     return 0
 }
@@ -296,7 +286,7 @@ type Source = { ok: Bool, lines: Array<String> }
 fn loadLines(a: Args) -> Source {
     if let Some(path) = opt(a, "--file") {
         return match readFile(path) {
-            Ok(content) => Source { ok: true, lines: lines(content) },
+            Ok(content) => Source { ok: true, lines: content.lines() },
             Err(e) => Source { ok: false, lines: [] },
         }
     }
@@ -359,27 +349,27 @@ fn main() -> Int64 {
 }
 
 test "substring takes a byte range" {
-    assertEq(substring("hello world", 0, 5), "hello")
-    assertEq(substring("hello world", 6, 11), "world")
-    assertEq(substring("abc", 1, 1), "")
+    assertEq("hello world".substring(0, 5), "hello")
+    assertEq("hello world".substring(6, 11), "world")
+    assertEq("abc".substring(1, 1), "")
 }
 
 test "indexOf finds and misses (Option)" {
-    assert(match indexOf("a=b", "=") { Some(i) => i == 1, None => false })
-    assert(match indexOf("abc", "=") { Some(i) => false, None => true })
-    assert(match indexOf("", "=") { Some(i) => false, None => true })
+    assert(match "a=b".indexOf("=") { Some(i) => i == 1, None => false })
+    assert(match "abc".indexOf("=") { Some(i) => false, None => true })
+    assert(match "".indexOf("=") { Some(i) => false, None => true })
 }
 
 test "trim strips surrounding whitespace" {
-    assertEq(trim("  hi \t"), "hi")
-    assertEq(trim("nospace"), "nospace")
-    assertEq(trim("   "), "")
+    assertEq("  hi \t".trim(), "hi")
+    assertEq("nospace".trim(), "nospace")
+    assertEq("   ".trim(), "")
 }
 
 test "case folds over ASCII only" {
-    assertEq(toLower("ERROR"), "error")
-    assertEq(toUpper("info"), "INFO")
-    assertEq(toLower("Mixed123"), "mixed123")
+    assertEq("ERROR".toLower(), "error")
+    assertEq("info".toUpper(), "INFO")
+    assertEq("Mixed123".toLower(), "mixed123")
 }
 
 test "toHex is 16 lowercase nibbles" {
@@ -388,8 +378,8 @@ test "toHex is 16 lowercase nibbles" {
 }
 
 test "padStart zero-pads below width" {
-    assertEq(padStart("3", 2, "0"), "03")
-    assertEq(padStart("42", 2, "0"), "42")
+    assertEq("3".padStart(2, "0"), "03")
+    assertEq("42".padStart(2, "0"), "42")
 }
 
 test "hms slices the time of day" {

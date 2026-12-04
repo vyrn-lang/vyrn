@@ -2,96 +2,122 @@
 
 import { assertEq } from "std/assert"
 
-/// Applies `f` to every element, collecting the results into a new array.
-export fn map<T, U>(xs: Array<T>, f: fn(T) -> U) -> Array<U> where value.length == xs.length {
-    let mut out: Array<U> = []
-    for x in xs {
-        out.push(f(x))
-    }
-    return out
-}
-
-/// Keeps only the elements for which `pred` returns `true`.
-export fn filter<T>(xs: Array<T>, pred: fn(T) -> Bool) -> Array<T> {
-    let mut out: Array<T> = []
-    for x in xs {
-        if pred(x) {
-            out.push(x.copy())
+impl<T> Array<T> {
+    /// Applies `f` to every element, collecting the results into a new array.
+    fn map<U>(self, f: fn(T) -> U) -> Array<U> where value.length == self.length {
+        let mut out: Array<U> = []
+        for x in self {
+            out.push(f(x))
         }
+        return out
     }
-    return out
-}
 
-/// Left fold: threads `acc` through `f` for every element, starting from `init`.
-export fn fold<T, A>(xs: Array<T>, init: A, f: fn(A, T) -> A) -> A {
-    let mut acc = init
-    for x in xs {
-        acc = f(acc, x)
-    }
-    return acc
-}
-
-/// Whether `pred` holds for at least one element.
-export fn any<T>(xs: Array<T>, pred: fn(T) -> Bool) -> Bool {
-    for x in xs {
-        if pred(x) {
-            return true
-        }
-    }
-    return false
-}
-
-/// Whether `pred` holds for every element; true when empty.
-export fn all<T>(xs: Array<T>, pred: fn(T) -> Bool) -> Bool {
-    for x in xs {
-        if !pred(x) {
-            return false
-        }
-    }
-    return true
-}
-
-/// Whether `xs` contains the string `x`.
-export fn includes(xs: Array<String>, x: String) -> Bool {
-    for e in xs {
-        if e == x {
-            return true
-        }
-    }
-    return false
-}
-
-/// A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
-/// positive after, zero keeps arrival order. Insertion sort.
-export fn sortWith<T>(xs: Array<T>, cmp: fn(T, T) -> Int64) -> Array<T> {
-    let mut out: Array<T> = []
-    for x in xs {
-        out.push(x.copy())
-    }
-    let mut i = 1
-    while i < out.length {
-        let mut j = i
-        while j > 0 {
-            if cmp(out[j - 1], out[j]) > 0 {
-                swapDown(out, j)
-                j = j - 1
-            } else {
-                j = 0
+    /// Keeps only the elements for which `pred` returns `true`.
+    fn filter(self, pred: fn(T) -> Bool) -> Array<T> {
+        let mut out: Array<T> = []
+        for x in self {
+            if pred(x) {
+                out.push(x.copy())
             }
         }
-        i = i + 1
+        return out
     }
-    return out
+
+    /// Left fold: threads `acc` through `f` for every element, starting from `init`.
+    fn fold<A>(self, init: A, f: fn(A, T) -> A) -> A {
+        let mut acc = init
+        for x in self {
+            acc = f(acc, x)
+        }
+        return acc
+    }
+
+    /// Whether `pred` holds for at least one element.
+    fn any(self, pred: fn(T) -> Bool) -> Bool {
+        for x in self {
+            if pred(x) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Whether `pred` holds for every element; true when empty.
+    fn all(self, pred: fn(T) -> Bool) -> Bool {
+        for x in self {
+            if !pred(x) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
+    /// positive after, zero keeps arrival order. Insertion sort.
+    fn sortWith(self, cmp: fn(T, T) -> Int64) -> Array<T> {
+        let mut out: Array<T> = []
+        for x in self {
+            out.push(x.copy())
+        }
+        let mut i = 1
+        while i < out.length {
+            let mut j = i
+            while j > 0 {
+                if cmp(out[j - 1], out[j]) > 0 {
+                    swapDown(out, j)
+                    j = j - 1
+                } else {
+                    j = 0
+                }
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    /// A stable sorted copy, ascending by an `Int64` key. Insertion sort.
+    fn sortBy(self, key: fn(T) -> Int64) -> Array<T> {
+        let mut out: Array<T> = []
+        for x in self {
+            out.push(x.copy())
+        }
+        let mut i = 1
+        while i < out.length {
+            let mut j = i
+            while j > 0 {
+                if key(out[j - 1]) > key(out[j]) {
+                    swapDown(out, j)
+                    j = j - 1
+                } else {
+                    j = 0
+                }
+            }
+            i = i + 1
+        }
+        return out
+    }
+}
+
+impl Array<String> {
+    /// Whether `self` holds the string `x`.
+    fn includes(self, x: String) -> Bool {
+        for e in self {
+            if e == x {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 test "sortWith orders by the comparator, stably" {
     let xs: Array<Int64> = [3, 1, 2, 1]
-    let up = sortWith(xs, (a, b) -> if a < b { -1 } else if a > b { 1 } else { 0 })
+    let up = xs.sortWith((a, b) -> if a < b { -1 } else if a > b { 1 } else { 0 })
     assertEq(up[0], 1)
     assertEq(up[1], 1)
     assertEq(up[2], 2)
     assertEq(up[3], 3)
-    let down = sortWith(xs, (a, b) -> if b < a { -1 } else if b > a { 1 } else { 0 })
+    let down = xs.sortWith((a, b) -> if b < a { -1 } else if b > a { 1 } else { 0 })
     assertEq(down[0], 3)
     assertEq(down[3], 1)
 }
@@ -100,7 +126,7 @@ test "sortWith orders across the Int64 limits" {
     let max = 9223372036854775807
     let min = 0 - max - 1
     let xs: Array<Int64> = [max, -1, 5, min]
-    let up = sortWith(xs, (a, b) -> if a < b { -1 } else if a > b { 1 } else { 0 })
+    let up = xs.sortWith((a, b) -> if a < b { -1 } else if a > b { 1 } else { 0 })
     assertEq(up[0], min)
     assertEq(up[1], -1)
     assertEq(up[2], 5)
@@ -119,28 +145,6 @@ fn swapDown<T>(xs: modify Array<T>, j: Int64) {
     let b = xs.replace(j, a)
     let last = xs.replace(j - 1, b)
     xs.push(last)
-}
-
-/// A stable sorted copy, ascending by an `Int64` key. Insertion sort.
-export fn sortBy<T>(xs: Array<T>, key: fn(T) -> Int64) -> Array<T> {
-    let mut out: Array<T> = []
-    for x in xs {
-        out.push(x.copy())
-    }
-    let mut i = 1
-    while i < out.length {
-        let mut j = i
-        while j > 0 {
-            if key(out[j - 1]) > key(out[j]) {
-                swapDown(out, j)
-                j = j - 1
-            } else {
-                j = 0
-            }
-        }
-        i = i + 1
-    }
-    return out
 }
 
 // `data` is the address of `cap` elements, of which the first `len` are live.

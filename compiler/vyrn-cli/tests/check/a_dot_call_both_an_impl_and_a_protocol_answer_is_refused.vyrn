@@ -1,0 +1,27 @@
+import { print } from "std/io"
+
+type Point = { x: Int64, y: Int64 }
+
+protocol Normed {
+    fn norm(self) -> Int64
+}
+
+impl Normed for Point {
+    fn norm(self) -> Int64 {
+        return 7
+    }
+}
+
+impl Point {
+    fn norm(self) -> Int64 {
+        return self.x * self.x + self.y * self.y
+    }
+}
+
+fn main() -> Int64 {
+    let q = Point { x: 3, y: 4 }
+    print(q::Point.norm())
+    print(q::Normed.norm())
+    print(q.norm())
+    return 0
+}

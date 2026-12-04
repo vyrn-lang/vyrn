@@ -1,6 +1,5 @@
 // Benchmarks of the common operations.
 
-import { joinWith, split } from "std/strings"
 import { Json, JsonField, emit } from "std/json"
 import { parseJson } from "std/jsonread"
 import { print } from "std/io"
@@ -147,12 +146,12 @@ bench "string interpolation, 1000 rows" {
 
 bench "joinWith over 1000 parts" {
     let ks = keyList(blackBox(1000), blackBox("keykeykeykey"))
-    blackBox(joinWith(blackBox(ks), blackBox(",")).byteLength)
+    blackBox(String.join(blackBox(ks), blackBox(",")).byteLength)
 }
 
 bench "split of a 1000-field line" {
-    let line = joinWith(keyList(blackBox(1000), blackBox("keykeykeykey")), ",")
-    blackBox(split(blackBox(line), blackBox(",")).length)
+    let line = String.join(keyList(blackBox(1000), blackBox("keykeykeykey")), ",")
+    blackBox(blackBox(line).split(blackBox(",")).length)
 }
 
 bench "protocol dispatch, 10000 calls" {
@@ -192,8 +191,8 @@ fn main() -> Int64 {
     print(mapHits(m, ks))
     print(mapMisses(m, keyList(4, "absent")))
     print(interpolate(ks))
-    print(joinWith(ks, ","))
-    print(split(joinWith(ks, ","), ",").length)
+    print(String.join(ks, ","))
+    print(String.join(ks, ",").split(",").length)
     print(weighN(Stone { grams: 41 }, 4))
     print(callN(x -> x * 3 + 1, 4))
     print(size(doc(4)))

@@ -1,4 +1,3 @@
-import { substring, split, repeat } from "std/strings"
 import { Head, noHead, withTitle, withMeta } from "std/ui"
 import { metaOf } from "./meta"
 import { Markup } from "std/html"
@@ -29,7 +28,7 @@ export fn published(path: String) -> String {
     if path == "/" {
         return "index.html"
     }
-    return substring(path, 1, path.byteLength) + ".html"
+    return path.substring(1, path.byteLength) + ".html"
 }
 
 export fn hrefOf(path: String) -> String {
@@ -37,7 +36,7 @@ export fn hrefOf(path: String) -> String {
 }
 
 export fn upTo(path: String) -> String {
-    return repeat("../", split(published(path), "/").length - 1)
+    return "../".repeat(published(path).split("/").length - 1)
 }
 
 export fn navRows() -> Array<NavRow> {

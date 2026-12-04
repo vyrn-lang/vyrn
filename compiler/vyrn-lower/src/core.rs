@@ -9301,10 +9301,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 })
                 .collect();
             // Per frame, whether its module is outside the root's: one a module
-            // imports by a `std/` path.
+            // imports by a `std/` path, or a type's home no import names.
             let std: HashSet<&str> = (program.spellings.paths.iter())
                 .filter(|(_, p)| p.starts_with("std/"))
                 .map(|((_, to), _)| to.as_str())
+                .chain(program.homes.values().map(String::as_str))
                 .collect();
             let lazy = |m: &Option<String>| m.as_deref().is_some_and(|k| std.contains(k));
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);

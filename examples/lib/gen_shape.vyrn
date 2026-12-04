@@ -1,8 +1,6 @@
 /// A generator annotation: `@shapeOf` on a type declaration writes
 /// `shapeOf<Name>(v)`, which describes the declaration's shape.
 
-import { joinWith } from "std/strings"
-
 /// The words for one node: its kind, with a record's fields and an array's
 /// element spelled out one level deep.
 gen fn describe(nodes: Array<TypeArgNode>, i: Int64) -> String {
@@ -12,7 +10,7 @@ gen fn describe(nodes: Array<TypeArgNode>, i: Int64) -> String {
         for m in n.members {
             fields.push(m.name + ": " + nodes[m.args[0]].shape.kind)
         }
-        return "record { " + joinWith(fields, ", ") + " }"
+        return "record { " + String.join(fields, ", ") + " }"
     }
     if n.kind == "array" || n.kind == "option" {
         return n.kind + " of " + nodes[n.args[0]].shape.kind
@@ -22,7 +20,7 @@ gen fn describe(nodes: Array<TypeArgNode>, i: Int64) -> String {
         for m in n.members {
             arms.push(m.name.copy())
         }
-        return "enum " + joinWith(arms, " | ")
+        return "enum " + String.join(arms, " | ")
     }
     return n.kind.copy()
 }

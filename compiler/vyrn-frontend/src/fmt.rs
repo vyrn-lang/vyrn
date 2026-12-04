@@ -267,9 +267,9 @@ fn wants_space(
     if matches!(prev, Lt) && prev_generic {
         return false;
     }
-    // A call or index attaches: `foo(`, `arr[`, `x?(`, `id<T>(`, `fn(`.
+    // A call or index attaches: `foo(`, `arr[`, `self[`, `x?(`, `id<T>(`, `fn(`.
     if matches!(next, LParen | LBracket)
-        && (matches!(prev, Ident(_) | RParen | RBracket | Question | Fn)
+        && (matches!(prev, Ident(_) | Vself | RParen | RBracket | Question | Fn)
             || (matches!(prev, Gt | Shr) && prev_generic))
     {
         return false;

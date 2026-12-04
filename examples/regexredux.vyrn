@@ -1,6 +1,5 @@
 // regex-redux, from the Computer Language Benchmarks Game.
 import { compile, countMatches, replaceAll, Regex } from "std/regex"
-import { joinWith } from "std/strings"
 import { print } from "std/io"
 import { panic } from "std/assert"
 
@@ -9,7 +8,7 @@ fn readAll() -> String {
     while let Some(l) = readLine() {
         parts.push(l)
     }
-    return joinWith(parts, "\n") + "\n"
+    return String.join(parts, "\n") + "\n"
 }
 
 fn variants() -> Array<String> {

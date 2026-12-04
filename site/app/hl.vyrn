@@ -1,4 +1,3 @@
-import { substring, split } from "std/strings"
 import { escapeHtml } from "./code"
 import { quotedList, branch, lookup } from "./gensrc"
 import { assertEq } from "std/assert"
@@ -127,7 +126,7 @@ fn emit(cls: String, text: String) -> String {
     }
     let mut out = ""
     let mut first = true
-    for part in split(text, "\n") {
+    for part in text.split("\n") {
         if !first {
             out = out + "\n"
         }
@@ -156,14 +155,14 @@ export gen fn highlightSrc(src: String) -> String {
     let mut out = ""
     let mut cursor = 0
     for run in codeRuns(src) {
-        out = out + emit("", substring(src, cursor, run.start)) + emit(run.class, substring(src, run.start, run.stop))
+        out = out + emit("", src.substring(cursor, run.start)) + emit(run.class, src.substring(run.start, run.stop))
         cursor = run.stop
     }
-    return out + emit("", substring(src, cursor, src.byteLength))
+    return out + emit("", src.substring(cursor, src.byteLength))
 }
 
 export gen fn highlightRows(src: String) -> Array<String> {
-    let all = split(highlightSrc(src), "\n")
+    let all = highlightSrc(src).split("\n")
     let mut out: Array<String> = []
     let mut i = 0
     while i < all.length {

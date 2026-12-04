@@ -1,6 +1,5 @@
 // Stored function values in lets, fields, arrays, maps, sums, returns and module state.
 
-import { sortBy } from "std/arrays"
 import { print } from "std/io"
 
 type Transform = fn(Int64) -> Int64
@@ -93,7 +92,7 @@ fn main() -> Int64 {
     // -1 - x reverses the order of every Int64 and cannot wrap; 0 - x wraps at the minimum.
     let descending: Transform = x -> 0 - 1 - x
     let unsorted: Array<Int64> = [3, 1, 2]
-    let sorted = sortBy(unsorted, descending)
+    let sorted = unsorted.sortBy(descending)
     print(sorted[0] * 100 + sorted[1] * 10 + sorted[2]) // 321
 
     let mut local: Array<Transform> = []

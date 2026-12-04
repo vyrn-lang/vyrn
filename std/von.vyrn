@@ -13,7 +13,6 @@
 /// `line N, col M: <reason>`.
 
 import { Json, JsonField } from "std/json"
-import { repeat } from "std/strings"
 import { panic, assertEq } from "std/assert"
 
 /// One `name: value` field of a record literal. `line` is the field name's
@@ -691,7 +690,7 @@ fn firstErrorToken(p: VonP) -> String {
 
 /// `n` levels of `vyrn fmt`'s 4-space indentation.
 fn indent(n: Int64) -> String {
-    return repeat("    ", n)
+    return "    ".repeat(n)
 }
 
 /// The lowercase 2-digit hex of a byte.

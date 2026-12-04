@@ -169,7 +169,7 @@ import * as stream from \"std/stream\"
 import { startsWith } from \"std/strpred\"
 
 fn under(req: Request) -> Option<Response> {
-    return if req.path.startsWith(\"/_/\") { Some(Response { status: 200, contentType: \"text/plain\", body: \"surface\", vary: \"\", headers: [:] }) } else { None }
+    return if startsWith(req.path, \"/_/\") { Some(Response { status: 200, contentType: \"text/plain\", body: \"surface\", vary: \"\", headers: [:] }) } else { None }
 }
 
 fn hit(method: String, path: String) -> String {

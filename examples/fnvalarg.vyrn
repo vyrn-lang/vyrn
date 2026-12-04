@@ -1,6 +1,5 @@
 // A stored `fn` value passed from where it is stored.
 
-import { map } from "std/arrays"
 import { print } from "std/io"
 
 type IntFn = fn(Int64) -> Int64
@@ -96,7 +95,7 @@ fn main() -> Int64 {
     print(callWith(viaFn.run, 19)) // n=19
 
     let nums: Array<Int64> = [1, 2, 3]
-    let out = map(nums, h.f)
+    let out = nums.map(h.f)
     print(out[0]) // 11
     print(out[2]) // 13
 

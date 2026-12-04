@@ -1,5 +1,4 @@
 import { startsWith, endsWith, contains } from "std/strpred"
-import { substring, indexOf, replace, trimEnd } from "std/strings"
 import { assert, assertEq } from "std/assert"
 
 export type PageMeta = { path: String, title: String, blurb: String }
@@ -51,18 +50,18 @@ export fn blurbFrom(markup: String, tail: String) -> String {
     }
     let stop = lastSentenceEnd(flat, room)
     if stop >= blurbFloor() {
-        return substring(flat, 0, stop) + tail
+        return flat.substring(0, stop) + tail
     }
-    return withoutDanglingJoiner(substring(flat, 0, wordEnd(flat, room - 3))) + "…" + tail
+    return withoutDanglingJoiner(flat.substring(0, wordEnd(flat, room - 3))) + "…" + tail
 }
 
 fn withoutDanglingJoiner(text: String) -> String {
-    let mut out = trimEnd(text)
+    let mut out = text.trimEnd()
     while out.byteLength > 0 {
         if endsWith(out, "—") {
-            out = trimEnd(substring(out, 0, out.byteLength - 3))
+            out = out.substring(0, out.byteLength - 3).trimEnd()
         } else if out[out.byteLength - 1] == ',' || out[out.byteLength - 1] == ';' || out[out.byteLength - 1] == ':' {
-            out = trimEnd(substring(out, 0, out.byteLength - 1))
+            out = out.substring(0, out.byteLength - 1).trimEnd()
         } else {
             return out.copy()
         }
@@ -74,17 +73,17 @@ export fn stripTags(markup: String) -> String {
     let mut out = ""
     let mut rest = markup.copy()
     while rest.byteLength > 0 {
-        let at = match indexOf(rest, "<") {
+        let at = match rest.indexOf("<") {
             Some(i) => i,
             None => 0 - 1,
         }
         if at < 0 {
             return out + rest
         }
-        out = out + substring(rest, 0, at)
-        let tag = substring(rest, at, rest.byteLength)
-        rest = match indexOf(tag, ">") {
-            Some(close) => substring(tag, close + 1, tag.byteLength),
+        out = out + rest.substring(0, at)
+        let tag = rest.substring(at, rest.byteLength)
+        rest = match tag.indexOf(">") {
+            Some(close) => tag.substring(close + 1, tag.byteLength),
             None => "",
         }
     }
@@ -93,15 +92,15 @@ export fn stripTags(markup: String) -> String {
 
 /// `&amp;` goes last, so `&amp;lt;` decodes to `&lt;`.
 export fn decodeEntities(text: String) -> String {
-    let lt = replace(text, "&lt;", "<")
-    let gt = replace(lt, "&gt;", ">")
-    let quot = replace(gt, "&quot;", "\"")
-    let apos = replace(quot, "&#39;", "'")
-    return replace(apos, "&amp;", "&")
+    let lt = text.replace("&lt;", "<")
+    let gt = lt.replace("&gt;", ">")
+    let quot = gt.replace("&quot;", "\"")
+    let apos = quot.replace("&#39;", "'")
+    return apos.replace("&amp;", "&")
 }
 
 fn collapse(text: String) -> String {
-    return replace(replace(text, "\n", " "), "  ", " ")
+    return text.replace("\n", " ").replace("  ", " ")
 }
 
 fn lastSentenceEnd(text: String, max: Int64) -> Int64 {
@@ -187,7 +186,7 @@ test "a long sentence is cut where a reader would stop, not where the byte count
     assert(fallback.byteLength > blurbLimit() - 20)
     assert(fallback.byteLength <= blurbLimit())
     assert(endsWith(fallback, "…"))
-    let stem = substring(fallback, 0, fallback.byteLength - 3)
+    let stem = fallback.substring(0, fallback.byteLength - 3)
     assert(contains(short, stem))
     assert(stem[stem.byteLength - 1] != ' ')
     assert(stem[stem.byteLength - 1] != ',')

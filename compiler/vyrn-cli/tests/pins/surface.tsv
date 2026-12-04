@@ -11,9 +11,9 @@ Type::Mask64x2	4	1	7	1	0	0	13
 Type::Bool	24	1	29	8	0	1	63
 Type::Str	25	1	75	15	1	2	119
 Type::Unit	17	1	16	10	1	0	45
-Type::Named	37	2	12	24	10	5	90
+Type::Named	38	2	12	24	10	5	91
 Type::Union	2	1	0	6	0	0	9
-Type::Record	11	1	6	24	1	4	47
+Type::Record	12	1	6	24	1	4	48
 Type::Omit	2	1	0	6	0	0	9
 Type::Pick	2	1	0	6	0	0	9
 Type::Merge	2	1	0	6	0	0	9
@@ -35,4 +35,4 @@ Type::Fn	21	3	21	14	1	0	60
 Type::Lazy	5	1	2	9	0	0	17
 Type::Never	2	2	2	3	1	0	10
 Type::Err	78	1	0	4	2	0	85
-all	442	52	418	285	59	27	1283
+all	444	52	418	285	59	27	1285

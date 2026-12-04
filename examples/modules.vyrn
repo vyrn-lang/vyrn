@@ -1,6 +1,5 @@
 import { scale, Percent } from "./lib/mathutil"
 import { clamp } from "std/math"
-import { repeat, joinWith } from "std/strings"
 import { print } from "std/io"
 
 fn main() -> Int64 {
@@ -9,9 +8,9 @@ fn main() -> Int64 {
 
     print(clamp(999, 0, 100)) // 100 — std, written in Vyrn
 
-    print(repeat("ab", 3)) // ababab
+    print("ab".repeat(3)) // ababab
     let parts: Array<String> = ["x", "y", "z"]
-    print(joinWith(parts, ", ")) // x, y, z
+    print(String.join(parts, ", ")) // x, y, z
 
     return 0
 }

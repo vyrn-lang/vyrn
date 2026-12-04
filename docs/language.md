@@ -109,7 +109,7 @@ count = count + 1
 
 - Assigning to a binding declared without `mut` is refused.
 - An inner binding shadows an outer one of the same name: a `let`, a `for` variable, a pattern binder and a lambda parameter each start a new binding.
-- A binding also shadows a function of its name in a bare call: `f(x)` calls the local `f` when it has a `fn` type, and is refused when it has another type. A dot call `x.f()` skips a local `f` that is not a function.
+- A binding also shadows a function of its name in a bare call: `f(x)` calls the local `f` when it has a `fn` type, and is refused when it has another type. A dot call `x.f()` calls a local `f` of `fn` type.
 - A binding that holds heap data moves on assignment. `let b = a` makes `a` unusable when `a` owns a `String`, an array, a map or a record that holds one. Write `a.copy()` when both need a value. A value with no heap, such as an `Int64` or a record of numbers, copies.
 
 ## Types
@@ -148,7 +148,7 @@ A `String` is UTF-8 bytes with no NUL.
 - `s =~ "pattern"` is a whole-string regular-expression match against a string literal, compiled at build time to one exact DFA. The literal is an island of `std/regex.syntax`: the editor colours it with that grammar, and a refusal stands at its place inside the literal. Lookahead `(?=..)` `(?!..)` and lookbehind `(?<=..)` `(?<!..)` nest to any depth; `^` and `$` are the string's ends, or a line's under `(?m)`; `\A`, `\z` and `\Z` are the string's ends; `\b`, `\B`, `\<`, `\>` and the `\b{..}` forms are ASCII word boundaries. A repeat after an assertion and a capturing group inside a lookaround are refused. A pattern with a backreference, an atomic group `(?>..)` or a possessive repeat has no DFA: `=~` runs `std/regex`'s backtracking search at run time, which the build links for it and which traps past its step budget, and a refinement type over such a pattern is never proved, so a constant keeps its run-time check. [std/regex](std.md#text) searches, counts and replaces.
 - `x.toString()` renders a number, a `Bool`, a `String` or a type with `impl Show`.
 
-Offsets in every string function are byte offsets. [std/strings](std.md#text) holds split, join, trim, case, search and padding.
+Offsets in every string function are byte offsets. The `impl String` block of [std/strings](std.md#text) holds split, join, trim, case, search and padding.
 
 ### Interpolation and templates
 
@@ -478,8 +478,9 @@ fn area(width: Int64, height: Int64) -> Int64 {
 
 - Every parameter states its type, and the result type follows `->`. Nothing is inferred across a function boundary but a private function's facts: what its result holds is inferred as a summary, while an exported function states its facts in `where` clauses. A function without `->` returns `Unit`.
 - `return` leaves the function. A function that returns a value must return on every path.
-- `x.f(a)` calls `f(x, a)` when `f` is in scope, so any function reads as a method on its first argument.
-- A function attaches to its type's home: the module that declares the type, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `SmallArray` have the home of `Array`). `T.f(a)` calls `f` that home exports, as `ns.f(a)` calls an export of `ns`, and needs no import of `f`: `Int64.parse(s)`, `Point.origin()`. A home that exports no `f` is refused. `x.f(a)` reaches `f` of the home of `x`'s type where no local, protocol method or function in scope is named `f`, so `s.trim()` needs no import. A generic receiver has no home. A language type's home links only where a program writes such a call.
+- A type's own functions live in an `impl T { .. }` block in the module that declares `T`, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `SmallArray` have the home of `Array`). A function whose first parameter is `self` is a method, called `x.f(a)`; any other is static, called `T.f(a)`: `Int64.parse(s)`, `Point.origin()`. Neither needs an import. `T.f(x, a)` calls a method too, and `x::T.f(a)` names the block.
+- `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
+- Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred.
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
@@ -518,10 +519,8 @@ A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }
 - A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
 
 ```vyrn
-import { map, filter, fold } from "std/arrays"
-
-let evens = filter(nums, x -> x % 2 == 0)
-let total = fold(nums, 0, (acc, x) -> acc + x)
+let evens = nums.filter(x -> x % 2 == 0)
+let total = nums.fold(0, (acc, x) -> acc + x)
 ```
 
 ## Control flow
@@ -612,10 +611,10 @@ fn label<T: Pretty>(x: T) -> String {
 ```
 
 - Dispatch is static: the compiler picks the implementation per concrete type. There is no table lookup at run time.
-- An impl must provide every method with the protocol's signature and receiver capability. A missing method, an extra method or a mismatched receiver is refused. There are no inherent methods: a helper is a top-level `fn`, which `x.helper()` calls.
+- An impl must provide every method with the protocol's signature and receiver capability. A missing method, an extra method or a mismatched receiver is refused. A helper that is not a protocol member goes in an `impl T` block.
 - Dispatch keys on the type constructor, so a protocol has at most one impl per constructor: `impl Show for Option<Int64>` beside `impl<T> Show for Option<T>` is refused.
 - A record dispatches by its static type, so a value assigned into a slot of another record type with the same shape uses that type's impl.
-- A protocol method and a function of one name do not clash. In a module that reaches the protocol, `x.m()` is the method and `m(x)` the function; a module that reaches only the function calls it either way. Every module reaches a prelude protocol such as `Show`.
+- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
@@ -624,7 +623,7 @@ fn label<T: Pretty>(x: T) -> String {
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
-An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, and `Length` for the arrays and `Map`. A program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Only std declares an `intrinsic fn` member.
+An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A built-in type takes none. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, and `Length` for the arrays and `Map`. `impl P for T` lives in the package that declares `P` or the one that declares `T`; std is one package. So a program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Wrap a foreign type in a record to implement a foreign protocol for it. Only std declares an `intrinsic fn` member.
 
 | Protocol | Members | Effect |
 |---|---|---|
@@ -667,7 +666,7 @@ impl Index for Window {
 A file is a module. `export` decides what leaves it.
 
 ```vyrn
-import { joinWith, padStart } from "std/strings"
+import { contains, startsWith } from "std/strpred"
 import { scale as scaled } from "./lib/mathutil"
 import * as math from "std/math"
 import type { User, Port } from "./user.schema.json"
@@ -930,5 +929,7 @@ Each line is a program the compiler refuses, and the reason.
 - A function or type name declared twice. Every body is still checked, under each declaration, so one run prints every error.
 - An `impl` of a protocol for a scalar refinement type.
 - `x.m()` where two protocols declare `m` for the receiver: name one, `x::P.m()`.
-- `T.f(..)` where the home of `T` exports no `f`.
+- `T.f(..)` where no `impl T` declares `f`, and `x.f()` where `f` is static.
+- `x.f()` where only a plain function `f` exists: write `f(x)`.
+- `x.f()` where an `impl T` function and a visible protocol member both declare `f`: name one, `x::T.f()` or `x::P.f()`.
 - An extern signature with a type the host boundary cannot carry.

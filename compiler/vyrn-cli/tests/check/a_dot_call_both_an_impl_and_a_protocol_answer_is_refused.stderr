@@ -1,0 +1,1 @@
+a_dot_call_both_an_impl_and_a_protocol_answer_is_refused.vyrn:25:13: `q.norm(..)` is ambiguous: `Point` has its own `norm`, and protocol `Normed` declares one; write `q::Point.norm(..)` or `q::Normed.norm(..)`

@@ -23,9 +23,8 @@
 import { Json, JsonField, copyJson, emit } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
-import { fromBytesOr, indexOf, joinWith, padStart, replace, split, substring, toHex, toLower, trim } from "std/strings"
+import { toHex } from "std/strings"
 import { fnv1aStr, sha1 } from "std/hash"
-import { includes } from "std/arrays"
 import { importBlock, procImports } from "std/imports"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
@@ -41,7 +40,6 @@ import { validateContract } from "std/rpc"
 // symbol map is the only record that the two are one, which a rename needs.
 import { Symbol, symbol, symbolMapFn } from "std/symbolmap"
 import { endsWith, startsWith } from "std/strpred"
-import { parse } from "std/int64"
 import { panic, assert, assertEq } from "std/assert"
 
 /// What a mounted route runs: the request and the placeholder bindings. `None`
@@ -145,8 +143,8 @@ fn httpTidy(pattern: String) -> String {
     if pattern == "" {
         return "/"
     }
-    if pattern.endsWith("/") && pattern != "/" {
-        return substring(pattern, 0, pattern.byteLength - 1)
+    if endsWith(pattern, "/") && pattern != "/" {
+        return pattern.substring(0, pattern.byteLength - 1)
     }
     return pattern.copy()
 }
@@ -376,8 +374,8 @@ export fn event(id: String, name: String, data: String) -> String {
     if safeName != "" {
         out = out + "event: " + safeName + "\n"
     }
-    let flat = replace(replace(data, "\r\n", "\n"), "\r", "\n")
-    return out + "data: " + joinWith(split(flat, "\n"), "\ndata: ") + "\n\n"
+    let flat = data.replace("\r\n", "\n").replace("\r", "\n")
+    return out + "data: " + String.join(flat.split("\n"), "\ndata: ") + "\n\n"
 }
 
 /// `s` without CR and LF; see [`event`].
@@ -388,7 +386,7 @@ fn sseOneLine(s: String) -> String {
             out.push(b)
         }
     }
-    return fromBytesOr(out, "")
+    return String.fromBytesOr(out, "")
 }
 
 /// A mounted WebSocket; not a `Route`. Server-push only: the host parses inbound
@@ -521,9 +519,9 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
 /// The client's spelling of `token` in the comma-separated header `value`, or "".
 /// Matches case-insensitively (RFC 9110 section 7.6.1); see `httpOpenSocket`.
 fn httpTokenAsOffered(value: String, token: String) -> String {
-    for part in split(value, ",") {
-        let t = trim(part)
-        if toLower(t) == toLower(token) {
+    for part in value.split(",") {
+        let t = part.trim()
+        if t.toLower() == token.toLower() {
             return t.copy()
         }
     }
@@ -575,7 +573,7 @@ fn httpFeed(f: Feed, req: Request, ps: Map<String, String>, seed: Int64) -> Stre
 
 /// The cursor a reconnecting client resumes from; absent or non-integer reads as `0`.
 fn httpLastEventId(req: Request) -> Int64 {
-    return match parse(httpHeader(req, "last-event-id")) {
+    return match Int64.parse(httpHeader(req, "last-event-id")) {
         Some(n) => n,
         None => 0,
     }
@@ -733,11 +731,11 @@ fn httpHeader(req: Request, name: String) -> String {
 /// Whether an `If-None-Match` value names `tag`: `*`, or a list compared weakly
 /// (RFC 9110 section 8.8.3.2), so `W/"..."` still matches.
 fn httpAnyMatch(field: String, tag: String) -> Bool {
-    if trim(field) == "*" {
+    if field.trim() == "*" {
         return true
     }
-    for one in split(field, ",") {
-        if httpUnweak(trim(one)) == httpUnweak(tag) {
+    for one in field.split(",") {
+        if httpUnweak(one.trim()) == httpUnweak(tag) {
             return true
         }
     }
@@ -745,7 +743,7 @@ fn httpAnyMatch(field: String, tag: String) -> Bool {
 }
 
 fn httpUnweak(t: String) -> String {
-    return if t.startsWith("W/") { substring(t, 2, t.byteLength) } else { t.copy() }
+    return if startsWith(t, "W/") { t.substring(2, t.byteLength) } else { t.copy() }
 }
 
 /// A 200 whose `Err(why)` the route calls an absence becomes a 404.
@@ -850,7 +848,7 @@ fn httpText(v: Json) -> String {
 fn httpFill(template: String, body: String) -> String {
     let mut out = template.copy()
     for f in httpPayload(body) {
-        out = replace(out, "{" + f.key + "}", urlEncode(httpText(f.value)))
+        out = out.replace("{" + f.key + "}", urlEncode(httpText(f.value)))
     }
     return out
 }
@@ -858,7 +856,7 @@ fn httpFill(template: String, body: String) -> String {
 /// The `Last-Modified` value from the named epoch-millis field; `""` when it is
 /// absent, non-numeric or negative, since `Instant` refuses a negative.
 fn httpStamp(body: String, field: String) -> String {
-    return match parse(httpScalar(body, field)) {
+    return match Int64.parse(httpScalar(body, field)) {
         Some(ms) => httpDate(ms),
         None => "",
     }
@@ -880,7 +878,7 @@ fn httpDate(ms: Int64) -> String {
 }
 
 fn httpPad2(n: Int64) -> String {
-    return padStart(n.toString(), 2, "0")
+    return n.toString().padStart(2, "0")
 }
 
 fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
@@ -889,11 +887,11 @@ fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
     }
     let path = httpPathOnly(req.path)
     if r.prefix {
-        let under = r.pattern == "/" || path == r.pattern || path.startsWith(r.pattern + "/")
+        let under = r.pattern == "/" || path == r.pattern || startsWith(path, r.pattern + "/")
         return if under { Some([:]) } else { None }
     }
-    let pat = split(r.pattern, "/")
-    let got = split(path, "/")
+    let pat = r.pattern.split("/")
+    let got = path.split("/")
     if pat.length != got.length {
         return None
     }
@@ -931,18 +929,18 @@ fn httpIsUrl(path: String) -> Bool {
 
 /// The request path without its query string.
 fn httpPathOnly(path: String) -> String {
-    return match indexOf(path, "?") {
-        Some(i) => substring(path, 0, i),
+    return match path.indexOf("?") {
+        Some(i) => path.substring(0, i),
         None => path.copy(),
     }
 }
 
 fn httpIsPlaceholder(seg: String) -> Bool {
-    return seg.startsWith("{") && seg.endsWith("}")
+    return startsWith(seg, "{") && endsWith(seg, "}")
 }
 
 fn httpPlaceholderName(seg: String) -> String {
-    return substring(seg, 1, seg.byteLength - 1)
+    return seg.substring(1, seg.byteLength - 1)
 }
 
 /// The bindings if `req` is a GET at this stream's pattern.
@@ -1065,13 +1063,13 @@ fn httpSubsumes(a: Route, b: Route) -> Bool {
         return false
     }
     if a.prefix {
-        return a.pattern == "/" || b.pattern == a.pattern || b.pattern.startsWith(a.pattern + "/")
+        return a.pattern == "/" || b.pattern == a.pattern || startsWith(b.pattern, a.pattern + "/")
     }
     if b.prefix {
         return false
     }
-    let sa = split(a.pattern, "/")
-    let sb = split(b.pattern, "/")
+    let sa = a.pattern.split("/")
+    let sb = b.pattern.split("/")
     if sa.length != sb.length {
         return false
     }
@@ -1096,7 +1094,7 @@ export to "./http" fn httpInput(ps: Map<String, String>, body: String, numeric: 
     }
     let mut fs: Array<JsonField> = []
     for k in ps.keys() {
-        let v = httpValue(httpAt(ps, k), includes(numeric, k))
+        let v = httpValue(httpAt(ps, k), numeric.includes(k))
         fs.push(JsonField { key: k, value: v })
     }
     if body != "" {
@@ -1111,7 +1109,7 @@ export to "./http" fn httpInput(ps: Map<String, String>, body: String, numeric: 
 
 fn httpValue(raw: String, isNumber: Bool) -> Json {
     if isNumber {
-        return match parse(raw) {
+        return match Int64.parse(raw) {
             Some(n) => JNum(n.toString()),
             None => JStr(raw.copy()),
         }
@@ -1147,12 +1145,12 @@ fn httpCapFirst(s: String) -> String {
         }
         i = i + 1
     }
-    return fromBytesOr(out, s)
+    return String.fromBytesOr(out, s)
 }
 
 /// The base path from the module's stem: `"./server/api/pastes"` => `"/pastes"`.
 fn httpBasePath(module: String) -> String {
-    let segs = split(module, "/")
+    let segs = module.split("/")
     return "/" + segs[segs.length - 1]
 }
 
@@ -1187,7 +1185,7 @@ gen fn httpIsNumeric(n: TypeNode, iface: ModuleInterface) -> Bool {
 }
 
 fn httpIsNumericBase(spelling: String) -> Bool {
-    return spelling.startsWith("Int") || spelling.startsWith("UInt") || spelling.startsWith("Float")
+    return startsWith(spelling, "Int") || startsWith(spelling, "UInt") || startsWith(spelling, "Float")
 }
 
 fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {

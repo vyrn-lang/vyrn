@@ -5,7 +5,6 @@ import { packages, packageHref } from "./packages"
 import { pageMetas, stripTags, decodeEntities } from "./meta"
 import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
 import { hrefOf } from "./nav"
-import { substring, replace } from "std/strings"
 import { startsWith, contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
@@ -50,11 +49,11 @@ fn firstOf(xs: Array<String>) -> String {
 }
 
 fn oneLine(text: String) -> String {
-    let flat = replace(replace(decodeEntities(stripTags(text)), "\n", " "), "  ", " ")
+    let flat = decodeEntities(stripTags(text)).replace("\n", " ").replace("  ", " ")
     if flat.byteLength <= 60 {
         return flat.copy()
     }
-    return substring(flat, 0, boundaryAt(flat, 59)) + "…"
+    return flat.substring(0, boundaryAt(flat, 59)) + "…"
 }
 
 fn boundaryAt(text: String, max: Int64) -> Int64 {

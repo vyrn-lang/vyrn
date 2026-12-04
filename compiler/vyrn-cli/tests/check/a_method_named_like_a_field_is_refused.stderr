@@ -1,0 +1,1 @@
+a_method_named_like_a_field_is_refused.vyrn:3:8: `Point.x` is refused: `Point` has a field `x`, and `.x` on a `Point` names one or the other

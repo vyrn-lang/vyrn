@@ -42,7 +42,6 @@ import { Json, copyJson, emit } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, tagOf } from "std/jsondec"
 import { contains } from "std/strpred"
-import { substring } from "std/strings"
 import { assert, assertEq } from "std/assert"
 
 /// Per-code severity overrides, as parallel arrays (a code and its level word).
@@ -168,11 +167,11 @@ export fn waived(src: String, line: Int64, code: String) -> Bool {
     while i < n {
         if src[i] == '\n' {
             if at == line {
-                if waivesLine(substring(src, start, i), code) {
+                if waivesLine(src.substring(start, i), code) {
                     return true
                 }
                 if havePrev {
-                    return waivesLine(substring(src, prevStart, prevEnd), code)
+                    return waivesLine(src.substring(prevStart, prevEnd), code)
                 }
                 return false
             }
@@ -185,18 +184,18 @@ export fn waived(src: String, line: Int64, code: String) -> Bool {
         i = i + 1
     }
     if at == line {
-        if waivesLine(substring(src, start, n), code) {
+        if waivesLine(src.substring(start, n), code) {
             return true
         }
         if havePrev {
-            return waivesLine(substring(src, prevStart, prevEnd), code)
+            return waivesLine(src.substring(prevStart, prevEnd), code)
         }
         return false
     }
     // `line` is one past a final line with no trailing newline. That final line
     // is the line above, so its waiver covers `line`.
     if line > 1 && at == line - 1 {
-        return waivesLine(substring(src, start, n), code)
+        return waivesLine(src.substring(start, n), code)
     }
     return false
 }
@@ -239,7 +238,7 @@ export fn unusedWaivers(p: HintPolicy, src: String, findings: Array<Finding>) ->
     let mut i = 0
     while i <= n {
         if i == n || src[i] == '\n' {
-            let code = waiverCode(substring(src, start, i))
+            let code = waiverCode(src.substring(start, i))
             if code != "" && covers(p, findings, code, lineNo) == false {
                 out.push(Finding {
                     code: "hint/unused-waiver",
@@ -286,7 +285,7 @@ fn waiverCode(line: String) -> String {
                 e = e + 1
             }
             if e > i + m {
-                return substring(line, i + m, e)
+                return line.substring(i + m, e)
             }
         }
         i = i + 1
@@ -317,7 +316,7 @@ fn lineText(src: String, line: Int64) -> String {
     while i < n {
         if src[i] == '\n' {
             if at == line {
-                return substring(src, start, i)
+                return src.substring(start, i)
             }
             at = at + 1
             start = i + 1
@@ -325,7 +324,7 @@ fn lineText(src: String, line: Int64) -> String {
         i = i + 1
     }
     if at == line {
-        return substring(src, start, n)
+        return src.substring(start, n)
     }
     return ""
 }

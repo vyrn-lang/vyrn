@@ -1,6 +1,5 @@
 // Lambdas and named functions as `fn`-typed arguments.
 
-import { map, filter, fold, any } from "std/arrays"
 import { print } from "std/io"
 
 fn double(n: Int64) -> Int64 {
@@ -8,7 +7,7 @@ fn double(n: Int64) -> Int64 {
 }
 
 fn sum(xs: Array<Int64>) -> Int64 {
-    return fold(xs, 0, (acc, x) -> acc + x)
+    return xs.fold(0, (acc, x) -> acc + x)
 }
 
 type Counts = Map<String, Int64>
@@ -21,29 +20,29 @@ fn firstOf(f: fn(Int64) -> Counts) -> Int64 {
     }
 }
 fn mapThenSum(xs: Array<Int64>, f: fn(Int64) -> Int64) -> Int64 {
-    return sum(map(xs, f))
+    return sum(xs.map(f))
 }
 
 fn main() -> Int64 {
     let nums: Array<Int64> = [1, 2, 3, 4, 5]
 
-    let doubled = map(nums, x -> x * 2)
+    let doubled = nums.map(x -> x * 2)
     print(sum(doubled)) // 30
 
-    let doubled2 = map(nums, double)
+    let doubled2 = nums.map(double)
     print(sum(doubled2)) // 30
 
     let bump = 100
-    let bumped = map(nums, x -> x + bump)
+    let bumped = nums.map(x -> x + bump)
     print(sum(bumped)) // 515
 
     let tag = 7
     print(firstOf(x -> ["a": x + tag])) // 12
 
-    let evens = filter(nums, x -> x % 2 == 0)
+    let evens = nums.filter(x -> x % 2 == 0)
     print(sum(evens)) // 6
 
-    if any(nums, x -> x > 4) {
+    if nums.any(x -> x > 4) {
         print(1) // 1
     }
 

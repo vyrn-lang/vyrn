@@ -1,6 +1,5 @@
 // A parameter's capability states what the function does with the value:
 // `read` observes it, `modify` changes it in place, `consume` takes it.
-import { joinWith } from "std/strings"
 
 type Ticket = { id: Int64, seats: Int64 }
 
@@ -22,5 +21,5 @@ export fn demo() -> String {
     let before = seatCount(t)
     let id = redeem(t)
     // seatCount(t) here is a compile error: `redeem` consumed t.
-    return joinWith(["seats \{before}", "redeemed \{id}"], "\n")
+    return String.join(["seats \{before}", "redeemed \{id}"], "\n")
 }

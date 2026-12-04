@@ -1,4 +1,3 @@
-import { lines, trim, fromBytesOr } from "std/strings"
 import { startsWith } from "std/strpred"
 import { quotedList, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
@@ -10,8 +9,8 @@ fn contentLines(file: String) -> Array<String> {
         Err(why) => "",
     }
     let mut out: Array<String> = []
-    for line in lines(body) {
-        let t = trim(line)
+    for line in body.lines() {
+        let t = line.trim()
         if t.byteLength > 0 && !startsWith(t, "#") {
             out.push(t)
         }

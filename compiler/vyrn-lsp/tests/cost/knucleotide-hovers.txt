@@ -1,11 +1,11 @@
-14 ⊞
+13 ⊞
 **⊞ allocates 1**
 
 - `Array<String>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-36 ⊞
+35 ⊞
 **⊞ allocates 1**
 
 - `Option<String>`
@@ -14,16 +14,16 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-40 ↘
+39 ↘
 **↘ enters an allocating function 1**
 
-- `toUpper(..)` from std/strings
+- `String.toUpper(..)` from std/strings
 
 In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-40 ⊞
+39 ⊞
 **⊞ allocates 1**
 
 - `Array<UInt8>`
@@ -32,7 +32,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-40 ⇒
+39 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -41,7 +41,7 @@ In 2 nested loops.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-41 ↗
+40 ↗
 **↗ may grow 1**
 
 - `push(..)`
@@ -52,14 +52,14 @@ Fix: `reserve` the capacity before the loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-52 ⊞
+51 ⊞
 **⊞ allocates 1**
 
 - `Map<Int64, Int64>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-60 ⇒
+59 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -68,7 +68,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-62 ↗
+61 ↗
 **↗ may grow 1**
 
 - `tally(..)`
@@ -79,24 +79,62 @@ Fix: `reserve` the capacity before the loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-70 ⊞
+69 ⊞
 **⊞ allocates 1**
 
 - `Array<UInt8>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-72 ↗
+71 ↗
 **↗ may grow 1**
 
 - `reserve(..)`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-73 ⇒²
+72 ⇒²
 **⇒ check proved 2**
 
 - 2× division check proved
+
+[vyrn why --cost](command:vyrn.whyCost)
+
+74 ⇒²
+**⇒ check proved 2**
+
+- 2× division check proved
+
+In a loop.
+
+[vyrn why --cost](command:vyrn.whyCost)
+
+74 ⇒
+**⇒ check proved 1**
+
+- division check proved
+
+In a loop.
+
+[vyrn why --cost](command:vyrn.whyCost)
+
+74 ?
+**? check kept 1**
+
+- index check: it needs the value of line 74 >= 0, and that value is the result of `modulusOf(..)` at line 72, whose signature does not state it
+
+In a loop.
+
+[vyrn why --cost](command:vyrn.whyCost)
+
+74 ↗
+**↗ may grow 1**
+
+- `push(..)`
+
+In a loop.
+
+Fix: `reserve` the capacity before the loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
@@ -109,59 +147,21 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-75 ⇒
-**⇒ check proved 1**
-
-- division check proved
-
-In a loop.
-
-[vyrn why --cost](command:vyrn.whyCost)
-
-75 ?
-**? check kept 1**
-
-- index check: it needs the value of line 75 >= 0, and that value is the result of `modulusOf(..)` at line 73, whose signature does not state it
-
-In a loop.
-
-[vyrn why --cost](command:vyrn.whyCost)
-
-75 ↗
-**↗ may grow 1**
-
-- `push(..)`
-
-In a loop.
-
-Fix: `reserve` the capacity before the loop.
-
-[vyrn why --cost](command:vyrn.whyCost)
-
-76 ⇒²
-**⇒ check proved 2**
-
-- 2× division check proved
-
-In a loop.
-
-[vyrn why --cost](command:vyrn.whyCost)
-
-78 ⊞
+77 ⊞
 **⊞ allocates 1**
 
 - `Result<String, String>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-86 ⊞
+85 ⊞
 **⊞ allocates 1**
 
 - `Array<UInt8>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-86 ⇒
+85 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -170,28 +170,28 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-94 ⇒²
+93 ⇒²
 **⇒ check proved 2**
 
 - 2× division check proved
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-95 ⇒
+94 ⇒
 **⇒ check proved 1**
 
 - division check proved
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-95 ⊞
+94 ⊞
 **⊞ allocates 1**
 
 - `String`: rendering a value as text
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-97 ⊞
+96 ⊞
 **⊞ allocates 1**
 
 - `String`: joining Strings
@@ -200,28 +200,28 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-99 ⊞
+98 ⊞
 **⊞ allocates 1**
 
 - `String`: rendering a value as text
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-99 ⊞
+98 ⊞
 **⊞ allocates 1**
 
 - `String`: joining Strings
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-104 ⊞
+103 ⊞
 **⊞ allocates 1**
 
 - `Array<Int64>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-104 ⇒
+103 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -230,7 +230,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-109 ↗
+108 ↗
 **↗ may grow 1**
 
 - `push(..)`
@@ -241,7 +241,7 @@ Fix: `reserve` the capacity before the loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-117 ⇒
+116 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -250,7 +250,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-118 ⊞
+117 ⊞
 **⊞ allocates 1**
 
 - `String`: joining Strings
@@ -259,14 +259,14 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-132 ⊞
+131 ⊞
 **⊞ allocates 1**
 
 - `Array<UInt8>`
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-137 ⇒
+136 ⇒
 **⇒ check proved 1**
 
 - division check proved
@@ -275,7 +275,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-138 ⇒²
+137 ⇒²
 **⇒ check proved 2**
 
 - 2× division check proved
@@ -284,7 +284,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-138 ⇒
+137 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -293,7 +293,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-138 ↗
+137 ↗
 **↗ may grow 1**
 
 - `push(..)`
@@ -304,7 +304,7 @@ Fix: `reserve` the capacity before the loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-158 ⇒
+157 ⇒
 **⇒ check proved 1**
 
 - index check proved
@@ -313,7 +313,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-159 ⊞
+158 ⊞
 **⊞ allocates 1**
 
 - `String`: rendering a value as text
@@ -322,7 +322,7 @@ In a loop.
 
 [vyrn why --cost](command:vyrn.whyCost)
 
-159 ⊞
+158 ⊞
 **⊞ allocates 1**
 
 - `String`: joining Strings

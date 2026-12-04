@@ -4,7 +4,6 @@
 import { PasteId, Paste, Created, CreateReq, IdReq, PasteList, PasteResult, StoreFile } from "../shared/wire/paste"
 import { fullDigest } from "./util"
 import { now, toMillis } from "std/time"
-import { substring } from "std/strings"
 // The ambient `Result` builtins spelled as explicit imports: this
 // module returns `PasteResult` (a `Result`) and builds it with `Ok`/`Err`.
 // Importing them is a validated no-op — the names still resolve to the same
@@ -51,7 +50,7 @@ fn prefixOf(s: String, n: Int64) -> String {
     } else {
         s.byteLength
     }
-    return substring(s, 0, end)
+    return s.substring(0, end)
 }
 
 /// Content-addressed id: the shortest 6..14-char prefix of the content digest

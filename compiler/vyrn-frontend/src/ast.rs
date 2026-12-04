@@ -436,11 +436,6 @@ pub struct Program {
     /// The module key of each [`crate::prelude::TYPE_HOMES`] type key whose home
     /// the load linked. A declared type's home is its [`TypeDecl::module`].
     pub homes: std::collections::BTreeMap<String, String>,
-    /// For each `(module, name)` a [`CallForm::Home`] call spells, the module
-    /// that declares `name`, as a refusal speaks it: the call is refused
-    /// [`crate::rules::Rule::NotImported`] where the receiver's home exports
-    /// no `name`. `None` is the root module.
-    pub home_misses: std::collections::BTreeMap<(Option<String>, String), String>,
 }
 
 /// What a program is compiled as, beyond an ordinary build. A flag only
@@ -683,6 +678,19 @@ pub enum ImportSource {
         args: Vec<Expr>,
         line: usize,
     },
+}
+
+/// The name a function of `impl T { .. }` links under: `T.f`, with `T` the
+/// type key the block's module spells. No source spells a `.` in a function
+/// name, so a plain function never takes one.
+pub fn owned_name(ty: &str, f: &str) -> String {
+    format!("{ty}.{f}")
+}
+
+/// The type key and the function a name [`owned_name`] wrote holds, or
+/// `None` for a plain function.
+pub fn owner_of(name: &str) -> Option<(&str, &str)> {
+    name.rsplit_once('.')
 }
 
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.
@@ -1210,9 +1218,10 @@ impl Function {
     /// Returns the name's column span, or `(0, 0)` (the whole line) for a
     /// synthesized function.
     pub fn name_span(&self) -> (usize, usize) {
+        let name = owner_of(&self.name).map_or(self.name.as_str(), |(_, f)| f);
         match self.col {
             0 => (0, 0),
-            c => (c, c + self.name.chars().count()),
+            c => (c, c + name.chars().count()),
         }
     }
 }
@@ -2083,10 +2092,6 @@ pub enum CallForm {
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
     Protocol(String),
-    /// `recv.name(..)` where no function in the module's scope is named
-    /// `name`: the checker calls `name` of the receiver's type's home module
-    /// and writes the callee's linked name back, as `Method`.
-    Home,
 }
 
 /// What the word before a call says of it: nothing, `await f(..)`, which waits
@@ -2558,18 +2563,14 @@ impl Program {
             .as_deref()
             .unwrap_or_else(|| crate::prelude::intrinsics())
     }
-    /// The linked name of the function `name` that the home of language type
-    /// `ty` exports to every module ([`Program::homes`]); `None` where the
-    /// load linked no such home or it exports no `name`.
+    /// The linked name of `ty.name`, a function of language type `ty`'s
+    /// `impl ty { .. }` ([`Program::homes`]); `None` where the load linked
+    /// no such function.
     pub fn home_member(&self, ty: &str, name: &str) -> Option<&str> {
-        let home = self.homes.get(ty)?;
-        let member = |f: &&Function| {
-            f.exported
-                && f.export_to.is_empty()
-                && f.module.as_ref() == Some(home)
-                && self.spellings.written(&f.name) == name
-        };
-        self.functions.iter().find(member).map(|f| f.name.as_str())
+        let owned = owned_name(ty, name);
+        (self.functions.iter())
+            .find(|f| self.spellings.written(&f.name) == owned)
+            .map(|f| f.name.as_str())
     }
 
     /// The id of `body`: the functions, then the projections, tests,

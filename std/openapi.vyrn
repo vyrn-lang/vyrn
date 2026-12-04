@@ -13,9 +13,7 @@
 /// constant, so the document is byte-stable. `std/json` writes it pretty-printed.
 /// No callbacks, webhooks or auth schemes.
 
-import { includes } from "std/arrays"
 import { importBlock, procImports } from "std/imports"
-import { fromBytesOr } from "std/strings"
 import { endsWith } from "std/strpred"
 import { assertEq } from "std/assert"
 
@@ -37,8 +35,8 @@ fn oaBaseName(spec: String) -> String {
         seg.push(ba[j])
         j = j + 1
     }
-    let name = fromBytesOr(seg, spec)
-    if name.endsWith(".vyrn") {
+    let name = String.fromBytesOr(seg, spec)
+    if endsWith(name, ".vyrn") {
         let nb = bytes(name)
         let mut trimmed: Array<UInt8> = []
         let mut k = 0
@@ -46,7 +44,7 @@ fn oaBaseName(spec: String) -> String {
             trimmed.push(nb[k])
             k = k + 1
         }
-        return fromBytesOr(trimmed, name)
+        return String.fromBytesOr(trimmed, name)
     }
     return name
 }
@@ -101,7 +99,7 @@ fn oaResponseSchema(f: FnInfo, iface: ModuleInterface) -> String {
 /// A `$ref` when the spelling names a contract type, else `{}`: `components/schemas`
 /// holds only the closure's types, so a `$ref` to `Int64` would dangle.
 fn oaRequestSchema(spelling: String, typeNames: Array<String>) -> String {
-    if includes(typeNames, spelling) {
+    if typeNames.includes(spelling) {
         return "{\"$ref\":\"#/components/schemas/" + spelling + "\"}"
     }
     return "{}"

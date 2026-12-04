@@ -14,6 +14,6 @@ fn main() -> Int64 {
     print(xs[1] + at(xs, 0))
     print("n=\{n}")
     print(toString(n))
-    print(xs.at(2))
+    print(at(xs, 2))
     return 0
 }

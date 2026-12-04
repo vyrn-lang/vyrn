@@ -17,10 +17,10 @@ fn repo_root() -> PathBuf {
 /// The census: the file that declares each function, its name and its hand
 /// label.
 const CENSUS: &[(&str, &str, &str)] = &[
-    ("std/arrays.vyrn", "map", "identity pointwise"),
-    ("std/arrays.vyrn", "filter", "subsequence"),
-    ("std/arrays.vyrn", "sortWith", "permutation"),
-    ("std/arrays.vyrn", "sortBy", "permutation"),
+    ("std/arrays.vyrn", "Array.map", "identity pointwise"),
+    ("std/arrays.vyrn", "Array.filter", "subsequence"),
+    ("std/arrays.vyrn", "Array.sortWith", "permutation"),
+    ("std/arrays.vyrn", "Array.sortBy", "permutation"),
     ("std/bench.vyrn", "sortedCopy", "permutation"),
     ("std/graphql.vyrn", "copyGqlErrs", "identity"),
     ("std/graphql.vyrn", "gqlStep", "identity+fresh(end)"),
@@ -72,10 +72,10 @@ const CENSUS: &[(&str, &str, &str)] = &[
 /// function the first root that instantiates it.
 fn root_of(file: &'static str, name: &str) -> &'static str {
     match (file, name) {
-        ("std/arrays.vyrn", "map") => "examples/lambdas.vyrn",
-        ("std/arrays.vyrn", "filter") => "examples/lambdas.vyrn",
-        ("std/arrays.vyrn", "sortWith") => "examples/knucleotide.vyrn",
-        ("std/arrays.vyrn", "sortBy") => "examples/closures2.vyrn",
+        ("std/arrays.vyrn", "Array.map") => "examples/lambdas.vyrn",
+        ("std/arrays.vyrn", "Array.filter") => "examples/lambdas.vyrn",
+        ("std/arrays.vyrn", "Array.sortWith") => "examples/knucleotide.vyrn",
+        ("std/arrays.vyrn", "Array.sortBy") => "examples/closures2.vyrn",
         _ => file,
     }
 }

@@ -1,6 +1,4 @@
-import { substring, split, joinWith, trim, trimEnd, indexOf } from "std/strings"
 import { startsWith, endsWith, contains } from "std/strpred"
-import { includes } from "std/arrays"
 import { escapeHtml } from "./code"
 import { highlightSrc, lineStarts } from "./hl"
 import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
@@ -45,11 +43,11 @@ gen fn sigEnd(toks: Array<Token>, from: Int64, head: String) -> Int64 {
 }
 
 fn trimTail(s: String) -> String {
-    let all = split(s, "\n")
+    let all = s.split("\n")
     let mut keep = all.length
     let mut done = false
     while keep > 0 && !done {
-        let last = trim(all[keep - 1])
+        let last = all[keep - 1].trim()
         if last.byteLength > 0 && !startsWith(last, "//") {
             done = true
         } else {
@@ -59,10 +57,10 @@ fn trimTail(s: String) -> String {
     let mut out: Array<String> = []
     let mut i = 0
     while i < keep {
-        out.push(trimEnd(all[i]))
+        out.push(all[i].trimEnd())
         i = i + 1
     }
-    return joinWith(out, "\n")
+    return String.join(out, "\n")
 }
 
 gen fn declAt(src: String, toks: Array<Token>, starts: Array<Int64>, i: Int64, doc: String) -> Entry {
@@ -88,7 +86,7 @@ gen fn declAt(src: String, toks: Array<Token>, starts: Array<Int64>, i: Int64, d
     return Entry {
         name: toks[j + 1].text.copy(),
         kind: if head == "fn" { "fn" } else { head.copy() },
-        sig: trimTail(substring(src, from, to)),
+        sig: trimTail(src.substring(from, to)),
         doc: doc.copy(),
         line: toks[first].line,
     }
@@ -110,7 +108,7 @@ gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
             docEnd = t.line
         } else {
             if t.kind == "keyword" && t.text == "export" && t.col == 1 {
-                let doc = if docEnd + 1 == t.line { joinWith(docBuf, "\n") } else { "" }
+                let doc = if docEnd + 1 == t.line { String.join(docBuf, "\n") } else { "" }
                 let e = declAt(src, toks, starts, i, doc)
                 if e.kind.byteLength > 0 {
                     out.push(e)
@@ -155,17 +153,17 @@ gen fn headerDoc(toks: Array<Token>) -> String {
         out.push(toks[i].text.copy())
         i = i + 1
     }
-    return joinWith(out, "\n")
+    return String.join(out, "\n")
 }
 
 fn tickHtml(escaped: String) -> String {
-    let parts = split(escaped, "`")
+    let parts = escaped.split("`")
     let mut markers = 0
     let mut i = 0
     while i < parts.length {
         let code = i % 2 == 1 && i + 1 < parts.length
         if !code {
-            markers = markers + split(parts[i], "**").length - 1
+            markers = markers + parts[i].split("**").length - 1
         }
         i = i + 1
     }
@@ -177,7 +175,7 @@ fn tickHtml(escaped: String) -> String {
             out = out + "<code>" + parts[i] + "</code>"
         } else {
             let piece = if i % 2 == 1 { "`" + parts[i] } else { parts[i].copy() }
-            let bits = split(piece, "**")
+            let bits = piece.split("**")
             let mut j = 0
             while j < bits.length {
                 out = out + bits[j]
@@ -198,12 +196,12 @@ fn tickHtml(escaped: String) -> String {
 }
 
 fn inlineHtml(s: String) -> String {
-    let parts = split(escapeHtml(s), "``")
+    let parts = escapeHtml(s).split("``")
     let mut out = ""
     let mut i = 0
     while i < parts.length {
         if i % 2 == 1 && i + 1 < parts.length {
-            out = out + "<code>" + trim(parts[i]) + "</code>"
+            out = out + "<code>" + parts[i].trim() + "</code>"
         } else if i % 2 == 1 {
             out = out + "``" + tickHtml(parts[i])
         } else {
@@ -222,15 +220,15 @@ gen fn blockHtml(kind: String, rows: Array<String>) -> String {
         // A backtick is not Vyrn, and `lex` would give up on the whole block.
         let mut body = ""
         for row in rows {
-            let mut inner = trimEnd(row)
-            let core = trim(inner)
+            let mut inner = row.trimEnd()
+            let core = inner.trim()
             if core.byteLength > 1 && startsWith(core, "`") && endsWith(core, "`") {
-                let lead = substring(inner, 0, inner.byteLength - core.byteLength)
-                inner = lead + substring(core, 1, core.byteLength - 1)
+                let lead = inner.substring(0, inner.byteLength - core.byteLength)
+                inner = lead + core.substring(1, core.byteLength - 1)
             }
             body = body + inner + "\n"
         }
-        let src = trimEnd(body) + "\n"
+        let src = body.trimEnd() + "\n"
         return "<pre class=\"doccode\">" + highlightSrc(src) + "</pre>"
     }
     if kind == "list" {
@@ -240,7 +238,7 @@ gen fn blockHtml(kind: String, rows: Array<String>) -> String {
         }
         return out + "</ul>"
     }
-    return "<p>" + inlineHtml(joinWith(rows, " ")) + "</p>"
+    return "<p>" + inlineHtml(String.join(rows, " ")) + "</p>"
 }
 
 fn indentOf(line: String) -> Int64 {
@@ -261,16 +259,16 @@ gen fn proseHtml(doc: String) -> String {
     let mut rows: Array<String> = []
     let mut fenced = false
     let mut margin = 0
-    let ls = split(doc, "\n")
+    let ls = doc.split("\n")
     let mut i = 0
     while i < ls.length {
         let line = ls[i]
-        let flat = trim(line)
-        if !fenced && isBanner(flat) && i + 2 < ls.length && trim(ls[i + 1]).byteLength > 0 && isBanner(trim(ls[i + 2])) {
+        let flat = line.trim()
+        if !fenced && isBanner(flat) && i + 2 < ls.length && ls[i + 1].trim().byteLength > 0 && isBanner(ls[i + 2].trim()) {
             out = out + blockHtml(kind, rows)
             rows = []
             kind = ""
-            out = out + "<h3>" + inlineHtml(trim(ls[i + 1])) + "</h3>"
+            out = out + "<h3>" + inlineHtml(ls[i + 1].trim()) + "</h3>"
             i = i + 3
             continue
         }
@@ -297,7 +295,7 @@ gen fn proseHtml(doc: String) -> String {
                 rows = []
                 kind = "list"
             }
-            rows.push(substring(flat, 2, flat.byteLength))
+            rows.push(flat.substring(2, flat.byteLength))
         } else if kind == "list" {
             rows[rows.length - 1] = rows[rows.length - 1] + " " + flat
         } else if indentOf(line) >= 2 && (kind != "para" || endsWith(rows[rows.length - 1], ":")) {
@@ -308,7 +306,7 @@ gen fn proseHtml(doc: String) -> String {
                 margin = indentOf(line)
             }
             let cut = if indentOf(line) < margin { indentOf(line) } else { margin }
-            rows.push(substring(line, cut, line.byteLength))
+            rows.push(line.substring(cut, line.byteLength))
         } else {
             if kind == "code" {
                 out = out + blockHtml(kind, rows)
@@ -338,22 +336,22 @@ fn isBanner(t: String) -> Bool {
 // entry when the module exports `name`, else to the code span alone. A link
 // that names its own target, followed by `(`, stays as written.
 fn linked(html: String, names: Array<String>) -> String {
-    let parts = split(html, "[<code>")
+    let parts = html.split("[<code>")
     let mut out = parts[0].copy()
     let mut i = 1
     while i < parts.length {
         let p = parts[i]
-        let ends = match indexOf(p, "</code>]") {
+        let ends = match p.indexOf("</code>]") {
             Some(e) => e,
             None => 0 - 1,
         }
-        if ends < 0 || contains(substring(p, 0, ends), "<") || startsWith(substring(p, ends + 8, p.byteLength), "(") {
+        if ends < 0 || contains(p.substring(0, ends), "<") || startsWith(p.substring(ends + 8, p.byteLength), "(") {
             out = out + "[<code>" + p
         } else {
-            let name = substring(p, 0, ends)
+            let name = p.substring(0, ends)
             let code = "<code>" + name + "</code>"
-            let link = if includes(names, name) { "<a href=\"#e-" + name + "\">" + code + "</a>" } else { code }
-            out = out + link + substring(p, ends + 8, p.byteLength)
+            let link = if names.includes(name) { "<a href=\"#e-" + name + "\">" + code + "</a>" } else { code }
+            out = out + link + p.substring(ends + 8, p.byteLength)
         }
         i = i + 1
     }
@@ -362,8 +360,8 @@ fn linked(html: String, names: Array<String>) -> String {
 
 fn summaryOf(doc: String) -> String {
     let mut flat = ""
-    for line in split(doc, "\n") {
-        let t = trim(line)
+    for line in doc.split("\n") {
+        let t = line.trim()
         if t.byteLength == 0 {
             if flat.byteLength > 0 {
                 break
@@ -382,7 +380,7 @@ fn summaryOf(doc: String) -> String {
         }
         i = i + 1
     }
-    return linked(inlineHtml(substring(flat, 0, cut)), [])
+    return linked(inlineHtml(flat.substring(0, cut)), [])
 }
 
 /// A `Markup` holding `html`, which this file rendered.
