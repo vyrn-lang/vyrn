@@ -1,10 +1,10 @@
 file	kind	lines	diagnostics
-loader.rs	the file's own job	6987	13
+loader.rs	the file's own job	7011	13
 loader.rs	a rule stated a second time	0	0
 loader.rs	a path only a deleted route reached	0	0
 loader.rs	a copy of a table another module carries	0	0
 loader.rs	shared machinery	1821	5
-loader.rs	tests	260	0
+loader.rs	tests	274	0
 symbols.rs	the file's own job	3363	0
 symbols.rs	a rule stated a second time	0	0
 symbols.rs	a path only a deleted route reached	0	0

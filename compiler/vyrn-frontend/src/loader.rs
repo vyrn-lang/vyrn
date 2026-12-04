@@ -7423,9 +7423,33 @@ fn home_mentions(modules: &[Module]) -> (Vec<&'static str>, Vec<String>) {
 }
 
 /// Whether the module source `text` exports a function one of `names` names.
-/// A text that does not lex exports none; its load reports why.
+/// A text that does not lex exports none; its load reports why. It lexes only
+/// a text that spells `export`, `fn` and a name with only blanks and `//`
+/// comments between, as those tokens lex from, so a name in a comment or a
+/// longer word does not cost a lex.
 fn exports_any(text: &str, names: &[String]) -> bool {
-    if !names.iter().any(|n| text.contains(n.as_str())) {
+    // `s` past its leading blanks and comments.
+    fn trivia(mut s: &str) -> &str {
+        loop {
+            s = s.trim_start();
+            match s.strip_prefix("//") {
+                Some(c) => s = c.split_once('\n').map_or("", |(_, rest)| rest),
+                None => return s,
+            }
+        }
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let spelled = text.match_indices("export").any(|(at, w)| {
+        let Some(rest) = trivia(&text[at + w.len()..]).strip_prefix("fn") else {
+            return false;
+        };
+        let rest = trivia(rest);
+        (names.iter()).any(|n| {
+            rest.strip_prefix(n.as_str())
+                .is_some_and(|r| !r.starts_with(word))
+        })
+    });
+    if !spelled {
         return false;
     }
     let Ok(tokens) = lexer::lex_imported(text) else {
@@ -8859,6 +8883,20 @@ mod tests {
         assert!(mentions(r#"return vyrn"let \{a} = \{toJson(b)}""#));
         assert!(mentions(r#"return vyrn"let x = \{name("v\{n}")}""#));
         assert!(mentions(r#"return "let \{a}""#));
+    }
+
+    #[test]
+    fn an_export_is_found_past_comments_and_a_comment_exports_nothing() {
+        let names = ["field".to_string()];
+        assert!(exports_any("export // a\n  fn\n// b\nfield(", &names));
+        assert!(!exports_any(
+            "// export fn field\nexport fn fields() {}",
+            &names
+        ));
+        assert!(!exports_any(
+            "/// An export of a field.\nfn field() {}",
+            &names
+        ));
     }
 
     /// A result of `source` alone, as a cache entry holds it.
