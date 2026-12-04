@@ -29,6 +29,95 @@ impl Hole {
     }
 }
 
+/// An identifier's spelling. A token the parser takes moves an owned name into
+/// the tree; a shared name, one allocation per name a thread has seen, serves
+/// a module whose parse skips most of its names ([`lex_imported`]).
+#[derive(Debug, Clone)]
+pub enum Name {
+    Own(String),
+    Shared(std::sync::Arc<str>),
+}
+
+thread_local! {
+    // ponytail: never shrinks; an editor session keeps each name it lexed.
+    static NAMES: std::cell::RefCell<std::collections::HashSet<std::sync::Arc<str>>> =
+        Default::default();
+}
+
+impl Name {
+    /// The thread's one copy of `s`.
+    pub fn shared(s: &str) -> Name {
+        NAMES.with(|t| {
+            let mut t = t.borrow_mut();
+            if let Some(n) = t.get(s) {
+                return Name::Shared(n.clone());
+            }
+            let n: std::sync::Arc<str> = s.into();
+            t.insert(n.clone());
+            Name::Shared(n)
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Name::Own(s) => s,
+            Name::Shared(s) => s,
+        }
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Name {
+        Name::Own(s.to_string())
+    }
+}
+
+impl From<Name> for String {
+    fn from(n: Name) -> String {
+        match n {
+            Name::Own(s) => s,
+            Name::Shared(s) => s.to_string(),
+        }
+    }
+}
+
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Name) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Name {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for Name {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+
 /// A token, the 1-based line and column it starts on, and the line and column just past its
 /// last character. A token no source spells ends where it starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +171,7 @@ pub fn token_name_and_text(tok: &Tok) -> (String, String) {
         Tok::Str(s) => ("string".to_string(), s.clone()),
         Tok::TemplateStr { parts, .. } => ("template".to_string(), parts.join("")),
         Tok::Doc(s) => ("doc".to_string(), s.clone()),
-        Tok::Ident(s) => ("ident".to_string(), s.clone()),
+        Tok::Ident(s) => ("ident".to_string(), s.to_string()),
         Tok::Eof => ("eof".to_string(), String::new()),
         t => match t.keyword_text() {
             Some(w) => ("keyword".to_string(), w.to_string()),
@@ -181,13 +270,13 @@ pub struct Scan<I = Triv> {
 /// payload is decoded here and its raw text kept beside it, so the formatter
 /// scans once.
 pub fn scan(src: &str) -> Result<Scan, Diagnostic> {
-    scan_as(src, false)
+    scan_as(src, false, false)
 }
 
 /// [`scan`] with `quote` saying whether `src` is a code quote's text, where a NUL is
 /// a hole.
-fn scan_as<I: Item>(src: &str, quote: bool) -> Result<Scan<I>, Diagnostic> {
-    let mut items = scan_items::<I>(src, quote, None)?;
+fn scan_as<I: Item>(src: &str, quote: bool, shared: bool) -> Result<Scan<I>, Diagnostic> {
+    let mut items = scan_items::<I>(src, quote, shared, None)?;
     let (end_line, end_col) = items.lines.of(src, src.len());
     Ok(Scan {
         items: items.items,
@@ -201,11 +290,13 @@ fn scan_as<I: Item>(src: &str, quote: bool) -> Result<Scan<I>, Diagnostic> {
 fn scan_items<I: Item>(
     src: &str,
     quote: bool,
+    shared: bool,
     maps: Option<Vec<LiteralMap>>,
 ) -> Result<Items<'_, I>, Diagnostic> {
     let items = Items {
         src,
         quote,
+        shared,
         items: Vec::new(),
         escapes: Vec::new(),
         maps,
@@ -248,7 +339,7 @@ impl LiteralMap {
 /// source order. Only an island's check and its colours call it; [`lex`]
 /// builds no map.
 pub fn literal_maps(src: &str) -> Result<Vec<LiteralMap>, Diagnostic> {
-    let items = scan_items::<Token>(src, false, Some(Vec::new()))?;
+    let items = scan_items::<Token>(src, false, false, Some(Vec::new()))?;
     Ok(items.maps.unwrap_or_default())
 }
 
@@ -323,7 +414,7 @@ trait Item: Sized {
     fn word(&self) -> Option<(&Tok, usize)>;
     /// Makes the item the identifier `text`, which a splice grew to end at byte `end`, the
     /// line and column `stop`.
-    fn grow(&mut self, text: String, end: usize, stop: (usize, usize));
+    fn grow(&mut self, text: &str, end: usize, stop: (usize, usize));
 }
 
 fn is_word(t: &Tok) -> bool {
@@ -356,10 +447,10 @@ impl Item for Triv {
         }
     }
 
-    fn grow(&mut self, text: String, end: usize, stop: (usize, usize)) {
+    fn grow(&mut self, text: &str, end: usize, stop: (usize, usize)) {
         self.span.end = end;
         self.end_col = stop.1;
-        self.kind = TrivKind::Tok(Tok::Ident(text));
+        self.kind = TrivKind::Tok(Tok::Ident(text.into()));
     }
 }
 
@@ -388,9 +479,9 @@ impl Item for Token {
         is_word(&self.tok).then_some((&self.tok, self.line))
     }
 
-    fn grow(&mut self, text: String, _: usize, stop: (usize, usize)) {
+    fn grow(&mut self, text: &str, _: usize, stop: (usize, usize)) {
         self.end = stop;
-        self.tok = Tok::Ident(text);
+        self.tok = Tok::Ident(text.into());
     }
 }
 
@@ -399,6 +490,8 @@ struct Items<'s, I> {
     src: &'s str,
     /// Whether the source is a code quote's text.
     quote: bool,
+    /// Whether a word's name is [`Name::shared`].
+    shared: bool,
     items: Vec<I>,
     /// The escapes of the string literal being scanned, each with its byte
     /// range from the backslash; the `string` hook empties it.
@@ -467,7 +560,11 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn word(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
-        let tok = grammar::keyword(text).unwrap_or_else(|| Tok::Ident(text.to_string()));
+        let name = || match self.shared {
+            true => Name::shared(text),
+            false => text.into(),
+        };
+        let tok = grammar::keyword(text).unwrap_or_else(|| Tok::Ident(name()));
         self.push(TrivKind::Tok(tok), at, start..end, end);
         Ok(())
     }
@@ -482,12 +579,12 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
         match self.items.last_mut() {
             Some(last) if self.end == start && last.word().is_some() => {
                 let stop = self.lines.of(src, end);
-                last.grow(src[self.start..end].to_string(), end, stop);
+                last.grow(&src[self.start..end], end, stop);
                 self.end = end;
             }
             _ => {
                 let at = self.lines.of(src, start);
-                let tok = TrivKind::Tok(Tok::Ident(src[start..end].to_string()));
+                let tok = TrivKind::Tok(Tok::Ident(src[start..end].into()));
                 self.push(tok, at, start..end, end);
             }
         }
@@ -669,7 +766,13 @@ pub fn lex_with_trivia(src: &str) -> Result<Vec<Triv>, Diagnostic> {
 /// Tokenizes `src`: [`scan`]'s items without comments, closed by `Eof`. Returns
 /// an error diagnostic for the first malformed token.
 pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
-    Ok(with_eof(scan_as(src, false)?))
+    Ok(with_eof(scan_as(src, false, false)?))
+}
+
+/// [`lex`] for a module whose parse takes few of its names: an imported one,
+/// whose tests it skips, or one only searched. Its names are shared.
+pub fn lex_imported(src: &str) -> Result<Vec<Token>, Diagnostic> {
+    Ok(with_eof(scan_as(src, false, true)?))
 }
 
 /// [`lex`] of `src`, a piece of a file that starts on `line` at `col`: each
@@ -702,7 +805,7 @@ pub(crate) fn moved((line, col): (usize, usize), from: (usize, usize)) -> (usize
 /// one. Only [`crate::parser::skeleton_refusal`] and the holes of the text it reads
 /// come here, and no part holds a NUL, because no string does.
 pub(crate) fn lex_quote(src: &str) -> Result<Vec<Token>, Diagnostic> {
-    Ok(with_eof(scan_as(src, true)?))
+    Ok(with_eof(scan_as(src, true, false)?))
 }
 
 /// The tokens of a [`scan`], comments dropped and `Eof` last, for a reader

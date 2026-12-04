@@ -1245,7 +1245,7 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
             if !src.contains(&spelled) {
                 return false;
             }
-            let Ok(tokens) = crate::lexer::lex(&src) else {
+            let Ok(tokens) = crate::lexer::lex_imported(&src) else {
                 return false;
             };
             let (program, ..) = crate::parser::parse_imported(tokens, true);
@@ -3014,7 +3014,12 @@ fn module_parse(
         return Ok(p);
     }
     let _p = crate::prof::phase("parse");
-    let tokens = lexer::lex(text).map_err(|d| vec![in_module(d, key, root_key)])?;
+    let lex = if is_root {
+        lexer::lex
+    } else {
+        lexer::lex_imported
+    };
+    let tokens = lex(text).map_err(|d| vec![in_module(d, key, root_key)])?;
     let in_key = |errors: Vec<Diagnostic>| -> Vec<Diagnostic> {
         (errors.into_iter())
             .map(|d| in_module(d, key, root_key))
@@ -3153,7 +3158,7 @@ fn interface_parse(
         let why = format!("internal error: the interface of `{key}` does not match the module");
         in_key(vec![Diagnostic::error(0, 0, "load", why)])
     };
-    let tokens = lexer::lex(&interface.text).map_err(|d| in_key(vec![d]))?;
+    let tokens = lexer::lex_imported(&interface.text).map_err(|d| in_key(vec![d]))?;
     let (mut program, errors) = parser::parse_answered(tokens, &interface.answers);
     if !errors.is_empty() {
         return Err(in_key(errors));
@@ -7423,11 +7428,11 @@ fn exports_any(text: &str, names: &[String]) -> bool {
     if !names.iter().any(|n| text.contains(n.as_str())) {
         return false;
     }
-    let Ok(tokens) = lexer::lex(text) else {
+    let Ok(tokens) = lexer::lex_imported(text) else {
         return false;
     };
     (tokens.windows(3)).any(|w| match (&w[0].tok, &w[1].tok, &w[2].tok) {
-        (lexer::Tok::Export, lexer::Tok::Fn, lexer::Tok::Ident(n)) => names.contains(n),
+        (lexer::Tok::Export, lexer::Tok::Fn, lexer::Tok::Ident(n)) => names.iter().any(|x| n == x),
         _ => false,
     })
 }

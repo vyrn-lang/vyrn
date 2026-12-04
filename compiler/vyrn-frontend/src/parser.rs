@@ -130,7 +130,7 @@ impl Skimmed {
         (self.bodies.iter())
             .flat_map(|(_, _, range)| &self.tokens[range.clone()])
             .filter_map(|t| match &t.tok {
-                Tok::Ident(s) => Some(s.clone()),
+                Tok::Ident(s) => Some(s.to_string()),
                 _ => None,
             })
             .collect()
@@ -884,7 +884,7 @@ impl<'a> Build<'a> {
 
     fn ident(&mut self) -> String {
         match self.advance() {
-            Tok::Ident(name) => name,
+            Tok::Ident(name) => name.into(),
             other => unreachable!("the grammar's name is {other:?}"),
         }
     }
@@ -2428,7 +2428,7 @@ impl<'a> Build<'a> {
             Tok::Ident(_) | Tok::Vself => {
                 let id = self.spelled();
                 let name = match self.advance() {
-                    Tok::Ident(name) => name,
+                    Tok::Ident(name) => name.into(),
                     _ => "self".to_string(),
                 };
                 self.eat(&Tok::Eq);
@@ -2805,7 +2805,7 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 while self.eat(&Tok::LParen) {}
                 let ns = match self.advance() {
-                    Tok::Ident(name) => name,
+                    Tok::Ident(name) => name.into(),
                     _ => "self".to_string(),
                 };
                 while self.eat(&Tok::RParen) {}
@@ -2852,7 +2852,7 @@ impl<'a> Build<'a> {
                 Tok::TemplateStr { parts, exprs } => self.code_quote(&parts, &exprs, line, col),
                 other => unreachable!("a tag's string is {other:?}"),
             },
-            Tok::Ident(name) => self.ident_expr(name, line, spelled),
+            Tok::Ident(name) => self.ident_expr(name.into(), line, spelled),
             other => unreachable!("the grammar's primary is {other:?}"),
         }
     }
