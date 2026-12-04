@@ -5583,7 +5583,7 @@ fn resolve_aliases(
                 ));
                 ok = false;
             }
-            if mine.contains(ns.as_str()) || import_locals.contains(ns) {
+            if mine.contains(ns.as_str()) || import_locals.contains(ns.as_str()) {
                 errors.push(load_error(
                     &m.key,
                     root_key,
@@ -5687,14 +5687,14 @@ fn resolve_aliases(
     for m in modules.iter() {
         let mine = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
         // local name -> (target module, original name) of the import that bound it.
-        let mut locals_seen: HashMap<String, (String, String)> = HashMap::new();
+        let mut locals_seen: HashMap<&str, (&str, &str)> = HashMap::new();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
-                let local = n.local().to_string();
+                let local = n.local();
                 // The local name must not clash with another import's, nor, as an
                 // alias, with a top-level decl of this module.
-                let here = (target.clone(), n.original.clone());
-                if let Some(prev) = locals_seen.insert(local.clone(), here.clone()) {
+                let here = (target.as_str(), n.original.as_str());
+                if let Some(prev) = locals_seen.insert(local, here) {
                     // One name from two modules is those modules sharing a
                     // top-level name, which `link` reports once with the namespace
                     // fix. A repeat from one module, or two names aliased to one
@@ -5709,7 +5709,7 @@ fn resolve_aliases(
                         ));
                     }
                 }
-                if n.alias.is_some() && mine.contains(local.as_str()) {
+                if n.alias.is_some() && mine.contains(local) {
                     errors.push(load_error(
                         &m.key,
                         root_key,
@@ -5907,21 +5907,17 @@ fn resolve_aliases(
     // Pass 2: per-module reference-rewrite maps (alias or local -> resolved decl).
     let mut rewrites: HashMap<String, HashMap<String, String>> = HashMap::new();
     for m in modules.iter() {
+        let mut mine: HashMap<String, String> = HashMap::new();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
-                let resolved = resolved_name(&foreign_renames, target, &n.original);
+                let renamed = foreign_renames.get(target).and_then(|r| r.get(&n.original));
                 if n.alias.is_some() {
                     // The alias resolves to the decl, renamed or not.
-                    rewrites
-                        .entry(m.key.clone())
-                        .or_default()
-                        .insert(n.local().to_string(), resolved);
-                } else if resolved != n.original {
+                    let resolved = renamed.map_or_else(|| n.original.clone(), String::clone);
+                    mine.insert(n.local().to_string(), resolved);
+                } else if let Some(resolved) = renamed.filter(|r| **r != n.original) {
                     // A bare importer of a co-named decl follows the rename.
-                    rewrites
-                        .entry(m.key.clone())
-                        .or_default()
-                        .insert(n.original.clone(), resolved);
+                    mine.insert(n.original.clone(), resolved.clone());
                 }
             }
             // A hand importer of an injected module follows its variant renames
@@ -5933,9 +5929,9 @@ fn resolve_aliases(
                 if let Some(by_enum) = injected_variants.get(target) {
                     let own = &module_decls[m.key.as_str()];
                     for n in &imp.names {
-                        let resolved = resolved_name(&foreign_renames, target, &n.original);
-                        if let Some(vars) = by_enum.get(&resolved) {
-                            rewrites.entry(m.key.clone()).or_default().extend(
+                        let renamed = foreign_renames.get(target).and_then(|r| r.get(&n.original));
+                        if let Some(vars) = by_enum.get(renamed.unwrap_or(&n.original)) {
+                            mine.extend(
                                 (vars.iter())
                                     .filter(|(k, _)| !own.contains(k.as_str()))
                                     .map(|(k, v)| (k.clone(), v.clone())),
@@ -5944,6 +5940,9 @@ fn resolve_aliases(
                     }
                 }
             }
+        }
+        if !mine.is_empty() {
+            rewrites.insert(m.key.clone(), mine);
         }
     }
 
@@ -6048,8 +6047,9 @@ fn resolve_aliases(
         }
         for (imp, target) in m.program.imports.iter_mut().zip(&m.import_targets) {
             for n in &mut imp.names {
-                let resolved = resolved_name(&foreign_renames, target, &n.original);
-                n.original = resolved;
+                if let Some(r) = foreign_renames.get(target).and_then(|r| r.get(&n.original)) {
+                    n.original = r.clone();
+                }
                 n.alias = None;
             }
         }
@@ -8393,11 +8393,11 @@ type Renames = HashMap<String, HashMap<String, String>>;
 
 /// Every name a module's imports bring into scope: the alias where one is
 /// written, the declaration's own name otherwise.
-fn import_locals(p: &Program) -> HashSet<String> {
+fn import_locals(p: &Program) -> HashSet<&str> {
     p.imports
         .iter()
         .flat_map(|imp| imp.names.iter())
-        .map(|n| n.local().to_string())
+        .map(|n| n.local())
         .collect()
 }
 
