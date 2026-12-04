@@ -2951,6 +2951,27 @@ impl StdTree {
     }
 }
 
+/// The package a module belongs to: an impl may join a protocol and a type
+/// only in the package that declares one of them.
+#[derive(Clone, PartialEq, Eq)]
+enum Package {
+    /// The std tree, one package however many modules it holds.
+    Std,
+    /// A remote package, by its pinned base.
+    Remote(String),
+    /// The project's own files.
+    Project,
+}
+
+/// The [`Package`] of the module `key`; a generated module is its importer's.
+fn package_of(key: &str, std_tree: &StdTree, opts: &LoadOptions) -> Package {
+    let key = generated_importer(key).unwrap_or(key);
+    if std_tree.holds(key) || is_std_file(key, opts) {
+        return Package::Std;
+    }
+    remote_base(key).map_or(Package::Project, Package::Remote)
+}
+
 /// Whether the file `key` names is a std module's, under whatever spelling: a
 /// std file checked as its own root has a key outside the std root.
 fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
@@ -6797,35 +6818,85 @@ fn link(
         .map(|(name, _)| name)
         .collect();
 
-    // Only std declares an `intrinsic fn` or `intrinsic type`, or implements a
-    // prelude protocol no module replaces for a built-in type, or `Num`
-    // (whose operators only the numeric types have), and each word
+    // Only std declares an `intrinsic fn` or `intrinsic type`, or implements
+    // `Num` (whose operators only the numeric types have), and each word
     // of an `effects` clause names an effect. A linked home declares its own
     // type, so only a module the home rows do not name pays for the std test.
+    // An impl lives in the package that declares its protocol or its type
+    // ([`package_of`]); a prelude protocol and a built-in type are std's.
     let prelude = |name: &str| {
         (crate::prelude::PROTOCOLS.iter()).any(|p| p.name == name)
             && !(modules.iter()).any(|m| m.program.protocols.iter().any(|p| p.name == name))
     };
     let std_tree = StdTree::new(opts);
+    // Each module's package, found once and only for a module an impl asks
+    // about, because `package_of` may read the disk.
+    let packages: Vec<std::cell::OnceCell<Package>> =
+        modules.iter().map(|_| Default::default()).collect();
+    let package =
+        |i: usize| packages[i].get_or_init(|| package_of(&modules[i].key, &std_tree, opts));
+    // Whether some module declares the protocol or the type, and whether one
+    // in the package `here` does; a prelude protocol and a built-in type are std's.
+    let protocol_in = |name: &str, here: &Package| {
+        let declares =
+            |(_, m): &(usize, &Module)| m.program.protocols.iter().any(|p| p.name == name);
+        let mut by = modules
+            .iter()
+            .enumerate()
+            .filter(declares)
+            .map(|(i, _)| package(i));
+        let known = by.clone().next().is_some();
+        (
+            known,
+            prelude(name) && *here == Package::Std || by.any(|p| p == here),
+        )
+    };
+    let type_in = |ty: &Type, here: &Package| {
+        let Some(key) = crate::types::home_key(ty) else {
+            return (false, false);
+        };
+        let std = crate::types::built_in_key(ty).is_some() || homes.contains_key(key.as_str());
+        let declares = |(_, m): &(usize, &Module)| {
+            (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == key)
+        };
+        let mut by = modules
+            .iter()
+            .enumerate()
+            .filter(declares)
+            .map(|(i, _)| package(i));
+        let known = std || by.clone().next().is_some();
+        (known, std && *here == Package::Std || by.any(|p| p == here))
+    };
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
-    for m in &modules {
+    for (mi, m) in modules.iter().enumerate() {
         let mut in_std_tree = None;
         let mut outside_std = || {
             !*in_std_tree.get_or_insert_with(|| std_tree.holds(&m.key) || is_std_file(&m.key, opts))
         };
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
-            let built_in = crate::types::built_in_key(ty).is_some();
-            let num = protocol == crate::prelude::Role::Num.name();
-            if (built_in || num) && prelude(protocol) && outside_std() {
-                let rule = match built_in {
-                    true => rule!(ImplOfBuiltinType, protocol, ty),
-                    false => rule!(ImplOfNum, ty),
-                };
-                let mut d = load_error(&m.key, root_key, imp.line, rule);
-                d.speak(&spellings);
-                errors.push(Diagnostic { col: imp.col, ..d });
-            }
+            // A module that declares the protocol or the type is in its package.
+            let own_type =
+                |k: String| (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == k);
+            let local = || {
+                m.program.protocols.iter().any(|p| p.name == *protocol)
+                    || crate::types::home_key(ty).is_some_and(own_type)
+            };
+            let away = !local() && *package(mi) != Package::Std && {
+                let here = package(mi);
+                let (p_known, p_here) = protocol_in(protocol, here);
+                let (t_known, t_here) = type_in(ty, here);
+                (p_known || prelude(protocol)) && t_known && !p_here && !t_here
+            };
+            let num = protocol == crate::prelude::Role::Num.name() && prelude(protocol);
+            let rule = match away {
+                true => rule!(ImplAwayFromPackages, protocol, ty),
+                false if num && outside_std() => rule!(ImplOfNum, ty),
+                false => continue,
+            };
+            let mut d = load_error(&m.key, root_key, imp.line, rule);
+            d.speak(&spellings);
+            errors.push(Diagnostic { col: imp.col, ..d });
         }
         for t in &m.program.intrinsic_types {
             if homes.get(t.name.as_str()) != Some(&m.key) && outside_std() {

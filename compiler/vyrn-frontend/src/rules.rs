@@ -1080,8 +1080,8 @@ rules! {
     AwayFromHome { name, home } "only `{home}` may call `{name}`";
     ImplAwayFromType { protocol, ty, home, key }
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
-    ImplOfBuiltinType { protocol, ty }
-        "`impl {protocol} for {ty}` is refused: `{ty}` is a built-in type, and only std implements a prelude protocol for one";
+    ImplAwayFromPackages { protocol, ty }
+        "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
     ImplOfNum { ty }
         "`impl Num for {ty}` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies";
     LengthFieldAndImpl { ty }

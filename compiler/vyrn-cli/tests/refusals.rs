@@ -3190,7 +3190,7 @@ fn a_parse_refusal_spells_the_token_it_found() {
 }
 
 #[test]
-fn a_prelude_protocol_impl_for_a_built_in_type_is_refused() {
+fn an_impl_of_a_foreign_protocol_for_a_foreign_type_is_refused() {
     let src = "impl Show for Int64 {\n    fn show(self) -> String { return \"\" }\n}\n\n\
                impl Index for String {\n    fn at(read self, i: Int64) -> String { return \"\" }\n}\n\n\
                impl Iterate for Array<Int64> {\n    fn size(read self) -> Int64 { return 0 }\n}\n\n\
@@ -3198,10 +3198,10 @@ fn a_prelude_protocol_impl_for_a_built_in_type_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("built-in-impl", src),
-        "main.vyrn:1:1: `impl Show for Int64` is refused: `Int64` is a built-in type, and only std implements a prelude protocol for one\n\
-         main.vyrn:5:1: `impl Index for String` is refused: `String` is a built-in type, and only std implements a prelude protocol for one\n\
-         main.vyrn:9:1: `impl Iterate for Array<Int64>` is refused: `Array<Int64>` is a built-in type, and only std implements a prelude protocol for one\n\
-         main.vyrn:13:1: `impl Hashable for String` is refused: `String` is a built-in type, and only std implements a prelude protocol for one\n"
+        "main.vyrn:1:1: `impl Show for Int64` is refused: an impl lives in the package that declares `Show` or the one that declares `Int64`; wrap `Int64` in a record of this package\n\
+         main.vyrn:5:1: `impl Index for String` is refused: an impl lives in the package that declares `Index` or the one that declares `String`; wrap `String` in a record of this package\n\
+         main.vyrn:9:1: `impl Iterate for Array<Int64>` is refused: an impl lives in the package that declares `Iterate` or the one that declares `Array<Int64>`; wrap `Array<Int64>` in a record of this package\n\
+         main.vyrn:13:1: `impl Hashable for String` is refused: an impl lives in the package that declares `Hashable` or the one that declares `String`; wrap `String` in a record of this package\n"
     );
 }
 
