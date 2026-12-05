@@ -30,12 +30,14 @@ impl Hole {
 }
 
 /// An identifier's spelling. A token the parser takes moves an owned name into
-/// the tree; a shared name, one allocation per name a thread has seen, serves
-/// a module whose parse skips most of its names ([`lex_imported`]).
+/// the tree; a shared name serves a module whose parse skips most of its names
+/// ([`lex_imported`]): a name the compiler's own tables hold costs nothing, and
+/// any other one allocation per name a thread has seen.
 #[derive(Debug, Clone)]
 pub enum Name {
     Own(String),
     Shared(std::sync::Arc<str>),
+    Static(&'static str),
 }
 
 thread_local! {
@@ -44,9 +46,49 @@ thread_local! {
         Default::default();
 }
 
+/// The names the compiler's tables spell: the contextual keywords, the
+/// reserved names, the builtins and their method spellings, the protocols and
+/// their members, the built-in impls, the type homes, the layouts' fields and
+/// the runtime calls.
+fn known() -> &'static std::collections::HashSet<&'static str> {
+    static KNOWN: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+        std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| {
+        use crate::prelude as p;
+        let mut s = std::collections::HashSet::with_capacity(1024);
+        s.extend(grammar::CONTEXTUAL);
+        s.extend(crate::checker::RESERVED);
+        for b in p::builtins() {
+            s.insert(b.name.trim_start_matches('@'));
+            s.extend(b.method);
+        }
+        for pr in p::PROTOCOLS.iter() {
+            s.insert(pr.name);
+            s.extend(pr.assoc);
+            s.extend(pr.members.iter().map(|m| m.name));
+        }
+        for (a, b) in p::BUILT_IN
+            .iter()
+            .chain(p::TYPE_HOMES)
+            .chain(p::TYPE_HOME_FNS)
+        {
+            s.extend([*a, *b]);
+        }
+        for (n, fields, _) in p::layouts::NAMED {
+            s.insert(n);
+            s.extend(*fields);
+        }
+        s.extend(crate::loader::RUNTIME_CALLS.iter().map(|r| r.0));
+        s
+    })
+}
+
 impl Name {
-    /// The thread's one copy of `s`.
+    /// The thread's one copy of `s`, or the compiler's own where it has one.
     pub fn shared(s: &str) -> Name {
+        if let Some(k) = known().get(s) {
+            return Name::Static(k);
+        }
         NAMES.with(|t| {
             let mut t = t.borrow_mut();
             if let Some(n) = t.get(s) {
@@ -62,6 +104,7 @@ impl Name {
         match self {
             Name::Own(s) => s,
             Name::Shared(s) => s,
+            Name::Static(s) => s,
         }
     }
 }
@@ -77,6 +120,7 @@ impl From<Name> for String {
         match n {
             Name::Own(s) => s,
             Name::Shared(s) => s.to_string(),
+            Name::Static(s) => s.to_string(),
         }
     }
 }
@@ -855,6 +899,16 @@ mod tests {
         (0..text.len())
             .map(|d| &src[m.source(d)..m.source(d) + 1])
             .collect()
+    }
+
+    #[test]
+    fn an_imported_name_the_tables_hold_is_the_tables_own() {
+        let toks = lex_imported("swapRemove payloadOf").unwrap();
+        assert!(matches!(
+            &toks[0].tok,
+            Tok::Ident(Name::Static("swapRemove"))
+        ));
+        assert!(matches!(&toks[1].tok, Tok::Ident(Name::Shared(_))));
     }
 
     #[test]
