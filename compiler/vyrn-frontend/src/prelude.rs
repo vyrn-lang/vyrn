@@ -630,7 +630,7 @@ fn b(name: &'static str) -> Builtin {
 
 impl Builtin {
     /// The row's shape map: what the clause of its declaration in
-    /// `std/methods` states ([`flows`]), else [`ShapeMap::Unknown`].
+    /// its home states ([`flows`]), else [`ShapeMap::Unknown`].
     pub fn shape(&self) -> ShapeMap {
         let mut stated = flows(self.name).iter().filter_map(|f| ShapeMap::of(*f));
         stated.next().unwrap_or_default()
@@ -1432,30 +1432,28 @@ pub fn intrinsics() -> &'static [Function] {
     })
 }
 
-/// Whether the intrinsic `f` declares a builtin's method ([`resizes`]): no
+/// Whether `f` is an `intrinsic fn` of an `impl T { .. }`: a builtin's
+/// declaration, which states what its row's calls assume ([`resizes`]). No
 /// link binds it, so no program calls it by name.
 pub fn declares_method(f: &Function) -> bool {
-    f.is_intrinsic && declared_row(&f.name).is_some()
+    f.is_intrinsic && crate::ast::owner_of(&f.name).is_some()
 }
 
-/// The builtin a declaration in `std/methods` named `name` states: the row
-/// its method spelling defaults to, else the row of that name (`bytes`).
-fn declared_row(name: &str) -> Option<&'static str> {
-    method_builtin(name).or_else(|| builtin(name).map(|b| b.name))
-}
+/// The text of each std home that declares a builtin's method, which
+/// `build.rs` read, by path.
+static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sources.rs"));
 
-/// The declarations of builtins' methods in `std/methods` ([`declares_method`]).
+/// The declarations of builtins' methods ([`declares_method`]), in their
+/// homes' order. Parsed on the first call; only `vyrn why --postulates` and
+/// the tests ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
     static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
     let all = METHODS.get_or_init(|| {
-        let src = include_str!("../../../std/methods.vyrn");
-        let tokens = crate::lexer::lex(src).expect("a std declaration lexes");
-        let (program, _) = crate::parser::parse_accum(tokens);
-        program
-            .functions
-            .into_iter()
-            .filter(declares_method)
-            .collect()
+        let parsed = METHOD_SOURCES.iter().flat_map(|src| {
+            let tokens = crate::lexer::lex(src).expect("a std home lexes");
+            crate::parser::parse_accum(tokens).0.functions
+        });
+        parsed.filter(declares_method).collect()
     });
     all.iter()
 }
@@ -1467,7 +1465,7 @@ pub fn methods() -> impl Iterator<Item = &'static Function> {
 pub type Resize = ((Option<i64>, Option<i64>), (i64, Option<i64>));
 
 /// The cases of the clause the declaration of the builtin `internal`'s method
-/// in `std/methods` states ([`methods`]), over the call's shape (`xs.push(v)`
+/// in its home states ([`methods`]), over the call's shape (`xs.push(v)`
 /// is `xs = @push(xs, v)`), for a call with `args`. No body proves it: it is
 /// a postulate. The table is written from the declarations, because parsing
 /// them would cost every compile with a push. A call at another arity than
@@ -1498,7 +1496,7 @@ pub fn resizes(
     cases.filter(|c| !c.is_empty())
 }
 
-/// What the clause of the builtin `internal`'s method in `std/methods`, or of
+/// What the clause of the builtin `internal`'s method in its home, or of
 /// its prelude protocol member (`Copy`'s `copy`), states about its result
 /// ([`crate::core::check::flows`]), written into the table [`resizes`]
 /// reads, for the same reason. Empty for any other name.
@@ -1826,21 +1824,29 @@ mod tests {
 
     /// The table [`resizes`] reads is the declarations' clauses. A clause the
     /// prover cannot read would state nothing, silently, so it fails here.
+    /// The builtin the declaration `T.name`, or the protocol member `name`,
+    /// states: the row its method spelling defaults to, else the row of that
+    /// name (`bytes`).
+    fn declared_row(name: &str) -> Option<&'static str> {
+        let name = crate::ast::owner_of(name).map_or(name, |(_, f)| f);
+        method_builtin(name).or_else(|| builtin(name).map(|b| b.name))
+    }
+
     #[test]
     fn the_method_resizes_are_fresh() {
         let names: Vec<&str> = methods().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
             [
-                "push",
-                "pop",
-                "swapRemove",
-                "replace",
-                "reserve",
-                "clear",
-                "copyFrom",
-                "append",
-                "bytes"
+                "Array.push",
+                "Array.pop",
+                "Array.swapRemove",
+                "Array.replace",
+                "Array.reserve",
+                "Array.clear",
+                "Array.copyFrom",
+                "Array.append",
+                "String.bytes"
             ]
         );
         // A prelude protocol member with a clause, as the function its
@@ -1950,9 +1956,8 @@ mod tests {
                 .iter()
                 .any(|(_, spec)| *spec == format!("std/{stem}"))
             {
-                let owned = program
-                    .functions
-                    .iter()
+                let owned = (program.functions.iter())
+                    .filter(|f| !declares_method(f))
                     .filter_map(|f| crate::ast::owner_of(&f.name));
                 fresh.extend(owned.map(|(t, f)| (t.to_string(), f.to_string())));
             }
@@ -2140,7 +2145,7 @@ use crate::ast::Type;
 #[rustfmt::skip]
 pub static BUILT_IN: &[(&str, &str)] = &[";
 
-    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn\n// and the protocol members of prelude.vyrn. Do not edit: the test fails when\n// this file differs from a fresh run, and VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[\n";
+    const HEADER: &str = "// Written by prelude::tests::the_method_resizes_are_fresh from the std homes\n// and the protocol members of prelude.vyrn. Do not edit: the test fails when\n// this file differs from a fresh run, and VYRN_PIN=write rewrites it.\n\n#[rustfmt::skip]\npub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[\n";
 
     /// The order matters: the linker keeps the root module's copies, so a
     /// reordered prelude moves every declaration index. Anything but a type

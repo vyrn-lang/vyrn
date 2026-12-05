@@ -1209,20 +1209,13 @@ pub const RUNTIME_SPEC: &str = "std/runtime";
 pub const MEM_SPEC: &str = "std/mem";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
-/// runtime fence, `std/methods` and `std/builtins`, which only the tables
-/// `prelude::resizes` and `prelude::BUILT_IN` read, and `std/map`, a home
-/// that exports nothing. Listings for readers (`vyrn doc --std`, the site's
+/// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
+/// reads, and `std/map`, a home that exports nothing. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
-    matches!(
-        spec,
-        MEM_SPEC | RUNTIME_SPEC | METHODS_SPEC | "std/builtins" | "std/map"
-    )
+    matches!(spec, MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/map")
 }
-
-/// The module of the builtins' method declarations ([`is_fenced`]).
-const METHODS_SPEC: &str = "std/methods";
 
 /// Returns the one std module that exports the function `name` to every
 /// importer, as an import specifier: the export index, read from the modules the
@@ -6706,13 +6699,7 @@ fn link(
     let mut errors: Vec<Diagnostic> = Vec::new();
     // A builtin's declaration states what its row's calls assume, read from the
     // compiler's table ([`crate::prelude::resizes`]); no program calls it by name.
-    // Only `std/methods` holds them: an intrinsic elsewhere (`std/mem`'s `copy`)
-    // may share a method's name.
-    let methods = resolve_spec(METHODS_SPEC, root_key, opts).ok();
-    for m in modules
-        .iter_mut()
-        .filter(|m| Some(&m.key) == methods.as_ref())
-    {
+    for m in &mut modules {
         (m.program.functions).retain(|f| !crate::prelude::declares_method(f));
     }
     // An import whose target no edge loaded ([`unlinked_import`]) holds nothing

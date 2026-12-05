@@ -59,6 +59,7 @@ const HOOKS: &[&str] = &[
     "LogHead",
     "SkimBody",
     "TestBody",
+    "OwnBody",
     "DeclName",
     "ImportName",
     "Module",
@@ -77,7 +78,7 @@ const HOOKS: &[&str] = &[
 ];
 
 /// The rules the host may skip unread as they open.
-const SKIPPED: &[&str] = &["SkimBody", "TestBody"];
+const SKIPPED: &[&str] = &["SkimBody", "TestBody", "OwnBody"];
 
 /// The rule a file is, and the rule the host reads an `embed` island with.
 const ROOT: &str = "Module";

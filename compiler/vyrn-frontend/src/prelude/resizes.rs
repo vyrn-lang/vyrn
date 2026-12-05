@@ -1,4 +1,4 @@
-// Written by prelude::tests::the_method_resizes_are_fresh from std/methods.vyrn
+// Written by prelude::tests::the_method_resizes_are_fresh from the std homes
 // and the protocol members of prelude.vyrn. Do not edit: the test fails when
 // this file differs from a fresh run, and VYRN_PIN=write rewrites it.
 

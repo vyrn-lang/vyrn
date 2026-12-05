@@ -512,6 +512,7 @@ impl<'t> Recognizer<'t> {
         let skip = match hook {
             Hook::SkimBody => self.cx.skim,
             Hook::TestBody => self.cx.imported,
+            Hook::OwnBody => self.cx.imported && self.only_intrinsics(),
             _ => false,
         };
         skip.then(|| {
@@ -535,6 +536,34 @@ impl<'t> Recognizer<'t> {
                 events: self.events.len() as u32,
             });
         }
+    }
+
+    /// Whether the `{ .. }` group at the cursor declares only `intrinsic fn`
+    /// members: each `fn` outside its parentheses and inner braces follows
+    /// `intrinsic`, and one does. A `fn` type in a result fails it, so the
+    /// group is read.
+    fn only_intrinsics(&self) -> bool {
+        let toks = &self.toks[self.cur.at as usize..];
+        let (mut braces, mut parens, mut members) = (0usize, 0usize, 0usize);
+        for (i, t) in toks.iter().enumerate() {
+            match &t.tok {
+                Tok::LBrace => braces += 1,
+                Tok::RBrace if braces == 1 => return members > 0,
+                Tok::RBrace => braces -= 1,
+                Tok::LParen => parens += 1,
+                Tok::RParen => parens = parens.saturating_sub(1),
+                Tok::Fn if braces == 1 && parens == 0 => {
+                    let after = i.checked_sub(1).map(|j| &toks[j].tok);
+                    if !matches!(after, Some(Tok::Ident(w)) if w == "intrinsic") {
+                        return false;
+                    }
+                    members += 1;
+                }
+                Tok::Eof => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Moves past one `{ .. }` group without reading it.
@@ -711,7 +740,7 @@ impl<'t> Recognizer<'t> {
                 };
                 self.answers_to(name(local));
             }
-            Hook::SkimBody | Hook::TestBody => {}
+            Hook::SkimBody | Hook::TestBody | Hook::OwnBody => {}
             Hook::Module
             | Hook::Item
             | Hook::Export
