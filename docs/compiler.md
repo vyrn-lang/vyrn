@@ -149,8 +149,9 @@ the playground serves an embedded `std/`. The loader:
   fn that only an import line or a `toJson` or `fromJson` site names is not
   reached, because it runs only in its own load. An injected runtime module's
   other functions are roots, because the emitter and the desugars call them by
-  name, except `std/runtime`'s: its roots include every function the emitter
-  calls by name (`loader::RUNTIME_CALLS`, the one table both read) and every
+  name, except `std/runtime`'s: its roots include, in a load that emits, every
+  function the emitter calls by name (`loader::RUNTIME_CALLS`, the one table
+  both read) and every
   function a reached builtin routes to. A generator's own load also roots each
   builtin its engine calls in what it adds after the load (`loader::GEN_HOST`,
   which `vyrn-genwasm` spells its calls by), and links `std/int64`, whose
