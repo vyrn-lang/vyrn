@@ -8129,7 +8129,9 @@ impl<'p> Fn_<'_, 'p> {
             self.arr_elems_if(m, b, other, true, src, &l, stride, &elem, line)?;
         }
         b.ins(&Instruction::LocalGet(src));
-        b.ins(&Instruction::LocalGet(src));
+        if verb != "push" {
+            b.ins(&Instruction::LocalGet(src));
+        }
         if verb != "clear" {
             b.ins(&Instruction::I32Const(stride));
         }

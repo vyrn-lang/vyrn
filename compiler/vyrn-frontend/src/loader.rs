@@ -1412,9 +1412,9 @@ runtime_calls! {
     map_remove_at = "mapRemoveAt" (I32; 5) -> ();
     map_keys_copy = "mapKeysCopy" (I32; 3) -> (I32);
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrPush`
-    // returns the buffer a growth left behind; the emitter frees it after storing the element.
-    // `a[i]` stays inline, by measurement.
-    arr_push = "arrPush" (I32; 3) -> (I32);
+    // takes the one header it grows and returns the buffer a growth left behind; the emitter
+    // frees it after storing the element. `a[i]` stays inline, by measurement.
+    arr_push = "arrPush" (I32; 2) -> (I32);
     // `SmallArray` `push`: the header, the stride, `N` and the inline slots' offset.
     sa_push = "saPush" (I32, I32, I64, I32) -> (I32);
     arr_reserve = "arrReserve" (I32, I32, I32, I64) -> ();
