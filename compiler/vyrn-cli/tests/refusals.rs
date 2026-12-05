@@ -3297,3 +3297,50 @@ fn a_pattern_the_grammar_refuses_is_refused_without_a_std_root() {
         ["line 2: invalid regex `a(b`: a group with no closing `)`"]
     );
 }
+
+/// The first line `vyrn build --target wasm` prints for `src`, which the
+/// checker accepts.
+fn built_src(tag: &str, src: &str) -> String {
+    let dir = common::scratch(tag);
+    std::fs::write(dir.join("main.vyrn"), src).expect("write main.vyrn");
+    let check = vyrn()
+        .current_dir(&*dir)
+        .args(["check", "main.vyrn"])
+        .output();
+    assert!(
+        check.expect("vyrn check").status.success(),
+        "check refused it"
+    );
+    let out = vyrn()
+        .current_dir(&*dir)
+        .args(["build", "--target", "wasm", "main.vyrn", "-o", "main.wasm"])
+        .output()
+        .expect("vyrn build");
+    assert!(!out.status.success(), "built");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    err.lines().next().unwrap_or_default().to_string()
+}
+
+/// The emitter's refusals of a program the checker accepts. The resource
+/// limits (frame, statics, instantiation, shape size) are witnessed in
+/// `tests/limits.rs`, which reads each number from the code that enforces it.
+#[test]
+fn the_emitter_refuses_what_the_module_cannot_hold() {
+    let host = "export extern fn _start() -> Int64 {\n    return 1\n}\n\n\
+                fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        built_src("dup-export", host),
+        "error: duplicate export `_start`"
+    );
+    let memory = "export extern fn memory() -> Int64 {\n    return 1\n}\n\n\
+                  fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        built_src("memory-export", memory),
+        "error: `export extern fn memory` collides with this module's own memory export"
+    );
+    let library = "fn f() -> Int64 {\n    return 1\n}\n";
+    assert_eq!(
+        built_src("no-main", library),
+        "error: direct backend: program has no `main`"
+    );
+}

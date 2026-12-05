@@ -60,6 +60,16 @@ fn gap(what: &str, line: usize) -> String {
     format!("direct backend: no lowering for {what} at line {line}")
 }
 
+/// Reports a state the checker and the core rule out, naming it and its line. Reaching one is a
+/// defect in the compiler, not in the program, so the sentence asks the user to report it.
+fn internal<T>(what: &str, line: usize) -> Result<T, String> {
+    Err(defect(what, line))
+}
+
+fn defect(what: &str, line: usize) -> String {
+    format!("internal error: the direct backend reached {what} at line {line}; please report it")
+}
+
 /// A size whose lowering does not fit the `u32` every offset, `malloc` argument and copy length
 /// here uses.
 fn too_big(what: &str, bytes: u64, line: usize) -> String {
@@ -441,7 +451,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             None => match cx.world.ownership.record.node_types.get(&g.init.id()) {
                 Some(t) => cx.sub(t).into_owned(),
                 None => {
-                    return unsupported(
+                    return internal(
                         "a module-state initializer the checker did not type",
                         g.line,
                     )
@@ -648,7 +658,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         .get("main")
         .ok_or_else(|| "direct backend: program has no `main`".to_string())?;
     if main.ret != Ret::Scalar(ValType::I64) {
-        return unsupported("a `main` that does not return Int64", 0);
+        return internal("a `main` that does not return Int64", 0);
     }
     let (main, main_waits) = (main.index, main.waits);
     // The log `file(..)` sink: one descriptor opened once and held for the run. `path_open`
@@ -2973,7 +2983,7 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
         Some(_) => f.core_body(m, &mut b)?,
         None => {
             if let Some(g) = program.globals.first() {
-                return unsupported("a module-state initializer the core did not state", g.line);
+                return internal("a module-state initializer the core did not state", g.line);
             }
         }
     }
@@ -3742,7 +3752,7 @@ fn lower_fork_root(m: &mut Log, cx: &Cx<'_>, r: &ForkRoot, k: usize) -> Result<F
 /// again. A target that does not wait finishes at its start, with status 0.
 fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Result<Frame, String> {
     let Type::Fn(ptys, ret) = sig_ty else {
-        return unsupported("a dispatcher for a non-function type", 0);
+        return internal("a dispatcher for a non-function type", 0);
     };
     let (params, results) = cx.wasm_sig(dsig, 0)?;
     let mut b = Frame::new(&params, &results, &[], 0);
@@ -3903,7 +3913,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
                 b.ins(&Instruction::Drop);
             }
             (Ret::Unit, Repr::Unit, _) => {}
-            _ => return unsupported("a stored `fn` whose result shape is not its signature's", 0),
+            _ => return internal("a stored `fn` whose result shape is not its signature's", 0),
         }
         if let Some(w) = wait {
             if let Some(res) = w.res {
@@ -3973,7 +3983,7 @@ fn dispatch_resumable(
     words: Option<u32>,
 ) -> Result<(), String> {
     let Type::Fn(_, ret) = sig_ty else {
-        return unsupported("a dispatcher for a non-function type", 0);
+        return internal("a dispatcher for a non-function type", 0);
     };
     let (tp, mut tr) = cx.wasm_sig(tsig, 0)?;
     let (_, mut dr) = cx.wasm_sig(dsig, 0)?;
@@ -3985,7 +3995,7 @@ fn dispatch_resumable(
         && tsig.ret.out().map(|l| l.size) == dsig.ret.out().map(|l| l.size);
     let dropped = dr.is_empty() && dsig.ret.out().is_none() && tsig.ret.out().is_none();
     if !same && !dropped {
-        return unsupported(
+        return internal(
             "a waiting stored `fn` whose result differs from its type's",
             0,
         );
@@ -4092,7 +4102,7 @@ impl<'p> Fn_<'_, 'p> {
                     Place::Local(l) => b.ins(&Instruction::LocalGet(l)),
                     _ => {
                         p.addr(b, 0)
-                            .ok_or_else(|| gap("a String with no place", line))?;
+                            .ok_or_else(|| defect("a String with no place", line))?;
                         b.ins(&Instruction::I32Load(word()))
                     }
                 };
@@ -4108,7 +4118,7 @@ impl<'p> Fn_<'_, 'p> {
                             .ins(&Instruction::I32Load(word_at(off))),
                         _ => {
                             p.addr(b, off)
-                                .ok_or_else(|| gap("an aggregate with no place", line))?;
+                                .ok_or_else(|| defect("an aggregate with no place", line))?;
                             b.ins(&Instruction::I32Load(word()))
                         }
                     };
@@ -4185,7 +4195,7 @@ impl<'p> Fn_<'_, 'p> {
                     b.ins(&self.cx.load(t, 0));
                 }
             }
-            Place::Words(_) => return unsupported("the address of a value in locals", line),
+            Place::Words(_) => return internal("the address of a value in locals", line),
         }
         Ok(())
     }
@@ -4796,7 +4806,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         let ty = Type::result(Type::Str, Type::Str);
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
-            return unsupported("`stringFromBytes` returning a non-aggregate", line);
+            return internal("`stringFromBytes` returning a non-aggregate", line);
         };
         // Typed by position, so a literal like `['h', 'i']` or `[]` is bytes.
         let bytes = Type::Array(Box::new(Type::IntN {
@@ -4849,13 +4859,13 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         let ty = Type::option(Type::Str);
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
-            return unsupported("`stringOf` returning a non-aggregate", line);
+            return internal("`stringOf` returning a non-aggregate", line);
         };
         let off = b.alloc(l.size, l.align);
         self.str_range(m, b, "stringOf", row, args, line)?;
         b.ins(&Instruction::Call(self.cx.rt.str_of));
         let Ok(ret @ Ret::Words(_)) = self.cx.ret(&Type::option(Type::Int), line) else {
-            return unsupported("a `strOf` result that is not two words", line);
+            return internal("a `strOf` result that is not two words", line);
         };
         self.landed(b, &ret, Dest::Slot(off));
         b.slot(off);
@@ -4952,7 +4962,7 @@ impl<'p> Fn_<'_, 'p> {
             .ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
             .ins(&Instruction::Call(self.cx.rt.str_from_bytes));
         let Ok(ret @ Ret::Words(_)) = self.cx.ret(&Type::result(Type::Int, Type::Int), line) else {
-            return unsupported("a `strFromBytes` result that is not two words", line);
+            return internal("a `strFromBytes` result that is not two words", line);
         };
         self.landed(b, &ret, Dest::Slot(dest));
         Ok(())
@@ -5020,7 +5030,7 @@ impl<'p> Fn_<'_, 'p> {
             .map(|(_, p, t)| (*p, t.clone()))
             // Globals come after every scope frame, so a local shadows a global.
             .or_else(|| self.cx.globals.get(name).cloned())
-            .ok_or_else(|| gap(&format!("the name `{name}` (not a local)"), line))
+            .ok_or_else(|| defect(&format!("the name `{name}` (not a local)"), line))
     }
 
     /// The module state the core names `name` ([`vyrn_frontend::core::Place::Global`]),
@@ -5081,7 +5091,7 @@ impl<'p> Fn_<'_, 'p> {
             let f0 = b.local(ValType::I32);
             let op = b.local(ValType::I32);
             own.addr(b, 0)
-                .ok_or_else(|| gap("an append flag with no address", line))?;
+                .ok_or_else(|| defect("an append flag with no address", line))?;
             b.ins(&Instruction::I32Load(word()))
                 .ins(&Instruction::LocalSet(f0));
             match place {
@@ -5105,7 +5115,7 @@ impl<'p> Fn_<'_, 'p> {
             match place {
                 Place::Local(l) => {
                     own.addr(b, 0)
-                        .ok_or_else(|| gap("an append flag with no address", line))?;
+                        .ok_or_else(|| defect("an append flag with no address", line))?;
                     b.ins(&Instruction::LocalGet(l));
                     self.core_val(m, b, v, &Type::Str, line)?;
                     b.ins(&Instruction::Call(self.cx.rt.str_append));
@@ -5114,7 +5124,7 @@ impl<'p> Fn_<'_, 'p> {
                 Place::Static(at) => {
                     b.ins(&Instruction::I32Const(at as i32));
                     own.addr(b, 0)
-                        .ok_or_else(|| gap("an append flag with no address", line))?;
+                        .ok_or_else(|| defect("an append flag with no address", line))?;
                     b.ins(&Instruction::I32Const(at as i32))
                         .ins(&Instruction::I32Load(word()));
                     self.core_val(m, b, v, &Type::Str, line)?;
@@ -5149,7 +5159,7 @@ impl<'p> Fn_<'_, 'p> {
         let fs = self
             .cx
             .fields(ty)
-            .ok_or_else(|| gap(&format!("a field of the non-record type `{ty}`"), line))?;
+            .ok_or_else(|| defect(&format!("a field of the non-record type `{ty}`"), line))?;
         let i = fs
             .iter()
             .position(|f| f.name == field)
@@ -5298,7 +5308,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(src));
                 let l = self.cx.repr(want, line)?;
                 let Repr::Agg(dl) = &l else {
-                    return unsupported("a record that is not an aggregate", line);
+                    return internal("a record that is not an aggregate", line);
                 };
                 let off = b.alloc(dl.size, dl.align);
                 let sl = self.cx.layout(got, line)?;
@@ -5339,7 +5349,7 @@ impl<'p> Fn_<'_, 'p> {
                 let src = self.scratch(b, ValType::I32, 0);
                 b.ins(&Instruction::LocalSet(src));
                 let Repr::Agg(dl) = self.cx.repr(to, line)? else {
-                    return unsupported("a sum that is not an aggregate", line);
+                    return internal("a sum that is not an aggregate", line);
                 };
                 let sl = self.cx.layout(from, line)?;
                 let off = b.alloc(dl.size, dl.align);
@@ -5404,7 +5414,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         let held = self.park_for_predicate(b, decl, line)?;
         let Some(sig) = self.cx.sigs.get(name) else {
-            return unsupported(
+            return internal(
                 &format!(
                     "a `where` clause on `{}` with no {what} in the link",
                     decl.name
@@ -5864,7 +5874,7 @@ impl<'p> Fn_<'_, 'p> {
                     _ => None,
                 };
                 let Some((q, key)) = q.and_then(|q| Some((q, q.key()?))) else {
-                    return unsupported("a code quote the loader did not stamp", line);
+                    return internal("a code quote the loader did not stamp", line);
                 };
                 let mut pieces = 0;
                 for i in 0..q.parts() {
@@ -6088,7 +6098,7 @@ impl<'p> Fn_<'_, 'p> {
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
         // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.
         if ext.params.len() != args.len() {
-            return unsupported(&format!("the call `{name}` at this arity"), line);
+            return internal(&format!("the call `{name}` at this arity"), line);
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
@@ -6196,14 +6206,14 @@ impl<'p> Fn_<'_, 'p> {
             return match (prim, at) {
                 ("addr", _) => Ok(INT32),
                 (_, Some(t)) => Ok(t.clone()),
-                _ => unsupported("an `adopt` the checker did not type", line),
+                _ => internal("an `adopt` the checker did not type", line),
             };
         }
         let Some((under, after)) = mem_ins(self.cx, prim) else {
             return unsupported(&format!("the `std/mem` primitive `{prim}`"), line);
         };
         if args.len() != decl.params.len() {
-            return unsupported(&format!("`std/mem.{prim}` at this arity"), line);
+            return internal(&format!("`std/mem.{prim}` at this arity"), line);
         }
         for i in &under {
             b.ins(i);
@@ -6252,7 +6262,7 @@ impl<'p> Fn_<'_, 'p> {
             }
         };
         if self.cx.log_fd.is_none() && matches!(self.cx.log_sink, LogSink::File(_)) {
-            return unsupported("a `file(..)` log sink with no descriptor", line);
+            return internal("a `file(..)` log sink with no descriptor", line);
         }
         let konst = |b: &mut Frame, p: Hole, n: i32| {
             fd(b);
@@ -6455,10 +6465,10 @@ impl<'p> Fn_<'_, 'p> {
         caps: Option<&[(String, Type)]>,
     ) -> Result<FnTarget, String> {
         let Some((own_caps, params)) = self.lambda_frame(key) else {
-            return unsupported("a lambda the core did not state", line);
+            return internal("a lambda the core did not state", line);
         };
         if params.len() != ptys.len() {
-            return unsupported("a lambda with the wrong number of parameters", line);
+            return internal("a lambda with the wrong number of parameters", line);
         }
         // The capture list is part of the lifted signature. A call row names its captures with
         // their types, because the frame lifts the literal before its first statement, where no
@@ -6571,7 +6581,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         let tag = self.register_fnval(m, sig_ty, &target);
         let Repr::Agg(l) = self.cx.repr(sig_ty, line)? else {
-            return unsupported("a function value that is not an aggregate", line);
+            return internal("a function value that is not an aggregate", line);
         };
         // The payload first, because building the block needs scratch the tag
         // store would otherwise be sitting on top of.
@@ -6642,7 +6652,7 @@ impl<'p> Fn_<'_, 'p> {
         sig_ty: &Type,
     ) -> Result<FnTarget, String> {
         let Type::Fn(ptys, ret) = sig_ty else {
-            return unsupported("a lambda in a non-function position", line);
+            return internal("a lambda in a non-function position", line);
         };
         self.lift_lambda(m, key, line, ptys, ret, None)
     }
@@ -6656,7 +6666,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(s.clone());
         }
         let Type::Fn(ptys, ret) = sig_ty else {
-            return unsupported("a dispatcher for a non-function type", line);
+            return internal("a dispatcher for a non-function type", line);
         };
         let mut params = vec![sig_ty.clone()];
         params.extend(ptys.iter().cloned());
@@ -6826,7 +6836,7 @@ impl<'p> Fn_<'_, 'p> {
             return unsupported(&format!("a step of type `{sig}`"), line);
         }
         let Repr::Agg(fl) = self.cx.repr(&sig, line)? else {
-            return unsupported("a step value that is not an aggregate", line);
+            return internal("a step value that is not an aggregate", line);
         };
         let sl = self.stream_layout(line)?;
         let off = b.alloc(sl.size, sl.align);
@@ -6963,7 +6973,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         let opt = Type::option(elem.clone());
         let Repr::Agg(ol) = self.cx.repr(&opt, line)? else {
-            return unsupported("an Option that is not an aggregate", line);
+            return internal("an Option that is not an aggregate", line);
         };
         let a = self.stream_box_at(m, b, addr, line)?;
         let src = b.local(ValType::I32);
@@ -7008,7 +7018,7 @@ impl<'p> Fn_<'_, 'p> {
             b.slot(w0);
             place
                 .addr(b, 0)
-                .ok_or_else(|| gap("a two-word payload with no address", line))?;
+                .ok_or_else(|| defect("a two-word payload with no address", line))?;
             b.copy(16);
             return Ok(());
         }
@@ -7018,7 +7028,7 @@ impl<'p> Fn_<'_, 'p> {
                 _ => {
                     place
                         .addr(b, 0)
-                        .ok_or_else(|| gap("a payload with no address", line))?;
+                        .ok_or_else(|| defect("a payload with no address", line))?;
                     b.ins(&self.cx.load(t, 0))
                 }
             };
@@ -7043,7 +7053,7 @@ impl<'p> Fn_<'_, 'p> {
             _ => {
                 place
                     .addr(b, 0)
-                    .ok_or_else(|| gap("a boxed payload with no address", line))?;
+                    .ok_or_else(|| defect("a boxed payload with no address", line))?;
                 self.box_value(b, t, line)?;
                 b.ins(&Instruction::I64ExtendI32U);
             }
@@ -7070,7 +7080,7 @@ impl<'p> Fn_<'_, 'p> {
         let a = b.local(ValType::I32);
         place
             .addr(b, 0)
-            .ok_or_else(|| gap("a stream with no address", line))?;
+            .ok_or_else(|| defect("a stream with no address", line))?;
         b.ins(&Instruction::LocalSet(a));
         self.stream_release_at(m, b, a, elem, line)
     }
@@ -7119,7 +7129,7 @@ impl<'p> Fn_<'_, 'p> {
         self.depth += 1;
         let opt = Type::option(elem.clone());
         let Repr::Agg(ol) = self.cx.repr(&opt, line)? else {
-            return unsupported("an Option that is not an aggregate", line);
+            return internal("an Option that is not an aggregate", line);
         };
         // A step's tag is registered under `normalize_fn_sig`, so the key must be
         // normalized too; a raw key misses the table.
@@ -7228,7 +7238,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::If(BlockType::Empty));
         let opt = Type::option(elem.clone());
         let Repr::Agg(ol) = self.cx.repr(&opt, line)? else {
-            return unsupported("an Option that is not an aggregate", line);
+            return internal("an Option that is not an aggregate", line);
         };
         // A step's tag is registered under `normalize_fn_sig`, so the key must be
         // normalized too; a raw key misses the table.
@@ -7505,7 +7515,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         let pred = vyrn_frontend::ctor::pred_name(&decl.name);
         let Some(index) = self.cx.sigs.get(&pred).map(|s| s.index) else {
-            return unsupported(&format!("the predicate `{pred}` outside the link"), line);
+            return internal(&format!("the predicate `{pred}` outside the link"), line);
         };
         // Each field as a `read` argument: a layout crosses as its address.
         for (f, ty, _) in vyrn_frontend::types::predicate_binds(decl) {
@@ -7557,7 +7567,7 @@ impl<'p> Fn_<'_, 'p> {
             return self.emit_validation(b, decl, line);
         }
         let held = (self.predicate_holds(b, decl, line)?)
-            .ok_or_else(|| gap("a rule check of a type with no rule", line))?;
+            .ok_or_else(|| defect("a rule check of a type with no rule", line))?;
         self.unless_true(m, b, &row);
         b.ins(&Instruction::LocalGet(held));
         Ok(())
@@ -7634,7 +7644,7 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         let n = Num::of(&self.cx.resolve(&a.ty))
-            .ok_or_else(|| gap("a clause over no integer", line))?;
+            .ok_or_else(|| defect("a clause over no integer", line))?;
         let exact = a.l.alone().is_some() && a.r.alone().is_some();
         // An exact atom takes no local, so its module is the one sums left alone.
         let wrapped = (!exact).then(|| self.scratch(b, ValType::I32, 9));
@@ -7651,7 +7661,7 @@ impl<'p> Fn_<'_, 'p> {
                 }
             }
         }
-        b.ins(&int_op(a.op, n).ok_or_else(|| gap("a clause with no comparison", line))?);
+        b.ins(&int_op(a.op, n).ok_or_else(|| defect("a clause with no comparison", line))?);
         if let Some(w) = wrapped {
             b.ins(&Instruction::LocalGet(w));
             b.ins(&Instruction::I32Eqz);
@@ -8065,7 +8075,7 @@ impl<'p> Fn_<'_, 'p> {
         let verb = name.trim_start_matches('@');
         let operand = || match rest {
             [(v, _)] => Ok(v),
-            _ => unsupported(&format!("`{name}` with no operand"), line),
+            _ => internal(&format!("`{name}` with no operand"), line),
         };
         if let (Type::SmallArray(inner, n), "push") = (self.cx.resolve(aty), verb) {
             let l = self.cx.layout(aty, line)?;
@@ -9123,10 +9133,10 @@ impl<'p> Fn_<'_, 'p> {
         hint: Option<(Dest, Type)>,
     ) -> Result<Type, String> {
         if args.len() != payload.len() {
-            return unsupported("an enum variant at this arity", line);
+            return internal("an enum variant at this arity", line);
         }
         let Repr::Agg(l) = self.cx.repr(ty, line)? else {
-            return unsupported("a sum that is not an aggregate", line);
+            return internal("a sum that is not an aggregate", line);
         };
         // Build into the consumer's storage when it holds this same type.
         let (dest, used) = match hint {
@@ -9203,7 +9213,7 @@ impl<'p> Fn_<'_, 'p> {
             .ok_or_else(|| gap(&format!("a fallible construction of `{name}`"), line))?;
         let ty = Type::option(Type::Named(name.to_string()));
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
-            return unsupported("a fallible construction of a non-aggregate Option", line);
+            return internal("a fallible construction of a non-aggregate Option", line);
         };
         let base = decl.base.clone();
         operand(self, m, b, &base)?;
@@ -10006,7 +10016,7 @@ impl<'p> Fn_<'_, 'p> {
 
         let oty = Type::option(val.clone());
         let Repr::Agg(ol) = self.cx.repr(&oty, line)? else {
-            return unsupported("an `Option` that is not an aggregate", line);
+            return internal("an `Option` that is not an aggregate", line);
         };
         let off = b.alloc(ol.size, ol.align);
         // `None` first, then overwritten on a hit - one destination, no join, and
@@ -10184,7 +10194,7 @@ impl<'p> Fn_<'_, 'p> {
                     4
                 };
                 let Some(k) = core_lane(args, 1, lanes) else {
-                    return unsupported("a lane index that is not a constant", line);
+                    return internal("a lane index that is not a constant", line);
                 };
                 // A mask lane is all-ones or all-zeros and `Bool` must be 0 or 1, so
                 // two `eqz` normalise it. The wide mask's first `eqz` is `i64.eqz`.
@@ -10220,7 +10230,7 @@ impl<'p> Fn_<'_, 'p> {
                 let int = vt == Type::I32x4;
                 let wide = vt == Type::F64x2;
                 let Some(k) = core_lane(args, 1, if wide { 2 } else { 4 }) else {
-                    return unsupported("a lane index that is not a constant", line);
+                    return internal("a lane index that is not a constant", line);
                 };
                 let lane = if int {
                     &INT32
@@ -10291,7 +10301,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::V128Store(mem_arg(0, 0)));
                 return Ok(Type::Unit);
             }
-            _ => unsupported(&format!("`{name}` at this arity"), line),
+            _ => internal(&format!("`{name}` at this arity"), line),
         }
     }
 
@@ -11272,7 +11282,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ) -> Result<(), String> {
         let body = self.body();
         let Some(step) = body.names[name.index()].binding else {
-            return unsupported("a release row whose binding the plan does not key", 0);
+            return internal("a release row whose binding the plan does not key", 0);
         };
         let Some(r) = self.rel_slots.get(&step) else {
             return Ok(());
@@ -11295,7 +11305,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ) -> Result<(), String> {
         let body = self.body();
         let Some((place, ty)) = self.core_place(n) else {
-            return unsupported("a release of a name with no place", line);
+            return internal("a release of a name with no place", line);
         };
         let info = &body.names[n.index()];
         let rel = match info.binding {
@@ -11329,16 +11339,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ) -> Result<(), String> {
         let body = self.body();
         let Val::Name(n) = on else {
-            return unsupported("a switch on a value the row does not name", line);
+            return internal("a switch on a value the row does not name", line);
         };
         let Some((place, sty)) = self.core_place(*n) else {
-            return unsupported("a switch on a name with no place", line);
+            return internal("a switch on a name with no place", line);
         };
         let Some(sum) = self.sum_of(&sty) else {
-            return unsupported("a switch on a value that is no sum", line);
+            return internal("a switch on a value that is no sum", line);
         };
         let Repr::Agg(sl) = self.cx.repr(&sty, line)? else {
-            return unsupported("a switch on a non-aggregate", line);
+            return internal("a switch on a non-aggregate", line);
         };
         // The scrutinee's address, in the scratch local the arm takes for it. A value in
         // locals has none: the tag is its first word and a payload its slot's word.
@@ -11368,7 +11378,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Test::Else => (None, None),
                 Test::Holds(h) => match self.core_place(h) {
                     Some((Place::Local(l), _)) => (Some(0), Some(l)),
-                    _ => return unsupported("a switch on a predicate with no local", line),
+                    _ => return internal("a switch on a predicate with no local", line),
                 },
             });
         }
@@ -11451,7 +11461,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         Place::Local(l)
                     }
                     _ if words.is_some() => {
-                        return unsupported("a payload in locals that is no word", line)
+                        return internal("a payload in locals that is no word", line)
                     }
                     // A layout the row reads out of the scrutinee is read
                     // where it lies ([`Arm::reads`]).
@@ -11461,7 +11471,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         let Place::Local(l) =
                             self.place_for(b, &Repr::Scalar(ValType::I32), line)?
                         else {
-                            return unsupported("an address with no local", line);
+                            return internal("an address with no local", line);
                         };
                         b.ins(&Instruction::LocalSet(l));
                         Place::Local(l)
@@ -11528,7 +11538,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     fn core_body(&mut self, m: &mut Log, b: &mut Frame) -> Result<(), String> {
         self.core_stmts(m, b, &self.body().stmts, 0)?;
         match self.core_w.checks.iter().find(|(_, ran)| !ran) {
-            Some((c, _)) => unsupported("a check row no construct ran", c.site.line),
+            Some((c, _)) => internal("a check row no construct ran", c.site.line),
             None => Ok(()),
         }
     }
@@ -11693,10 +11703,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ) if self.core_rebuild(rhs) => {
                     let line = body.names[n.index()].line;
                     let Some(((Arg::Val(Val::Name(x)), _), rest)) = args.split_first() else {
-                        return unsupported("a rebuild of no named receiver", line);
+                        return internal("a rebuild of no named receiver", line);
                     };
                     let Some(rest) = arg_vals(rest) else {
-                        return unsupported("a rebuild with a place argument", line);
+                        return internal("a rebuild with a place argument", line);
                     };
                     if body.names[x.index()].grows {
                         // `@strAppend`: the store after it states whether the
@@ -11704,24 +11714,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         let Some(St::Store { releases, .. }) =
                             ss.get(i + 1 + drops_ahead(ss[i + 1..].iter()))
                         else {
-                            return unsupported("an append with no store", line);
+                            return internal("an append with no store", line);
                         };
                         // Module state grows at its fixed address, with the
                         // word the module reserved for it.
                         let (place, own) = match core_global(body, *x) {
                             Some(g) => match (self.global(g, line)?.0, self.cx.gappend.get(g)) {
                                 (at @ Place::Static(_), Some(&word)) => (at, Place::Static(word)),
-                                _ => return unsupported("an append with no ownership word", line),
+                                _ => return internal("an append with no ownership word", line),
                             },
                             None => {
                                 let Some((Place::Local(l), _)) = self.core_place(*x) else {
-                                    return unsupported(
-                                        "an append into a place with no local",
-                                        line,
-                                    );
+                                    return internal("an append into a place with no local", line);
                                 };
                                 let Some(&at) = self.str_append.get(&l) else {
-                                    return unsupported("an append with no ownership word", line);
+                                    return internal("an append with no ownership word", line);
                                 };
                                 (Place::Local(l), Place::Slot(at))
                             }
@@ -11756,10 +11763,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ) if matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Pulls)) => {
                     let line = body.names[n.index()].line;
                     let [(Arg::Val(Val::Name(s)), _)] = args.as_slice() else {
-                        return unsupported("a pull of no named stream", line);
+                        return internal("a pull of no named stream", line);
                     };
                     let Some(elem) = self.core_stream_elem(*s) else {
-                        return unsupported("a pull of no stream", line);
+                        return internal("a pull of no stream", line);
                     };
                     let src = self.core_addr_local(b, *s, line)?;
                     let r = self.cx.repr(&elem, line)?;
@@ -11776,7 +11783,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         Val::Name(c) => self.core_w.pulled[c.index()].take(),
                         Val::Lit(_) => None,
                     }) else {
-                        return unsupported("an element read of a stream no pull wrote", line);
+                        return internal("an element read of a stream no pull wrote", line);
                     };
                     self.core_bind(*n, place, ty)?;
                 }
@@ -11797,7 +11804,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let taken = self.core_w.bufs[n.index()].take();
                     if let Some(dest) = self.core_part_dest(b, ss, i, line)? {
                         let Some(at) = self.core_part_at(ss, i) else {
-                            return unsupported("a part with no parent", line);
+                            return internal("a part with no parent", line);
                         };
                         let ty = at.ty;
                         mark = b.mark();
@@ -11825,7 +11832,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let ty = self.core_made_ty(*n);
                     let r = self.cx.repr(&ty, line)?;
                     if !matches!(r, Repr::Agg(_)) {
-                        return unsupported("a made layout with no layout", line);
+                        return internal("a made layout with no layout", line);
                     }
                     let place = match pre {
                         Some(Dest::Slot(off)) => Place::Slot(off),
@@ -11841,10 +11848,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 St::Let(n, Rhs::Take(p)) if self.core_part_at(ss, i).is_some() => {
                     let line = body.names[n.index()].line;
                     let Some(dest) = self.core_part_dest(b, ss, i, line)? else {
-                        return unsupported("a taken layout with no parent", line);
+                        return internal("a taken layout with no parent", line);
                     };
                     let Repr::Agg(l) = self.cx.repr(&body.names[n.index()].ty, line)? else {
-                        return unsupported("a taken layout with no layout", line);
+                        return internal("a taken layout with no layout", line);
                     };
                     dest.addr(b, 0);
                     let (_, off) = self.core_addr(m, b, p, line)?;
@@ -11878,7 +11885,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.core_step(b, off);
                     let Place::Local(l) = self.place_for(b, &Repr::Scalar(ValType::I32), line)?
                     else {
-                        return unsupported("an address with no local", line);
+                        return internal("an address with no local", line);
                     };
                     b.ins(&Instruction::LocalSet(l));
                     self.core_bind(*n, Place::Local(l), ty)?;
@@ -11888,7 +11895,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 St::Let(n, _) if self.core_lists().iter().any(|(_, a)| a == n) => {
                     let info = &body.names[n.index()];
                     let Some(&(x, _)) = self.core_lists().iter().find(|(_, a)| a == n) else {
-                        return unsupported("a list of no literal", info.line);
+                        return internal("a list of no literal", info.line);
                     };
                     // A literal made as its parent's part has no place of its
                     // own: the part the parent reads is this name.
@@ -11897,7 +11904,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         continue;
                     }
                     let Some((place, _)) = self.core_place(x) else {
-                        return unsupported("a list of a literal with no place", info.line);
+                        return internal("a list of a literal with no place", info.line);
                     };
                     let s = self.core_w.slot.take(x);
                     self.core_w.slot.set(*n, s);
@@ -11907,7 +11914,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 St::Let(n, Rhs::Val(Val::Name(x))) if self.core_renames(*n).is_some() => {
                     let info = &body.names[n.index()];
                     let Some((place, _)) = self.core_place(*x) else {
-                        return unsupported("a move of a name with no place", info.line);
+                        return internal("a move of a name with no place", info.line);
                     };
                     let s = self.core_w.slot.take(*x);
                     self.core_w.slot.set(*n, s);
@@ -11916,12 +11923,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 St::Let(n, _) if self.core_copies(*n).is_some() => {
                     let line = body.names[n.index()].line;
                     let Some(p) = self.core_copies(*n) else {
-                        return unsupported("a copy of no place", line);
+                        return internal("a copy of no place", line);
                     };
                     let ty = body.names[n.index()].ty.clone();
                     let r = self.cx.repr(&ty, line)?;
                     let Repr::Agg(l) = &r else {
-                        return unsupported("a copy of no layout", line);
+                        return internal("a copy of no layout", line);
                     };
                     let slot = self.core_slot(b, *n, &r, line)?;
                     b.slot(slot);
@@ -11952,7 +11959,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     };
                     let r = self.cx.repr(&ty, line)?;
                     let Repr::Agg(l) = &r else {
-                        return unsupported("an aggregate call with no layout", line);
+                        return internal("an aggregate call with no layout", line);
                     };
                     let part = self.core_part_dest(b, ss, i, line)?;
                     let join = match part {
@@ -12013,12 +12020,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_step(b, off);
                             let mty = self.cx.resolve(&mty);
                             let Type::Map(_, val) = &mty else {
-                                return unsupported("a key read of no map", line);
+                                return internal("a key read of no map", line);
                             };
                             let val = (**val).clone();
                             self.map_at(m, b, &mty, &val, k, line)?;
                         }
-                        _ => return unsupported("an aggregate row that is no call", line),
+                        _ => return internal("an aggregate row that is no call", line),
                     }
                     let used = std::mem::take(&mut self.dest_used);
                     match (dest, place) {
@@ -12080,7 +12087,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         _ => self.place_for(b, &r, line)?,
                     };
                     let Place::Local(l) = place else {
-                        return unsupported("a core `let` of an aggregate", line);
+                        return internal("a core `let` of an aggregate", line);
                     };
                     b.ins(&Instruction::LocalSet(l));
                     self.core_bind(*n, place, info.ty.clone())?;
@@ -12119,13 +12126,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let (l, ty) = match self.core_place(*n) {
                         Some((Place::Local(l), ty)) => (l, ty),
                         Some(_) => {
-                            return unsupported("a core store into a place with no local", *line)
+                            return internal("a core store into a place with no local", *line)
                         }
                         None => {
                             let ty = body.names[n.index()].ty.clone();
                             let r = self.cx.repr(&ty, *line)?;
                             let Place::Local(l) = self.place_for(b, &r, *line)? else {
-                                return unsupported("a core store of an aggregate", *line);
+                                return internal("a core store of an aggregate", *line);
                             };
                             self.core_bind(*n, Place::Local(l), ty.clone())?;
                             (l, ty)
@@ -12138,7 +12145,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         (false, _) => None,
                         (true, Repr::Scalar(v)) => self.snap_word(b, l, v, &ty, *line)?,
                         (true, _) => {
-                            return unsupported("a core store that releases an aggregate", *line)
+                            return internal("a core store that releases an aggregate", *line)
                         }
                     };
                     self.core_val(m, b, value, &ty, *line)?;
@@ -12161,7 +12168,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let (mty, off) = self.core_addr(m, b, base, *line)?;
                     self.core_step(b, off);
                     let Type::Map(key_t, val) = self.cx.resolve(&mty) else {
-                        return unsupported("a key store into no map", *line);
+                        return internal("a key store into no map", *line);
                     };
                     let hdr = b.local(ValType::I32);
                     b.ins(&Instruction::LocalSet(hdr));
@@ -12268,7 +12275,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 St::Break { .. } | St::Continue { .. } => {
                     let Some(&(brk, cont, regions)) = self.loops.last() else {
-                        return unsupported("a core exit outside a loop", 0);
+                        return internal("a core exit outside a loop", 0);
                     };
                     // The frames the loop body opened are the rows before this
                     // one, each emitted where it stands.
@@ -12333,7 +12340,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                         (None, _) if matches!(self.ret, Ret::Unit) => {}
                         (None, _) => {
-                            return unsupported(
+                            return internal(
                                 "a return whose value does not match the signature",
                                 *line,
                             )
@@ -12436,7 +12443,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// `$settled`. [`Fn_::await_close`] closes both.
     fn await_open(&mut self, b: &mut Frame, line: usize) -> Result<Resume, String> {
         let Some(r) = self.resume else {
-            return unsupported("an `await` in a frame that does not wait", line);
+            return internal("an `await` in a frame that does not wait", line);
         };
         b.ins(&Instruction::Block(BlockType::Empty));
         b.ins(&Instruction::Block(BlockType::Empty));
@@ -12536,7 +12543,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let (Some((k, cancel)), Some(w)) = (self.awaiting.take(), self.cx.waits) else {
-            return unsupported(&format!("`{callee}` with no `await`"), line);
+            return internal(&format!("`{callee}` with no `await`"), line);
         };
         let (wait_on, delivery) = (
             self.cx.task("waitOn", line)?,
@@ -12605,7 +12612,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     fn core_slot(&mut self, b: &mut Frame, n: Name, r: &Repr, line: usize) -> Result<u32, String> {
         let from = b.mark();
         let Place::Slot(off) = self.place_for(b, r, line)? else {
-            return unsupported("a layout with no slot", line);
+            return internal("a layout with no slot", line);
         };
         self.core_w.slot.set(n, Some((from, b.mark())));
         Ok(off)
@@ -12684,7 +12691,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let got = self.core_read(m, b, p, line)?;
                 self.coerce(m, b, &got, want, line)
             }
-            _ => unsupported("a core right-hand side this walk does not read", line),
+            _ => internal("a core right-hand side this walk does not read", line),
         }
     }
 
@@ -12730,7 +12737,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ..
             } => ret
                 .clone()
-                .ok_or_else(|| gap("a fork the checker did not type", line)),
+                .ok_or_else(|| defect("a fork the checker did not type", line)),
             Rhs::Call {
                 callee,
                 kind,
@@ -12749,28 +12756,28 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Joins) => Ok(Type::Str),
                 Some(Spec::Tasks) => at
                     .clone()
-                    .ok_or_else(|| gap("a task's block the checker did not type", line)),
+                    .ok_or_else(|| defect("a task's block the checker did not type", line)),
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
                 Some(Spec::Logs) => Ok(Type::Unit),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
                     .clone()
-                    .ok_or_else(|| gap("a lane builtin the checker did not type", line)),
+                    .ok_or_else(|| defect("a lane builtin the checker did not type", line)),
                 Some(Spec::Unary(_)) => at
                     .clone()
-                    .ok_or_else(|| gap("a unary builtin the checker did not type", line)),
+                    .ok_or_else(|| defect("a unary builtin the checker did not type", line)),
                 // A removal returns the element, or an `Option` of it.
                 Some(Spec::Removes) => at
                     .clone()
-                    .ok_or_else(|| gap("a removal the checker did not type", line)),
+                    .ok_or_else(|| defect("a removal the checker did not type", line)),
                 Some(Spec::Finds) => Ok(Type::Bool),
                 Some(Spec::Barrier) => at
                     .clone()
-                    .ok_or_else(|| gap("a `blackBox` the checker did not type", line)),
+                    .ok_or_else(|| defect("a `blackBox` the checker did not type", line)),
                 Some(Spec::Host) => at
                     .clone()
-                    .ok_or_else(|| gap("a host import the checker did not type", line)),
+                    .ok_or_else(|| defect("a host import the checker did not type", line)),
                 _ => match self.core_mem_ty(callee, args.len()) {
                     Some(t) => Ok(t),
                     None => match self.core_sig(callee, *kind, solved, targets) {
@@ -12780,14 +12787,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             .externs
                             .get(callee)
                             .map_or(Type::Unit, |e| e.ret.clone())),
-                        None => unsupported("a core call this walk does not read", line),
+                        None => internal("a core call this walk does not read", line),
                     },
                 },
             },
             Rhs::Read(p) => self
                 .core_place_ty(p)
-                .ok_or_else(|| gap("a discarded read the walk does not type", line)),
-            _ => unsupported("a discarded value the row does not type", line),
+                .ok_or_else(|| defect("a discarded read the walk does not type", line)),
+            _ => internal("a discarded value the row does not type", line),
         }
     }
 
@@ -12819,10 +12826,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let ([(Arg::Place(p), _), rest @ ..], Some(Spec::Removes)) =
             (args, core_builtin(self.cx, callee, kind))
         else {
-            return unsupported("a place argument to a builtin other than a removal", line);
+            return internal("a place argument to a builtin other than a removal", line);
         };
         let Some(rest) = arg_vals(rest) else {
-            return unsupported("a removal with two places", line);
+            return internal("a removal with two places", line);
         };
         let (aty, off) = self.core_addr(m, b, p, line)?;
         self.core_step(b, off);
@@ -12848,7 +12855,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let Some(ty) = ret.cloned() else {
-            return unsupported("a fork the checker did not type", line);
+            return internal("a fork the checker did not type", line);
         };
         let frees: Vec<bool> = match self.cx.world.body_of(callee) {
             Some(body) if kind.direct() => (body.params.iter())
@@ -12863,7 +12870,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let (sig, args) = self.call_sig(m, callee, kind, solved, targets, args, line)?;
         if frees.len() != args.len() {
-            return unsupported(
+            return internal(
                 "a fork whose arguments are not its callee's parameters",
                 line,
             );
@@ -12878,7 +12885,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I32Store(word_at(8)));
         for (((a, _), p), off) in args.iter().zip(&sig.params).zip(&l.fields[3..]) {
             let Arg::Val(v) = a else {
-                return unsupported("a fork of a place argument", line);
+                return internal("a fork of a place argument", line);
             };
             match self.cx.repr(p, line)? {
                 Repr::Unit => {}
@@ -13038,7 +13045,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let Some((params, ins, ret)) =
                     builtin_spec(callee, args.len(), self.cx.gen.is_some())
                 else {
-                    return unsupported("a specified builtin at another arity", line);
+                    return internal("a specified builtin at another arity", line);
                 };
                 for ((v, _), p) in args.iter().zip(params) {
                     self.core_val(m, b, v, p, line)?;
@@ -13048,7 +13055,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Some(Spec::Unary(_)) => {
                 let [(v, _)] = args else {
-                    return unsupported(&format!("`{callee}` of other than one value"), line);
+                    return internal(&format!("`{callee}` of other than one value"), line);
                 };
                 let ty = self.cx.resolve(&self.core_ty(v, &Type::Int));
                 let Some(ins) = unary_ins(callee, &ty) else {
@@ -13062,7 +13069,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // type with `impl Copy for T` never reaches here; the core calls its declaration.
             Some(Spec::OwnType) => {
                 let [(v, _)] = args else {
-                    return unsupported("`copy` of other than one value", line);
+                    return internal("`copy` of other than one value", line);
                 };
                 let ty = self.core_ty(v, &Type::Int);
                 self.core_val(m, b, v, &ty, line)?;
@@ -13074,10 +13081,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // own bytes: wasm2c forwards a global, and `data` shares identical contents.
             Some(Spec::Barrier) => {
                 let [(v, _)] = args else {
-                    return unsupported("`blackBox` of other than one value", line);
+                    return internal("`blackBox` of other than one value", line);
                 };
                 let Some(ty) = ret else {
-                    return unsupported("a `blackBox` the checker did not type", line);
+                    return internal("a `blackBox` the checker did not type", line);
                 };
                 self.core_val(m, b, v, ty, line)?;
                 let Some(t) = self.cx.repr(ty, line)?.val() else {
@@ -13103,7 +13110,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Some(Spec::Renders(ret)) => {
                 let [(v, _)] = args else {
-                    return unsupported("a rendering of other than one value", line);
+                    return internal("a rendering of other than one value", line);
                 };
                 let ty = self.core_ty(v, &Type::Int);
                 self.core_val(m, b, v, &ty, line)?;
@@ -13129,7 +13136,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // receiver in place at its address.
             Some(Spec::Rebuilds) => {
                 let [(Val::Name(x), _), rest @ ..] = args else {
-                    return unsupported("a rebuild of no named receiver", line);
+                    return internal("a rebuild of no named receiver", line);
                 };
                 let aty = body.names[x.index()].ty.clone();
                 self.core_addr_of(b, *x, line)?;
@@ -13152,7 +13159,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         |g| matches!(g, Guard::Span(vyrn_frontend::core::Place::Name(p), v, _) if p == x && v == i),
                     )
                     .map(|c| self.row(m, b, c)),
-                    _ => unsupported("a runtime check the core did not state", line),
+                    _ => internal("a runtime check the core did not state", line),
                 };
                 return self.lanes(m, b, callee, args, span, line);
             }
@@ -13165,7 +13172,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // receiver in place at its address.
             Some(Spec::Removes) => {
                 let [(Val::Name(x), _), rest @ ..] = args else {
-                    return unsupported("a removal from no named receiver", line);
+                    return internal("a removal from no named receiver", line);
                 };
                 let aty = body.names[x.index()].ty.clone();
                 let slot = b.local(ValType::I32);
@@ -13175,7 +13182,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Some(Spec::Finds) => {
                 let [(mv, _), (kv, _)] = args else {
-                    return unsupported(&format!("`{callee}` at this arity"), line);
+                    return internal(&format!("`{callee}` at this arity"), line);
                 };
                 let mty = self.core_ty(mv, &Type::Int);
                 self.core_val(m, b, mv, &mty, line)?;
@@ -13233,7 +13240,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 Some(elem) => self.stream_pull_at(m, b, elem, v, line),
                                 None => unsupported("a `pullAt` of no Option", line),
                             },
-                            _ => unsupported(&format!("`{callee}` with no result type"), line),
+                            _ => internal(&format!("`{callee}` with no result type"), line),
                         }
                     }
                     ("@keys", [(v, _)]) => {
@@ -13258,7 +13265,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 return self.logs(m, b, callee, args, line);
             }
             // A pull binds two names, and [`Fn_::core_stmts`] emits it.
-            Some(Spec::Pulls) => return unsupported("a pull apart from its loop head", line),
+            Some(Spec::Pulls) => return internal("a pull apart from its loop head", line),
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
@@ -13282,7 +13289,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         // built from a name checks from its row.
         if let Some(decl) = self.core_named(callee, kind) {
             let [(v, _)] = args else {
-                return unsupported(&format!("`{callee}` at this arity"), line);
+                return internal(&format!("`{callee}` at this arity"), line);
             };
             self.core_val(m, b, v, &decl.base, line)?;
             match (kind, v) {
@@ -13346,7 +13353,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let sig = match (ho, self.core_instance(callee, kind, solved)) {
                     (Some((f, targs, subst, bound)), _) => {
                         let Some(ordered) = ho_args(f, targets, args) else {
-                            return unsupported("a core call this walk does not read", line);
+                            return internal("a core call this walk does not read", line);
                         };
                         spliced = ordered;
                         self.cx.specialize(m, f, targs, subst, bound)?
@@ -13357,7 +13364,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         None if self.cx.skipped.contains(callee) => {
                             return unsupported(&format!("the call `{callee}`"), line);
                         }
-                        None => return unsupported("a core call this walk does not read", line),
+                        None => return internal("a core call this walk does not read", line),
                     },
                 };
                 (
@@ -13396,7 +13403,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let site = match (awaited, sig.waits) {
             (Some((k, c)), true) => Some((self.await_open(b, line)?, k, c)),
             (None, true) => {
-                return unsupported("a call into a waiting frame with no `await`", line);
+                return internal("a call into a waiting frame with no `await`", line);
             }
             _ => None,
         };
@@ -13420,7 +13427,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         if !matches!(s.cx.repr(p, line)?, Repr::Agg(_)) =>
                     {
                         let Some((Place::Local(l), ty)) = s.core_place(*n) else {
-                            return unsupported("a `modify` argument with no local", line);
+                            return internal("a `modify` argument with no local", line);
                         };
                         spilled.push(s.spill(b, l, &ty, line)?);
                     }
@@ -13512,7 +13519,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return self
                     .length_of(b, &bty, f, line)?
-                    .ok_or_else(|| gap("a length of no container", line));
+                    .ok_or_else(|| defect("a length of no container", line));
             }
         }
         let (ty, off) = self.core_addr(m, b, p, line)?;
@@ -13520,7 +13527,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Repr::Scalar(_) => b.ins(&self.cx.load(&ty, off.unwrap_or(0))),
             // No bytes to load: the address goes unread.
             Repr::Unit => b.ins(&Instruction::Drop),
-            Repr::Agg(_) => return unsupported("a read of a place this walk does not load", line),
+            Repr::Agg(_) => return internal("a read of a place this walk does not load", line),
         };
         Ok(ty)
     }
@@ -13557,7 +13564,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.replace_at(m, b, slot, aty, row, i, v, line)
             }
             ("@remove", [(k, _)]) => self.map_remove(m, b, slot, aty, k, line),
-            _ => unsupported(&format!("`{callee}` at this arity"), line),
+            _ => internal(&format!("`{callee}` at this arity"), line),
         }
     }
 
@@ -13575,7 +13582,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         match p {
             At::Name(n) => {
                 let Some((place, ty)) = self.core_place(*n) else {
-                    return unsupported("a core place with no storage", line);
+                    return internal("a core place with no storage", line);
                 };
                 match place {
                     // An aggregate in a local holds its address.
@@ -13594,7 +13601,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             At::Global(name) => {
                 let (place, ty) = self.global(name, line)?;
                 let Place::Static(at) = place else {
-                    return unsupported("module state that is not static", line);
+                    return internal("module state that is not static", line);
                 };
                 b.ins(&Instruction::I32Const(at as i32));
                 Ok((ty, None))
@@ -13903,7 +13910,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             site,
         } = &ss[i]
         else {
-            return unsupported("a core `if` row that is no `if`", 0);
+            return internal("a core `if` row that is no `if`", 0);
         };
         // A loop's exit. The pass makes up a two-way branch (`site: 0`) at the loop's
         // head whose else arm is one `break`, so this row is a conditional branch out
@@ -14272,13 +14279,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let info = &self.body().names[n.index()];
         let (ty, line) = (info.ty.clone(), info.line);
         let Some(flat) = self.cx.flat(&ty) else {
-            return unsupported("a value in locals of no flat type", line);
+            return internal("a value in locals of no flat type", line);
         };
         let first = flat.locals(b);
         match rhs {
             Rhs::Make(Ctor::Record(_, names), vs) => {
                 let Some(decl) = self.cx.fields(&ty) else {
-                    return unsupported("a record literal the row states", line);
+                    return internal("a record literal the row states", line);
                 };
                 for (i, f) in decl.iter().enumerate() {
                     let Some(at) = names.iter().position(|x| *x == f.name) else {
@@ -14293,10 +14300,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .core_ctor_name(rhs)
                     .and_then(|v| self.core_variant(&ty, v))
                 else {
-                    return unsupported("a variant the row states of no sum", line);
+                    return internal("a variant the row states of no sum", line);
                 };
                 let Some(vs) = arg_vals(args) else {
-                    return unsupported("a variant built from a place", line);
+                    return internal("a variant built from a place", line);
                 };
                 let mut filled = vec![false; flat.parts.len()];
                 filled[0] = true;
@@ -14317,7 +14324,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::LocalSet(first + slot as u32));
                 }
             }
-            _ => return unsupported("a value in locals this walk does not make", line),
+            _ => return internal("a value in locals this walk does not make", line),
         }
         self.core_bind(n, Place::Words(first), ty)
     }
@@ -14346,13 +14353,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
             },
         ) = (self.cx.flat(&ty), rhs)
         else {
-            return unsupported("a call in locals of no flat type", line);
+            return internal("a call in locals of no flat type", line);
         };
         self.words_wanted = true;
         let (sv, tg, rt) = (solved, targets, ret.as_ref());
         self.core_call(m, b, callee, *kind, sv, tg, args, rt, None, line)?;
         if std::mem::take(&mut self.words_wanted) {
-            return unsupported("a call in locals whose callee hands no parts over", line);
+            return internal("a call in locals whose callee hands no parts over", line);
         }
         let first = fl.locals(b);
         fl.set(b, first);
@@ -14362,10 +14369,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// Stores the [`Flat`] value `n` holds in locals at the address in local `a`.
     fn core_words_into(&self, b: &mut Frame, n: Name, a: u32, line: usize) -> Result<(), String> {
         let Some((Place::Words(first), ty)) = self.core_place(n) else {
-            return unsupported("a value in locals with no locals", line);
+            return internal("a value in locals with no locals", line);
         };
         let Some(flat) = self.cx.flat(&ty) else {
-            return unsupported("a value in locals of no flat type", line);
+            return internal("a value in locals of no flat type", line);
         };
         flat.store(self.cx, b, a, first);
         Ok(())
@@ -14375,7 +14382,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// parts at its address.
     fn core_words_out(&mut self, b: &mut Frame, n: Name, line: usize) -> Result<(), String> {
         let (Ret::Words(fl), Some(out)) = (self.ret.clone(), self.words) else {
-            return unsupported("a result in locals with no locals", line);
+            return internal("a result in locals with no locals", line);
         };
         match self.core_place(n) {
             Some((Place::Words(w), _)) => {
@@ -14407,7 +14414,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let (off, fty) = self.field_of(ty, f, line)?;
         let part = (self.cx.flat(ty)).and_then(|fl| fl.parts.iter().position(|p| p.0 == off));
         let Some(i) = part else {
-            return unsupported("a field of a value in locals that is no part", line);
+            return internal("a field of a value in locals that is no part", line);
         };
         b.ins(&Instruction::LocalGet(first + i as u32));
         Ok(thunk_of(fty))
@@ -14438,7 +14445,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ) -> Result<(), String> {
         if let Rhs::Make(Ctor::Closure(t), vs) = rhs {
             let Some((sig_ty, target)) = self.core_closure(ty, t, vs) else {
-                return unsupported("a function value this walk does not make", line);
+                return internal("a function value this walk does not make", line);
             };
             return self.fnval_into(m, b, dest, &sig_ty, target, vs, line);
         }
@@ -14447,7 +14454,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if let Rhs::Prim(Op::Closure(key), vs, _) = rhs {
             let sig_ty = crate::normalize_fn_sig(&self.cx.sub(ty), &self.cx.types);
             let Some(at) = self.literal(key) else {
-                return unsupported("a lambda this walk does not find", line);
+                return internal("a lambda this walk does not find", line);
             };
             let target = self.lift_stored(m, key, at, &sig_ty)?;
             return self.fnval_into(m, b, dest, &sig_ty, target, vs, line);
@@ -14461,10 +14468,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .core_ctor_name(rhs)
                     .and_then(|v| self.core_variant(ty, v))
                 else {
-                    return unsupported("a variant the row states of no sum", line);
+                    return internal("a variant the row states of no sum", line);
                 };
                 let Some(vs) = arg_vals(args) else {
-                    return unsupported("a variant built from a place", line);
+                    return internal("a variant built from a place", line);
                 };
                 let vs: Vec<Val> = vs.into_iter().map(|(v, _)| v).collect();
                 let parts = &vs;
@@ -14475,9 +14482,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let decl = self
                     .cx
                     .fields(ty)
-                    .ok_or_else(|| gap("a record literal the row states", line))?;
+                    .ok_or_else(|| defect("a record literal the row states", line))?;
                 let Repr::Agg(l) = self.cx.repr(ty, line)? else {
-                    return unsupported("a record literal the row states", line);
+                    return internal("a record literal the row states", line);
                 };
                 let mut order = Vec::new();
                 for f in decl.iter() {
@@ -14505,7 +14512,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.sa_into(m, b, dest, ty, &inner, n, parts, line)?;
                     dest.addr(b, 0);
                 }
-                _ => return unsupported("an array literal the row does not place", line),
+                _ => return internal("an array literal the row does not place", line),
             },
             Rhs::Make(Ctor::Map, vs) => {
                 let parts = vs;
@@ -14514,14 +14521,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Rhs::Make(Ctor::Try(name), vs) => {
                 let [v] = vs.as_slice() else {
-                    return unsupported(&format!("`{name}?` at this arity"), line);
+                    return internal(&format!("`{name}?` at this arity"), line);
                 };
                 let operand = |s: &mut Self, m: &mut Log, b: &mut Frame, base: &Type| {
                     s.core_val(m, b, v, base, line)
                 };
                 self.try_construct(m, b, name, line, operand, |_, _| dest)?;
             }
-            _ => return unsupported("a made layout this walk does not build", line),
+            _ => return internal("a made layout this walk does not build", line),
         }
         // This walk writes the in-place build's bytes itself.
         self.dest_used = false;
@@ -15249,7 +15256,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// The local holding the caller's out-pointer.
     fn core_out(&self, line: usize) -> Result<u32, String> {
         self.dest
-            .ok_or_else(|| gap("an aggregate result with no out-pointer", line))
+            .ok_or_else(|| defect("an aggregate result with no out-pointer", line))
     }
 
     fn core_stream_elem(&self, n: Name) -> Option<Type> {
@@ -15282,7 +15289,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// local holds.
     fn core_addr_of(&self, b: &mut Frame, n: Name, line: usize) -> Result<(), String> {
         let Some((place, _)) = self.core_place(n) else {
-            return unsupported("a core name with no place", line);
+            return internal("a core name with no place", line);
         };
         match place {
             Place::Local(l) => {
@@ -15291,7 +15298,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Place::Slot(_) | Place::Static(_) => {
                 place.addr(b, 0);
             }
-            Place::Words(_) => return unsupported("the address of a value in locals", line),
+            Place::Words(_) => return internal("the address of a value in locals", line),
         }
         Ok(())
     }
@@ -15615,7 +15622,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let Some(k) = self.core_w.checks.iter().rposition(|(c, _)| {
                         matches!(&c.guard, Guard::NonZero(d) | Guard::Shift(d, _) if d == r)
                     }) else {
-                        return unsupported("a runtime check the core did not state", line);
+                        return internal("a runtime check the core did not state", line);
                     };
                     // A signed quotient's row follows its divisor's.
                     let quotient = |c: &Check| matches!(&c.guard, Guard::NoOverflow(x, d, _) if x == l && d == r);
@@ -15634,7 +15641,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 self.bin_ins(m, b, *o, &opty, &lt, rows, line)
             }
-            _ => unsupported("an operator of this arity", line),
+            _ => internal("an operator of this arity", line),
         }
     }
 
@@ -15681,7 +15688,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     return Ok(());
                 }
                 let Some((place, ty)) = self.core_place(*n) else {
-                    return unsupported("a core name with no place", line);
+                    return internal("a core name with no place", line);
                 };
                 match place {
                     Place::Local(l) => {
@@ -15690,7 +15697,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     // A layout pushes its address, as the `Expr::Var` arm does.
                     _ if matches!(self.cx.repr(&ty, line)?, Repr::Agg(_))
                         && place.addr(b, 0).is_some() => {}
-                    _ => return unsupported("a core name that is not a local", line),
+                    _ => return internal("a core name that is not a local", line),
                 }
                 ty
             }
@@ -15718,7 +15725,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.hole(at.0);
                     Type::Str
                 }
-                Lit::Opaque(_) => return unsupported("a value the row does not name", line),
+                Lit::Opaque(_) => return internal("a value the row does not name", line),
             },
         };
         self.coerce(m, b, &got, want, line)
@@ -16952,7 +16959,7 @@ fn core_check(w: &mut Walked, line: usize, hit: impl Fn(&Guard) -> bool) -> Resu
             *ran = true;
             Ok(c.clone())
         }
-        None => unsupported("a runtime check the core did not state", line),
+        None => internal("a runtime check the core did not state", line),
     }
 }
 
