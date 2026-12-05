@@ -1345,8 +1345,8 @@ pub enum RtWord {
 
 /// Declares the `std/runtime` functions the emitter calls by name: each by the name the module
 /// declares it under, with the wasm signature the emitter calls it with. The loader keeps each
-/// one in every program, whatever the program spells ([`drop_unreached`]); the emitter reserves
-/// an index per row and checks the declared signature against it.
+/// one in every program it emits, whatever the program spells ([`drop_unreached`]); the
+/// emitter reserves an index per row and checks the declared signature against it.
 macro_rules! runtime_calls {
     ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*);)*) => {
         /// Every row: the name, the parameters and the results.
@@ -7467,7 +7467,7 @@ fn link(
     }
     match &opts.nest.gen {
         Some(gen) => keep_reached(&mut program, gen, in_std(root_key, opts)),
-        None => drop_unreached(&mut program, lazy, named, &generators),
+        None => drop_unreached(&mut program, lazy, named, &generators, !std_given(opts)),
     }
     program.number();
     Ok(program)
@@ -7726,7 +7726,10 @@ fn parse_reached(
         names.extend(imported.filter(|n| !generators.contains(*n)));
     }
     names.append(&mut tested);
-    names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n));
+    // The emitter's calls reach only where a module is emitted.
+    if !std_given(opts) {
+        names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n));
+    }
     // A call the engine adds names a runtime function by its reserved
     // spelling, which the link gives it after this walk.
     if opts.nest.gen.is_some() {
@@ -7878,8 +7881,8 @@ fn called_by_name(name: &str) -> bool {
 /// The modules whose unreached functions, tests and benches the link drops:
 /// every `std/` module but the root and a module this load writes the rows of
 /// ([`writes`]). A runtime module keeps the functions the emitter and the
-/// desugars call by name ([`called_by_name`]), and `std/runtime` what
-/// [`RUNTIME_CALLS`] names.
+/// desugars call by name ([`called_by_name`]), and `std/runtime`, in a load
+/// that emits, what [`RUNTIME_CALLS`] names.
 /// Std checks each of its bodies as the root of its own load
 /// (`tests/std_suite.rs`, the corpus), and a body no root reaches adds no
 /// verdict to another program's.
@@ -7900,8 +7903,9 @@ fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> HashS
 /// Drops each function of a `lazy` module that no root reaches by name
 /// ([`reached`]), and every test and bench of a `lazy` module.
 /// The roots are every other module's functions, tests, benches and imported
-/// names, `named`, every module-state initializer and `where` predicate, and
-/// each `extern` and `export extern` function, which a host enters by name. A
+/// names, `named`, every module-state initializer and `where` predicate, each
+/// [`RUNTIME_CALLS`] row where the load is `emitted`, and each `extern` and
+/// `export extern` function, which a host enters by name. A
 /// method call `x.f()` arrives as a call named `f`, and the linked namespace is
 /// flat, so a name reaches the one function it can mean.
 ///
@@ -7913,13 +7917,14 @@ fn drop_unreached(
     lazy: &HashSet<String>,
     named: Vec<String>,
     generators: &HashSet<String>,
+    emitted: bool,
 ) {
     if lazy.is_empty() {
         return;
     }
     let is_lazy = |m: &Option<String>| m.as_ref().is_some_and(|k| lazy.contains(k));
     program.lazy = Some(std::sync::Arc::new(lazy.iter().cloned().collect()));
-    let calls: Vec<String> = (RUNTIME_CALLS.iter())
+    let calls: Vec<String> = (RUNTIME_CALLS.iter().filter(|_| emitted))
         .map(|(n, ..)| format!("{RUNTIME_PREFIX}{n}"))
         .collect();
     // A gen fn runs only in its own load, an import line's or a toJson's
