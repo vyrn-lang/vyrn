@@ -936,7 +936,7 @@ const EXE_TAG: &str = "exe2";
 const EXE_HASH: &str = "sha256mib:";
 
 /// The executable part of [`compiler_identity`]: the hash of its bytes. A
-/// record in the generator cache's directory vouches for the hash under the
+/// record in the generator cache's `exe/` directory vouches for the hash under the
 /// executable's settled stamp, which a stat takes before the read, as for a
 /// generator input. A young executable has no stamp and hashes on every run;
 /// both runs name one build alike. `VYRN_NO_GEN_CACHE` leaves the record
@@ -947,8 +947,9 @@ fn executable_id(exe: &std::path::Path) -> String {
         let seed = format!("{EXE_TAG}\0{}\0{}", exe.display(), s.0);
         format!("exe-{}", crate::hash::sha256_hex(seed.as_bytes()))
     });
+    let records = crate::manifest::gen_cache_dir().join("exe");
     let recorded = key.as_deref().and_then(|k| {
-        let text = crate::manifest::gen_cache_get(k)?;
+        let text = std::fs::read_to_string(records.join(k)).ok()?;
         exe_record_hash(k, &text).map(str::to_string)
     });
     if let Some(hash) = recorded {
@@ -959,7 +960,8 @@ fn executable_id(exe: &std::path::Path) -> String {
     };
     let hash = format!("{EXE_HASH}{}", chunked_hash(&bytes));
     if let Some(k) = &key {
-        crate::manifest::gen_cache_put(k, &exe_record(k, &hash));
+        let _ = std::fs::create_dir_all(&records);
+        let _ = crate::manifest::write_whole(&records.join(k), exe_record(k, &hash).as_bytes());
     }
     hash
 }

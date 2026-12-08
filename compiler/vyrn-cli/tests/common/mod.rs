@@ -299,6 +299,23 @@ pub fn examples_dir() -> PathBuf {
         .unwrap()
 }
 
+/// The build directories in generator cache `cache`: those that hold
+/// `manifest::BUILD_MARK`. None before a run writes one.
+pub fn build_caches(cache: &Path) -> Vec<PathBuf> {
+    (std::fs::read_dir(cache).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.join(vyrn_frontend::manifest::BUILD_MARK).is_file())
+        .collect()
+}
+
+/// The one build directory a run left in `cache`: every run of one test uses
+/// one binary.
+pub fn build_cache(cache: &Path) -> PathBuf {
+    let dirs = build_caches(cache);
+    assert_eq!(dirs.len(), 1, "one build directory in {}", cache.display());
+    dirs[0].clone()
+}
+
 pub fn vyrn() -> Command {
     Command::new(env!("CARGO_BIN_EXE_vyrn"))
 }

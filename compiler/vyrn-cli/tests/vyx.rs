@@ -2,6 +2,8 @@
 //! through the `vyrn` binary. Generation runs with the cache disabled so a stale entry
 //! never masks a regression.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1100,18 +1102,17 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
         String::from_utf8_lossy(&out.stdout).to_string()
     };
     // Each generation entry's name and mtime, so a rewrite shows. Files only: the
-    // `wasm/` directory is the compiled engine's store, not a generation, an
-    // `exe-` record names the binary, written once its stamp settles, and an
-    // `interface-`, `rows-` or `closed-` entry is a std module's interface,
-    // rows or closed functions.
+    // `wasm/` directory is the compiled engine's store, not a generation, the
+    // build mark says when the build last ran, and an `interface-`, `rows-` or
+    // `closed-` entry is a std module's interface, rows or closed functions.
     let stamp = |cache: &Path| -> Vec<(String, std::time::SystemTime)> {
-        let mut v: Vec<_> = std::fs::read_dir(cache)
+        let mut v: Vec<_> = std::fs::read_dir(common::build_cache(cache))
             .unwrap()
             .filter(|e| {
                 e.as_ref().is_ok_and(|e| {
                     let name = e.file_name().to_string_lossy().to_string();
                     e.file_type().is_ok_and(|t| t.is_file())
-                        && !name.starts_with("exe-")
+                        && name != vyrn_frontend::manifest::BUILD_MARK
                         && !name.starts_with("interface-")
                         && !name.starts_with("rows-")
                         && !name.starts_with("closed-")
