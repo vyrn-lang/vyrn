@@ -3278,7 +3278,7 @@ pub struct DocExport {
     /// 1-based declaration line, the sort key.
     pub line: usize,
     /// The rendered signature: `fn route(req: Request) -> Response`,
-    /// `type Paste = { .. }`, `protocol Show { fn show(self) -> String }`.
+    /// `type Paste = { .. }`, `protocol Show { fn toString(self) -> String }`.
     pub signature: String,
     /// The declaration's `///` documentation (markdown), verbatim.
     pub doc: Option<String>,

@@ -555,9 +555,9 @@ fn an_impl_head_diagnostic_squiggles_the_impl_keyword() {
     let uri = "file:///impl/head.vyrn";
     let src = "\
 type Age = Int64 where value >= 0
-protocol Show { fn show(self) -> String }
+protocol Show { fn toString(self) -> String }
 impl Show for Age {
-    fn show(self) -> String { return \"age\" }
+    fn toString(self) -> String { return \"age\" }
 }
 fn main() -> Int64 { return 0 }
 ";

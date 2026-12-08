@@ -627,7 +627,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 
 | Protocol | Members | Effect |
 |---|---|---|
-| `Show` | `fn show(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it, and its `x.show()` is `x.toString()`. |
+| `Show` | `fn toString(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it. |
 | `Copy` | `fn copy(self) -> Copied where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
 | `Owned` | `fn release(consume self)` | Says how the type is released. A self-referring type must declare it. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |

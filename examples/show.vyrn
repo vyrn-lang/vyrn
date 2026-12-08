@@ -3,13 +3,13 @@
 import { print } from "std/io"
 
 protocol Show {
-    fn show(self) -> String
+    fn toString(self) -> String
 }
 
 type Point = { x: Int64, y: Int64 }
 
 impl Show for Point {
-    fn show(self) -> String { return "(\{self.x}, \{self.y})" }
+    fn toString(self) -> String { return "(\{self.x}, \{self.y})" }
 }
 
 fn tag(parts: Array<String>, values: Array<Value>) -> String {

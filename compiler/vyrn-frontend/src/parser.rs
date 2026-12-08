@@ -3607,7 +3607,7 @@ mod tests {
     fn parse_numbers_each_unit_once_from_one() {
         let p = parse_src(
             r#"type P = { x: Int64 }
-impl Show for P { fn show(self) -> String { "p" } }
+impl Show for P { fn toString(self) -> String { "p" } }
 fn main() -> Int64 {
   let mut a = [1, 2]
   a[0] = a[0] + 1

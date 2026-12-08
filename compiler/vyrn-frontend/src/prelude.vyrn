@@ -294,7 +294,7 @@ protocol Owned {
 protocol MustUse {}
 
 protocol Show {
-    fn show(self) -> String
+    fn toString(self) -> String
 }
 
 protocol Hashable {

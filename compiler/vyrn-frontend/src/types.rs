@@ -130,7 +130,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     })
 }
 
-/// The flattened name of an `impl` method, e.g. `Show$Int64$show`. `$` is no
+/// The flattened name of an `impl` method, e.g. `Show$Int64$toString`. `$` is no
 /// identifier character, so no source spells one. A type key may hold `$`
 /// (`Copy$json$Json$copy`); a protocol or method name never does, so the first
 /// and the last `$` delimit the key.

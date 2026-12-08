@@ -1,7 +1,7 @@
-protocol Show { fn show(self) -> String }
+protocol Show { fn toString(self) -> String }
 type P = { x: Int64 }
 impl Show for P {
-    fn show(self) -> String { return "p" }
+    fn toString(self) -> String { return "p" }
 }
 fn main() -> Int64 { let p = P { x: 1 }
     print(p)

@@ -41,7 +41,7 @@ export type Shape = { width: Int64, height: Int64 }
 /// Things that can render themselves to a `String`.
 export protocol Show {
     /// The one-line form — for a log line or a table cell.
-    fn show(self) -> String
+    fn toString(self) -> String
 
     fn debug(self) -> String
 }
@@ -102,12 +102,12 @@ unclosed fence on purpose
 ## Show
 
 ```vyrn
-protocol Show { fn show(self) -> String; fn debug(self) -> String }
+protocol Show { fn toString(self) -> String; fn debug(self) -> String }
 ```
 
 Things that can render themselves to a `String`.
 
-### `fn show(self) -> String`
+### `fn toString(self) -> String`
 
 The one-line form — for a log line or a table cell.
 

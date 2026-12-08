@@ -331,7 +331,7 @@ impl Role {
         PROTOCOLS[self as usize].name
     }
 
-    /// The name of its `i`th member, in declaration order: `Show`'s 0 is `show`.
+    /// The name of its `i`th member, in declaration order: `Show`'s 0 is `toString`.
     pub fn member(self, i: usize) -> &'static str {
         PROTOCOLS[self as usize].members[i].name
     }
@@ -1797,7 +1797,7 @@ pub fn rebuilds(name: &str) -> bool {
 /// Whether `value(arg)` boxes a copy of `arg` rather than `arg` itself: a
 /// String read out of a place some other name owns (#512). A temporary is
 /// the box's to take. `string` is whether the box is `StrVal` of `arg`
-/// itself; a type that renders by `show` boxes the fresh String its render
+/// itself; a type that renders by `toString` boxes the fresh String its render
 /// returns.
 pub fn boxes_a_copy(arg: &Expr, string: bool) -> bool {
     string && crate::project::is_place_read(arg)
