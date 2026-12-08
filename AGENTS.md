@@ -123,7 +123,7 @@ Local tests run in the release profile under `cargo nextest`: one build profile 
 
 Set `CARGO_PROFILE_RELEASE_INCREMENTAL=true` for every local cargo command. Measured on 2026-09-25, a one-line edit to `direct.rs` rebuilds in 14 s instead of 42 s; the first build fills the cache in 74 s. The compiler's output is the same, so the manifest and the pins hold. For a claim about the compiler's own speed, build without it, because incremental code runs slower. Clearing the variable alone does not rebuild a target built incrementally (a build then finishes in 0.10 s), so first run `cargo clean --release -p vyrn-frontend -p vyrn-lower -p vyrn-codegen -p vyrn-cli -p vyrn-syntax`.
 
-The short list, run once at the tip, from `compiler/`:
+The short list, from `compiler/`. CI runs all of it; a track runs the local part below:
 ```
 cargo fmt --all --check
 cargo fmt --manifest-path vyrn-lsp/Cargo.toml --check
@@ -140,6 +140,7 @@ sh ../scripts/check-corpus.sh <main's tree> <out-base>
 sh ../scripts/check-corpus.sh .. <out-head>
 diff -r <out-base> <out-head>
 ```
+A track runs the local part once at the tip: the two fmt lines, the build, the workspace line, the ignored line under `VYRN_PIN=write VYRN_WASM_MANIFEST=write` (read every pin line it moves, and commit it), and the corpus diff, which CI does not run. CI runs the rest on the pull request, on its own runners: `vyrn-play`, the `allocs` lines and the additions below. A track still regenerates and commits `docs/api` after a `std/` change, because CI only checks it. A track runs one of those locally only when it is the slice's licence, such as a measured allocation or speed claim, or when CI failed it. The `allocs` lines build the compiler twice more, and three tracks share two build slots (decided 2026-12-08 by the user).
 The workspace line runs every crate's tests, not only the CLI's: CI does, and a slice that ran `-p vyrn-cli` alone missed 38 failures in `vyrn-frontend` and `vyrn-play` (#545). CI does not run `coredrive`; with one walk it runs unsharded in about 150 s.
 `shapesweep` generates every ownership shape of a store, a read and a removal and runs each accepted one under the free audit on both engines. Measured on 2026-10-08 with other tracks building: 135 s and 144 s on 12 threads, 231 s at the worst load. Its second test generates the fn-value family: four values and a waiting function, `read` or `consume` at each of one to three hops, and sixteen uses by the last holder. Measured on 2026-11-14: 1120 shapes in 109 s alone on 12 threads, and in 205 s beside the other ignored suites. The failures are held to `tests/pins/shapesweep-known.tsv` and `tests/pins/fnsweep-known.tsv`. A failure the list does not name fails the gate. `VYRN_PIN=write` deletes the rows that no longer fail and refuses to add one.
 `verdicts` builds every example to wasm once more, as an oracle build, and fails where a check verdict `vyrn emit-lowered` prints differs from the module's `vyrn:sites` row. Measured on 2026-10-11: 33 s.
@@ -161,7 +162,7 @@ Add what the change touches:
 
 Per commit, run only the build and the census that commit moves; re-pin with `git commit --fixup` and `GIT_SEQUENCE_EDITOR=true git rebase --autosquash <base>`.
 
-A pin is data a gate writes: a file in `compiler/vyrn-cli/tests/pins/`, including the wasm manifest `wasm-sha256.tsv`. Never merge one by hand. `.gitattributes` marks the pin files `merge=pin`, so with `git config merge.pin.driver true` a rebase keeps the current side and does not stop. Then run the gates with `VYRN_PIN=write` and `VYRN_WASM_MANIFEST=write`, read every line the diff moves, and commit it. A new shape is a new file, and conflicts with nothing. A rebase with no code conflict runs the short list once, at the tip.
+A pin is data a gate writes: a file in `compiler/vyrn-cli/tests/pins/`, including the wasm manifest `wasm-sha256.tsv`. Never merge one by hand. `.gitattributes` marks the pin files `merge=pin`, so with `git config merge.pin.driver true` a rebase keeps the current side and does not stop. Then run the gates with `VYRN_PIN=write` and `VYRN_WASM_MANIFEST=write`, read every line the diff moves, and commit it. A new shape is a new file, and conflicts with nothing. A rebase with no code conflict runs the local part once, at the tip.
 
 The full list is CI's: every job in `.github/workflows/ci.yml` and `site.yml`. The lead pushes the branch, opens a pull request against main, and merges it with a merge commit when CI is green. A branch built on another opens against that branch and is retargeted when it merges.
 
