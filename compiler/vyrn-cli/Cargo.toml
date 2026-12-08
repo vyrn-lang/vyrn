@@ -63,6 +63,8 @@ vyrn-syntax = { path = "../vyrn-syntax" }
 # build. `tests/compiler_scaling.rs` and `scripts/check-allocs.sh` need it.
 [features]
 allocs = ["vyrn-frontend/allocs"]
+# `tests/guardmut.rs` needs it: one run disables one refusal guard.
+guardmut = ["vyrn-frontend/guardmut"]
 
 # The host the compiled route runs in, and nothing else (see src/lib.rs).
 # `vyrn-frontend` dev-depends on it so its tests run a program the way the

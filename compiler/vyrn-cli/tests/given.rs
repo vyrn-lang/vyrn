@@ -23,6 +23,7 @@ use vyrn_frontend::movecheck::{declare, Host};
 use vyrn_frontend::session::Session;
 
 mod common;
+use common::roots_in;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -30,18 +31,6 @@ fn repo_root() -> PathBuf {
 
 fn slash(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
-}
-
-/// Every `.vyrn` file under `dir`, recursively, but a build's `target/`.
-fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).expect("a corpus directory reads") {
-        let p = e.expect("an entry reads").path();
-        if p.is_dir() && !p.ends_with("target") {
-            roots_in(&p, out);
-        } else if p.extension().is_some_and(|x| x == "vyrn") {
-            out.push(p);
-        }
-    }
 }
 
 /// The options `vyrn check` loads `path` with, in `session` where one is given.

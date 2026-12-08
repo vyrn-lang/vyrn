@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use vyrn_lower::verdict::{Cause, Form, Scalar, Trap, Unfit};
 
 mod common;
+use common::roots_in;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -20,18 +21,6 @@ fn repo_root() -> PathBuf {
 
 fn slash(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
-}
-
-/// Every `.vyrn` file under `dir`, recursively, but a build's `target/`.
-fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).expect("a corpus directory reads") {
-        let p = e.expect("an entry reads").path();
-        if p.is_dir() && !p.ends_with("target") {
-            roots_in(&p, out);
-        } else if p.extension().is_some_and(|x| x == "vyrn") {
-            out.push(p);
-        }
-    }
 }
 
 /// One census row and its count keys: the trap-free kind and the kernel

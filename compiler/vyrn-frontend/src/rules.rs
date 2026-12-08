@@ -188,6 +188,48 @@ macro_rules! refuse {
 }
 pub(crate) use refuse;
 
+/// `$cond`, the condition that decides a refusal. `$name` is the rule row
+/// it decides, with a suffix where one row has several guards. Under the
+/// `guardmut` feature it also asks `guard_holds`, so `tests/guardmut.rs`
+/// can disable one guard per run.
+#[cfg(not(feature = "guardmut"))]
+#[macro_export]
+macro_rules! guard {
+    ($name:ident, $cond:expr) => {
+        $cond
+    };
+}
+
+/// `$cond`, the condition that decides a refusal, and `guard_holds` of
+/// `$name` when it holds.
+#[cfg(feature = "guardmut")]
+#[macro_export]
+macro_rules! guard {
+    ($name:ident, $cond:expr) => {
+        ($cond) && $crate::rules::guard_holds(stringify!($name))
+    };
+}
+
+/// Whether the guard `name`, whose condition holds, still refuses: `false`
+/// when `VYRN_GUARD_MUTE` is `name`. A guard that refuses appends its name
+/// to the file `VYRN_GUARD_LOG` names.
+#[cfg(feature = "guardmut")]
+pub fn guard_holds(name: &str) -> bool {
+    use std::io::Write;
+    if std::env::var("VYRN_GUARD_MUTE").is_ok_and(|m| m == name) {
+        return false;
+    }
+    if let Some(log) = std::env::var_os("VYRN_GUARD_LOG") {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .expect("the guard log opens");
+        writeln!(f, "{name}").expect("the guard log takes a line");
+    }
+    true
+}
+
 rules! {
     RedefinesBuiltinType { name } "cannot redefine built-in type `{name}`";
     TypeDefinedTwice { name } "type `{name}` defined twice";
