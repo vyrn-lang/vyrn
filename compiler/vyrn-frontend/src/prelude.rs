@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 mod built_in;
 #[rustfmt::skip]
 pub mod layouts;
+mod methods;
 mod protocols;
 mod resizes;
 
@@ -413,8 +414,6 @@ pub enum Shape {
     Str,
     /// A number or a `Bool`.
     Scalar,
-    Stream,
-    Logger,
     Record,
     Enum,
 }
@@ -430,8 +429,6 @@ impl Shape {
             Type::Map(..) => Shape::Map,
             Type::Str => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
-            Type::Stream(_) => Shape::Stream,
-            Type::Logger => Shape::Logger,
             Type::Record(_) => Shape::Record,
             Type::Enum(_) => Shape::Enum,
             _ => return None,
@@ -659,10 +656,6 @@ impl Builtin {
             ..self
         }
     }
-    /// Offers a free function in completion on `on`, with no method spelling.
-    fn method_on(self, on: &'static [Shape]) -> Self {
-        Builtin { on, ..self }
-    }
     fn spec(self, s: Spec) -> Self {
         Builtin {
             spec: Some(s),
@@ -780,11 +773,7 @@ fn table() -> Vec<Builtin> {
     // A method on a number that is one instruction at each admitted type.
     // Narrower integers are left out: they live in an `i32` that `clz` would
     // count from bit 31.
-    let unary = |n, m, admits| {
-        b(n).takes(&[1], takes_none)
-            .method(m, &[Scalar])
-            .spec(Spec::Unary(admits))
-    };
+    let unary = |n, admits| b(n).takes(&[1], takes_none).spec(Spec::Unary(admits));
     let ints = vec![i32_.clone(), u32_(), Int, u64_()];
     let (f4, d2) = (Type::F32x4, Type::F64x2);
     // A vector row the checker types alone, in the vector surface's words.
@@ -830,7 +819,7 @@ fn table() -> Vec<Builtin> {
         )
     };
     let code = || Type::Named("Code".to_string());
-    let level = |name, method| {
+    let level = |name| {
         b(name)
             .sig(row(
                 name,
@@ -839,12 +828,8 @@ fn table() -> Vec<Builtin> {
                 Unit,
                 &[],
             ))
-            .method(method, &[Logger])
             .spec(Spec::Logs)
             .effect(WriteOutput)
-            .hover(&format!(
-                "{method}(logger, message) -> Unit \u{2014} log at {method} level"
-            ))
     };
     let mut rows = vec![
         // The pushed value goes into the array. The receiver is `read` because
@@ -857,9 +842,9 @@ fn table() -> Vec<Builtin> {
                 arr(t()),
                 &[],
             ))
-            .method("push", &[Array, SmallArray])
             .spec(Spec::Rebuilds)
-            .hover("array.push(value) -> Array<T> \u{2014} append to a growable array; a statement writes the result back through the receiver"),
+            .method("push", &[SmallArray])
+            .hover("smallArray.push(value) -> SmallArray<T, N> \u{2014} append; a statement writes the result back through the receiver"),
         // The builtin containers' `place at` / `place atSet`. The body names no
         // type, so one pair serves every container and each backend types
         // [`ELEM`] itself; the `Unit` types are inert. `xs[i]` is `@at` too, and
@@ -884,9 +869,9 @@ fn table() -> Vec<Builtin> {
         // `modify`: both write the array back, so the binding must be `mut`.
         b("@pop").takes(&[1], takes_none)
             .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[]))
-            .method("pop", &[Array, SmallArray])
             .spec(Spec::Removes)
-            .hover("array.pop() -> Option<T> \u{2014} remove and return the last element (None if empty)"),
+            .method("pop", &[SmallArray])
+            .hover("smallArray.pop() -> Option<T> \u{2014} remove and return the last element (None if empty)"),
         b("@swapRemove")
             .takes(&[2], |_, _, got| rule!(SwapRemoveArity, got = got.saturating_sub(1)))
             .sig(row(
@@ -896,9 +881,9 @@ fn table() -> Vec<Builtin> {
                 t(),
                 &[],
             ))
-            .method("swapRemove", &[Array, SmallArray])
             .spec(Spec::Removes)
-            .hover("array.swapRemove(index) -> T \u{2014} O(1) unordered remove: move the last element into the slot")
+            .method("swapRemove", &[SmallArray])
+            .hover("smallArray.swapRemove(index) -> T \u{2014} O(1) unordered remove: move the last element into the slot")
             .indexes(Indexes::Element),
         b("@replace")
             .takes(&[3], |n, _, got| takes_two(n, 0, got.saturating_sub(1)))
@@ -909,8 +894,8 @@ fn table() -> Vec<Builtin> {
                 t(),
                 &[],
             ))
-            .method("replace", &[Array])
             .spec(Spec::Removes)
+            .method("replace", &[ArrayN, SmallArray])
             .hover("array.replace(index, value) -> T \u{2014} store value at index and return the element it held")
             .indexes(Indexes::Element),
         // Rebuilds like `push`: the result carries the possibly reallocated
@@ -924,17 +909,13 @@ fn table() -> Vec<Builtin> {
                 arr(t()),
                 &[],
             ))
-            .method("reserve", &[Array])
-            .spec(Spec::Rebuilds)
-            .hover("array.reserve(n) -> Array<T> \u{2014} make room for n more elements ahead of time, so a known-size build is one allocation"),
+            .spec(Spec::Rebuilds),
         // `clear` releases each element and keeps the buffer for the next fill.
         // `append` moves its argument's elements in, and `copyFrom` overwrites
         // the receiver's with copies of its argument's, reusing the buffer.
         b("@clear")
             .sig(row("@clear", &["T"], &[("self", Read, arr(t()))], arr(t()), &[]))
-            .method("clear", &[Array])
-            .spec(Spec::Rebuilds)
-            .hover("array.clear() -> Array<T> \u{2014} release every element and set the length to zero, keeping the buffer for the next fill"),
+            .spec(Spec::Rebuilds),
         b("@append")
             .sig(row(
                 "@append",
@@ -943,9 +924,7 @@ fn table() -> Vec<Builtin> {
                 arr(t()),
                 &[],
             ))
-            .method("append", &[Array])
-            .spec(Spec::Rebuilds)
-            .hover("array.append(other) -> Array<T> \u{2014} move every element of `other` on, in order; `other.copy()` keeps the original"),
+            .spec(Spec::Rebuilds),
         b("@copyFrom")
             .sig(row(
                 "@copyFrom",
@@ -954,18 +933,14 @@ fn table() -> Vec<Builtin> {
                 arr(t()),
                 &[],
             ))
-            .method("copyFrom", &[Array])
-            .spec(Spec::Rebuilds)
-            .hover("array.copyFrom(src) -> Array<T> \u{2014} release the elements and refill the buffer with copies of `src`'s"),
+            .spec(Spec::Rebuilds),
         b("@toArray")
             .takes(&[1], takes_none)
             .method("toArray", &[SmallArray])
             .spec(Spec::Builds(arr(t())))
             .hover("smallArray.toArray() -> Array<T> \u{2014} copy a SmallArray's elements out to a growable Array"),
         b("@has")
-            .method("has", &[Map])
-            .spec(Spec::Finds)
-            .hover("map.has(key) -> Bool \u{2014} whether the map contains the key"),
+            .spec(Spec::Finds),
         // Shrinks the map in place, as `@pop` does an array.
         b("@remove")
             .sig(row(
@@ -982,9 +957,7 @@ fn table() -> Vec<Builtin> {
                 Bool,
                 &[],
             ))
-            .method("remove", &[Map])
-            .spec(Spec::Removes)
-            .hover("map.remove(key) -> Bool \u{2014} remove the entry (order-preserving); was it present?"),
+            .spec(Spec::Removes),
         // Copies the keys into a new buffer. `Array<K>`, not `Array<String>`,
         // so an Int64-keyed snapshot does not release its keys as Strings. `K`
         // is the row's own parameter name, which the core's result names too.
@@ -1000,9 +973,7 @@ fn table() -> Vec<Builtin> {
                 arr(k()),
                 &[],
             ))
-            .method("keys", &[Map])
-            .spec(Spec::Builds(arr(k())))
-            .hover("map.keys() -> Array<String> \u{2014} a snapshot of the keys, in insertion order"),
+            .spec(Spec::Builds(arr(k()))),
         // `Show` holds for a type the language renders and a type that declares
         // how it renders (`Checker::type_satisfies`). Both read and keep
         // nothing, so a temporary argument is the caller's to release.
@@ -1018,13 +989,11 @@ fn table() -> Vec<Builtin> {
             .hover("x.toString() -> String \u{2014} render a number, Bool, or String"),
         b("close")
             .sig(row("close", &["T"], &[("s", Consume, stm(t()))], Unit, &[]))
-            .spec(Spec::Effect(Unit))
-            .method_on(&[Stream])
-            .hover("close(stream) -> Unit \u{2014} discharge a stream's disposal obligation without consuming it"),
+            .spec(Spec::Effect(Unit)),
     ];
     // A seeded row is matched by name, so the unlexable `@info` keeps a user
     // `fn info(..)` from inheriting the log contract.
-    rows.extend(crate::ast::LOG_LEVELS.iter().map(|&l| level(l, &l[1..])));
+    rows.extend(crate::ast::LOG_LEVELS.iter().map(|&l| level(l)));
     rows.extend([
         // A deep copy of an owned heap value. Completion offers it where the
         // type owns heap by its shape; on a scalar it is the identity.
@@ -1047,9 +1016,7 @@ fn table() -> Vec<Builtin> {
                 Type::Map(Box::new(k()), Box::new(Int)),
                 &[],
             ))
-            .method("tally", &[])
-            .spec(Spec::Rebuilds)
-            .hover("map.tally(key, n) -> Map<String, Int64> \u{2014} insert-or-add on a count map, one probe"),
+            .spec(Spec::Rebuilds),
         // A hit compares the bytes in place; a miss builds the String key once
         // and traps on invalid UTF-8.
         b("@tallyBytes")
@@ -1064,9 +1031,7 @@ fn table() -> Vec<Builtin> {
                 Type::Map(Box::new(Str), Box::new(Int)),
                 &[],
             ))
-            .method("tallyBytes", &[])
-            .spec(Spec::Rebuilds)
-            .hover("map.tallyBytes(bytes, n) -> Map<String, Int64> \u{2014} tally keyed by raw bytes; the String is built and validated only on a miss"),
+            .spec(Spec::Rebuilds),
         // Value methods, not `F32x4.lane(v, k)`: a value-receiver method name is
         // a global default, and `min`/`max`/`abs` are `std/math` exports, so the
         // rest of the vector surface is on the type name. `anyTrue` and
@@ -1074,24 +1039,16 @@ fn table() -> Vec<Builtin> {
         // free.
         b("@lane")
             .takes(&[2], |_, _, got| rule!(LaneArity, got))
-            .method("lane", &[])
-            .spec(Spec::Lanes)
-            .hover("vector.lane(k) -> T \u{2014} read lane `k` of an `F32x4`, `I32x4`, `F64x2` or mask; `k` is a compile-time constant inside the width"),
+            .spec(Spec::Lanes),
         b("@replaceLane")
             .takes(&[3], |_, _, got| rule!(ReplaceLaneArity, got = got.saturating_sub(1)))
-            .method("replaceLane", &[])
-            .spec(Spec::Lanes)
-            .hover("vector.replaceLane(k, x) -> Vector \u{2014} the same vector with lane `k` set to `x`; `k` is a compile-time constant inside the width"),
+            .spec(Spec::Lanes),
         b("@anyTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1)))
-            .method("anyTrue", &[])
-            .spec(Spec::Lanes)
-            .hover("mask.anyTrue() -> Bool \u{2014} whether any lane of a comparison mask is set"),
+            .spec(Spec::Lanes),
         b("@allTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1)))
-            .method("allTrue", &[])
-            .spec(Spec::Lanes)
-            .hover("mask.allTrue() -> Bool \u{2014} whether every lane of a comparison mask is set"),
+            .spec(Spec::Lanes),
         ctor("F32x4", Type::Float32, f4.clone(), 4),
         ctor("I32x4", i32_.clone(), Type::I32x4, 4),
         ctor("F64x2", Float, d2.clone(), 2),
@@ -1120,14 +1077,10 @@ fn table() -> Vec<Builtin> {
         op("@f64x2Min", 2, &d2),
         op("@f64x2Max", 2, &d2),
         op("@f64x2Sqrt", 1, &d2),
-        unary("@clz", "clz", ints.clone())
-            .hover("x.clz() -> T \u{2014} the count of zero bits above the highest set bit of an Int32, UInt32, Int64 or UInt64; the width when `x` is 0"),
-        unary("@ctz", "ctz", ints.clone())
-            .hover("x.ctz() -> T \u{2014} the count of zero bits below the lowest set bit of an Int32, UInt32, Int64 or UInt64; the width when `x` is 0"),
-        unary("@popcount", "popcount", ints)
-            .hover("x.popcount() -> T \u{2014} the count of set bits of an Int32, UInt32, Int64 or UInt64"),
-        unary("@sqrt", "sqrt", vec![Float, Type::Float32])
-            .hover("x.sqrt() -> T \u{2014} the correctly rounded square root of a Float64 or Float32; NaN below zero, and -0.0 at -0.0"),
+        unary("@clz", ints.clone()),
+        unary("@ctz", ints.clone()),
+        unary("@popcount", ints),
+        unary("@sqrt", vec![Float, Type::Float32]),
         // `bytes` copies (`__vyrn_str_bytes_range` allocates), so it does not
         // lend and its result is owned. One row serves both arities: the
         // offsets change nothing about ownership.
@@ -1637,18 +1590,61 @@ pub fn removes(name: &str) -> bool {
     builtin(name).is_some_and(|b| b.spec == Some(Spec::Removes))
 }
 
+/// A builtin's method as the home of its receiver's type declares it, an
+/// `intrinsic fn` of `impl T { .. }`: a row of the table [`METHODS`], which a
+/// test writes from the declarations, because parsing them would cost every
+/// compile.
+pub struct Method {
+    /// The receiver's type, as [`owner_key`] names it.
+    pub owner: &'static str,
+    /// The spelling `recv.name(..)` writes.
+    pub name: &'static str,
+    /// The row a call becomes, by its index in [`builtins`].
+    pub row: usize,
+    /// The declaration's signature and the first paragraph of its doc, which
+    /// the editor shows.
+    pub detail: &'static str,
+}
+
+pub use methods::METHODS;
+
+impl Method {
+    /// The name of the row a call becomes.
+    pub fn internal(&self) -> &'static str {
+        builtins()[self.row].name
+    }
+}
+
+/// The key of the receiver type `ty` in [`METHODS`]: its home's type key, but
+/// `None` for an `Array<T, N>` or a `SmallArray`, which share the home of
+/// `Array` and none of its declared methods.
+pub fn owner_key(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::ArrayN(..) | Type::SmallArray(..) => None,
+        t => crate::types::built_in_key(t),
+    }
+}
+
 /// Returns the internal name `recv.name(..)` defaults to, if any.
 pub fn method_builtin(name: &str) -> Option<&'static str> {
-    builtins()
+    let declared = METHODS
         .iter()
-        .find(|b| b.method == Some(name))
-        .map(|b| b.name)
+        .find(|m| m.name == name)
+        .map(Method::internal);
+    declared.or_else(|| {
+        let mut rows = builtins().iter();
+        rows.find(|b| b.method == Some(name)).map(|b| b.name)
+    })
 }
 
 /// Returns the surface spelling of an internal method-builtin name (`@push` to
 /// `push`) for a diagnostic; any other name is returned unchanged.
 pub fn method_surface(internal: &str) -> &str {
-    builtin(internal).and_then(|b| b.method).unwrap_or(internal)
+    let declared = METHODS
+        .iter()
+        .find(|m| m.internal() == internal)
+        .map(|m| m.name);
+    (declared.or_else(|| builtin(internal).and_then(|b| b.method))).unwrap_or(internal)
 }
 
 /// Every builtin's contract, in the table's order.
@@ -1829,12 +1825,14 @@ mod tests {
     /// name (`bytes`).
     fn declared_row(name: &str) -> Option<&'static str> {
         let name = crate::ast::owner_of(name).map_or(name, |(_, f)| f);
-        method_builtin(name).or_else(|| builtin(name).map(|b| b.name))
+        let at = format!("@{name}");
+        builtin(&at).or_else(|| builtin(name)).map(|b| b.name)
     }
 
     #[test]
     fn the_method_resizes_are_fresh() {
-        let names: Vec<&str> = methods().map(|f| f.name.as_str()).collect();
+        let clauses = || methods().filter(|f| f.ret_clause.is_some());
+        let names: Vec<&str> = clauses().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
             [
@@ -1863,7 +1861,7 @@ mod tests {
             })
             .collect();
         let mut fresh = String::from(HEADER);
-        for f in methods().cloned().chain(members) {
+        for f in clauses().cloned().chain(members) {
             let f = &f;
             let row = declared_row(&f.name).expect("a builtin's row");
             let decls = std::collections::HashMap::new();
@@ -1904,6 +1902,76 @@ mod tests {
         fresh += "];\n";
         pin_table("src/prelude/resizes.rs", &fresh);
     }
+
+    /// The [`Spec`] a builtin method's declaration states, from its receiver,
+    /// its capability and its result alone; `None` for one no rule classifies.
+    /// `owners` are the receiver types every declaration of the name is on.
+    fn derived_spec(f: &Function, owners: &[Type]) -> Option<Spec> {
+        let recv = f.params.first()?;
+        let lanes = |t: &Type| {
+            matches!(
+                t,
+                Type::F32x4 | Type::I32x4 | Type::F64x2 | Type::Mask32x4 | Type::Mask64x2
+            )
+        };
+        Some(match (&recv.ty, recv.capability) {
+            (t, _) if lanes(t) => Spec::Lanes,
+            (Type::Logger, _) => Spec::Logs,
+            (_, Capability::Consume) => Spec::Effect(f.ret.clone()),
+            (t, _) if t.is_scalar() && f.params.len() == 1 && f.ret == *t => {
+                Spec::Unary(owners.to_vec())
+            }
+            (_, Capability::Modify) => Spec::Removes,
+            (t, _) if f.ret == *t => Spec::Rebuilds,
+            (_, _) if f.ret.is_scalar() => Spec::Finds,
+            (_, _) => Spec::Builds(f.ret.clone()),
+        })
+    }
+
+    /// [`METHODS`] is every builtin method's declaration in its home: its
+    /// owner, its spelling, the row a call becomes and what the editor shows.
+    /// Each declaration states the row's [`Spec`] by [`derived_spec`].
+    #[test]
+    fn the_method_table_is_fresh() {
+        let sp = crate::ast::Spellings::default();
+        let mut fresh = String::from(METHODS_HEADER);
+        for f in methods() {
+            let (owner, name) = crate::ast::owner_of(&f.name).expect("an owned name");
+            let row = declared_row(&f.name).and_then(builtin).expect("a builtin's row");
+            let owners: Vec<Type> = (methods())
+                .filter(|g| crate::ast::owner_of(&g.name).is_some_and(|(_, n)| n == name))
+                .map(|g| g.params[0].ty.clone())
+                .collect();
+            let derived = derived_spec(f, &owners).expect("a declaration a rule classifies");
+            let same = match (&derived, &row.spec) {
+                (Spec::Unary(a), Some(Spec::Unary(b))) => {
+                    a.len() == b.len() && a.iter().all(|t| b.contains(t))
+                }
+                (d, Some(s)) => d == s,
+                (_, None) => false,
+            };
+            assert!(same, "{}: derived {derived:?}, row {:?}", f.name, row.spec);
+            let doc = f.doc.as_deref().unwrap_or_default();
+            let first = doc.split("\n\n").next().unwrap_or_default();
+            let words = first.split_whitespace().collect::<Vec<_>>().join(" ");
+            let bare = Function {
+                ret_clause: None,
+                ..f.clone()
+            };
+            let sig = crate::symbols::function_detail(&bare, &sp);
+            // The table is ASCII: the dash is written as its escape.
+            let detail = format!("{:?}", format!("{sig} \u{2014} {words}"));
+            let detail = detail.replace('\u{2014}', "\\u{2014}");
+            let at = row_of(row.name).expect("a row's index");
+            fresh += &format!(
+                "    Method {{ owner: {owner:?}, name: {name:?}, row: {at}, detail: {detail} }},\n"
+            );
+        }
+        fresh += "];\n";
+        pin_table("src/prelude/methods.rs", &fresh);
+    }
+
+    const METHODS_HEADER: &str = "// Written by prelude::tests::the_method_table_is_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::Method;\n\n#[rustfmt::skip]\npub static METHODS: &[Method] = &[\n";
 
     /// Holds the table at `rel`, under the crate, to `fresh`; `VYRN_PIN=write`
     /// rewrites it.

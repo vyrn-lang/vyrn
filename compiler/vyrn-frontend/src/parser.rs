@@ -3659,11 +3659,14 @@ test \"t\" {{ assert(c(1) == 1) }}"
         got.unwrap_or_default()
     }
 
-    /// The method spellings of `crate::prelude::builtins`.
+    /// The method spellings of `crate::prelude::METHODS` and
+    /// `crate::prelude::builtins`.
     fn methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-        crate::prelude::builtins()
+        let declared = crate::prelude::METHODS
             .iter()
-            .filter_map(|b| Some((b.method?, b.name)))
+            .map(|m| (m.name, m.internal()));
+        declared
+            .chain((crate::prelude::builtins().iter()).filter_map(|b| Some((b.method?, b.name))))
     }
 
     /// A method spelling decides from a name, before any type is known. That is

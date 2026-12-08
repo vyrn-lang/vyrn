@@ -12,6 +12,8 @@
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
+- [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
+- [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
 - [std/fs](std/fs.md) — Files and directories: read and write a file whole, rename it, flush it,
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
 - [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
@@ -24,12 +26,14 @@
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
+- [std/int32](std/int32.md) — The home of `Int32`: its builtin methods, which the machine supplies.
 - [std/int64](std/int64.md) — The `impl Int64` block: `Int64.parse(s)` calls its functions with no
 - [std/io](std/io.md) — Standard output: `print` writes a value and a newline to it.
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
 - [std/jsonread](std/jsonread.md) — The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
+- [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.
@@ -42,6 +46,7 @@
 - [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
 - [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
@@ -59,6 +64,8 @@
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
 - [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
+- [std/uint32](std/uint32.md) — The home of `UInt32`: its builtin methods, which the machine supplies.
+- [std/uint64](std/uint64.md) — The home of `UInt64`: its builtin methods, which the machine supplies.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.

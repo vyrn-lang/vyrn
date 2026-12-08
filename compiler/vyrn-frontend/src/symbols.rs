@@ -1172,9 +1172,8 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
                     ..at(d, hover)
                 },
                 (None, _) => {
-                    let of = |b: &crate::prelude::Builtin| b.hover.as_ref() == Some(&c.detail);
-                    let at = crate::prelude::builtins().iter().position(of);
-                    row(at, nowhere(&c.label, c.kind, hover))
+                    let at = builtin_methods().find(|(m, _)| m.detail == c.detail);
+                    row(at.map(|(m, _)| m.row), nowhere(&c.label, c.kind, hover))
                 }
             })
         }
@@ -3047,7 +3046,7 @@ fn local_detail(b: &LocalBinding, sp: &Spellings) -> String {
     }
 }
 
-fn function_detail(f: &Function, sp: &Spellings) -> String {
+pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
     let say = signature_speech(sp, &types, &[&f.name]);
@@ -3899,16 +3898,34 @@ struct BuiltinMethod {
     row: usize,
 }
 
-/// Every builtin with hover text, in the table's order.
-fn builtin_methods() -> impl Iterator<Item = (BuiltinMethod, &'static [crate::prelude::Shape])> {
-    (crate::prelude::builtins().iter().enumerate()).filter_map(|(row, b)| {
+/// The receivers a [`BuiltinMethod`] is offered on: the type its home
+/// declares it on, or the shapes a row with hover text names.
+#[derive(Clone, Copy)]
+enum On {
+    Owner(&'static str),
+    Shapes(&'static [crate::prelude::Shape]),
+}
+
+/// Every builtin method a home declares ([`crate::prelude::METHODS`]), then
+/// every row with hover text, in the table's order.
+fn builtin_methods() -> impl Iterator<Item = (BuiltinMethod, On)> {
+    let declared = crate::prelude::METHODS.iter().map(|m| {
+        let b = BuiltinMethod {
+            name: m.name,
+            detail: m.detail,
+            row: m.row,
+        };
+        (b, On::Owner(m.owner))
+    });
+    let rows = (crate::prelude::builtins().iter().enumerate()).filter_map(|(row, b)| {
         let m = BuiltinMethod {
             name: b.method.unwrap_or(b.name),
             detail: b.hover.as_deref()?,
             row,
         };
-        Some((m, b.on))
-    })
+        Some((m, On::Shapes(b.on)))
+    });
+    declared.chain(rows)
 }
 
 /// Hover text for a built-in call name, if `name` is one: [`resolve`]'s last
@@ -3920,11 +3937,12 @@ fn builtin_method(name: &str) -> Option<BuiltinMethod> {
 /// The built-in methods valid on a receiver of type `ty`, for
 /// [`member_completions`].
 fn builtin_methods_for(ty: &Type) -> Vec<BuiltinMethod> {
-    let Some(shape) = crate::prelude::Shape::of(ty) else {
-        return Vec::new();
-    };
+    let (owner, shape) = (crate::prelude::owner_key(ty), crate::prelude::Shape::of(ty));
     builtin_methods()
-        .filter(|(_, on)| on.contains(&shape))
+        .filter(|(_, on)| match on {
+            On::Owner(o) => owner == Some(*o),
+            On::Shapes(on) => shape.is_some_and(|s| on.contains(&s)),
+        })
         .map(|(m, _)| m)
         .collect()
 }

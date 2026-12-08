@@ -44,3 +44,16 @@ test "parse reads an optional minus and digits, and nothing else" {
 
 /// A signed 64-bit integer, whose operations are the compiler's.
 export intrinsic type Int64
+
+impl Int64 {
+    /// The count of zero bits above the highest set bit; the width when `self`
+    /// is 0.
+    intrinsic fn clz(self) -> Int64
+
+    /// The count of zero bits below the lowest set bit; the width when `self`
+    /// is 0.
+    intrinsic fn ctz(self) -> Int64
+
+    /// The count of set bits.
+    intrinsic fn popcount(self) -> Int64
+}

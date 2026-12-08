@@ -1100,6 +1100,9 @@ struct Module {
     /// The linked names its `T.f(..)` calls resolved to, which it sees as an
     /// importer sees what it imports.
     type_calls: HashSet<String>,
+    /// The specifier the load linked this module by without an import: a
+    /// type's home on a mention, or a builtin's runtime module.
+    linked_by: Option<&'static str>,
 }
 
 /// The state one load walks: the modules entered, their loading state, the
@@ -2097,6 +2100,7 @@ fn load_modules(
                 unclosed: false,
                 joins: None,
                 type_calls: HashSet::new(),
+                linked_by: None,
             };
             module.refs = Rc::new(program_ref_names(&module.program));
             w.modules.push(module);
@@ -2329,6 +2333,7 @@ fn load_modules(
             unclosed: false,
             joins: None,
             type_calls: HashSet::new(),
+            linked_by: None,
         });
         Ok(())
     }
@@ -2399,6 +2404,7 @@ fn load_modules(
         // its references with everything else.
         if let Some(m) = w.modules.iter_mut().find(|m| m.key == target) {
             m.injected = Some(rt.prefix);
+            m.linked_by = Some(rt.spec);
         }
     }
 
@@ -2438,17 +2444,19 @@ fn load_modules(
             continue;
         };
         let root_file = || same_file(&root_key, &target, opts, &mut HashMap::new());
-        if w.states.contains_key(&target) || root_file() {
-            continue;
+        if !w.states.contains_key(&target) && !root_file() {
+            let Ok(text) = resolver.read(&target) else {
+                continue;
+            };
+            let text = Some(text.as_str());
+            if let Err(diags) = visit(
+                &target, text, None, opts, resolver, engine, &mut w, &root_key,
+            ) {
+                return Err(failed(diags, w.origins));
+            }
         }
-        let Ok(text) = resolver.read(&target) else {
-            continue;
-        };
-        let text = Some(text.as_str());
-        if let Err(diags) = visit(
-            &target, text, None, opts, resolver, engine, &mut w, &root_key,
-        ) {
-            return Err(failed(diags, w.origins));
+        if let Some(m) = w.modules.iter_mut().find(|m| m.key == target) {
+            m.linked_by = Some(spec);
         }
     }
 
@@ -6150,23 +6158,35 @@ fn linked_homes(
     root_key: &str,
     opts: &LoadOptions,
 ) -> BTreeMap<&'static str, String> {
+    // The load's record of each module's specifier: an import names it, or
+    // the load linked it by `Module::linked_by`.
+    let imported = (modules.iter())
+        .flat_map(|m| (m.program.imports.iter()).zip(&m.import_targets))
+        .filter_map(|(i, k)| match &i.source {
+            crate::ast::ImportSource::Path(p) => Some((p.strip_suffix(".vyrn").unwrap_or(p), k)),
+            crate::ast::ImportSource::Generator { .. } => None,
+        });
+    let linked = (modules.iter()).filter_map(|m| Some((m.linked_by?, &m.key)));
     let mut real_paths = HashMap::new();
     fn name(k: &str) -> Option<&std::ffi::OsStr> {
-        std::path::Path::new(k).file_name()
+        std::path::Path::new(k).file_stem()
     }
-    let mut key = |k: String| {
-        // A root that is a home links under the root's key; `same_file` reads
-        // the disk, so only a file of the root's name pays for it.
-        let root = name(&k) == name(root_key) && same_file(root_key, &k, opts, &mut real_paths);
-        if root {
-            root_key.to_string()
-        } else {
-            k
-        }
+    // A root that is a home links under the root's key, which no import
+    // names; `same_file` reads the disk, so only a file of the home's name
+    // pays for it.
+    let mut root = |spec: &str| {
+        let home = name(spec) == name(root_key)
+            && (resolve_spec(spec, root_key, opts).ok())
+                .is_some_and(|k| same_file(root_key, &k, opts, &mut real_paths));
+        home.then(|| root_key.to_string())
     };
     (crate::prelude::TYPE_HOMES.iter())
-        .filter_map(|(t, spec)| Some((*t, key(resolve_spec(spec, root_key, opts).ok()?))))
-        .filter(|(_, k)| modules.iter().any(|m| &m.key == k))
+        .filter_map(|&(t, spec)| {
+            let key = (imported.clone().chain(linked.clone()))
+                .find(|(s, _)| *s == spec)
+                .map(|(_, k)| k.clone());
+            Some((t, key.or_else(|| root(spec))?))
+        })
         .collect()
 }
 
