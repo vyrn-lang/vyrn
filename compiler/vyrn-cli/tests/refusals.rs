@@ -789,7 +789,7 @@ fn census() -> Vec<Row> {
 
 /// A refusal sits where the source spells what it refuses: a must-use
 /// temporary at the call that made it, a variant at its pattern, an
-/// interpolated value at its hole.
+/// interpolated value at its hole, a name a loop binds again at the store.
 #[test]
 fn a_refusal_sits_where_its_subject_is_spelled() {
     for (file, at) in [
@@ -806,6 +806,10 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         (
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
             "12:9",
+        ),
+        (
+            "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
+            "13:9",
         ),
     ] {
         let (_, text) = refusal(file, false);
