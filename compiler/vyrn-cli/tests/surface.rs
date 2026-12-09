@@ -10,10 +10,10 @@ mod common;
 use std::path::{Path, PathBuf};
 
 /// The files whose columns the census carries, in the RFC's order. `shared` is
-/// the lowering both emitters call.
+/// the layout the checker and every emitter read.
 const COLUMNS: &[(&str, &str)] = &[
     ("checker", "vyrn-frontend/src/checker.rs"),
-    ("shared", "vyrn-codegen/src/lib.rs"),
+    ("shared", "vyrn-frontend/src/layout.rs"),
     ("wasm", "vyrn-codegen/src/direct.rs"),
     ("types", "vyrn-frontend/src/types.rs"),
     ("prelude", "vyrn-frontend/src/prelude.rs"),

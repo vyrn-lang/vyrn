@@ -290,10 +290,12 @@ fn gate() {
     let mut rel_lambda = 0usize;
     let mut inst_rules: std::collections::BTreeMap<InstRule, usize> = Default::default();
     // (planned rung, rung taken) -> count, and the ones no rule explains.
-    let mut ladder: std::collections::BTreeMap<(vyrn_codegen::Rung, vyrn_codegen::Rung), usize> =
-        Default::default();
+    let mut ladder: std::collections::BTreeMap<
+        (vyrn_frontend::layout::Rung, vyrn_frontend::layout::Rung),
+        usize,
+    > = Default::default();
     let mut unruled: std::collections::BTreeMap<
-        (vyrn_codegen::Rung, vyrn_codegen::Rung),
+        (vyrn_frontend::layout::Rung, vyrn_frontend::layout::Rung),
         std::collections::BTreeSet<String>,
     > = Default::default();
     // Spelled instance -> example.
@@ -366,14 +368,16 @@ fn gate() {
         // Every boundary crossing against the plan, keyed by the type pair
         // because `coerce` is reached from call sites no node identifies.
         for c in &crossings {
-            let planned = vyrn_codegen::coerce_plan(&c.from, &c.to, &decls);
+            let planned = vyrn_frontend::layout::coerce_plan(&c.from, &c.to, &decls);
             *ladder.entry((planned, c.rung)).or_insert(0) += 1;
             if planned == c.rung {
                 t.rungs_planned += 1;
                 continue;
             }
             t.rungs_unruled += 1;
-            if planned == vyrn_codegen::Rung::Refuse || c.rung == vyrn_codegen::Rung::Refuse {
+            if planned == vyrn_frontend::layout::Rung::Refuse
+                || c.rung == vyrn_frontend::layout::Rung::Refuse
+            {
                 t.rungs_terminal += 1;
             }
             unruled
@@ -571,9 +575,9 @@ note: the lowering is the worklist now. A body only a              backend knows
 /// the rung order, which a green corpus cannot see.
 #[test]
 fn the_plan_places_the_rungs_the_two_ladders_were_read_at() {
-    use vyrn_codegen::Rung as R;
+    use vyrn_frontend::layout::Rung as R;
     let decls: HashMap<String, TypeDecl> = HashMap::new();
-    let plan = |a: &Type, b: &Type| vyrn_codegen::coerce_plan(a, b, &decls);
+    let plan = |a: &Type, b: &Type| vyrn_frontend::layout::coerce_plan(a, b, &decls);
     let i8t = Type::IntN {
         bits: 8,
         signed: true,
@@ -627,7 +631,7 @@ fn coercion_census() -> Vec<CoercionSite> {
         code,
     };
     vec![
-        site("vyrn-codegen/src/lib.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 56),
+        site("vyrn-frontend/src/layout.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 50),
         site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 176),
         site("vyrn-frontend/src/checker.rs", "fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {", "checker", false, false, 27),
     ]

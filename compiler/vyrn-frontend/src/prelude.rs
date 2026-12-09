@@ -182,38 +182,6 @@ pub enum LayoutPart {
     Inline,
 }
 
-/// The offset and size in bytes of the header field `path`, `"Type.field"` as
-/// [`layouts::NAMED`] names it, from the address a value of the type holds;
-/// `None` for a name the table does not hold. Each part sits at its size's
-/// alignment, in declared order, as the emitter lays a record out; an `Inline`
-/// part holds no bytes. A `String` holds the address past its header, so its
-/// offsets are negative.
-pub fn header_part(path: &str) -> Option<(i64, u32)> {
-    let (ty, field) = path.split_once('.')?;
-    let &(_, names, parts) = layouts::NAMED.iter().find(|(t, ..)| *t == ty)?;
-    let i = names.iter().position(|n| *n == field)?;
-    let (mut end, mut max, mut at) = (0u32, 1, (0, 0));
-    for (j, p) in parts.iter().enumerate() {
-        let (size, align) = match p {
-            LayoutPart::Ptr | LayoutPart::U32 => (4, 4),
-            LayoutPart::I64 => (8, 8),
-            LayoutPart::Inline => (0, 1),
-        };
-        end = end.next_multiple_of(align);
-        if j == i {
-            at = (end, size);
-        }
-        end += size;
-        max = max.max(align);
-    }
-    let past = if ty == "String" {
-        end.next_multiple_of(max)
-    } else {
-        0
-    };
-    Some((i64::from(at.0) - i64::from(past), at.1))
-}
-
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
 /// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
@@ -2157,22 +2125,6 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
             keyed.join(", ")
         );
         pin_table("src/prelude/built_in.rs", &fresh);
-    }
-
-    /// A header part no layout states is a call the emitter refuses where a program
-    /// reaches it; every part `std/runtime` names is a field.
-    #[test]
-    fn every_runtime_field_name_has_an_offset() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/runtime.vyrn");
-        let src = std::fs::read_to_string(path).expect("std/runtime");
-        let fields: Vec<&str> = (src.split("At(").skip(1))
-            .filter_map(|s| s.split_once(", \"")?.1.split_once('"').map(|(f, _)| f))
-            .collect();
-        assert!(fields.len() > 80, "{} literals", fields.len());
-        for f in fields {
-            assert!(header_part(f).is_some(), "`{f}` names no header field");
-        }
-        assert_eq!(header_part("String.len"), Some((-8, 4)));
     }
 
     /// [`layouts`] is the fields of each `intrinsic type` of std that states
