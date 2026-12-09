@@ -1,6 +1,9 @@
 # CircleCI runs the heavy Linux x86 jobs beside GitHub Actions, on every
 # pushed branch, main included. Each job's steps are one script in
 # scripts/ci/, which ci.yml calls where GitHub runs the same check.
+# No macOS job: scripts/ci/test.sh took 379 s cold on m4pro.medium, at 200
+# credits a minute about 1260 credits, so the free 30,000 a month buy about
+# 24 runs, fewer than main's pushes. macOS runs on GitHub for main.
 version: 2.1
 
 parameters:
@@ -13,7 +16,7 @@ executors:
     docker:
       - image: cimg/rust:<< pipeline.parameters.rust >>-node
     resource_class: large
-    environment: &env
+    environment:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
       # A missing external tool fails a test instead of skipping it.
@@ -80,19 +83,6 @@ jobs:
   fixtures:
     executor: linux
     steps: [script: { job: fixtures }]
-  test-macos:
-    macos:
-      xcode: "26.4.1"
-    resource_class: m4pro.medium
-    environment: *env
-    steps:
-      - run:
-          name: rustup
-          command: |
-            curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
-              --component rustfmt --default-toolchain << pipeline.parameters.rust >>
-            echo '. "$HOME/.cargo/env"' >> "$BASH_ENV"
-      - script: { job: test }
 
 workflows:
   main:
@@ -102,7 +92,3 @@ workflows:
       - route
       - wasmhash
       - fixtures
-      - test-macos:
-          filters:
-            branches:
-              only: [main, ci-circlesplit]
