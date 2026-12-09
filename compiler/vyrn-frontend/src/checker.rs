@@ -1774,7 +1774,7 @@ struct Cx<'a> {
     /// [`Program::homes`].
     homes: &'a std::collections::BTreeMap<String, String>,
     /// The functions of every `impl T { .. }`.
-    owned: Owned,
+    owned: Owned<'a>,
     /// Whether a recording check records read rows ([`Recorded::reads`]): yes
     /// in a host with a session ([`crate::session`]), which rechecks per
     /// function. `vyrn check` has none, and a row costs a push per name lookup.
@@ -1837,22 +1837,20 @@ impl<'a> ProtocolMethods<'a> {
 
 /// The functions of every `impl T { .. }` ([`crate::ast::owned_name`]).
 #[derive(Default)]
-struct Owned {
-    /// Each one's linked name, by its module and written name `T.f`.
-    by: HashMap<(Option<String>, String), String>,
-    /// The `f` of each, which a dot call spells.
-    short: HashSet<String>,
+struct Owned<'a> {
+    /// Each one's module, written type key `T` and linked name, by the `f` a
+    /// dot call spells.
+    by: HashMap<&'a str, Vec<(Option<&'a str>, &'a str, &'a str)>>,
 }
 
-impl Owned {
-    fn of(functions: &[Function], spellings: &crate::ast::Spellings) -> Owned {
+impl<'a> Owned<'a> {
+    fn of(functions: &'a [Function], spellings: &'a crate::ast::Spellings) -> Owned<'a> {
         let mut out = Owned::default();
         for f in functions {
             let written = spellings.written(&f.name);
-            if let Some((_, short)) = crate::ast::owner_of(written) {
-                out.short.insert(short.to_string());
-                let at = (f.module.clone(), written.to_string());
-                out.by.insert(at, f.name.clone());
+            if let Some((ty, short)) = crate::ast::owner_of(written) {
+                let at = (f.module.as_deref(), ty, f.name.as_str());
+                out.by.entry(short).or_default().push(at);
             }
         }
         out
@@ -5641,12 +5639,11 @@ impl<'a> Checker<'a> {
             };
             self.owned_method(callee, &key, name, line)?;
             if let Some(r) = &mut self.acc.borrow_mut().record {
-                r.owned.insert(node, callee.clone());
+                r.owned.insert(node, callee.to_string());
             }
-            let (callee, dot) = (callee.clone(), true);
             return self.call_declared(
-                &callee,
-                (args, dot),
+                callee,
+                (args, true),
                 written,
                 line,
                 scope,
@@ -5694,8 +5691,8 @@ impl<'a> Checker<'a> {
             CallForm::Method
                 if self
                     .owned
-                    .short
-                    .contains(crate::prelude::method_surface(name)) =>
+                    .by
+                    .contains_key(crate::prelude::method_surface(name)) =>
             {
                 self.owned_callee(name, &args[0], scope, fn_ret, line)?
             }
@@ -5703,17 +5700,9 @@ impl<'a> Checker<'a> {
         };
         if let Some(callee) = owned {
             if let Some(r) = &mut self.acc.borrow_mut().record {
-                r.owned.insert(node, callee.clone());
+                r.owned.insert(node, callee.to_string());
             }
-            return self.call_declared(
-                &callee,
-                (args, dot),
-                written,
-                line,
-                scope,
-                expected,
-                fn_ret,
-            );
+            return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
     }
@@ -5721,11 +5710,11 @@ impl<'a> Checker<'a> {
     /// The type key of `ty` and the module that declares it: its declaration's,
     /// or its [`crate::prelude::TYPE_HOMES`] row's. `None` for a type no module
     /// declares, a parameter's included.
-    fn home_of(&self, ty: &Type) -> Option<(String, Option<String>)> {
+    fn home_of(&self, ty: &Type) -> Option<(std::borrow::Cow<'static, str>, Option<&str>)> {
         let key = crate::types::home_key(ty)?;
-        let module = match self.types.get(key.as_str()) {
-            Some((_, d)) => d.module.clone(),
-            None => Some(self.homes.get(&key)?.clone()),
+        let module = match self.types.get(&*key) {
+            Some((_, d)) => d.module.as_deref(),
+            None => Some(self.homes.get(&*key)?.as_str()),
         };
         // A function of the root names no module.
         Some((key, module.filter(|m| *m != self.spellings.root)))
@@ -5733,9 +5722,11 @@ impl<'a> Checker<'a> {
 
     /// The linked name of `name` of the `impl T { .. }` of the type keyed
     /// `key`, declared in `module`; `None` where no block declares it.
-    fn owned_fn(&self, key: &str, module: Option<String>, name: &str) -> Option<&String> {
-        let written = crate::ast::owned_name(self.spellings.written(key), name);
-        self.owned.by.get(&(module, written))
+    fn owned_fn(&self, key: &str, module: Option<&str>, name: &str) -> Option<&'a str> {
+        let written = self.spellings.written(key);
+        let mut fns = self.owned.by.get(name)?.iter();
+        let &(.., f) = fns.find(|(m, t, _)| *m == module && *t == written)?;
+        Some(f)
     }
 
     /// The callee of `recv.name(..)` where the type of `recv` has its own
@@ -5749,7 +5740,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
         line: usize,
-    ) -> Result<Option<String>, Diagnostic> {
+    ) -> Result<Option<&'a str>, Diagnostic> {
         let name = crate::prelude::method_surface(name);
         let ty = self.expr(recv, scope, None, fn_ret)?;
         let Some((key, module)) = self.home_of(&ty) else {
@@ -5759,15 +5750,24 @@ impl<'a> Checker<'a> {
             return Ok(None);
         };
         self.owned_method(callee, &key, name, line)?;
-        let here = self.frame.borrow().here.clone();
         let protocol = (self.protocol_methods.get(name).into_iter())
             .find(|(p, _)| self.implements(p, &key))
-            .filter(|_| (self.spellings).reaches_method(self.protocols, here.as_deref(), name));
+            .filter(|_| {
+                let here = self.frame.borrow();
+                (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
+            });
         if let Some((protocol, _)) = protocol {
             let recv = receiver_text(Some(recv));
-            return Err(cerr!(line, AmbiguousOwned, recv, name, ty = key, protocol));
+            return Err(cerr!(
+                line,
+                AmbiguousOwned,
+                recv,
+                name,
+                ty = &*key,
+                protocol
+            ));
         }
-        Ok(Some(callee.clone()))
+        Ok(Some(callee))
     }
 
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.

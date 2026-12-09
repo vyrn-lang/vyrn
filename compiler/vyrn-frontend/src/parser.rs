@@ -1429,7 +1429,7 @@ impl<'a> Build<'a> {
             }
             let key = match &ty {
                 Type::App(Head::Intrinsic(k), _) => k.key().to_string(),
-                t => crate::types::home_key(t).unwrap_or_else(|| t.to_string()),
+                t => crate::types::home_key(t).map_or_else(|| t.to_string(), |k| k.into_owned()),
             };
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
