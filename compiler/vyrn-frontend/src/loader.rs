@@ -6991,7 +6991,7 @@ fn link(
         let Some(key) = crate::types::home_key(ty) else {
             return (false, false);
         };
-        let std = crate::types::built_in_key(ty).is_some() || homes.contains_key(key.as_str());
+        let std = crate::types::built_in_key(ty).is_some() || homes.contains_key(&*key);
         let declares = |(_, m): &(usize, &Module)| {
             (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == key)
         };
@@ -7012,8 +7012,9 @@ fn link(
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             // A module that declares the protocol or the type is in its package.
-            let own_type =
-                |k: String| (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == k);
+            let own_type = |k: std::borrow::Cow<str>| {
+                (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == k)
+            };
             let local = || {
                 m.program.protocols.iter().any(|p| p.name == *protocol)
                     || crate::types::home_key(ty).is_some_and(own_type)
