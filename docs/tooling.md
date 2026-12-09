@@ -513,6 +513,23 @@ pinned. A pin that cannot resolve fails; it never falls back to `PATH`. clang
 is never pinned, because a native clang links against the host's libc and
 linker. `vyrn deps` records its path and version instead.
 
+### `vyrn laws [accept]` and `std/laws.lock`
+
+`std/laws.lock` records the clauses of every exported std function: one
+tab-separated row per function, its module, its name, then each conjunct as
+`param: conjunct` or `-> conjunct`. A caller outside the build rests on
+them, so a law only strengthens. The load of a std root refuses a result
+conjunct the lock records and the module no longer states, a deleted
+function's included, and a parameter conjunct the lock does not record.
+One clause implies another only where it holds each of the other's
+conjuncts, spelled alike, so an equivalent rewrite also reads as lost.
+
+- `vyrn laws`: writes the lock from std's modules, and writes nothing where
+  one breaks a row. The test `the_laws_lock_records_std` fails on a stale
+  lock and does the same under `VYRN_PIN=write`.
+- `vyrn laws accept`: writes the lock whatever was lost. A person decides
+  to break the promise; no gate runs it.
+
 ## Editor support
 
 ### The language server
