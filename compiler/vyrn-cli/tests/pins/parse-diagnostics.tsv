@@ -1674,7 +1674,7 @@ std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
 std/stream.vyrn	0	cbf29ce484222325	20	14	116c5504132bbb9a
-std/strings.vyrn	0	cbf29ce484222325	20	17	924a8bd0d77c4cae
+std/strings.vyrn	0	cbf29ce484222325	20	20	2b39d612618420a1
 std/strpred.vyrn	0	cbf29ce484222325	20	18	cff3432cacd5ba25
 std/sum.vyrn	0	cbf29ce484222325	20	18	af9a92c52f7a4cc4
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	377c7e2f4d10e538

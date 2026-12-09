@@ -4,8 +4,8 @@
 /// ASCII-only and pass other bytes through, so multi-byte text is never
 /// corrupted. Every `?? panic(...)` below cuts at an offset the function found
 /// by scanning `s`, at an ASCII byte or at a needle match, so it lies on a
-/// character boundary; `grep -n "?? panic"` lists these claims. `substring`,
-/// `padStart` and `padEnd` can receive a bad range and say so.
+/// character boundary; `grep -n "?? panic"` lists these claims. `substring`
+/// can receive a bad range and says so.
 import { SliceError, contains, endsWith, findPlain, findSkipping, skipTable, slice, startsWith, worthPreparing } from "std/strpred"
 import { panic, assertEq } from "std/assert"
 
@@ -292,32 +292,16 @@ impl String {
         return out
     }
 
-    /// `self` left-padded with `fill` to at least `len` bytes. Panics when a multi-byte
-    /// `fill` does not tile the padding width.
+    /// `self` left-padded with copies of `fill` to `len` bytes; unchanged when it is
+    /// that long or `fill` is empty. A multi-byte `fill` that does not tile the width
+    /// stays whole, so the result runs past `len` by less than `fill.byteLength`.
     fn padStart(self, len: Int64, fill: String) -> String {
-        if self.byteLength >= len || fill.byteLength == 0 {
-            return self.copy()
-        }
-        let mut pad = ""
-        while pad.byteLength < len - self.byteLength {
-            pad = pad + fill
-        }
-        return (slice(pad, 0, len - self.byteLength)
-            ?? panic("padStart: `fill` is multi-byte and does not tile the padding width")) + self
+        return padding(self, len, fill) + self
     }
 
-    /// `self` right-padded with `fill` to at least `len` bytes. Panics when a
-    /// multi-byte `fill` does not tile the padding width.
+    /// `self` right-padded as `padStart` pads on the left.
     fn padEnd(self, len: Int64, fill: String) -> String {
-        if self.byteLength >= len || fill.byteLength == 0 {
-            return self.copy()
-        }
-        let mut pad = ""
-        while pad.byteLength < len - self.byteLength {
-            pad = pad + fill
-        }
-        return self + (slice(pad, 0, len - self.byteLength)
-            ?? panic("padEnd: `fill` is multi-byte and does not tile the padding width"))
+        return self + padding(self, len, fill)
     }
 
     /// The optimal-string-alignment edit distance between `self` and `b`, in bytes:
@@ -395,6 +379,25 @@ impl String {
         }
         return count
     }
+}
+
+/// The padding `padStart` and `padEnd` add to `s`.
+fn padding(s: String, len: Int64, fill: String) -> String {
+    if s.byteLength >= len || fill.byteLength == 0 {
+        return ""
+    }
+    let mut pad = ""
+    while pad.byteLength < len - s.byteLength {
+        pad = pad + fill
+    }
+    return slice(pad, 0, len - s.byteLength) ?? pad
+}
+
+test "a fill that does not tile the width stays whole" {
+    assertEq("7".padEnd(4, "ab"), "7aba")
+    assertEq("7".padEnd(4, "\u{e9}"), "7\u{e9}\u{e9}")
+    assertEq("7".padStart(3, "\u{e9}"), "\u{e9}7")
+    assertEq("long".padStart(2, "x") + "7".padEnd(4, ""), "long7")
 }
 
 test "a scalar count is not a byte count, except on ASCII" {
