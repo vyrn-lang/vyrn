@@ -3218,6 +3218,27 @@ fn only_accept_records_a_weaker_std_law() {
     );
 }
 
+/// A std module checked by its bare name from inside the std tree keeps
+/// its laws.
+#[test]
+fn a_std_module_named_from_inside_std_keeps_its_laws() {
+    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let to = ") -> Int64 where value >= 0 {";
+    let std = EditedStd::new("law-inside", "order", from, to);
+    let out = vyrn()
+        .current_dir(&std.1)
+        .args(["check", "order.vyrn"])
+        .env("VYRN_STD", &std.1)
+        .output()
+        .expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    assert!(!out.status.success(), "accepted");
+    assert!(
+        err.starts_with("order.vyrn:166:0: `lowerBound` no longer promises"),
+        "{err}"
+    );
+}
+
 /// The proved module `core/m.vyrn` of a scratch project whose manifest
 /// names `core/**` in `proved`, checked once so that `vyrn.lock` records it.
 struct Proved(common::Scratch);

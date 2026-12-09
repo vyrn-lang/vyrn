@@ -3003,7 +3003,7 @@ fn breaks_laws(
 ) -> Result<(), Vec<Diagnostic>> {
     let (book, module, writes) = match opts.proved.module(key) {
         Some(module) => (opts.proved.book(), module, true),
-        None if key == root_key && under_std(key, opts) => {
+        None if key == root_key && std_root_file(key, opts) => {
             let book = crate::laws::Book::std(dir_of(key));
             let stem = std::path::Path::new(key)
                 .file_stem()
@@ -3030,17 +3030,22 @@ fn breaks_laws(
     wrote.map_err(|e| vec![Diagnostic::error(0, 0, "load", e)])
 }
 
-/// Whether `key` is spelled `std/..` or lies under the std root, decided
-/// without allocating; [`StdTree::holds`] decides the same of a normalized key.
-fn under_std(key: &str, opts: &LoadOptions) -> bool {
-    fn segments(p: &str) -> impl Iterator<Item = &str> {
-        p.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".")
+/// Whether the root `key` is a std module, under whatever spelling
+/// ([`is_std_file`]). Only a key whose directory is `..` or bears the std
+/// root's last name, or a bare name beside a [`crate::laws::LOCK`], asks;
+/// any other root is decided in place.
+fn std_root_file(key: &str, opts: &LoadOptions) -> bool {
+    fn last(p: &str) -> Option<&str> {
+        p.split(['/', '\\']).rfind(|s| !s.is_empty() && *s != ".")
     }
-    let starts = |root: &str| {
-        let mut k = segments(key);
-        segments(root).next().is_some() && segments(root).all(|r| k.next() == Some(r))
+    let Some(root) = opts.std_root.as_deref() else {
+        return false;
     };
-    starts("std") || opts.std_root.as_deref().is_some_and(starts)
+    let named = match last(dir_of(key)) {
+        None => std::path::Path::new(crate::laws::LOCK).is_file(),
+        Some(dir) => dir == ".." || Some(dir) == last(root),
+    };
+    named && is_std_file(key, opts)
 }
 
 /// Whether this load gives each non-generic function of an imported std
