@@ -1427,7 +1427,10 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 return;
             }
-            let key = crate::types::home_key(&ty).unwrap_or_else(|| ty.to_string());
+            let key = match &ty {
+                Type::App(Head::Intrinsic(k), _) => k.key().to_string(),
+                t => crate::types::home_key(t).unwrap_or_else(|| t.to_string()),
+            };
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
             loop {
@@ -3712,14 +3715,9 @@ test \"t\" {{ assert(c(1) == 1) }}"
         got.unwrap_or_default()
     }
 
-    /// The method spellings of `crate::prelude::METHODS` and
-    /// `crate::prelude::builtins`.
+    /// The method spellings of `crate::prelude::METHODS`.
     fn methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-        let declared = crate::prelude::METHODS
-            .iter()
-            .map(|m| (m.name, m.internal()));
-        declared
-            .chain((crate::prelude::builtins().iter()).filter_map(|b| Some((b.method?, b.name))))
+        (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
     /// A method spelling decides from a name, before any type is known. That is

@@ -194,3 +194,29 @@ impl<T> Array<T> {
     /// is `self` followed by `ys`.
     intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && prefix(value, self.length) == self && suffix(value, self.length) == ys
 }
+
+impl<T, N: UInt32> SmallArray<T, N> {
+    /// Appends `v`: the array the call hands back is `self` followed by `v`.
+    intrinsic fn push(self, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && prefix(value, self.length) == self && value[self.length] == v
+
+    /// Removes the last element and returns it, or `None` on an empty array, which
+    /// stays empty.
+    intrinsic fn pop(modify self) -> Option<T> where (self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)) && (isSome(value) ==> self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length]) && (isNone(value) ==> self.length == 0)
+
+    /// Moves the last element into slot `i` and returns the element `i` held. An
+    /// index out of range traps, so a call that returns removed one.
+    intrinsic fn swapRemove(modify self, i: Int64) -> T where self.length == old(self.length) - 1 && self == prefix(update(old(self), i, old(self)[self.length]), self.length) && value == old(self)[i]
+
+    /// Stores `v` at `i` and returns the element `i` held. An index out of range
+    /// traps.
+    intrinsic fn replace(modify self, i: Int64, v: consume T) -> T where self.length == old(self.length) && self == update(old(self), i, v) && value == old(self)[i]
+
+    /// Copies the elements out to a growable `Array`.
+    intrinsic fn toArray(self) -> Array<T>
+}
+
+impl<T, N: UInt32> Array<T, N> {
+    /// Stores `v` at `i` and returns the element `i` held. An index out of range
+    /// traps.
+    intrinsic fn replace(modify self, i: Int64, v: consume T) -> T where self.length == old(self.length) && self == update(old(self), i, v) && value == old(self)[i]
+}

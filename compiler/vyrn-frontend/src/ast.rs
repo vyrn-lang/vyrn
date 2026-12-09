@@ -1692,6 +1692,17 @@ impl Intrinsic {
     }
 }
 
+impl Intrinsic {
+    /// The owner key of the members its `impl` block declares: `Array<T, N>`
+    /// keeps `Array`'s spelling and needs a key of its own.
+    pub fn key(self) -> &'static str {
+        match self {
+            Intrinsic::ArrayN => "ArrayN",
+            Intrinsic::SmallArray => "SmallArray",
+        }
+    }
+}
+
 impl std::fmt::Display for Intrinsic {
     /// Writes the constructor as Vyrn source spells it.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

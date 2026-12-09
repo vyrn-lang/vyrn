@@ -508,9 +508,6 @@ pub struct Builtin {
     /// The contract a call is checked against, as a user declaration would
     /// be. Its name is the call's, except `at`, which the call `@at` reaches.
     pub sig: Option<Function>,
-    /// The `x.m(..)` spelling the parser rewrites to [`Builtin::name`] when
-    /// nothing in the module answers to it.
-    pub method: Option<&'static str>,
     /// The receivers completion offers the method on.
     pub on: &'static [Shape],
     /// What the core states about a call's operands and result.
@@ -649,13 +646,6 @@ impl Builtin {
     fn sig(self, f: Function) -> Self {
         Builtin {
             sig: Some(f),
-            ..self
-        }
-    }
-    fn method(self, m: &'static str, on: &'static [Shape]) -> Self {
-        Builtin {
-            method: Some(m),
-            on,
             ..self
         }
     }
@@ -839,9 +829,7 @@ fn table() -> Vec<Builtin> {
                 &[("self", Read, arr(t())), ("v", Consume, t())],
                 arr(t()),
                 &[],
-            ))
-            .method("push", &[SmallArray])
-            .hover("smallArray.push(value) -> SmallArray<T, N> \u{2014} append; a statement writes the result back through the receiver"),
+            )),
         // The builtin containers' `place at` / `place atSet`. The body names no
         // type, so one pair serves every container and each backend types
         // [`ELEM`] itself; the `Unit` types are inert. `xs[i]` is `@at` too, and
@@ -865,9 +853,7 @@ fn table() -> Vec<Builtin> {
         )),
         // `modify`: both write the array back, so the binding must be `mut`.
         b("@pop").takes(&[1], takes_none)
-            .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[]))
-            .method("pop", &[SmallArray])
-            .hover("smallArray.pop() -> Option<T> \u{2014} remove and return the last element (None if empty)"),
+            .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[])),
         b("@swapRemove")
             .takes(&[2], |_, _, got| rule!(SwapRemoveArity, got = got.saturating_sub(1)))
             .sig(row(
@@ -877,8 +863,6 @@ fn table() -> Vec<Builtin> {
                 t(),
                 &[],
             ))
-            .method("swapRemove", &[SmallArray])
-            .hover("smallArray.swapRemove(index) -> T \u{2014} O(1) unordered remove: move the last element into the slot")
             .indexes(Indexes::Element),
         b("@replace")
             .takes(&[3], |n, _, got| takes_two(n, 0, got.saturating_sub(1)))
@@ -889,8 +873,6 @@ fn table() -> Vec<Builtin> {
                 t(),
                 &[],
             ))
-            .method("replace", &[ArrayN, SmallArray])
-            .hover("array.replace(index, value) -> T \u{2014} store value at index and return the element it held")
             .indexes(Indexes::Element),
         // Rebuilds like `push`: the result carries the possibly reallocated
         // buffer and the statement form writes it back. A named array type
@@ -926,9 +908,7 @@ fn table() -> Vec<Builtin> {
             )),
         b("@toArray")
             .takes(&[1], takes_none)
-            .method("toArray", &[SmallArray])
-            .spec(Spec::Builds(arr(t())))
-            .hover("smallArray.toArray() -> Array<T> \u{2014} copy a SmallArray's elements out to a growable Array"),
+            .spec(Spec::Builds(arr(t()))),
         b("@has"),
         // Shrinks the map in place, as `@pop` does an array.
         b("@remove")
@@ -1602,12 +1582,12 @@ impl Method {
     }
 }
 
-/// The key of the receiver type `ty` in [`METHODS`]: its home's type key, but
-/// `None` for an `Array<T, N>` or a `SmallArray`, which share the home of
-/// `Array` and none of its declared methods.
+/// The key of the receiver type `ty` in [`METHODS`]: its home's type key, or
+/// for an `Array<T, N>` or a `SmallArray`, which share the home of `Array`,
+/// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::App(Head::Intrinsic(_), _) => None,
+        Type::App(Head::Intrinsic(k), _) => Some(k.key()),
         t => crate::types::built_in_key(t),
     }
 }
@@ -1619,10 +1599,7 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
         .find(|m| m.name == name)
         .map(Method::internal);
     let member = ROLE_ROWS.iter().find(|(role, _)| role.member(0) == name);
-    (declared.or_else(|| member.map(|(_, row)| *row))).or_else(|| {
-        let mut rows = builtins().iter();
-        rows.find(|b| b.method == Some(name)).map(|b| b.name)
-    })
+    declared.or_else(|| member.map(|(_, row)| *row))
 }
 
 /// Returns the surface spelling of an internal method-builtin name (`@push` to
@@ -1634,9 +1611,7 @@ pub fn method_surface(internal: &str) -> &str {
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
     let member = ROLE_ROWS.iter().find(|(_, row)| *row == internal);
-    (declared.or_else(|| member.map(|(role, _)| role.member(0))))
-        .or_else(|| builtin(internal).and_then(|b| b.method))
-        .unwrap_or(internal)
+    (declared.or_else(|| member.map(|(role, _)| role.member(0)))).unwrap_or(internal)
 }
 
 /// The row that answers a prelude protocol's member for a type with no impl
@@ -1850,6 +1825,11 @@ mod tests {
                 "Array.clear",
                 "Array.copyFrom",
                 "Array.append",
+                "SmallArray.push",
+                "SmallArray.pop",
+                "SmallArray.swapRemove",
+                "SmallArray.replace",
+                "ArrayN.replace",
                 "String.bytes"
             ]
         );
@@ -1867,6 +1847,7 @@ mod tests {
             })
             .collect();
         let mut fresh = String::from(HEADER);
+        let mut written: Vec<(&str, String)> = Vec::new();
         for f in clauses().cloned().chain(members) {
             let f = &f;
             let row = declared_row(&f.name).expect("a builtin's row");
@@ -1899,11 +1880,19 @@ mod tests {
                 "`{}` states nothing the prover reads",
                 f.name
             );
-            fresh += &format!(
+            // One row has one entry: every owner's clause states the same.
+            let line = format!(
                 "    ({row:?}, &[{}], &[{}]),\n",
                 cases.join(", "),
                 flows.join(", ")
             );
+            match written.iter().find(|(r, _)| *r == row) {
+                Some((_, first)) => assert_eq!(*first, line, "`{}` states another row", f.name),
+                None => {
+                    fresh += &line;
+                    written.push((row, line));
+                }
+            }
         }
         fresh += "];\n";
         pin_table("src/prelude/resizes.rs", &fresh);
