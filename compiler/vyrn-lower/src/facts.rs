@@ -1047,12 +1047,12 @@ impl State {
         self.unsay(|l| l.mentions(t));
     }
 
-    /// Moves the length `t` by an unknown amount in `lo..=hi`, with no upper
-    /// bound when `hi` is `None`. A fact with `k * t` holds of the new length
-    /// once `-min(k*lo, k*hi)` is added, so with no upper bound one with
-    /// `k < 0` goes; a definition of or through the length becomes its two
-    /// facts first.
-    pub fn shift(&mut self, t: Term, lo: i64, hi: Option<i64>) {
+    /// Moves the length `t` by an unknown amount in `lo..=hi`, a `None` end
+    /// unbounded. A fact with `k * t` holds of the new length once
+    /// `-min(k*lo, k*hi)` is added, so one whose `k` meets an unbounded end
+    /// goes; a definition of or through the length becomes its two facts
+    /// first.
+    pub fn shift(&mut self, t: Term, lo: Option<i64>, hi: Option<i64>) {
         let (through, defs): (BTreeMap<_, _>, _) = (std::mem::take(self.defs.get_mut()))
             .into_iter()
             .partition(|(d, v)| *d == t || v.coef(t) != 0);
@@ -1082,10 +1082,14 @@ impl State {
         self.unsay(|l| l.mentions(t));
         let moved = |f: &Lin| {
             let k = f.coef(t);
-            let least = match hi {
-                Some(hi) => (k.checked_mul(lo).zip(k.checked_mul(hi))).map(|(a, b)| a.min(b)),
-                None if k >= 0 => k.checked_mul(lo),
-                None => None,
+            let least = match (lo, hi) {
+                _ if k == 0 => Some(0),
+                (Some(lo), Some(hi)) => {
+                    (k.checked_mul(lo).zip(k.checked_mul(hi))).map(|(a, b)| a.min(b))
+                }
+                (Some(lo), None) if k >= 0 => k.checked_mul(lo),
+                (None, Some(hi)) if k <= 0 => k.checked_mul(hi),
+                _ => None,
             }?;
             f.plus(least.checked_neg()?)
         };
@@ -1852,7 +1856,7 @@ mod tests {
         let mut st = State::default();
         let len = Lin::of(Term::Len(Name(1)));
         st.define(Term::Val(Name(0)), &len, T);
-        st.shift(Term::Len(Name(1)), -1, Some(0));
+        st.shift(Term::Len(Name(1)), Some(-1), Some(0));
         assert!(st.ge0(&v(0).sub(&len).unwrap()).is_some());
         assert!(st.ge0(&len.sub(&v(0)).unwrap().plus(1).unwrap()).is_some());
         assert!(st.ge0(&len.sub(&v(0)).unwrap()).is_none());
