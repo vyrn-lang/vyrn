@@ -111,17 +111,20 @@ impl Tree {
         )
     }
 
+    /// The path of this tree's stored entry `name`.
+    fn entry(&self, name: &str) -> PathBuf {
+        common::build_cache(&self.cache).join(name)
+    }
+
     /// Each stored entry's name and text whose name starts with `kind`.
     fn entries(&self, kind: &str) -> Vec<(String, String)> {
-        let mut out: Vec<(String, String)> = std::fs::read_dir(&self.cache)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n.starts_with(kind))
-            .map(|n| {
-                let text = std::fs::read_to_string(self.cache.join(&n)).expect("read entry");
-                (n, text)
+        let mut out: Vec<(String, String)> = (common::build_caches(&self.cache).iter())
+            .flat_map(|build| std::fs::read_dir(build).into_iter().flatten().flatten())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(kind))
+            .filter(|e| e.file_name() != vyrn_frontend::manifest::BUILD_MARK)
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                Some((name, std::fs::read_to_string(e.path()).ok()?))
             })
             .collect();
         out.sort();
@@ -183,16 +186,11 @@ fn a_damaged_entry_reads_as_a_miss_and_is_written_again() {
             .collect();
         assert!(!names.is_empty(), "no {kind} entry names sleep");
         for name in &names {
-            std::fs::write(t.cache.join(name), "interface1 0000\n1\n").expect("damage");
+            std::fs::write(t.entry(name), "interface1 0000\n1\n").expect("damage");
         }
         assert_eq!(t.check(false), first);
         let again = (names.iter())
-            .filter(|name| {
-                std::fs::read_to_string(t.cache.join(name))
-                    .expect("read")
-                    .len()
-                    > 32
-            })
+            .filter(|name| std::fs::read_to_string(t.entry(name)).expect("read").len() > 32)
             .count();
         assert!(again > 0, "no damaged {kind} entry was written again");
     }
@@ -206,9 +204,9 @@ fn no_gen_cache_reads_and_writes_no_entry_and_the_verdict_holds() {
     let on = t.check(false);
     assert_eq!(off, on);
     let (name, _) = t.entries("rows-").into_iter().next().expect("an entry");
-    std::fs::write(t.cache.join(&name), "damaged").expect("damage");
+    std::fs::write(t.entry(&name), "damaged").expect("damage");
     assert_eq!(t.check(true), on);
-    let text = std::fs::read_to_string(t.cache.join(&name)).expect("read");
+    let text = std::fs::read_to_string(t.entry(&name)).expect("read");
     assert_eq!(
         text, "damaged",
         "VYRN_NO_GEN_CACHE read and wrote the entry"
@@ -558,7 +556,7 @@ fn a_damaged_closed_entry_gives_nothing() {
     let t = state_tree("stdrows-closed-damaged", &state_root("walk", "bump()"));
     let refused = agree(&t, "walk", 1);
     let (name, text) = closed_entry(&t);
-    let path = t.cache.join(&name);
+    let path = t.entry(&name);
     let damages = [
         ("truncated", text[..text.len() / 2].to_string()),
         ("a wrong tag", forged(&text, None)),
@@ -590,7 +588,7 @@ fn a_closed_entry_for_older_std_text_gives_nothing() {
     std::fs::write(&module, format!("{STATE_MODULE}\n// an edit\n")).expect("edit");
     // The edited text has another key; the old entry, made to give `walk`
     // under its own key, records the old text.
-    std::fs::write(t.cache.join(&name), forged(&text, Some(&name))).expect("forge");
+    std::fs::write(t.entry(&name), forged(&text, Some(&name))).expect("forge");
     assert_eq!(t.check(false), (Some(1), refused.clone()), "older own text");
     std::fs::write(&module, STATE_MODULE).expect("restore");
     // The entry records each file the own load read; one other than the
@@ -601,6 +599,6 @@ fn a_closed_entry_for_older_std_text_gives_nothing() {
         .expect("an input besides std/sgstate");
     let s = std::fs::read_to_string(input).expect("read input");
     std::fs::write(input, format!("{s}\n// an edit\n")).expect("edit input");
-    std::fs::write(t.cache.join(&name), forged(&text, Some(&name))).expect("forge");
+    std::fs::write(t.entry(&name), forged(&text, Some(&name))).expect("forge");
     assert_eq!(t.check(false), (Some(1), refused), "older input text");
 }

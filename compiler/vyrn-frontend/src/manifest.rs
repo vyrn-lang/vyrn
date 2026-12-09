@@ -773,15 +773,90 @@ pub fn profile_dir() -> PathBuf {
     Path::new(&home()).join(".vyrn/cache/profile")
 }
 
-/// Reads a cached generator output by its hex sha256 key.
-pub fn gen_cache_get(key: &str) -> Option<String> {
-    std::fs::read_to_string(gen_cache_dir().join(key)).ok()
+/// This build's part of the generator cache: `<gen>/<build>/`, where
+/// `<build>` is 32 hex digits of the sha256 of
+/// [`crate::gen::compiler_identity`]. Every entry this build writes is keyed
+/// by its identity, so no other build reads it.
+///
+/// The first call of a process stamps the directory's [`BUILD_MARK`] when the
+/// mark is a day old or missing, and then removes each sibling build
+/// directory whose mark, or the directory itself when it has none, is older
+/// than [`BUILD_TTL`], and each record in `<gen>/exe/` as old. So the cache
+/// holds the builds run in the last eight days. A reader whose directory
+/// another process removes sees a miss; a put recreates the directory.
+pub fn gen_build_dir() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let root = gen_cache_dir();
+        let id = crate::gen::compiler_identity();
+        let dir = root.join(&crate::hash::sha256_hex(id.as_bytes())[..32]);
+        if age(&dir.join(BUILD_MARK)).is_none_or(|a| a > DAY) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join(BUILD_MARK), id);
+            prune_builds(&root, &dir);
+        }
+        dir
+    })
 }
 
-/// Stores a generator output; a failure is ignored, as the cache is optional.
+/// The file whose modification time says when a build last ran.
+pub const BUILD_MARK: &str = "build";
+
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// How long a build directory outlives its build's last run: a worktree left
+/// for a week pays one cold miss per root when it comes back.
+pub const BUILD_TTL: std::time::Duration = DAY.saturating_mul(7);
+
+/// How long ago `path` was modified; `None` when it cannot be read.
+fn age(path: &Path) -> Option<std::time::Duration> {
+    let t = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(
+        std::time::SystemTime::now()
+            .duration_since(t)
+            .unwrap_or_default(),
+    )
+}
+
+/// Removes the stale build directories under `root` other than `own`, and the
+/// stale executable records. A name that no build directory has, such as an
+/// earlier layout's flat entry, stays. Every failure is ignored: a file
+/// another process holds open is removed by a later prune.
+fn prune_builds(root: &Path, own: &Path) {
+    let stale = |p: &Path| age(p).is_some_and(|a| a > BUILD_TTL);
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let (path, name) = (e.path(), e.file_name());
+        let build = name.len() == 32
+            && name
+                .to_string_lossy()
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit());
+        let mark = path.join(BUILD_MARK);
+        if build && path != own && stale(if mark.exists() { &mark } else { &path }) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+    for e in std::fs::read_dir(root.join("exe"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if stale(&e.path()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Reads this build's cached entry under `key`.
+pub fn gen_cache_get(key: &str) -> Option<String> {
+    std::fs::read_to_string(gen_build_dir().join(key)).ok()
+}
+
+/// Stores this build's entry under `key`; a failure is ignored, as the cache
+/// is optional.
 pub fn gen_cache_put(key: &str, value: &str) {
-    let dir = gen_cache_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = gen_build_dir();
+    let _ = std::fs::create_dir_all(dir);
     let _ = write_whole(&dir.join(key), value.as_bytes());
 }
 
@@ -906,6 +981,119 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Writes `path` with a modification time `ago` in the past.
+    fn aged(path: &Path, ago: std::time::Duration) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(std::time::SystemTime::now() - ago).unwrap();
+    }
+
+    const OLD: std::time::Duration = BUILD_TTL.saturating_add(DAY);
+    const YOUNG: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+    #[test]
+    fn a_prune_of_an_empty_or_missing_cache_removes_nothing() {
+        let root = tmp("prune-empty");
+        prune_builds(&root, &root.join("a".repeat(32)));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        prune_builds(&root.join("missing"), &root.join("missing/x"));
+    }
+
+    #[test]
+    fn a_prune_keeps_its_own_build_however_old() {
+        let root = tmp("prune-own");
+        let own = root.join("a".repeat(32));
+        aged(&own.join(BUILD_MARK), OLD);
+        aged(&own.join("rows-1"), OLD);
+        prune_builds(&root, &own);
+        assert!(own.join("rows-1").exists());
+    }
+
+    /// Of many builds only the stale ones go; a name no build directory has
+    /// stays, as does a directory whose mark is not written yet.
+    #[test]
+    fn a_prune_removes_the_stale_builds_and_records_only() {
+        let root = tmp("prune-many");
+        let build = |c: char| root.join(c.to_string().repeat(32));
+        aged(&build('a').join(BUILD_MARK), YOUNG);
+        aged(&build('b').join(BUILD_MARK), OLD);
+        aged(&build('c').join(BUILD_MARK), YOUNG);
+        aged(&build('d').join(BUILD_MARK), OLD);
+        aged(&build('d').join("wasm/x"), OLD);
+        std::fs::create_dir_all(build('e')).unwrap();
+        aged(&root.join("wasm").join(BUILD_MARK), OLD);
+        aged(&root.join("f".repeat(64)), OLD);
+        aged(&root.join("exe/exe-old"), OLD);
+        aged(&root.join("exe/exe-young"), YOUNG);
+        prune_builds(&root, &build('a'));
+        let mut left: Vec<String> = walk(&root);
+        left.sort();
+        let (a, c, e) = ("a".repeat(32), "c".repeat(32), "e".repeat(32));
+        let mut want = vec![
+            format!("{a}/{BUILD_MARK}"),
+            format!("{c}/{BUILD_MARK}"),
+            e,
+            "exe/exe-young".to_string(),
+            "f".repeat(64),
+            format!("wasm/{BUILD_MARK}"),
+        ];
+        want.sort();
+        assert_eq!(left, want);
+    }
+
+    /// The files and empty directories under `root`, relative, with `/`.
+    fn walk(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut todo = vec![root.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            let mut empty = true;
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                empty = false;
+                match e.file_type().unwrap().is_dir() {
+                    true => todo.push(e.path()),
+                    false => out.push(e.path()),
+                }
+            }
+            if empty && d != root {
+                out.push(d);
+            }
+        }
+        let rel = |p: PathBuf| {
+            p.strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        out.into_iter().map(rel).collect()
+    }
+
+    /// A reader whose build another process prunes sees the whole entry or a
+    /// miss, never an error or a part.
+    #[test]
+    fn a_reader_of_a_pruned_build_sees_the_entry_or_a_miss() {
+        let root = tmp("prune-reader");
+        let other = root.join("b".repeat(32));
+        let entry = other.join("rows-1");
+        let body = "x".repeat(1 << 20);
+        for _ in 0..20 {
+            aged(&other.join(BUILD_MARK), OLD);
+            write_whole(&entry, body.as_bytes()).unwrap();
+            let reader = std::thread::spawn({
+                let (entry, body) = (entry.clone(), body.clone());
+                move || {
+                    for _ in 0..50 {
+                        let got = std::fs::read_to_string(&entry).ok();
+                        assert!(got.is_none_or(|g| g == body), "a part of the entry");
+                    }
+                }
+            });
+            prune_builds(&root, &root.join("a".repeat(32)));
+            reader.join().unwrap();
+        }
+        assert!(!entry.exists());
     }
 
     /// The project root is the nearest `vyrn.json` however deep the start is,

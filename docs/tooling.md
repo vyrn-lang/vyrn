@@ -480,7 +480,11 @@ pin.
 - `~/.vyrn/cache/gen`: the generator cache (`VYRN_GEN_CACHE_DIR` overrides it;
   `VYRN_NO_GEN_CACHE` disables it). A generation is keyed by everything it
   observed, absent inputs included, and each entry is authenticated with a
-  per-user secret. Never restore it from another machine or CI run.
+  per-user secret. Never restore it from another machine or CI run. Each
+  compiler build keeps its entries in `gen/<build>/`, named by a hash of its
+  identity, and records its executable's hash in `gen/exe/`. A build stamps
+  its directory at most once a day and then removes the other build
+  directories and executable records unused for seven days.
 - `~/.vyrn/cache/native/<key>/`: the precompiled header and the objects of the
   native route that no program changes, for one clang, wasm2c, simde and flag
   set. A program that sends requests adds rustls-ffi's static library, its

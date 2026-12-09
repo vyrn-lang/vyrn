@@ -3,6 +3,8 @@
 //! output means is checked by `tests/fixtures.rs`. No clang or wasi sysroot is
 //! needed: the generator's module is emitted directly.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -152,7 +154,7 @@ fn the_reflected_type_closure_is_a_cache_input() {
             .unwrap()
             .status
             .success());
-        let mut entries: Vec<String> = std::fs::read_dir(&cache)
+        let mut entries: Vec<String> = std::fs::read_dir(common::build_cache(&cache))
             .unwrap()
             .filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok())
             .collect();
@@ -998,7 +1000,7 @@ fn an_entry_an_older_compiler_left_runs_the_generator_again() {
     let t = StdTool::new("tool_older");
     t.age();
     let before = t.written();
-    for e in std::fs::read_dir(t.dir.join("cache")).unwrap() {
+    for e in std::fs::read_dir(common::build_cache(&t.dir.join("cache"))).unwrap() {
         let path = e.unwrap().path();
         if let Some(rest) = (std::fs::read_to_string(&path).ok())
             .and_then(|text| text.strip_prefix("v7 ").map(str::to_string))

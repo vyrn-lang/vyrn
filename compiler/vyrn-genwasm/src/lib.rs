@@ -1823,11 +1823,11 @@ fn artifact_key(program: &Program, fingerprint: Option<&str>) -> String {
     format!("{:016x}", sink.0)
 }
 
-/// Where compiled artifacts persist: inside the generation cache, so clearing it
-/// clears them.
+/// Where compiled artifacts persist: inside this build's part of the
+/// generation cache, so pruning or clearing it clears them.
 #[cfg(feature = "host")]
 fn artifact_dir() -> PathBuf {
-    vyrn_frontend::manifest::gen_cache_dir().join("wasm")
+    vyrn_frontend::manifest::gen_build_dir().join("wasm")
 }
 
 /// Reads a stored artifact back, skipping Cranelift on a cold start.
