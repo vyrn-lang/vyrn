@@ -173,9 +173,10 @@ export fn regexRun(s: Int32, table: Int32, start: Int32, accept: Int32) -> Bool 
 // `t = size - 1`, `shift = floorLog2(t) - 2` and `sub` the two bits under
 // `t`'s leading one, the class is `shift * 4 + sub` and its size
 // `(sub + 5) << shift`: classes 3 to 115, 8 bytes to 2 GiB, round-up at most
-// 25 percent. Every block has an eight-byte header: the class word, then a
-// word only the audit instrument writes: 1 plus the allocating site, 1 when
-// no site is counted.
+// 25 percent. Every block has an eight-byte header: a word only the audit
+// instrument writes (1 plus the allocating site, 1 when no site is counted),
+// then the class word. So the class sits at `p - 4`, and a literal carries
+// only that word.
 //
 // The heap's first bytes are the allocator's: one head per class (116 words),
 // the bump offset at 464, the arena's words at 468-476, the I/O cells from 480,
@@ -218,9 +219,10 @@ export fn malloc(n: Int64) -> Int32 {
         auditBirth(head, size)
         return head
     }
-    let p = base + 8768 + Int32(load32(base + 464))
+    // The new block's class word, four bytes into its header.
+    let c = base + 8772 + Int32(load32(base + 464))
     // In 64 bits so the sum cannot wrap.
-    let end = Int64(UInt32(p)) + Int64(UInt32(size)) + 8
+    let end = Int64(UInt32(c)) + Int64(UInt32(size)) + 4
     if end > 4294967295 {
         panic("out of memory")
     }
@@ -231,9 +233,9 @@ export fn malloc(n: Int64) -> Int32 {
         }
     }
     store32(base + 464, UInt32(end - Int64(base) - 8768))
-    store32(p, UInt32(cls))
-    auditBirthNew(p, size)
-    return p + 8
+    store32(c, UInt32(cls))
+    auditBirthNew(c, size)
+    return c + 4
 }
 
 /// `free`: pushes `p`'s block on its class's list. See the refusals above.
@@ -241,7 +243,7 @@ export fn free(p: Int32) {
     if p == 0 {
         return
     }
-    let cls = Int32(load32(p - 8))
+    let cls = Int32(load32(p - 4))
     if cls < 3 || cls > 115 {
         return
     }
@@ -289,11 +291,11 @@ fn auditInit(pre: Int32, mid: Int32, post: Int32, dbl: Int32, table: Int32) {
     store32(heapBase(), UInt32(s))
 }
 
-/// `auditBirth` for a block `malloc` carved from the bump region: `p` is its header, so the
-/// payload starts eight bytes on. The operand lives here, so the call site stays a bare call
+/// `auditBirth` for a block `malloc` carved from the bump region: `c` is its class word, so the
+/// payload starts four bytes on. The operand lives here, so the call site stays a bare call
 /// that the operation counter can leave out.
-fn auditBirthNew(p: Int32, size: Int32) {
-    auditBirth(p + 8, size)
+fn auditBirthNew(c: Int32, size: Int32) {
+    auditBirth(c + 4, size)
 }
 
 fn auditBirth(p: Int32, size: Int32) {
@@ -303,7 +305,7 @@ fn auditBirth(p: Int32, size: Int32) {
     }
     let at = site()
     let live = load32(s + 4) + UInt32(size)
-    store32(p - 4, UInt32(at + 1))
+    store32(p - 8, UInt32(at + 1))
     store32(s, load32(s) + 1)
     store32(s + 4, live)
     let table = Int32(load32(s + 24))
@@ -325,11 +327,11 @@ fn auditDeath(p: Int32, cls: Int32) {
     if s == 0 {
         return
     }
-    let mark = Int32(load32(p - 4))
+    let mark = Int32(load32(p - 8))
     if mark == 0 {
         auditFail(s)
     }
-    store32(p - 4, 0)
+    store32(p - 8, 0)
     // A read after the free reads 0xA5 bytes instead of the stale value.
     fill(p, 165, classSize(cls))
     store32(s, load32(s) - 1)
@@ -349,9 +351,9 @@ fn auditForget(p: Int32) {
     if s == 0 {
         return
     }
-    let mark = Int32(load32(p - 4))
-    let size = classSize(Int32(load32(p - 8)))
-    store32(p - 4, 0)
+    let mark = Int32(load32(p - 8))
+    let size = classSize(Int32(load32(p - 4)))
+    store32(p - 8, 0)
     store32(s, load32(s) - 1)
     store32(s + 4, load32(s + 4) - UInt32(size))
     let table = Int32(load32(s + 24))
@@ -386,7 +388,7 @@ export fn auditExit() {
     let mut c = Int32(load32(base + 468))
     while c != 0 {
         live = live - 1
-        bytes = bytes - classSize(Int32(load32(c - 8)))
+        bytes = bytes - classSize(Int32(load32(c - 4)))
         c = Int32(load32(c))
     }
     let table = Int32(load32(s + 24))
@@ -464,7 +466,7 @@ fn arenaAlloc(n: Int64, base: Int32) -> Int32 {
         cur = nc + 8
     }
     // Class 0: the ownership test above.
-    store32(cur, 0)
+    store32(cur + 4, 0)
     store32(base + 472, UInt32(Int64(cur) + size))
     return cur + 8
 }

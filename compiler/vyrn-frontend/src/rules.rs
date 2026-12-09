@@ -1473,6 +1473,9 @@ rules! {
         fix "call `{f}` before the first store into the fields of `{name}`, or after the last";
     GroupExit { what, name } "`{what}` leaves `{name}` with its `where` rule unchecked"
         fix "finish the stores into the fields of `{name}` before the `{what}`";
+    GroupExitWhile { name }
+        "the `while` condition leaves `{name}` with its `where` rule unchecked"
+        fix "store into the fields of `{name}` in the loop body, not in its condition";
     GroupFalse { name, k, long, short, n }
         "this group of stores into `{name}` ends after line {k} with `{name}.{long}` longer \
         than `{name}.{short}`, which breaks the `where` rule of `{n}`"

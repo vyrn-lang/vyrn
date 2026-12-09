@@ -791,12 +791,17 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         // The row's own refusal is the second: the store at line 7 has no
-        // check before the loop turns. The first is the condition's exit, a
-        // `break` the source does not write, on the `while` line.
+        // check before the loop turns. The first is the condition's exit.
         row(
             "r123_a_store_in_a_loop_condition.vyrn",
             "a loop checks the groups it opened before it turns",
-            "`break` leaves `c` with its `where` rule unchecked",
+            "the `while` condition leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r124_a_branch_that_leaves_a_group_false.vyrn",
+            "a group of stores whose rule check the facts prove false",
+            "this group of stores into `c` ends after line 7 with `c.a` longer than `c.b`, which breaks the `where` rule of `Cols`",
             Kernel::Elsewhere,
         ),
     ]
