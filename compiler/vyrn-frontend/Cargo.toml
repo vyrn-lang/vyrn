@@ -30,6 +30,9 @@ vyrn-lower = { path = "../vyrn-lower" }
 # `vyrn-cli`'s `allocs` turns it on.
 [features]
 allocs = []
+# `guardmut` lets one run disable the refusal guard `VYRN_GUARD_MUTE` names
+# (`rules::guard`). `vyrn-cli`'s `guardmut` turns it on.
+guardmut = []
 
 [lib]
 name = "vyrn_frontend"

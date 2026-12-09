@@ -12,6 +12,7 @@
 //! thread with a large stack.
 
 mod common;
+use common::roots_in;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,18 +30,6 @@ fn grammar() -> Grammar {
     let path = repo_root().join("compiler/vyrn-syntax/vyrn.syntax");
     let text = std::fs::read_to_string(path).expect("vyrn.syntax reads");
     vyrn_syntax::load(&text).expect("vyrn.syntax loads")
-}
-
-/// Every `.vyrn` file under `dir`, recursively, but a build's `target/`.
-fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).expect("a corpus directory reads") {
-        let p = e.expect("an entry reads").path();
-        if p.is_dir() && !p.ends_with("target") {
-            roots_in(&p, out);
-        } else if p.extension().is_some_and(|x| x == "vyrn") {
-            out.push(p);
-        }
-    }
 }
 
 /// The corpus roots, sorted, with their text and their path from the root.

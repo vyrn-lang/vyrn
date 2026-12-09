@@ -1536,22 +1536,6 @@ fn fnv(h: &mut u64, s: &str) {
     }
 }
 
-fn known_path(pin: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/pins/{pin}"))
-}
-
-/// The known failures of the pin `path` as `(id, kinds)` rows.
-fn known(path: &Path) -> BTreeMap<String, String> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    text.lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .map(|l| {
-            let (id, kinds) = l.split_once('\t').expect("a known row is `id<TAB>kinds`");
-            (id.to_string(), kinds.to_string())
-        })
-        .collect()
-}
-
 #[test]
 #[ignore = "generates and runs the ownership shapes, twice each; run explicitly: cargo test -p vyrn-cli --release --test shapesweep -- --ignored --nocapture"]
 fn every_ownership_shape_is_refused_or_runs_clean() {
@@ -1746,7 +1730,6 @@ fn verdict(
     out_dir: &Path,
     only: bool,
 ) {
-    let path = known_path(pin);
     eprintln!("{tag}: refusal sentences:");
     let mut by: Vec<_> = refusals.iter().collect();
     by.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
@@ -1772,59 +1755,7 @@ fn verdict(
         return;
     }
 
-    // The ratchet.
-    let known = known(&path);
-    let fresh: Vec<(&String, &String)> = failures
-        .iter()
-        .filter(|(id, k)| known.get(*id) != Some(*k))
-        .collect();
-    let stale: Vec<&String> = known
-        .keys()
-        .filter(|id| !failures.contains_key(*id))
-        .collect();
-    if pin_write() {
-        assert!(
-            fresh.is_empty() || known.is_empty(),
-            "the known list only shrinks; grow it by hand, with a reason:
-{}",
-            fresh
-                .iter()
-                .map(|(id, k)| format!("  {id}	{k}"))
-                .collect::<Vec<_>>()
-                .join(
-                    "
-"
-                )
-        );
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let mut keep: Vec<String> = text
-            .lines()
-            .filter(|l| l.starts_with('#') || known_row_alive(l, failures))
-            .map(str::to_string)
-            .collect();
-        if known.is_empty() {
-            keep.extend(failures.iter().map(|(id, k)| format!("{id}	{k}")));
-        }
-        std::fs::write(
-            &path,
-            keep.join(
-                "
-",
-            ) + "
-",
-        )
-        .unwrap();
-        return;
-    }
-    if !stale.is_empty() {
-        eprintln!(
-            "ratchet: {} known row(s) no longer fail; delete them with VYRN_PIN=write:",
-            stale.len()
-        );
-        for s in &stale {
-            eprintln!("  {s}");
-        }
-    }
+    let fresh = known_ratchet(pin, failures);
     for (id, k) in fresh.iter().take(10) {
         let src = std::fs::read_to_string(out_dir.join(format!("{id}.vyrn"))).unwrap_or_default();
         let log = std::fs::read_to_string(out_dir.join(format!("{id}.log"))).unwrap_or_default();
@@ -1851,11 +1782,6 @@ FAIL {id} ({k})
 "
             )
     );
-}
-
-fn known_row_alive(line: &str, failures: &BTreeMap<String, String>) -> bool {
-    line.split_once('\t')
-        .is_some_and(|(id, k)| failures.get(id).is_some_and(|f| f == k))
 }
 
 // ---------------------------------------------------------------- fn values

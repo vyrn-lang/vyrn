@@ -52,6 +52,7 @@ use vyrn_frontend::core::{
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::diagnostics::Fix;
+use vyrn_frontend::guard;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::own::{Exit, Linear, StateCallees};
 use vyrn_frontend::rule;
@@ -1209,9 +1210,13 @@ impl<'b> Kernel<'b> {
                 continue;
             };
             let overlap = (args.iter().enumerate()).find(|(j, (b, c))| {
-                *j != i
-                    && (*cap == Capability::Modify || *c != Capability::Consume)
-                    && place(b).is_some_and(|o| o.root == at.root && overlaps(&o.path, &at.path))
+                guard!(
+                    ConsumedAndPassed,
+                    *j != i
+                        && (*cap == Capability::Modify || *c != Capability::Consume)
+                        && place(b)
+                            .is_some_and(|o| o.root == at.root && overlaps(&o.path, &at.path))
+                )
             });
             let Some((_, (b, _))) = overlap else {
                 continue;
@@ -1266,7 +1271,7 @@ impl<'b> Kernel<'b> {
                 Arg::Val(Val::Name(n)) => *n,
                 Arg::Place(p) => match root(p) {
                     (Root::N(n), _) => n,
-                    (Root::G(g), _) if gs.contains(&g) => {
+                    (Root::G(g), _) if guard!(StateRead, gs.contains(&g)) => {
                         let s = self.place_text(p);
                         let place = self.body.spelled(&g);
                         let here = self.here;
@@ -1291,7 +1296,7 @@ impl<'b> Kernel<'b> {
     /// Refuses a read of an alias whose place was written since, at the write,
     /// in the checker's two-line form.
     fn alias_read(&self, st: &State, n: Name, what: &str) -> Result<(), Refusal> {
-        let Some((l, place)) = st.dead(n) else {
+        let Some((l, place)) = st.dead(n).filter(|_| guard!(AliasRead, true)) else {
             return Ok(());
         };
         // The way out copies the place the alias reads, where it was bound.
@@ -1702,7 +1707,7 @@ impl<'b> Kernel<'b> {
         // the exit's refusal ([`NameInfo::unreached`]).
         let disposed =
             matches!(end, End::Exit(Exit::Cancel, _)) || self.body.names[n.index()].for_consume;
-        if self.body.owes(n).is_some() && !disposed {
+        if guard!(NeverDisposedScope, self.body.owes(n).is_some() && !disposed) {
             self.refusals.push(self.obligation(n, false));
             self.unbind(st, n);
             return Ok(());
@@ -1775,7 +1780,7 @@ impl<'b> Kernel<'b> {
         holes: &[String],
         at: Option<(Exit, NodeId)>,
     ) -> Result<(), Refusal> {
-        if !self.owned(n) {
+        if guard!(ReleasedUnowned, !self.owned(n)) {
             // A release is a take, so releasing a borrow is refused.
             // A `for x in consume xs` loop's take lands on the
             // container's release, so it is worded as the loop, not a `drop`
@@ -1800,7 +1805,7 @@ impl<'b> Kernel<'b> {
             self.unbind(st, n);
             return Ok(());
         }
-        if st.own(n) == Own::Gone {
+        if guard!(ConsumedDrop, st.own(n) == Own::Gone) {
             // A written `drop` is worded as one; a placed release as a release.
             let what = if self.by == By::Drop {
                 "dropped"
@@ -1812,7 +1817,9 @@ impl<'b> Kernel<'b> {
         if st.own(n) == Own::Held {
             let state = self.holes_owned(st, n);
             // Every place that left must be under a hole the row skips.
-            if let Some(h) = state.iter().find(|h| !holes.iter().any(|r| covers(r, h))) {
+            if let Some(h) =
+                (state.iter()).find(|h| guard!(DropWithHole, !holes.iter().any(|r| covers(r, h))))
+            {
                 // A written `drop` releases by type and cannot skip a hole, so
                 // its menu names the write-back and the deletion. A placed
                 // release is worded as a release.
@@ -1828,7 +1835,9 @@ impl<'b> Kernel<'b> {
                 return Err(self.refuse(self.here, r));
             }
             // Every hole the row skips must be under a place that left.
-            if let Some(r) = holes.iter().find(|r| !state.iter().any(|h| covers(h, r))) {
+            if let Some(r) =
+                (holes.iter()).find(|r| guard!(ReleasedAround, !state.iter().any(|h| covers(h, r))))
+            {
                 match (self.mode, at) {
                     (Mode::Place, Some((exit, site))) => self.missing.push(Missing {
                         exit,
@@ -1860,7 +1869,7 @@ impl<'b> Kernel<'b> {
 
     /// Refuses a use of `n` as a whole while a `consume` hole is open in it.
     fn whole(&self, st: &State, n: Name) -> Result<(), Refusal> {
-        match st.holes(n).first() {
+        match st.holes(n).first().filter(|_| guard!(WholeWithHole, true)) {
             Some(path) => {
                 let (l, here) = (self.hole_line(st, n, path), self.here);
                 let r = self.refuse(l, rule!(WholeWithHole, s = self.src(n), path, here, l));
@@ -1873,7 +1882,7 @@ impl<'b> Kernel<'b> {
     /// [`Kernel::read`], with the path read for the wording.
     fn read_at(&self, st: &State, v: &Val, path: &str) -> Result<(), Refusal> {
         if let Val::Name(n) = v {
-            if self.owned(*n) && self.used_up(st, *n) {
+            if guard!(ConsumedRead, self.owned(*n) && self.used_up(st, *n)) {
                 return Err(self.used_after(st, *n, "used", path));
             }
             self.alias_read(st, *n, "used")?;
@@ -1887,10 +1896,10 @@ impl<'b> Kernel<'b> {
     /// receiver is refused too: the closure's copy releases by calling that release.
     fn escaping_capture(&self, st: &State, caps: &[Name], line: usize) -> Result<(), Refusal> {
         for c in caps {
-            if self.body.released == Some(*c) {
+            if guard!(TakenReceiverCapture, self.body.released == Some(*c)) {
                 return Err(self.refuse(line, rule!(TakenReceiver, s = self.src(*c))));
             }
-            if !self.borrowed(*c) {
+            if !guard!(EscapingCapture, self.borrowed(*c)) {
                 continue;
             }
             let s = self.src(*c);
@@ -1973,7 +1982,9 @@ impl<'b> Kernel<'b> {
     /// (`an-alias-of-a-field-written-through`).
     fn write(&self, n: Name) -> Result<(), Refusal> {
         match self.kind_of_borrow(n) {
-            Some(b @ BorrowKind::Param { .. }) if !self.body.params.contains(&n) => {
+            Some(b @ BorrowKind::Param { .. })
+                if guard!(TakenBorrowWrite, !self.body.params.contains(&n)) =>
+            {
                 Err(self.param_take(n, b))
             }
             _ => Ok(()),
@@ -1998,18 +2009,24 @@ impl<'b> Kernel<'b> {
         consume: bool,
     ) -> Result<(), Refusal> {
         if let Val::Name(n) = v {
-            if self.body.released == Some(*n) {
+            if guard!(TakenReceiver, self.body.released == Some(*n)) {
                 let r = rule!(TakenReceiver, s = self.src(*n));
                 return Err(self.refuse_on(*n, r, Vec::new()));
             }
             if !write_back {
-                if let Some(b) = self.kind_of_borrow(*n) {
+                if let Some(b) = self
+                    .kind_of_borrow(*n)
+                    .filter(|_| guard!(TakenBorrow, true))
+                {
                     return Err(self.param_take(*n, b));
                 }
             }
             if st.alias(*n).is_some() {
                 self.alias_read(st, *n, "used")?;
-                if self.moves(*n, consume) && !self.gives(st, *n) {
+                if guard!(
+                    TakenBorrowAlias,
+                    self.moves(*n, consume) && !self.gives(st, *n)
+                ) {
                     return Err(self.alias_take(st, *n, write_back));
                 }
                 // A payload binder handed on moves that part, whatever takes
@@ -2031,7 +2048,7 @@ impl<'b> Kernel<'b> {
 
     /// Refuses a whole take of `n` that a take or a hole already reached.
     fn held_whole(&self, st: &State, n: Name) -> Result<(), Refusal> {
-        if self.used_up(st, n) {
+        if guard!(ConsumedTake, self.used_up(st, n)) {
             return Err(self.used_after(st, n, "used", ""));
         }
         self.whole(st, n)
@@ -2045,7 +2062,11 @@ impl<'b> Kernel<'b> {
         };
         self.read_at(st, &Val::Name(n), &path)?;
         if self.owned(n) {
-            if let Some(h) = st.holes(n).iter().find(|hp| overlaps(hp, &path)) {
+            if let Some(h) = st
+                .holes(n)
+                .iter()
+                .find(|hp| guard!(ReadInHole, overlaps(hp, &path)))
+            {
                 // Both lines name the storage that moved, not the longer path
                 // read, as in `used_after` and `movecheck::check_use`.
                 let (s, here) = (self.src(n), self.here);
@@ -2076,7 +2097,7 @@ impl<'b> Kernel<'b> {
             return Ok(());
         };
         if st.alias(n).is_some() {
-            if !self.gives(st, n) {
+            if guard!(TakenBorrowPlace, !self.gives(st, n)) {
                 return Err(self.alias_take(st, n, false));
             }
             return self.leaves_payload(st, n, &path);
@@ -2150,8 +2171,11 @@ impl<'b> Kernel<'b> {
             return Ok(());
         }
         if let Some(h) = (st.holes(n).iter()).find(|hp| {
-            path.strip_prefix(hp.as_str())
-                .is_some_and(|r| r.starts_with('.'))
+            guard!(
+                StoreUnderHole,
+                path.strip_prefix(hp.as_str())
+                    .is_some_and(|r| r.starts_with('.'))
+            )
         }) {
             let (s, here) = (self.src(n), self.here);
             let r = rule!(StoreUnderHole, s, h, here, path = &path);
@@ -2543,7 +2567,10 @@ impl<'b> Kernel<'b> {
                 }
                 // Said and judged on: the store still takes the value, so
                 // nothing else is refused about it.
-                if self.displaces_must_use(st, place, value, *old) {
+                if guard!(
+                    StoreOverMustUse,
+                    self.displaces_must_use(st, place, value, *old)
+                ) {
                     let s = self.place_text(place);
                     self.refusals
                         .push(self.refuse(self.here, rule!(StoreOverMustUse, s)));
@@ -2600,12 +2627,15 @@ impl<'b> Kernel<'b> {
                             // a held place is a leak.
                             if *old == Old::Pending && self.mode == Mode::Place {
                                 self.owe_store(site, holes);
-                            } else {
+                            } else if guard!(Overwritten, true) {
                                 let info = self.info(*n);
                                 return Err(self.refuse(self.here, rule!(Overwritten, info)));
                             }
                         }
-                        if st.own(*n) == Own::Gone && *old == Old::Released {
+                        if guard!(
+                            ReleasedBeforeStore,
+                            st.own(*n) == Own::Gone && *old == Old::Released
+                        ) {
                             let info = self.info(*n);
                             let r = rule!(ReleasedBeforeStore, info);
                             return Err(self.refuse(self.here, r));
@@ -2634,7 +2664,7 @@ impl<'b> Kernel<'b> {
                         if let Place::Key(_, k) = other {
                             self.take(st, k)?;
                         }
-                        if *old == Old::Unreleased {
+                        if guard!(StoreReleasesNothing, *old == Old::Unreleased) {
                             let l = self.line_of(value);
                             return Err(self.refuse(self.here, rule!(StoreReleasesNothing, l)));
                         }
@@ -2666,7 +2696,7 @@ impl<'b> Kernel<'b> {
             }
             // A placed release of a must-use temporary abandons it: no
             // position took it, and only a loop takes one by releasing it.
-            St::Drop(n, _, 0, _) if self.abandoned(*n) => {
+            St::Drop(n, _, 0, _) if guard!(NeverDisposedDropped, self.abandoned(*n)) => {
                 self.refusals.push(self.obligation(*n, false));
                 self.unbind(st, *n);
             }
@@ -2907,7 +2937,7 @@ impl<'b> Kernel<'b> {
         // repaired, and the holding edges let it go.
         for n in &names {
             let gone = live.iter().any(|i| edges[*i].own(*n) == Own::Gone);
-            if gone && self.body.owes(*n).is_some() {
+            if guard!(NeverDisposedJoin, gone && self.body.owes(*n).is_some()) {
                 self.refusals.push(self.obligation(*n, false));
                 for i in &live {
                     if edges[*i].own(*n) != Own::Gone {
@@ -3025,14 +3055,17 @@ impl<'b> Kernel<'b> {
         let (oa, ob, heap) = (a.own(n), b.own(n), self.releases(n));
         // The state that took `n` where the other still has it.
         let took = match point {
-            Point::Join if heap && (oa == Own::Gone) != (ob == Own::Gone) => {
+            Point::Join if guard!(JoinMoved, heap && (oa == Own::Gone) != (ob == Own::Gone)) => {
                 Some(if oa == Own::Gone { a } else { b })
             }
-            Point::Back if oa == Own::Gone && ob != Own::Gone => Some(a),
+            Point::Back if guard!(LoopMoved, oa == Own::Gone && ob != Own::Gone) => Some(a),
             _ => None,
         };
         let s = self.src(n);
-        if took.is_some() && self.body.owes(n).is_some() {
+        if guard!(
+            NeverDisposedEdge,
+            took.is_some() && self.body.owes(n).is_some()
+        ) {
             return Err(self.obligation(n, false));
         }
         if let Some(g) = took {
@@ -3045,7 +3078,9 @@ impl<'b> Kernel<'b> {
                     Self::placed(self.refuse(*l, r), at.as_ref())
                 }
                 (_, Point::Join) => self.refuse(self.here, rule!(JoinReleased, s)),
-                (_, Point::Back) if heap => self.refuse(self.here, rule!(LoopReleased, s)),
+                (_, Point::Back) if guard!(LoopReleased, heap) => {
+                    self.refuse(self.here, rule!(LoopReleased, s))
+                }
                 _ => return Ok(()),
             });
         }
@@ -3053,13 +3088,18 @@ impl<'b> Kernel<'b> {
         match point {
             _ if !heap => return Ok(()),
             Point::Join if oa == Own::Gone => return Ok(()),
-            Point::Back if oa != ob && !(oa == Own::Static && ob == Own::Held) => {
+            Point::Back
+                if guard!(
+                    LoopBound,
+                    oa != ob && !(oa == Own::Static && ob == Own::Held)
+                ) =>
+            {
                 return Err(self.refuse(self.here, rule!(LoopBound, info = info())));
             }
             _ => {}
         }
         let (ha, hb) = (self.holes_of(a, n), self.holes_of(b, n));
-        if ha == hb {
+        if !guard!(JoinHole, ha != hb) {
             return Ok(());
         }
         // A hole a turn made would be taken again next turn. Only a prefix

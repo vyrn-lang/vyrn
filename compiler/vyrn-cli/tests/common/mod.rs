@@ -291,6 +291,18 @@ pub fn wat_of(dir: &Path, name: &str, src: &str) -> String {
     norm(&out.stdout)
 }
 
+/// Every `.vyrn` file under `dir`, recursively, but a build's `target/`.
+pub fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).expect("a corpus directory reads") {
+        let p = e.expect("an entry reads").path();
+        if p.is_dir() && !p.ends_with("target") {
+            roots_in(&p, out);
+        } else if p.extension().is_some_and(|x| x == "vyrn") {
+            out.push(p);
+        }
+    }
+}
+
 pub fn examples_dir() -> PathBuf {
     // vyrn-cli/ -> compiler/ -> repo root -> examples/
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -592,6 +604,69 @@ pub fn pin(name: &str, header: &str, rows: impl IntoIterator<Item = String>) {
     if let Some(diff) = first_diff(name, "pinned", &want, "counted", &got) {
         panic!("tests/pins/{name}.tsv has moved; rewrite it with VYRN_PIN=write\n{diff}");
     }
+}
+
+/// Holds `failures`, one `id -> kind` each, to the known list
+/// `tests/pins/<pin>`, one `id<TAB>kind` row each, which only shrinks.
+/// Returns the failures the list does not name and prints the rows that no
+/// longer fail. Under `VYRN_PIN=write` it deletes those rows instead and
+/// returns none; it refuses to add a row, except to an empty list.
+pub fn known_ratchet(
+    pin: &str,
+    failures: &std::collections::BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/pins")
+        .join(pin);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let row = |l: &str| {
+        let (id, kind) = l.split_once('\t').expect("a known row is `id<TAB>kind`");
+        (id.to_string(), kind.to_string())
+    };
+    let rows = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+    let known: std::collections::BTreeMap<String, String> = rows.map(row).collect();
+    let alive = |(id, k): &(String, String)| failures.get(id) == Some(k);
+    let fresh: Vec<(String, String)> = (failures.iter())
+        .map(|(id, k)| (id.clone(), k.clone()))
+        .filter(|(id, k)| known.get(id) != Some(k))
+        .collect();
+    let stale: Vec<&String> = known
+        .keys()
+        .filter(|id| !failures.contains_key(*id))
+        .collect();
+    let listed = |rows: &[(String, String)]| {
+        rows.iter()
+            .map(|(id, k)| format!("{id}\t{k}\n"))
+            .collect::<String>()
+    };
+    if pin_write() {
+        assert!(
+            fresh.is_empty() || known.is_empty(),
+            "the known list only shrinks; grow it by hand, with a reason:\n{}",
+            listed(&fresh)
+        );
+        let mut keep: Vec<String> = (text.lines())
+            .filter(|l| l.starts_with('#') || (!l.trim().is_empty() && alive(&row(l))))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        if known.is_empty() {
+            keep.push(listed(&fresh));
+        }
+        std::fs::write(&path, keep.concat()).expect("write the known list");
+        return Vec::new();
+    }
+    if !stale.is_empty() {
+        eprintln!(
+            "ratchet: {} known row(s) no longer fail; delete them with VYRN_PIN=write:",
+            stale.len()
+        );
+        for s in &stale {
+            eprintln!("  {s}");
+        }
+    }
+    fresh
 }
 
 /// A pin row: `label`, then each count, tab-separated.

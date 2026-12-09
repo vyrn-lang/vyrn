@@ -560,6 +560,10 @@ jobs:
       - name: The hand lexer and parser against vyrn.syntax over the corpus
         working-directory: compiler
         run: cargo test --quiet -p vyrn-cli --test syntaxgate -- --ignored --nocapture
+      - name: Disabling each refusal guard moves some root's verdict
+        working-directory: compiler
+        # Last: its feature build replaces the binary the steps above test.
+        run: cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
 
   route:
     name: the native route (wasm2c == wasm)
