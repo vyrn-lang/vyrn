@@ -3,19 +3,14 @@
 ///
 /// Indices and lengths are byte offsets. A byte-wise scan is safe on UTF-8: a
 /// valid needle starts with an ASCII or a lead byte, so it cannot match at a
-/// continuation byte. The case and whitespace helpers are ASCII-only and pass
-/// other bytes through, so multi-byte text is never corrupted. Every
-/// `?? panic(...)` below cuts at an offset the function found by scanning
-/// `self`, at an ASCII byte or at a needle match, so it lies on a character
-/// boundary; `grep -n "?? panic"` lists these claims. `substring`, `padStart`
+/// continuation byte. The case and whitespace methods walk scalars and read
+/// the Unicode tables at the end of this file. Every `?? panic(...)` below cuts at an
+/// offset the function found by scanning `self`, at an ASCII byte, a scalar's
+/// first byte or a needle match, so it lies on a character boundary;
+/// `grep -n "?? panic"` lists these claims. `substring`, `padStart`
 /// and `padEnd` can receive a bad range and say so.
 import { decodeUtf8, showCps, stringFromBytes } from "std/text"
 import { panic, assertEq } from "std/assert"
-
-/// ASCII whitespace: space, tab, LF, CR.
-fn isAsciiSpace(b: UInt8) -> Bool {
-    return b == 32 || b == 9 || b == 10 || b == 13
-}
 
 /// The two ways a byte range fails to name a substring, each carrying the
 /// offset that failed.
@@ -299,83 +294,60 @@ impl String {
         return out
     }
 
-    /// Splits `self` on runs of ASCII whitespace, with no empty segments.
+    /// Splits `self` on runs of White_Space scalars, with no empty segments.
     fn splitWhitespace(self) -> Array<String> {
         let mut out: Array<String> = []
         let n = self.byteLength
         let mut i = 0
         while i < n {
-            while i < n && isAsciiSpace(self[i]) {
-                i = i + 1
-            }
-            let start = i
-            while i < n && !isAsciiSpace(self[i]) {
-                i = i + 1
+            let start = spacesFrom(self, i, n)
+            i = start
+            while i < n && spacesFrom(self, i, n) == i {
+                i = i + seqWidth(byteAt(self, i))
             }
             if i > start {
-                out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by ASCII spaces"))
+                out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by scalar starts"))
             }
         }
         return out
     }
 
-    /// `self` with leading ASCII whitespace removed.
+    /// `self` with leading White_Space scalars removed.
     fn trimStart(self) -> String {
-        let mut a = 0
-        while a < self.byteLength && isAsciiSpace(self[a]) {
-            a = a + 1
-        }
-        return self.slice(a, self.byteLength) ?? panic("trimStart: `a` walked past ASCII spaces only")
+        let a = spacesFrom(self, 0, self.byteLength)
+        return self.slice(a, self.byteLength) ?? panic("trimStart: `a` is a scalar start")
     }
 
-    /// `self` with trailing ASCII whitespace removed.
+    /// `self` with trailing White_Space scalars removed.
     fn trimEnd(self) -> String {
-        let mut b = self.byteLength
-        while b > 0 && isAsciiSpace(self[b - 1]) {
-            b = b - 1
-        }
-        return self.slice(0, b) ?? panic("trimEnd: `b` walked back over ASCII spaces only")
+        let b = spacesBack(self, 0, self.byteLength)
+        return self.slice(0, b) ?? panic("trimEnd: `b` is a scalar start")
     }
 
-    /// `self` with leading and trailing ASCII whitespace removed.
+    /// `self` with leading and trailing White_Space scalars removed.
     fn trim(self) -> String {
-        let mut a = 0
-        let mut b = self.byteLength
-        while a < b && isAsciiSpace(self[a]) {
-            a = a + 1
-        }
-        while b > a && isAsciiSpace(self[b - 1]) {
-            b = b - 1
-        }
-        return self.slice(a, b) ?? panic("trim: `a` and `b` walked over ASCII spaces only")
+        let a = spacesFrom(self, 0, self.byteLength)
+        let b = spacesBack(self, a, self.byteLength)
+        return self.slice(a, b) ?? panic("trim: `a` and `b` are scalar starts")
     }
 
-    /// `self` lowercased over ASCII `A`-`Z`.
+    /// `self` with every scalar replaced by its Unicode lowercase: the
+    /// unconditional mapping of SpecialCasing.txt, else the simple one of
+    /// UnicodeData.txt. No language's rule applies, so `I` becomes `i` and
+    /// `\u{130}` becomes `i` and U+0307. Of the conditional rules only
+    /// Final_Sigma applies, without its skip of case-ignorable scalars: a
+    /// capital sigma becomes final sigma when the scalar before it has case and
+    /// the scalar after it does not.
     fn toLower(self) -> String {
-        let b = bytes(self)
-        let mut out: Array<UInt8> = []
-        for c in b {
-            if c >= 65 && c <= 90 {
-                out.push(c + 32)
-            } else {
-                out.push(c)
-            }
-        }
-        return String.fromBytesOr(out, self)
+        return caseMapped(self, false)
     }
 
-    /// `self` uppercased over ASCII `a`-`z`.
+    /// `self` with every scalar replaced by its Unicode uppercase: the
+    /// unconditional mapping of SpecialCasing.txt, else the simple one of
+    /// UnicodeData.txt, so `\u{df}` becomes `SS`. No language's rule applies,
+    /// so `i` becomes `I`.
     fn toUpper(self) -> String {
-        let b = bytes(self)
-        let mut out: Array<UInt8> = []
-        for c in b {
-            if c >= 97 && c <= 122 {
-                out.push(c - 32)
-            } else {
-                out.push(c)
-            }
-        }
-        return String.fromBytesOr(out, self)
+        return caseMapped(self, true)
     }
 
     /// Every non-overlapping occurrence of `from` in `self` replaced with `to`. An empty
@@ -597,6 +569,198 @@ test "an empty needle occurs at an offset up to the length and nowhere past it" 
     assertEq(findSkipping("ab", "", 3, skipTable("", 2)) ?? 0 - 1, 0 - 1)
 }
 
+/// Byte `i` of `s`, or 0 outside it: the helpers below read the text and the
+/// tables through it, so none keeps an index check.
+fn byteAt(s: String, i: Int64) -> Int64 {
+    return if i >= 0 && i < s.byteLength { Int64(s[i]) } else { 0 }
+}
+
+/// The byte length of the UTF-8 sequence the lead byte `b` starts.
+fn seqWidth(b: Int64) -> Int64 where value >= 1 && value <= 4 {
+    return if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+}
+
+/// The scalar whose `w`-byte sequence starts at byte `i` of `s`.
+fn decodeAt(s: String, i: Int64, w: Int64) -> Int64 {
+    let mut c = byteAt(s, i) & (if w == 1 { 127 } else if w == 2 { 31 } else if w == 3 { 15 } else { 7 })
+    let mut k = 1
+    while k < w {
+        c = c * 64 + (byteAt(s, i + k) & 63)
+        k = k + 1
+    }
+    return c
+}
+
+/// The first byte of the scalar that ends just before byte `j` of `s`, `j > 0`.
+fn scalarStartBefore(s: String, j: Int64) -> Int64 {
+    let mut i = j - 1
+    while i > 0 && (byteAt(s, i) & 192) == 128 {
+        i = i - 1
+    }
+    return i
+}
+
+/// The end of the White_Space run of `s` that starts at byte `a`, before `b`.
+fn spacesFrom(s: String, a: Int64, b: Int64) -> Int64 {
+    let mut i = a
+    while i < b {
+        let w = seqWidth(byteAt(s, i))
+        if !isWhiteSpace(decodeAt(s, i, w)) {
+            break
+        }
+        i = i + w
+    }
+    return i
+}
+
+/// The start of the White_Space run of `s` that ends at byte `b`, after `a`.
+fn spacesBack(s: String, a: Int64, b: Int64) -> Int64 {
+    let mut j = b
+    while j > a {
+        let i = scalarStartBefore(s, j)
+        if !isWhiteSpace(decodeAt(s, i, j - i)) {
+            break
+        }
+        j = i
+    }
+    return j
+}
+
+/// The value of the `len` hex digits of `t` at byte `at`.
+fn hexValue(t: String, at: Int64, len: Int64) -> Int64 {
+    let mut v = 0
+    let mut i = at
+    while i < at + len {
+        let b = byteAt(t, i)
+        v = v * 16 + (if b <= 57 { b - 48 } else { b - 55 })
+        i = i + 1
+    }
+    return v
+}
+
+/// `c` under a run table at the end of this file. The record that holds `c` is the last
+/// one that starts at or before it; `scripts/ucd.py` replays this search over
+/// every scalar before it writes a table.
+fn mapRun(t: String, c: Int64) -> Int64 {
+    let mut lo = 0
+    let mut hi = t.byteLength / 18
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if hexValue(t, mid * 18, 5) <= c {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0 {
+        return c
+    }
+    let r = (lo - 1) * 18
+    let off = c - hexValue(t, r, 5)
+    let two = byteAt(t, r + 9) == 50
+    if (two && off % 2 != 0) || (if two { off / 2 } else { off }) >= hexValue(t, r + 6, 2) {
+        return c
+    }
+    let d = hexValue(t, r + 12, 5)
+    return if byteAt(t, r + 11) == 45 { c - d } else { c + d }
+}
+
+/// The byte offset of the record of the full table `t` for `c`, or -1.
+fn fullRecord(t: String, c: Int64) -> Int64 {
+    let mut lo = 0
+    let mut hi = t.byteLength / 24
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = hexValue(t, mid * 24, 5)
+        if at == c {
+            return mid * 24
+        }
+        if at < c {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return 0 - 1
+}
+
+/// Whether `c` has case: one of the four tables at the end of this file maps it.
+fn hasCase(c: Int64) -> Bool {
+    return mapRun(upperRuns(), c) != c || mapRun(lowerRuns(), c) != c || fullRecord(upperFull(), c) >= 0 ||
+    fullRecord(lowerFull(), c) >= 0
+}
+
+/// Whether the scalar that ends at byte `i` of `s` has case and the one that
+/// starts at byte `j` does not, or does not exist.
+fn endsCasedWord(s: String, i: Int64, j: Int64) -> Bool {
+    if i == 0 {
+        return false
+    }
+    let p = scalarStartBefore(s, i)
+    return hasCase(decodeAt(s, p, i - p)) && !(j < s.byteLength && hasCase(decodeAt(s, j, seqWidth(byteAt(s, j)))))
+}
+
+/// Appends the UTF-8 of the scalar `c` to `out`.
+fn pushScalar(out: modify Array<UInt8>, c: Int64) -> Unit {
+    if c < 128 {
+        out.push(UInt8(c))
+    } else if c < 2048 {
+        out.push(UInt8(192 + c / 64))
+        out.push(UInt8(128 + c % 64))
+    } else if c < 65536 {
+        out.push(UInt8(224 + c / 4096))
+        out.push(UInt8(128 + (c / 64) % 64))
+        out.push(UInt8(128 + c % 64))
+    } else {
+        out.push(UInt8(240 + c / 262144))
+        out.push(UInt8(128 + (c / 4096) % 64))
+        out.push(UInt8(128 + (c / 64) % 64))
+        out.push(UInt8(128 + c % 64))
+    }
+}
+
+/// `s` with every scalar mapped as `toUpper` (`upper`) or `toLower` states.
+fn caseMapped(s: String, upper: Bool) -> String {
+    let runs = if upper { upperRuns() } else { lowerRuns() }
+    let full = if upper { upperFull() } else { lowerFull() }
+    // The ASCII letters of the source case, `lo..=hi`: flipping bit 5 maps
+    // them. The bounds sit in locals, because a literal `UInt8` costs four
+    // instructions per byte, and the letter test comes first: knucleotide
+    // spends 0.35% less fuel than with the ASCII-only loop.
+    let lo: UInt8 = if upper { 97 } else { 65 }
+    let hi = lo + 25
+    let mut out: Array<UInt8> = []
+    let n = s.byteLength
+    let mut i = 0
+    while i < n {
+        let b = s[i]
+        if b >= lo && b <= hi {
+            out.push(b ^ 32)
+            i = i + 1
+        } else if b < 128 {
+            out.push(b)
+            i = i + 1
+        } else {
+            let w = seqWidth(Int64(b))
+            let c = decodeAt(s, i, w)
+            let r = fullRecord(full, c)
+            if r >= 0 {
+                let mut k = 0
+                while k < 3 && hexValue(full, r + 6 + k * 6, 5) != 0 {
+                    pushScalar(out, hexValue(full, r + 6 + k * 6, 5))
+                    k = k + 1
+                }
+            } else if c == 931 && !upper && endsCasedWord(s, i, i + w) {
+                pushScalar(out, 962)
+            } else {
+                pushScalar(out, mapRun(runs, c))
+            }
+            i = i + w
+        }
+    }
+    return String.fromBytesOr(out, s)
+}
+
 test "a scalar count is not a byte count, except on ASCII" {
     assertEq("".charCount().toString() + "/" + "".byteLength.toString(), "0/0")
     assertEq("hello".charCount().toString() + "/" + "hello".byteLength.toString(), "5/5")
@@ -675,4 +839,583 @@ impl String {
     /// builtin `bytes(s)` is the call. The three-operand call copies a range
     /// and states nothing.
     intrinsic fn bytes(self) -> Array<UInt8> where value.length == self.byteLength
+}
+
+test "case mapping: empty, ASCII and Latin-1 round-trip, sharp s widens" {
+    assertEq("".toUpper(), "")
+    assertEq("".toLower(), "")
+    assertEq("Hello, World 42!".toUpper(), "HELLO, WORLD 42!")
+    assertEq("Hello, World 42!".toLower(), "hello, world 42!")
+    assertEq("\u{e9}t\u{e9} \u{c7}a \u{ff}".toUpper(), "\u{c9}T\u{c9} \u{c7}A \u{178}")
+    assertEq("\u{c9}T\u{c9} \u{c7}A \u{178}".toLower(), "\u{e9}t\u{e9} \u{e7}a \u{ff}")
+    // SpecialCasing.txt: sharp s has no one-scalar capital.
+    assertEq("stra\u{df}e".toUpper(), "STRASSE")
+    assertEq("\u{fb03}".toUpper(), "FFI")
+}
+
+test "a capital sigma lowercases to final sigma only at the end of a cased word" {
+    // ODYSSEUS in capitals: two medial sigmas, then a final one.
+    assertEq("\u{39f}\u{394}\u{3a5}\u{3a3}\u{3a3}\u{395}\u{3a5}\u{3a3}".toLower(), "\u{3bf}\u{3b4}\u{3c5}\u{3c3}\u{3c3}\u{3b5}\u{3c5}\u{3c2}")
+    assertEq("\u{3a3}".toLower(), "\u{3c3}")
+    assertEq("\u{391}\u{3a3} \u{3a3}\u{391}".toLower(), "\u{3b1}\u{3c2} \u{3c3}\u{3b1}")
+    assertEq("\u{3c2}".toUpper(), "\u{3a3}")
+}
+
+test "no language's mapping applies: Turkish dotted and dotless i" {
+    assertEq("I".toLower(), "i")
+    assertEq("i".toUpper(), "I")
+    assertEq("\u{131}".toUpper(), "I")
+    // SpecialCasing.txt's unconditional row: i and U+0307 COMBINING DOT ABOVE.
+    assertEq("\u{130}".toLower(), "i\u{307}")
+}
+
+test "astral scalars map: Deseret and Adlam" {
+    assertEq("\u{10400}\u{10427}".toLower(), "\u{10428}\u{1044f}")
+    assertEq("\u{10428}\u{1044f}".toUpper(), "\u{10400}\u{10427}")
+    assertEq("\u{1e900}".toLower(), "\u{1e922}")
+    assertEq("\u{1f600}".toUpper(), "\u{1f600}")
+}
+
+test "trim and split take every White_Space scalar and nothing else" {
+    assertEq("".trim(), "")
+    assertEq(" \t\n\r".trim(), "")
+    assertEq("\u{b}\u{c}a b\u{85}".trim(), "a b")
+    assertEq("\u{a0}\u{3000}x\u{2003}\u{2029}".trim(), "x")
+    assertEq("\u{a0}x\u{a0}".trimStart(), "x\u{a0}")
+    assertEq("\u{a0}x\u{a0}".trimEnd(), "\u{a0}x")
+    // U+200B ZERO WIDTH SPACE and U+001C are not White_Space.
+    assertEq("\u{200b}x\u{1c}".trim(), "\u{200b}x\u{1c}")
+    assertEq("\u{e9}\u{a0}".trimEnd(), "\u{e9}")
+    let parts = " a\u{3000}\u{e9}\u{2003}\u{1f600} ".splitWhitespace()
+    assertEq(parts.length, 3)
+    assertEq(parts[1], "\u{e9}")
+    assertEq(parts[2], "\u{1f600}")
+    assertEq("".splitWhitespace().length, 0)
+    assertEq("\u{a0} ".splitWhitespace().length, 0)
+}
+
+// From here to the end of the file, scripts/ucd.py writes the Unicode
+// tables the methods above read, from the Unicode Character Database
+// 15.1.0, as Python 3.13.13's unicodedata compiles it.
+// Run the script; do not edit.
+//
+// White_Space is PropList.txt's. A case mapping is UnicodeData.txt's simple
+// one, unless SpecialCasing.txt maps the scalar, with no condition, to more
+// than one scalar. A table is a String literal, so it sits in the data
+// segment and a lookup allocates nothing. Its records are fixed-width lines of
+// upper-case hex, sorted by their first scalar. A run record, 18 bytes,
+// is SSSSS NN T +DDDDD: the run's first scalar, its length, its stride (1 or
+// 2) and the delta its scalars move by. A full record, 24 bytes, is a
+// scalar and the up to three scalars it maps to, padded with 00000.
+
+/// Whether the scalar `c` has the White_Space property.
+fn isWhiteSpace(c: Int64) -> Bool {
+    return (c >= 9 && c <= 13) ||
+    c == 32 ||
+    c == 133 ||
+    c == 160 ||
+    c == 5760 ||
+    (c >= 8192 && c <= 8202) ||
+    (c >= 8232 && c <= 8233) ||
+    c == 8239 ||
+    c == 8287 ||
+    c == 12288
+}
+
+/// The simple uppercase mapping, as runs.
+fn upperRuns() -> String {
+    return "00061 1A 1 -00020
+000B5 01 1 +002E7
+000E0 17 1 -00020
+000F8 07 1 -00020
+000FF 01 1 +00079
+00101 18 2 -00001
+00131 01 1 -000E8
+00133 03 2 -00001
+0013A 08 2 -00001
+0014B 17 2 -00001
+0017A 03 2 -00001
+0017F 01 1 -0012C
+00180 01 1 +000C3
+00183 02 2 -00001
+00188 01 1 -00001
+0018C 01 1 -00001
+00192 01 1 -00001
+00195 01 1 +00061
+00199 01 1 -00001
+0019A 01 1 +000A3
+0019E 01 1 +00082
+001A1 03 2 -00001
+001A8 01 1 -00001
+001AD 01 1 -00001
+001B0 01 1 -00001
+001B4 02 2 -00001
+001B9 01 1 -00001
+001BD 01 1 -00001
+001BF 01 1 +00038
+001C5 01 1 -00001
+001C6 01 1 -00002
+001C8 01 1 -00001
+001C9 01 1 -00002
+001CB 01 1 -00001
+001CC 01 1 -00002
+001CE 08 2 -00001
+001DD 01 1 -0004F
+001DF 09 2 -00001
+001F2 01 1 -00001
+001F3 01 1 -00002
+001F5 01 1 -00001
+001F9 14 2 -00001
+00223 09 2 -00001
+0023C 01 1 -00001
+0023F 02 1 +02A3F
+00242 01 1 -00001
+00247 05 2 -00001
+00250 01 1 +02A1F
+00251 01 1 +02A1C
+00252 01 1 +02A1E
+00253 01 1 -000D2
+00254 01 1 -000CE
+00256 02 1 -000CD
+00259 01 1 -000CA
+0025B 01 1 -000CB
+0025C 01 1 +0A54F
+00260 01 1 -000CD
+00261 01 1 +0A54B
+00263 01 1 -000CF
+00265 01 1 +0A528
+00266 01 1 +0A544
+00268 01 1 -000D1
+00269 01 1 -000D3
+0026A 01 1 +0A544
+0026B 01 1 +029F7
+0026C 01 1 +0A541
+0026F 01 1 -000D3
+00271 01 1 +029FD
+00272 01 1 -000D5
+00275 01 1 -000D6
+0027D 01 1 +029E7
+00280 01 1 -000DA
+00282 01 1 +0A543
+00283 01 1 -000DA
+00287 01 1 +0A52A
+00288 01 1 -000DA
+00289 01 1 -00045
+0028A 02 1 -000D9
+0028C 01 1 -00047
+00292 01 1 -000DB
+0029D 01 1 +0A515
+0029E 01 1 +0A512
+00345 01 1 +00054
+00371 02 2 -00001
+00377 01 1 -00001
+0037B 03 1 +00082
+003AC 01 1 -00026
+003AD 03 1 -00025
+003B1 11 1 -00020
+003C2 01 1 -0001F
+003C3 09 1 -00020
+003CC 01 1 -00040
+003CD 02 1 -0003F
+003D0 01 1 -0003E
+003D1 01 1 -00039
+003D5 01 1 -0002F
+003D6 01 1 -00036
+003D7 01 1 -00008
+003D9 0C 2 -00001
+003F0 01 1 -00056
+003F1 01 1 -00050
+003F2 01 1 +00007
+003F3 01 1 -00074
+003F5 01 1 -00060
+003F8 01 1 -00001
+003FB 01 1 -00001
+00430 20 1 -00020
+00450 10 1 -00050
+00461 11 2 -00001
+0048B 1B 2 -00001
+004C2 07 2 -00001
+004CF 01 1 -0000F
+004D1 30 2 -00001
+00561 26 1 -00030
+010D0 2B 1 +00BC0
+010FD 03 1 +00BC0
+013F8 06 1 -00008
+01C80 01 1 -0186E
+01C81 01 1 -0186D
+01C82 01 1 -01864
+01C83 02 1 -01862
+01C85 01 1 -01863
+01C86 01 1 -0185C
+01C87 01 1 -01825
+01C88 01 1 +089C2
+01D79 01 1 +08A04
+01D7D 01 1 +00EE6
+01D8E 01 1 +08A38
+01E01 4B 2 -00001
+01E9B 01 1 -0003B
+01EA1 30 2 -00001
+01F00 08 1 +00008
+01F10 06 1 +00008
+01F20 08 1 +00008
+01F30 08 1 +00008
+01F40 06 1 +00008
+01F51 04 2 +00008
+01F60 08 1 +00008
+01F70 02 1 +0004A
+01F72 04 1 +00056
+01F76 02 1 +00064
+01F78 02 1 +00080
+01F7A 02 1 +00070
+01F7C 02 1 +0007E
+01FB0 02 1 +00008
+01FBE 01 1 -01C25
+01FD0 02 1 +00008
+01FE0 02 1 +00008
+01FE5 01 1 +00007
+0214E 01 1 -0001C
+02170 10 1 -00010
+02184 01 1 -00001
+024D0 1A 1 -0001A
+02C30 30 1 -00030
+02C61 01 1 -00001
+02C65 01 1 -02A2B
+02C66 01 1 -02A28
+02C68 03 2 -00001
+02C73 01 1 -00001
+02C76 01 1 -00001
+02C81 32 2 -00001
+02CEC 02 2 -00001
+02CF3 01 1 -00001
+02D00 26 1 -01C60
+02D27 01 1 -01C60
+02D2D 01 1 -01C60
+0A641 17 2 -00001
+0A681 0E 2 -00001
+0A723 07 2 -00001
+0A733 1F 2 -00001
+0A77A 02 2 -00001
+0A77F 05 2 -00001
+0A78C 01 1 -00001
+0A791 02 2 -00001
+0A794 01 1 +00030
+0A797 0A 2 -00001
+0A7B5 08 2 -00001
+0A7C8 02 2 -00001
+0A7D1 01 1 -00001
+0A7D7 02 2 -00001
+0A7F6 01 1 -00001
+0AB53 01 1 -003A0
+0AB70 50 1 -097D0
+0FF41 1A 1 -00020
+10428 28 1 -00028
+104D8 24 1 -00028
+10597 0B 1 -00027
+105A3 0F 1 -00027
+105B3 07 1 -00027
+105BB 02 1 -00027
+10CC0 33 1 -00040
+118C0 20 1 -00020
+16E60 20 1 -00020
+1E922 22 1 -00022
+"
+}
+
+/// The simple lowercase mapping, as runs.
+fn lowerRuns() -> String {
+    return "00041 1A 1 +00020
+000C0 17 1 +00020
+000D8 07 1 +00020
+00100 18 2 +00001
+00132 03 2 +00001
+00139 08 2 +00001
+0014A 17 2 +00001
+00178 01 1 -00079
+00179 03 2 +00001
+00181 01 1 +000D2
+00182 02 2 +00001
+00186 01 1 +000CE
+00187 01 1 +00001
+00189 02 1 +000CD
+0018B 01 1 +00001
+0018E 01 1 +0004F
+0018F 01 1 +000CA
+00190 01 1 +000CB
+00191 01 1 +00001
+00193 01 1 +000CD
+00194 01 1 +000CF
+00196 01 1 +000D3
+00197 01 1 +000D1
+00198 01 1 +00001
+0019C 01 1 +000D3
+0019D 01 1 +000D5
+0019F 01 1 +000D6
+001A0 03 2 +00001
+001A6 01 1 +000DA
+001A7 01 1 +00001
+001A9 01 1 +000DA
+001AC 01 1 +00001
+001AE 01 1 +000DA
+001AF 01 1 +00001
+001B1 02 1 +000D9
+001B3 02 2 +00001
+001B7 01 1 +000DB
+001B8 01 1 +00001
+001BC 01 1 +00001
+001C4 01 1 +00002
+001C5 01 1 +00001
+001C7 01 1 +00002
+001C8 01 1 +00001
+001CA 01 1 +00002
+001CB 09 2 +00001
+001DE 09 2 +00001
+001F1 01 1 +00002
+001F2 02 2 +00001
+001F6 01 1 -00061
+001F7 01 1 -00038
+001F8 14 2 +00001
+00220 01 1 -00082
+00222 09 2 +00001
+0023A 01 1 +02A2B
+0023B 01 1 +00001
+0023D 01 1 -000A3
+0023E 01 1 +02A28
+00241 01 1 +00001
+00243 01 1 -000C3
+00244 01 1 +00045
+00245 01 1 +00047
+00246 05 2 +00001
+00370 02 2 +00001
+00376 01 1 +00001
+0037F 01 1 +00074
+00386 01 1 +00026
+00388 03 1 +00025
+0038C 01 1 +00040
+0038E 02 1 +0003F
+00391 11 1 +00020
+003A3 09 1 +00020
+003CF 01 1 +00008
+003D8 0C 2 +00001
+003F4 01 1 -0003C
+003F7 01 1 +00001
+003F9 01 1 -00007
+003FA 01 1 +00001
+003FD 03 1 -00082
+00400 10 1 +00050
+00410 20 1 +00020
+00460 11 2 +00001
+0048A 1B 2 +00001
+004C0 01 1 +0000F
+004C1 07 2 +00001
+004D0 30 2 +00001
+00531 26 1 +00030
+010A0 26 1 +01C60
+010C7 01 1 +01C60
+010CD 01 1 +01C60
+013A0 50 1 +097D0
+013F0 06 1 +00008
+01C90 2B 1 -00BC0
+01CBD 03 1 -00BC0
+01E00 4B 2 +00001
+01E9E 01 1 -01DBF
+01EA0 30 2 +00001
+01F08 08 1 -00008
+01F18 06 1 -00008
+01F28 08 1 -00008
+01F38 08 1 -00008
+01F48 06 1 -00008
+01F59 04 2 -00008
+01F68 08 1 -00008
+01F88 08 1 -00008
+01F98 08 1 -00008
+01FA8 08 1 -00008
+01FB8 02 1 -00008
+01FBA 02 1 -0004A
+01FBC 01 1 -00009
+01FC8 04 1 -00056
+01FCC 01 1 -00009
+01FD8 02 1 -00008
+01FDA 02 1 -00064
+01FE8 02 1 -00008
+01FEA 02 1 -00070
+01FEC 01 1 -00007
+01FF8 02 1 -00080
+01FFA 02 1 -0007E
+01FFC 01 1 -00009
+02126 01 1 -01D5D
+0212A 01 1 -020BF
+0212B 01 1 -02046
+02132 01 1 +0001C
+02160 10 1 +00010
+02183 01 1 +00001
+024B6 1A 1 +0001A
+02C00 30 1 +00030
+02C60 01 1 +00001
+02C62 01 1 -029F7
+02C63 01 1 -00EE6
+02C64 01 1 -029E7
+02C67 03 2 +00001
+02C6D 01 1 -02A1C
+02C6E 01 1 -029FD
+02C6F 01 1 -02A1F
+02C70 01 1 -02A1E
+02C72 01 1 +00001
+02C75 01 1 +00001
+02C7E 02 1 -02A3F
+02C80 32 2 +00001
+02CEB 02 2 +00001
+02CF2 01 1 +00001
+0A640 17 2 +00001
+0A680 0E 2 +00001
+0A722 07 2 +00001
+0A732 1F 2 +00001
+0A779 02 2 +00001
+0A77D 01 1 -08A04
+0A77E 05 2 +00001
+0A78B 01 1 +00001
+0A78D 01 1 -0A528
+0A790 02 2 +00001
+0A796 0A 2 +00001
+0A7AA 01 1 -0A544
+0A7AB 01 1 -0A54F
+0A7AC 01 1 -0A54B
+0A7AD 01 1 -0A541
+0A7AE 01 1 -0A544
+0A7B0 01 1 -0A512
+0A7B1 01 1 -0A52A
+0A7B2 01 1 -0A515
+0A7B3 01 1 +003A0
+0A7B4 08 2 +00001
+0A7C4 01 1 -00030
+0A7C5 01 1 -0A543
+0A7C6 01 1 -08A38
+0A7C7 02 2 +00001
+0A7D0 01 1 +00001
+0A7D6 02 2 +00001
+0A7F5 01 1 +00001
+0FF21 1A 1 +00020
+10400 28 1 +00028
+104B0 24 1 +00028
+10570 0B 1 +00027
+1057C 0F 1 +00027
+1058C 07 1 +00027
+10594 02 1 +00027
+10C80 33 1 +00040
+118A0 20 1 +00020
+16E40 20 1 +00020
+1E900 22 1 +00022
+"
+}
+
+/// The uppercase mappings to more than one scalar, as full records.
+fn upperFull() -> String {
+    return "000DF 00053 00053 00000
+00149 002BC 0004E 00000
+001F0 0004A 0030C 00000
+00390 00399 00308 00301
+003B0 003A5 00308 00301
+00587 00535 00552 00000
+01E96 00048 00331 00000
+01E97 00054 00308 00000
+01E98 00057 0030A 00000
+01E99 00059 0030A 00000
+01E9A 00041 002BE 00000
+01F50 003A5 00313 00000
+01F52 003A5 00313 00300
+01F54 003A5 00313 00301
+01F56 003A5 00313 00342
+01F80 01F08 00399 00000
+01F81 01F09 00399 00000
+01F82 01F0A 00399 00000
+01F83 01F0B 00399 00000
+01F84 01F0C 00399 00000
+01F85 01F0D 00399 00000
+01F86 01F0E 00399 00000
+01F87 01F0F 00399 00000
+01F88 01F08 00399 00000
+01F89 01F09 00399 00000
+01F8A 01F0A 00399 00000
+01F8B 01F0B 00399 00000
+01F8C 01F0C 00399 00000
+01F8D 01F0D 00399 00000
+01F8E 01F0E 00399 00000
+01F8F 01F0F 00399 00000
+01F90 01F28 00399 00000
+01F91 01F29 00399 00000
+01F92 01F2A 00399 00000
+01F93 01F2B 00399 00000
+01F94 01F2C 00399 00000
+01F95 01F2D 00399 00000
+01F96 01F2E 00399 00000
+01F97 01F2F 00399 00000
+01F98 01F28 00399 00000
+01F99 01F29 00399 00000
+01F9A 01F2A 00399 00000
+01F9B 01F2B 00399 00000
+01F9C 01F2C 00399 00000
+01F9D 01F2D 00399 00000
+01F9E 01F2E 00399 00000
+01F9F 01F2F 00399 00000
+01FA0 01F68 00399 00000
+01FA1 01F69 00399 00000
+01FA2 01F6A 00399 00000
+01FA3 01F6B 00399 00000
+01FA4 01F6C 00399 00000
+01FA5 01F6D 00399 00000
+01FA6 01F6E 00399 00000
+01FA7 01F6F 00399 00000
+01FA8 01F68 00399 00000
+01FA9 01F69 00399 00000
+01FAA 01F6A 00399 00000
+01FAB 01F6B 00399 00000
+01FAC 01F6C 00399 00000
+01FAD 01F6D 00399 00000
+01FAE 01F6E 00399 00000
+01FAF 01F6F 00399 00000
+01FB2 01FBA 00399 00000
+01FB3 00391 00399 00000
+01FB4 00386 00399 00000
+01FB6 00391 00342 00000
+01FB7 00391 00342 00399
+01FBC 00391 00399 00000
+01FC2 01FCA 00399 00000
+01FC3 00397 00399 00000
+01FC4 00389 00399 00000
+01FC6 00397 00342 00000
+01FC7 00397 00342 00399
+01FCC 00397 00399 00000
+01FD2 00399 00308 00300
+01FD3 00399 00308 00301
+01FD6 00399 00342 00000
+01FD7 00399 00308 00342
+01FE2 003A5 00308 00300
+01FE3 003A5 00308 00301
+01FE4 003A1 00313 00000
+01FE6 003A5 00342 00000
+01FE7 003A5 00308 00342
+01FF2 01FFA 00399 00000
+01FF3 003A9 00399 00000
+01FF4 0038F 00399 00000
+01FF6 003A9 00342 00000
+01FF7 003A9 00342 00399
+01FFC 003A9 00399 00000
+0FB00 00046 00046 00000
+0FB01 00046 00049 00000
+0FB02 00046 0004C 00000
+0FB03 00046 00046 00049
+0FB04 00046 00046 0004C
+0FB05 00053 00054 00000
+0FB06 00053 00054 00000
+0FB13 00544 00546 00000
+0FB14 00544 00535 00000
+0FB15 00544 0053B 00000
+0FB16 0054E 00546 00000
+0FB17 00544 0053D 00000
+"
+}
+
+/// The lowercase mappings to more than one scalar, as full records.
+fn lowerFull() -> String {
+    return "00130 00069 00307 00000
+"
 }
