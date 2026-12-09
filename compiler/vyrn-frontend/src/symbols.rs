@@ -3919,7 +3919,7 @@ fn builtin_methods() -> impl Iterator<Item = (BuiltinMethod, On)> {
     });
     let rows = (crate::prelude::builtins().iter().enumerate()).filter_map(|(row, b)| {
         let m = BuiltinMethod {
-            name: b.method.unwrap_or(b.name),
+            name: crate::prelude::method_surface(b.name),
             detail: b.hover.as_deref()?,
             row,
         };

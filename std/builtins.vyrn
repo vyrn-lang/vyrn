@@ -71,6 +71,19 @@ impl<K, V> Length for Map<K, V> {
     intrinsic fn length(self) -> Int64
 }
 
+/// `x.copy()` hands back a value that shares no heap with `x`.
+impl Copy for String {
+    intrinsic fn copy(self) -> String
+}
+
+impl<T> Copy for Array<T> {
+    intrinsic fn copy(self) -> Array<T>
+}
+
+impl<K, V> Copy for Map<K, V> {
+    intrinsic fn copy(self) -> Map<K, V>
+}
+
 /// Every scalar renders: `print` and interpolation take one.
 impl Show for Bool {
     intrinsic fn toString(self) -> String

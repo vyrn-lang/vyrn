@@ -1014,7 +1014,15 @@ fn main() -> Int64 {
     for expected in ["at", "length", "copy", "replace"] {
         assert!(labels.contains(expected), "{expected} missing: {labels:?}");
     }
-    for refused in ["push", "pop", "swapRemove", "reserve", "clear", "append", "copyFrom"] {
+    for refused in [
+        "push",
+        "pop",
+        "swapRemove",
+        "reserve",
+        "clear",
+        "append",
+        "copyFrom",
+    ] {
         assert!(!labels.contains(refused), "{refused} offered: {labels:?}");
     }
 }

@@ -6096,12 +6096,11 @@ impl<'a> Checker<'a> {
             }
             return Ok(elem);
         }
-        // The one conversion from `SmallArray<T, N>` to `Array<T>`; an `Array`
-        // receiver is accepted too, as a copy.
+        // The one conversion from `SmallArray<T, N>` to `Array<T>`.
         if name == "@toArray" {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             let elem = match self.base(&at) {
-                Type::SmallArray(inner, _) | Type::Array(inner) => (*inner).clone(),
+                Type::SmallArray(inner, _) => (*inner).clone(),
                 Type::Err => return Ok(Type::Err),
                 other => return Err(cerr!(line, ToArrayReceiver, other)),
             };

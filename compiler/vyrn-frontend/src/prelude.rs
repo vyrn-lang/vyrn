@@ -656,6 +656,11 @@ impl Builtin {
             ..self
         }
     }
+    /// Offers the row's surface spelling ([`method_surface`]) in completion on
+    /// `on`.
+    fn on(self, on: &'static [Shape]) -> Self {
+        Builtin { on, ..self }
+    }
     fn spec(self, s: Spec) -> Self {
         Builtin {
             spec: Some(s),
@@ -846,7 +851,7 @@ fn table() -> Vec<Builtin> {
                 Unit,
                 &["self", "i"],
             ))
-            .method("at", lists)
+            .on(lists)
             .hover("array.at(index) -> T \u{2014} read an element by index; `array[index]` is the same call"),
         b("atSet").sig(row(
             "atSet",
@@ -962,7 +967,7 @@ fn table() -> Vec<Builtin> {
                 "T",
                 Role::Show.name(),
             ))
-            .method("toString", &[Shape::Str, Scalar])
+            .on(&[Shape::Str, Scalar])
             .spec(Spec::Renders(Str))
             .fresh()
             .hover("x.toString() -> String \u{2014} render a number, Bool, or String"),
@@ -977,7 +982,7 @@ fn table() -> Vec<Builtin> {
         // type owns heap by its shape; on a scalar it is the identity.
         b("@copy")
             .takes(&[1], takes_none)
-            .method("copy", &[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
+            .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
             .hover("x.copy() -> T \u{2014} a value of the receiver's type that shares no heap with it; deep and structural. A handle copies as the value it is, so the copy names the same thing"),
@@ -1332,7 +1337,7 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_CODE).spec(Spec::Host),
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
-    // A declared method's row states what its declaration does.
+    // A declared method's row states what its first declaration does.
     for (i, row) in rows.iter_mut().enumerate() {
         if let Some(m) = METHODS.iter().find(|m| m.row == i) {
             row.spec = Some((m.spec)());
@@ -1610,21 +1615,37 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
         .iter()
         .find(|m| m.name == name)
         .map(Method::internal);
-    declared.or_else(|| {
+    let member = ROLE_ROWS.iter().find(|(role, _)| role.member(0) == name);
+    (declared.or_else(|| member.map(|(_, row)| *row))).or_else(|| {
         let mut rows = builtins().iter();
         rows.find(|b| b.method == Some(name)).map(|b| b.name)
     })
 }
 
 /// Returns the surface spelling of an internal method-builtin name (`@push` to
-/// `push`) for a diagnostic; any other name is returned unchanged.
+/// `push`, `@copy` to `copy`) for a diagnostic; any other name is returned
+/// unchanged.
 pub fn method_surface(internal: &str) -> &str {
     let declared = METHODS
         .iter()
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
-    (declared.or_else(|| builtin(internal).and_then(|b| b.method))).unwrap_or(internal)
+    let member = ROLE_ROWS.iter().find(|(_, row)| *row == internal);
+    (declared.or_else(|| member.map(|(role, _)| role.member(0))))
+        .or_else(|| builtin(internal).and_then(|b| b.method))
+        .unwrap_or(internal)
 }
+
+/// The row that answers a prelude protocol's member for a type with no impl
+/// of its own: `x.toString()` on a number renders it, `x.copy()` on a record
+/// copies it structurally and `xs.at(i)` on an array reads the element. The
+/// parser writes the member's call as the row's unless the module answers to
+/// the spelling.
+const ROLE_ROWS: [(Role, &str); 3] = [
+    (Role::Show, "@str"),
+    (Role::Copy, "@copy"),
+    (Role::Index, crate::project::AT),
+];
 
 /// Every builtin's contract, in the table's order.
 pub fn all<'a>() -> impl Iterator<Item = &'a Function> {
@@ -1916,10 +1937,16 @@ mod tests {
             Type::Bool => "Type::Bool".into(),
             Type::Str => "Type::Str".into(),
             Type::Unit => "Type::Unit".into(),
-            Type::IntN { bits, signed } => format!("Type::IntN {{ bits: {bits}, signed: {signed} }}"),
+            Type::IntN { bits, signed } => {
+                format!("Type::IntN {{ bits: {bits}, signed: {signed} }}")
+            }
             Type::Param(p) => format!("Type::Param({p:?}.into())"),
             Type::Array(e) => format!("Type::Array(Box::new({}))", type_code(e)),
-            Type::Map(k, v) => format!("Type::Map(Box::new({}), Box::new({}))", type_code(k), type_code(v)),
+            Type::Map(k, v) => format!(
+                "Type::Map(Box::new({}), Box::new({}))",
+                type_code(k),
+                type_code(v)
+            ),
             Type::App(n, args) => {
                 let args: Vec<String> = args.iter().map(type_code).collect();
                 format!("Type::App({n:?}.into(), vec![{}])", args.join(", "))
@@ -1955,7 +1982,9 @@ mod tests {
         let mut fresh = String::from(METHODS_HEADER);
         for f in methods() {
             let (owner, name) = crate::ast::owner_of(&f.name).expect("an owned name");
-            let row = declared_row(&f.name).and_then(builtin).expect("a builtin's row");
+            let row = declared_row(&f.name)
+                .and_then(builtin)
+                .expect("a builtin's row");
             let mut owners: Vec<Type> = (methods())
                 .filter(|g| crate::ast::owner_of(&g.name).is_some_and(|(_, n)| n == name))
                 .map(|g| g.params[0].ty.clone())
@@ -1983,8 +2012,7 @@ mod tests {
             let detail = detail.replace('\u{2014}', "\\u{2014}");
             let at = row_of(row.name).expect("a row's index");
             fresh += &format!(
-                "    Method {{ owner: {owner:?}, name: {name:?}, row: {at}, detail: {detail}, spec: || {spec} }},
-"
+                "    Method {{ owner: {owner:?}, name: {name:?}, row: {at}, detail: {detail}, spec: || {spec} }},\n"
             );
         }
         fresh += "];\n";

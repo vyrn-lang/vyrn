@@ -23,7 +23,7 @@ Type::Param	24	1	2	7	7	2	43
 Type::App	13	1	1	15	1	1	32
 Type::Order	4	1	0	2	0	0	7
 Type::Elem	2	1	0	3	1	0	7
-Type::Array	20	2	30	12	3	2	69
+Type::Array	19	2	30	12	3	2	68
 Type::ArrayN	9	5	15	10	2	1	42
 Type::SmallArray	13	2	21	7	3	1	47
 Type::ConstInt	2	1	0	1	0	0	4
@@ -35,4 +35,4 @@ Type::Fn	21	3	21	14	1	0	60
 Type::Lazy	5	1	2	9	0	0	17
 Type::Never	2	2	2	3	1	0	10
 Type::Err	78	1	0	4	2	0	85
-all	444	52	418	292	56	27	1289
+all	443	52	418	292	56	27	1288
