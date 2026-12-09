@@ -1927,14 +1927,27 @@ struct Resume {
     cancelled: u32,
 }
 
+/// Pushes the arena words held in `outer`, as `std/task`'s region functions take them.
+fn arena_get(b: &mut Frame, outer: [u32; 2]) -> &mut Frame {
+    b.ins(&Instruction::LocalGet(outer[0]))
+        .ins(&Instruction::LocalGet(outer[1]))
+}
+
+/// Pops the arena words a `regionSwap` returned into `outer`.
+fn arena_set(b: &mut Frame, outer: [u32; 2]) {
+    b.ins(&Instruction::LocalSet(outer[1]))
+        .ins(&Instruction::LocalSet(outer[0]));
+}
+
 /// A `region` open in a body ([`Fn_::regions`]), by the local its scope keeps.
 #[derive(Clone, Copy)]
 enum Region {
     /// A region that holds no `await`: the arena's mark, which `regionExit` frees back to.
     Mark(u32),
-    /// A region that holds an `await` and has an arena of its own: the arena outside it, which
-    /// `std/task`'s `regionSwap` exchanges for the region's at each suspension and resume.
-    Own(u32),
+    /// A region that holds an `await` and has an arena of its own: the two words of the arena
+    /// outside it, which `std/task`'s `regionSwap` exchanges for the region's at each suspension
+    /// and resume.
+    Own([u32; 2]),
 }
 
 /// How many awaited call rows `s` holds, itself included: the points of its subtree.
@@ -4746,13 +4759,15 @@ impl<'p> Fn_<'_, 'p> {
                 Region::Mark(mark)
             }
             (true, Some(r)) => {
-                let outer = b.local(ValType::I64);
-                b.ins(&Instruction::LocalGet(outer))
-                    .ins(&Instruction::I64Const(0))
-                    .ins(&Instruction::LocalGet(r.at))
-                    .ins(&Instruction::Select)
-                    .ins(&Instruction::Call(self.cx.task("regionSwap", 0)?))
-                    .ins(&Instruction::LocalSet(outer));
+                let outer = [b.local(ValType::I32), b.local(ValType::I32)];
+                for w in outer {
+                    b.ins(&Instruction::LocalGet(w))
+                        .ins(&Instruction::I32Const(0))
+                        .ins(&Instruction::LocalGet(r.at))
+                        .ins(&Instruction::Select);
+                }
+                b.ins(&Instruction::Call(self.cx.task("regionSwap", 0)?));
+                arena_set(b, outer);
                 Region::Own(outer)
             }
         };
@@ -4771,9 +4786,9 @@ impl<'p> Fn_<'_, 'p> {
             Region::Mark(mark) => b
                 .ins(&Instruction::LocalGet(mark))
                 .ins(&Instruction::Call(self.cx.rt.region_exit)),
-            Region::Own(outer) => b
-                .ins(&Instruction::LocalGet(outer))
-                .ins(&Instruction::Call(self.cx.task("regionClose", 0)?)),
+            Region::Own(outer) => {
+                arena_get(b, outer).ins(&Instruction::Call(self.cx.task("regionClose", 0)?))
+            }
         };
         self.region_bump(b, -1);
         Ok(())
@@ -4787,9 +4802,8 @@ impl<'p> Fn_<'_, 'p> {
             let Region::Own(outer) = *region else {
                 return unsupported("a suspension inside a region that holds no `await`", line);
             };
-            b.ins(&Instruction::LocalGet(outer))
-                .ins(&Instruction::Call(self.cx.task("regionSwap", line)?))
-                .ins(&Instruction::LocalSet(outer));
+            arena_get(b, outer).ins(&Instruction::Call(self.cx.task("regionSwap", line)?));
+            arena_set(b, outer);
             self.region_bump(b, -1);
         }
         Ok(())
@@ -4988,8 +5002,7 @@ impl<'p> Fn_<'_, 'p> {
     /// leak; one with an arena of its own hands its chunks to the arena outside it.
     fn region_pop(&self, b: &mut Frame, region: Region) -> Result<(), String> {
         if let Region::Own(outer) = region {
-            b.ins(&Instruction::LocalGet(outer))
-                .ins(&Instruction::Call(self.cx.task("regionCarry", 0)?));
+            arena_get(b, outer).ins(&Instruction::Call(self.cx.task("regionCarry", 0)?));
         }
         self.region_bump(b, -1);
         Ok(())

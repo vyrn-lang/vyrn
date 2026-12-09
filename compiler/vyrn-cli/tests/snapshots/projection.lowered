@@ -47,19 +47,19 @@ fn main()
     let @t12! = fn build(read lit 9)
     let s! = make Strided {data, stride}(@t12!, lit 3)
     let @t13 = read s!.stride
-    let @b32_22.k = prim mul(lit 0, @t13)
-    proved array-index s!.data[@b32_22.k]  (line 47 #0)
-    let @borrow = read s!.data[@b32_22.k]
+    let @b33_22.k = prim mul(lit 0, @t13)
+    proved array-index s!.data[@b33_22.k]  (line 47 #0)
+    let @borrow = read s!.data[@b33_22.k]
     let @t14! = builtin @str(read @borrow)
     let @t15 = read s!.stride
-    let @b32_31.k = prim mul(lit 1, @t15)
-    proved array-index s!.data[@b32_31.k]  (line 47 #1)
-    let @borrow = read s!.data[@b32_31.k]
+    let @b33_31.k = prim mul(lit 1, @t15)
+    proved array-index s!.data[@b33_31.k]  (line 47 #1)
+    let @borrow = read s!.data[@b33_31.k]
     let @t16! = builtin @str(read @borrow)
     let @t17 = read s!.stride
-    let @b32_40.k = prim mul(lit 2, @t17)
-    proved array-index s!.data[@b32_40.k]  (line 47 #2)
-    let @borrow = read s!.data[@b32_40.k]
+    let @b33_40.k = prim mul(lit 2, @t17)
+    proved array-index s!.data[@b33_40.k]  (line 47 #2)
+    let @borrow = read s!.data[@b33_40.k]
     let @t18! = builtin @str(read @borrow)
     let @t19! = builtin @concat(read lit "strided: ", read @t14!, read lit " ", read @t16!, read lit " ", read @t18!)
     drop @t14!
@@ -69,41 +69,41 @@ fn main()
     drop @t19!
     let @t20! = fn build(read lit 3)
     let c! = make Clamped {data}(@t20!)
-    let @p32_49.i = lit 0
-    let @b32_49.n = read c!.data.length
-    let @t22 = prim lt(@p32_49.i, @b32_49.n)
+    let @p33_49.i = lit 0
+    let @b33_49.n = read c!.data.length
+    let @t22 = prim lt(@p33_49.i, @b33_49.n)
     if @t22
-      @t21 = @p32_49.i  (Nothing)
+      @t21 = @p33_49.i  (Nothing)
     else
-      let @t23 = prim sub(@b32_49.n, lit 1)
+      let @t23 = prim sub(@b33_49.n, lit 1)
       @t21 = @t23  (Nothing)
-    let @b32_49.j = @t21
-    proved array-index c!.data[@b32_49.j]  (line 50 #0)
-    let @borrow = read c!.data[@b32_49.j]
+    let @b33_49.j = @t21
+    proved array-index c!.data[@b33_49.j]  (line 50 #0)
+    let @borrow = read c!.data[@b33_49.j]
     let @t24! = builtin @str(read @borrow)
-    let @p32_68.i = lit 2
-    let @b32_68.n = read c!.data.length
-    let @t26 = prim lt(@p32_68.i, @b32_68.n)
+    let @p33_68.i = lit 2
+    let @b33_68.n = read c!.data.length
+    let @t26 = prim lt(@p33_68.i, @b33_68.n)
     if @t26
-      @t25 = @p32_68.i  (Nothing)
+      @t25 = @p33_68.i  (Nothing)
     else
-      let @t27 = prim sub(@b32_68.n, lit 1)
+      let @t27 = prim sub(@b33_68.n, lit 1)
       @t25 = @t27  (Nothing)
-    let @b32_68.j = @t25
-    proved array-index c!.data[@b32_68.j]  (line 50 #1)
-    let @borrow = read c!.data[@b32_68.j]
+    let @b33_68.j = @t25
+    proved array-index c!.data[@b33_68.j]  (line 50 #1)
+    let @borrow = read c!.data[@b33_68.j]
     let @t28! = builtin @str(read @borrow)
-    let @p32_87.i = lit 9
-    let @b32_87.n = read c!.data.length
-    let @t30 = prim lt(@p32_87.i, @b32_87.n)
+    let @p33_87.i = lit 9
+    let @b33_87.n = read c!.data.length
+    let @t30 = prim lt(@p33_87.i, @b33_87.n)
     if @t30
-      @t29 = @p32_87.i  (Nothing)
+      @t29 = @p33_87.i  (Nothing)
     else
-      let @t31 = prim sub(@b32_87.n, lit 1)
+      let @t31 = prim sub(@b33_87.n, lit 1)
       @t29 = @t31  (Nothing)
-    let @b32_87.j = @t29
-    proved array-index c!.data[@b32_87.j]  (line 50 #2)
-    let @borrow = read c!.data[@b32_87.j]
+    let @b33_87.j = @t29
+    proved array-index c!.data[@b33_87.j]  (line 50 #2)
+    let @borrow = read c!.data[@b33_87.j]
     let @t32! = builtin @str(read @borrow)
     let @t33! = builtin @concat(read lit "clamped: ", read @t24!, read lit " ", read @t28!, read lit " ", read @t32!)
     drop @t24!
