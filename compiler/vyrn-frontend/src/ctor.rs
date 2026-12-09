@@ -258,7 +258,7 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 /// constant. A function's or an impl's parameter with another bound keeps
 /// it as a protocol; a type declaration's keeps `Kind::Type`, for the
 /// check's `KindNotInteger`.
-pub fn refine_kinds(program: &mut Program) {
+fn refine_kinds(program: &mut Program) {
     let kinds: HashMap<String, Kind> = (program.type_decls.iter())
         .filter(|d| d.predicate.is_some() && d.type_params.is_empty())
         .map(|d| (d.name.clone(), Kind::of_type(&d.base)))
@@ -341,11 +341,102 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
     }
 }
 
+/// Runs the rewrites the checker reads the written program through, in
+/// order: kinds, module constants, defaults, then unions.
+pub fn before_check(program: &mut Program) {
+    refine_kinds(program);
+    module_consts(program);
+    fill_defaults(program);
+    name_unions(program);
+}
+
+/// Writes each module `let` that consteval folds to an integer, as `SIZE`
+/// in `SmallArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
+/// in every type argument and every constant. A parameter of the same name
+/// shadows it, and a `let mut` is state, never a constant.
+fn module_consts(program: &mut Program) {
+    let mut env = HashMap::new();
+    for g in program.globals.iter().filter(|g| !g.mutable) {
+        let int = g.ty.as_ref().is_none_or(|t| Kind::of_type(t) != Kind::Type);
+        if let (true, Some(v @ crate::consteval::ConstVal::Int(_))) =
+            (int, crate::consteval::eval(&g.init, &env))
+        {
+            env.insert(g.name.clone(), v);
+        }
+    }
+    for d in &program.type_decls {
+        env.remove(&d.name);
+    }
+    let lets: HashMap<String, i128> = (env.into_iter())
+        .filter_map(|(n, v)| match v {
+            crate::consteval::ConstVal::Int(v) => Some((n, v.into())),
+            _ => None,
+        })
+        .collect();
+    if lets.is_empty() {
+        return;
+    }
+    let bind = |own: &[TypeParam], p: &str| {
+        let v = lets.get(p).filter(|_| own.iter().all(|tp| tp.name != p));
+        v.map(|v| Norm::lit(*v))
+    };
+    let fold = |args: &mut [Arg], own: &[TypeParam]| {
+        for a in args {
+            match a {
+                Arg::Type(Type::Named(n)) if lets.contains_key(n.as_str()) => {
+                    *a = Arg::Const(Norm::lit(lets[n.as_str()]));
+                }
+                Arg::Const(n) => *n = n.substitute(&|p| bind(own, p)),
+                Arg::Type(_) => {}
+            }
+        }
+    };
+    let in_type = |t: &mut Type, own: &[TypeParam]| {
+        crate::types::walk_type_mut(t, &mut |t| {
+            if let Type::App(_, args) = t {
+                fold(args, own);
+            }
+        })
+    };
+    for d in &mut program.type_decls {
+        let own = d.type_params.clone();
+        in_type(&mut d.base, &own);
+        for n in d
+            .type_params
+            .iter_mut()
+            .filter_map(|tp| tp.default.as_mut())
+        {
+            *n = n.substitute(&|p| bind(&own, p));
+        }
+    }
+    for i in &mut program.impls {
+        in_type(&mut i.ty, &i.type_params);
+    }
+    let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for f in program.functions.iter_mut().chain(fns) {
+        let own = f.type_params.clone();
+        let mut sites = Sites {
+            ty: &mut |t, _| {
+                if let Type::App(_, args) = t {
+                    fold(args, &own);
+                }
+            },
+            args: Some(&mut |args| fold(args, &own)),
+        };
+        sites.function(f);
+    }
+    for g in &mut program.globals {
+        if let Some(t) = &mut g.ty {
+            in_type(t, &[]);
+        }
+    }
+}
+
 /// Writes each const default a type application leaves out, so every pass
 /// after this one reads `Pool<String>` as `Pool<String, 64>`. An application
 /// short of a parameter with no default stays short, for the check's
 /// `TypeArity`.
-pub fn fill_defaults(program: &mut Program) {
+fn fill_defaults(program: &mut Program) {
     let defaulted: HashMap<String, Vec<TypeParam>> = (program.type_decls.iter())
         .filter(|d| d.type_params.iter().any(|tp| tp.default.is_some()))
         .map(|d| (d.name.clone(), d.type_params.clone()))
