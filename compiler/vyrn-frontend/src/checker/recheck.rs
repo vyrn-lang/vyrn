@@ -14,9 +14,11 @@
 //! type, module-state type or variant, or a miss that a new declaration turns
 //! into a hit. Otherwise the entry is replayed in the body's place, so the
 //! check gives the output a check of every body gives, byte for byte. A
-//! body's text holds its position, so an edit that moves a line rechecks
-//! every body after it in that module. Module state, type declarations,
-//! contracts and protocols are checked on every check.
+//! body's text counts its lines from its first, so a body an edit moved is
+//! replayed with every line it holds moved ([`moved`]); one whose check gave
+//! a diagnostic is checked again, because a sentence may name a line. Module
+//! state, type declarations, contracts and protocols are checked on every
+//! check.
 //!
 //! What no read row records, [`world`] fingerprints, and an entry answers
 //! only under the same fingerprint: the other modules' texts, which also
@@ -53,7 +55,9 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
 
 use crate::ast::SourceBody;
-use crate::ast::{unplaced, DeclId, DeclKind, Function, Key, NamedBlock, Program, ScopeId};
+use crate::ast::{
+    unplaced, DeclId, DeclKind, Function, Key, NamedBlock, Program, ScopeId, Unplaced,
+};
 use crate::diagnostics::Diagnostic;
 
 use super::{Checker, Recorded, Typed};
@@ -94,6 +98,8 @@ struct Entry {
     /// The unit the body was numbered as when checked; its record rows are
     /// keyed in it.
     unit: u32,
+    /// The line the body starts on in `typed`'s rows.
+    line: usize,
     /// Unique per stored entry in the process ([`Recorded::entries`]).
     serial: u64,
     reads: Vec<Read>,
@@ -124,6 +130,13 @@ pub(super) enum Text<'a> {
 }
 
 impl Text<'_> {
+    fn line(self) -> usize {
+        match self {
+            Text::Fn(f) => f.line,
+            Text::Block(b) => b.line,
+        }
+    }
+
     fn unit(self) -> u32 {
         match self {
             Text::Fn(f) => f.body.written().map_or(0, |b| b.id.0.unit()),
@@ -171,7 +184,7 @@ impl<'a> Session<'a> {
     /// The key of `body`: its kind and its text under this [`world`]. A body
     /// of a module with a content hash is keyed by that hash and its name
     /// and position; a body of the root, or one synthesis wrote, by its
-    /// whole text.
+    /// whole text, its lines counted from its first ([`Unplaced`]).
     fn key(&self, body: SourceBody, text: Text<'_>) -> u64 {
         let mut h = Sip::default();
         let tag = match body {
@@ -190,10 +203,15 @@ impl<'a> Session<'a> {
                 Some(mh) => write!(h, "{:?}|{mh}|{}|{}|{}", f.module, f.name, f.line, f.col),
                 None => {
                     head(&mut h, f);
-                    write!(h, "{:?}|{}|{}|{:?}", f.params, f.line, f.col, f.body)
+                    let _ = write!(h, "{}|", f.col);
+                    let mut w = Unplaced::new(&mut h, Some(f.line));
+                    write!(w, "{:?}|{:?}", f.params, f.body)
                 }
             },
-            Text::Block(b) => write!(h, "{:?}|{}|{:?}", b.name, b.line, b.body),
+            Text::Block(b) => {
+                let _ = write!(h, "{:?}|", b.name);
+                write!(Unplaced::new(&mut h, Some(b.line)), "{:?}", b.body)
+            }
         };
         h.0.finish()
     }
@@ -338,11 +356,19 @@ impl Checker<'_> {
     /// ids. `None` means the caller types the body.
     pub(super) fn replayed(&self, body: SourceBody, text: Text<'_>) -> Option<Typed> {
         let s = self.recheck.as_ref()?;
-        let key = s.key(body, text);
+        let (key, line) = (s.key(body, text), text.line());
         let cache = &mut *locked(s.cache);
         let e = (cache.entries.get_mut(&key)).filter(|e| {
-            (e.reads.iter()).all(|r| s.answer(self, r.id, &r.looked) == Some(r.answer))
+            (e.line == line || e.typed.diags.is_empty())
+                && (e.reads.iter()).all(|r| s.answer(self, r.id, &r.looked) == Some(r.answer))
         })?;
+        // A moved record is another record: a walk a lowering keeps under
+        // the old serial names a lambda by its line.
+        if e.line != line {
+            moved(&mut e.typed, line.wrapping_sub(e.line) as isize);
+            e.line = line;
+            e.serial = SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         e.seen = opens(&cache.worlds, s.world);
         cache.tally.1 += 1;
         let unit = text.unit();
@@ -397,6 +423,7 @@ impl Checker<'_> {
             world,
             seen,
             unit,
+            line: text.line(),
             serial,
             reads,
             typed,
@@ -455,6 +482,25 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
         trapped: r.trapped.iter().map(at).collect(),
         owned: (r.owned.iter()).map(|(k, c)| (at(k), c.clone())).collect(),
         coercions: r.coercions.clone(),
+    }
+}
+
+/// Moves every line `t` holds by `by`: what a check of the same body `by`
+/// lines lower gives. `t` holds no diagnostic, whose sentence may name a
+/// line. Its record rows are keyed by node and its types hold no position.
+fn moved(t: &mut Typed, by: isize) {
+    let at = |(line, col): (usize, usize)| (line.wrapping_add_signed(by), col);
+    t.binders = t.binders.drain().map(|(k, ty)| (at(k), ty)).collect();
+    t.uses = t.uses.drain().map(|(k, to)| (at(k), to.map(at))).collect();
+    let stored = (t.record.iter_mut().map(|r| &mut r.stored)).chain([&mut t.stored]);
+    for s in stored {
+        for l in (s.sources.iter_mut().chain(&mut s.arg_sources)).filter_map(|x| x.lambda.as_mut())
+        {
+            l.line = l.line.wrapping_add_signed(by);
+        }
+    }
+    for i in t.record.iter_mut().flat_map(|r| &mut r.islands) {
+        i.line = i.line.wrapping_add_signed(by);
     }
 }
 
