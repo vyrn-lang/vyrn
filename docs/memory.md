@@ -358,8 +358,8 @@ The target is wasm32. A pointer is 4 bytes.
   is refused everywhere.
 - A `String` is the address of its bytes, which end in a NUL. Its header sits
   just before that address, 32 bits a field. A literal lives in the data
-  segment with `cap` all ones, and `free` ignores any address below
-  `heapBase()`, so a literal is never freed.
+  segment with `cap` all ones, behind an allocator block header of class 0,
+  which `free` ignores, so a literal is never freed.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
