@@ -1762,7 +1762,12 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
-        let (type_params, _) = self.type_param_binder();
+        // A declaration's parameter bound by a name is a const parameter of
+        // that refined integer type ([`crate::ctor::refine_kinds`]).
+        let (mut type_params, mut bounds) = self.type_param_binder();
+        for tp in &mut type_params {
+            tp.refined = bounds.remove(&tp.name).and_then(|mut b| b.pop());
+        }
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
@@ -1877,6 +1882,7 @@ impl<'a> Build<'a> {
                     name,
                     kind,
                     default,
+                    refined: None,
                 });
                 self.eat(&Tok::Comma);
             }
@@ -1888,7 +1894,8 @@ impl<'a> Build<'a> {
     /// mark a declaration truncates [`Build::consts`] to as it closes.
     fn scope(&mut self, type_params: &[TypeParam]) -> usize {
         let mark = self.consts.len();
-        let consts = (type_params.iter()).filter(|tp| tp.kind != crate::ast::Kind::Type);
+        let consts = (type_params.iter())
+            .filter(|tp| tp.kind != crate::ast::Kind::Type || tp.refined.is_some());
         self.consts.extend(consts.map(|tp| tp.name.clone()));
         mark
     }

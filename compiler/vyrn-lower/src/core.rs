@@ -1343,11 +1343,20 @@ fn seeded<'a>(
             // A const parameter an instance leaves open is an `Int64` the
             // caller does not pass: a parameter after the written ones, so a
             // generic body is judged over every constant.
+            // A refined kind's clause holds of the constant.
+            let mut refined = Vec::new();
             for tp in (f.type_params.iter()).filter(|tp| tp.kind != Kind::Type) {
                 if !b.consts.contains_key(&tp.name) {
                     let n = b.name(&tp.name, Type::Int, false, f.line);
                     b.frame.scope.push((tp.name.clone(), n));
                     b.body.params.push(n);
+                    let types = b.proto.types();
+                    let pred = (tp.refined.as_ref()).and_then(|r| types.get(r)?.predicate.as_ref());
+                    let atoms = pred.and_then(|e| {
+                        vyrn_frontend::core::check::value_atoms(e, types, &program.orders).ok()
+                    });
+                    let at = |k: usize| (k == 0).then_some(Val::Name(n));
+                    refined.extend(atoms.iter().flatten().filter_map(|a| a.with(&at)));
                 }
             }
             // Every call row checks the clauses, so every entry has them. A
@@ -1359,6 +1368,7 @@ fn seeded<'a>(
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
+                .chain(refined)
                 .collect();
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.

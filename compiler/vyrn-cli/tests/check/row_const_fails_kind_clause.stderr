@@ -1,0 +1,1 @@
+row_const_fails_kind_clause.vyrn:7:0: 0 does not satisfy `Positive` (predicate `where value >= 1` is false)

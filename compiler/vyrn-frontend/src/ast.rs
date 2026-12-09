@@ -1556,8 +1556,8 @@ impl Arg {
     }
 }
 
-/// A parameter of a generic declaration: `T`, `N: UInt32` or
-/// `N: UInt32 = 64`.
+/// A parameter of a generic declaration: `T`, `N: UInt32`,
+/// `N: UInt32 = 64` or `N: Positive`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeParam {
     pub name: String,
@@ -1565,6 +1565,11 @@ pub struct TypeParam {
     /// A const parameter's constant where no argument or expected type
     /// fixes it. It may name the parameters before it.
     pub default: Option<Norm>,
+    /// The refined integer type that is a const parameter's kind, as
+    /// `Positive` in `N: Positive`: every constant satisfies its predicate.
+    /// The parser names it with `Kind::Type`; `ctor::refine_kinds` gives
+    /// the kind.
+    pub refined: Option<String>,
 }
 
 /// What a [`TypeParam`] ranges over. The parser decides it from the binder:
@@ -1584,12 +1589,20 @@ impl Kind {
     /// The kind of a parameter bounded by `bound` alone: a constant of the
     /// integer type it names, or a type.
     pub fn of_bound(bound: &str) -> Kind {
-        match crate::types::numeric_conv_target(bound) {
-            Some(Type::Int) => Kind::Const {
+        (crate::types::numeric_conv_target(bound).as_ref()).map_or(Kind::Type, Kind::of_type)
+    }
+
+    /// The kind whose constants have type `ty`: an integer type's, or none.
+    pub fn of_type(ty: &Type) -> Kind {
+        match ty {
+            Type::Int => Kind::Const {
                 bits: 64,
                 signed: true,
             },
-            Some(Type::IntN { bits, signed }) => Kind::Const { bits, signed },
+            Type::IntN { bits, signed } => Kind::Const {
+                bits: *bits,
+                signed: *signed,
+            },
             _ => Kind::Type,
         }
     }
@@ -1634,13 +1647,14 @@ impl std::fmt::Display for Kind {
 }
 
 impl std::fmt::Display for TypeParam {
-    /// Writes the parameter as its binder spells it: `T`, `N: UInt32` or
-    /// `N: UInt32 = 64`.
+    /// Writes the parameter as its binder spells it: `T`, `N: UInt32`,
+    /// `N: UInt32 = 64` or `N: Positive`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match (self.kind.int_type(), &self.default) {
-            (None, _) => f.write_str(&self.name),
-            (Some(ty), None) => write!(f, "{}: {ty}", self.name),
-            (Some(ty), Some(d)) => write!(f, "{}: {ty} = {d}", self.name),
+        match (self.kind.int_type(), &self.default, &self.refined) {
+            (_, _, Some(r)) => write!(f, "{}: {r}", self.name),
+            (None, ..) => f.write_str(&self.name),
+            (Some(ty), None, _) => write!(f, "{}: {ty}", self.name),
+            (Some(ty), Some(d), _) => write!(f, "{}: {ty} = {d}", self.name),
         }
     }
 }
@@ -1652,6 +1666,7 @@ impl TypeParam {
             name: name.into(),
             kind: Kind::Type,
             default: None,
+            refined: None,
         }
     }
 
@@ -1680,6 +1695,7 @@ impl Intrinsic {
                     name: "N".to_string(),
                     kind: n,
                     default: None,
+                    refined: None,
                 },
             ]
         })

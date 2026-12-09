@@ -196,9 +196,10 @@ TypeBinder = '<' list TParam sep ',' until '>' Close
 // may have a default.
 TParam = TName (':' (IntType ('=' Const)? / Ident ('+' Ident)*))?
 IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
-// A type declaration's parameter: a type, or a constant of an integer type.
+// A type declaration's parameter: a type, or a constant of an integer type
+// or of a refined integer type.
 DeclBinder = '<' list DParam sep ',' until '>' Close
-DParam = TName (':' IntType ('=' Const)?)?
+DParam = TName (':' (IntType ('=' Const)? / Ident))?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'

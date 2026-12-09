@@ -3013,7 +3013,7 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Option<Kind>, Diagnostic> {
         let want = tp.kind;
-        if let Some(r) = crate::types::const_fault(n, tp) {
+        if let Some(r) = crate::types::const_fault(n, tp, self) {
             return Err(cerr!(line; r));
         }
         match n.constant() {
@@ -3054,6 +3054,9 @@ impl<'a> Checker<'a> {
     fn check_type_params(&self, tps: &[TypeParam], line: usize) -> Result<(), Diagnostic> {
         let mut defaulted = false;
         for tp in tps {
+            if let (Kind::Type, Some(kind)) = (tp.kind, &tp.refined) {
+                return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
+            }
             match &tp.default {
                 Some(d) => {
                     defaulted = true;

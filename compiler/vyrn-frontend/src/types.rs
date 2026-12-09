@@ -1219,18 +1219,40 @@ pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
 }
 
 /// The refusal of the closed constant `n` as an argument of `tp`: outside
-/// the range of its kind, past `i128`, or dividing by zero. `None` where it
-/// fits, or where it still names a parameter.
-pub fn const_fault(n: &Norm, tp: &crate::ast::TypeParam) -> Option<crate::rules::Rule> {
+/// the range of its kind, failing the `where` clause of its refined kind,
+/// past `i128`, or dividing by zero. `None` where it fits, or where it
+/// still names a parameter.
+pub fn const_fault(
+    n: &Norm,
+    tp: &crate::ast::TypeParam,
+    types: &dyn Decls,
+) -> Option<crate::rules::Rule> {
     use crate::rules::rule;
     let (kind, ty) = (tp.kind, tp.kind.int_type()?);
+    let refined = (tp.refined.as_ref()).and_then(|r| types.decl(r));
     let tp = &tp.name;
     match n.constant() {
-        Some(c) if kind.holds(c) => None,
+        Some(c) if kind.holds(c) => refined.and_then(|d| clause_fault(c, d)),
         Some(_) => Some(rule!(ConstOutOfRange, arg = n, ty, tp)),
         None if n.overflows() => Some(rule!(ConstOutOfRange, arg = n, ty, tp)),
         None if n.mentions_param() => None,
         None => Some(rule!(ConstDivZero, arg = n)),
+    }
+}
+
+/// The refusal of the constant `c` as a value of `d`, a refined integer
+/// type: its `where` clause is false of `c`, or consteval cannot decide it.
+fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
+    use crate::consteval::ConstVal;
+    use crate::rules::rule;
+    let pred = d.predicate.as_ref()?;
+    let cv = ConstVal::Int(i64::try_from(c).ok()?);
+    let env = HashMap::from([("value".to_string(), cv.clone())]);
+    let (name, said) = (&d.name, crate::checker::pred_summary(pred));
+    match crate::consteval::eval(pred, &env).and_then(ConstVal::as_bool) {
+        Some(true) => None,
+        Some(false) => Some(rule!(ConstFailsPredicate, cv, name, pred = said)),
+        None => Some(rule!(ConstUndecided, cv, name, pred = said)),
     }
 }
 
@@ -1249,7 +1271,7 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
         };
         for (tp, a) in params.iter().zip(args) {
             if let (None, Arg::Const(n)) = (&fault, a) {
-                fault = const_fault(n, tp);
+                fault = const_fault(n, tp, types);
             }
         }
     });

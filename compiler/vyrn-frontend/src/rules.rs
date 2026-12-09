@@ -356,6 +356,8 @@ rules! {
         "no string matches the patterns of `{name}`, so no value of it exists";
     ConstFailsPredicate { cv, name, pred }
         "{cv} does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ConstUndecided { cv, name, pred }
+        "consteval cannot decide whether {cv} satisfies `{name}` (predicate `where {pred}`)";
     ValueFailsPredicate { name, pred }
         "this value does not satisfy `{name}` (predicate `where {pred}` is false)";
     InterpolationFailsPredicate { witness, name, pred }
@@ -383,6 +385,8 @@ rules! {
     ConstDivZero { arg } "`{arg}` divides by zero in this instance";
     DefaultNotTrailing { tp } "`{tp}` has no default, but an earlier parameter has one: defaults trail";
     ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
+    KindNotInteger { tp, kind }
+        "`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause";
     ConstUnequal { want, got }
         "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
     ConstOnlyUnderArithmetic { tp, name }

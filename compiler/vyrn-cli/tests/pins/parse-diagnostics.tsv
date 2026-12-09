@@ -333,6 +333,7 @@ compiler/vyrn-cli/tests/check/accepts_lambda_and_named_fn_argument.vyrn	0	cbf29c
 compiler/vyrn-cli/tests/check/accepts_modify_with_mut_argument.vyrn	0	cbf29ce484222325	20	19	6cc594bbe28d75f8
 compiler/vyrn-cli/tests/check/accepts_option_and_match.vyrn	0	cbf29ce484222325	20	15	ff8001359b2f5bce
 compiler/vyrn-cli/tests/check/accepts_predicated_named_record_itself.vyrn	0	cbf29ce484222325	20	19	24966a364c814e40
+compiler/vyrn-cli/tests/check/accepts_refined_const_kinds.vyrn	0	cbf29ce484222325	20	19	00a002113c772064
 compiler/vyrn-cli/tests/check/accepts_region_with_nonheap_result.vyrn	0	cbf29ce484222325	20	14	286132f92bdb81da
 compiler/vyrn-cli/tests/check/accepts_result_and_question_mark.vyrn	0	cbf29ce484222325	20	19	f7b36fb276e616c7
 compiler/vyrn-cli/tests/check/accepts_strings.vyrn	0	cbf29ce484222325	20	12	0631c0c821b46cfc
@@ -774,9 +775,11 @@ compiler/vyrn-cli/tests/check/row_byte_newline.vyrn	1	053c7a94865740f5	0	0	cbf29
 compiler/vyrn-cli/tests/check/row_byte_not_ascii.vyrn	1	cda06e4944a83be9	0	0	cbf29ce484222325
 compiler/vyrn-cli/tests/check/row_const_as_type.vyrn	0	cbf29ce484222325	20	17	8936d5700fe450c1
 compiler/vyrn-cli/tests/check/row_const_div_zero.vyrn	0	cbf29ce484222325	20	16	a78ea00d078bc70a
+compiler/vyrn-cli/tests/check/row_const_fails_kind_clause.vyrn	0	cbf29ce484222325	20	19	1644b367b34ab4cd
 compiler/vyrn-cli/tests/check/row_const_not_param.vyrn	0	cbf29ce484222325	20	19	005ad7ca8469dc71
 compiler/vyrn-cli/tests/check/row_const_only_under_arithmetic.vyrn	0	cbf29ce484222325	20	18	56bf8f5d2702640c
 compiler/vyrn-cli/tests/check/row_const_out_of_range.vyrn	0	cbf29ce484222325	20	19	9e73959d4f1f3af5
+compiler/vyrn-cli/tests/check/row_const_undecided.vyrn	0	cbf29ce484222325	20	20	7938e65b79932f81
 compiler/vyrn-cli/tests/check/row_const_unequal.vyrn	0	cbf29ce484222325	20	19	15ffb3312fb265dc
 compiler/vyrn-cli/tests/check/row_contract_member_expected.vyrn	1	c04f0f341452542d	20	20	24f778483b50c58b
 compiler/vyrn-cli/tests/check/row_contract_member_form_change.vyrn	1	24b5f4953e8a85d3	20	20	7985b61bcee40fcb
@@ -804,6 +807,7 @@ compiler/vyrn-cli/tests/check/row_int_out_of_range.vyrn	1	f320d1dea597a917	0	0	c
 compiler/vyrn-cli/tests/check/row_integer_not_type.vyrn	1	e597410b446c0fa0	20	20	fa4c14bb2960f781
 compiler/vyrn-cli/tests/check/row_interpolation_trailing.vyrn	1	ab9f31e9a35d00df	20	20	2f119f5021101aa0
 compiler/vyrn-cli/tests/check/row_kind_mismatch.vyrn	0	cbf29ce484222325	20	16	5cb2b7711906b6f3
+compiler/vyrn-cli/tests/check/row_kind_not_integer.vyrn	0	cbf29ce484222325	20	18	607627269d6ce420
 compiler/vyrn-cli/tests/check/row_lambda_not_here.vyrn	1	3bdcd559878d733d	20	20	bc29706cbcac8e31
 compiler/vyrn-cli/tests/check/row_lazy_anonymous.vyrn	1	a73648948ce25a86	20	20	77dc6944f68eb5aa
 compiler/vyrn-cli/tests/check/row_lazy_where.vyrn	1	88d8b97c92948b59	20	20	c19d36b8460578d0

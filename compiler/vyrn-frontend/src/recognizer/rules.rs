@@ -766,13 +766,20 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Colon)
-                    && (me._int_type()? || (me.committed(p0) && me.expected("\"UInt64\"")?))
-                    && ({ let _ = ({
-                    let p0 = me.save();
-                    (me.eat(&Tok::Eq)
-                        && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
-                    || { me.back(p0); false }
-                }); true }))
+                    && ((
+                    ({
+                        let p0 = me.save();
+                        (me._int_type()?
+                            && ({ let _ = ({
+                            let p0 = me.save();
+                            (me.eat(&Tok::Eq)
+                                && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                            || { me.back(p0); false }
+                        }); true }))
+                        || { me.back(p0); false }
+                    })
+                    || me._ident()?
+                ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true }))
             || { me.back(p0); false }
