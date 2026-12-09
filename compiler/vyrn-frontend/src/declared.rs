@@ -480,12 +480,12 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => t.children().any(deeper),
             Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().any(|f| deeper(&f.ty)),
-            // A boxed payload owns its box; `types::payload_boxed` is the
-            // emitter's own rule.
+            // A boxed payload owns its box; `layout::payload_boxed` is the
+            // layout's rule.
             Type::Enum(vs) => vs.iter().any(|v| {
                 v.payload
                     .iter()
-                    .any(|t| crate::types::payload_boxed(t, types) || deeper(t))
+                    .any(|t| crate::layout::payload_boxed(t, types) || deeper(t))
             }),
             // A function value's capture block is heap, so a `fn` moves; if it
             // copied freely the block would be released twice. Its copy is

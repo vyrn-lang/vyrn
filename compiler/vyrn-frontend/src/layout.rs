@@ -1,0 +1,797 @@
+//! The run-time layout of a type, for every reader: the checker, the core
+//! builder and an emitter. [`shape_of`] maps a type to its machine [`Shape`],
+//! [`Shape::layout`] measures it, [`header_part`] reads a built-in header's
+//! field off [`crate::prelude::layouts`], and [`coerce_plan`] picks the rung a
+//! value takes across a boundary.
+//!
+//! The target is wasm32: a pointer is [`PTR_BYTES`] bytes and an `i64` is
+//! 8-aligned, so `Array<T>`'s `{ ptr, i64, i64 }` is 24 bytes with a hole, not
+//! 20. A struct places each member at the next multiple of its alignment and
+//! pads its size to its widest member's alignment, as clang does. Every size
+//! is a checked `u32`: a wrapped size would pass every later bound, so [`fits`]
+//! refuses it.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use crate::ast::{EnumVariant, Field, Head, Intrinsic, Type, TypeDecl};
+use crate::prelude::{layouts, LayoutPart};
+use crate::types::{record_fields, resolved, Decls};
+use crate::validate::required as validation_required;
+
+/// The bytes of an address.
+pub const PTR_BYTES: u32 = 4;
+
+/// One machine scalar: what a load, a store or a call boundary moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Leaf {
+    /// A `Bool`: one byte in memory, holding 0 or 1.
+    I1,
+    I8,
+    I16,
+    I32,
+    I64,
+    /// An address, [`PTR_BYTES`] wide.
+    Ptr,
+    F32,
+    F64,
+    /// Every SIMD type. The instruction decides the lane interpretation, and a
+    /// mask is all-ones or all-zeros lanes.
+    V128,
+}
+
+impl Leaf {
+    /// Bytes in memory.
+    pub fn size(self) -> u32 {
+        match self {
+            Leaf::I1 | Leaf::I8 => 1,
+            Leaf::I16 => 2,
+            Leaf::I32 | Leaf::F32 => 4,
+            Leaf::Ptr => PTR_BYTES,
+            Leaf::I64 | Leaf::F64 => 8,
+            Leaf::V128 => 16,
+        }
+    }
+
+    /// Every leaf is aligned to its size, as clang lays it out on wasm32.
+    pub fn align(self) -> u32 {
+        self.size()
+    }
+}
+
+/// The machine shape of a type: what its bytes are, before any offset is
+/// computed. Two types with equal shapes have one representation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Shape {
+    /// No bytes: `Unit`, `Never`, and a type that does not resolve.
+    Void,
+    Leaf(Leaf),
+    /// Members in order, each at the next multiple of its alignment.
+    Struct(Vec<Shape>),
+    /// `n` elements inline, with no header.
+    Array(usize, Box<Shape>),
+}
+
+/// Where one shape's bytes are: its size, its alignment, and the offset of each
+/// field (empty for scalars; for `[N x T]` the stride is `size / N`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    pub size: u32,
+    pub align: u32,
+    pub fields: Vec<u32>,
+}
+
+impl Shape {
+    /// The alignment of this shape: a struct's is its widest member's.
+    pub fn align(&self) -> u32 {
+        match self {
+            Shape::Void => 1,
+            Shape::Leaf(l) => l.align(),
+            Shape::Struct(members) => members.iter().map(Shape::align).max().unwrap_or(1),
+            Shape::Array(_, elem) => elem.align(),
+        }
+    }
+
+    /// Returns the layout of this shape, or the refusal of one past 4 GB.
+    pub fn layout(&self) -> Result<Layout, String> {
+        let scalar = |size, align| Layout {
+            size,
+            align,
+            fields: Vec::new(),
+        };
+        Ok(match self {
+            // No bytes, so no padding either.
+            Shape::Void => scalar(0, 1),
+            Shape::Leaf(l) => scalar(l.size(), l.align()),
+            Shape::Struct(members) => {
+                // In 64 bits: a total past 4 GB must be refused, and a wrapped
+                // `u32` total would be accepted.
+                let (mut size, mut fields) = (0u64, Vec::new());
+                for m in members {
+                    let f = m.layout()?;
+                    size = size.next_multiple_of(u64::from(f.align));
+                    fields.push(size);
+                    size += u64::from(f.size);
+                }
+                let align = self.align();
+                // Tail padding, so `[N x S]` keeps every element aligned.
+                let size = fits(size.next_multiple_of(u64::from(align)).into(), "a record")?;
+                Layout {
+                    size,
+                    align,
+                    // Every offset is below the size that just fit, so none can
+                    // overflow.
+                    fields: fields.iter().map(|f| *f as u32).collect(),
+                }
+            }
+            // Every size is already rounded to its alignment, so it is the
+            // stride.
+            Shape::Array(n, elem) => {
+                let e = elem.layout()?;
+                scalar(fits(*n as u128 * e.size as u128, "a fixed array")?, e.align)
+            }
+        })
+    }
+}
+
+/// Returns `bytes` as a `u32` size, or the refusal.
+///
+/// A wasm32 memory is `u32`-wide. A wrapped size would pass every later bound
+/// (the frame limit, `malloc`, `memory.copy`), so the check sits where the size
+/// is measured.
+fn fits(bytes: u128, what: &str) -> Result<u32, String> {
+    u32::try_from(bytes).map_err(|_| {
+        format!(
+            "{what} needs {bytes} bytes, past the {} one shape may occupy; \
+             a fixed array this big belongs on the heap as `Array<T>`",
+            u32::MAX
+        )
+    })
+}
+
+/// The shape of a Vyrn type: the one match from a type to a memory layout.
+/// `ty` is resolved here but not substituted; a caller inside a monomorphized
+/// body substitutes first.
+pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
+    let leaf = Shape::Leaf;
+    let words = |n: usize| vec![leaf(Leaf::I64); n];
+    let st = Shape::Struct;
+    match &*resolved(ty, types) {
+        Type::Int => leaf(Leaf::I64),
+        Type::IntN { bits, .. } => leaf(match *bits {
+            8 => Leaf::I8,
+            16 => Leaf::I16,
+            32 => Leaf::I32,
+            64 => Leaf::I64,
+            _ => unreachable!("the frontend builds `IntN` at 8, 16, 32 and 64 bits only"),
+        }),
+        Type::Float => leaf(Leaf::F64),
+        Type::Float32 => leaf(Leaf::F32),
+        // `I32x4` and `Mask32x4` share one representation, so an `I32x4`
+        // comparison yields a `Mask32x4` with no conversion.
+        Type::F32x4 | Type::I32x4 | Type::Mask32x4 | Type::F64x2 | Type::Mask64x2 => {
+            leaf(Leaf::V128)
+        }
+        Type::Bool => leaf(Leaf::I1),
+        // A logger handle is a pointer to its name string, a task one to its block.
+        Type::Str | Type::Logger | Type::Task(_) => leaf(Leaf::Ptr),
+        // `Never` carries no value, so it lowers like `Unit`.
+        Type::Unit | Type::Never => Shape::Void,
+        Type::Array(_) => header(layouts::array::PARTS, Shape::Void),
+        // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
+        // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
+        // read position. Otherwise it is a step: `tag`/`pay` are a `fn` value,
+        // `cur`/`gen` the `Ref<Int64>` cursor it is called with, `len` is 1 once
+        // the step answers `None`, and `data` is null. The pairs sit 8-aligned so
+        // `&s + 16` and `&s + 32` are those values. Nothing reads a field whose
+        // variant it has not tested.
+        Type::Stream(_) => st([vec![leaf(Leaf::Ptr)], words(5)].concat()),
+        Type::Map(..) => header(layouts::map::PARTS, Shape::Void),
+        t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
+            Some((Intrinsic::ArrayN, inner, n)) => {
+                Shape::Array(n, Box::new(shape_of(inner, types)))
+            }
+            Some((Intrinsic::SmallArray, inner, n)) => header(
+                layouts::small_array::PARTS,
+                Shape::Array(n, Box::new(shape_of(inner, types))),
+            ),
+            None => Shape::Void,
+        },
+        Type::Record(fields) => st(in_layout_order(fields, types)
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect()),
+        // `{ i64 tag, i64 slot0, ... }`: one slot per payload word of the widest
+        // variant, so a two-word payload rides inline, not in a heap box.
+        Type::Enum(vs) => st(words(1 + enum_slots_of(vs, types))),
+        // On a generator host, `Code` is an opaque `i64` handle into the host's
+        // piece arena: the one `Named` that survives `resolve` undeclared.
+        Type::Named(n) if crate::ast::is_gen_handle(n) => leaf(Leaf::I64),
+        // Unreachable after `resolve` (Named/Union/App/transformers/params reduced
+        // away), or an intrinsic the parser did not build. `Err` is the checker's
+        // recovery sentinel, and a program
+        // with an `Err` has diagnostics and never reaches codegen. An order is
+        // a type argument only, and `Elem` of a parameter is substituted away.
+        Type::Order(_) | Type::Elem(_) => Shape::Void,
+        Type::Named(_)
+        | Type::Union(_)
+        | Type::App(Head::Decl(_), _)
+        | Type::Omit(..)
+        | Type::Pick(..)
+        | Type::Merge(..)
+        | Type::Partial(..)
+        | Type::Param(_)
+        | Type::Err => Shape::Void,
+        // A stored function value: `{ i64 tag, i64 payload }`. The tag selects
+        // the named function or lifted lambda; the payload is 0 or a pointer to
+        // the malloc'd capture block. `resolve` answers `Fn([], T)` for a
+        // `lazy T` field, so the `Lazy` arm is unreachable.
+        Type::Fn(..) | Type::Lazy(_) => st(words(2)),
+    }
+}
+
+/// The shape of a built-in type's header: its declared `parts` in order, the
+/// type's inline elements (`inline`) where a part says so.
+fn header(parts: &[LayoutPart], mut inline: Shape) -> Shape {
+    Shape::Struct(
+        (parts.iter())
+            .map(|&p| match p {
+                LayoutPart::Inline => std::mem::replace(&mut inline, Shape::Void),
+                p => part(p),
+            })
+            .collect(),
+    )
+}
+
+/// The shape of one header part; an `Inline` part holds no bytes of its own.
+fn part(p: LayoutPart) -> Shape {
+    match p {
+        LayoutPart::Ptr => Shape::Leaf(Leaf::Ptr),
+        LayoutPart::U32 => Shape::Leaf(Leaf::I32),
+        LayoutPart::I64 => Shape::Leaf(Leaf::I64),
+        LayoutPart::Inline => Shape::Void,
+    }
+}
+
+/// The offset and size in bytes of the header field `path`, `"Type.field"` as
+/// [`layouts::NAMED`] names it, from the address a value of the type holds;
+/// `None` for a name the table does not hold. The offsets are [`header`]'s
+/// layout. A `String` holds the address
+/// past its header, so its offsets are negative.
+pub fn header_part(path: &str) -> Option<(i64, u32)> {
+    // Measured once: the core builder asks once per header access in std.
+    static HEADERS: OnceLock<Vec<Layout>> = OnceLock::new();
+    let (ty, field) = path.split_once('.')?;
+    let t = layouts::NAMED.iter().position(|(n, ..)| *n == ty)?;
+    let (_, names, parts) = layouts::NAMED[t];
+    let i = names.iter().position(|n| *n == field)?;
+    let l = &HEADERS.get_or_init(|| {
+        (layouts::NAMED.iter())
+            .map(|(_, _, parts)| header(parts, Shape::Void).layout())
+            .collect::<Result<_, _>>()
+            .expect("a header of a few words fits in a u32")
+    })[t];
+    let past = if ty == "String" { l.size } else { 0 };
+    let size = part(parts[i]).layout().ok()?.size;
+    Some((i64::from(l.fields[i]) - i64::from(past), size))
+}
+
+/// A record's fields with their shapes, in memory order: descending alignment, then name.
+/// The order is a function of the field set, so two record types with the same fields share
+/// one layout whatever order each declares, and a value crosses between them with no
+/// instruction (`language.md`: they are interchangeable). No member pads before another.
+pub fn in_layout_order<'a>(
+    fields: &'a [Field],
+    types: &HashMap<String, TypeDecl>,
+) -> Vec<(&'a Field, Shape)> {
+    let mut members: Vec<_> = fields.iter().map(|f| (f, shape_of(&f.ty, types))).collect();
+    members.sort_by(|(f, s), (g, t)| t.align().cmp(&s.align()).then_with(|| f.name.cmp(&g.name)));
+    members
+}
+
+/// The slots one variant's payloads occupy, laid out consecutively.
+fn variant_slots_of(payload: &[Type], types: &HashMap<String, TypeDecl>) -> usize {
+    payload.iter().map(|p| payload_words(p, types)).sum()
+}
+
+/// A sum's slot count: the widest variant's.
+fn enum_slots_of(vs: &[EnumVariant], types: &HashMap<String, TypeDecl>) -> usize {
+    vs.iter()
+        .map(|v| variant_slots_of(&v.payload, types))
+        .max()
+        .unwrap_or(0)
+}
+
+/// How many `i64` slots a payload of type `t` rides in inside a sum: two for a stored `fn`, a `lazy` and a record of two words,
+/// one for anything else, boxed if wider. Structural rather than asking
+/// [`shape_of`], which would loop on `type R = { a: Int64, b: Option<R> }`.
+pub fn payload_words(ty: &Type, types: &dyn Decls) -> usize {
+    let word = |t: &Type| matches!(*resolved(t, types), Type::Int | Type::IntN { bits: 64, .. });
+    match &*resolved(ty, types) {
+        Type::Fn(..) | Type::Lazy(_) => 2,
+        Type::Record(fs) if fs.len() == 2 && fs.iter().all(|f| word(&f.ty)) => 2,
+        _ => 1,
+    }
+}
+
+/// Whether a sum payload of type `t` travels boxed, so the sum owns a heap
+/// block per live payload. `Code` answers boxed although the emitter puts it
+/// in the word: a release row that frees nothing.
+pub fn payload_boxed(ty: &Type, types: &dyn Decls) -> bool {
+    if payload_words(ty, types) == 2 {
+        return false;
+    }
+    !matches!(
+        *resolved(ty, types),
+        Type::Int
+            | Type::IntN { bits: 64, .. }
+            | Type::Bool
+            | Type::Str
+            | Type::Unit
+            | Type::Never
+            | Type::Param(_)
+    )
+}
+
+/// One rung of the boundary ladder: how a value crosses into a declared type.
+/// [`coerce_plan`] picks the rung and the emitter's `coerce` takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rung {
+    /// A `Never` reaching a boundary: the `panic` already left, so
+    /// there is no value to reconcile.
+    Never,
+    /// A refined named type: coerce into the base, then run its `where`
+    /// predicate. The base crossing is a rung of its own, at its own pair.
+    Validate,
+    /// A function value between `fn`-typed spellings: a re-tag, no instruction.
+    FnRetag,
+    /// A fixed array whose ELEMENT type changes: element by element, so each
+    /// element crosses its own boundary (and validates, if it has one).
+    Elementwise,
+    /// A fixed array into the growable `{ptr,len,cap}` triple.
+    Heapify,
+    /// A fixed array into a `SmallArray`'s inline buffer.
+    Inline,
+    /// An integer resize: truncate, extend, or renormalise.
+    Resize,
+    /// Across the int/float line, or between the two float widths.
+    FloatCross,
+    /// A borrowed record read as a differently shaped record: its fields copied,
+    /// owning nothing. An owned wider record is rebuilt by the core (`vyrn_lower::core::Builder::fit`).
+    Rebuild,
+    /// One sum at another shape of itself: the same variant names, a different
+    /// slot count (`Validation<Unit>` and `Validation<Point>`, or a bare `None`
+    /// built at the narrowest `Option`). The tag and the shared slots move; the
+    /// rest is zero.
+    Reshape,
+    /// The bits are already right.
+    Identity,
+    /// No rung handles this pair.
+    Refuse,
+}
+
+/// The variant names of a sum in tag order, or `None` for any other type.
+/// [`coerce_plan`] compares them to decide whether two sums are one sum.
+fn sum_variants(ty: &Type) -> Option<Vec<String>> {
+    match ty {
+        Type::Enum(vs) => Some(vs.iter().map(|v| v.name.clone()).collect()),
+        _ => None,
+    }
+}
+
+/// The rung a value crossing from `from` into `to` takes.
+///
+/// The interpreter's `coerce` has no `from`, so it is not held to this plan.
+/// The middle rungs' guards are disjoint except for an integer pair that shares
+/// one leaf (`I8` for `Int8` and `UInt8`), which is why the resize comes before
+/// [`Rung::Identity`]. Equal shapes are one representation, so the rungs that
+/// move bytes unchanged test shape equality. The five SIMD types share `V128`:
+/// the checker, not this plan, keeps an `F32x4` out of an `F64x2`.
+pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {
+    let (rf, rt) = (resolved(from, types), resolved(to, types));
+    // Integers compare by resolved spelling: `Int` and `Int64` are one type,
+    // and that pair needs no rung.
+    let num = |t: &Type| matches!(t, Type::Int | Type::IntN { .. });
+    let flt = |t: &Type| matches!(t, Type::Float | Type::Float32);
+    if matches!(from, Type::Never) {
+        return Rung::Never;
+    }
+    if validation_required(from, to, types).is_some() {
+        return Rung::Validate;
+    }
+    if num(&rf) && num(&rt) && rf != rt {
+        return Rung::Resize;
+    }
+    if (flt(&rf) || flt(&rt)) && (num(&rf) || num(&rt) || flt(&rf) && flt(&rt)) && rf != rt {
+        return Rung::FloatCross;
+    }
+    if matches!(*rf, Type::Fn(..)) && matches!(*rt, Type::Fn(..)) {
+        return Rung::FnRetag;
+    }
+    match (rf.as_inline(), rt.as_inline(), &*rt) {
+        (Some((Intrinsic::ArrayN, fi, fnn)), Some((Intrinsic::ArrayN, ti, tn)), _)
+            if fi != ti && fnn == tn =>
+        {
+            return Rung::Elementwise
+        }
+        (Some((Intrinsic::ArrayN, fi, _)), _, Type::Array(ti))
+            if fi == &**ti || shape_of(fi, types) == shape_of(ti, types) =>
+        {
+            return Rung::Heapify
+        }
+        (Some((Intrinsic::ArrayN, fi, len)), Some((Intrinsic::SmallArray, ti, n)), _)
+            if shape_of(fi, types) == shape_of(ti, types) && len <= n =>
+        {
+            return Rung::Inline
+        }
+        _ => {}
+    }
+    if shape_of(from, types) == shape_of(to, types) {
+        return Rung::Identity;
+    }
+    // Two shapes of one sum. The variant names decide, so a generic enum at two
+    // instantiations qualifies and two different enums of one width do not.
+    if let (Some(a), Some(b)) = (sum_variants(&rf), sum_variants(&rt)) {
+        if a == b {
+            return Rung::Reshape;
+        }
+    }
+    match (record_fields(&rf, types), record_fields(&rt, types)) {
+        (Some(_), Some(_)) => Rung::Rebuild,
+        _ => Rung::Refuse,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A header part no layout states is a call the emitter refuses where a program
+    /// reaches it; every part `std/runtime` names is a field.
+    #[test]
+    fn every_runtime_field_name_has_an_offset() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/runtime.vyrn");
+        let src = std::fs::read_to_string(path).expect("std/runtime");
+        let fields: Vec<&str> = (src.split("At(").skip(1))
+            .filter_map(|s| s.split_once(", \"")?.1.split_once('"').map(|(f, _)| f))
+            .collect();
+        assert!(fields.len() > 80, "{} literals", fields.len());
+        for f in fields {
+            assert!(header_part(f).is_some(), "`{f}` names no header field");
+        }
+        assert_eq!(header_part("String.len"), Some((-8, 4)));
+    }
+
+    /// Written out rather than derived, so a change to `shape_of` or to the
+    /// layout arithmetic has to disagree with numbers a person wrote down.
+    #[test]
+    fn each_runtime_shape_has_the_layout_written_down() {
+        let types: HashMap<String, TypeDecl> = HashMap::new();
+        let rec = |fs: &[Type]| {
+            Type::Record(
+                fs.iter()
+                    .enumerate()
+                    .map(|(i, t)| Field {
+                        name: format!("f{i}"),
+                        ty: t.clone(),
+                    })
+                    .collect(),
+            )
+        };
+        let int = |bits, signed| Type::IntN { bits, signed };
+        let u8t = int(8, false);
+        let fn0 = || Type::Fn(Vec::new(), Box::new(Type::Int));
+        let cases: Vec<(Type, u32, u32, &[u32])> = vec![
+            (Type::Int, 8, 8, &[]),
+            (int(32, true), 4, 4, &[]),
+            (int(16, true), 2, 2, &[]),
+            (u8t.clone(), 1, 1, &[]),
+            (Type::Bool, 1, 1, &[]),
+            (Type::Float, 8, 8, &[]),
+            (Type::Float32, 4, 4, &[]),
+            (Type::Str, 4, 4, &[]),
+            (Type::F32x4, 16, 16, &[]),
+            (Type::Unit, 0, 1, &[]),
+            // The built-in sums: an `i64` tag plus one slot per payload word.
+            (Type::option(Type::Int), 16, 8, &[0, 8]),
+            (Type::result(Type::Int, Type::Str), 16, 8, &[0, 8]),
+            (Type::option(fn0()), 24, 8, &[0, 8, 16]),
+            // A 4-byte hole after the data pointer.
+            (Type::Array(Box::new(Type::Str)), 24, 8, &[0, 8, 16]),
+            (
+                Type::Stream(Box::new(Type::Int)),
+                48,
+                8,
+                &[0, 8, 16, 24, 32, 40],
+            ),
+            // The trailing index pointer pads the size to 32, not 28.
+            (
+                Type::Map(Box::new(Type::Str), Box::new(Type::Int)),
+                32,
+                8,
+                &[0, 4, 8, 16, 24],
+            ),
+            (fn0(), 16, 8, &[0, 8]),
+            (rec(&[]), 0, 1, &[]),
+            // Descending alignment, then name: f2, f4, f1, f0, f3, with no hole.
+            (
+                rec(&[Type::Bool, Type::Str, Type::Int, u8t.clone(), Type::Float]),
+                24,
+                8,
+                &[0, 8, 16, 20, 21],
+            ),
+            // The vector goes first; the byte after it pads the size to 32.
+            (rec(&[u8t.clone(), Type::F64x2]), 32, 16, &[0, 16]),
+            (Type::inline(Intrinsic::ArrayN, Type::I32x4, 3), 48, 16, &[]),
+            (Type::inline(Intrinsic::ArrayN, Type::Int, 4), 32, 8, &[]),
+            (Type::inline(Intrinsic::ArrayN, u8t.clone(), 3), 3, 1, &[]),
+            (
+                Type::inline(Intrinsic::SmallArray, Type::Int, 4),
+                56,
+                8,
+                &[0, 8, 16, 24],
+            ),
+            // The inline buffer ends at 23, and the tail pads to 24.
+            (
+                Type::inline(Intrinsic::SmallArray, u8t, 3),
+                24,
+                8,
+                &[0, 8, 16, 20],
+            ),
+            (
+                Type::inline(Intrinsic::SmallArray, Type::Str, 2),
+                32,
+                8,
+                &[0, 8, 16, 20],
+            ),
+        ];
+        for (ty, size, align, fields) in cases {
+            let l = shape_of(&ty, &types).layout().unwrap();
+            assert_eq!(
+                (l.size, l.align, &l.fields[..]),
+                (size, align, fields),
+                "the layout of `{ty}`"
+            );
+        }
+    }
+
+    /// Two record types with one field set lay their fields out in one order.
+    #[test]
+    fn a_record_layout_ignores_the_declared_field_order() {
+        let types = HashMap::new();
+        let f = |name: &str, ty: Type| Field {
+            name: name.into(),
+            ty,
+        };
+        let a = [f("b", Type::Bool), f("x", Type::Int), f("y", Type::Str)];
+        let b = [f("y", Type::Str), f("x", Type::Int), f("b", Type::Bool)];
+        let names = |fs: &[Field]| -> Vec<String> {
+            let order = in_layout_order(fs, &types);
+            order.into_iter().map(|(f, _)| f.name.clone()).collect()
+        };
+        assert_eq!(names(&a), ["x", "y", "b"]);
+        assert_eq!(names(&b), ["x", "y", "b"]);
+    }
+
+    /// `536870912 * 8` is 2^32, which wraps to zero: a 4 GiB array that would
+    /// pass the frame limit as needing no bytes.
+    #[test]
+    fn a_shape_past_four_gigabytes_is_refused_rather_than_wrapped() {
+        let types = HashMap::new();
+        let i64s = |n| Type::inline(Intrinsic::ArrayN, Type::Int, n);
+        let byte = Type::IntN {
+            bits: 8,
+            signed: true,
+        };
+        let field = |name: &str, ty| Field {
+            name: name.into(),
+            ty,
+        };
+        for (ty, wrapped) in [
+            (i64s(600_000_000), 505_032_704u64),
+            (i64s(536_870_912), 0),
+            (
+                Type::inline(Intrinsic::ArrayN, i64s(100_000), 100_000),
+                2_690_588_672,
+            ),
+            (
+                Type::Record(vec![field("b", byte), field("a", i64s(600_000_000))]),
+                505_032_712,
+            ),
+        ] {
+            let e = shape_of(&ty, &types)
+                .layout()
+                .expect_err(&format!("`{ty}` wrapped to {wrapped} instead"));
+            assert!(
+                e.contains("bytes, past the 4294967295 one shape may occupy")
+                    && e.contains("belongs on the heap as `Array<T>`"),
+                "`{ty}`: {e}"
+            );
+        }
+        // The largest shape that fits keeps its exact size.
+        let l = shape_of(&i64s(536_870_911), &types).layout().unwrap();
+        assert_eq!(l.size, 4_294_967_288);
+    }
+
+    /// One `Type` per variant of the type enum. [`Type::VARIANTS`] and the
+    /// exhaustive match in [`Type::variant_name`] hold it complete.
+    fn layout_seeds() -> Vec<Type> {
+        let b = |t: Type| Box::new(t);
+        vec![
+            Type::Int,
+            Type::IntN {
+                bits: 8,
+                signed: false,
+            },
+            Type::IntN {
+                bits: 16,
+                signed: true,
+            },
+            Type::IntN {
+                bits: 32,
+                signed: true,
+            },
+            Type::Float,
+            Type::Float32,
+            Type::F32x4,
+            Type::I32x4,
+            Type::F64x2,
+            Type::Mask32x4,
+            Type::Mask64x2,
+            Type::Bool,
+            Type::Str,
+            Type::Unit,
+            Type::Named("Nowhere".into()),
+            Type::Union(vec![Type::Named("Nowhere".into())]),
+            Type::Record(Vec::new()),
+            Type::Omit(b(Type::Record(Vec::new())), vec!["f".into()]),
+            Type::Pick(b(Type::Record(Vec::new())), vec!["f".into()]),
+            Type::Merge(b(Type::Record(Vec::new())), b(Type::Record(Vec::new()))),
+            Type::Partial(b(Type::Record(Vec::new()))),
+            Type::Enum(Vec::new()),
+            Type::Param("T".into()),
+            Type::app("Box", [Type::Int]),
+            Type::Array(b(Type::Int)),
+            Type::inline(Intrinsic::ArrayN, Type::Int, 4),
+            Type::inline(Intrinsic::SmallArray, Type::Int, 3),
+            Type::Map(b(Type::Str), b(Type::Int)),
+            Type::Stream(b(Type::Int)),
+            Type::Task(b(Type::Int)),
+            Type::Logger,
+            Type::Fn(vec![Type::Int], b(Type::Unit)),
+            Type::Lazy(b(Type::Int)),
+            Type::Never,
+            Type::Err,
+            Type::Order(Box::new(
+                crate::order::Order::asc(Type::Int, &[], &HashMap::<String, TypeDecl>::new())
+                    .expect("an integer orders by its value"),
+            )),
+            Type::Elem(b(Type::Param("O".into()))),
+        ]
+    }
+
+    /// Three wrappers per type that [`grow`] lacks: a one-field record (the
+    /// member's alignment), an `i8`-then-`t` record (the hole in front of it),
+    /// and a one-payload enum.
+    fn in_records(ts: &[Type]) -> Vec<Type> {
+        let field = |n: &str, x: &Type| Field {
+            name: n.into(),
+            ty: x.clone(),
+        };
+        let byte = Type::IntN {
+            bits: 8,
+            signed: true,
+        };
+        ts.iter()
+            .flat_map(|t| {
+                [
+                    Type::Record(vec![field("a", t)]),
+                    Type::Record(vec![field("n", &byte), field("a", t)]),
+                    Type::Enum(vec![EnumVariant {
+                        name: "V".into(),
+                        payload: vec![t.clone()],
+                    }]),
+                ]
+            })
+            .collect()
+    }
+
+    /// Every composite shape, over the types it is given: containers, both
+    /// generic applications, function types of three arities, and the sized
+    /// containers at two capacities.
+    fn grow(base: &[Type], pairs: &[Type]) -> Vec<Type> {
+        let mut out = Vec::new();
+        for t in base {
+            let b = || Box::new(t.clone());
+            out.extend([
+                Type::option(t.clone()),
+                Type::Array(b()),
+                Type::Stream(b()),
+                Type::Lazy(b()),
+                Type::inline(Intrinsic::ArrayN, t.clone(), 4),
+                Type::inline(Intrinsic::ArrayN, t.clone(), 8),
+                Type::inline(Intrinsic::SmallArray, t.clone(), 4),
+                Type::inline(Intrinsic::SmallArray, t.clone(), 8),
+                Type::app("P", [t.clone()]),
+                Type::app("Q", [t.clone()]),
+                Type::Fn(vec![], b()),
+                Type::Fn(vec![t.clone()], Box::new(Type::Unit)),
+            ]);
+        }
+        for a in pairs {
+            for c in pairs {
+                out.extend([
+                    Type::result(a.clone(), c.clone()),
+                    Type::Map(Box::new(a.clone()), Box::new(c.clone())),
+                    Type::app("P", [a.clone(), c.clone()]),
+                    Type::Fn(vec![a.clone(), c.clone()], Box::new(Type::Unit)),
+                    Type::Fn(vec![a.clone()], Box::new(c.clone())),
+                ]);
+            }
+        }
+        out
+    }
+
+    /// Over a few thousand type trees built from [`layout_seeds`] by [`grow`]
+    /// and [`in_records`]: every tree has a padded layout, and every [`Leaf`]
+    /// is some tree's, so no leaf is dead.
+    #[test]
+    fn every_type_has_a_padded_layout_and_every_leaf_is_reached() {
+        let types = HashMap::new();
+        let seeds = layout_seeds();
+        // `variant_name` is exhaustive, so a new variant stops this file
+        // compiling; `VARIANTS` makes a named but unseeded variant fail the test.
+        let seeded: std::collections::BTreeSet<&str> =
+            seeds.iter().map(|t| t.variant_name()).collect();
+        for v in Type::VARIANTS {
+            assert!(seeded.contains(v), "no seed for Type::{v}");
+        }
+        assert!(
+            seeded.iter().all(|s| Type::VARIANTS.contains(s)),
+            "a seed names a variant Type::VARIANTS does not list"
+        );
+        let d1 = grow(&seeds, &seeds[..8]);
+        let d2 = grow(&d1[..200], &d1[..20]);
+        let all: Vec<Type> = seeds
+            .iter()
+            .chain(d1.iter())
+            .chain(d2.iter())
+            .chain(in_records(&seeds).iter())
+            .chain(in_records(&d1[..60]).iter())
+            .cloned()
+            .collect();
+
+        // Exhaustive, so a new leaf has to be given a slot here.
+        let slot = |l: Leaf| match l {
+            Leaf::I1 => 0,
+            Leaf::I8 => 1,
+            Leaf::I16 => 2,
+            Leaf::I32 => 3,
+            Leaf::I64 => 4,
+            Leaf::Ptr => 5,
+            Leaf::F32 => 6,
+            Leaf::F64 => 7,
+            Leaf::V128 => 8,
+        };
+        fn leaves(s: &Shape, out: &mut dyn FnMut(Leaf)) {
+            match s {
+                Shape::Void => {}
+                Shape::Leaf(l) => out(*l),
+                Shape::Struct(ms) => ms.iter().for_each(|m| leaves(m, out)),
+                Shape::Array(_, e) => leaves(e, out),
+            }
+        }
+        let mut reached = [false; 9];
+        for ty in &all {
+            let s = shape_of(ty, &types);
+            let l = s
+                .layout()
+                .unwrap_or_else(|e| panic!("`{ty}` has no layout: {e}"));
+            assert!(l.align.is_power_of_two(), "`{ty}`: align {}", l.align);
+            assert_eq!(l.size % l.align, 0, "`{ty}`: size {} is not padded", l.size);
+            leaves(&s, &mut |l| reached[slot(l)] = true);
+        }
+        assert_eq!(reached, [true; 9], "a leaf no type reaches");
+        assert!(all.len() > 4_000, "the corpus shrank to {}", all.len());
+    }
+}
