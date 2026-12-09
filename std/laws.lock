@@ -436,10 +436,6 @@ slots	count
 slots	capacity
 slots	handles
 storage	writeAtomic
-strbytes	skipTable
-strbytes	findPlain	from: value >= 0
-strbytes	worthPreparing
-strbytes	findSkipping	from: value >= 0	skip: value.length >= 256
 stream	cursorGet
 stream	cursorSet
 stream	unfold

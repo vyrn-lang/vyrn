@@ -139,10 +139,10 @@ fn an_entry_whose_import_changed_is_written_again() {
     assert_eq!(first.0, Some(0), "{}", first.1);
     let before = t.entries("rows-");
     assert!(!before.is_empty(), "the check wrote no entry");
-    // `std/strings` imports `std/strbytes`, so its entry records that file.
-    let strbytes = t.std.join("strbytes.vyrn");
-    let text = std::fs::read_to_string(&strbytes).expect("read strbytes");
-    std::fs::write(&strbytes, format!("{text}\n// an edit\n")).expect("edit strbytes");
+    // `std/strings` imports `std/text`, so its entry records that file.
+    let edited = t.std.join("text.vyrn");
+    let text = std::fs::read_to_string(&edited).expect("read text");
+    std::fs::write(&edited, format!("{text}\n// an edit\n")).expect("edit text");
     assert_eq!(t.check(false), first, "the verdict moved with the entry");
     let after = t.entries("rows-");
     let rewritten = (before.iter())
@@ -150,7 +150,7 @@ fn an_entry_whose_import_changed_is_written_again() {
         .count();
     assert!(
         rewritten > 0,
-        "no entry that records std/strbytes was written again"
+        "no entry that records std/text was written again"
     );
 }
 
@@ -248,7 +248,7 @@ fn a_cold_fill_writes_each_entry_alike_in_any_order() {
         .filter_map(|(n, text)| Some((n, text, &b.iter().find(|(m, _)| m == n)?.1)))
         .collect();
     assert!(
-        shared.len() >= 4,
+        shared.len() >= 3,
         "the fills share {} entries",
         shared.len()
     );

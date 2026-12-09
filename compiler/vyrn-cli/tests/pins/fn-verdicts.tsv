@@ -3026,10 +3026,6 @@ std/slots.vyrn	takeIdentity	yes	no, its effect set is module-state
 std/storage.vyrn	writeAtomic	yes	no, its effect set is alloc, fs-write, random
 std/storage.vyrn	writeAtomicTemp	yes	no, its effect set is alloc, fs-write
 std/storage.vyrn	tempName	yes	no, its effect set is alloc
-std/strbytes.vyrn	skipTable	yes	no, its effect set is alloc
-std/strbytes.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strbytes.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
-std/strbytes.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/stream.vyrn	handleOf	yes	no, its effect set is module-state
 std/stream.vyrn	newCursor	yes	no, its effect set is alloc, module-state
 std/stream.vyrn	takeCursor	no, it calls `panic`	no, its effect set is module-state, trap
@@ -3062,6 +3058,10 @@ std/strings.vyrn	String.padStart	no, it calls `panic`	no, its effect set is allo
 std/strings.vyrn	String.padEnd	no, it calls `panic`	no, its effect set is alloc, trap
 std/strings.vyrn	String.editDistance	yes	no, its effect set is alloc
 std/strings.vyrn	String.charCount	yes	no, `self` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	skipTable	yes	no, its effect set is alloc
+std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free

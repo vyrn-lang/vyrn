@@ -3172,14 +3172,14 @@ fn a_std_function_with_a_result_clause_may_not_go() {
 /// outside the build proved only the recorded one.
 #[test]
 fn a_std_parameter_clause_may_not_strengthen() {
-    let from = "from: Int64 where value >= 0) -> Option<Int64> {";
-    let to = "from: Int64 where value >= 0 && value < 9) -> Option<Int64> {";
-    let std = EditedStd::new("law-requires", "strbytes", from, to);
-    let (ok, err) = std.run(&["check", "std/strbytes.vyrn"]);
+    let from = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0,";
+    let to = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
+    let std = EditedStd::new("law-requires", "num", from, to);
+    let (ok, err) = std.run(&["check", "std/num.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/strbytes.vyrn:38:0: `findPlain` requires `value < 9` of `from`, which `laws.lock` \
+        "std/num.vyrn:578:0: `parseInt64Range` requires `value < 9` of `start`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );
