@@ -189,7 +189,7 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
     assert!(src.contains("if req.method != \"POST\""), "{src}");
     assert!(src.contains("body: \"method not allowed\""), "{src}");
     assert!(
-        src.contains("if startsWith(req.path, \"/contract.\")"),
+        src.contains("if req.path.startsWith(\"/contract.\")"),
         "unknown-proc prefix:\n{src}"
     );
     assert!(

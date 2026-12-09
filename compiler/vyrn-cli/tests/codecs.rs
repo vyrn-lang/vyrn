@@ -395,20 +395,19 @@ fn the_codec_builtins_answer_exactly_this_over_the_whole_surface() {
 }
 
 /// Reaches `std/json` by injection (`toJson`), `std/text` both injected and
-/// imported (`chars`), `std/strings` by its `impl String` (`charCount`), and
-/// `std/codecs` and `std/strpred` by plain import. The user declares names those modules hold privately or
+/// imported (`decodeUtf8`), `std/strings` by its `impl String` (`charCount`,
+/// `contains`), and `std/codecs` by plain import. The user declares names those modules hold privately or
 /// export; injection keeps them apart with the `$` prefix, a plain import with
 /// name-privacy renaming.
 #[test]
 fn four_runtime_modules_link_at_once_and_the_users_names_win() {
     let src = r#"import { hexEncode } from "std/codecs"
-import { chars } from "std/text"
-import { contains, startsWith } from "std/strpred"
+import { decodeUtf8 } from "std/text"
 
 type Point = { x: Int64, y: Int64 }
 
-/// Every name `std/codecs` declares privately, plus one each from `std/text` and
-/// `std/strpred`. All of them must mean THESE functions here.
+/// Every name `std/codecs` declares privately, plus one from `std/text`.
+/// All of them must mean THESE functions here.
 fn hexDigit(n: Int64) -> Int64 {
     return n + 1000
 }
@@ -433,10 +432,6 @@ fn showCps(a: Int64) -> String {
     return "cps:" + a.toString()
 }
 
-fn byteLengthV(s: String) -> Int64 {
-    return 42
-}
-
 fn main() -> Int64 {
     // The user's own definitions, on every line.
     print(hexDigit(1))
@@ -445,15 +440,14 @@ fn main() -> Int64 {
     print(ascii("x"))
     print(b64Val(1))
     print(showCps(7))
-    print(byteLengthV("anything"))
     // And all four runtime modules answering in the same program — `std/text`
-    // both hand-imported (`chars`) and injected.
+    // both hand-imported (`decodeUtf8`) and injected.
     print(toJson(Point { x: 1, y: 2 }))
     print(hexEncode("Hi"))
-    print(chars("é").length)
+    print((decodeUtf8(bytes("é")) ?? []).length)
     print("é".charCount())
-    print(contains("hello", "ell"))
-    print(startsWith("hello", "he"))
+    print("hello".contains("ell"))
+    print("hello".startsWith("he"))
     return 0
 }
 import { print } from "std/io"
@@ -470,7 +464,7 @@ import { print } from "std/io"
     let got = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
     assert_eq!(
         got,
-        "1001\n2001\nmine:x\nascii:x\n3001\ncps:7\n42\n\
+        "1001\n2001\nmine:x\nascii:x\n3001\ncps:7\n\
          {\"x\":1,\"y\":2}\n4869\n1\n1\ntrue\ntrue\n"
     );
 }

@@ -17,7 +17,6 @@
 // The `connect`-prefixed copies of `std/rpc`'s helpers keep this generator
 // self-contained.
 import { importBlock, procImports } from "std/imports"
-import { endsWith, startsWith } from "std/strpred"
 
 import { reportHere, Severity } from "std/diag"
 import { assertEq } from "std/assert"
@@ -65,7 +64,7 @@ fn connectServiceName(contract: String) -> String {
         j = j + 1
     }
     let name = String.fromBytesOr(seg, contract)
-    if endsWith(name, ".vyrn") {
+    if name.endsWith(".vyrn") {
         let nb = bytes(name)
         let mut trimmed: Array<UInt8> = []
         let mut k = 0
@@ -170,7 +169,7 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
             """
     }
     body = body + vyrn"""
-        if startsWith(req.path, \{prefix}) {
+        if req.path.startsWith(\{prefix}) {
             return Some(connectCodeErr(501, "unimplemented"))
         }
         return None
@@ -196,7 +195,6 @@ export gen fn connectServer(contract: String) -> Code {
 
 gen fn connectServerModule(m: ModuleCode, contract: String) -> Code {
     let mut out = vyrn"""
-        import { startsWith } from "std/strpred"
 
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""

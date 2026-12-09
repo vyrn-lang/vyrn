@@ -1,7 +1,7 @@
 /// UTF-8 decoding and byte-offset line and column, in Vyrn.
 ///
-/// `lineAt` and `colAt` read a byte offset as a line and a column; `chars` and
-/// `decodeUtf8` decode. `utf8Width` is the one
+/// `lineAt` and `colAt` read a byte offset as a line and a column;
+/// `decodeUtf8` decodes. `utf8Width` is the one
 /// statement of what UTF-8 admits, and `decodeUtf8` and `stringFault` both ask it,
 /// so `tests/text.rs` checks them against Rust's `std::str::from_utf8`, not against
 /// each other.
@@ -124,17 +124,6 @@ export fn stringFault(b: Array<UInt8>) -> Int64 {
     return 0
 }
 
-/// The codepoints of `s`.
-///
-/// The `None` arm is unreachable: every boundary that builds a `String` validates
-/// its UTF-8.
-export fn chars(s: String) -> Array<UInt32> {
-    return match decodeUtf8(bytes(s)) {
-        Some(cs) => cs,
-        None => [],
-    }
-}
-
 /// The 1-based line of byte offset `off` in `b`: one more than the LF bytes before
 /// `off`. An offset past the end reads as the end, a negative one as 0. O(off).
 export fn lineAt(b: Array<UInt8>, off: Int64) -> Int64 {
@@ -182,18 +171,6 @@ export fn showCps(a: Array<UInt32>) -> String {
         first = false
     }
     return out
-}
-
-test "ascii and the three multi-byte widths decode to the builtin's codepoints" {
-    assertEq(showCps(chars("hi")), "104,105")
-    // 2-byte (U+00E9), 3-byte (U+20AC), 4-byte (U+1F600, astral).
-    assertEq(showCps(chars("\u{e9}")), "233")
-    assertEq(showCps(chars("\u{20ac}")), "8364")
-    assertEq(showCps(chars("\u{1f600}")), "128512")
-    assertEq(showCps(chars("a\u{20ac}\u{1f600}\u{e9}")), "97,8364,128512,233")
-    assertEq(showCps(chars("")), "")
-    // U+FFFF and U+10000, the boundary between three bytes and four.
-    assertEq(showCps(chars("\u{ffff}\u{10000}")), "65535,65536")
 }
 
 test "every malformed shape the validator distinguishes is refused" {

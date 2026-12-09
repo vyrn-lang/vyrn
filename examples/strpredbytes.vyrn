@@ -1,6 +1,6 @@
 // The string predicates and `slice`.
 
-import { byteLengthV, SliceError, contains, endsWith, slice, startsWith } from "std/strpred"
+import { SliceError } from "std/strings"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
@@ -9,11 +9,11 @@ fn bit(b: Bool) -> String {
 }
 
 fn preds(h: String, n: String) -> String {
-    return bit(contains(h, n)) + bit(startsWith(h, n)) + bit(endsWith(h, n))
+    return bit(h.contains(n)) + bit(h.startsWith(n)) + bit(h.endsWith(n))
 }
 
 fn sl(s: String, a: Int64, b: Int64) -> String {
-    return match slice(s, a, b) {
+    return match s.slice(a, b) {
         Ok(v) => v,
         Err(e) => match e {
             OutOfRange(i) => "OutOfRange(\{i})",
@@ -23,7 +23,8 @@ fn sl(s: String, a: Int64, b: Int64) -> String {
 }
 
 fn bl(s: String) -> String {
-    return s.byteLength.toString() + " " + byteLengthV(s).toString()
+    let b = bytes(s)
+    return s.byteLength.toString() + " " + b.length.toString()
 }
 
 fn main() -> Int64 {
