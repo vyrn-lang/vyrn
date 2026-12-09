@@ -799,6 +799,12 @@ fn census() -> Vec<Row> {
             "`break` leaves `c` with its `where` rule unchecked",
             Kernel::Elsewhere,
         ),
+        row(
+            "r124_a_branch_that_leaves_a_group_false.vyrn",
+            "a group of stores whose rule check the facts prove false",
+            "this group of stores into `c` ends after line 7 with `c.a` longer than `c.b`, which breaks the `where` rule of `Cols`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

@@ -1533,6 +1533,10 @@ struct Frame {
     /// name below the innermost entry is bound outside the loop, so handing
     /// it out of a join arm frees it once per turn ([`Builder::alias_out`]).
     loop_marks: Vec<usize>,
+    /// The record names whose groups an enclosing statement list holds open
+    /// across the statement being built. A nested list leaves their check to
+    /// the list that holds them ([`Builder::stmt_list`]).
+    held_groups: Vec<Name>,
     /// A join's result, and the name an arm handed out of it from outside the
     /// enclosing loop. [`Builder::loop_alias`] refuses where something owns
     /// the result and releases it once per turn.
@@ -2883,7 +2887,8 @@ impl<'a> Builder<'a> {
     /// A run of statements that each store into a field of one record name
     /// with a `where` rule is a group ([`crate::typed::groups`]): the rule is
     /// checked once, after the run's last statement. A statement that ends
-    /// the path ends the run with no check.
+    /// the path ends the run with no check. A branch's store into a group
+    /// open before the branch continues that group ([`Builder::held_stmt`]).
     fn stmt_list(&mut self, ss: &'a [Stmt], out: &mut Vec<St>) -> Result<(), Gap> {
         // Per open group: the record name, its type and the line of its last
         // statement.
@@ -2897,7 +2902,7 @@ impl<'a> Builder<'a> {
             let ends = i + 1 == ss.len() && holds_return(s);
             if self.own.record.trapped.contains(&s.id()) {
                 self.refused_stmt(s, out, scope, at, ends);
-            } else if let Err(g) = self.stmt(s, out) {
+            } else if let Err(g) = self.held_stmt(s, &open, out) {
                 // The checker typed an unknown name or a shrink of a fixed
                 // array `Err` and went on, so a gap may come before the
                 // builder meets it.
@@ -2934,17 +2939,23 @@ impl<'a> Builder<'a> {
                     self.refused_stmt(s, out, scope, at, true);
                 }
             }
-            let members = self.grouped_in(&out[at..]);
+            let members = self.grouped_in(&out[at..], !open.is_empty());
             let (kept, closed): (Vec<_>, Vec<_>) =
-                (open.into_iter()).partition(|(c, ..)| members.iter().any(|(m, _)| m == c));
+                (open.into_iter()).partition(|(c, ..)| members.iter().any(|(m, ..)| m == c));
             let checks = (closed.into_iter()).map(|(c, to, line)| rule_check(to, c, line));
+            let n = out.len();
             out.splice(at..at, checks);
-            open = kept;
+            let at = at + out.len() - n;
             let line = s.line();
-            for (c, to) in members {
-                match open.iter_mut().find(|(o, ..)| *o == c) {
-                    Some(g) => g.2 = line,
-                    None => open.push((c, to, line)),
+            open = kept;
+            open.retain(|(c, to, _)| {
+                members.iter().any(|(m, _, own)| m == c && *own)
+                    || !self.close_on_edges(&mut out[at..], *c, to, line)
+            });
+            open.iter_mut().for_each(|g| g.2 = line);
+            for (c, to, own) in members {
+                if own && !open.iter().any(|(o, ..)| *o == c) {
+                    open.push((c, to, line));
                 }
             }
             let ends = matches!(
@@ -2955,11 +2966,73 @@ impl<'a> Builder<'a> {
                 open.clear();
             }
         }
+        let held = &self.frame.held_groups;
         out.extend(
-            open.into_iter()
+            (open.into_iter())
+                .filter(|(c, ..)| !held.contains(c))
                 .map(|(c, to, line)| rule_check(to, c, line)),
         );
         Ok(())
+    }
+
+    /// Builds `s` with the groups `open` held for the lists it nests: a
+    /// branch's store into a held group joins it, and the holding list checks
+    /// it after `s`. A loop holds none, because its body checks before it
+    /// turns.
+    fn held_stmt(
+        &mut self,
+        s: &'a Stmt,
+        open: &[(Name, String, usize)],
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let held = match s {
+            Stmt::While { .. } | Stmt::ForIn { .. } => Vec::new(),
+            _ => (self.frame.held_groups.iter().copied())
+                .chain(open.iter().map(|g| g.0))
+                .collect(),
+        };
+        let outer = std::mem::replace(&mut self.frame.held_groups, held);
+        let r = self.stmt(s, out);
+        self.frame.held_groups = outer;
+        r
+    }
+
+    /// Closes the held group of `c` on each edge of the last branch in `ss`
+    /// that stores into it: every `if` and `match` arm that falls through
+    /// ends with a check of its own, at its last store into `c` or at `line`.
+    /// So each path is judged with its own facts, and a path that leaves the
+    /// rule false is refused, not trapped. Answers whether a branch did.
+    fn close_on_edges(&self, ss: &mut [St], c: Name, to: &str, line: usize) -> bool {
+        let stores = |b: &Self, rs: &[St]| b.grouped_in(rs, true).iter().any(|(m, ..)| *m == c);
+        let Some(i) = (0..ss.len()).rev().find(|&i| {
+            matches!(ss[i], St::If { .. } | St::Switch { .. }) && stores(self, &ss[i..=i])
+        }) else {
+            return false;
+        };
+        let edges: Vec<&mut Vec<St>> = match &mut ss[i] {
+            St::If { then, els, .. } => vec![then, els],
+            St::Switch { arms, .. } => arms.iter_mut().map(|a| &mut a.body).collect(),
+            _ => Vec::new(),
+        };
+        for list in edges {
+            let ends = matches!(
+                list.last(),
+                Some(St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap)
+            );
+            if ends {
+                continue;
+            }
+            let mut last = line;
+            for (r, _) in rows(list) {
+                crate::typed::row_stores(r, &self.body.names, &mut |place, l, _, _, _| {
+                    if group_of(self.proto, &self.body.names, place).is_some_and(|(m, _)| m == c) {
+                        last = l;
+                    }
+                });
+            }
+            list.push(rule_check(to.to_string(), c, last));
+        }
+        true
     }
 
     /// Drops the rows refused statement `s` built from `at` and the names it
@@ -2986,29 +3059,32 @@ impl<'a> Builder<'a> {
     }
 
     /// The record names `rows` store into a field of as a group member
-    /// ([`grouped`]), each once, with the record's type. The rows of a nested
-    /// block or loop are left out: a block checks its own groups.
-    fn grouped_in(&self, rows: &[St]) -> Vec<(Name, String)> {
-        fn shallow<'s>(ss: &'s [St], out: &mut Vec<&'s St>) {
+    /// ([`grouped`]), each once, with the record's type and whether a row
+    /// outside any nested block stores into it. The rows of a loop are left
+    /// out, and those of a nested block unless `blocks`: a block checks the
+    /// groups it opens and joins the ones held open around it, and a loop
+    /// checks its own before it turns.
+    fn grouped_in(&self, rows: &[St], blocks: bool) -> Vec<(Name, String, bool)> {
+        type Members = Vec<(Name, String, bool)>;
+        fn walk(b: &Builder, ss: &[St], own: bool, blocks: bool, out: &mut Members) {
             for s in ss {
-                out.push(s);
-                if !matches!(s, St::Block { .. } | St::Loop { .. }) {
-                    s.lists().for_each(|l| shallow(l, out));
+                crate::typed::row_stores(s, &b.body.names, &mut |place, _, _, _, _| {
+                    if let Some((c, to)) = group_of(b.proto, &b.body.names, place) {
+                        match out.iter_mut().find(|(m, ..)| *m == c) {
+                            Some(m) => m.2 |= own,
+                            None => out.push((c, to, own)),
+                        }
+                    }
+                });
+                let block = matches!(s, St::Block { .. });
+                if !matches!(s, St::Loop { .. }) && (blocks || !block) {
+                    s.lists()
+                        .for_each(|l| walk(b, l, own && !block, blocks, out));
                 }
             }
         }
-        let mut flat = Vec::new();
-        shallow(rows, &mut flat);
-        let mut out: Vec<(Name, String)> = Vec::new();
-        for s in flat {
-            crate::typed::row_stores(s, &self.body.names, &mut |place, _, _, _, _| {
-                if let Some((c, to)) = group_of(self.proto, &self.body.names, place) {
-                    if !out.iter().any(|(m, _)| *m == c) {
-                        out.push((c, to));
-                    }
-                }
-            });
-        }
+        let mut out = Vec::new();
+        walk(self, rows, true, blocks, &mut out);
         out
     }
 
