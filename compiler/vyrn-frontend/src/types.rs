@@ -99,8 +99,8 @@ pub fn type_key(ty: &Type) -> Option<String> {
 }
 
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
-/// [`type_key`], or the name of a sized integer, a float, `Array` or `Map`, which no
-/// impl keys on.
+/// [`type_key`], or the name of a sized integer, a float, a vector or mask,
+/// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.
 pub fn home_key(ty: &Type) -> Option<String> {
     (built_in_key(ty).map(str::to_string)).or_else(|| type_key(ty))
 }
@@ -115,6 +115,13 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
+        Type::F32x4 => "F32x4",
+        Type::I32x4 => "I32x4",
+        Type::F64x2 => "F64x2",
+        Type::Mask32x4 => "Mask32x4",
+        Type::Mask64x2 => "Mask64x2",
+        Type::Logger => "Logger",
+        Type::Stream(_) => "Stream",
         Type::IntN { bits, signed } => match (bits, signed) {
             (8, true) => "Int8",
             (16, true) => "Int16",
@@ -130,7 +137,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     })
 }
 
-/// The flattened name of an `impl` method, e.g. `Show$Int64$show`. `$` is no
+/// The flattened name of an `impl` method, e.g. `Show$Int64$toString`. `$` is no
 /// identifier character, so no source spells one. A type key may hold `$`
 /// (`Copy$json$Json$copy`); a protocol or method name never does, so the first
 /// and the last `$` delimit the key.

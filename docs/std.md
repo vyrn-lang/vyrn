@@ -9,7 +9,7 @@ The compiler emits WebAssembly, and everything that module needs at run time is 
 - `std/mem` holds the raw primitives: `load8`, `load32`, `load64`, `store8`, `store32`, `store64`, `copy`, `fill`, `memorySize`, `grow`, `heapBase`, `fieldAt`, the header loads and stores `load32At` to `store64At`, `trap`, and the host imports. Each function is an `intrinsic fn`, whose `effects` clause says what a call does: a load, a store, `copy`, `fill` and a host call trap, and `grow` allocates. The emitter lowers each call to one wasm instruction or one import call. An address is an `Int32`, because the target is wasm32.
 - `std/runtime` stands on `std/mem` and holds the allocator, the arena, strings, arrays, the map, integer formatting, UTF-8 checks, the regular-expression runner, and every I/O builtin. The compiler links it into every program.
 - Only `std/runtime` may import `std/mem`, and no user module may import either. The loader refuses the import.
-- `std/methods` declares the array builtins' methods (`push`, `pop`, `swapRemove`) and `bytes` with the length clause each call assumes. The compiler reads it, and no module imports it.
+- Each builtin method is an `intrinsic fn` member of `impl T` in the home of `T`: the array ones (`push`, `pop`, `swapRemove`) in `std/arrays`, with the length clause a call assumes, `bytes` in `std/strings`, `has`, `remove`, `keys`, `tally` and `tallyBytes` in `std/map`, `clz`, `ctz`, `popcount` and `sqrt` in the scalar homes, the lane methods in `std/simd`, the log levels in `std/log` and `close` in `std/stream`. The compiler reads them from a table a test writes (`prelude::METHODS`), and a module that imports a home skips that block unread. `SmallArray` keeps hand-written rows, because no impl header can name its capacity.
 
 A builtin or a file intrinsic routes to a runtime function with the same name plus `V`: `readLine` calls `readLineV`, and `std/fs`'s `readFile` calls `readFileV`. Other builtins route to ordinary std modules. A float rendered by `print` or `toString()` runs `std/num`'s `f64Str`. `toJson` links `std/json`, and `fromJson` links `std/jsondec`. So one Vyrn source serves every engine, and the engines agree byte for byte.
 
@@ -84,6 +84,8 @@ The compiler injects these declarations into every program, so a file names them
 |---|---|
 | `std/math` | `min`, `max`, `abs`, `clamp` on `Int64`; `pi`, `trunc`, `floor`, `ceil`, `round`, `sin`, `cos`, `tan`, `atan2`, `exp`, `log` and `pow` on `Float64`. `abs` of `Int64` min saturates. The rounding functions are exact; `exp`, `log`, `pow` and `tan` are within 1 ulp, and `atan2` within 2. The square root is the builtin `x.sqrt()`. |
 | `std/int64` | The static `Int64.parse(s) -> Option<Int64>`: an optional `-`, then decimal digits, all consumed. It needs no import. |
+| `std/int32`, `std/uint32`, `std/uint64`, `std/float32`, `std/float64` | The homes of those types: their builtin methods. |
+| `std/simd` | The home of `F32x4`, `I32x4`, `F64x2`, `Mask32x4` and `Mask64x2`: `lane`, `replaceLane`, `anyTrue` and `allTrue`. |
 | `std/num` | `parseInt64`, `parseUInt64`, `parseFloat64`, `parseFloat32` (each an `Option`), each with a `Range` form that reads a byte range in place, `f64Str`, and the bit views `float32Bits`, `float32FromBits`, `float64Bits` and `float64FromBits`. Parsing is correctly rounded, with no `strtod` underneath. |
 | `std/time` | `now() -> Instant` (UTC milliseconds), `monotonic()`, the calendar breakdown (`civil`, `year` to `second`) and `format`, `formatIso`. UTC only. `now` and `monotonic` are host effects, so a generator cannot call them. |
 | `std/random` | `Rng`, `seededRng`, `nextInt`, `nextInRange`: SplitMix64 as a value, so a seeded run reproduces everywhere. `randomSeed()` is the one host effect. Not for secrets. |
@@ -97,7 +99,8 @@ The compiler injects these declarations into every program, so a file names them
 | Module | Provides |
 |---|---|
 | `std/arrays` | The `impl<T> Array<T>` methods `map`, `filter`, `fold`, `any`, `all`, `sortWith` (a comparator), `sortBy` (an `Int64` key), and `includes(x)` where `T: Eq`. None needs an import: `xs.map(f)`. |
-| `std/map` | The home of `Map`. |
+| `std/map` | The home of `Map`: `has`, `remove`, `keys`, `tally` and `tallyBytes`. |
+| `std/log` | The home of `Logger`: the levels `trace` to `error`. |
 | `std/builtins` | What the built-in types can do: `Show`, `Hashable`, `Index`, `IndexStore`, `Iterate` and `Length` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN` and `prelude::KEYED`, and no module imports it. |
 | `std/option` | The home of `Option`, which every program names without an import. `isSome(o)` and `isNone(o)` answer its variant, and need one. `payload(o)`, `prefix(xs, n)`, `suffix(xs, n)` and `update(xs, i, v)` are intrinsics only a clause calls: `isSome(value) ==> payload(value) == old(xs)[xs.length]`. |
 | `std/order` | Orders as types: `Asc<T, field..>`, `Desc<O>`, `Then<A, B>`, the `Order` bound and `Elem<O>`, the type an order compares. `before<O>(a, b)` compares under one, and `sorted<O>(xs)` and `strict<O>(xs)` answer whether `xs` is in order: a clause states them as facts. `sort`, `insertSorted`, `mergeSorted` and `dedupSorted` establish `sorted<O>` or `strict<O>` facts the flow proves, and `lowerBound` requires one. Each is an insertion or push-and-pop body, quadratic or linear, not in place. |

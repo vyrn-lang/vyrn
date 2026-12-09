@@ -1,0 +1,23 @@
+/// The home of `Logger`, the handle `logger(name)` gives: its levels, which the
+/// machine supplies. A level writes the line, or nothing below the build's
+/// threshold; both operands are evaluated either way.
+
+/// A named source of log lines.
+export intrinsic type Logger
+
+impl Logger {
+    /// Writes `m` at the trace level.
+    intrinsic fn trace(self, m: String)
+
+    /// Writes `m` at the debug level.
+    intrinsic fn debug(self, m: String)
+
+    /// Writes `m` at the info level.
+    intrinsic fn info(self, m: String)
+
+    /// Writes `m` at the warn level.
+    intrinsic fn warn(self, m: String)
+
+    /// Writes `m` at the error level.
+    intrinsic fn error(self, m: String)
+}

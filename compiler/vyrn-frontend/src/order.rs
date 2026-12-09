@@ -116,7 +116,7 @@ impl Names {
     }
 
     /// The names an unlinked parse reads `std/option`'s declarations by, each
-    /// as the module spells it: the table of `std/methods` is written so.
+    /// as the module spells it: the table of the builtins' methods is written so.
     #[cfg(test)]
     pub(crate) fn of_option() -> Names {
         let spelled = ["isSome", "isNone", "payload", "prefix", "suffix", "update"];

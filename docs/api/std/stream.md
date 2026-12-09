@@ -93,3 +93,11 @@ the other. Both inputs are consumed.
 
 Eager, so an endless side hangs: a wrapper owns one source because a cursor
 holds one box. Wrap an endless side in `take` first.
+
+## Stream.close
+
+```vyrn
+fn Stream.close<T>(consume self: Stream<T>) -> Unit
+```
+
+Discharges the stream's disposal obligation without pulling it.

@@ -511,9 +511,8 @@ The module's shape:
 
 - Memory (`wasm.rs`): a shadow stack of `STACK_BYTES` growing down from
   `STACK_TOP`, then data from `DATA_BASE` up to `STATICS_LIMIT`, then the
-  heap from the address in the global `HEAP_BASE`, 16-aligned past the
-  statics. A frame push past address 0 wraps and traps on first
-  access instead of overwriting data.
+  heap from `STATICS_LIMIT` in every module. A frame push past address 0
+  wraps and traps on first access instead of overwriting data.
 - Values: a scalar lives in a wasm local; an aggregate lives in a frame slot
   and travels as its `i32` address; an aggregate result goes through a hidden
   leading address (`Ret::Out`), except a flat one. A `read` parameter is used at the caller's address unless
@@ -944,7 +943,7 @@ decided and the rest stays syntax (`Step`).
   `.stderr`, never a program in a Rust string.
 - A new builtin: one `prelude::Builtin` row, with its contract (a capability
   per parameter), method spelling, `Spec`, effect, route and editor text;
-  its shape map, as a clause on its declaration in `std/methods`; its operand count (`takes`) and, when no `sig` types it, its
+  its shape map, as a clause on its `intrinsic fn` declaration in its type's home; its operand count (`takes`) and, when no `sig` types it, its
   operand and result types (`typed`); `fresh` when the result shares no
   storage with an operand. A row whose typing needs a receiver's kind or a
   name keeps one arm in the checker. Its body is in `std/runtime` when it can

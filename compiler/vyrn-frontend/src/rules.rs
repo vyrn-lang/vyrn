@@ -911,7 +911,7 @@ rules! {
         literals, operators, built-ins, and functions imported from another \
         module (whose state initializes first)";
     ShowReturnsString { ret }
-        "`Show`'s `show` must hand back a String to render through, found {ret}";
+        "`Show`'s `toString` must hand back a String to render through, found {ret}";
     ExternConsume { func, param }
         "extern fn `{func}` parameter `{param}` may not be `consume`: the caller \
         across this boundary is JS, and it releases the String when the \

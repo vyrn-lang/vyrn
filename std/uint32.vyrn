@@ -1,0 +1,17 @@
+/// The home of `UInt32`: its builtin methods, which the machine supplies.
+
+/// An unsigned 32-bit integer, whose operations are the compiler's.
+export intrinsic type UInt32
+
+impl UInt32 {
+    /// The count of zero bits above the highest set bit; the width when `self`
+    /// is 0.
+    intrinsic fn clz(self) -> UInt32
+
+    /// The count of zero bits below the lowest set bit; the width when `self`
+    /// is 0.
+    intrinsic fn ctz(self) -> UInt32
+
+    /// The count of set bits.
+    intrinsic fn popcount(self) -> UInt32
+}

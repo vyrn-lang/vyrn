@@ -1115,7 +1115,7 @@ impl<'a> Build<'a> {
                 });
             }
             _ if self.at_word("intrinsic") => {
-                let mut f = self.intrinsic_function();
+                let mut f = self.intrinsic_function(None);
                 f.doc = doc;
                 f.exported = exported;
                 f.export_to = export_to;
@@ -1397,6 +1397,11 @@ impl<'a> Build<'a> {
         let (type_params, type_bounds) = self.type_param_binder();
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
+            // An imported module's block of intrinsic members, skipped unread.
+            if let Event::Skipped(_) = self.event() {
+                self.at += 1;
+                return;
+            }
             let key = crate::types::home_key(&ty).unwrap_or_else(|| ty.to_string());
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
@@ -1407,7 +1412,11 @@ impl<'a> Build<'a> {
                     break;
                 }
                 let skimmed = bodies.len();
-                let mut f = self.function(Some((&ty, &key)), start, skips, bodies);
+                let owner = Some((&ty, key.as_str()));
+                let mut f = match self.at_word("intrinsic") {
+                    true => self.intrinsic_function(owner),
+                    false => self.function(owner, start, skips, bodies),
+                };
                 if let Some(b) = bodies.get_mut(skimmed) {
                     b.3 = head;
                 }
@@ -1940,14 +1949,19 @@ impl<'a> Build<'a> {
     }
 
     /// `intrinsic fn name<T>(params) -> Ret effects a, b`: a signature with no
-    /// body. A result spelled `Never` is the call that does not return.
-    fn intrinsic_function(&mut self) -> Function {
+    /// body, of `impl owner { .. }` where `owner` is given as for [`function`].
+    /// A result spelled `Never` is the call that does not return.
+    fn intrinsic_function(&mut self, owner: Option<(&Type, &str)>) -> Function {
         let line = self.line();
         self.at += 2;
         let col = self.col();
-        let name = self.ident();
+        let name = match (owner, self.advance()) {
+            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f),
+            (None, Tok::Ident(f)) => f.into(),
+            (_, other) => unreachable!("the grammar's name is {other:?}"),
+        };
         let (type_params, type_bounds) = self.type_param_binder();
-        let params = self.params(None);
+        let params = self.params(owner.map(|(ty, _)| ty));
         let ret = match self.eat(&Tok::Arrow) {
             true => match self.type_() {
                 Type::Named(n) if n == "Never" => Type::Never,
@@ -3593,7 +3607,7 @@ mod tests {
     fn parse_numbers_each_unit_once_from_one() {
         let p = parse_src(
             r#"type P = { x: Int64 }
-impl Show for P { fn show(self) -> String { "p" } }
+impl Show for P { fn toString(self) -> String { "p" } }
 fn main() -> Int64 {
   let mut a = [1, 2]
   a[0] = a[0] + 1
@@ -3645,11 +3659,14 @@ test \"t\" {{ assert(c(1) == 1) }}"
         got.unwrap_or_default()
     }
 
-    /// The method spellings of `crate::prelude::builtins`.
+    /// The method spellings of `crate::prelude::METHODS` and
+    /// `crate::prelude::builtins`.
     fn methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-        crate::prelude::builtins()
+        let declared = crate::prelude::METHODS
             .iter()
-            .filter_map(|b| Some((b.method?, b.name)))
+            .map(|m| (m.name, m.internal()));
+        declared
+            .chain((crate::prelude::builtins().iter()).filter_map(|b| Some((b.method?, b.name))))
     }
 
     /// A method spelling decides from a name, before any type is known. That is

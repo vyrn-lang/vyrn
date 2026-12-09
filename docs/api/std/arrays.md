@@ -66,3 +66,73 @@ fn Array.includes(self: Array<String>, x: String) -> Bool
 ```
 
 Whether `self` holds the string `x`.
+
+## Array.push
+
+```vyrn
+fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
+```
+
+Appends `v`: the array the call hands back is `self` followed by `v`.
+
+## Array.pop
+
+```vyrn
+fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && isSome(..) ==> self.length == old(..) - 1 && self == prefix(..) && payload(..) == old(..)[self.length] && isNone(..) ==> self.length == 0
+```
+
+Removes the last element and returns it, or `None` on an empty array, which
+stays empty.
+
+## Array.swapRemove
+
+```vyrn
+fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
+```
+
+Moves the last element into slot `i` and returns the element `i` held. An
+index out of range traps, so a call that returns removed one.
+
+## Array.replace
+
+```vyrn
+fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
+```
+
+Stores `v` at `i` and returns the element `i` held. An index out of range
+traps.
+
+## Array.reserve
+
+```vyrn
+fn Array.reserve<T>(self: Array<T>, n: Int64) -> Array<T> where value.length == self.length && prefix(..) == self
+```
+
+Makes room for `n` more elements: the array the call hands back is `self`.
+
+## Array.clear
+
+```vyrn
+fn Array.clear<T>(self: Array<T>) -> Array<T> where value.length == 0
+```
+
+Releases every element and keeps the buffer: the array the call hands
+back is empty.
+
+## Array.copyFrom
+
+```vyrn
+fn Array.copyFrom<T>(self: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length && prefix(..) == ys
+```
+
+Releases the elements and refills the buffer with copies of `ys`'s: the
+array the call hands back is `ys`.
+
+## Array.append
+
+```vyrn
+fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && prefix(..) == self && suffix(..) == ys
+```
+
+Moves every element of `ys` on, in order: the array the call hands back
+is `self` followed by `ys`.

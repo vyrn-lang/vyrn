@@ -4,6 +4,14 @@ args	flag
 args	opt
 args	positionals
 args	rest
+arrays	Array.push	-> value.length == self.length + 1	-> prefix(value, self.length) == self	-> value[self.length] == v
+arrays	Array.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> isSome(value) ==> (self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length])	-> isNone(value) ==> (self.length == 0)
+arrays	Array.swapRemove	-> self.length == old(self.length) - 1	-> self == prefix(update(old(self), i, old(self)[self.length]), self.length)	-> value == old(self)[i]
+arrays	Array.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
+arrays	Array.reserve	-> value.length == self.length	-> prefix(value, self.length) == self
+arrays	Array.clear	-> value.length == 0
+arrays	Array.copyFrom	-> value.length == ys.length	-> prefix(value, ys.length) == ys
+arrays	Array.append	-> value.length == self.length + ys.length	-> prefix(value, self.length) == self	-> suffix(value, self.length) == ys
 assert	panic
 assert	assert
 assert	assertEq
@@ -47,6 +55,8 @@ diag	reportHere
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
+float32	Float32.sqrt
+float64	Float64.sqrt
 fs	readFile
 fs	readFileBytes
 fs	writeFile
@@ -123,6 +133,12 @@ icons	iconProvider
 icons	iconAttrs
 imports	procImports
 imports	importBlock
+int32	Int32.clz
+int32	Int32.ctz
+int32	Int32.popcount
+int64	Int64.clz
+int64	Int64.ctz
+int64	Int64.popcount
 io	print
 json	copyJson
 json	copyJsonArray
@@ -196,6 +212,16 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+log	Logger.trace
+log	Logger.debug
+log	Logger.info
+log	Logger.warn
+log	Logger.error
+map	Map.has
+map	Map.remove
+map	Map.keys
+map	Map.tally
+map	Map.tallyBytes
 math	min
 math	max
 math	abs
@@ -251,15 +277,6 @@ mem	randomGet
 mem	fdReaddir
 mem	genRead
 mem	genFetch
-methods	push	-> value.length == xs.length + 1	-> prefix(value, xs.length) == xs	-> value[xs.length] == v
-methods	pop	-> xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == old(xs.length)	-> isSome(value) ==> (xs.length == old(xs.length) - 1 && xs == prefix(old(xs), xs.length) && payload(value) == old(xs)[xs.length])	-> isNone(value) ==> (xs.length == 0)
-methods	swapRemove	-> xs.length == old(xs.length) - 1	-> xs == prefix(update(old(xs), i, old(xs)[xs.length]), xs.length)	-> value == old(xs)[i]
-methods	replace	-> xs.length == old(xs.length)	-> xs == update(old(xs), i, v)	-> value == old(xs)[i]
-methods	reserve	-> value.length == xs.length	-> prefix(value, xs.length) == xs
-methods	clear	-> value.length == 0
-methods	copyFrom	-> value.length == ys.length	-> prefix(value, ys.length) == ys
-methods	append	-> value.length == xs.length + ys.length	-> prefix(value, xs.length) == xs	-> suffix(value, xs.length) == ys
-methods	bytes	-> value.length == s.byteLength
 narrow	toFloat16
 narrow	toFloat16Sat
 narrow	toBFloat16
@@ -399,6 +416,18 @@ scan	quotedString
 scan	until
 scan	untilStr
 scan	balanced
+simd	F32x4.lane
+simd	F32x4.replaceLane
+simd	I32x4.lane
+simd	I32x4.replaceLane
+simd	F64x2.lane
+simd	F64x2.replaceLane
+simd	Mask32x4.lane
+simd	Mask32x4.anyTrue
+simd	Mask32x4.allTrue
+simd	Mask64x2.lane
+simd	Mask64x2.anyTrue
+simd	Mask64x2.allTrue
 slots	newSlots
 slots	insert
 slots	alive
@@ -415,7 +444,9 @@ stream	map
 stream	filter
 stream	take
 stream	merge
+stream	Stream.close
 strings	toHex
+strings	String.bytes	-> value.length == self.byteLength
 strpred	byteLengthV
 strpred	startsWith
 strpred	endsWith
@@ -515,6 +546,12 @@ ui	pages
 ui	pagesThemed
 ui	pagesClient
 ui	pagesClientThemed
+uint32	UInt32.clz
+uint32	UInt32.ctz
+uint32	UInt32.popcount
+uint64	UInt64.clz
+uint64	UInt64.ctz
+uint64	UInt64.popcount
 von	copyVonArray
 von	copyVonFields
 von	copyVonEntries

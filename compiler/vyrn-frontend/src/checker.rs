@@ -909,7 +909,7 @@ fn check_accum_inner(
         // A named target must be an enum or a record. A validated scalar erases
         // to its base, so its value carries no name to dispatch on.
 
-        // Rendering calls `show` whatever declares `Show`, so a program that
+        // Rendering calls `toString` whatever declares `Show`, so a program that
         // replaces the prelude's declaration must still return a String.
         if imp.protocol == Role::Show.name()
             && program.protocols.iter().any(|p| p.name == imp.protocol)
@@ -5403,7 +5403,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether an `impl Show` renders `args[0]`, of written type `t`. A
-    /// concrete type's `show` call is typed here. A type parameter only needs
+    /// concrete type's `toString` call is typed here. A type parameter only needs
     /// the `Show` bound: the impl is selected per specialization.
     fn renders_by_declaration(
         &self,
@@ -5764,8 +5764,8 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        // No impl renders a type the language renders, so its `show` is its
-        // `toString`, which the core lowers it to (`Builder::renders`).
+        // No impl renders a type the language renders, so its `toString` is
+        // the core's `@str` (`Builder::renders`).
         if proto == Role::Show.name() && crate::types::renders(&self.base(&recv)) {
             return self.check_declared_call(
                 &DeclaredCall {
@@ -6096,12 +6096,11 @@ impl<'a> Checker<'a> {
             }
             return Ok(elem);
         }
-        // The one conversion from `SmallArray<T, N>` to `Array<T>`; an `Array`
-        // receiver is accepted too, as a copy.
+        // The one conversion from `SmallArray<T, N>` to `Array<T>`.
         if name == "@toArray" {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             let elem = match self.base(&at) {
-                Type::SmallArray(inner, _) | Type::Array(inner) => (*inner).clone(),
+                Type::SmallArray(inner, _) => (*inner).clone(),
                 Type::Err => return Ok(Type::Err),
                 other => return Err(cerr!(line, ToArrayReceiver, other)),
             };

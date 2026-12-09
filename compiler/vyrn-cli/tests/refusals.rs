@@ -3360,7 +3360,7 @@ fn a_parse_refusal_spells_the_token_it_found() {
 
 #[test]
 fn an_impl_of_a_foreign_protocol_for_a_foreign_type_is_refused() {
-    let src = "impl Show for Int64 {\n    fn show(self) -> String { return \"\" }\n}\n\n\
+    let src = "impl Show for Int64 {\n    fn toString(self) -> String { return \"\" }\n}\n\n\
                impl Index for String {\n    fn at(read self, i: Int64) -> String { return \"\" }\n}\n\n\
                impl Iterate for Array<Int64> {\n    fn size(read self) -> Int64 { return 0 }\n}\n\n\
                impl Hashable for String {\n    fn hash(self) -> UInt64 { return 0 }\n}\n\n\
