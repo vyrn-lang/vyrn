@@ -885,10 +885,11 @@ fn arrGrow(a: Int32, stride: Int32, len: UInt64) -> Int32 {
 }
 
 /// `push` on the `SmallArray<T, n>` whose header is at `hdr`, all but the
-/// element: at `len == cap` the live buffer moves to one of twice the capacity.
-/// `inl` is the inline slots' offset in the header. It never moves back inline,
-/// so a `pop` below `n` stays on the heap. Returns the heap buffer the growth
-/// left, or 0 when nothing grew or the elements were inline.
+/// element: at `len == cap` the live buffer moves to one of twice the capacity,
+/// or one from an `n` of 0. `inl` is the inline slots' offset in the header.
+/// It never moves back inline, so a `pop` below `n` stays on the heap. Returns
+/// the heap buffer the growth left, or 0 when nothing grew or the elements
+/// were inline.
 export fn saPush(hdr: Int32, stride: Int32, n: Int64, inl: Int32) -> Int32 {
     let len = Int64(load64At(hdr, "SmallArray.len"))
     let cap = Int64(load64At(hdr, "SmallArray.cap"))
@@ -899,10 +900,14 @@ export fn saPush(hdr: Int32, stride: Int32, n: Int64, inl: Int32) -> Int32 {
             base = Int32(load32At(hdr, "SmallArray.data"))
             stale = base
         }
-        let grown = malloc(cap * 2 * Int64(stride))
+        let mut room = cap * 2
+        if cap == 0 {
+            room = 1
+        }
+        let grown = malloc(room * Int64(stride))
         copy(grown, base, Int32(len) * stride)
         store32At(hdr, "SmallArray.data", UInt32(grown))
-        store64At(hdr, "SmallArray.cap", UInt64(cap * 2))
+        store64At(hdr, "SmallArray.cap", UInt64(room))
     }
     store64At(hdr, "SmallArray.len", UInt64(len + 1))
     return stale

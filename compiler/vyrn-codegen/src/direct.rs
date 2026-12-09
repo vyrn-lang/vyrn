@@ -561,11 +561,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
 
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
     // none is left. One body may discover more of any kind, so each turn rereads the lists.
-    //
-    // A frame-limit refusal waits for the drain to end. In polymorphic recursion the frames double
-    // every instance, so the frame limit trips first, but the instantiation refusal is the one
-    // `vyrn check` gives. The frame refusal returns only when no instantiation refusal came.
-    let mut deferred: Option<String> = None;
     let mut derived = false;
     loop {
         let p = {
@@ -588,15 +583,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             });
             cx.subst = HashMap::new();
             cx.reg.borrow_mut().mono.done += 1;
-            match body {
-                Ok(body) => {
-                    fill_named(&mut m, p.sig.index, body, &p.f.name)?;
-                }
-                Err(e) if e.contains(crate::FRAME_LIMIT_NEEDLE) => {
-                    deferred.get_or_insert(e);
-                }
-                Err(e) => return Err(e),
-            }
+            fill_named(&mut m, p.sig.index, body?, &p.f.name)?;
             continue;
         }
         // One root per call `fork` starts. Drained before the shapes: a root releases the
@@ -658,9 +645,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
-    if let Some(e) = deferred {
-        return Err(e);
-    }
 
     // `_start`, WASI's entry point. The exit code is `main & 255`, matching `vyrn run` and the
     // native binary, which give the OS one byte.

@@ -172,7 +172,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 |---|---|
 | `Array<T>` | Growable, on the heap. |
 | `Array<T, N>` | Fixed length `N`, inline. The type of an array literal. |
-| `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline (`1 <= N <= 64`). Spills to the heap past `N` and stays spilled. |
+| `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline. Spills to the heap past `N` and stays spilled; with `N` of 0 the first `push` spills. A local whose inline elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). |
 
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
 - `xs.length` is the element count.
@@ -592,7 +592,7 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 }
 ```
 
-A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type or takes it written, `make<8>()`. A literal outside the bound's range is refused, a type where a constant belongs is refused and so is a constant where a type belongs, and each instance a constant builds is checked as if written: `make<0>()` of a `SmallArray<Int64, N>` is refused as `SmallArray<Int64, 0>` is. A body cannot yet read `N` as a value, and no clause bounds it.
+A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type or takes it written, `make<8>()`. A literal outside the bound's range is refused, a type where a constant belongs is refused and so is a constant where a type belongs, and each instance a constant builds is checked as if written: `make<1100>()` of a `SmallArray<Int64, N>` is refused as a local `SmallArray<Int64, 1100>` is, because no frame holds it. A body cannot yet read `N` as a value, and no clause bounds it.
 
 A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic) are prelude protocols; `Num` implies `Ord` and `Ord` implies `Eq`. `std/builtins` implements `Eq` for every scalar, `Ord` for every number and `String`, which orders by its bytes, and `Num` for every number. Any protocol is also a bound.
 

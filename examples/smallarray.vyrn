@@ -100,6 +100,11 @@ fn main() -> Int64 {
     let rows: SmallArray<Array<Int64>, 2> = [[1, 2], [3]]
     print(rows[0][1] + rows[1][0]) // 5
 
+    let mut spilled: SmallArray<String, 0> = []
+    spilled.push("x") // no inline slot: the first push spills to a buffer of one
+    spilled.push("y")
+    print("\{spilled.length} \{spilled[1]}") // 2 y
+
     return 0
 }
 
