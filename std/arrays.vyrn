@@ -156,3 +156,41 @@ export intrinsic type Array<T> { data: Int32, len: Int64, cap: Int64 }
 // elements are the inline ones; past that they live at `data`. Its home is
 // `Array<T>`'s, so it states only its layout.
 intrinsic type SmallArray<T, N> { len: Int64, cap: Int64, data: Int32, inline: T }
+
+// The builtin methods. The machine supplies each body, so each clause is a
+// postulate (`vyrn why --postulates`) over `std/option`'s `isSome`, `isNone`,
+// `payload`, `prefix`, `suffix` and `update`, which only the prover reads, from
+// the table `prelude::resizes`. A clause states the call the compiler writes:
+// `xs.push(v)` is `xs = push(xs, v)`. A module that imports this one skips the
+// block unread, and no program calls a member by name.
+impl<T> Array<T> {
+    /// Appends `v`: the array the call hands back is `self` followed by `v`.
+    intrinsic fn push(self, v: consume T) -> Array<T> where value.length == self.length + 1 && prefix(value, self.length) == self && value[self.length] == v
+
+    /// Removes the last element and returns it, or `None` on an empty array, which
+    /// stays empty.
+    intrinsic fn pop(modify self) -> Option<T> where (self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)) && (isSome(value) ==> self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length]) && (isNone(value) ==> self.length == 0)
+
+    /// Moves the last element into slot `i` and returns the element `i` held. An
+    /// index out of range traps, so a call that returns removed one.
+    intrinsic fn swapRemove(modify self, i: Int64) -> T where self.length == old(self.length) - 1 && self == prefix(update(old(self), i, old(self)[self.length]), self.length) && value == old(self)[i]
+
+    /// Stores `v` at `i` and returns the element `i` held. An index out of range
+    /// traps.
+    intrinsic fn replace(modify self, i: Int64, v: consume T) -> T where self.length == old(self.length) && self == update(old(self), i, v) && value == old(self)[i]
+
+    /// Makes room for `n` more elements: the array the call hands back is `self`.
+    intrinsic fn reserve(self, n: Int64) -> Array<T> where value.length == self.length && prefix(value, self.length) == self
+
+    /// Releases every element and keeps the buffer: the array the call hands
+    /// back is empty.
+    intrinsic fn clear(self) -> Array<T> where value.length == 0
+
+    /// Releases the elements and refills the buffer with copies of `ys`'s: the
+    /// array the call hands back is `ys`.
+    intrinsic fn copyFrom(self, ys: Array<T>) -> Array<T> where value.length == ys.length && prefix(value, ys.length) == ys
+
+    /// Moves every element of `ys` on, in order: the array the call hands back
+    /// is `self` followed by `ys`.
+    intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && prefix(value, self.length) == self && suffix(value, self.length) == ys
+}

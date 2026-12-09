@@ -2,9 +2,11 @@
 //! `export intrinsic type` line of a top-level `std/*.vyrn` module, as
 //! `(type key, module spec)` rows sorted by key (`prelude::TYPE_HOMES`), and
 //! each function of an `impl T { .. }` of such a module as `(type key, name)`
-//! rows (`prelude::TYPE_HOME_FNS`). A block's head line starts with `impl`
-//! and holds no ` for `, each function's line starts `    fn `, and its `}`
-//! stands alone on a line.
+//! rows (`prelude::TYPE_HOME_FNS`), and the text of each such module that
+//! declares an `intrinsic fn` in such a block (`prelude::methods`). A block's
+//! head line starts with `impl` and holds no ` for `, each function's line
+//! starts `    fn ` or `    intrinsic fn `, and its `}` stands alone on a line.
+//! An intrinsic is no home function: no program links it.
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
 //!
@@ -19,6 +21,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let mut rows = Vec::new();
     let mut fns = Vec::new();
+    let mut sources = Vec::new();
     for entry in std::fs::read_dir(&std_dir).expect("the std tree beside the compiler") {
         let path = entry.expect("a std entry").path();
         let Some(stem) = path
@@ -30,6 +33,7 @@ fn main() {
         let text = std::fs::read_to_string(&path).expect("a std module reads");
         let mut home = false;
         let mut own = Vec::new();
+        let mut intrinsic = false;
         let mut block: Option<String> = None;
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("export intrinsic type ") {
@@ -50,6 +54,8 @@ fn main() {
                 block = Some(ty.collect());
             } else if line == "}" {
                 block = None;
+            } else if block.is_some() && line.starts_with("    intrinsic fn ") {
+                intrinsic = true;
             } else if let (Some(ty), Some(rest)) = (&block, line.strip_prefix("    fn ")) {
                 let name: String = rest
                     .chars()
@@ -60,6 +66,9 @@ fn main() {
         }
         if home {
             fns.append(&mut own);
+            if intrinsic {
+                sources.push(path.display().to_string());
+            }
         }
     }
     rows.sort();
@@ -71,4 +80,14 @@ fn main() {
     };
     write("type_homes.rs", &rows);
     write("type_home_fns.rs", &fns);
+    sources.sort();
+    let sources: Vec<String> = (sources.iter())
+        .map(|path| {
+            format!(
+                "    include_str!(r\"{path}\"),
+"
+            )
+        })
+        .collect();
+    write("method_sources.rs", &sources);
 }

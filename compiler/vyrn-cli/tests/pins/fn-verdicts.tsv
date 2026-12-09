@@ -1164,10 +1164,10 @@ examples/shelf/shared/wire.vyrn	where$cUrl	no, it calls `panic`	no, its effect s
 examples/show.vyrn	tag	no, it keeps an index check	no, its effect set is alloc
 examples/show.vyrn	showValue	yes	no, its effect set is alloc
 examples/show.vyrn	main	no, it calls `tag`, which is not trap-free	no, its effect set is alloc, write-output
-examples/show.vyrn	Show$Point$show	yes	no, its effect set is alloc
+examples/show.vyrn	Show$Point$toString	yes	no, its effect set is alloc
 examples/show.vyrn	label	yes	no, its effect set is alloc
 examples/showrenders.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/showrenders.vyrn	Show$Point$show	yes	no, its effect set is alloc
+examples/showrenders.vyrn	Show$Point$toString	yes	no, its effect set is alloc
 examples/showrenders.vyrn	describe	yes	no, its effect set is alloc
 examples/simd.vyrn	lanes	yes	no, its effect set is write-output
 examples/simd.vyrn	main	yes	no, its effect set is write-output

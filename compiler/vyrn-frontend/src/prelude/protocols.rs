@@ -20,7 +20,7 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
     Protocol { name: "MustUse", assoc: &[], line: 294, members: &[
     ] },
     Protocol { name: "Show", assoc: &[], line: 296, members: &[
-        Member { name: "show", recv: Capability::Read, params: &[], ret: Ty::Of(Type::Str), result_cap: None, line: 297 },
+        Member { name: "toString", recv: Capability::Read, params: &[], ret: Ty::Of(Type::Str), result_cap: None, line: 297 },
     ] },
     Protocol { name: "Hashable", assoc: &[], line: 300, members: &[
         Member { name: "hash", recv: Capability::Read, params: &[], ret: Ty::Of(Type::IntN { bits: 64, signed: false }), result_cap: None, line: 301 },

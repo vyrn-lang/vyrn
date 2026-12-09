@@ -7680,8 +7680,8 @@ impl<'a> Builder<'a> {
             kind = Callee::Value(n);
             vec![Capability::Read; args.len()]
         } else if name == Role::Show.member(0) && self.renders(args) {
-            // `x.show()` where the language renders `x` and no impl does is
-            // `x.toString()` (decided 2026-11-27 by the user).
+            // `x.toString()` where the language renders `x` and no impl does
+            // is `@str`.
             return self.call("@str", args, line, ret, dest, out);
         } else {
             return gap_d("a call this slice cannot attribute", name, line);

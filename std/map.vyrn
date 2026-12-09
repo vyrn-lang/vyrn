@@ -7,3 +7,29 @@
 /// A hash map from `K` to `V` that keeps insertion order, whose operations
 /// are the compiler's.
 export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int64, idx: Int32 }
+
+// The map builtins. The machine supplies each body; a module that imports
+// this one skips the blocks unread.
+impl<K, V> Map<K, V> {
+    /// Whether the map holds an entry for `k`.
+    intrinsic fn has(self, k: K) -> Bool
+
+    /// Removes the entry for `k`, keeping the order of the rest, and returns
+    /// whether it was present.
+    intrinsic fn remove(modify self, k: K) -> Bool
+
+    /// Copies the keys, in insertion order.
+    intrinsic fn keys(self) -> Array<K>
+}
+
+impl<K> Map<K, Int64> {
+    /// Adds `n` to the count at `k`, inserting `k` at `n` when absent, in one
+    /// probe; a statement writes the result back through the receiver.
+    intrinsic fn tally(self, k: K, n: Int64) -> Map<K, Int64>
+}
+
+impl Map<String, Int64> {
+    /// Tallies as `tally` does, keyed by the bytes `w`: a hit compares them in
+    /// place, and a miss builds the `String` key once and traps on invalid UTF-8.
+    intrinsic fn tallyBytes(self, w: Array<UInt8>, n: Int64) -> Map<String, Int64>
+}

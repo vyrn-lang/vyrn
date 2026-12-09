@@ -440,10 +440,9 @@ const ROWS: &[Row] = &[
               seeded; what it needs is the PROOF that the elements are the array's own, and \
               rule 2 supplies it: every route \
               into an element is a store, and a store of a borrow or of a projection is \
-              refused. The compiler's own back doors were three: `m.keys()` and \
+              refused. The compiler's own back doors were two: `m.keys()` and \
               `sa.toArray()` handed back a fresh \
-              buffer holding somebody else's element WORDS, and `xs.toArray()` on a plain \
-              `Array` handed back the receiver's triple unchanged. All three copy. An \
+              buffer holding somebody else's element WORDS. Both copy. An \
               element is released the way its own type is, so an `Array<Record>` releases \
               its records",
     },

@@ -62,6 +62,7 @@ fn known() -> &'static std::collections::HashSet<&'static str> {
             s.insert(b.name.trim_start_matches('@'));
             s.extend(b.method);
         }
+        s.extend(p::METHODS.iter().map(|m| m.name));
         for pr in p::PROTOCOLS.iter() {
             s.insert(pr.name);
             s.extend(pr.assoc);

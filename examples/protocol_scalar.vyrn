@@ -5,15 +5,15 @@ import { print } from "std/io"
 type Age = Int64 where value >= 18
 
 protocol Show {
-    fn show(self) -> String
+    fn toString(self) -> String
 }
 
 impl Show for Age {
-    fn show(self) -> String { return "age " + self.toString() }
+    fn toString(self) -> String { return "age " + self.toString() }
 }
 
 fn main() -> Int64 {
     let a: Age = 21
-    print(a.show())
+    print(a.toString())
     return 0
 }

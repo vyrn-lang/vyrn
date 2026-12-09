@@ -1,0 +1,66 @@
+/// The home of the SIMD vector types and the comparison masks: their builtin
+/// methods, which the machine supplies. The rest of the vector surface is on
+/// the type name (`F32x4.splat(x)`), because `min`, `max` and `abs` are
+/// `std/math` exports. A lane index `k` is a compile-time constant inside the
+/// width, which the checker refuses otherwise.
+
+/// Four `Float32` lanes.
+export intrinsic type F32x4
+
+/// Four `Int32` lanes.
+export intrinsic type I32x4
+
+/// Two `Float64` lanes.
+export intrinsic type F64x2
+
+/// The mask a comparison of two four-lane vectors gives.
+export intrinsic type Mask32x4
+
+/// The mask a comparison of two `F64x2` gives.
+export intrinsic type Mask64x2
+
+impl F32x4 {
+    /// Lane `k`.
+    intrinsic fn lane(self, k: Int64) -> Float32
+
+    /// The same vector with lane `k` set to `x`.
+    intrinsic fn replaceLane(self, k: Int64, x: Float32) -> F32x4
+}
+
+impl I32x4 {
+    /// Lane `k`.
+    intrinsic fn lane(self, k: Int64) -> Int32
+
+    /// The same vector with lane `k` set to `x`.
+    intrinsic fn replaceLane(self, k: Int64, x: Int32) -> I32x4
+}
+
+impl F64x2 {
+    /// Lane `k`.
+    intrinsic fn lane(self, k: Int64) -> Float64
+
+    /// The same vector with lane `k` set to `x`.
+    intrinsic fn replaceLane(self, k: Int64, x: Float64) -> F64x2
+}
+
+impl Mask32x4 {
+    /// Lane `k`: whether the comparison held there.
+    intrinsic fn lane(self, k: Int64) -> Bool
+
+    /// Whether any lane is set.
+    intrinsic fn anyTrue(self) -> Bool
+
+    /// Whether every lane is set.
+    intrinsic fn allTrue(self) -> Bool
+}
+
+impl Mask64x2 {
+    /// Lane `k`: whether the comparison held there.
+    intrinsic fn lane(self, k: Int64) -> Bool
+
+    /// Whether any lane is set.
+    intrinsic fn anyTrue(self) -> Bool
+
+    /// Whether every lane is set.
+    intrinsic fn allTrue(self) -> Bool
+}

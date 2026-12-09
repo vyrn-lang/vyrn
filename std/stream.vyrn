@@ -184,3 +184,12 @@ export fn merge<T>(a: consume Stream<T>, b: consume Stream<T>) -> Stream<T> {
     }
     return fromArray(out)
 }
+
+/// A linear sequence of `T` a source yields one at a time, whose operations
+/// are the compiler's.
+export intrinsic type Stream<T>
+
+impl<T> Stream<T> {
+    /// Discharges the stream's disposal obligation without pulling it.
+    intrinsic fn close(consume self)
+}

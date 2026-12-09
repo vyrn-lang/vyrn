@@ -3,11 +3,11 @@
 import { print } from "std/io"
 
 protocol Show {
-    fn show(self) -> String
+    fn toString(self) -> String
 }
 
 impl<T> Show for Option<T> {
-    fn show(self) -> String {
+    fn toString(self) -> String {
         return match self {
             Some(v) => "something",
             None => "nothing",
@@ -16,11 +16,11 @@ impl<T> Show for Option<T> {
 }
 
 impl Show for Option<Int64> {
-    fn show(self) -> String { return "an optional number" }
+    fn toString(self) -> String { return "an optional number" }
 }
 
 fn main() -> Int64 {
     let a: Option<Int64> = Some(7)
-    print(a.show())
+    print(a.toString())
     return 0
 }

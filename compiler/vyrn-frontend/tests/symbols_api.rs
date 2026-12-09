@@ -379,7 +379,7 @@ fn main() -> Int64 {
     assert_eq!(r.name, "push");
     assert_eq!(r.builtin, vyrn_frontend::prelude::row_of("@push"));
     assert!(r.definition, "a built-in method jumps to its row");
-    assert!(r.hover.contains("array.push(value)"), "hover: {}", r.hover);
+    assert!(r.hover.contains("fn Array.push<T>("), "hover: {}", r.hover);
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn main() -> Int64 {
     assert_eq!(r.name, "info");
     assert_eq!(r.builtin, vyrn_frontend::prelude::row_of("@info"));
     assert!(
-        r.hover.contains("info(logger, message)"),
+        r.hover.contains("fn Logger.info(self: Logger, m: String)"),
         "hover: {}",
         r.hover
     );
@@ -1011,10 +1011,18 @@ fn main() -> Int64 {
         .into_iter()
         .map(|c| c.label)
         .collect();
-    for expected in ["at", "length", "copy"] {
+    for expected in ["at", "length", "copy", "replace"] {
         assert!(labels.contains(expected), "{expected} missing: {labels:?}");
     }
-    for refused in ["push", "pop", "swapRemove", "reserve"] {
+    for refused in [
+        "push",
+        "pop",
+        "swapRemove",
+        "reserve",
+        "clear",
+        "append",
+        "copyFrom",
+    ] {
         assert!(!labels.contains(refused), "{refused} offered: {labels:?}");
     }
 }

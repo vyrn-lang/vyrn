@@ -1,0 +1,17 @@
+/// The home of `Int32`: its builtin methods, which the machine supplies.
+
+/// A signed 32-bit integer, whose operations are the compiler's.
+export intrinsic type Int32
+
+impl Int32 {
+    /// The count of zero bits above the highest set bit; the width when `self`
+    /// is 0.
+    intrinsic fn clz(self) -> Int32
+
+    /// The count of zero bits below the lowest set bit; the width when `self`
+    /// is 0.
+    intrinsic fn ctz(self) -> Int32
+
+    /// The count of set bits.
+    intrinsic fn popcount(self) -> Int32
+}
