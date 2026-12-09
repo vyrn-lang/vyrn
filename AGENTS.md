@@ -51,7 +51,7 @@ Voice: direct, precise, calm, short sentences. No performed enthusiasm or humili
 
 - Teammates run tracks: named agents on Opus, one worktree each, at most eight at once. A track is a slice with a line target and the census sections it takes.
 - Fable decides: a design question, a finding agents disagree on, a task another model failed. Fable never runs a track.
-- The lead writes briefs, pushes, opens and merges pull requests, and keeps a tree at main with a release build for corpus diffs.
+- The lead writes briefs, then opens, reviews and merges the pull requests.
 
 This file carries every standing rule. A brief carries only the track: its slice, its worktree, its TMP directory, its counts. An agent inherits no memory.
 
@@ -62,7 +62,7 @@ This file carries every standing rule. A brief carries only the track: its slice
 3. Change one thing: one commit per slice.
 4. Prove it with the slice's licence (below). Read every byte and line that moves. Re-pin every census in the commit that moves it.
 5. Write the why in the commit body: the decision, lines before and after, refusals lost and gained, the licence with its numbers. A decision that binds future work gets one line in `docs/decisions.md`; a change to what a doc describes updates that doc in the same commit.
-6. Gate it once, at the tip (the gate list below). Report, then stop. The lead pushes.
+6. Push your branch and gate it in CI, at the tip (the gate list below). Report with the run's link, then stop.
 
 If a decision no doc makes blocks you, stop after the last green commit and put the paragraph you would want, with its count, in the report. Do not widen the surface.
 
@@ -115,7 +115,7 @@ Fast: before you claim speed or spend lines on it, write down which layer the ch
 - If you are waiting, list the processes whose command line names your worktree. If none is alive, nothing is coming: read your log. A log that stopped growing is not hung until you have checked the process's start time and CPU.
 - Stop a background process by its process tree, then list what is left. Kill only a process whose command line names your worktree; eight tracks share this machine.
 - `vyrn-lsp` and `vyrn-genwasm` are outside the workspace: test and format them explicitly.
-- Do not push and do not merge.
+- Push only your own branch. Never push main, never force-push a branch another agent could have read, and never open or merge a pull request.
 
 ## The gate list
 
@@ -123,7 +123,7 @@ Local tests run in the release profile under `cargo nextest`: one build profile 
 
 Set `CARGO_PROFILE_RELEASE_INCREMENTAL=true` for every local cargo command. Measured on 2026-09-25, a one-line edit to `direct.rs` rebuilds in 14 s instead of 42 s; the first build fills the cache in 74 s. The compiler's output is the same, so the manifest and the pins hold. For a claim about the compiler's own speed, build without it, because incremental code runs slower. Clearing the variable alone does not rebuild a target built incrementally (a build then finishes in 0.10 s), so first run `cargo clean --release -p vyrn-frontend -p vyrn-lower -p vyrn-codegen -p vyrn-cli -p vyrn-syntax`.
 
-The short list, from `compiler/`. CI runs all of it; a track runs the local part below:
+The short list, from `compiler/`. CI runs all of it:
 ```
 cargo fmt --all --check
 cargo fmt --manifest-path vyrn-lsp/Cargo.toml --check
@@ -142,8 +142,8 @@ sh ../scripts/check-corpus.sh <main's tree> <out-base>
 sh ../scripts/check-corpus.sh .. <out-head>
 diff -r <out-base> <out-head>
 ```
-A track runs the local part once at the tip: the two fmt lines, the build, the workspace line, the ignored line under `VYRN_PIN=write VYRN_WASM_MANIFEST=write` (read every pin line it moves, and commit it), and the corpus diff, which CI does not run. CI runs the rest on the pull request, on its own runners: `vyrn-play`, the `guardmut` line, the `allocs` lines and the additions below. A track still regenerates and commits `docs/api` after a `std/` change, because CI only checks it. A track runs one of those locally only when it is the slice's licence, such as a measured allocation or speed claim, or when CI failed it. The `allocs` lines build the compiler twice more, and three tracks share two build slots (decided 2026-12-08 by the user).
-The workspace line runs every crate's tests, not only the CLI's: CI does, and a slice that ran `-p vyrn-cli` alone missed 38 failures in `vyrn-frontend` and `vyrn-play` (#545). CI does not run `coredrive`; with one walk it runs unsharded in about 150 s.
+A track gates its tip in CI, not on this machine, because five tracks share two build slots (decided 2026-12-09 by the user). It pushes its branch, runs `gh workflow run ci.yml --ref <branch>`, waits with `gh run watch <id> --exit-status` in the foreground (if the call times out, run it again), reads failures with `gh run view <id> --log-failed`, fixes, and repeats until the run is green. Dispatch `ci.yml` only: `site.yml` on a branch deploys that branch. Locally a track runs the two fmt lines, incremental builds, the tests its change touches, and any measurement that is its licence: the `allocs` lines, `check-speed.sh`, a benchmark, or `guardmut` after it writes or moves a `guard!`. A dispatched run adds two jobs. `pins` runs the workspace line, the ignored line and the LSP suite under `VYRN_PIN=write VYRN_WASM_MANIFEST=write` and uploads every file they rewrote, with `pins.patch`: `gh run download <id> -n pins`, `git apply pins.patch`, read every moved line, and commit it. `corpus` runs the corpus diff against the branch's merge base with main and fails on any moved byte, uploading `corpus-diff`; the report explains each moved line, and the lead decides. A track still regenerates and commits `docs/api` after a `std/` change, because CI only checks it.
+The workspace line runs every crate's tests, not only the CLI's: CI does, and a slice that ran `-p vyrn-cli` alone missed 38 failures in `vyrn-frontend` and `vyrn-play` (#545). Only the `pins` job runs `coredrive` in CI; with one walk it runs unsharded in about 150 s.
 `shapesweep` generates every ownership shape of a store, a read and a removal and runs each accepted one under the free audit on both engines. Measured on 2026-10-08 with other tracks building: 135 s and 144 s on 12 threads, 231 s at the worst load. Its second test generates the fn-value family: four values and a waiting function, `read` or `consume` at each of one to three hops, and sixteen uses by the last holder. Measured on 2026-11-14: 1120 shapes in 109 s alone on 12 threads, and in 205 s beside the other ignored suites. The failures are held to `tests/pins/shapesweep-known.tsv` and `tests/pins/fnsweep-known.tsv`. A failure the list does not name fails the gate. `VYRN_PIN=write` deletes the rows that no longer fail and refuses to add one.
 `verdicts` builds every example to wasm once more, as an oracle build, and fails where a check verdict `vyrn emit-lowered` prints differs from the module's `vyrn:sites` row. Measured on 2026-10-11: 33 s.
 `fnverdicts` judges each function of every root under `examples/`, `std/` and `site/` and holds its trap-free and kernel verdicts to `tests/pins/fn-verdicts.tsv`. Measured on 2026-10-23: 18 s.
@@ -165,9 +165,9 @@ Add what the change touches:
 
 Per commit, run only the build and the census that commit moves; re-pin with `git commit --fixup` and `GIT_SEQUENCE_EDITOR=true git rebase --autosquash <base>`.
 
-A pin is data a gate writes: a file in `compiler/vyrn-cli/tests/pins/`, including the wasm manifest `wasm-sha256.tsv`. Never merge one by hand. `.gitattributes` marks the pin files `merge=pin`, so with `git config merge.pin.driver true` a rebase keeps the current side and does not stop. Then run the gates with `VYRN_PIN=write` and `VYRN_WASM_MANIFEST=write`, read every line the diff moves, and commit it. A new shape is a new file, and conflicts with nothing. A rebase with no code conflict runs the local part once, at the tip.
+A pin is data a gate writes: a file in `compiler/vyrn-cli/tests/pins/`, including the wasm manifest `wasm-sha256.tsv`. Never merge one by hand. `.gitattributes` marks the pin files `merge=pin`, so with `git config merge.pin.driver true` a rebase keeps the current side and does not stop. Then push, take the `pins` artifact of a dispatched run, read every line the diff moves, and commit it. A new shape is a new file, and conflicts with nothing. A rebase with no code conflict reruns CI once, at the tip.
 
-The full list is CI's: every job in `.github/workflows/ci.yml` and `site.yml`. The lead pushes the branch, opens a pull request against main, and merges it with a merge commit when CI is green. A branch built on another opens against that branch and is retargeted when it merges.
+The full list is CI's: every job in `.github/workflows/ci.yml` and `site.yml`, which runs on the pull request. The lead opens a pull request against main, reviews it, and merges it with a merge commit when CI is green. A branch built on another opens against that branch and is retargeted when it merges.
 
 ## Commits and pull requests
 
@@ -252,7 +252,7 @@ Commit bodies and reports:
 4. The gate table is complete and honest.
 5. No comment restates its line; no doc is longer than its item deserves.
 6. The changed prose is grepped for the tells (transition adverbs, praise words, dating words, chat residue, bytes above 0x7F), then read back as a maintainer who rejects performed prose.
-7. The attribution grep prints nothing, the tree is clean, every file is LF, and nothing is pushed.
+7. The attribution grep prints nothing, the tree is clean, every file is LF, and only your own branch is pushed.
 
 ## Changing this file
 
