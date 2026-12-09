@@ -2,7 +2,6 @@ import { Release, releaseRows, fixtureReleaseRows, wholeOf } from "./history"
 import { siteOrigin, releaseUrlOf, isPrerelease } from "./repo"
 import { hrefOf } from "./nav"
 import { escapeHtml } from "./code"
-import { startsWith, contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 export fn feedName() -> String {
@@ -100,12 +99,12 @@ test "the feed is one channel with one item per release" {
     assertEq(feedFault(releaseRows()), "")
     let empty: Array<Release> = []
     assertEq(feedFault(empty), "")
-    assert(contains(feedOf(empty), "None has been published"))
+    assert(feedOf(empty).contains("None has been published"))
     let rows = fixtureReleaseRows()
     assert(rows.length > 0)
     assertEq(feedFault(rows), "")
-    assert(contains(feedOf(rows), "A pre-release, tagged"))
-    assert(!contains(feedOf(rows), "None has been published"))
+    assert(feedOf(rows).contains("A pre-release, tagged"))
+    assert(!feedOf(rows).contains("None has been published"))
 }
 
 test "the feed carries no unescaped markup and no relative link" {
@@ -117,13 +116,13 @@ test "the feed carries no unescaped markup and no relative link" {
 
 fn feedFault(rows: Array<Release>) -> String {
     let xml = feedOf(rows)
-    if !startsWith(xml, "<?xml version=\"1.0\" encoding=\"utf-8\"?>") {
+    if !xml.startsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>") {
         return "no XML declaration first"
     }
     if timesIn(xml, "<rss version=\"2.0\"") != 1 || timesIn(xml, "<channel>") != 1 {
         return "not one RSS 2.0 channel"
     }
-    if !contains(xml, "<atom:link href=\"\{feedUrl()}\" rel=\"self\"") {
+    if !xml.contains("<atom:link href=\"\{feedUrl()}\" rel=\"self\"") {
         return "no self link"
     }
     for r in rows {
@@ -137,7 +136,7 @@ fn feedFault(rows: Array<Release>) -> String {
     if timesIn(xml, "<item>") != rows.length || timesIn(xml, "</item>") != rows.length {
         return "not one item per release"
     }
-    if rows.length > 0 && !contains(xml, "<item>\n<title>\{rows[rows.length - 1].tag}</title>") {
+    if rows.length > 0 && !xml.contains("<item>\n<title>\{rows[rows.length - 1].tag}</title>") {
         return "the newest release is not the first item"
     }
     return ""
@@ -157,11 +156,11 @@ fn linkFault(xml: String, rows: Array<Release>) -> String {
         return "a guid is not an absolute permalink"
     }
     for r in rows {
-        if contains(r.tag, "<") {
+        if r.tag.contains("<") {
             return "\{r.tag} holds markup"
         }
     }
-    if !contains(xml, "<description>Every published Vyrn release") {
+    if !xml.contains("<description>Every published Vyrn release") {
         return "the channel has no description"
     }
     return ""

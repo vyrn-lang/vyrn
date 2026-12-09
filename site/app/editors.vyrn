@@ -1,5 +1,4 @@
 import { blob, installTargets } from "./repo"
-import { startsWith, contains } from "std/strpred"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
@@ -222,7 +221,7 @@ test "every feature names a file and the declaration inside it" {
 
 test "every feature is implemented by the extension or by the server" {
     for f in features() {
-        assert(startsWith(f.path, extensionDir() + "/") || startsWith(f.path, serverDir() + "/"))
+        assert(f.path.startsWith(extensionDir() + "/") || f.path.startsWith(serverDir() + "/"))
     }
 }
 
@@ -239,5 +238,5 @@ test "each step says what it leaves you with" {
 test "the install step teaches the one command repo.vyrn owns" {
     let targets = installTargets()
     assertEq(steps()[0].command, targets[0].cmd)
-    assert(contains(markupString(steps()[0].what), targets[1].cmd))
+    assert(markupString(steps()[0].what).contains(targets[1].cmd))
 }

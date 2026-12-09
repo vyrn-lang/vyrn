@@ -22,7 +22,6 @@
 import { vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDataFormHasParams, vyxDataFormIsLazy } from "std/vyx"
 import { el, empty, Html, Attr } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
-import { endsWith, slice, startsWith } from "std/strpred"
 import { report, reportHere, Severity } from "std/diag"
 import { join } from "std/code"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
@@ -351,7 +350,7 @@ gen fn uiStem(name: String) -> String {
 }
 
 gen fn uiIsDynSeg(s: String) -> Bool {
-    return startsWith(s, "[") && endsWith(s, "]")
+    return s.startsWith("[") && s.endsWith("]")
 }
 
 /// `[id]` -> `id`.
@@ -894,7 +893,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
 
     let loadRet = if hasData { vyxQueryDataType(uiFnRet(iface, "data")) } else { "" }
     let loadKind = if hasLoad {
-        if startsWith(loadRet, "Result<") { "result" } else if startsWith(loadRet, "Validation<") { "validation" } else { "plain" }
+        if loadRet.startsWith("Result<") { "result" } else if loadRet.startsWith("Validation<") { "validation" } else { "plain" }
     } else {
         ""
     }
@@ -965,7 +964,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
     let loadLazy = hasLoad && shape.loadLazy
     let loadHasParams = hasLoad && shape.loadHasParams
     let loadKind = if hasLoad {
-        if startsWith(shape.loadRet, "Result<") { "result" } else if startsWith(shape.loadRet, "Validation<") { "validation" } else { "plain" }
+        if shape.loadRet.startsWith("Result<") { "result" } else if shape.loadRet.startsWith("Validation<") { "validation" } else { "plain" }
     } else {
         ""
     }
@@ -1100,8 +1099,8 @@ gen fn uiScanAll(dir: String, prefix: Array<String>) -> UiScan {
     let mut layouts: Array<UiChrome> = []
     let mut errors: Array<UiChrome> = []
     for name in listed.entries {
-        if endsWith(name, "/") {
-            let bare = slice(name, 0, name.byteLength - 1) ?? panic("uiScanAll: the cut is at the listing's own ASCII `/`")
+        if name.endsWith("/") {
+            let bare = name.slice(0, name.byteLength - 1) ?? panic("uiScanAll: the cut is at the listing's own ASCII `/`")
             let kid = uiScanAll(dir + "/" + bare, uiAppendStr(prefix, bare))
             for e in kid.errs {
                 scanErrs.push(e.copy())
@@ -1115,11 +1114,11 @@ gen fn uiScanAll(dir: String, prefix: Array<String>) -> UiScan {
             for e in kid.errors {
                 errors.push(e.copy())
             }
-        } else if endsWith(name, ".vyrn") {
+        } else if name.endsWith(".vyrn") {
             let st = uiStem(name)
             let modPath = dir + "/" + st
             pages.push(uiInspectPage(modPath, uiRouteSegsFor(prefix, st), prefix))
-        } else if endsWith(name, ".vyx") {
+        } else if name.endsWith(".vyx") {
             let nb = bytes(name)
             let st = uiSliceStr(nb, 0, nb.length - 4)
             let modPath = dir + "/" + st

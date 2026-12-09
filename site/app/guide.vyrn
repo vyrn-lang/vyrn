@@ -25,7 +25,6 @@ import * as gTests from "../guide/tests"
 import * as gText from "../guide/text"
 import * as gValidated from "../guide/validated"
 import { base64Encode } from "std/codecs"
-import { startsWith, contains } from "std/strpred"
 import { escapeHtml, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
 import { blurbFrom, stripTags } from "./meta"
@@ -768,7 +767,7 @@ test "section prose is HTML, so it writes code as <code> and never as a backtick
     for c in chapters() {
         for s in c.sections {
             for p in s.prose {
-                assert(!contains(outsideCode(p), "`"))
+                assert(!outsideCode(p).contains("`"))
             }
         }
     }
@@ -831,7 +830,7 @@ test "a playground link is base64url of the source, with no padding" {
     for id in guideBlocks() {
         let href = blockOf(id).play
         if href.byteLength > 0 {
-            assert(startsWith(href, "/play.html#c="))
+            assert(href.startsWith("/play.html#c="))
             let code = href.substring(13, href.byteLength)
             assert(code.byteLength > 0)
             for b in bytes(code) {
@@ -867,7 +866,7 @@ test "an export a program in the book imports or calls carries that program" {
     assert(d.block.byteLength > 0)
     assert(d.chapter.byteLength > 0)
     assert(d.section.byteLength > 0)
-    assert(startsWith(d.play, "/play.html#c="))
+    assert(d.play.startsWith("/play.html#c="))
     assert(demoFor("strings", "String.join").block.byteLength > 0)
     assert(demoFor("arrays", "Array.map").block.byteLength > 0)
     assertEq(demoFor("strings", "String.editDistance").block, "")

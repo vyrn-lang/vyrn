@@ -14,7 +14,6 @@
 /// No callbacks, webhooks or auth schemes.
 
 import { importBlock, procImports } from "std/imports"
-import { endsWith } from "std/strpred"
 import { assertEq } from "std/assert"
 
 /// The module base name of a specifier, for `info.title` (`"./contract"` =>
@@ -36,7 +35,7 @@ fn oaBaseName(spec: String) -> String {
         j = j + 1
     }
     let name = String.fromBytesOr(seg, spec)
-    if endsWith(name, ".vyrn") {
+    if name.endsWith(".vyrn") {
         let nb = bytes(name)
         let mut trimmed: Array<UInt8> = []
         let mut k = 0

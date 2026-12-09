@@ -19,7 +19,6 @@
 
 import { Json, JsonField, JsonReader, emit, emitPretty, jsonEq } from "std/json"
 import { fnv1aStr } from "std/hash"
-import { slice } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 /// The deepest nesting the reader accepts. Past the engine's call cap the
@@ -226,7 +225,7 @@ export fn readJsonString(p: modify JsonReader) -> String {
         let b = peek(p)
         // Every escape adds a byte, so an empty `out` means none came before.
         if b == '"' && out.length == 0 {
-            let run = slice(p.src, from, p.pos)
+            let run = p.src.slice(from, p.pos)
             step(p) // closing "
             return match run {
                 Ok(v) => v,

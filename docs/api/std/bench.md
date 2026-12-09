@@ -37,14 +37,6 @@ fn formatDuration(ns: Int64) -> String
 A nanosecond duration in human units: `ns` below one microsecond, then
 microseconds, `ms` or `s` with two fractional digits.
 
-## padRight
-
-```vyrn
-fn padRight(s: String, width: Int64) -> String
-```
-
-Right-pads `s` with spaces to `width` bytes; never truncates.
-
 ## BenchResult
 
 ```vyrn

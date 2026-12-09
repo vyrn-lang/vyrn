@@ -1,6 +1,5 @@
 import { apiDocs } from "./apidoc"
 import { docModules, docLanguages, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
-import { startsWith } from "std/strpred"
 import { hrefOf } from "./nav"
 import { blob } from "./repo"
 import { blurbFrom } from "./meta"
@@ -22,7 +21,7 @@ export fn apiModules() -> Array<ApiModule> {
 export type ApiGroup = { name: String, modules: Array<ApiModule>, icon: String }
 
 fn groupOf(m: String) -> String {
-    let text = ["strings", "strpred", "text", "scan", "codecs", "hash", "num"]
+    let text = ["strings", "text", "scan", "codecs", "hash", "num"]
     let data = ["json", "jsonread", "jsondec", "von", "arrays", "math", "slots", "stream", "storage", "random", "symbolmap"]
     let web = ["http", "rpc", "connect", "openapi", "graphql", "html", "ui", "vyx", "vyx-hints", "tw", "icons", "i18n"]
     for n in text {
@@ -152,7 +151,7 @@ test "a member of an inherent impl block is an entry named T.f" {
             names.push(e.name.copy())
         }
     }
-    for want in ["toHex", "String.join", "String.trim", "Array.map", "Array.includes", "Int64.parse"] {
+    for want in ["String.toHex", "String.join", "String.trim", "Array.map", "Array.includes", "Int64.parse"] {
         assert(names.includes(want))
     }
 }
@@ -180,7 +179,7 @@ test "the reference covers the modules it lists and nothing else" {
 
 test "a summary does not repeat the module's own name" {
     for m in apiModules() {
-        assert(!startsWith(m.summary, "std/"))
+        assert(!m.summary.startsWith("std/"))
     }
 }
 
