@@ -1,4 +1,3 @@
-import { startsWith, endsWith, contains } from "std/strpred"
 import { escapeHtml } from "./code"
 import { highlightSrc, lineStarts } from "./hl"
 import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
@@ -48,7 +47,7 @@ fn trimTail(s: String) -> String {
     let mut done = false
     while keep > 0 && !done {
         let last = all[keep - 1].trim()
-        if last.byteLength > 0 && !startsWith(last, "//") {
+        if last.byteLength > 0 && !last.startsWith("//") {
             done = true
         } else {
             keep = keep - 1
@@ -258,7 +257,7 @@ gen fn blockHtml(kind: String, rows: Array<String>) -> String {
         for row in rows {
             let mut inner = row.trimEnd()
             let core = inner.trim()
-            if core.byteLength > 1 && startsWith(core, "`") && endsWith(core, "`") {
+            if core.byteLength > 1 && core.startsWith("`") && core.endsWith("`") {
                 let lead = inner.substring(0, inner.byteLength - core.byteLength)
                 inner = lead + core.substring(1, core.byteLength - 1)
             }
@@ -308,7 +307,7 @@ gen fn proseHtml(doc: String) -> String {
             i = i + 3
             continue
         }
-        if startsWith(flat, "```") {
+        if flat.startsWith("```") {
             if fenced {
                 out = out + blockHtml("code", rows)
                 rows = []
@@ -325,7 +324,7 @@ gen fn proseHtml(doc: String) -> String {
             out = out + blockHtml(kind, rows)
             rows = []
             kind = ""
-        } else if startsWith(flat, "- ") {
+        } else if flat.startsWith("- ") {
             if kind != "list" {
                 out = out + blockHtml(kind, rows)
                 rows = []
@@ -334,7 +333,7 @@ gen fn proseHtml(doc: String) -> String {
             rows.push(flat.substring(2, flat.byteLength))
         } else if kind == "list" {
             rows[rows.length - 1] = rows[rows.length - 1] + " " + flat
-        } else if indentOf(line) >= 2 && (kind != "para" || endsWith(rows[rows.length - 1], ":")) {
+        } else if indentOf(line) >= 2 && (kind != "para" || rows[rows.length - 1].endsWith(":")) {
             if kind != "code" {
                 out = out + blockHtml(kind, rows)
                 rows = []
@@ -381,7 +380,7 @@ fn linked(html: String, names: Array<String>) -> String {
             Some(e) => e,
             None => 0 - 1,
         }
-        if ends < 0 || contains(p.substring(0, ends), "<") || startsWith(p.substring(ends + 8, p.byteLength), "(") {
+        if ends < 0 || p.substring(0, ends).contains("<") || p.substring(ends + 8, p.byteLength).startsWith("(") {
             out = out + "[<code>" + p
         } else {
             let name = p.substring(0, ends)

@@ -1,10 +1,10 @@
-//! The string tier: `std/strpred` writes `contains`, `startsWith`, `endsWith`,
-//! `slice` and `byteLength` as Vyrn on the byte view.
+//! The string tier: `std/strings` writes `contains`, `startsWith`, `endsWith` and
+//! `slice` as Vyrn on the byte view.
 //!
-//! The first four route into the module, so the example's rows are literals: a live
+//! The four route into the module, so the example's rows are literals: a live
 //! oracle would compare a function with itself. `byteLength` stays a builtin because
 //! it folds at compile time inside refinement predicates, so the example checks it
-//! against the Vyrn version. The example's output is in the fixture corpus; this
+//! against the length of `bytes(s)`. The example's output is in the fixture corpus; this
 //! file runs its `test` blocks, which the fixture corpus does not.
 
 use std::path::{Path, PathBuf};
@@ -58,35 +58,35 @@ fn substring_names_the_offset_it_refused() {
             "hello",
             "3",
             "2",
-            "error: substring: byte offset 2 is out of range for a String of 5 bytes (std/strings.vyrn:75)",
+            "error: substring: byte offset 2 is out of range for a String of 5 bytes (std/strings.vyrn:195)",
         ),
         (
             "oob_end_past_len",
             "hello",
             "0",
             "6",
-            "error: substring: byte offset 6 is out of range for a String of 5 bytes (std/strings.vyrn:75)",
+            "error: substring: byte offset 6 is out of range for a String of 5 bytes (std/strings.vyrn:195)",
         ),
         (
             "oob_negative_start",
             "hello",
             "-1",
             "2",
-            "error: substring: byte offset -1 is out of range for a String of 5 bytes (std/strings.vyrn:75)",
+            "error: substring: byte offset -1 is out of range for a String of 5 bytes (std/strings.vyrn:195)",
         ),
         (
             "split_end_in_2byte",
             "héllo",
             "0",
             "2",
-            "error: substring: byte offset 2 is inside a multi-byte UTF-8 character (std/strings.vyrn:78)",
+            "error: substring: byte offset 2 is inside a multi-byte UTF-8 character (std/strings.vyrn:198)",
         ),
         (
             "split_both_in_3byte",
             "日本語",
             "1",
             "2",
-            "error: substring: byte offset 1 is inside a multi-byte UTF-8 character (std/strings.vyrn:78)",
+            "error: substring: byte offset 1 is inside a multi-byte UTF-8 character (std/strings.vyrn:198)",
         ),
     ] {
         let path = dir.join(format!("{name}.vyrn"));

@@ -19,7 +19,6 @@ bench	minOf
 bench	mean
 bench	median
 bench	formatDuration
-bench	padRight
 bench	benchMeasure
 bench	benchOne
 bench	benchJson
@@ -437,6 +436,10 @@ slots	count
 slots	capacity
 slots	handles
 storage	writeAtomic
+strbytes	skipTable
+strbytes	findPlain	from: value >= 0
+strbytes	worthPreparing
+strbytes	findSkipping	from: value >= 0	skip: value.length >= 256
 stream	cursorGet
 stream	cursorSet
 stream	unfold
@@ -445,17 +448,7 @@ stream	filter
 stream	take
 stream	merge
 stream	Stream.close
-strings	toHex
 strings	String.bytes	-> value.length == self.byteLength
-strpred	byteLengthV
-strpred	startsWith
-strpred	endsWith
-strpred	skipTable
-strpred	findPlain	from: value >= 0
-strpred	worthPreparing
-strpred	findSkipping	from: value >= 0	skip: value.length >= 256
-strpred	contains
-strpred	slice
 sum	sum
 symbolmap	symbol
 symbolmap	strField
@@ -489,7 +482,6 @@ task	cancelGroup
 text	decodeUtf8
 text	utf8Width	i: value >= 0	i: value < b.length
 text	stringFault
-text	chars
 text	lineAt
 text	colAt
 text	showCps

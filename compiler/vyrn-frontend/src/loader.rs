@@ -1213,11 +1213,15 @@ pub const MEM_SPEC: &str = "std/mem";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// reads, and `std/map`, a home that exports nothing. Listings for readers (`vyrn doc --std`, the site's
+/// reads, `std/map`, a home that exports nothing, and `std/strbytes`, the byte
+/// scans only `std/strings` imports. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
-    matches!(spec, MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/map")
+    matches!(
+        spec,
+        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/map" | "std/strbytes"
+    )
 }
 
 /// Returns the one std module that exports the function `name` to every

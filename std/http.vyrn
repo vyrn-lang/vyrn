@@ -23,7 +23,6 @@
 import { Json, JsonField, copyJson, emit } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
-import { toHex } from "std/strings"
 import { fnv1aStr, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
 import { join } from "std/code"
@@ -39,7 +38,6 @@ import { validateContract } from "std/rpc"
 // A projection re-exports each procedure under the declaration's own name; the
 // symbol map is the only record that the two are one, which a rename needs.
 import { Symbol, symbol, symbolMapFn } from "std/symbolmap"
-import { endsWith, startsWith } from "std/strpred"
 import { panic, assert, assertEq } from "std/assert"
 
 /// What a mounted route runs: the request and the placeholder bindings. `None`
@@ -143,7 +141,7 @@ fn httpTidy(pattern: String) -> String {
     if pattern == "" {
         return "/"
     }
-    if endsWith(pattern, "/") && pattern != "/" {
+    if pattern.endsWith("/") && pattern != "/" {
         return pattern.substring(0, pattern.byteLength - 1)
     }
     return pattern.copy()
@@ -702,7 +700,7 @@ fn httpHeaders(base: Map<String, String>, r: Route, tag: String, stamp: String, 
 
 /// The strong validator; see `etag`.
 fn httpEtag(contentType: String, body: String) -> String {
-    return "\"" + toHex(fnv1aStr(contentType + "\n" + body)) + "\""
+    return "\"" + String.toHex(fnv1aStr(contentType + "\n" + body)) + "\""
 }
 
 /// Whether the request already holds this answer. When `If-None-Match` is
@@ -743,7 +741,7 @@ fn httpAnyMatch(field: String, tag: String) -> Bool {
 }
 
 fn httpUnweak(t: String) -> String {
-    return if startsWith(t, "W/") { t.substring(2, t.byteLength) } else { t.copy() }
+    return if t.startsWith("W/") { t.substring(2, t.byteLength) } else { t.copy() }
 }
 
 /// A 200 whose `Err(why)` the route calls an absence becomes a 404.
@@ -887,7 +885,7 @@ fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
     }
     let path = httpPathOnly(req.path)
     if r.prefix {
-        let under = r.pattern == "/" || path == r.pattern || startsWith(path, r.pattern + "/")
+        let under = r.pattern == "/" || path == r.pattern || path.startsWith(r.pattern + "/")
         return if under { Some([:]) } else { None }
     }
     let pat = r.pattern.split("/")
@@ -936,7 +934,7 @@ fn httpPathOnly(path: String) -> String {
 }
 
 fn httpIsPlaceholder(seg: String) -> Bool {
-    return startsWith(seg, "{") && endsWith(seg, "}")
+    return seg.startsWith("{") && seg.endsWith("}")
 }
 
 fn httpPlaceholderName(seg: String) -> String {
@@ -1063,7 +1061,7 @@ fn httpSubsumes(a: Route, b: Route) -> Bool {
         return false
     }
     if a.prefix {
-        return a.pattern == "/" || b.pattern == a.pattern || startsWith(b.pattern, a.pattern + "/")
+        return a.pattern == "/" || b.pattern == a.pattern || b.pattern.startsWith(a.pattern + "/")
     }
     if b.prefix {
         return false
@@ -1185,7 +1183,7 @@ gen fn httpIsNumeric(n: TypeNode, iface: ModuleInterface) -> Bool {
 }
 
 fn httpIsNumericBase(spelling: String) -> Bool {
-    return startsWith(spelling, "Int") || startsWith(spelling, "UInt") || startsWith(spelling, "Float")
+    return spelling.startsWith("Int") || spelling.startsWith("UInt") || spelling.startsWith("Float")
 }
 
 fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {

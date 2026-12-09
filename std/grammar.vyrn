@@ -7,7 +7,6 @@
 /// the line, after an optional `nest`.
 
 import { syntax } from "std/syntax"
-import { startsWith } from "std/strpred"
 import * as format from syntax("./syntax.syntax")
 import { assertEq } from "std/assert"
 
@@ -20,7 +19,7 @@ fn grammarIsName(b: UInt8) -> Bool {
 export to "./grammar.editor" fn grammarHead(l: String) -> String {
     let b = bytes(l)
     let mut s = 0
-    if startsWith(l, "nest ") {
+    if l.startsWith("nest ") {
         s = 5
     }
     let mut e = s

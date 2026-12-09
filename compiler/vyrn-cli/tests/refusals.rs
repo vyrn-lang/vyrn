@@ -648,7 +648,7 @@ fn census() -> Vec<Row> {
         row(
             "r95_an_import_of_a_name_another_module_defines.vyrn",
             "an import names a declaration of the module it imports from",
-            "`toHex` is not defined in `std/arrays` (it lives in `std/strings`)",
+            "`panic` is not defined in `std/arrays` (it lives in `std/assert`)",
             Kernel::Elsewhere,
         ),
         row(
@@ -3174,12 +3174,12 @@ fn a_std_function_with_a_result_clause_may_not_go() {
 fn a_std_parameter_clause_may_not_strengthen() {
     let from = "from: Int64 where value >= 0) -> Option<Int64> {";
     let to = "from: Int64 where value >= 0 && value < 9) -> Option<Int64> {";
-    let std = EditedStd::new("law-requires", "strpred", from, to);
-    let (ok, err) = std.run(&["check", "std/strpred.vyrn"]);
+    let std = EditedStd::new("law-requires", "strbytes", from, to);
+    let (ok, err) = std.run(&["check", "std/strbytes.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/strpred.vyrn:80:0: `findPlain` requires `value < 9` of `from`, which `laws.lock` \
+        "std/strbytes.vyrn:38:0: `findPlain` requires `value < 9` of `from`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );

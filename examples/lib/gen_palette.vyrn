@@ -8,7 +8,6 @@
 /// A `gen fn` is comptime-pure: it may read (mediated `readFile`/`listDir`) but
 /// not write, use module state, or call an `extern`.
 
-import { chars } from "std/text"
 import { readFile, listDir } from "std/fs"
 
 export gen fn palette(dir: String) -> Code {
@@ -19,7 +18,7 @@ export gen fn palette(dir: String) -> Code {
         Err(e) => "",
     }
     let mut commas = 0
-    for c in chars(csv) {
+    for c in csv.chars() {
         if c == 44 {
             commas = commas + 1
         }

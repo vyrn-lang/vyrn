@@ -1,0 +1,90 @@
+/// The substring searches `std/strings` runs on the byte view (`s[i]`,
+/// `s.byteLength`). Only `std/strings` imports this module, and it calls no
+/// String method, so the home of `String` imports it with no cycle.
+///
+/// Offsets and lengths are bytes. A found offset lies on a character boundary
+/// when the needle is valid UTF-8, because the needle starts with an ASCII or a
+/// lead byte.
+
+import { assertEq } from "std/assert"
+
+/// Boyer-Moore-Horspool's bad-character table for `needle`: for each byte, how
+/// far a window may jump when it ends on that byte. A plain `Array`, not a
+/// record: a field read per byte costs the interpreter measurably, and an
+/// array argument is shared copy-on-write.
+export fn skipTable(needle: String, haystackBytes: Int64) -> Array<UInt32> {
+    // A jump past `UInt32`'s range is clamped, not wrapped: a shorter jump
+    // stays correct, and a wrapped one could be 0 and never advance.
+    let nl = needle.byteLength
+    let top = if nl > 4294967295 { 4294967295 } else { nl }
+    let mut skip: Array<UInt32> = []
+    let mut k = 0
+    while k < 256 {
+        skip.push(UInt32(top))
+        k = k + 1
+    }
+    let mut j = 0
+    while j < nl - 1 {
+        let d = nl - 1 - j
+        skip[Int64(needle[j])] = UInt32(if d < top { d } else { top })
+        j = j + 1
+    }
+    return skip
+}
+
+/// The first occurrence of `needle` at or after `from`, or `None`. A found
+/// offset is at most `s.byteLength - needle.byteLength`, so an empty needle
+/// occurs at `from` only when `from <= s.byteLength`. O(n*m).
+export fn findPlain(s: String, needle: String, from: Int64 where value >= 0) -> Option<Int64> {
+    let n = s.byteLength
+    let nl = needle.byteLength
+    let mut i = from
+    while i <= n - nl {
+        let mut j = 0
+        while j < nl && s[i + j] == needle[j] {
+            j = j + 1
+        }
+        if j == nl {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+/// Whether a table for `needle` pays over a haystack of that size. Callers ask
+/// before building the table: `std/vyx` calls `contains` on short strings
+/// millions of times, and an allocation per call cost it about 10%.
+export fn worthPreparing(needle: String, haystackBytes: Int64) -> Bool {
+    return needle.byteLength >= 2 && haystackBytes >= 512
+}
+
+/// [`findPlain`] with a table from [`skipTable`]: it compares from the end of
+/// the window and, on a mismatch, skips by the table entry for the window's
+/// last byte, so it visits about `n / m` positions.
+export fn findSkipping(s: String, needle: String, from: Int64 where value >= 0, skip: Array<UInt32> where value.length >= 256) -> Option<Int64> {
+    let n = s.byteLength
+    let nl = needle.byteLength
+    // The window's last byte is `s[i + nl - 1]`, so an empty needle has none.
+    if nl == 0 {
+        return findPlain(s, needle, from)
+    }
+    let mut i = from
+    while i <= n - nl {
+        let mut q = nl - 1
+        while q >= 0 && s[i + q] == needle[q] {
+            q = q - 1
+        }
+        if q < 0 {
+            return Some(i)
+        }
+        i = i + Int64(skip[Int64(s[i + nl - 1])])
+    }
+    return None
+}
+
+test "an empty needle occurs at an offset up to the length and nowhere past it" {
+    assertEq(findPlain("ab", "", 2) ?? 0 - 1, 2)
+    assertEq(findPlain("ab", "", 3) ?? 0 - 1, 0 - 1)
+    assertEq(findSkipping("ab", "", 3, skipTable("", 2)) ?? 0 - 1, 0 - 1)
+}

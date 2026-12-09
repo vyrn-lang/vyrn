@@ -1,4 +1,3 @@
-import { startsWith, endsWith, contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 export type PageMeta = { path: String, title: String, blurb: String }
@@ -58,7 +57,7 @@ export fn blurbFrom(markup: String, tail: String) -> String {
 fn withoutDanglingJoiner(text: String) -> String {
     let mut out = text.trimEnd()
     while out.byteLength > 0 {
-        if endsWith(out, "—") {
+        if out.endsWith("—") {
             out = out.substring(0, out.byteLength - 3).trimEnd()
         } else if out[out.byteLength - 1] == ',' || out[out.byteLength - 1] == ';' || out[out.byteLength - 1] == ':' {
             out = out.substring(0, out.byteLength - 1).trimEnd()
@@ -137,7 +136,7 @@ test "every row is a consumer path with a sentence on it" {
     let all = pageMetas()
     assertEq(all.length, 13)
     for m in all {
-        assert(startsWith(m.path, "/"))
+        assert(m.path.startsWith("/"))
         assert(m.title.byteLength > 0)
         assert(m.blurb.byteLength > 50)
         assert(m.blurb.byteLength <= blurbLimit())
@@ -180,14 +179,14 @@ test "a long sentence is cut where a reader would stop, not where the byte count
     let cut = blurbFrom(three, "")
     assert(cut.byteLength <= blurbLimit())
     assertEq(cut[cut.byteLength - 1], '.')
-    assert(!contains(cut, "None of them"))
+    assert(!cut.contains("None of them"))
     let short = "One binary. vyrn run needs nothing else on your machine, vyrn build writes a native binary, and every other task — tests, benchmarks, formatting, documents — is a subcommand"
     let fallback = blurbFrom(short, "")
     assert(fallback.byteLength > blurbLimit() - 20)
     assert(fallback.byteLength <= blurbLimit())
-    assert(endsWith(fallback, "…"))
+    assert(fallback.endsWith("…"))
     let stem = fallback.substring(0, fallback.byteLength - 3)
-    assert(contains(short, stem))
+    assert(short.contains(stem))
     assert(stem[stem.byteLength - 1] != ' ')
     assert(stem[stem.byteLength - 1] != ',')
     assertEq(withoutDanglingJoiner("every other task — tests, docs —"), "every other task — tests, docs")
@@ -198,8 +197,8 @@ test "the tail survives the cut, because it is the fact the prose does not carry
     let long = "std/symbolmap — the shared shape of a generated module&#39;s symbol map: for each exported symbol, the source declaration it stands for, plus any derived facts."
     let out = blurbFrom(long, " 5 exports.")
     assert(out.byteLength <= blurbLimit())
-    assert(endsWith(out, " 5 exports."))
-    assert(contains(out, "module's symbol map"))
+    assert(out.endsWith(" 5 exports."))
+    assert(out.contains("module's symbol map"))
 }
 
 test "a tag is removed and not escaped" {

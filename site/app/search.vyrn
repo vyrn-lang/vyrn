@@ -5,7 +5,6 @@ import { packages, packageHref } from "./packages"
 import { pageMetas, stripTags, decodeEntities } from "./meta"
 import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
 import { hrefOf } from "./nav"
-import { startsWith, contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 /// One-byte keys keep the index small; `widgets.js` is the only reader.
@@ -125,11 +124,11 @@ test "no row is empty, and no row points at nothing" {
         assert(r.t.byteLength > 0)
         assert(r.u.byteLength > 0)
         assertEq(r.u[0], '/')
-        assert(!contains(r.d, "&lt;") && !contains(r.d, "&amp;"))
-        assert(!contains(r.d, "\n"))
+        assert(!r.d.contains("&lt;") && !r.d.contains("&amp;"))
+        assert(!r.d.contains("\n"))
         assert(r.d.byteLength <= 160)
         if r.s == "Reference" {
-            assert(!contains(r.u, "#"))
+            assert(!r.u.contains("#"))
         }
     }
 }
@@ -138,8 +137,8 @@ test "the index is one JSON array the overlay can read" {
     let json = indexJsonOf(rows())
     assertEq(json[0], '[')
     assertEq(json[json.byteLength - 1], ']')
-    assert(!contains(json, "\n"))
-    assert(startsWith(json, "[{\"s\":\"Docs\",\"t\":\""))
+    assert(!json.contains("\n"))
+    assert(json.startsWith("[{\"s\":\"Docs\",\"t\":\""))
     assert(json.byteLength > 20000)
-    assert(!contains(json, "/backstage"))
+    assert(!json.contains("/backstage"))
 }

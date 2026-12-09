@@ -1566,14 +1566,14 @@ fn a_bound_by_a_difference_of_lengths_keeps_the_counter_exact() {
     );
 }
 
-/// `std/strpred`'s `findSkipping` states `from >= 0` and a table of at least
+/// `std/strbytes`'s `findSkipping` states `from >= 0` and a table of at least
 /// 256 entries, so its reads are proved: an entry is a `UInt32`, so the step
 /// `i + entry` is exact and keeps `i >= 0`. A call the caller's facts do not
 /// show keeps its clause check and traps there: a short table, a negative
 /// start, and a table a callee shortened through `modify`.
 #[test]
 fn a_skip_table_clause_proves_find_skippings_reads() {
-    let src = "import { findSkipping, skipTable } from \"std/strpred\"
+    let src = "import { findSkipping, skipTable } from \"std/strbytes\"
 fn shorten(t: modify Array<UInt32>) {
     t.clear()
 }

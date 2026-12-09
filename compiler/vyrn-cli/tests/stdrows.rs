@@ -139,10 +139,10 @@ fn an_entry_whose_import_changed_is_written_again() {
     assert_eq!(first.0, Some(0), "{}", first.1);
     let before = t.entries("rows-");
     assert!(!before.is_empty(), "the check wrote no entry");
-    // `std/strings` imports `std/strpred`, so its entry records that file.
-    let strpred = t.std.join("strpred.vyrn");
-    let text = std::fs::read_to_string(&strpred).expect("read strpred");
-    std::fs::write(&strpred, format!("{text}\n// an edit\n")).expect("edit strpred");
+    // `std/strings` imports `std/strbytes`, so its entry records that file.
+    let strbytes = t.std.join("strbytes.vyrn");
+    let text = std::fs::read_to_string(&strbytes).expect("read strbytes");
+    std::fs::write(&strbytes, format!("{text}\n// an edit\n")).expect("edit strbytes");
     assert_eq!(t.check(false), first, "the verdict moved with the entry");
     let after = t.entries("rows-");
     let rewritten = (before.iter())
@@ -150,7 +150,7 @@ fn an_entry_whose_import_changed_is_written_again() {
         .count();
     assert!(
         rewritten > 0,
-        "no entry that records std/strpred was written again"
+        "no entry that records std/strbytes was written again"
     );
 }
 

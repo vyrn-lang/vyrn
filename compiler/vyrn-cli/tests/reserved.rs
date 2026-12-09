@@ -43,7 +43,7 @@ fn a_reserved_top_level_name_is_reported_once_at_its_declaration() {
             "`{name}`: first diagnostic should name it reserved, got:\n{got}"
         );
         assert!(
-            !got.contains("std/num.vyrn") && !got.contains("std/strpred.vyrn"),
+            !got.contains("std/num.vyrn") && !got.contains("std/strings.vyrn"),
             "`{name}`: diagnostics must stay in the user's file, got:\n{got}"
         );
         // One cascade is correct: the call resolves to the builtin, whose arity

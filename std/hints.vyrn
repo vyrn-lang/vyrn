@@ -41,7 +41,6 @@ import { report, Severity } from "std/diag"
 import { Json, copyJson, emit } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, tagOf } from "std/jsondec"
-import { contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 /// Per-code severity overrides, as parallel arrays (a code and its level word).
@@ -372,10 +371,10 @@ test "a configured level wins over the rule's default" {
 }
 
 test "a malformed config is refused, never a silent no-op" {
-    assert(contains(refusal("{\"hints\": {,}}"), "line 1"))
-    assert(contains(refusal("{\"hints\": {\"a/b\": \"loud\"}}"), "`hints.a/b` is \"loud\""))
-    assert(contains(refusal("{\"hints\": {\"a/b\": 1}}"), "a level is `off`"))
-    assert(contains(refusal("{\"hints\": [1]}"), "not an object of rule levels"))
+    assert(refusal("{\"hints\": {,}}").contains("line 1"))
+    assert(refusal("{\"hints\": {\"a/b\": \"loud\"}}").contains("`hints.a/b` is \"loud\""))
+    assert(refusal("{\"hints\": {\"a/b\": 1}}").contains("a level is `off`"))
+    assert(refusal("{\"hints\": [1]}").contains("not an object of rule levels"))
 }
 
 /// The text of the one report `p` lets `code` at `line`, `col` earn in `src`,

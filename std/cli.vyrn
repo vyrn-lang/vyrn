@@ -38,7 +38,6 @@
 /// Inspect the synthesized module with:  vyrn emit-gen <file>
 
 import { join } from "std/code"
-import { endsWith, startsWith } from "std/strpred"
 import { panic, assert, assertEq } from "std/assert"
 
 /// One declared option, as the generated spec describes it to the walk.
@@ -100,7 +99,7 @@ export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRe
             free.push(tok.copy())
         } else if tok == "--" {
             flagsEnd = true
-        } else if startsWith(tok, "-") && tok != "-" {
+        } else if tok.startsWith("-") && tok != "-" {
             let mut name = tok.copy()
             let mut inlineValue = ""
             let mut inlined = false
