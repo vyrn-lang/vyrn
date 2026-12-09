@@ -340,6 +340,31 @@ fn corpus_edits_recheck_as_a_fresh_check() {
     }
 }
 
+/// A line put above every body moves no body's text, so each is replayed
+/// with its lines moved, except one whose check refused, because a sentence
+/// may name a line.
+#[test]
+#[ignore = "walks corpus programs; in the gate list"]
+fn a_moved_body_is_replayed_on_its_new_lines() {
+    let (path, text) = program("site/export.vyrn");
+    let refused = format!("{text}{ADDED}{TEST_BAD}");
+    let steps = [
+        (text.clone(), false),
+        (format!("\n{text}"), false),
+        (refused.clone(), true),
+        (format!("\n\n{refused}"), true),
+    ];
+    let steps = steps.into_iter().map(|(root, refused)| Edit {
+        what: "move every line",
+        root,
+        overlays: HashMap::new(),
+        refused,
+    });
+    let rechecked = replay(&path, steps.collect());
+    assert_eq!(rechecked[1].0, 0, "the moved program: {:?}", rechecked[1]);
+    assert_eq!(rechecked[3].0, 1, "the moved refusal: {:?}", rechecked[3]);
+}
+
 /// A generator's input is an open buffer the root does not name. Its edit
 /// changes what the generator writes, so the edit checks a body again.
 #[test]

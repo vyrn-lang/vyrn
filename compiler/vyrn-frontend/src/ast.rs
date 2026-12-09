@@ -276,36 +276,93 @@ impl std::fmt::Debug for Id {
 /// and the value of every `doc` field outside a string literal left out.
 /// With [`Id`]'s text, two trees that differ only in where they sit or in
 /// their doc comments print alike, so a fingerprint over it keys what a check
-/// reads. The AST has no `char` field, so a `"` always opens or closes a
-/// literal; a `doc` value is `None` or `Some("..")`, so it ends at the next
-/// `,` or `}` outside one.
+/// reads.
 pub fn unplaced(x: &impl std::fmt::Debug) -> String {
-    let s = format!("{x:?}");
-    let mut out = String::with_capacity(s.len());
-    let (mut quoted, mut escaped, mut position, mut doc) = (false, false, false, false);
-    for c in s.chars() {
-        if position && c.is_ascii_digit() {
-            continue;
-        }
-        position = false;
-        let open = !quoted;
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            _ => {}
-        }
-        if doc && !(open && matches!(c, ',' | '}')) {
-            continue;
-        }
-        doc = false;
-        out.push(c);
-        if c == ' ' && open {
-            position = out.ends_with(" line: ") || out.ends_with(" col: ");
-            doc = out.ends_with(" doc: ");
+    use std::fmt::Write as _;
+    let mut w = Unplaced::new(String::new(), None);
+    let _ = write!(w, "{x:?}");
+    w.out
+}
+
+/// A writer that passes the `{:?}` text of a tree to `out` with the value of
+/// every `doc` field outside a string literal left out, and the number of
+/// every `line` field written less `base`, or with `base` `None` left out
+/// with every `col` number. Two trees that differ only in their doc comments
+/// and in which line they start on write alike under their first lines. The
+/// AST has no `char` field, so a `"` always opens or closes a literal; a
+/// `doc` value is `None` or `Some("..")`, so it ends at the next `,` or `}`
+/// outside one; and the text ends in no number.
+pub(crate) struct Unplaced<W> {
+    out: W,
+    base: Option<usize>,
+    quoted: bool,
+    escaped: bool,
+    doc: bool,
+    /// The `line` (`true`) or `col` number being read, and its digits so far.
+    number: Option<(bool, usize)>,
+    /// The last eight bytes written, the newest lowest; a byte past ASCII is
+    /// `0xFF`.
+    tail: u64,
+}
+
+impl<W: std::fmt::Write> Unplaced<W> {
+    pub(crate) fn new(out: W, base: Option<usize>) -> Unplaced<W> {
+        Unplaced {
+            out,
+            base,
+            quoted: false,
+            escaped: false,
+            doc: false,
+            number: None,
+            tail: 0,
         }
     }
-    out
+
+    fn ends(&self, s: &[u8]) -> bool {
+        let packed = s.iter().fold(0u64, |t, b| t << 8 | *b as u64);
+        self.tail & (u64::MAX >> (64 - 8 * s.len())) == packed
+    }
+}
+
+impl<W: std::fmt::Write> std::fmt::Write for Unplaced<W> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        for c in s.chars() {
+            if let Some((line, n)) = &mut self.number {
+                if let Some(d) = c.to_digit(10) {
+                    *n = *n * 10 + d as usize;
+                    continue;
+                }
+                match (*line, self.base) {
+                    (true, Some(b)) => write!(self.out, "{}", n.wrapping_sub(b))?,
+                    (false, Some(_)) => write!(self.out, "{n}")?,
+                    (_, None) => {}
+                }
+                self.number = None;
+            }
+            let open = !self.quoted;
+            match c {
+                _ if self.escaped => self.escaped = false,
+                '\\' if self.quoted => self.escaped = true,
+                '"' => self.quoted = !self.quoted,
+                _ => {}
+            }
+            if self.doc && !(open && matches!(c, ',' | '}')) {
+                continue;
+            }
+            self.doc = false;
+            self.out.write_char(c)?;
+            self.tail = self.tail << 8 | if c.is_ascii() { c as u64 } else { 0xFF };
+            if c == ' ' && open {
+                if self.ends(b" line: ") {
+                    self.number = Some((true, 0));
+                } else if self.ends(b" col: ") {
+                    self.number = Some((false, 0));
+                }
+                self.doc = self.ends(b" doc: ");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The stored rows a program's given bodies stand for: `vyrn_lower::stdrows`
