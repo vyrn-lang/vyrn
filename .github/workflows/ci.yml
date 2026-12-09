@@ -1065,14 +1065,34 @@ jobs:
           name: check-speed
           path: check-speed.txt
 
+  base:
+    name: the commit this run compares against
+    # One home for the base `check-allocs` and `corpus` compare against: the
+    # pull request's base, the commit a push to main replaced, or, for a
+    # track's `gh workflow run ci.yml --ref <branch>`, the branch's merge base
+    # with main, which no event field carries.
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.base.outputs.sha }}
+    steps:
+      - id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          [ -n "$BASE" ] || BASE=$(gh api "repos/${{ github.repository }}/compare/main...${{ github.sha }}" --jq .merge_base_commit.sha)
+          echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+
   check-allocs:
     name: compiler allocations (regression tripwire)
-    # Compares this commit's `vyrn` with the commit it builds on: the pull
-    # request's base, or the commit a push to main replaced. Both are built
+    # Compares this commit's `vyrn` with the commit it builds on, which `base`
+    # names. Both are built
     # here with `--features allocs`, so the toolchain and the OS cancel. An
     # allocation count is not timing, so a shared PR runner is exact. Each
     # binary reads its own tree's `std/`, whose runtime its emitter calls.
     # `compiler_scaling` runs here because it needs the same feature build.
+    needs: base
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -1083,7 +1103,7 @@ jobs:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ref: ${{ needs.base.outputs.sha }}
           path: base
       - name: Rust cache
         # Swatinem/rust-cache@v2
@@ -1103,7 +1123,7 @@ jobs:
         # `Allocs-Budget: N%` line in its body; without one the threshold is 0.1%.
         env:
           GH_TOKEN: ${{ github.token }}
-          RANGE: ${{ github.event.pull_request.base.sha || github.event.before }}...${{ github.event.pull_request.head.sha || github.sha }}
+          RANGE: ${{ needs.base.outputs.sha }}...${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           budget=$(gh api "repos/${{ github.repository }}/compare/$RANGE" --jq '.commits[].commit.message' |
             sed -n 's/^Allocs-Budget: \([0-9.]*\)%$/\1/p' | sort -g | tail -n 1)
@@ -1130,3 +1150,135 @@ jobs:
       - name: No phase allocates faster than its input
         working-directory: compiler
         run: cargo test --quiet --release -p vyrn-cli --features allocs --test compiler_scaling -- --ignored --nocapture
+
+  corpus:
+    name: vyrn check over the corpus, base against head
+    # `scripts/check-corpus.sh` on the base `base` names and on this commit,
+    # then `diff -r`: every root's stdout, stderr and exit code. Any moved byte
+    # fails the job, and `corpus-diff` holds every moved line. A new refusal
+    # witness moves lines on purpose; the track explains each one and the lead
+    # decides. Not on a push to main: the pull request already ran it.
+    needs: base
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.base.outputs.sha }}
+          path: base
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            compiler
+            base/compiler
+          prefix-key: corpus
+      - name: Build head and base, release
+        run: |
+          set -eu
+          cargo build --quiet --release --manifest-path compiler/Cargo.toml -p vyrn-cli
+          cargo build --quiet --release --manifest-path base/compiler/Cargo.toml -p vyrn-cli
+      - name: Check both corpora and compare
+        run: |
+          set -eu
+          sh scripts/check-corpus.sh base "$RUNNER_TEMP/corpus/base"
+          sh scripts/check-corpus.sh . "$RUNNER_TEMP/corpus/head"
+          cd "$RUNNER_TEMP/corpus"
+          diff -r base head > corpus.diff || { cat corpus.diff; exit 1; }
+      - name: Upload every moved line
+        if: failure()
+        # actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: corpus-diff
+          path: ${{ runner.temp }}/corpus/corpus.diff
+          if-no-files-found: ignore
+
+  pins:
+    name: every pin rewritten at this commit (VYRN_PIN=write)
+    # A track's pin writer: the local gate's workspace line and ignored line,
+    # and the LSP suite, under VYRN_PIN=write and VYRN_WASM_MANIFEST=write.
+    # Those rewrite `tests/pins/`, `tests/check/`, `tests/cost/`, the tables
+    # the frontend and vyrn-syntax write from std/ and vyrn.syntax, and the
+    # editor grammar. The `pins` artifact holds every file the run changed or
+    # added, under its repository path, and `pins.patch`, which `git apply`
+    # takes. It never commits: the track reads each moved line and commits it.
+    # Dispatch only: a pull request runs the same suites in check mode.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VYRN_PIN: write
+      VYRN_WASM_MANIFEST: write
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            compiler
+            compiler/vyrn-lsp
+          prefix-key: pins
+      - name: Pinned tool cache
+        # Restore only, as in `bench`: the route job saves this key. The
+        # shape sweep's route leg needs wabt and simde; under
+        # VYRN_REQUIRE_TOOLS a missing one fails instead of deleting known rows.
+        # actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.vyrn/tools
+          key: vyrn-tools-v2-${{ hashFiles('vyrn.lock') }}
+      - name: Build vyrn, fetch the pinned tools, put nextest on PATH
+        run: |
+          set -eu
+          cargo build --quiet --release --manifest-path compiler/Cargo.toml -p vyrn-cli
+          vyrn=compiler/target/release/vyrn
+          $vyrn update --locked
+          line=$($vyrn update --locked cargo-nextest | tail -1)
+          echo "${line#*-> }" >> "$GITHUB_PATH"
+          echo "VYRN_WASM2C=$($vyrn deps | awk '$1 == "wasm2c" { print $2 }')" >> "$GITHUB_ENV"
+          echo "VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')" >> "$GITHUB_ENV"
+      - name: Workspace tests
+        working-directory: compiler
+        run: cargo nextest run --release --workspace --no-fail-fast --status-level fail
+      - name: The ignored suites
+        if: success() || failure()
+        working-directory: compiler
+        run: |
+          cargo nextest run --release -p vyrn-cli --no-fail-fast --status-level fail --run-ignored only \
+            -E 'binary(kernel) | binary(effects) | binary(typed) | binary(coretables) | binary(coredrive) | binary(wasmhash) | binary(parallel) | binary(recheck) | binary(testsweep) | binary(shapesweep) | binary(verdicts) | binary(fnverdicts) | binary(given) | binary(canon) | binary(syntaxgate) | binary(fixtures) | binary(fuel) | binary(whyproofs)'
+      - name: LSP tests (excluded crate)
+        if: success() || failure()
+        working-directory: compiler
+        env:
+          # Without it the server's trace lands in the checkout, and in `pins`.
+          VYRN_LSP_LOG: ${{ runner.temp }}/vyrn-lsp-debug.log
+        run: cargo test --quiet --manifest-path vyrn-lsp/Cargo.toml
+      - name: Collect what the run rewrote
+        if: success() || failure()
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/pins"
+          mkdir -p "$out"
+          git add -A
+          git diff --cached --binary > "$out/pins.patch"
+          git diff --cached --name-only -z --diff-filter=d | xargs -0 -r cp --parents -t "$out"
+          { echo '```'; git diff --cached --stat; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the rewritten files
+        if: success() || failure()
+        # actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pins
+          path: ${{ runner.temp }}/pins

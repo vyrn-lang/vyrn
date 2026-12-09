@@ -173,7 +173,8 @@ jobs:
   # This job replaces that branch with one commit holding the build.
   deploy:
     needs: build
-    if: github.event_name != 'pull_request'
+    # Only main or a release deploys; a dispatch or schedule on another branch builds and stops.
+    if: github.event_name != 'pull_request' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       actions: read
