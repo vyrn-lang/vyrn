@@ -447,7 +447,7 @@ const COMMANDS: &[Cmd] = &[
         Flag("--check", None, "verifies each one is there and intact"),
     ]),
     cmd("deps", Host::Report, Pos::Maybe("artifact"), deps, "every declared artifact's module graph, then the toolchain", &[]),
-    cmd("laws", Host::Report, Pos::Maybe("accept"), laws_cmd, "records the clauses of std's exports in its laws.lock; a weaker one only under `accept`", &[]),
+    cmd("laws", Host::Report, Pos::Maybe("accept"), laws_cmd, "records the clauses of the project's proved modules in vyrn.lock, else std's in laws.lock; a weaker one only under `accept`", &[]),
 ];
 
 impl Cmd {
@@ -3400,21 +3400,30 @@ fn update(call: &Call) -> Outcome {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `vyrn vendor [--check]`: copies every locked blob into the vendor directory,
-/// or with `--check` verifies each is there.
+/// `vyrn laws [accept]`: records the laws of the project's `proved` modules
+/// in its `vyrn.lock`, or without such a project std's in `std/laws.lock`.
 fn laws_cmd(call: &Call) -> Outcome {
+    use vyrn_frontend::laws;
     let accept = match call.pos.first().map(String::as_str) {
         None => false,
         Some("accept") => true,
         Some(other) => return Err(call.refuse(&format!("unexpected argument `{other}`"))),
     };
-    let Some(dir) = vyrn_frontend::manifest::std_root() else {
-        eprintln!("error: {}", vyrn_frontend::manifest::std_root_missing());
-        return Err(ExitCode::FAILURE);
+    let manifest = failed(vyrn_frontend::manifest::find(Path::new(".")))?;
+    let (book, modules) = match manifest.map(|m| m.proved).filter(|p| !p.is_empty()) {
+        Some(proved) => (proved.book(), proved.modules()),
+        None => {
+            let Some(dir) = vyrn_frontend::manifest::std_root() else {
+                eprintln!("error: {}", vyrn_frontend::manifest::std_root_missing());
+                return Err(ExitCode::FAILURE);
+            };
+            let modules = failed(laws::std_modules(Path::new(&dir)))?;
+            (laws::Book::std(&dir), modules)
+        }
     };
-    match vyrn_frontend::laws::record(Path::new(&dir), accept) {
+    match laws::record(&book, &modules, accept) {
         Ok(rows) => {
-            println!("{dir}/{}: {rows} functions", vyrn_frontend::laws::LOCK);
+            println!("{}: {rows} functions", book.path);
             Ok(ExitCode::SUCCESS)
         }
         Err(breaks) => {
@@ -3424,6 +3433,8 @@ fn laws_cmd(call: &Call) -> Outcome {
     }
 }
 
+/// `vyrn vendor [--check]`: copies every locked blob into the vendor directory,
+/// or with `--check` verifies each is there.
 fn vendor(call: &Call) -> Outcome {
     let check = call.has("--check");
     let p = Project::of(None, call.flags)?;

@@ -1,24 +1,40 @@
-//! The laws lock: the clauses std's exported functions state, recorded in
-//! `std/laws.lock` beside the modules, so that a promise to a caller outside
-//! the build only strengthens. A result clause may gain conjuncts and a
-//! parameter clause may lose them; the load of a std root refuses the rest
-//! ([`refused`]), and `vyrn laws accept` records them ([`record`]).
+//! The laws lock: the clauses a module's exported functions state, recorded
+//! in a [`Book`], so that a promise to a caller outside the module only
+//! strengthens. A result clause may gain conjuncts and a parameter clause
+//! may lose them; the load refuses the rest ([`refused`]), and `vyrn laws
+//! accept` records them ([`record`]). std's book is `std/laws.lock`; a
+//! project's is its `vyrn.lock`, for the modules its manifest's `proved` key
+//! names, and a load that emits or checks writes it ([`Book::update`]).
 //!
 //! One clause implies another where it holds each of the other's
 //! conjuncts, spelled alike ([`crate::core::check::spelled`]). The test is
 //! sound and incomplete: a clause rewritten into an equivalent one reads as
 //! lost, and only `accept` records it.
 //!
-//! A row is one exported function: its module's file stem, its name, then a
-//! column per conjunct, `param: conjunct` or `-> conjunct`, in source order.
+//! A row is one exported function: its module's path relative to the
+//! book's directory without `.vyrn`, its name, then a column per conjunct,
+//! `param: conjunct` or `-> conjunct`, in source order.
 //! A function with no clause keeps a row, so a first parameter clause reads
 //! as a stronger requirement, not as a new function.
 
 use crate::ast::{Expr, Program};
 use crate::rules::{rule, Rule};
+use std::path::{Path, PathBuf};
 
-/// The lock's file name, in the directory of the modules it records.
+/// std's lock's file name, in the directory of the modules it records.
 pub const LOCK: &str = "laws.lock";
+
+/// A lock of laws: its file and the prefix of a row in it.
+pub struct Book {
+    /// The lock file, slash-joined to its directory.
+    pub path: String,
+    /// Empty in `laws.lock`; `law:` in `vyrn.lock`, whose other lines are
+    /// pins ([`crate::manifest::Lock`]) and stay as they are.
+    prefix: &'static str,
+}
+
+/// The prefix of a law row in a project's `vyrn.lock`.
+pub const ROW: &str = "law:";
 
 /// The prefix of a result conjunct's column.
 const RESULT: &str = "-> ";
@@ -73,33 +89,96 @@ fn conjuncts(e: &Expr) -> impl Iterator<Item = String> + '_ {
     out.into_iter().map(crate::core::check::spelled)
 }
 
-/// The rows of the lock text `text`.
-pub fn read(text: &str) -> Vec<Law> {
-    let rows = text.lines().filter(|l| !l.is_empty());
-    rows.map(|l| {
-        let mut cols = l.split('\t').map(str::to_string);
-        Law {
-            module: cols.next().unwrap_or_default(),
-            name: cols.next().unwrap_or_default(),
-            clauses: cols.collect(),
-            line: 0,
-        }
-    })
-    .collect()
-}
-
-/// The lock text of `laws`, in their order.
-pub fn render(laws: &[Law]) -> String {
-    let mut out = String::new();
-    for l in laws {
-        out.push_str(&l.module);
-        for c in std::iter::once(&l.name).chain(&l.clauses) {
-            out.push('\t');
-            out.push_str(c);
-        }
-        out.push('\n');
+impl Book {
+    /// The std tree's book, in the std directory `dir`, empty for the
+    /// working directory.
+    pub fn std(dir: &str) -> Book {
+        Book::of(dir, LOCK, "")
     }
-    out
+
+    /// The book of the project whose manifest lies in `dir`.
+    pub fn project(dir: &str) -> Book {
+        Book::of(dir, "vyrn.lock", ROW)
+    }
+
+    fn of(dir: &str, file: &str, prefix: &'static str) -> Book {
+        let path = match dir {
+            "" => file.to_string(),
+            dir => format!("{dir}/{file}"),
+        };
+        Book { path, prefix }
+    }
+
+    /// The lock's file name, which a refusal names.
+    pub fn name(&self) -> &'static str {
+        match self.prefix {
+            "" => LOCK,
+            _ => "vyrn.lock",
+        }
+    }
+
+    /// The rows of the lock text `text`.
+    pub fn read(&self, text: &str) -> Vec<Law> {
+        let rows = text.lines().filter_map(|l| l.strip_prefix(self.prefix));
+        rows.filter(|l| !l.is_empty())
+            .map(|l| {
+                let mut cols = l.split('\t').map(str::to_string);
+                Law {
+                    module: cols.next().unwrap_or_default(),
+                    name: cols.next().unwrap_or_default(),
+                    clauses: cols.collect(),
+                    line: 0,
+                }
+            })
+            .collect()
+    }
+
+    /// The lock text of `laws`, in their order.
+    pub fn render(&self, laws: &[Law]) -> String {
+        let mut out = String::new();
+        for l in laws {
+            out.push_str(self.prefix);
+            out.push_str(&l.module);
+            for c in std::iter::once(&l.name).chain(&l.clauses) {
+                out.push('\t');
+                out.push_str(c);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Writes the rows `rows` makes of the lock's rows as they are now,
+    /// under the project's file lock. Every line that is no row stays first.
+    fn write(&self, rows: impl FnOnce(Vec<Law>) -> Vec<Law>) -> Result<(), String> {
+        let path = Path::new(&self.path);
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+        let _held = crate::manifest::lock_project_files(dir.unwrap_or(Path::new(".")))?;
+        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
+        let mut out: String = (text.lines())
+            .filter(|l| !l.starts_with(self.prefix))
+            .flat_map(|l| [l, "\n"])
+            .collect();
+        out.push_str(&self.render(&rows(self.read(&text))));
+        let why = |e: std::io::Error| format!("{}: {e}", self.path);
+        crate::manifest::write_whole(path, out.as_bytes()).map_err(why)
+    }
+
+    /// Records `now`, the rows `module` states, in place of its locked
+    /// ones, or after every row where it has none.
+    ///
+    /// # Errors
+    ///
+    /// The lock cannot be read, locked or written.
+    pub fn update(&self, module: &str, now: Vec<Law>) -> Result<(), String> {
+        self.write(|mut rows| {
+            let at = rows.iter().position(|l| l.module == module);
+            rows.retain(|l| l.module != module);
+            let at = at.unwrap_or(rows.len());
+            rows.splice(at..at, now);
+            rows
+        })
+    }
 }
 
 /// The conjuncts `now` may not take from `locked`: each result conjunct
@@ -115,7 +194,11 @@ fn breaks<'a>(locked: &'a Law, now: Option<&'a Law>) -> impl Iterator<Item = &'a
 
 /// The refusals of the lock rows `locked` against the rows `now` the
 /// modules state: the line of each, and its rule.
-pub fn refused<'a>(locked: impl Iterator<Item = &'a Law>, now: &[Law]) -> Vec<(usize, Rule)> {
+pub fn refused<'a>(
+    locked: impl Iterator<Item = &'a Law>,
+    now: &[Law],
+    lock: &str,
+) -> Vec<(usize, Rule)> {
     let mut out = Vec::new();
     for l in locked {
         let at = now
@@ -125,10 +208,10 @@ pub fn refused<'a>(locked: impl Iterator<Item = &'a Law>, now: &[Law]) -> Vec<(u
             let name = l.name.as_str();
             let line = at.map_or(0, |n| n.line);
             out.push(match c.strip_prefix(RESULT) {
-                Some(clause) => (line, rule!(LawLost, name, clause)),
+                Some(clause) => (line, rule!(LawLost, name, clause, lock)),
                 None => {
                     let (param, clause) = c.split_once(": ").unwrap_or(("", c));
-                    (line, rule!(LawRequired, name, param, clause))
+                    (line, rule!(LawRequired, name, param, clause, lock))
                 }
             });
         }
@@ -136,46 +219,63 @@ pub fn refused<'a>(locked: impl Iterator<Item = &'a Law>, now: &[Law]) -> Vec<(u
     out
 }
 
-/// The rows of every module under the std directory `dir`, by file name.
+/// std's modules: each `.vyrn` file in the std directory `dir`, by file
+/// name, with its stem.
 ///
 /// # Errors
 ///
-/// A module that cannot be read, lexed or parsed, with its file name.
-pub fn tree(dir: &std::path::Path) -> Result<Vec<Law>, String> {
+/// The directory cannot be read.
+pub fn std_modules(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| Some(e.ok()?.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
         .collect();
     files.sort();
+    let stem = |f: &PathBuf| f.file_stem()?.to_str().map(str::to_string);
+    Ok(files
+        .into_iter()
+        .filter_map(|f| Some((stem(&f)?, f)))
+        .collect())
+}
+
+/// The rows the modules `modules` state, each a name and its file.
+///
+/// # Errors
+///
+/// A module that cannot be read, lexed or parsed, with its file name.
+pub fn tree(modules: &[(String, PathBuf)]) -> Result<Vec<Law>, String> {
     let mut out = Vec::new();
-    for f in files {
+    for (module, f) in modules {
         let why = |e: String| format!("{}: {e}", f.display());
-        let text = std::fs::read_to_string(&f).map_err(|e| why(e.to_string()))?;
+        let text = std::fs::read_to_string(f).map_err(|e| why(e.to_string()))?;
         let tokens = crate::lexer::lex(&text).map_err(|d| why(d.message))?;
         let program = crate::parser::parse(tokens).map_err(|d| why(d.message))?;
-        let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-        out.extend(stated(stem, &program));
+        out.extend(stated(module, &program));
     }
     Ok(out)
 }
 
-/// Writes the lock of the std directory `dir` from its modules, and
-/// answers how many rows it holds. Without `accept` it writes nothing
-/// where a module breaks a row ([`refused`]).
+/// Writes `book` from the modules `modules` ([`tree`]), and answers how
+/// many rows it holds. Without `accept` it writes nothing where a module
+/// breaks a row ([`refused`]).
 ///
 /// # Errors
 ///
 /// [`tree`]'s, or each break as `dir/module.vyrn: sentence`.
-pub fn record(dir: &std::path::Path, accept: bool) -> Result<usize, Vec<String>> {
-    let now = tree(dir).map_err(|e| vec![e])?;
-    let path = dir.join(LOCK);
-    let locked = read(&std::fs::read_to_string(&path).unwrap_or_default());
+pub fn record(
+    book: &Book,
+    modules: &[(String, PathBuf)],
+    accept: bool,
+) -> Result<usize, Vec<String>> {
+    let now = tree(modules).map_err(|e| vec![e])?;
+    let locked = book.read(&std::fs::read_to_string(&book.path).unwrap_or_default());
+    let dir = Path::new(&book.path).parent().unwrap_or(Path::new("."));
     let breaks: Vec<String> = match accept {
         true => Vec::new(),
         false => (locked.iter())
             .flat_map(|l| {
-                refused(std::iter::once(l), &now)
+                refused(std::iter::once(l), &now, book.name())
                     .into_iter()
                     .map(move |(_, r)| (l, r))
             })
@@ -185,16 +285,17 @@ pub fn record(dir: &std::path::Path, accept: bool) -> Result<usize, Vec<String>>
     if !breaks.is_empty() {
         return Err(breaks);
     }
-    std::fs::write(&path, render(&now)).map_err(|e| vec![format!("{}: {e}", path.display())])?;
-    Ok(now.len())
+    let rows = now.len();
+    book.write(|_| now).map_err(|e| vec![e])?;
+    Ok(rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn std_dir() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")
+    fn std_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")
     }
 
     /// `std/laws.lock` holds every exported std function's clauses as std
@@ -202,11 +303,13 @@ mod tests {
     /// refuses a weaker one, which `vyrn laws accept` records.
     #[test]
     fn the_laws_lock_records_std() {
+        let book = Book::std(&std_dir().to_string_lossy());
+        let modules = std_modules(&std_dir()).expect("std reads");
         if std::env::var("VYRN_PIN").as_deref() == Ok("write") {
-            record(&std_dir(), false).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+            record(&book, &modules, false).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         }
-        let now = render(&tree(&std_dir()).expect("std parses"));
-        let locked = std::fs::read_to_string(std_dir().join(LOCK)).unwrap_or_default();
+        let now = book.render(&tree(&modules).expect("std parses"));
+        let locked = std::fs::read_to_string(&book.path).unwrap_or_default();
         assert!(
             now == locked,
             "std/laws.lock is stale: run the test under VYRN_PIN=write"
@@ -223,13 +326,19 @@ mod tests {
         };
         let locked = [law(&["x: value >= 0", "-> value >= 0", "-> value < 9"])];
         let fine = [law(&["-> value >= 0", "-> value < 9", "-> value < 8"])];
-        assert!(refused(locked.iter(), &fine).is_empty());
+        assert!(refused(locked.iter(), &fine, LOCK).is_empty());
         let worse = [law(&["x: value >= 0", "x: value < 5", "-> value >= 0"])];
-        let names: Vec<&str> = (refused(locked.iter(), &worse).iter())
+        let names: Vec<&str> = (refused(locked.iter(), &worse, LOCK).iter())
             .map(|(_, r)| r.name())
             .collect();
         assert_eq!(names, ["LawLost", "LawRequired"]);
-        assert_eq!(refused(locked.iter(), &[]).len(), 2);
-        assert_eq!(read(&render(&locked))[0].clauses, locked[0].clauses);
+        assert_eq!(refused(locked.iter(), &[], LOCK).len(), 2);
+        let book = Book::project("");
+        let text = format!(
+            "tool:x	u	h
+{}",
+            book.render(&locked)
+        );
+        assert_eq!(book.read(&text), locked.map(|l| Law { line: 0, ..l }));
     }
 }

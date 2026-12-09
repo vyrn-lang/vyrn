@@ -2112,8 +2112,8 @@ fn load_modules(
             true => interface_parse(key, &text, &hash, root_key, opts, resolver)?,
             false => module_parse(key, &text, &hash, root_key, opts)?,
         };
-        if is_root && opts.nest.depth == 0 {
-            breaks_laws(key, &program, opts, resolver)?;
+        if opts.nest.depth == 0 {
+            breaks_laws(key, root_key, &program, opts, resolver)?;
         }
 
         // Only the root configures logging. A default is indistinguishable from
@@ -2987,40 +2987,47 @@ fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
         .is_some_and(|k| same_file(key, &k, opts, &mut HashMap::new()))
 }
 
-/// Refuses the std root `key` where its exported functions break a row of
-/// the [`crate::laws::LOCK`] beside it. Any other root reads no lock and
-/// allocates nothing: the std test compares path segments in place, so a
-/// std file named from inside the std tree (`order.vyrn`) is not checked.
+/// Refuses the module `key` where its exported functions break a row of
+/// its book ([`crate::laws`]): the std root's `laws.lock` beside it, or the
+/// project's `vyrn.lock` for a module the manifest's `proved` key names. A
+/// proved module's accepted change updates the book where the host checks
+/// or emits, never in the editor, where a half-typed clause would become a
+/// law. Any other module reads no lock, and without a `proved` key it
+/// allocates nothing.
 fn breaks_laws(
     key: &str,
+    root_key: &str,
     program: &Program,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
 ) -> Result<(), Vec<Diagnostic>> {
-    if !under_std(key, opts) {
+    let (book, module, writes) = match opts.proved.module(key) {
+        Some(module) => (opts.proved.book(), module, true),
+        None if key == root_key && under_std(key, opts) => {
+            let book = crate::laws::Book::std(dir_of(key));
+            let stem = std::path::Path::new(key)
+                .file_stem()
+                .and_then(|s| s.to_str());
+            (book, stem.unwrap_or_default().to_string(), false)
+        }
+        None => return Ok(()),
+    };
+    let text = resolver.read(&book.path);
+    let locked = book.read(&text.unwrap_or_default());
+    let locked: Vec<_> = locked.into_iter().filter(|l| l.module == module).collect();
+    let now = crate::laws::stated(&module, program);
+    let breaks = crate::laws::refused(locked.iter(), &now, book.name());
+    if !breaks.is_empty() {
+        return Err((breaks.into_iter())
+            .map(|(line, rule)| load_error(key, root_key, line, rule))
+            .collect());
+    }
+    let same = book.render(&locked) == book.render(&now);
+    if same || !writes || crate::movecheck::host() == crate::movecheck::Host::Report {
         return Ok(());
     }
-    let lock = match dir_of(key) {
-        "" => crate::laws::LOCK.to_string(),
-        dir => format!("{dir}/{}", crate::laws::LOCK),
-    };
-    let Ok(lock) = resolver.read(&lock) else {
-        return Ok(());
-    };
-    let module = std::path::Path::new(key)
-        .file_stem()
-        .and_then(|s| s.to_str());
-    let module = module.unwrap_or_default();
-    let locked = crate::laws::read(&lock);
-    let now = crate::laws::stated(module, program);
-    let rows = locked.iter().filter(|l| l.module == module);
-    let breaks = crate::laws::refused(rows, &now);
-    match breaks.is_empty() {
-        true => Ok(()),
-        false => Err((breaks.into_iter())
-            .map(|(line, rule)| load_error(key, key, line, rule))
-            .collect()),
-    }
+    let wrote = book.update(&module, now);
+    wrote.map_err(|e| vec![Diagnostic::error(0, 0, "load", e)])
 }
 
 /// Whether `key` is spelled `std/..` or lies under the std root, decided
