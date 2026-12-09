@@ -932,7 +932,14 @@ compiler/vyrn-cli/tests/refusals/r111_an_import_of_a_name_a_runtime_module_does_
 compiler/vyrn-cli/tests/refusals/r112_a_match_that_takes_apart_a_type_another_module_releases.vyrn	0	cbf29ce484222325	20	19	d3c698e8d9bb22a0
 compiler/vyrn-cli/tests/refusals/r113_an_interpolated_value_with_no_to_string.vyrn	0	cbf29ce484222325	20	19	e8a9b720b3409199
 compiler/vyrn-cli/tests/refusals/r114_old_outside_a_result_clause.vyrn	0	cbf29ce484222325	20	19	abe166222cc860b3
+compiler/vyrn-cli/tests/refusals/r115_a_store_under_a_hole.vyrn	0	cbf29ce484222325	20	16	888c16b06db7a505
+compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn	0	cbf29ce484222325	20	15	bae229b590c990ad
+compiler/vyrn-cli/tests/refusals/r117_a_must_use_value_disposed_inside_a_loop.vyrn	0	cbf29ce484222325	20	17	c028fbc57cdc9d34
+compiler/vyrn-cli/tests/refusals/r118_a_value_consumed_on_one_path_inside_a_loop.vyrn	0	cbf29ce484222325	20	18	db66b36c7873924e
+compiler/vyrn-cli/tests/refusals/r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn	0	cbf29ce484222325	20	16	d4035102fb7f84ed
 compiler/vyrn-cli/tests/refusals/r11_consume_a_read_parameter.vyrn	0	cbf29ce484222325	20	17	11741ce8c9fec814
+compiler/vyrn-cli/tests/refusals/r120_a_move_in_the_right_operand_of_a_short_circuit.vyrn	0	cbf29ce484222325	20	18	e4592eab6e4dee96
+compiler/vyrn-cli/tests/refusals/r121_a_drop_around_a_hole_another_path_took.vyrn	0	cbf29ce484222325	20	18	6605bfda569057c4
 compiler/vyrn-cli/tests/refusals/r12_module_state_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	29eaf6b0bc0ce79c
 compiler/vyrn-cli/tests/refusals/r13_read_parameter_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	7370406c98a20107
 compiler/vyrn-cli/tests/refusals/r14_projection_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	8654dedbb63c123c

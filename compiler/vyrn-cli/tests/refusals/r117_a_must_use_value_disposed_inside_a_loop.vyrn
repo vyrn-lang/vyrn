@@ -1,0 +1,17 @@
+// A loop's back edge must find each outside name as the loop's entry has it,
+// so a must-use value disposed of inside the loop is disposed of again.
+type Txn = {
+    label: String
+}
+
+impl MustUse for Txn {}
+
+fn main() -> Int64 {
+    let t = Txn { label: "a".copy() }
+    let mut i = 0
+    while i < 3 {
+        drop t
+        i = i + 1
+    }
+    return 0
+}

@@ -12,6 +12,7 @@ use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Name, NameInfo, Place, Rhs, Said, Site, St, Use, Val,
 };
 
+use vyrn_frontend::guard;
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 
@@ -68,17 +69,19 @@ pub fn stores(
                 && ty
                     .as_ref()
                     .is_some_and(|t| (rules.grouped)(t, &path).is_some());
-            let ruled = ruled.filter(|_| !grouped);
+            let ruled = ruled.filter(|_| guard!(StoreRuled, !grouped));
             let (name, elem) = match at {
                 _ if ruled.is_some() => (source, false),
                 Place::Name(n) => {
                     let info = &f.names[n.index()];
-                    if info.mutable || info.source.starts_with('@') {
+                    if !guard!(AssignNotMut, !info.mutable && !info.source.starts_with('@')) {
                         return;
                     }
                     (source, (rules.projected)(&info.ty))
                 }
-                Place::Global(g) if !(rules.global_mutable)(g) => (source, false),
+                Place::Global(g) if guard!(AssignNotMutGlobal, !(rules.global_mutable)(g)) => {
+                    (source, false)
+                }
                 _ => return,
             };
             if site.is_some_and(|k| !seen.insert(k)) {
@@ -253,7 +256,7 @@ impl Groups<'_, '_> {
                     let end = self.walk(body, open.clone());
                     let turned = end
                         .iter()
-                        .filter(|e| !open.iter().any(|o| o.name == e.name));
+                        .filter(|e| guard!(StoreRuledLoop, !open.iter().any(|o| o.name == e.name)));
                     self.unchecked(&turned.cloned().collect::<Vec<_>>());
                 }
                 St::Break { line, .. } | St::Continue { line, .. } => {
@@ -262,7 +265,7 @@ impl Groups<'_, '_> {
                     } else {
                         "continue"
                     };
-                    for o in &open {
+                    for o in open.iter().filter(|_| guard!(GroupExit, true)) {
                         let name = self.src(o.name);
                         self.refuse(*line, 0, rule!(GroupExit, what, name));
                     }
@@ -271,7 +274,7 @@ impl Groups<'_, '_> {
                 St::Return { is_try, line, .. } => {
                     let what = if *is_try { "?" } else { "return" };
                     let callers: Vec<Name> = (open.iter().map(|o| o.name))
-                        .filter(|n| self.callers(*n))
+                        .filter(|n| guard!(GroupExitReturn, self.callers(*n)))
                         .collect();
                     for n in callers {
                         let name = self.src(n);
@@ -285,8 +288,10 @@ impl Groups<'_, '_> {
                     let fails = self.refuted.iter().find(|(at, ..)| *at == c.site);
                     let group = open.iter().find(|o| o.name == r);
                     if let (Some((_, long, short)), Some(o)) = (fails, group) {
-                        let (name, k, n) = (self.src(r), c.site.line, &o.ty);
-                        self.refuse(o.line, 0, rule!(GroupFalse, name, k, long, short, n));
+                        if guard!(GroupFalse, true) {
+                            let (name, k, n) = (self.src(r), c.site.line, &o.ty);
+                            self.refuse(o.line, 0, rule!(GroupFalse, name, k, long, short, n));
+                        }
                     }
                 }
                 _ => {
@@ -328,10 +333,10 @@ impl Groups<'_, '_> {
         let line = row_line(s, &self.f.names);
         for o in open {
             let name = self.src(o.name);
-            if reads_whole(s, o.name) {
+            if guard!(GroupRead, reads_whole(s, o.name)) {
                 self.refuse(line, 0, rule!(GroupRead, name));
             }
-            if let Some(f) = self.called(s).filter(|_| self.callers(o.name)) {
+            if let Some(f) = (self.called(s)).filter(|_| guard!(GroupCall, self.callers(o.name))) {
                 self.refuse(line, 0, rule!(GroupCall, f, name));
             }
         }
@@ -449,13 +454,13 @@ fn row_line(s: &St, names: &[NameInfo]) -> usize {
 pub fn loops(body: &Body, seen: &mut std::collections::HashSet<NodeId>) -> Vec<Said> {
     let mut out = Vec::new();
     for f in body.frames() {
-        for (s, _) in rows(&f.stmts).filter(|(_, depth)| *depth == 0) {
+        for (s, depth) in rows(&f.stmts) {
             let (what, site, line) = match s {
                 St::Break { site, line } => ("break", site, line),
                 St::Continue { site, line } => ("continue", site, line),
                 _ => continue,
             };
-            if seen.insert(*site) {
+            if guard!(OutsideLoop, depth == 0) && seen.insert(*site) {
                 out.push(Said::line(*line, rule!(OutsideLoop, what).render()));
             }
         }
@@ -496,7 +501,7 @@ pub fn drops(
     use vyrn_frontend::types;
     let mut out = Vec::new();
     for f in body.frames() {
-        for (name, line) in &f.unbound_drops {
+        for (name, line) in f.unbound_drops.iter().filter(|_| guard!(DropUnbound, true)) {
             let global = program.globals.iter().any(|g| &g.name == name);
             let name = f.spelled(name);
             let rule = match global {
@@ -520,7 +525,7 @@ pub fn drops(
             // its refusal is the unknown name's (`refused`).
             let must_use = matches!(info.linear, Some(vyrn_frontend::own::Linear::Declared(_)))
                 || proto.holds_must_use(&info.ty);
-            if owned || must_use || t == Type::Err {
+            if !guard!(DropNotHeap, !owned && !must_use && t != Type::Err) {
                 continue;
             }
             let name = &info.source;

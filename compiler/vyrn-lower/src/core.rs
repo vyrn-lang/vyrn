@@ -8446,7 +8446,7 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> &'a [String] {
         St::Drop(n, ..) | St::Row { name: n, .. } => *n,
         St::Store {
             value: Val::Name(n),
-            old: Old::Released | Old::Pending | Old::Unreleased,
+            old: Old::Released | Old::Pending,
             ..
         } => *n,
         _ => return &[],

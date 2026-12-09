@@ -1,0 +1,19 @@
+// A written `drop` releases around the holes its name has anywhere in the
+// body, so on a path that took no part it would skip one it still holds.
+type P = { xs: Array<String>, ys: Array<String> }
+
+fn eat(xs: consume Array<String>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    let p = P { xs: ["a".copy()], ys: [] }
+    let mut k = 0
+    if k == 0 {
+        k = eat(consume p.xs)
+        drop p
+    } else {
+        drop p
+    }
+    return k
+}

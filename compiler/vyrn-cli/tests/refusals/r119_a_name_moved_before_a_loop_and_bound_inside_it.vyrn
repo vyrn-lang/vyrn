@@ -1,0 +1,16 @@
+// A store inside a loop binds a name the loop's entry does not hold, so the
+// next turn's store would release a value the first turn still owes.
+fn eat(xs: consume Array<String>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<String> = ["a".copy()]
+    let k = eat(consume xs)
+    let mut i = 0
+    while i < 3 {
+        i = i + 1
+        xs = ["b".copy()]
+    }
+    return k
+}
