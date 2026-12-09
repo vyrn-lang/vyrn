@@ -426,7 +426,7 @@ impl Module {
     /// An entry is live when a surviving body pushes an address inside it, or a
     /// live entry holds one: the trap table is addresses, and only its bytes
     /// name its rows. The test is containment, not equality, because `intern`
-    /// hands out `at + SHDR` and a folded offset lands inside too. A constant
+    /// hands out `at + LIT` and a folded offset lands inside too. A constant
     /// that only looks like an address keeps an entry, which costs bytes and
     /// never behaviour.
     fn sweep_pool(&mut self) {

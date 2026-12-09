@@ -681,8 +681,8 @@ export async function runVyrn(wasmBytes, hooks = {}) {
           // this boundary the caller is here. The module refuses to compile a
           // lend out of an `export extern fn` — module state, a projection —
           // so the pointer is either a heap block this release reclaims or a
-          // data-segment literal, which sits below `HEAP_BASE` and which
-          // `__vyrn_free` therefore ignores.
+          // data-segment literal, whose block header of class 0
+          // `__vyrn_free` ignores.
           owned.add(Number(r) >>> 0);
         } else if (ret === "bool") out = r !== 0;
         // An unsigned result is unsigned: a wasm `i32` reaches JS sign-extended,

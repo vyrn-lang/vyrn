@@ -19,7 +19,7 @@ Inside the runtime a `String` is an `Int32` address of NUL-terminated bytes with
 
 The allocator is a segregated free list with four size classes per power of two, from 8 bytes to 2 GiB. A request rounds up to a multiple of eight, and a class wastes at most 25 percent. Every block has an eight-byte header whose first word is the class. `malloc` traps `out of memory` when a request cannot fit in wasm32 memory or `grow` refuses.
 
-- `free` ignores a pointer below `heapBase()`: a string literal in the data segment and an inline `SmallArray` both live there. It also ignores a block of class 0.
+- `free` ignores a null pointer, which an inline `SmallArray` holds, and a block of class 0: an arena block, or a string literal, which the data segment lays out behind a class-0 block header.
 - A `region` block allocates from an arena. Arena blocks carry class 0, and `regionExit` frees the whole arena at the closing brace.
 - An audited build counts live blocks at exit; the test suites use it to prove that every block is released exactly once.
 
