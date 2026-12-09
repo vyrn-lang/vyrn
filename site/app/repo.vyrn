@@ -1,6 +1,5 @@
 import { repoFacts } from "./facts"
 import { exampleCount as genExamples, stdCount as genStd, stdModules as genModules, releaseTag as genTag, releaseDate as genDate } from repoFacts("../../examples", "../../std", "../release.txt")
-import { contains } from "std/strpred"
 import { ghBlob, ghRelease } from "./github"
 import { Release, releaseRows } from "./history"
 import { assert, assertEq } from "std/assert"
@@ -56,7 +55,7 @@ export fn releasePre() -> Bool {
 
 /// `release.yml` applies the same rule to `--prerelease`.
 export fn isPrerelease(tag: String) -> Bool {
-    return contains(tag, "-")
+    return tag.contains("-")
 }
 
 export fn siteOrigin() -> String {
@@ -116,7 +115,7 @@ test "the baked release is a tag, a date, and a rule about the suffix" {
         assertEq(releaseUrl(), "https://github.com/vyrn-lang/vyrn/releases/tag/" + releaseTag())
         assert(releaseUrl().byteLength > "https://github.com/vyrn-lang/vyrn/releases/tag/".byteLength)
         assert(releaseDate().byteLength == 10)
-        assertEq(releasePre(), contains(releaseTag(), "-"))
+        assertEq(releasePre(), releaseTag().contains("-"))
     } else {
         assertEq(releaseTag(), "")
         assertEq(releasePre(), false)

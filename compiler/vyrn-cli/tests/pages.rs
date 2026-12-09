@@ -459,15 +459,14 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { contains } from \"std/strpred\"\n\
-         import { pagesThemed } from \"std/ui\"\n\
+        "import { pagesThemed } from \"std/ui\"\n\
          import { route } from pagesThemed(\"./pages\", \"./theme.json\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
          print(\"home:\\{a.status}\")\n\
          let b = h(\"/book/42\")\n\
-         print(\"book:\\{b.status}:\\{contains(b.body, \"Book #42\")}:\\{contains(b.body, \"id 42\")}\")\n\
+         print(\"book:\\{b.status}:\\{b.body.contains(\"Book #42\")}:\\{b.body.contains(\"id 42\")}\")\n\
          let c = h(\"/book/notint\")\n\
          print(\"badid:\\{c.status}\")\n\
          return 0\n\
@@ -656,21 +655,20 @@ fn layout_head_and_error_pages_route_end_to_end() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { contains } from \"std/strpred\"\n\
-         import { pagesThemed } from \"std/ui\"\n\
+        "import { pagesThemed } from \"std/ui\"\n\
          import { route } from pagesThemed(\"./pages\", \"./theme.json\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
-         print(\"home:\\{a.status}:\\{contains(a.body, \"class=\\\"shell\\\"\")}:\\{contains(a.body, \"/style.css\")}\")\n\
+         print(\"home:\\{a.status}:\\{a.body.contains(\"class=\\\"shell\\\"\")}:\\{a.body.contains(\"/style.css\")}\")\n\
          let b = h(\"/p/good\")\n\
-         print(\"good:\\{b.status}:\\{contains(b.body, \"<title>Good One</title>\")}:\\{contains(b.body, \"class=\\\"shell\\\"\")}\")\n\
+         print(\"good:\\{b.status}:\\{b.body.contains(\"<title>Good One</title>\")}:\\{b.body.contains(\"class=\\\"shell\\\"\")}\")\n\
          let c = h(\"/p/bad\")\n\
-         print(\"bad:\\{c.status}:\\{contains(c.body, \"Oops 404\")}:\\{contains(c.body, \"no id bad\")}:\\{contains(c.body, \"class=\\\"shell\\\"\")}\")\n\
+         print(\"bad:\\{c.status}:\\{c.body.contains(\"Oops 404\")}:\\{c.body.contains(\"no id bad\")}:\\{c.body.contains(\"class=\\\"shell\\\"\")}\")\n\
          let d = h(\"/v/-1\")\n\
-         print(\"val:\\{d.status}:\\{contains(d.body, \"Oops 422\")}:\\{contains(d.body, \"must be positive\")}\")\n\
+         print(\"val:\\{d.status}:\\{d.body.contains(\"Oops 422\")}:\\{d.body.contains(\"must be positive\")}\")\n\
          let e = h(\"/solo\")\n\
-         print(\"solo:\\{e.status}:\\{contains(e.body, \"class=\\\"shell\\\"\")}:\\{contains(e.body, \"Solo\")}\")\n\
+         print(\"solo:\\{e.status}:\\{e.body.contains(\"class=\\\"shell\\\"\")}:\\{e.body.contains(\"Solo\")}\")\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
     );
@@ -754,13 +752,12 @@ fn the_page_contract_members_route_end_to_end() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { contains } from \"std/strpred\"\n\
-         import { pages } from \"std/ui\"\n\
+        "import { pages } from \"std/ui\"\n\
          import { route } from pages(\"./pages\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
-         print(\"new:\\{a.status}:\\{contains(a.body, \"<title>Home</title>\")}:\\{contains(a.body, \"/style.css\")}:\\{contains(a.body, \"<h1>2</h1>\")}\")\n\
+         print(\"new:\\{a.status}:\\{a.body.contains(\"<title>Home</title>\")}:\\{a.body.contains(\"/style.css\")}:\\{a.body.contains(\"<h1>2</h1>\")}\")\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
     );
@@ -1168,12 +1165,11 @@ fn a_layout_head_block_still_works() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { contains } from \"std/strpred\"\n\
-         import { pages } from \"std/ui\"\n\
+        "import { pages } from \"std/ui\"\n\
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 {\n\
          let r = route(Request { method: \"GET\", path: \"/\", headers: [:], body: \"\" })\n\
-         print(\"lay:\\{r.status}:\\{contains(r.body, \"<title>Shell</title>\")}:\\{contains(r.body, \"/theme.css\")}\")\n\
+         print(\"lay:\\{r.status}:\\{r.body.contains(\"<title>Shell</title>\")}:\\{r.body.contains(\"/theme.css\")}\")\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
     );

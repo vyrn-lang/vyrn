@@ -513,20 +513,30 @@ pinned. A pin that cannot resolve fails; it never falls back to `PATH`. clang
 is never pinned, because a native clang links against the host's libc and
 linker. `vyrn deps` records its path and version instead.
 
-### `vyrn laws [accept]` and `std/laws.lock`
+### `vyrn laws [accept]`, `std/laws.lock` and the laws in `vyrn.lock`
 
 `std/laws.lock` records the clauses of every exported std function: one
 tab-separated row per function, its module, its name, then each conjunct as
-`param: conjunct` or `-> conjunct`. A caller outside the build rests on
-them, so a law only strengthens. The load of a std root refuses a result
-conjunct the lock records and the module no longer states, a deleted
-function's included, and a parameter conjunct the lock does not record.
-One clause implies another only where it holds each of the other's
+`param: conjunct` or `-> conjunct`. A project's `vyrn.lock` records the same
+rows, each prefixed `law:`, for the exported functions of each module its
+`proved` key names; the module is its path relative to the manifest's
+directory, without `.vyrn`. A caller outside the module rests on them, so a
+law only strengthens. The load of a std root, and of a proved module, refuses
+a result conjunct the lock records and the module no longer states, a
+deleted function's included, and a parameter conjunct the lock does not
+record. One clause implies another only where it holds each of the other's
 conjuncts, spelled alike, so an equivalent rewrite also reads as lost.
 
-- `vyrn laws`: writes the lock from std's modules, and writes nothing where
-  one breaks a row. The test `the_laws_lock_records_std` fails on a stale
-  lock and does the same under `VYRN_PIN=write`.
+A load that checks or emits (`vyrn check`, `build`, `run`) records a proved
+module's accepted change in `vyrn.lock`: a new function, a stronger result
+clause, a weaker parameter clause. The editor writes no lock, and no load
+writes `std/laws.lock`.
+
+- `vyrn laws`: in a project with a `proved` key, writes its `vyrn.lock` rows
+  from the proved modules, and elsewhere `std/laws.lock` from std's. It
+  writes nothing where a module breaks a row. The test
+  `the_laws_lock_records_std` fails on a stale `std/laws.lock` and does the
+  same under `VYRN_PIN=write`.
 - `vyrn laws accept`: writes the lock whatever was lost. A person decides
   to break the promise; no gate runs it.
 

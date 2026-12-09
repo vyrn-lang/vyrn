@@ -1,0 +1,15 @@
+# CircleCI adds runners beside GitHub Actions; ci.yml stays the merge gate.
+version: 2.1
+
+jobs:
+  fmt:
+    docker:
+      - image: cimg/rust:1.90
+    steps:
+      - checkout
+      - run: cd compiler && cargo fmt --all --check
+
+workflows:
+  main:
+    jobs:
+      - fmt

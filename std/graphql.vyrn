@@ -45,7 +45,6 @@ import * as say from catalogue("./graphql.errors")
 
 // The executor encodes with `toJson`, so it applies `std/rpc`'s serializability rule.
 import { validateContract } from "std/rpc"
-import { contains, endsWith, slice, startsWith } from "std/strpred"
 import { reportHere, Severity } from "std/diag"
 import { assert, assertEq } from "std/assert"
 
@@ -66,7 +65,7 @@ fn gqlIsWs(b: UInt8) -> Bool {
 
 /// `s` without a trailing non-null `!`.
 fn gqlStripBang(s: String) -> String {
-    if endsWith(s, "!") {
+    if s.endsWith("!") {
         let ba = bytes(s)
         return gqlSlice(ba, 0, ba.length - 1)
     }
@@ -121,14 +120,14 @@ gen fn gqlRef(spelling: String, inputCtx: Bool, iface: ModuleInterface) -> Strin
 /// form.
 gen fn gqlNodeRef(src: String, nodes: Array<VyrnNode>, i: Int64, inputCtx: Bool, iface: ModuleInterface) -> String {
     let n = nodes[i]
-    let s = slice(src, n.start, n.stop) ?? ""
-    if startsWith(s, "Option<") {
+    let s = src.slice(n.start, n.stop) ?? ""
+    if s.startsWith("Option<") {
         return gqlStripBang(gqlNodeRef(src, nodes, n.kids[0], inputCtx, iface))
     }
-    if startsWith(s, "Array<") {
+    if s.startsWith("Array<") {
         return "[" + gqlNodeRef(src, nodes, n.kids[0], inputCtx, iface) + "]!"
     }
-    if startsWith(s, "Map<") || startsWith(s, "Result<") {
+    if s.startsWith("Map<") || s.startsWith("Result<") {
         return "JSON!"
     }
     let p = gqlPrim(s)
@@ -168,7 +167,7 @@ fn gqlDocOf(name: String, iface: ModuleInterface) -> String {
 /// closing delimiter, so it goes on its own line; any other body stays on one line.
 fn gqlDescBlock(body: String) -> String {
     let esc = gqlEscTripleQuote(body)
-    if endsWith(esc, "\"") || endsWith(esc, "\\") {
+    if esc.endsWith("\"") || esc.endsWith("\\") {
         return "\"\"\"\n" + esc + "\n\"\"\"\n"
     }
     return "\"\"\"" + esc + "\"\"\"\n"
@@ -361,7 +360,7 @@ gen fn gqlDefine(defs: modify Array<GqlDef>, name: String, from: String) -> Code
 /// Reports a name starting with `__`, reserved for introspection. Checked once
 /// per declaration, so a record and its `Input` twin get one diagnostic.
 gen fn gqlReservedName(name: String) -> Code {
-    if startsWith(name, "__") {
+    if name.startsWith("__") {
         return reportHere(
             Error,
             "the GraphQL document would define `\{name}` \u{2014} a name beginning with `__` is reserved for introspection, so rename the contract's type",
@@ -746,7 +745,7 @@ fn gqlFaultAt(message: String, at: Array<Json>, tref: String) -> GqlOut {
     return GqlOut {
         value: JNull,
         errs: [GqlErr { message: message.copy(), path: path }],
-        failed: endsWith(tref, "!"),
+        failed: tref.endsWith("!"),
     }
 }
 
@@ -779,7 +778,7 @@ fn gqlStep(path: Array<Json>, step: Json) -> Array<Json> {
 
 /// The element reference of a list reference (`[Book!]` => `Book!`), else `r`.
 fn gqlElemRef(r: String) -> String {
-    if startsWith(r, "[") && endsWith(r, "]") {
+    if r.startsWith("[") && r.endsWith("]") {
         let ba = bytes(r)
         return gqlSlice(ba, 1, ba.length - 1)
     }
@@ -805,7 +804,7 @@ export fn gqlProject(
     schema: fn(String, String) -> String,
 ) -> GqlOut {
     let r = gqlProjectCore(v, sels, gqlStripBang(tref), path, schema)
-    if r.failed && endsWith(tref, "!") == false {
+    if r.failed && tref.endsWith("!") == false {
         // Nullable: the climb stops here and this position is the `null`.
         return GqlOut { value: JNull, errs: copyGqlErrs(r.errs), failed: false }
     }
@@ -1537,7 +1536,7 @@ test "a query nested past gqlMaxDepth is an err, not a trap" {
     assertEq(gqlParseQuery(gqlNestedSel(2000)).err, "nesting deeper than 128 levels")
     assertEq(gqlParseQuery(gqlNestedSel(128)).err, "")
     // An argument value shares the depth budget.
-    assert(contains(gqlParseQuery("{ a(input: " + gqlListNest(200) + ") { b } }").err, "nesting deeper than 128 levels"))
+    assert(gqlParseQuery("{ a(input: " + gqlListNest(200) + ") { b } }").err.contains("nesting deeper than 128 levels"))
 }
 
 /// A list value nested `n` deep.
@@ -1557,20 +1556,20 @@ fn gqlListNest(n: Int64) -> String {
 }
 
 test "gqlParseQuery refuses what it cannot mean rather than dropping it" {
-    assert(contains(gqlParseQuery("{ byId(input: $x) { title } }").err, "variable `$x`"))
-    assert(contains(gqlParseQuery("query Q($id: Int) { byId { title } }").err, "variable definitions"))
-    assert(contains(gqlParseQuery("{ byId(input: {id: 1) }").err, "expected a field name in an input object"))
-    assert(contains(gqlParseQuery("{ byId(input: {id: 1").err, "unterminated input object"))
-    assert(contains(gqlParseQuery("{ browse { title }").err, "unterminated selection set"))
-    assert(contains(gqlParseQuery("").err, "no query"))
+    assert(gqlParseQuery("{ byId(input: $x) { title } }").err.contains("variable `$x`"))
+    assert(gqlParseQuery("query Q($id: Int) { byId { title } }").err.contains("variable definitions"))
+    assert(gqlParseQuery("{ byId(input: {id: 1) }").err.contains("expected a field name in an input object"))
+    assert(gqlParseQuery("{ byId(input: {id: 1").err.contains("unterminated input object"))
+    assert(gqlParseQuery("{ browse { title }").err.contains("unterminated selection set"))
+    assert(gqlParseQuery("").err.contains("no query"))
 }
 
 test "gqlProject omits what was not selected" {
     // Asserts the absence: `url` and `id` were encoded and must be left out.
     let out = gqlTestProject("{ browse { books { title } } }")
     assertEq(out, "{\"value\":{\"books\":[{\"title\":\"SICP\"}]},\"errors\":[],\"climbing\":false}")
-    assert(contains(out, "url") == false)
-    assert(contains(out, "\"id\"") == false)
+    assert(out.contains("url") == false)
+    assert(out.contains("\"id\"") == false)
 }
 
 test "gqlProject answers under the alias the query wrote" {
@@ -1581,7 +1580,7 @@ test "gqlProject answers under the alias the query wrote" {
 }
 
 test "gqlProject takes a leaf whole and answers null for a DECLARED member the value lacks" {
-    assert(contains(gqlTestProject("{ browse { books } }"), "\"url\""))
+    assert(gqlTestProject("{ browse { books } }").contains("\"url\""))
     // `rating` is declared and absent: `null`, not an error.
     assertEq(
         gqlTestProject("{ browse { books { rating } } }"),
@@ -1687,41 +1686,41 @@ fn gqlExecTestSchema(t: String, field: String) -> String {
 test "a typo'd subfield of a mut fn is refused BEFORE the procedure runs" {
     // A document that fails validation executes nothing and has no `data`.
     let r = gqlAnswer("mutation { dropAll { typo } }", gqlSpyResolve, gqlExecTestSchema)
-    assert(contains(r.body, "must not have a selection"))
-    assert(contains(r.body, "RAN") == false)
-    assert(contains(r.body, "\"data\"") == false)
+    assert(r.body.contains("must not have a selection"))
+    assert(r.body.contains("RAN") == false)
+    assert(r.body.contains("\"data\"") == false)
 }
 
 test "validation descends: a typo two levels down refuses before any resolver runs" {
     let r = gqlAnswer("{ browse { books { nope } } }", gqlSpyResolve, gqlExecTestSchema)
-    assert(contains(r.body, "Cannot query field `nope` on type `Book`."))
-    assert(contains(r.body, "RAN") == false)
+    assert(r.body.contains("Cannot query field `nope` on type `Book`."))
+    assert(r.body.contains("RAN") == false)
     let deep = gqlAnswer("{ browse { books(first: 2) { title } } }", gqlSpyResolve, gqlExecTestSchema)
-    assert(contains(deep.body, "Unknown argument `first` on field `books`."))
-    assert(contains(deep.body, "RAN") == false)
+    assert(deep.body.contains("Unknown argument `first` on field `books`."))
+    assert(deep.body.contains("RAN") == false)
 }
 test "a valid operation still reaches its resolvers" {
     // The fault is the spy's, at the field's own path: execution still runs.
     let r = gqlAnswer("mutation { dropAll }", gqlSpyResolve, gqlExecTestSchema)
-    assert(contains(r.body, "the resolver for `dropAll` RAN"))
+    assert(r.body.contains("the resolver for `dropAll` RAN"))
 }
 
 test "a response key may be selected once" {
-    assert(contains(gqlParseQuery("{ a a }").err, "duplicate response key `a`"))
-    assert(contains(gqlParseQuery("{ x: a x: b }").err, "duplicate response key `x`"))
+    assert(gqlParseQuery("{ a a }").err.contains("duplicate response key `a`"))
+    assert(gqlParseQuery("{ x: a x: b }").err.contains("duplicate response key `x`"))
     assertEq(gqlParseQuery("{ a b: a }").err, "")
 }
 
 test "an argument may be written once" {
-    assert(contains(gqlParseQuery("{ f(a: 1, a: 2) { b } }").err, "duplicate argument `a`"))
+    assert(gqlParseQuery("{ f(a: 1, a: 2) { b } }").err.contains("duplicate argument `a`"))
     assertEq(gqlParseQuery("{ f(a: 1) { b } }").err, "")
 }
 
 test "a name written twice past gqlScanned is refused through the Map" {
-    assert(contains(gqlParseQuery("{ a b c d e f g h i j a }").err, "duplicate response key `a`"))
+    assert(gqlParseQuery("{ a b c d e f g h i j a }").err.contains("duplicate response key `a`"))
     assertEq(gqlParseQuery("{ a b c d e f g h i j k }").err, "")
     let args = "a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9"
-    assert(contains(gqlParseQuery("{ f(" + args + ", a: 10) }").err, "duplicate argument `a`"))
+    assert(gqlParseQuery("{ f(" + args + ", a: 10) }").err.contains("duplicate argument `a`"))
     assertEq(gqlParseQuery("{ f(" + args + ", j: 10) }").err, "")
 }
 

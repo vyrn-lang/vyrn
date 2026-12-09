@@ -38,7 +38,6 @@ import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, numText, tagOf } from "std/jsondec"
 import { el, toHtmlString, Html, Attr } from "std/html"
-import { contains } from "std/strpred"
 import { report, reportHere, Severity } from "std/diag"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
@@ -303,7 +302,7 @@ gen fn iconsEmit(
         taken.push(r.copy())
     }
     for want in wanted {
-        if contains(want, ":") {
+        if want.contains(":") {
             errs.push(iconErr(
                 anchorFile,
                 path,
@@ -610,7 +609,7 @@ type IconWhere = { collection: String, glyph: String, error: String }
 /// `collection:glyph` picks a bound collection; a bare name needs exactly one.
 fn iconCollectionOf(name: String, bound: Array<String>) -> IconWhere {
     let vocab = String.join(bound, "`, `")
-    if contains(name, ":") {
+    if name.contains(":") {
         let prefix = beforeColon(name)
         let glyph = afterColon(name)
         if !bound.includes(prefix) {
@@ -857,86 +856,86 @@ fn toyCollection() -> String {
 
 test "a named glyph becomes one function over the shared helper" {
     let src = moduleText(toyCollection(), "toy", "github", "", 0, 0)
-    assert(contains(src, "export fn github() -> Html {"))
-    assert(contains(src, "A(\"aria-hidden\", \"true\")"))
-    assert(contains(src, "glyph(\"0 0 16 16\", \"<path d=\\\"M8 0 L16 8Z\\\"/>\")"))
-    assert(contains(src, "refused ") == false)
+    assert(src.contains("export fn github() -> Html {"))
+    assert(src.contains("A(\"aria-hidden\", \"true\")"))
+    assert(src.contains("glyph(\"0 0 16 16\", \"<path d=\\\"M8 0 L16 8Z\\\"/>\")"))
+    assert(src.contains("refused ") == false)
 }
 
 test "the collection's licence is the generated header's own line" {
     let src = moduleText(toyCollection(), "toy", "github", "", 0, 0)
-    assert(contains(src, "/// License: MIT \u{2014} https://example.test/L"))
+    assert(src.contains("/// License: MIT \u{2014} https://example.test/L"))
 }
 
 test "a collection that declares no terms says so rather than saying nothing" {
     let src = moduleText("{\"icons\":{\"a\":{\"body\":\"<a/>\"}}}", "bare", "a", "", 0, 0)
-    assert(contains(src, "/// License: not declared in the collection file"))
+    assert(src.contains("/// License: not declared in the collection file"))
 }
 
 test "a hyphenated name becomes one lowerCamelCase function" {
     let src = moduleText(toyCollection(), "toy", "circle-check", "", 0, 0)
-    assert(contains(src, "export fn circleCheck() -> Html {"))
+    assert(src.contains("export fn circleCheck() -> Html {"))
 }
 
 test "an alias resolves to its parent's markup" {
     let src = moduleText(toyCollection(), "toy", "check-circle", "", 0, 0)
-    assert(contains(src, "export fn checkCircle() -> Html {"))
-    assert(contains(src, "<circle r=\\\"7\\\"/>"))
+    assert(src.contains("export fn checkCircle() -> Html {"))
+    assert(src.contains("<circle r=\\\"7\\\"/>"))
 }
 
 test "a glyph that overrides its width gets its own viewBox" {
     let src = moduleText(toyCollection(), "toy", "wide", "", 0, 0)
-    assert(contains(src, "glyph(\"0 0 32 16\""))
+    assert(src.contains("glyph(\"0 0 32 16\""))
 }
 
 test "an unknown glyph is a report with the nearest name, and no declaration" {
     let src = moduleText(toyCollection(), "toy", "githup", "", 0, 0)
-    assert(contains(src, "the collection `toy` has no glyph `githup` \u{2014} nearest is `github`"))
-    assert(contains(src, "export fn githup") == false)
+    assert(src.contains("the collection `toy` has no glyph `githup` \u{2014} nearest is `github`"))
+    assert(src.contains("export fn githup") == false)
 }
 
 test "a report lands on the anchor the caller gave" {
     let src = moduleText(toyCollection(), "toy", "githup", "./Badge.vyx", 7, 1)
-    assert(contains(src, "refused ./Badge.vyx:7:1 the collection `toy` has no glyph"))
+    assert(src.contains("refused ./Badge.vyx:7:1 the collection `toy` has no glyph"))
 }
 
 test "an alias asking for a transform is refused, not rendered unturned" {
     let src = moduleText(toyCollection(), "toy", "spun", "", 0, 0)
-    assert(contains(src, "`spun` is an alias asking for `rotate`, which std/icons does not apply"))
-    assert(contains(src, "export fn spun") == false)
+    assert(src.contains("`spun` is an alias asking for `rotate`, which std/icons does not apply"))
+    assert(src.contains("export fn spun") == false)
 }
 
 test "two names that camel-case to one identifier are refused" {
     let src = moduleText(toyCollection(), "toy", "circle-check circleCheck", "", 0, 0)
-    assert(contains(src, "both become `circleCheck()`"))
+    assert(src.contains("both become `circleCheck()`"))
 }
 
 test "a prefixed name is refused, naming the bare glyph to write" {
     let src = moduleText(toyCollection(), "toy", "toy:github", "", 0, 0)
-    assert(contains(src, "names a collection as well as a glyph"))
-    assert(contains(src, "so write `github`"))
+    assert(src.contains("names a collection as well as a glyph"))
+    assert(src.contains("so write `github`"))
 }
 
 test "an empty name list is refused" {
     let src = moduleText(toyCollection(), "toy", "  ", "", 0, 0)
-    assert(contains(src, "names no glyph \u{2014} list the glyphs the program uses"))
+    assert(src.contains("names no glyph \u{2014} list the glyphs the program uses"))
 }
 
 test "a collection that is not JSON is refused, naming the path" {
     let src = moduleText("{oops", "./broken.json", "github", "", 0, 0)
-    assert(contains(src, "the collection `./broken.json` is not JSON:"))
-    assert(contains(src, "export fn") == false)
+    assert(src.contains("the collection `./broken.json` is not JSON:"))
+    assert(src.contains("export fn") == false)
 }
 
 test "a JSON document that is not a collection is refused, naming the path" {
     let src = moduleText("{\"prefix\":\"x\"}", "./empty.json", "github", "", 0, 0)
-    assert(contains(src, "the collection `./empty.json` has no `icons` object"))
+    assert(src.contains("the collection `./empty.json` has no `icons` object"))
 }
 
 test "a glyph named like the module's own helper is refused, not emitted broken" {
     let src = moduleText("{\"prefix\":\"t\",\"icons\":{\"glyph\":{\"body\":\"<g/>\"}}}", "t", "glyph", "", 0, 0)
-    assert(contains(src, "`glyph` becomes `glyph()`, which the generated module itself needs"))
-    assert(contains(src, "export fn glyph") == false)
+    assert(src.contains("`glyph` becomes `glyph()`, which the generated module itself needs"))
+    assert(src.contains("export fn glyph") == false)
 }
 
 test "an entry origin reaches the viewBox" {
@@ -948,7 +947,7 @@ test "an entry origin reaches the viewBox" {
         0,
         0,
     )
-    assert(contains(src, "glyph(\"2 3 16 16\""))
+    assert(src.contains("glyph(\"2 3 16 16\""))
 }
 
 test "the collection's own origin is inherited when the entry has none" {
@@ -960,7 +959,7 @@ test "the collection's own origin is inherited when the entry has none" {
         0,
         0,
     )
-    assert(contains(src, "glyph(\"1 4 16 16\""))
+    assert(src.contains("glyph(\"1 4 16 16\""))
 }
 
 test "an alias may re-origin as well as resize" {
@@ -972,41 +971,41 @@ test "an alias may re-origin as well as resize" {
         0,
         0,
     )
-    assert(contains(src, "glyph(\"9 5 16 16\""))
+    assert(src.contains("glyph(\"9 5 16 16\""))
 }
 
 test "a tag becomes an anchored iconsAt import and the conventional entry point" {
     let src = providerText("{\"name\":\"toy:github\"}", "./B.vyx", 7, 1, "toy")
-    assert(contains(src, "import * as g from iconsAt(\"toy\", \"github\", \"./B.vyx\", 7, 1)"))
-    assert(contains(src, "export fn provide() -> Html {"))
-    assert(contains(src, "return iconAttrs(g.github(), \"\", \"\", \"\")"))
+    assert(src.contains("import * as g from iconsAt(\"toy\", \"github\", \"./B.vyx\", 7, 1)"))
+    assert(src.contains("export fn provide() -> Html {"))
+    assert(src.contains("return iconAttrs(g.github(), \"\", \"\", \"\")"))
 }
 
 test "one bound collection takes a bare name" {
     let src = providerText("{\"name\":\"circle-check\"}", "./B.vyx", 7, 1, "toy")
-    assert(contains(src, "iconsAt(\"toy\", \"circle-check\""))
-    assert(contains(src, "iconAttrs(g.circleCheck()"))
+    assert(src.contains("iconsAt(\"toy\", \"circle-check\""))
+    assert(src.contains("iconAttrs(g.circleCheck()"))
 }
 
 test "with two bound collections a bare name is refused, naming the vocabulary" {
     let at = iconCollectionOf("github", ["toy", "other"])
-    assert(contains(at.error, "`github` names no collection, and this provider binds `toy`, `other`"))
+    assert(at.error.contains("`github` names no collection, and this provider binds `toy`, `other`"))
     assertEq(providerText("{\"name\":\"github\"}", "./B.vyx", 7, 1, "toy other"), "")
 }
 
 test "a prefix the provider does not bind is refused at the tag" {
     let at = iconCollectionOf("brand:github", ["toy"])
-    assert(contains(at.error, "names the collection `brand`, and this provider binds `toy`"))
+    assert(at.error.contains("names the collection `brand`, and this provider binds `toy`"))
 }
 
 test "an attribute the provider does not know is refused by name" {
     let ask = iconRequest("{\"name\":\"toy:github\",\"colour\":\"red\"}")
-    assert(contains(ask.error, "`<Icon>` has no `colour` attribute \u{2014} it takes `name`"))
+    assert(ask.error.contains("`<Icon>` has no `colour` attribute \u{2014} it takes `name`"))
 }
 
 test "a tag with no name says what one looks like in this project's vocabulary" {
     assertEq(iconRequest("{}").name, "")
-    assert(contains(iconNoName("toy"), "`<Icon>` needs a `name` \u{2014} the glyph to draw, `name=\"toy:github\"`"))
+    assert(iconNoName("toy").contains("`<Icon>` needs a `name` \u{2014} the glyph to draw, `name=\"toy:github\"`"))
 }
 
 test "size, label and class reach the use site" {
@@ -1017,7 +1016,7 @@ test "size, label and class reach the use site" {
         1,
         "toy",
     )
-    assert(contains(src, "iconAttrs(g.github(), \"1.5em\", \"GitHub\", \"big\")"))
+    assert(src.contains("iconAttrs(g.github(), \"1.5em\", \"GitHub\", \"big\")"))
 }
 
 test "a decorative glyph stays hidden and a labelled one is named" {

@@ -30,8 +30,8 @@ const RT_FILES: &[(&str, &str)] = &[
     ("std/codecs.vyrn", include_str!("../../../std/codecs.vyrn")),
     ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
     (
-        "std/strpred.vyrn",
-        include_str!("../../../std/strpred.vyrn"),
+        "std/strings.vyrn",
+        include_str!("../../../std/strings.vyrn"),
     ),
     ("std/hash.vyrn", include_str!("../../../std/hash.vyrn")),
     (

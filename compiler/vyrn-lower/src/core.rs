@@ -3709,7 +3709,10 @@ impl<'a> Builder<'a> {
                 // so the join after the loop states its drops (Rule N).
                 let mut stop = Vec::new();
                 self.edge_drops(sid, 0, &mut stop)?;
-                stop.push(St::Break { site: sid, line: 0 });
+                stop.push(St::Break {
+                    site: sid,
+                    line: *line,
+                });
                 l.push(St::If {
                     cond: c,
                     then: Vec::new(),
