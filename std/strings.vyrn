@@ -1,12 +1,15 @@
-/// String helpers in Vyrn, over `slice` and `bytes()`.
+/// The `impl String` block: every String operation in Vyrn, over the byte
+/// view (`bytes`, `s[i]`, `stringOf`).
 ///
-/// Indices and lengths are byte offsets. The case and whitespace helpers are
-/// ASCII-only and pass other bytes through, so multi-byte text is never
-/// corrupted. Every `?? panic(...)` below cuts at an offset the function found
-/// by scanning `s`, at an ASCII byte or at a needle match, so it lies on a
-/// character boundary; `grep -n "?? panic"` lists these claims. `substring`
-/// can receive a bad range and says so.
-import { SliceError, contains, endsWith, findPlain, findSkipping, skipTable, slice, startsWith, worthPreparing } from "std/strpred"
+/// Indices and lengths are byte offsets. A byte-wise scan is safe on UTF-8: a
+/// valid needle starts with an ASCII or a lead byte, so it cannot match at a
+/// continuation byte. The case and whitespace helpers are ASCII-only and pass
+/// other bytes through, so multi-byte text is never corrupted. Every
+/// `?? panic(...)` below cuts at an offset the function found by scanning
+/// `self`, at an ASCII byte or at a needle match, so it lies on a character
+/// boundary; `grep -n "?? panic"` lists these claims. `substring` can receive
+/// a bad range and says so.
+import { decodeUtf8, showCps, stringFromBytes } from "std/text"
 import { panic, assertEq } from "std/assert"
 
 /// ASCII whitespace: space, tab, LF, CR.
@@ -14,21 +17,137 @@ fn isAsciiSpace(b: UInt8) -> Bool {
     return b == 32 || b == 9 || b == 10 || b == 13
 }
 
-/// The lowercase 16-digit hex of `n`.
-export fn toHex(n: UInt64) -> String {
-    // Indexed as a String, not built with `bytes()`, which allocates 16 bytes
-    // per call; an ETag is computed per HTTP response.
-    let db = "0123456789abcdef"
-    let mut out: Array<UInt8> = []
-    let mut sh = 60
-    while sh >= 0 {
-        out.push(db[Int64(n >> UInt64(sh)) & 15])
-        sh = sh - 4
-    }
-    return String.fromBytesOr(out, "")
-}
+/// The two ways a byte range fails to name a substring, each carrying the
+/// offset that failed.
+export type SliceError = enum { OutOfRange(Int64), SplitsCharacter(Int64) }
 
 impl String {
+    /// The lowercase 16-digit hex of `n`.
+    fn toHex(n: UInt64) -> String {
+        // Indexed as a String, not built with `bytes()`, which allocates 16 bytes
+        // per call; an ETag is computed per HTTP response.
+        let db = "0123456789abcdef"
+        let mut out: Array<UInt8> = []
+        let mut sh = 60
+        while sh >= 0 {
+            out.push(db[Int64(n >> UInt64(sh)) & 15])
+            sh = sh - 4
+        }
+        return String.fromBytesOr(out, "")
+    }
+
+    /// Does `self` begin with `needle`? An empty needle is a prefix of everything.
+    fn startsWith(self, needle: String) -> Bool {
+        let nl = needle.byteLength
+        if nl > self.byteLength {
+            return false
+        }
+        let mut j = 0
+        while j < nl {
+            if self[j] != needle[j] {
+                return false
+            }
+            j = j + 1
+        }
+        return true
+    }
+
+    /// Does `self` end with `needle`? An empty needle is a suffix of everything.
+    fn endsWith(self, needle: String) -> Bool {
+        let off = self.byteLength - needle.byteLength
+        if off < 0 {
+            return false
+        }
+        let nl = needle.byteLength
+        let mut j = 0
+        while j < nl {
+            if self[off + j] != needle[j] {
+                return false
+            }
+            j = j + 1
+        }
+        return true
+    }
+
+    /// Whether `needle` occurs in `self`; an empty needle occurs everywhere.
+    fn contains(self, needle: String) -> Bool {
+        let n = self.byteLength
+        if needle.byteLength > n {
+            return false
+        }
+        if worthPreparing(needle, n) {
+            if let Some(_) = findSkipping(self, needle, 0, skipTable(needle, n)) {
+                return true
+            }
+            return false
+        }
+        // Inline, not a call to `findPlain`: this is the hottest scan in the library,
+        // and one more frame cost 2.7% of the generator phase.
+        let nl = needle.byteLength
+        let mut i = 0
+        while i <= n - nl {
+            let mut j = 0
+            while j < nl && self[i + j] == needle[j] {
+                j = j + 1
+            }
+            if j == nl {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    /// The bytes of `self` from `start` up to `end`, both byte offsets on UTF-8
+    /// character boundaries.
+    ///
+    /// `OutOfRange(start)` when `start < 0`; `OutOfRange(end)` when
+    /// `end > self.byteLength` or `start > end`. `SplitsCharacter(i)` when cut
+    /// point `i` lands on a continuation byte. The range is checked before the
+    /// boundary, as `examples/strpredbytes.vyrn` pins.
+    ///
+    /// It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/scan`
+    /// slices once per token, so a whole-string copy per call would be quadratic.
+    fn slice(self, start: Int64, end: Int64) -> Result<String, SliceError> {
+        let n = self.byteLength
+        if start < 0 {
+            return Err(OutOfRange(start))
+        }
+        if end > n || start > end {
+            return Err(OutOfRange(end))
+        }
+        if start < n && (Int64(self[start]) & 192) == 128 {
+            return Err(SplitsCharacter(start))
+        }
+        if end < n && (Int64(self[end]) & 192) == 128 {
+            return Err(SplitsCharacter(end))
+        }
+        // The whole string, as `trimStart`, `trimEnd` and `s.substring(0, n)` ask.
+        if start == 0 && end == n {
+            return Ok(self.copy())
+        }
+        if start == end {
+            return Ok("")
+        }
+        // One copy call, as a byte-push loop was 19 times slower, and no UTF-8
+        // check: the bounds and boundaries ran above, so `stringOf` answers `Some`.
+        return match stringOf(self, start, end) {
+            Some(v) => Ok(v),
+            None => Err(SplitsCharacter(start)),
+        }
+    }
+
+    /// The codepoints of `self`.
+    ///
+    /// The `None` arm is unreachable: every boundary that builds a `String`
+    /// validates its UTF-8.
+    fn chars(self) -> Array<UInt32> {
+        return match decodeUtf8(bytes(self)) {
+            Some(cs) => cs,
+            None => [],
+        }
+    }
+
     /// `stringFromBytes(b)` for bytes known to be valid UTF-8, such as an ASCII
     /// transform of valid text. `fallback` exists only to keep the function total.
     /// Decode a fallible byte source with `stringFromBytes` and handle the `Err`.
@@ -69,7 +188,7 @@ impl String {
     /// `SliceError` into a crash; a caller that can receive a bad range calls
     /// `slice` and matches.
     fn substring(self, start: Int64, end: Int64) -> String {
-        return match slice(self, start, end) {
+        return match self.slice(start, end) {
             Ok(v) => v,
             Err(e) => match e {
                 OutOfRange(i) => panic(
@@ -140,20 +259,20 @@ impl String {
             // match: 27% of a native `split` on a one-byte separator.
             if prepared {
                 if let Some(at) = findSkipping(self, sep, i, skip) {
-                    out.push(slice(self, start, at) ?? panic("split: a cut at a separator match"))
+                    out.push(self.slice(start, at) ?? panic("split: a cut at a separator match"))
                     start = at + sl
                     i = at + sl
                     continue
                 }
             } else if let Some(at) = findPlain(self, sep, i) {
-                out.push(slice(self, start, at) ?? panic("split: a cut at a separator match"))
+                out.push(self.slice(start, at) ?? panic("split: a cut at a separator match"))
                 start = at + sl
                 i = at + sl
                 continue
             }
             break
         }
-        out.push(slice(self, start, self.byteLength) ?? panic("split: the tail after the last separator"))
+        out.push(self.slice(start, self.byteLength) ?? panic("split: the tail after the last separator"))
         return out
     }
 
@@ -169,13 +288,13 @@ impl String {
                 if end > start && self[end - 1] == 13 {
                     end = end - 1
                 }
-                out.push(slice(self, start, end) ?? panic("lines: a cut at an ASCII LF or CR"))
+                out.push(self.slice(start, end) ?? panic("lines: a cut at an ASCII LF or CR"))
                 start = i + 1
             }
             i = i + 1
         }
         if start < self.byteLength {
-            out.push(slice(self, start, self.byteLength) ?? panic("lines: the tail after the last newline"))
+            out.push(self.slice(start, self.byteLength) ?? panic("lines: the tail after the last newline"))
         }
         return out
     }
@@ -194,7 +313,7 @@ impl String {
                 i = i + 1
             }
             if i > start {
-                out.push(slice(self, start, i) ?? panic("splitWhitespace: a run bounded by ASCII spaces"))
+                out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by ASCII spaces"))
             }
         }
         return out
@@ -206,7 +325,7 @@ impl String {
         while a < self.byteLength && isAsciiSpace(self[a]) {
             a = a + 1
         }
-        return slice(self, a, self.byteLength) ?? panic("trimStart: `a` walked past ASCII spaces only")
+        return self.slice(a, self.byteLength) ?? panic("trimStart: `a` walked past ASCII spaces only")
     }
 
     /// `self` with trailing ASCII whitespace removed.
@@ -215,7 +334,7 @@ impl String {
         while b > 0 && isAsciiSpace(self[b - 1]) {
             b = b - 1
         }
-        return slice(self, 0, b) ?? panic("trimEnd: `b` walked back over ASCII spaces only")
+        return self.slice(0, b) ?? panic("trimEnd: `b` walked back over ASCII spaces only")
     }
 
     /// `self` with leading and trailing ASCII whitespace removed.
@@ -228,7 +347,7 @@ impl String {
         while b > a && isAsciiSpace(self[b - 1]) {
             b = b - 1
         }
-        return slice(self, a, b) ?? panic("trim: `a` and `b` walked over ASCII spaces only")
+        return self.slice(a, b) ?? panic("trim: `a` and `b` walked over ASCII spaces only")
     }
 
     /// `self` lowercased over ASCII `A`-`Z`.
@@ -275,20 +394,20 @@ impl String {
             // Each search is its own `if let`'s subject, as in `split`.
             if prepared {
                 if let Some(at) = findSkipping(self, from, i, skip) {
-                    out = out + (slice(self, start, at) ?? panic("replace: a cut at a needle match")) + to
+                    out = out + (self.slice(start, at) ?? panic("replace: a cut at a needle match")) + to
                     start = at + fl
                     i = at + fl
                     continue
                 }
             } else if let Some(at) = findPlain(self, from, i) {
-                out = out + (slice(self, start, at) ?? panic("replace: a cut at a needle match")) + to
+                out = out + (self.slice(start, at) ?? panic("replace: a cut at a needle match")) + to
                 start = at + fl
                 i = at + fl
                 continue
             }
             break
         }
-        out = out + (slice(self, start, self.byteLength) ?? panic("replace: the tail after the last match"))
+        out = out + (self.slice(start, self.byteLength) ?? panic("replace: the tail after the last match"))
         return out
     }
 
@@ -381,6 +500,87 @@ impl String {
     }
 }
 
+/// Boyer-Moore-Horspool's bad-character table for `needle`: for each byte, how
+/// far a window may jump when it ends on that byte. A plain `Array`, not a
+/// record: a field read per byte costs the interpreter measurably, and an
+/// array argument is shared copy-on-write.
+fn skipTable(needle: String, haystackBytes: Int64) -> Array<UInt32> {
+    // A jump past `UInt32`'s range is clamped, not wrapped: a shorter jump
+    // stays correct, and a wrapped one could be 0 and never advance.
+    let nl = needle.byteLength
+    let top = if nl > 4294967295 { 4294967295 } else { nl }
+    let mut skip: Array<UInt32> = []
+    let mut k = 0
+    while k < 256 {
+        skip.push(UInt32(top))
+        k = k + 1
+    }
+    let mut j = 0
+    while j < nl - 1 {
+        let d = nl - 1 - j
+        skip[Int64(needle[j])] = UInt32(if d < top { d } else { top })
+        j = j + 1
+    }
+    return skip
+}
+
+/// The first occurrence of `needle` at or after `from`, or `None`. A found
+/// offset is at most `s.byteLength - needle.byteLength`, so an empty needle
+/// occurs at `from` only when `from <= s.byteLength`. O(n*m).
+fn findPlain(s: String, needle: String, from: Int64 where value >= 0) -> Option<Int64> {
+    let n = s.byteLength
+    let nl = needle.byteLength
+    let mut i = from
+    while i <= n - nl {
+        let mut j = 0
+        while j < nl && s[i + j] == needle[j] {
+            j = j + 1
+        }
+        if j == nl {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+/// Whether a table for `needle` pays over a haystack of that size. Callers ask
+/// before building the table: `std/vyx` calls `contains` on short strings
+/// millions of times, and an allocation per call cost it about 10%.
+fn worthPreparing(needle: String, haystackBytes: Int64) -> Bool {
+    return needle.byteLength >= 2 && haystackBytes >= 512
+}
+
+/// [`findPlain`] with a table from [`skipTable`]: it compares from the end of
+/// the window and, on a mismatch, skips by the table entry for the window's
+/// last byte, so it visits about `n / m` positions.
+fn findSkipping(s: String, needle: String, from: Int64 where value >= 0, skip: Array<UInt32> where value.length >= 256) -> Option<Int64> {
+    let n = s.byteLength
+    let nl = needle.byteLength
+    // The window's last byte is `s[i + nl - 1]`, so an empty needle has none.
+    if nl == 0 {
+        return findPlain(s, needle, from)
+    }
+    let mut i = from
+    while i <= n - nl {
+        let mut q = nl - 1
+        while q >= 0 && s[i + q] == needle[q] {
+            q = q - 1
+        }
+        if q < 0 {
+            return Some(i)
+        }
+        i = i + Int64(skip[Int64(s[i + nl - 1])])
+    }
+    return None
+}
+
+test "an empty needle occurs at an offset up to the length and nowhere past it" {
+    assertEq(findPlain("ab", "", 2) ?? 0 - 1, 2)
+    assertEq(findPlain("ab", "", 3) ?? 0 - 1, 0 - 1)
+    assertEq(findSkipping("ab", "", 3, skipTable("", 2)) ?? 0 - 1, 0 - 1)
+}
+
 /// The padding `padStart` and `padEnd` add to `s`.
 fn padding(s: String, len: Int64, fill: String) -> String {
     if s.byteLength >= len || fill.byteLength == 0 {
@@ -390,7 +590,7 @@ fn padding(s: String, len: Int64, fill: String) -> String {
     while pad.byteLength < len - s.byteLength {
         pad = pad + fill
     }
-    return slice(pad, 0, len - s.byteLength) ?? pad
+    return pad.slice(0, len - s.byteLength) ?? pad
 }
 
 test "a fill that does not tile the width stays whole" {
@@ -414,17 +614,63 @@ test "a scalar count is not a byte count, except on ASCII" {
 test "toHex writes sixteen zero-padded nibbles, low byte last" {
     // An ETag is one of these, so a drift here is a cache key that stops
     // matching itself.
-    assertEq(toHex(0), "0000000000000000")
-    assertEq(toHex(1), "0000000000000001")
-    assertEq(toHex(255), "00000000000000ff")
-    assertEq(toHex(4886718345), "0000000123456789")
+    assertEq(String.toHex(0), "0000000000000000")
+    assertEq(String.toHex(1), "0000000000000001")
+    assertEq(String.toHex(255), "00000000000000ff")
+    assertEq(String.toHex(4886718345), "0000000123456789")
     // The top bit set: the last nibble is read from a negative Int64.
-    assertEq(toHex(9223372036854775809), "8000000000000001")
+    assertEq(String.toHex(9223372036854775809), "8000000000000001")
 }
 
+test "the predicates answer the same on ASCII and on multi-byte text" {
+    // A needle matches only at a character boundary, so a byte-wise scan never
+    // lands mid-character.
+    assertEq("caf\u{e9} au lait".startsWith("caf\u{e9}"), true)
+    assertEq("caf\u{e9} au lait".endsWith("lait"), true)
+    assertEq("caf\u{e9} au lait".contains("\u{e9} a"), true)
+    assertEq("\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}".contains("\u{8a9e}\u{30c6}"), true)
+    assertEq("\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}".contains("zz"), false)
+    // An empty needle is a prefix, a suffix, and a substring of everything.
+    assertEq("".startsWith(""), true)
+    assertEq("".endsWith(""), true)
+    assertEq("".contains(""), true)
+    // A needle longer than the haystack is refused rather than read past.
+    assertEq("ab".startsWith("abc"), false)
+    assertEq("ab".endsWith("abc"), false)
+    assertEq("ab".contains("abc"), false)
+}
+
+test "contains finds an overlapping repeat and a match at the very end" {
+    // The skip path: a match that overlaps an earlier partial match, and one
+    // ending on the haystack's last byte.
+    assertEq("aaaaaaaaab".contains("aaab"), true)
+    assertEq("the lazy dog".contains("dog"), true)
+    assertEq("abcabc".contains("cab"), true)
+}
+
+test "ascii and the three multi-byte widths decode to the builtin's codepoints" {
+    assertEq(showCps("hi".chars()), "104,105")
+    // 2-byte (U+00E9), 3-byte (U+20AC), 4-byte (U+1F600, astral).
+    assertEq(showCps("\u{e9}".chars()), "233")
+    assertEq(showCps("\u{20ac}".chars()), "8364")
+    assertEq(showCps("\u{1f600}".chars()), "128512")
+    assertEq(showCps("a\u{20ac}\u{1f600}\u{e9}".chars()), "97,8364,128512,233")
+    assertEq(showCps("".chars()), "")
+    // U+FFFF and U+10000, the boundary between three bytes and four.
+    assertEq(showCps("\u{ffff}\u{10000}".chars()), "65535,65536")
+}
+
+test "stringOf cuts at character boundaries and answers None inside one" {
+    // "\u{e9}" is the two bytes C3 A9, at offsets 3 and 4 of "caf\u{e9}".
+    assertEq(stringOf("caf\u{e9}", 0, 3) ?? "None", "caf")
+    assertEq(stringOf("caf\u{e9}", 3, 5) ?? "None", "\u{e9}")
+    assertEq(stringOf("caf\u{e9}", 4, 5) ?? "None", "None")
+    assertEq(stringOf("caf\u{e9}", 0, 4) ?? "None", "None")
+    assertEq(stringOf("caf\u{e9}", 2, 2) ?? "None", "")
+    assertEq(stringOf("caf\u{e9}", 5, 5) ?? "None", "")
+}
 /// A sequence of UTF-8 bytes, whose operations are the compiler's.
 export intrinsic type String { len: UInt32, cap: UInt32 }
-import { stringFromBytes } from "std/text"
 
 // The builtin `bytes(s)`, as `std/arrays` declares the array builtins.
 impl String {

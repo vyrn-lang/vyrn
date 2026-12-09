@@ -648,7 +648,7 @@ fn census() -> Vec<Row> {
         row(
             "r95_an_import_of_a_name_another_module_defines.vyrn",
             "an import names a declaration of the module it imports from",
-            "`toHex` is not defined in `std/arrays` (it lives in `std/strings`)",
+            "`panic` is not defined in `std/arrays` (it lives in `std/assert`)",
             Kernel::Elsewhere,
         ),
         row(
@@ -783,6 +783,21 @@ fn census() -> Vec<Row> {
             "a back edge finds an outside name as the loop's entry has it",
             "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
             Kernel::Its,
+        ),
+        row(
+            "r122_a_break_inside_a_statement_that_opens_a_group.vyrn",
+            "a group of stores into a `where` record has no `break` or `continue`",
+            "`break` leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
+        ),
+        // The row's own refusal is the second: the store at line 7 has no
+        // check before the loop turns. The first is the condition's exit, a
+        // `break` the source does not write, on the `while` line.
+        row(
+            "r123_a_store_in_a_loop_condition.vyrn",
+            "a loop checks the groups it opened before it turns",
+            "`break` leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
         ),
     ]
 }
@@ -3172,14 +3187,14 @@ fn a_std_function_with_a_result_clause_may_not_go() {
 /// outside the build proved only the recorded one.
 #[test]
 fn a_std_parameter_clause_may_not_strengthen() {
-    let from = "from: Int64 where value >= 0) -> Option<Int64> {";
-    let to = "from: Int64 where value >= 0 && value < 9) -> Option<Int64> {";
-    let std = EditedStd::new("law-requires", "strpred", from, to);
-    let (ok, err) = std.run(&["check", "std/strpred.vyrn"]);
+    let from = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0,";
+    let to = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
+    let std = EditedStd::new("law-requires", "num", from, to);
+    let (ok, err) = std.run(&["check", "std/num.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/strpred.vyrn:80:0: `findPlain` requires `value < 9` of `from`, which `laws.lock` \
+        "std/num.vyrn:578:0: `parseInt64Range` requires `value < 9` of `start`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );

@@ -7,7 +7,6 @@
 /// delimiter inside one never ends the scan. Block comments do not nest: the
 /// first `blockClose` closes one, as in CSS and C.
 
-import { slice } from "std/strpred"
 import { panic, assert, assertEq } from "std/assert"
 
 /// A cursor over `src`, with 1-based `line`/`col` and its lexical config.
@@ -206,7 +205,7 @@ export fn ident(sc: modify Scanner) -> String {
     while !atEnd(sc) && isWordByte(peek(sc)) {
         advance(sc)
     }
-    return slice(sc.src, start, sc.pos) ?? panic(walked())
+    return sc.src.slice(start, sc.pos) ?? panic(walked())
 }
 
 fn isQuoteByte(sc: Scanner, b: Int64) -> Bool {
@@ -231,14 +230,14 @@ export fn quotedString(sc: modify Scanner) -> Option<String> {
                 advance(sc) // the escaped byte, whatever it is
             }
         } else if b == open {
-            let inner = slice(sc.src, start, sc.pos) ?? panic(walked())
+            let inner = sc.src.slice(start, sc.pos) ?? panic(walked())
             advance(sc) // closing quote
             return Some(inner)
         } else {
             advance(sc)
         }
     }
-    return Some(slice(sc.src, start, sc.pos) ?? panic(walked()))
+    return Some(sc.src.slice(start, sc.pos) ?? panic(walked()))
 }
 
 /// Skips one lexical unit: a whole quoted string, a comment, or one byte.
@@ -267,11 +266,11 @@ export fn until(sc: modify Scanner, stop: Int64) -> String {
     while !atEnd(sc) {
         let b = peek(sc)
         if b == stop && !isQuoteByte(sc, b) {
-            return slice(sc.src, start, sc.pos) ?? panic(walked())
+            return sc.src.slice(start, sc.pos) ?? panic(walked())
         }
         skipUnit(sc)
     }
-    return slice(sc.src, start, sc.pos) ?? panic(walked())
+    return sc.src.slice(start, sc.pos) ?? panic(walked())
 }
 
 /// Like `until`, but for the multi-byte string `stop`. The cursor is left on
@@ -280,11 +279,11 @@ export fn untilStr(sc: modify Scanner, stop: String) -> String {
     let start = sc.pos
     while !atEnd(sc) {
         if looksAt(sc, stop) {
-            return slice(sc.src, start, sc.pos) ?? panic(walked())
+            return sc.src.slice(start, sc.pos) ?? panic(walked())
         }
         skipUnit(sc)
     }
-    return slice(sc.src, start, sc.pos) ?? panic(walked())
+    return sc.src.slice(start, sc.pos) ?? panic(walked())
 }
 
 /// With the cursor at byte `open`, consumes the balanced region through the
@@ -314,7 +313,7 @@ export fn balanced(sc: modify Scanner, open: Int64, close: Int64) -> String {
         } else if b == close {
             depth = depth - 1
             if depth == 0 {
-                let inner = slice(sc.src, start, sc.pos) ?? panic(walked())
+                let inner = sc.src.slice(start, sc.pos) ?? panic(walked())
                 advance(sc) // outermost close
                 return inner
             }
@@ -323,7 +322,7 @@ export fn balanced(sc: modify Scanner, open: Int64, close: Int64) -> String {
             advance(sc)
         }
     }
-    return slice(sc.src, start, sc.pos) ?? panic(walked())
+    return sc.src.slice(start, sc.pos) ?? panic(walked())
 }
 
 test "until is string- and line-comment aware" {

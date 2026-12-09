@@ -7,7 +7,6 @@ import { blob } from "./repo"
 import { ghSpec } from "./github"
 import { hrefOf } from "./nav"
 import { blurbFrom } from "./meta"
-import { startsWith, endsWith, contains } from "std/strpred"
 import { entriesOf } from "./gensrc"
 import { markdownHtml } from "./markdown"
 import { Markup, markupString } from "std/html"
@@ -126,7 +125,7 @@ fn headerOf(path: String) -> String {
     let mut out = ""
     for line in src.lines() {
         let text = line.trim()
-        if !startsWith(text, "///") {
+        if !text.startsWith("///") {
             return out
         }
         let rest = text.substring(3, text.byteLength).trim()
@@ -154,7 +153,7 @@ export fn packageDeps(slug: String) -> Array<PkgLink> {
     let mut out: Array<PkgLink> = []
     for m in apiModules() {
         for used in examplesUsing(m.name) {
-            if startsWith(used, prefix) && !named("std/" + m.name, out) {
+            if used.startsWith(prefix) && !named("std/" + m.name, out) {
                 out.push(PkgLink { name: "std/" + m.name, href: apiHref(m.name) })
             }
         }
@@ -177,9 +176,9 @@ fn moduleFiles(slug: String, sub: String, depth: Int64) -> Array<String> {
     let mut out: Array<String> = []
     for entry in entriesOf(dir) {
         let shown = if sub.byteLength == 0 { entry.copy() } else { sub + "/" + entry }
-        if endsWith(entry, ".vyrn") {
+        if entry.endsWith(".vyrn") {
             out.push(shown.copy())
-        } else if depth > 0 && !contains(entry, ".") {
+        } else if depth > 0 && !entry.contains(".") {
             for deeper in moduleFiles(slug, shown, depth - 1) {
                 out.push(deeper.copy())
             }
@@ -192,7 +191,7 @@ fn exportNames(path: String) -> Array<String> {
     let src = fileText(path)
     let mut out: Array<String> = []
     for line in src.lines() {
-        if startsWith(line, "export ") {
+        if line.startsWith("export ") {
             let name = exportName(line)
             if name.byteLength > 0 {
                 out.push(name.copy())
@@ -369,8 +368,8 @@ test "every install line is a specifier the compiler's grammar accepts" {
     for p in packages() {
         let slug = p.slug
         let o = offerOf(slug)
-        assert(startsWith(o.spec, "github:vyrn-lang/vyrn@main/examples/" + slug + "/"))
-        assert(endsWith(o.spec, ".vyrn"))
+        assert(o.spec.startsWith("github:vyrn-lang/vyrn@main/examples/" + slug + "/"))
+        assert(o.spec.endsWith(".vyrn"))
         assertEq(addCommand(slug), "vyrn add " + o.spec)
     }
 }
@@ -381,7 +380,7 @@ test "every project declares what it builds, and each artifact has a target" {
         assert(arts.length > 0)
         for a in arts {
             assert(a.name.byteLength > 0)
-            assert(endsWith(a.entry, ".vyrn"))
+            assert(a.entry.endsWith(".vyrn"))
             assert(a.target == "native" || a.target == "browser" || a.target == "wasi")
         }
     }
@@ -401,7 +400,7 @@ test "a package's dependencies leave for the reference" {
     let mut checked = 0
     for p in packages() {
         for d in packageDeps(p.slug) {
-            assert(startsWith(d.name, "std/"))
+            assert(d.name.startsWith("std/"))
             assertEq(d.href, "/docs/std/" + d.name.substring(4, d.name.byteLength) + ".html")
             checked = checked + 1
         }
@@ -412,7 +411,7 @@ test "a package's dependencies leave for the reference" {
 
 test "every package page shows its README" {
     for slug in projectSlugs() {
-        assert(startsWith(markupString(packageReadme(slug)), "<h2>"))
+        assert(markupString(packageReadme(slug)).startsWith("<h2>"))
     }
     assertEq(markupString(packageReadme("nope")), "")
 }

@@ -1,7 +1,6 @@
 import { moduleDeps } from "./deps"
 import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
 import { apiModules, apiGroups, apiEntries, apiHref } from "./docs"
-import { contains } from "std/strpred"
 import { stripTags, decodeEntities } from "./meta"
 import { Markup } from "std/html"
 import { assert, assertEq } from "std/assert"
@@ -328,11 +327,11 @@ test "a summary's tags are not part of what a search matches" {
     let mut sawVyx = false
     for r in searchRows() {
         if r.name == "vyx" {
-            sawVyx = contains(r.q, ".vyx") && !contains(r.q, "<code>")
+            sawVyx = r.q.contains(".vyx") && !r.q.contains("<code>")
         }
-        assert(!contains(r.q, "&lt;"))
-        assert(!contains(r.q, "&gt;"))
-        assert(!contains(r.q, "&amp;"))
+        assert(!r.q.contains("&lt;"))
+        assert(!r.q.contains("&gt;"))
+        assert(!r.q.contains("&amp;"))
     }
     assert(sawVyx)
 }

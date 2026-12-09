@@ -1,5 +1,4 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
-import { contains } from "std/strpred"
 import { parseFloat64 } from "std/num"
 import { ghBlob } from "./github"
 import { assert, assertEq } from "std/assert"
@@ -91,7 +90,7 @@ fn textAt(src: String, indent: String, key: String) -> String {
 }
 
 fn unescaped(text: String) -> String {
-    if !contains(text, "\\") {
+    if !text.contains("\\") {
         return text.copy()
     }
     let raw = bytes(text)
@@ -811,31 +810,31 @@ test "a panel is the whole of what is known about one program" {
 
 test "the caption names the hardware and the toolchain, and never the machine" {
     let cap = benchMachine()
-    assert(contains(cap, "Ryzen"))
-    assert(contains(cap, "wasmtime 49.0.3"))
-    assert(contains(cap, "2026-10-17"))
+    assert(cap.contains("Ryzen"))
+    assert(cap.contains("wasmtime 49.0.3"))
+    assert(cap.contains("2026-10-17"))
     assertEq(envRows().length, 18)
     for row in envRows() {
         assert(row[0].byteLength > 0)
         assert(row[1].byteLength > 0)
         assert(row[0] != "Host")
     }
-    assert(!contains(envText(), "\"host\""))
+    assert(!envText().contains("\"host\""))
 }
 
 test "every program links to the game's own page for it" {
     let progs = programs()
     assertEq(progs.length, 10)
     for p in progs {
-        assert(contains(p.game, "https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/"))
-        assert(contains(p.game, ".html"))
+        assert(p.game.contains("https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/"))
+        assert(p.game.contains(".html"))
     }
     assertEq(progs[2].key, "fannkuch")
     assertEq(progs[2].name, "fannkuch-redux")
-    assert(contains(progs[2].game, "/fannkuchredux.html"))
-    assert(contains(progs[1].game, "/spectralnorm.html"))
-    assert(contains(progs[6].game, "/knucleotide.html"))
-    assert(contains(progs[5].game, "/revcomp.html"))
+    assert(progs[2].game.contains("/fannkuchredux.html"))
+    assert(progs[1].game.contains("/spectralnorm.html"))
+    assert(progs[6].game.contains("/knucleotide.html"))
+    assert(progs[5].game.contains("/revcomp.html"))
 }
 
 fn numOf(l: Lane, group: String, label: String) -> String {
@@ -860,17 +859,17 @@ fn rowCount(l: Lane) -> Int64 {
 test "every lane carries the columns the game prints, its output and its build's memory" {
     for p in programs() {
         for l in lanesFor(p.key) {
-            assert(contains(numOf(l, "run", "cpu"), " s"))
-            assert(!contains(numOf(l, "run", "cpu"), "\u{2014}"))
-            assert(contains(numOf(l, "run", "peak"), " MB"))
-            assert(contains(l.mem, " MB"))
-            assert(contains(numOf(l, "size", "source gz"), " KB"))
-            assert(contains(numOf(l, "size", "output"), "B"))
+            assert(numOf(l, "run", "cpu").contains(" s"))
+            assert(!numOf(l, "run", "cpu").contains("\u{2014}"))
+            assert(numOf(l, "run", "peak").contains(" MB"))
+            assert(l.mem.contains(" MB"))
+            assert(numOf(l, "size", "source gz").contains(" KB"))
+            assert(numOf(l, "size", "output").contains("B"))
             if l.key == "js" || l.key == "bun" {
                 assertEq(numOf(l, "build", "peak"), "none")
-                assert(contains(numOf(l, "size", "output"), " KB, the source"))
+                assert(numOf(l, "size", "output").contains(" KB, the source"))
             } else {
-                assert(contains(numOf(l, "build", "peak"), " MB"))
+                assert(numOf(l, "build", "peak").contains(" MB"))
             }
         }
     }
@@ -886,7 +885,7 @@ test "the lanes of a program share one scale and run fastest first" {
             let total = totalOf(cellOf(p.key, l.key))
             assert(total >= last)
             last = total
-            if contains(l.style, "--w: 1.000;") {
+            if l.style.contains("--w: 1.000;") {
                 full = full + 1
             }
         }
@@ -906,7 +905,7 @@ test "a lane is its build, its startup, the rest of its p50 and its tail to p99"
             assertEq(l.runText, "run 847 ms")
         }
         if l.key == "js" || l.key == "bun" {
-            assert(contains(l.style, "; --b: 0.0%;"))
+            assert(l.style.contains("; --b: 0.0%;"))
             assertEq(numOf(l, "build", "time"), "none")
         }
     }
@@ -930,8 +929,8 @@ test "the front page's lanes sum every program, and claim no p99" {
         assertEq(rowCount(l), 5)
         assertEq(numOf(l, "run", "peak"), l.mem)
         assertEq(l.href, "/benchmarks.html")
-        assert(contains(l.style, "; --t: 0.0%"))
-        assert(!contains(l.say, "p99"))
+        assert(l.style.contains("; --t: 0.0%"))
+        assert(!l.say.contains("p99"))
     }
 }
 
@@ -939,10 +938,10 @@ test "a lane's accessible name carries every number its readout shows" {
     for p in programs() {
         for l in lanesFor(p.key) {
             assertEq(rowCount(l), 12)
-            assert(contains(l.say, l.name + ": "))
+            assert(l.say.contains(l.name + ": "))
             for g in l.groups {
                 for r in g.rows {
-                    assert(contains(l.say, g.name + " " + r[0] + " " + r[1]))
+                    assert(l.say.contains(g.name + " " + r[0] + " " + r[1]))
                 }
             }
         }
@@ -973,8 +972,8 @@ test "a row with nothing to explain explains nothing" {
         assert(p.label.byteLength > 0)
         assert(p.label.byteLength < 40)
         assert(p.cause.byteLength > 40)
-        assert(!contains(p.cause, "Not a deviation"))
-        assert(!contains(p.cause, "noise band"))
+        assert(!p.cause.contains("Not a deviation"))
+        assert(!p.cause.contains("noise band"))
     }
     assertEq(silent, 2)
     for p in axisPanels() {
@@ -988,8 +987,8 @@ test "the page names no design record and no internal symbol" {
     let banned = ["RFC-", "std/", "noalias", "malloc", "sqrt", "()", "Int64", "wasm ", "UTF-8", "V8"]
     for row in causeRows() {
         for word in banned {
-            assert(!contains(row.cause, word))
-            assert(!contains(row.label, word))
+            assert(!row.cause.contains(word))
+            assert(!row.label.contains(word))
         }
     }
 }
@@ -1026,10 +1025,10 @@ test "no escape survives into the page" {
     assertEq(hexAt("00ff", 0), 255)
     assertEq(hexAt("00FF", 0), 255)
     for prog in programs() {
-        assert(!contains(prog.note, "\\"))
+        assert(!prog.note.contains("\\"))
     }
     for row in envRows() {
-        assert(!contains(row[1], "\\"))
+        assert(!row[1].contains("\\"))
     }
 }
 
@@ -1066,7 +1065,7 @@ test "a sparkline has one step per committed record, on one scale from zero" {
     for p in s.pts {
         for g in p.groups {
             for r in g.rows {
-                assert(contains(p.say, g.name + " " + r[0] + " " + r[1]))
+                assert(p.say.contains(g.name + " " + r[0] + " " + r[1]))
             }
         }
     }

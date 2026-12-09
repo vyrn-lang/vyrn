@@ -268,7 +268,6 @@ fn a_waiver_in_the_component_drops_one_report_and_only_that_one() {
 /// `std/diag` and `std/hints` and nothing else `std/vyx-hints` imports.
 const SQL_HINTS: &str = r#"import { reportHere, Severity } from "std/diag"
 import { Finding, noPolicy, policyOf, reports, HintPolicy } from "std/hints"
-import { contains, slice } from "std/strpred"
 
 /// A parsed policy, or the refusal that explains why there is none.
 type SqlPolicy = { policy: HintPolicy, err: String }
@@ -300,11 +299,11 @@ export gen fn sqlHints(path: String, config: String) -> Code {
         // with one. The empty run after a trailing newline is not a line.
         if (i == n && i > start) || (i < n && src[i] == '\n') {
             let text = sqlSlice(src, start, i).toLower()
-            if contains(text, "select *") {
+            if text.contains("select *") {
                 found.push(Finding { code: "sql/select-star", dflt: Warning, line: line, col: 1,
                     message: "`SELECT *` ships every column, including the ones added later" })
             }
-            if contains(text, "delete from") && contains(text, "where") == false {
+            if text.contains("delete from") && text.contains("where") == false {
                 found.push(Finding { code: "sql/unbounded-delete", dflt: Error, line: line, col: 1,
                     message: "`DELETE` with no `WHERE` empties the table" })
             }
@@ -318,7 +317,7 @@ export gen fn sqlHints(path: String, config: String) -> Code {
 }
 
 fn sqlSlice(s: String, from: Int64, to: Int64) -> String {
-    return match slice(s, from, to) {
+    return match s.slice(from, to) {
         Ok(v) => v,
         Err(e) => "",
     }

@@ -1,12 +1,73 @@
 # std/strings
 
-## toHex
+## SliceError
 
 ```vyrn
-fn toHex(n: UInt64) -> String
+type SliceError = enum { OutOfRange(Int64), SplitsCharacter(Int64) }
+```
+
+The two ways a byte range fails to name a substring, each carrying the
+offset that failed.
+
+## String.toHex
+
+```vyrn
+fn String.toHex(n: UInt64) -> String
 ```
 
 The lowercase 16-digit hex of `n`.
+
+## String.startsWith
+
+```vyrn
+fn String.startsWith(self: String, needle: String) -> Bool
+```
+
+Does `self` begin with `needle`? An empty needle is a prefix of everything.
+
+## String.endsWith
+
+```vyrn
+fn String.endsWith(self: String, needle: String) -> Bool
+```
+
+Does `self` end with `needle`? An empty needle is a suffix of everything.
+
+## String.contains
+
+```vyrn
+fn String.contains(self: String, needle: String) -> Bool
+```
+
+Whether `needle` occurs in `self`; an empty needle occurs everywhere.
+
+## String.slice
+
+```vyrn
+fn String.slice(self: String, start: Int64, end: Int64) -> Result<String, SliceError>
+```
+
+The bytes of `self` from `start` up to `end`, both byte offsets on UTF-8
+character boundaries.
+
+`OutOfRange(start)` when `start < 0`; `OutOfRange(end)` when
+`end > self.byteLength` or `start > end`. `SplitsCharacter(i)` when cut
+point `i` lands on a continuation byte. The range is checked before the
+boundary, as `examples/strpredbytes.vyrn` pins.
+
+It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/scan`
+slices once per token, so a whole-string copy per call would be quadratic.
+
+## String.chars
+
+```vyrn
+fn String.chars(self: String) -> Array<UInt32>
+```
+
+The codepoints of `self`.
+
+The `None` arm is unreachable: every boundary that builds a `String`
+validates its UTF-8.
 
 ## String.fromBytesOr
 

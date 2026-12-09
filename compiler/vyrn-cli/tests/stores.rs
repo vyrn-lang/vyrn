@@ -136,9 +136,8 @@ fn a_loop_local_store_owns_past_a_same_loop_take() {
 /// mention screen (`store_fresh`) clears `out = tail(out)`.
 #[test]
 fn a_lender_read_consumed_by_a_copy_does_not_stand_the_store_down() {
-    let src = "import { slice } from \"std/strpred\"\n\
-               fn tail(s: String) -> String {\n\
-                   let piece = slice(s, 0, 1) ?? panic(\"cut\")\n\
+    let src = "fn tail(s: String) -> String {\n\
+                   let piece = s.slice(0, 1) ?? panic(\"cut\")\n\
                    return \"\" + piece\n\
                }\n\
                fn go() -> String {\n\
