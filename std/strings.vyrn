@@ -415,12 +415,26 @@ impl String {
     /// that long or `fill` is empty. A multi-byte `fill` that does not tile the width
     /// stays whole, so the result runs past `len` by less than `fill.byteLength`.
     fn padStart(self, len: Int64, fill: String) -> String {
-        return padding(self, len, fill) + self
+        if self.byteLength >= len || fill.byteLength == 0 {
+            return self.copy()
+        }
+        let mut pad = ""
+        while pad.byteLength < len - self.byteLength {
+            pad = pad + fill
+        }
+        return (pad.slice(0, len - self.byteLength) ?? pad) + self
     }
 
     /// `self` right-padded as `padStart` pads on the left.
     fn padEnd(self, len: Int64, fill: String) -> String {
-        return self + padding(self, len, fill)
+        if self.byteLength >= len || fill.byteLength == 0 {
+            return self.copy()
+        }
+        let mut pad = ""
+        while pad.byteLength < len - self.byteLength {
+            pad = pad + fill
+        }
+        return self + (pad.slice(0, len - self.byteLength) ?? pad)
     }
 
     /// The optimal-string-alignment edit distance between `self` and `b`, in bytes:
@@ -579,18 +593,6 @@ test "an empty needle occurs at an offset up to the length and nowhere past it" 
     assertEq(findPlain("ab", "", 2) ?? 0 - 1, 2)
     assertEq(findPlain("ab", "", 3) ?? 0 - 1, 0 - 1)
     assertEq(findSkipping("ab", "", 3, skipTable("", 2)) ?? 0 - 1, 0 - 1)
-}
-
-/// The padding `padStart` and `padEnd` add to `s`.
-fn padding(s: String, len: Int64, fill: String) -> String {
-    if s.byteLength >= len || fill.byteLength == 0 {
-        return ""
-    }
-    let mut pad = ""
-    while pad.byteLength < len - s.byteLength {
-        pad = pad + fill
-    }
-    return pad.slice(0, len - s.byteLength) ?? pad
 }
 
 test "a fill that does not tile the width stays whole" {

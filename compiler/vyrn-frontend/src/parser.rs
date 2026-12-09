@@ -584,71 +584,87 @@ pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
 pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
     let e = Build::read(view, open, answers).expr();
     !matches!(&e, Expr::Call { name, .. } if crate::prelude::rebuilds(name))
-        || write_back(e, 0).is_ok()
+        || write_back(&e).is_some()
 }
 
-/// The statement a rebuild call such as `x.push(v)` stands for when its value
-/// is discarded: the grown array is written back where `x` lives, or the push
-/// lands on a copy. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
+/// The place a rebuild call such as `x.push(v)` writes back to when its value
+/// is discarded, or the push lands on a copy: its root's name and id, and the
+/// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
 /// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; the index
-/// is evaluated on both the read and the store. Each write-back sits at the
-/// receiver's root, as `r = ..` does. `pop`, `swapRemove` and `remove` return
-/// a value and mutate, so they stay calls over their place. Gives `e` back
-/// where it is no rebuild call over one of these places.
-fn write_back(e: Expr, line: usize) -> Result<Stmt, Expr> {
-    let Expr::Call { name, args, .. } = &e else {
-        return Err(e);
+/// is evaluated on both the read and the store. `pop`, `swapRemove` and
+/// `remove` return a value and mutate, so they stay calls over their place.
+/// `None` where `e` is no rebuild call over one of these places.
+fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
+    let Expr::Call { name, args, .. } = e else {
+        return None;
     };
     if !crate::prelude::rebuilds(name) {
-        return Err(e);
+        return None;
     }
-    let (recv, id, step) = match args.first() {
-        Some(Expr::Var { name, id, .. }) => (name.clone(), *id, None),
-        Some(Expr::Field { expr, field, .. }) => match expr.as_ref() {
-            Expr::Var { name, id, .. } => (name.clone(), *id, Some(Step::Field(field.clone()))),
-            _ => return Err(e),
-        },
-        Some(Expr::Call {
+    fn root(e: &Expr) -> Option<(&str, Id)> {
+        match e {
+            Expr::Var { name, id, .. } => Some((name.as_str(), *id)),
+            _ => None,
+        }
+    }
+    match args.first()? {
+        Expr::Field { expr, field, .. } => {
+            let (name, id) = root(expr)?;
+            Some((name, id, Some(At::Field(field))))
+        }
+        Expr::Call {
             name: at, args: i, ..
-        }) if at == crate::project::AT && i.len() == 2 => match &i[0] {
-            Expr::Var { name, id, .. } => (name.clone(), *id, Some(Step::Index(i[1].clone()))),
-            _ => return Err(e),
-        },
-        _ => return Err(e),
-    };
-    Ok(match step {
-        None => Stmt::Assign {
-            id: Id::at(id.col()),
-            name: recv,
-            value: e,
-            line,
-        },
-        Some(step) => Stmt::store(recv, step, e, (line, id.col())),
-    })
+        } if at == crate::project::AT && i.len() == 2 => {
+            let (name, id) = root(&i[0])?;
+            Some((name, id, Some(At::Index(&i[1]))))
+        }
+        recv => {
+            let (name, id) = root(recv)?;
+            Some((name, id, None))
+        }
+    }
 }
 
 /// The statement of `e` in statement position, whose value is discarded. A
+/// [`write_back`] call stores at the receiver's root, as `r = ..` does. A
 /// `match` there may have block arms, and the checker reads the mark. An arm
-/// whose value is a [`write_back`] is the block arm of that write-back, so
+/// that is a write-back call is the block arm of its store, so
 /// `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }` are one statement.
-fn discarded(e: Expr, line: usize) -> Stmt {
-    let mut e = match write_back(e, line) {
-        Ok(s) => return s,
-        Err(e) => e,
-    };
+fn discarded(mut e: Expr, line: usize) -> Stmt {
+    if let Some(s) = stored(&mut e, line) {
+        return s;
+    }
     if let Expr::Match { stmt_pos, arms, .. } = &mut e {
         *stmt_pos = true;
         for arm in arms {
-            let ArmBody::Expr(x) = &arm.body else {
+            let ArmBody::Expr(x) = &mut arm.body else {
                 continue;
             };
-            if let Ok(s) = write_back(x.clone(), x.line()) {
+            let line = x.line();
+            if let Some(s) = stored(x, line) {
                 let stmts = vec![s];
                 arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
             }
         }
     }
     Stmt::expr(e)
+}
+
+/// The store of the [`write_back`] call `e`, which it moves out of `e`; `None`,
+/// with `e` untouched, where `e` is no such call.
+fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
+    let (recv, id, step) = write_back(e)?;
+    let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
+    let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
+    Some(match step {
+        None => Stmt::Assign {
+            id: Id::at(at),
+            name: recv,
+            value: e,
+            line,
+        },
+        Some(step) => Stmt::store(recv, step, e, (line, at)),
+    })
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any

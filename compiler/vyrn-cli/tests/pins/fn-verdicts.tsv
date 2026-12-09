@@ -3062,7 +3062,6 @@ std/strings.vyrn	skipTable	yes	no, its effect set is alloc
 std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	padding	yes	no, its effect set is alloc
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free
