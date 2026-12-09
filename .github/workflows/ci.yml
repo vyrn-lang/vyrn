@@ -214,7 +214,10 @@ jobs:
         # sysroot, no wasmtime download. The expensive jobs below stay on
         # ubuntu-latest, where a second architecture buys little: the module
         # targets wasm32, so the HOST architecture does not change its layout.
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        # macOS runs only for main and tags: the free plan runs few macOS
+        # jobs at once, and a pull request's macOS jobs queued past their
+        # timeout on 2026-12-09. A push to main still runs all four.
+        os: &oses ${{ fromJSON((github.event_name == 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]') }}
     defaults:
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
@@ -366,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: *oses
     defaults:
       run:
         shell: bash
@@ -768,7 +771,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: *oses
     defaults:
       run:
         shell: bash
@@ -805,7 +808,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: *oses
     defaults:
       run:
         shell: bash
