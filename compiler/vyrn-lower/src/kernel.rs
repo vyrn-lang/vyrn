@@ -191,6 +191,11 @@ pub fn root(p: &Place) -> (Root, String) {
     }
 }
 
+/// A path as a sentence spells it: `.[]` reads `[..]`, any index.
+fn spell(path: &str) -> String {
+    path.replace(".[]", "[..]")
+}
+
 /// A write point of one row, where the judgment ends the borrows that read
 /// what the row writes.
 enum Write<'s> {
@@ -1060,11 +1065,7 @@ impl<'b> Kernel<'b> {
     }
 
     fn alias_text(&self, a: &Alias) -> String {
-        format!(
-            "{}{}",
-            self.root_text(&a.root),
-            a.path.replace(".[]", "[..]")
-        )
+        format!("{}{}", self.root_text(&a.root), spell(&a.path))
     }
 
     fn root_text(&self, r: &Root) -> String {
@@ -1612,7 +1613,7 @@ impl<'b> Kernel<'b> {
             return self.obligation(n, true);
         }
         let s = self.src(n);
-        let read = format!("{s}{}", path.replace(".[]", "[..]"));
+        let read = format!("{s}{}", spell(path));
         let here = self.here;
         // Where this statement's spelling of `n` is the take's, the use is a
         // later spelling, which [`Body::ends`] does not hold.
@@ -1827,10 +1828,13 @@ impl<'b> Kernel<'b> {
                     true => rule!(
                         DropWithHole,
                         s = self.src(n),
-                        h,
+                        h = spell(h),
                         l = self.hole_line(st, n, h)
                     ),
-                    false => rule!(ReleasedWithHole, info = self.info(n), h),
+                    false => {
+                        let h = format!("{}{}", self.src(n), spell(h));
+                        rule!(ReleasedWithHole, info = self.info(n), h)
+                    }
                 };
                 return Err(self.refuse(self.here, r));
             }
@@ -1847,8 +1851,8 @@ impl<'b> Kernel<'b> {
                         holes: state,
                     }),
                     _ => {
-                        let info = self.info(n);
-                        return Err(self.refuse(self.here, rule!(ReleasedAround, info, h = r)));
+                        let (info, h) = (self.info(n), format!("{}{}", self.src(n), spell(r)));
+                        return Err(self.refuse(self.here, rule!(ReleasedAround, info, h)));
                     }
                 }
             }
@@ -1872,7 +1876,10 @@ impl<'b> Kernel<'b> {
         match st.holes(n).first().filter(|_| guard!(WholeWithHole, true)) {
             Some(path) => {
                 let (l, here) = (self.hole_line(st, n, path), self.here);
-                let r = self.refuse(l, rule!(WholeWithHole, s = self.src(n), path, here, l));
+                let r = self.refuse(
+                    l,
+                    rule!(WholeWithHole, s = self.src(n), path = spell(path), here, l),
+                );
                 Err(self.copying_hole(st, n, path, r))
             }
             None => Ok(()),
@@ -2070,7 +2077,10 @@ impl<'b> Kernel<'b> {
                 // Both lines name the storage that moved, not the longer path
                 // read, as in `used_after` and `movecheck::check_use`.
                 let (s, here) = (self.src(n), self.here);
-                let r = self.refuse(self.hole_line(st, n, h), rule!(ReadInHole, s, h, here));
+                let r = self.refuse(
+                    self.hole_line(st, n, h),
+                    rule!(ReadInHole, s, h = spell(h), here),
+                );
                 return Err(self.copying_hole(st, n, h, r));
             }
         }
@@ -2178,7 +2188,7 @@ impl<'b> Kernel<'b> {
             )
         }) {
             let (s, here) = (self.src(n), self.here);
-            let r = rule!(StoreUnderHole, s, h, here, path = &path);
+            let r = rule!(StoreUnderHole, s, h = spell(h), here, path = spell(&path));
             return Err(self.refuse(self.hole_line(st, n, h), r));
         }
         st.keep_holes(n, |hp| !overlaps(hp, &path));
@@ -3108,7 +3118,7 @@ impl<'b> Kernel<'b> {
         Err(match (point, made) {
             (Point::Join, _) => self.refuse(self.here, rule!(JoinHole, info = info())),
             (Point::Back, Some(h)) => {
-                let r = rule!(LoopHole, s, h = h.replace(".[]", "[..]"));
+                let r = rule!(LoopHole, s, h = spell(h));
                 let r = self.refuse(self.hole_line(a, n, h), r);
                 self.copying_hole(a, n, h, r)
             }
