@@ -279,11 +279,53 @@ fn main() -> Int64 {
 ",
     );
     out.push(("match of checks", s));
+
+    // `n / 4` blocks in one body, each binding a `String` that one edge of an
+    // `if` consumes and a counter a `while` walks, so no fact outlives its
+    // block. A kernel state sized to every name the body declares grows
+    // quadratically here.
+    let mut s = String::from(
+        "fn take(v: consume String) -> Int64 {
+    drop v
+    return 0
+}
+fn f(flag: Bool) -> Int64 {
+    let mut acc = 0
+",
+    );
+    for k in 0..n / 4 {
+        writeln!(
+            s,
+            "    if flag {{
+        let s{k} = \"ab\" + \"cd\"
+        if flag {{
+            acc = acc + take(consume s{k})
+        }} else {{
+            acc = acc + s{k}.byteLength
+        }}
+        let mut i{k} = 0
+        while i{k} < 2 {{
+            acc = acc + i{k}
+            i{k} = i{k} + 1
+        }}
+    }}"
+        )
+        .unwrap();
+    }
+    s.push_str(
+        "    return acc
+}
+fn main() -> Int64 {
+    return f(true)
+}
+",
+    );
+    out.push(("blocks of copies", s));
     out
 }
 
 #[test]
-#[ignore = "builds twenty generated programs on one thread; named in the gate list"]
+#[ignore = "builds twenty-two generated programs on one thread; named in the gate list"]
 fn no_phase_allocates_faster_than_its_input() {
     let dir = scratch("scaling");
     let cache = scratch("scaling-gen");
