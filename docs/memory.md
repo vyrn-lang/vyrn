@@ -358,8 +358,8 @@ The target is wasm32. A pointer is 4 bytes.
   is refused everywhere.
 - A `String` is the address of its bytes, which end in a NUL. Its header sits
   just before that address, 32 bits a field. A literal lives in the data
-  segment with `cap` all ones, and `free` ignores any address below
-  `heapBase()`, so a literal is never freed.
+  segment with `cap` all ones, behind an allocator block header of class 0,
+  which `free` ignores, so a literal is never freed.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
@@ -460,8 +460,11 @@ A body the core cannot build returns a `Gap`. The kernel reports it as
 emitter refuses to emit it. A gap is a compiler defect, never a user error.
 So is a store the plan states against the kernel's state: a held name the
 store does not release, or a release before a store over a name already gone.
-The kernel reports it as "internal error: the kernel reached ...; please
-report it" (`KernelDefect`).
+So is a join or a back edge the plan did not repair: a join whose edges
+disagree on a name one of them took, a back edge where a name is gone and
+nothing took it, or a release around a hole its path still holds. The kernel
+reports each as "internal error: the kernel reached ...; please report it"
+(`KernelDefect`).
 
 ## Diagnosing a refusal
 

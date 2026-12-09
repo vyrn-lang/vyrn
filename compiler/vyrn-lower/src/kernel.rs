@@ -32,8 +32,8 @@
 //!   element hole is `.[]`, any index.
 //! - Static: a name bound to a literal releases nothing until a store gives it
 //!   a value; a loop that stores is judged again from that state. A literal
-//!   lives in the data segment with an all-ones `cap`, and `free` ignores any
-//!   address below `heapBase()`.
+//!   lives in the data segment with an all-ones `cap`, behind a block header
+//!   of class 0, which `free` ignores.
 //! - Borrows: a name the body does not own whose type owns heap. A read out of
 //!   a place is an alias of it: a take of the alias is refused (the place owns
 //!   the buffer), and a write to the place, including a `modify` argument, ends
@@ -91,6 +91,9 @@ pub enum MissingKind {
     /// A store whose place is still held: the plan's store table. Keyed by
     /// `site` alone; the place may be module state, so `name` means nothing.
     Store,
+    /// A written `drop` whose path has other holes than the binding's set:
+    /// the plan's drop table, keyed by the `drop`.
+    Drop,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,12 +115,12 @@ enum End {
 
 /// Where two states must agree on every owned name ([`Kernel::agree`]).
 #[derive(Clone, Copy)]
-enum Point {
+enum Point<'c> {
     /// Two live edges into one join.
     Join,
     /// A loop's back edge, the body's end or a `continue`, against the
-    /// loop's entry.
-    Back,
+    /// entry of the loop `ctx`.
+    Back(&'c LoopCtx),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -681,6 +684,9 @@ struct LoopCtx {
     /// edge to the widened entry.
     continues: Vec<State>,
     bound_inside: Vec<Name>,
+    /// Each store into a name inside the loop, in walk order: the name and
+    /// where the reader wrote its target, `(line, col)`.
+    stores: Vec<(Name, usize, usize)>,
 }
 
 pub fn check(body: &Body, state: &StateCallees) -> Result<(), Refusal> {
@@ -1779,7 +1785,7 @@ impl<'b> Kernel<'b> {
         st: &mut State,
         n: Name,
         holes: &[String],
-        at: Option<(Exit, NodeId)>,
+        at: Option<(Exit, NodeId, MissingKind)>,
     ) -> Result<(), Refusal> {
         if guard!(ReleasedUnowned, !self.owned(n)) {
             // A release is a take, so releasing a borrow is refused.
@@ -1838,21 +1844,26 @@ impl<'b> Kernel<'b> {
                 };
                 return Err(self.refuse(self.here, r));
             }
-            // Every hole the row skips must be under a place that left.
-            if let Some(r) =
-                (holes.iter()).find(|r| guard!(ReleasedAround, !state.iter().any(|h| covers(h, r))))
-            {
+            // Every hole the row skips must be under a place that left. The
+            // plan gives the row this path's set; only a row the plan did
+            // not key can skip more.
+            if let Some(r) = (holes.iter()).find(|r| !state.iter().any(|h| covers(h, r))) {
                 match (self.mode, at) {
-                    (Mode::Place, Some((exit, site))) => self.missing.push(Missing {
+                    (Mode::Place, Some((exit, site, kind))) => self.missing.push(Missing {
                         exit,
                         site,
                         name: n,
-                        kind: MissingKind::Exit,
+                        kind,
                         holes: state,
                     }),
                     _ => {
-                        let (info, h) = (self.info(n), format!("{}{}", self.src(n), spell(r)));
-                        return Err(self.refuse(self.here, rule!(ReleasedAround, info, h)));
+                        let what = format!(
+                            "a release of {} around `{}{}`, which its path holds",
+                            self.info(n),
+                            self.src(n),
+                            spell(r)
+                        );
+                        return Err(self.refuse(self.here, rule!(KernelDefect, what)));
                     }
                 }
             }
@@ -2546,6 +2557,8 @@ impl<'b> Kernel<'b> {
                 value,
                 old,
                 site,
+                line,
+                col,
                 ..
             } => {
                 // A borrow's binding rebound to another borrow (`t = d.title`
@@ -2650,6 +2663,9 @@ impl<'b> Kernel<'b> {
                         st.set_own(*n, if fresh_static { Own::Static } else { Own::Held });
                         // The new value is whole.
                         st.keep_holes(*n, |_| false);
+                        for l in &mut self.loops {
+                            l.stores.push((*n, *line, *col));
+                        }
                     }
                     // A `modify` parameter owes the release of the value it
                     // held, like one of its fields.
@@ -2703,9 +2719,17 @@ impl<'b> Kernel<'b> {
                 self.refusals.push(self.obligation(*n, false));
                 self.unbind(st, *n);
             }
-            St::Drop(n, _, _, row) => {
+            // A written `drop` releases by type, so the plan gives the row
+            // this path's holes unless the type declares its release.
+            St::Drop(n, site, line, row) => {
                 let holes = self.body.drop_holes(*n, row).to_vec();
-                self.drop(st, *n, &holes, None)?;
+                let at = match (site, row) {
+                    (Site::Node(at), None) if *line > 0 => {
+                        Some((Exit::Block, *at, MissingKind::Drop))
+                    }
+                    _ => None,
+                };
+                self.drop(st, *n, &holes, at)?;
             }
             St::Row {
                 name,
@@ -2713,7 +2737,7 @@ impl<'b> Kernel<'b> {
                 exit,
                 site,
             } => {
-                self.drop(st, *name, holes, Some((*exit, *site)))?;
+                self.drop(st, *name, holes, Some((*exit, *site, MissingKind::Exit)))?;
             }
             St::If {
                 cond,
@@ -2810,6 +2834,7 @@ impl<'b> Kernel<'b> {
                         break_sites: Vec::new(),
                         continues: Vec::new(),
                         bound_inside: Vec::new(),
+                        stores: Vec::new(),
                     });
                     let walked = self.stmts(body, &mut a);
                     let mut ctx = self.loops.pop().expect("the walk's own loop");
@@ -3002,10 +3027,14 @@ impl<'b> Kernel<'b> {
                     edges[*i].add_hole(n, h.clone());
                 }
             }
-            let gone = live.iter().any(|i| edges[*i].own(n) == Own::Gone);
-            if !gone || held.is_empty() {
+            // The edge release takes nothing: a later refusal names what took
+            // `n` on the edge that took it, not the statement judged last.
+            let Some(taken) = (live.iter())
+                .find(|i| edges[**i].own(n) == Own::Gone)
+                .map(|i| edges[*i].taker(n).cloned())
+            else {
                 continue;
-            }
+            };
             for i in held {
                 let holes = self.holes_owned(&edges[i], n);
                 let (site, edge) = key(i);
@@ -3019,7 +3048,8 @@ impl<'b> Kernel<'b> {
                         holes,
                     },
                 );
-                self.gone(&mut edges[i], n);
+                self.unbind(&mut edges[i], n);
+                edges[i].set_taker(n, taken.clone());
             }
         }
     }
@@ -3036,7 +3066,7 @@ impl<'b> Kernel<'b> {
     fn back(&self, at: &State, ctx: &LoopCtx) -> Result<(), Refusal> {
         let outside = at.differs(&ctx.entry).into_iter();
         (outside.filter(|n| !ctx.bound_inside.contains(n)))
-            .try_for_each(|n| self.agree(Point::Back, at, &ctx.entry, n))
+            .try_for_each(|n| self.agree(Point::Back(ctx), at, &ctx.entry, n))
     }
 
     /// Refuses the first way the name `n` differs between `a` and `b` that
@@ -3049,48 +3079,50 @@ impl<'b> Kernel<'b> {
             return Ok(());
         }
         let (oa, ob, heap) = (a.own(n), b.own(n), self.releases(n));
-        // The state that took `n` where the other still has it.
-        let took = match point {
-            Point::Join if guard!(JoinMoved, heap && (oa == Own::Gone) != (ob == Own::Gone)) => {
-                Some(if oa == Own::Gone { a } else { b })
-            }
-            Point::Back if guard!(LoopMoved, oa == Own::Gone && ob != Own::Gone) => Some(a),
-            _ => None,
-        };
-        let s = self.src(n);
-        if guard!(
-            NeverDisposedEdge,
-            took.is_some() && self.body.owes(n).is_some()
-        ) {
+        // equalize releases a name one edge took on every edge that holds
+        // it, so two edges disagree only at a join the builder gave no site.
+        if matches!(point, Point::Join) && heap && (oa == Own::Gone) != (ob == Own::Gone) {
+            let what = format!("a join where {} is gone on one edge only", self.info(n));
+            return Err(self.refuse(self.here, rule!(KernelDefect, what)));
+        }
+        // A back edge that took `n` where the loop's entry still has it.
+        let took = matches!(point, Point::Back(_))
+            && guard!(LoopMoved, oa == Own::Gone && ob != Own::Gone);
+        if guard!(NeverDisposedEdge, took && self.body.owes(n).is_some()) {
             return Err(self.obligation(n, false));
         }
-        if let Some(g) = took {
-            return Err(match (g.taker(n), point) {
-                (Some((l, by, _, at)), _) if *by != By::Nothing => {
-                    let r = match point {
-                        Point::Join => rule!(JoinMoved, s, by),
-                        Point::Back => rule!(LoopMoved, s, by),
-                    };
-                    Self::placed(self.refuse(*l, r), at.as_ref())
+        if took {
+            return match a.taker(n) {
+                Some((l, by, _, at)) if *by != By::Nothing => {
+                    let r = self.refuse(*l, rule!(LoopMoved, s = self.src(n), by));
+                    Err(Self::placed(r, at.as_ref()))
                 }
-                (_, Point::Join) => self.refuse(self.here, rule!(JoinReleased, s)),
-                (_, Point::Back) if guard!(LoopReleased, heap) => {
-                    self.refuse(self.here, rule!(LoopReleased, s))
+                _ if !heap => Ok(()),
+                // A release inside a loop of a name from outside it is an
+                // edge release, which carries the take it repairs.
+                _ => {
+                    let what = format!("a back edge where nothing took {}", self.info(n));
+                    Err(self.refuse(self.here, rule!(KernelDefect, what)))
                 }
-                _ => return Ok(()),
-            });
+            };
         }
         let info = || self.info(n);
         match point {
             _ if !heap => return Ok(()),
             Point::Join if oa == Own::Gone => return Ok(()),
-            Point::Back
+            Point::Back(ctx)
                 if guard!(
                     LoopBound,
                     oa != ob && !(oa == Own::Static && ob == Own::Held)
                 ) =>
             {
-                return Err(self.refuse(self.here, rule!(LoopBound, info = info())));
+                // The store that bound `n` inside the loop.
+                let (line, col) = (ctx.stores.iter().rev())
+                    .find(|s| s.0 == n)
+                    .map_or((self.here, 0), |s| (s.1, s.2));
+                let mut r = self.refuse(line, rule!(LoopBound, info = info()));
+                r.diagnostic.col = col;
+                return Err(r);
             }
             _ => {}
         }
@@ -3103,12 +3135,12 @@ impl<'b> Kernel<'b> {
         let made = ha.iter().find(|h| !hb.contains(h));
         Err(match (point, made) {
             (Point::Join, _) => self.refuse(self.here, rule!(JoinHole, info = info())),
-            (Point::Back, Some(h)) => {
-                let r = rule!(LoopHole, s, h = spell(h));
+            (Point::Back(_), Some(h)) => {
+                let r = rule!(LoopHole, s = self.src(n), h = spell(h));
                 let r = self.refuse(self.hole_line(a, n, h), r);
                 self.copying_hole(a, n, h, r)
             }
-            (Point::Back, None) => self.refuse(self.here, rule!(LoopHoleAt, info = info())),
+            (Point::Back(_), None) => self.refuse(self.here, rule!(LoopHoleAt, info = info())),
         })
     }
 

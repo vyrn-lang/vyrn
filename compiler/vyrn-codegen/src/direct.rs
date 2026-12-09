@@ -1634,7 +1634,7 @@ impl Log {
 
     /// The address of a string literal's bytes, as [`Rt::intern`] places it.
     fn intern(&mut self, s: &str) -> Hole {
-        self.hole(Const::Data(literal(s), 4, SHDR))
+        self.hole(Const::Data(literal(s), 4, LIT))
     }
 
     /// The address of `size` zero bytes of its own.
@@ -4097,7 +4097,7 @@ impl<'p> Fn_<'_, 'p> {
             Rel::Str => {
                 // A `String` is a scalar, so a `Place::Local` holds the pointer, not an
                 // aggregate's address. The block base is the pointer less its header; `free`
-                // refuses a literal below `HEAP_BASE`.
+                // refuses a literal by its block header's class 0 ([`literal`]).
                 match p {
                     Place::Local(l) => b.ins(&Instruction::LocalGet(l)),
                     _ => {
@@ -10895,18 +10895,19 @@ impl Rt {
     /// Interns a string literal in the data segment, 4-aligned, and returns the address of its
     /// bytes, so a literal is an ordinary `String`.
     fn intern(&self, m: &mut Module, s: &str) -> u32 {
-        m.data(&literal(s), 4) + SHDR
+        m.data(&literal(s), 4) + LIT
     }
 }
 
-/// A string literal as the data segment holds it: the header, the bytes, and the NUL. An
-/// all-ones `cap` marks it static. A run-time empty `String` has `cap` 0, so 0 cannot be the
+/// A string literal as the data segment holds it: an allocator block header of class 0, which
+/// `free` refuses as it refuses an arena block, then the String header, the bytes, and the NUL.
+/// An all-ones `cap` marks it static. A run-time empty `String` has `cap` 0, so 0 cannot be the
 /// mark.
 fn literal(s: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(SHDR as usize + s.len() + 1);
-    bytes.resize(SHDR as usize, 0);
+    let mut bytes = Vec::with_capacity(LIT as usize + s.len() + 1);
+    bytes.resize(LIT as usize, 0);
     for (field, v) in [(string::LEN, s.len() as u32), (string::CAP, u32::MAX)] {
-        let at = 4 * field;
+        let at = (LIT - SHDR) as usize + 4 * field;
         bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
     bytes.extend_from_slice(s.as_bytes());
@@ -10914,9 +10915,12 @@ fn literal(s: &str) -> Vec<u8> {
     bytes
 }
 
+/// Offset of a literal's first byte from its data-segment entry: the eight-byte block header
+/// `std/runtime`'s `free` reads, then [`SHDR`].
+const LIT: u32 = 8 + SHDR;
+
 /// Size of the header in front of every `String`'s bytes: `std/strings` declares its fields,
-/// each a 4-byte word. An all-ones `cap` marks a data-segment literal, which a drop site must
-/// not free.
+/// each a 4-byte word.
 const SHDR: u32 = {
     let mut i = 0;
     while i < string::PARTS.len() {

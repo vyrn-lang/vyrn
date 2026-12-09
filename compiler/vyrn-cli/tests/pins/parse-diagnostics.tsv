@@ -938,8 +938,6 @@ compiler/vyrn-cli/tests/refusals/r117_a_must_use_value_disposed_inside_a_loop.vy
 compiler/vyrn-cli/tests/refusals/r118_a_value_consumed_on_one_path_inside_a_loop.vyrn	0	cbf29ce484222325	20	18	db66b36c7873924e
 compiler/vyrn-cli/tests/refusals/r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn	0	cbf29ce484222325	20	16	d4035102fb7f84ed
 compiler/vyrn-cli/tests/refusals/r11_consume_a_read_parameter.vyrn	0	cbf29ce484222325	20	17	11741ce8c9fec814
-compiler/vyrn-cli/tests/refusals/r120_a_move_in_the_right_operand_of_a_short_circuit.vyrn	0	cbf29ce484222325	20	18	e4592eab6e4dee96
-compiler/vyrn-cli/tests/refusals/r121_a_drop_around_a_hole_another_path_took.vyrn	0	cbf29ce484222325	20	18	6605bfda569057c4
 compiler/vyrn-cli/tests/refusals/r122_a_break_inside_a_statement_that_opens_a_group.vyrn	0	cbf29ce484222325	20	18	0f1345c5270284eb
 compiler/vyrn-cli/tests/refusals/r123_a_store_in_a_loop_condition.vyrn	0	cbf29ce484222325	20	18	97448ee1949bac42
 compiler/vyrn-cli/tests/refusals/r12_module_state_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	29eaf6b0bc0ce79c
@@ -1064,6 +1062,7 @@ compiler/vyrn-cli/tests/shapes/a-continue-under-a-region.vyrn	0	cbf29ce484222325
 compiler/vyrn-cli/tests/shapes/a-copy-of-a-layout-that-owns-no-heap.vyrn	0	cbf29ce484222325	20	18	6de7c57d167aa9ee
 compiler/vyrn-cli/tests/shapes/a-crossing-the-checker-proved-at-a-let-an-argument-and-a-return.vyrn	0	cbf29ce484222325	20	17	ed03e397d4b80955
 compiler/vyrn-cli/tests/shapes/a-discarded-removal-and-a-discarded-layout-result.vyrn	0	cbf29ce484222325	20	17	e41287e52b52f6c3
+compiler/vyrn-cli/tests/shapes/a-drop-on-a-path-that-took-no-part.vyrn	0	cbf29ce484222325	20	16	6beaebd532c22c37
 compiler/vyrn-cli/tests/shapes/a-field-read-beside-a-modify-of-its-root.vyrn	0	cbf29ce484222325	20	17	c7733eeaf84c00ea
 compiler/vyrn-cli/tests/shapes/a-field-taken-and-handed-back-by-a-push.vyrn	0	cbf29ce484222325	20	16	3b091a377ca779bb
 compiler/vyrn-cli/tests/shapes/a-field-taken-into-a-part.vyrn	0	cbf29ce484222325	20	18	4b60335a6d0daa7a
@@ -1117,6 +1116,7 @@ compiler/vyrn-cli/tests/shapes/a-match-on-two-string-literals.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/shapes/a-match-statement-with-block-arms.vyrn	0	cbf29ce484222325	20	16	df07352ba54047b5
 compiler/vyrn-cli/tests/shapes/a-method-call-on-a-concrete-receiver.vyrn	0	cbf29ce484222325	20	16	5be4fb610ea75892
 compiler/vyrn-cli/tests/shapes/a-move-after-a-store-into-the-moved-name.vyrn	0	cbf29ce484222325	20	17	12d0f39b8754f4b3
+compiler/vyrn-cli/tests/shapes/a-move-in-the-right-operand-of-a-short-circuit.vyrn	0	cbf29ce484222325	20	18	3b3c87e64f2b7262
 compiler/vyrn-cli/tests/shapes/a-move-inside-a-loop-that-writes-the-moved-name-after-it.vyrn	0	cbf29ce484222325	20	18	e8f45def107d1c45
 compiler/vyrn-cli/tests/shapes/a-move-inside-a-loop-that-writes-the-moved-name-first.vyrn	0	cbf29ce484222325	20	17	6f3e9bc939876768
 compiler/vyrn-cli/tests/shapes/a-move-of-a-layout-and-a-take-out-of-a-field.vyrn	0	cbf29ce484222325	20	17	de072ee3efd3f421
@@ -1667,7 +1667,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	17	fb33aeb289823dfc
 std/result.vyrn	0	cbf29ce484222325	20	18	42836f518c6272de
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	0579f4e680c32ab5
-std/runtime.vyrn	0	cbf29ce484222325	20	18	656f6743e05e67f9
+std/runtime.vyrn	0	cbf29ce484222325	20	14	2c7c90e3e1207a99
 std/scan.vyrn	0	cbf29ce484222325	20	15	3077c8964cef9e29
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab

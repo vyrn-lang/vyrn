@@ -112,6 +112,7 @@ fn main_sections() -> Vec<Section> {
         sec("fn add", Cmd("add")),
         sec("fn update_tool", Cmd("update")),
         sec("fn update", Cmd("update")),
+        sec("fn laws_cmd", Cmd("laws")),
         sec("fn vendor", Cmd("vendor")),
         sec("fn json_pretty", Shared),
         sec("fn test_cmd", Cmd("test")),

@@ -447,6 +447,7 @@ const COMMANDS: &[Cmd] = &[
         Flag("--check", None, "verifies each one is there and intact"),
     ]),
     cmd("deps", Host::Report, Pos::Maybe("artifact"), deps, "every declared artifact's module graph, then the toolchain", &[]),
+    cmd("laws", Host::Report, Pos::Maybe("accept"), laws_cmd, "records the clauses of std's exports in its laws.lock; a weaker one only under `accept`", &[]),
 ];
 
 impl Cmd {
@@ -3401,6 +3402,28 @@ fn update(call: &Call) -> Outcome {
 
 /// `vyrn vendor [--check]`: copies every locked blob into the vendor directory,
 /// or with `--check` verifies each is there.
+fn laws_cmd(call: &Call) -> Outcome {
+    let accept = match call.pos.first().map(String::as_str) {
+        None => false,
+        Some("accept") => true,
+        Some(other) => return Err(call.refuse(&format!("unexpected argument `{other}`"))),
+    };
+    let Some(dir) = vyrn_frontend::manifest::std_root() else {
+        eprintln!("error: {}", vyrn_frontend::manifest::std_root_missing());
+        return Err(ExitCode::FAILURE);
+    };
+    match vyrn_frontend::laws::record(Path::new(&dir), accept) {
+        Ok(rows) => {
+            println!("{dir}/{}: {rows} functions", vyrn_frontend::laws::LOCK);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(breaks) => {
+            breaks.iter().for_each(|b| eprintln!("{b}"));
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
 fn vendor(call: &Call) -> Outcome {
     let check = call.has("--check");
     let p = Project::of(None, call.flags)?;
