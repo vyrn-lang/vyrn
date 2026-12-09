@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    self, Capability, EnumVariant, Expr, Function, GlobalDecl, MethodSig, ProtocolDecl, Speech,
-    Spellings, Stmt, Type, TypeDecl,
+    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, MethodSig, ProtocolDecl,
+    Speech, Spellings, Stmt, Type, TypeDecl,
 };
 use crate::checker;
 use crate::diagnostics::Diagnostic;
@@ -1259,7 +1259,7 @@ fn declared_field<'a>(
 /// included (`SyntaxError<Row>`); `None` for a type no declaration names.
 fn declared_name(ty: &Type) -> Option<&str> {
     match ty {
-        Type::Named(n) | Type::App(n, _) => Some(n),
+        Type::Named(n) | Type::App(Head::Decl(n), _) => Some(n),
         _ => None,
     }
 }
@@ -2967,9 +2967,7 @@ fn type_structure(analysis: &Analysis, name: &str) -> Option<String> {
 fn structural_name(ty: &Type) -> Option<&str> {
     match ty {
         Type::Named(n) => Some(n.as_str()),
-        Type::Array(inner) => structural_name(inner),
-        Type::ArrayN(inner, _) => structural_name(inner),
-        Type::SmallArray(inner, _) => structural_name(inner),
+        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.elem().and_then(structural_name),
         Type::Map(_, v) => structural_name(v),
         _ => None,
     }

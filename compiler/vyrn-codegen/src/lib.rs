@@ -608,16 +608,18 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
     if matches!(*rf, Type::Fn(..)) && matches!(*rt, Type::Fn(..)) {
         return Rung::FnRetag;
     }
-    match (&*rf, &*rt) {
-        (Type::ArrayN(fi, fnn), Type::ArrayN(ti, tn)) if fi != ti && fnn == tn => {
+    match (rf.as_inline(), rt.as_inline(), &*rt) {
+        (Some((Intrinsic::ArrayN, fi, fnn)), Some((Intrinsic::ArrayN, ti, tn)), _)
+            if fi != ti && fnn == tn =>
+        {
             return Rung::Elementwise
         }
-        (Type::ArrayN(fi, _), Type::Array(ti))
-            if fi == ti || shape_of(fi, types) == shape_of(ti, types) =>
+        (Some((Intrinsic::ArrayN, fi, _)), _, Type::Array(ti))
+            if fi == &**ti || shape_of(fi, types) == shape_of(ti, types) =>
         {
             return Rung::Heapify
         }
-        (Type::ArrayN(fi, len), Type::SmallArray(ti, n))
+        (Some((Intrinsic::ArrayN, fi, len)), Some((Intrinsic::SmallArray, ti, n)), _)
             if shape_of(fi, types) == shape_of(ti, types) && len <= n =>
         {
             return Rung::Inline
@@ -685,11 +687,16 @@ pub(crate) fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // variant it has not tested.
         Type::Stream(_) => st([vec![leaf(Leaf::Ptr)], words(5)].concat()),
         Type::Map(..) => header(layouts::map::PARTS, Shape::Void),
-        Type::ArrayN(inner, n) => Shape::Array(*n, Box::new(shape_of(inner, types))),
-        Type::SmallArray(inner, n) => header(
-            layouts::small_array::PARTS,
-            Shape::Array(*n, Box::new(shape_of(inner, types))),
-        ),
+        t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
+            Some((Intrinsic::ArrayN, inner, n)) => {
+                Shape::Array(n, Box::new(shape_of(inner, types)))
+            }
+            Some((Intrinsic::SmallArray, inner, n)) => header(
+                layouts::small_array::PARTS,
+                Shape::Array(n, Box::new(shape_of(inner, types))),
+            ),
+            None => Shape::Void,
+        },
         Type::Record(fields) => st(in_layout_order(fields, types)
             .into_iter()
             .map(|(_, s)| s)
@@ -701,20 +708,19 @@ pub(crate) fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // piece arena: the one `Named` that survives `resolve` undeclared.
         Type::Named(n) if vyrn_frontend::ast::is_gen_handle(n) => leaf(Leaf::I64),
         // Unreachable after `resolve` (Named/Union/App/transformers/params reduced
-        // away). A bare integer type argument never stands alone: `SmallArray`
-        // consumes it. `Err` is the checker's recovery sentinel, and a program
+        // away), or an intrinsic the parser did not build. `Err` is the checker's
+        // recovery sentinel, and a program
         // with an `Err` has diagnostics and never reaches codegen. An order is
         // a type argument only, and `Elem` of a parameter is substituted away.
         Type::Order(_) | Type::Elem(_) => Shape::Void,
         Type::Named(_)
         | Type::Union(_)
-        | Type::App(..)
+        | Type::App(Head::Decl(_), _)
         | Type::Omit(..)
         | Type::Pick(..)
         | Type::Merge(..)
         | Type::Partial(..)
         | Type::Param(_)
-        | Type::ConstInt(_)
         | Type::Err => Shape::Void,
         // A stored function value: `{ i64 tag, i64 payload }`. The tag selects
         // the named function or lifted lambda; the payload is 0 or a pointer to
@@ -844,19 +850,24 @@ mod tests {
             ),
             // The vector goes first; the byte after it pads the size to 32.
             (rec(&[u8t.clone(), Type::F64x2]), 32, 16, &[0, 16]),
-            (Type::ArrayN(Box::new(Type::I32x4), 3), 48, 16, &[]),
-            (Type::ArrayN(Box::new(Type::Int), 4), 32, 8, &[]),
-            (Type::ArrayN(Box::new(u8t.clone()), 3), 3, 1, &[]),
+            (Type::inline(Intrinsic::ArrayN, Type::I32x4, 3), 48, 16, &[]),
+            (Type::inline(Intrinsic::ArrayN, Type::Int, 4), 32, 8, &[]),
+            (Type::inline(Intrinsic::ArrayN, u8t.clone(), 3), 3, 1, &[]),
             (
-                Type::SmallArray(Box::new(Type::Int), 4),
+                Type::inline(Intrinsic::SmallArray, Type::Int, 4),
                 56,
                 8,
                 &[0, 8, 16, 24],
             ),
             // The inline buffer ends at 23, and the tail pads to 24.
-            (Type::SmallArray(Box::new(u8t), 3), 24, 8, &[0, 8, 16, 20]),
             (
-                Type::SmallArray(Box::new(Type::Str), 2),
+                Type::inline(Intrinsic::SmallArray, u8t, 3),
+                24,
+                8,
+                &[0, 8, 16, 20],
+            ),
+            (
+                Type::inline(Intrinsic::SmallArray, Type::Str, 2),
                 32,
                 8,
                 &[0, 8, 16, 20],
@@ -895,7 +906,7 @@ mod tests {
     #[test]
     fn a_shape_past_four_gigabytes_is_refused_rather_than_wrapped() {
         let types = HashMap::new();
-        let i64s = |n| Type::ArrayN(Box::new(Type::Int), n);
+        let i64s = |n| Type::inline(Intrinsic::ArrayN, Type::Int, n);
         let byte = Type::IntN {
             bits: 8,
             signed: true,
@@ -908,7 +919,7 @@ mod tests {
             (i64s(600_000_000), 505_032_704u64),
             (i64s(536_870_912), 0),
             (
-                Type::ArrayN(Box::new(i64s(100_000)), 100_000),
+                Type::inline(Intrinsic::ArrayN, i64s(100_000), 100_000),
                 2_690_588_672,
             ),
             (
@@ -967,11 +978,10 @@ mod tests {
             Type::Partial(b(Type::Record(Vec::new()))),
             Type::Enum(Vec::new()),
             Type::Param("T".into()),
-            Type::App("Box".into(), vec![Type::Int]),
+            Type::app("Box", [Type::Int]),
             Type::Array(b(Type::Int)),
-            Type::ArrayN(b(Type::Int), 4),
-            Type::SmallArray(b(Type::Int), 3),
-            Type::ConstInt(8),
+            Type::inline(Intrinsic::ArrayN, Type::Int, 4),
+            Type::inline(Intrinsic::SmallArray, Type::Int, 3),
             Type::Map(b(Type::Str), b(Type::Int)),
             Type::Stream(b(Type::Int)),
             Type::Task(b(Type::Int)),
@@ -1030,12 +1040,12 @@ mod tests {
                 Type::Array(b()),
                 Type::Stream(b()),
                 Type::Lazy(b()),
-                Type::ArrayN(b(), 4),
-                Type::ArrayN(b(), 8),
-                Type::SmallArray(b(), 4),
-                Type::SmallArray(b(), 8),
-                Type::App("P".into(), vec![t.clone()]),
-                Type::App("Q".into(), vec![t.clone()]),
+                Type::inline(Intrinsic::ArrayN, t.clone(), 4),
+                Type::inline(Intrinsic::ArrayN, t.clone(), 8),
+                Type::inline(Intrinsic::SmallArray, t.clone(), 4),
+                Type::inline(Intrinsic::SmallArray, t.clone(), 8),
+                Type::app("P", [t.clone()]),
+                Type::app("Q", [t.clone()]),
                 Type::Fn(vec![], b()),
                 Type::Fn(vec![t.clone()], Box::new(Type::Unit)),
             ]);
@@ -1045,7 +1055,7 @@ mod tests {
                 out.extend([
                     Type::result(a.clone(), c.clone()),
                     Type::Map(Box::new(a.clone()), Box::new(c.clone())),
-                    Type::App("P".into(), vec![a.clone(), c.clone()]),
+                    Type::app("P", [a.clone(), c.clone()]),
                     Type::Fn(vec![a.clone(), c.clone()], Box::new(Type::Unit)),
                     Type::Fn(vec![a.clone()], Box::new(c.clone())),
                 ]);

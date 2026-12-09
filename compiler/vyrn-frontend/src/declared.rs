@@ -79,10 +79,10 @@ impl Owned {
     pub fn may_hold_generic_release(&self, ty: &Type) -> bool {
         fn go<'t>(o: &'t Owned, ty: &'t Type, up: &mut [&'t str; 16], n_up: usize) -> bool {
             match ty {
-                Type::Named(n) | Type::App(n, _) if o.generic.contains(n) => true,
-                Type::Named(n) | Type::App(n, _) => {
+                Type::Named(n) | Type::App(Head::Decl(n), _) if o.generic.contains(n) => true,
+                Type::Named(n) | Type::App(Head::Decl(n), _) => {
                     if let Type::App(_, args) = ty {
-                        if args.iter().any(|a| go(o, a, up, n_up)) {
+                        if args.iter().filter_map(Arg::ty).any(|a| go(o, a, up, n_up)) {
                             return true;
                         }
                     }
@@ -98,7 +98,9 @@ impl Owned {
                     up[n_up] = n;
                     go(o, &d.base, up, n_up + 1)
                 }
-                Type::Array(t) | Type::ArrayN(t, _) | Type::SmallArray(t, _) => go(o, t, up, n_up),
+                Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
+                    ty.children().any(|t| go(o, t, up, n_up))
+                }
                 Type::Map(a, b) => go(o, a, up, n_up) || go(o, b, up, n_up),
                 Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, up, n_up)),
                 Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, up, n_up)),
@@ -153,7 +155,7 @@ impl Owned {
         let here;
         let up = match ty {
             // A built-in type takes no impl, so only a declared name has a row.
-            Type::Named(n) | Type::App(n, _) => {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => {
                 if self.linear.contains(n) {
                     return Some(Linear::Declared(n.clone()));
                 }
@@ -179,9 +181,7 @@ impl Owned {
         };
         match &*crate::types::resolved(ty, &*self.types) {
             Type::Stream(_) => Some(Linear::Stream),
-            Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => {
-                any(&mut std::iter::once(&**e))
-            }
+            t @ (Type::Array(_) | Type::App(Head::Intrinsic(_), _)) => any(&mut t.children()),
             Type::Map(a, b) => any(&mut [&**a, &**b].into_iter()),
             Type::Record(fs) if fields => any(&mut fs.iter().map(|f| &f.ty)),
             Type::Enum(vs) => any(&mut vs.iter().flat_map(|v| &v.payload)),
@@ -241,7 +241,7 @@ impl Owned {
                 out.push(f.clone());
                 return;
             }
-            if let Type::Named(n) | Type::App(n, _) = ty {
+            if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
                 if !seen.contains(n) && o.types.contains_key(n) {
                     seen.push(n.clone());
                     go(o, &crate::types::resolved(ty, &*o.types), seen, out);
@@ -252,7 +252,9 @@ impl Owned {
                 Type::Fn(..) | Type::Lazy(_) | Type::Stream(_) => {
                     out.extend(o.impls.values().cloned())
                 }
-                Type::Array(t) | Type::ArrayN(t, _) | Type::SmallArray(t, _) => go(o, t, seen, out),
+                Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
+                    ty.children().for_each(|t| go(o, t, seen, out))
+                }
                 Type::Map(a, b) => {
                     go(o, a, seen, out);
                     go(o, b, seen, out);
@@ -285,7 +287,7 @@ impl Owned {
     /// Returns the key of `ty` when it declares its release by `impl Owned`.
     /// It allocates nothing, so a walk may ask it of every part.
     pub fn declares_release<'t>(&self, ty: &'t Type) -> Option<&'t str> {
-        let (Type::Named(k) | Type::App(k, _)) = ty else {
+        let (Type::Named(k) | Type::App(Head::Decl(k), _)) = ty else {
             return None;
         };
         self.impls.contains_key(k.as_str()).then_some(k.as_str())
@@ -315,7 +317,7 @@ impl Owned {
         }
         let here;
         let up = match ty {
-            Type::Named(n) | Type::App(n, _) => {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => {
                 if std::iter::successors(up, |w| w.up).any(|w| w.name == n.as_str()) {
                     return Some(DropKind::Deep(ty.clone()));
                 }
@@ -341,9 +343,8 @@ impl Owned {
             ),
             // The same recursion over a `SmallArray`'s slots and a `Map`'s keys
             // and values.
-            Type::SmallArray(e, n) => {
-                let t = Type::SmallArray(e.clone(), n);
-                Some(if part(&e) {
+            t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => {
+                Some(if t.children().any(|e| part(e)) {
                     DropKind::Deep(t)
                 } else {
                     DropKind::FreeSmallArr
@@ -373,7 +374,6 @@ impl Owned {
             | Type::Bool
             | Type::Unit
             | Type::Union(_)
-            | Type::ConstInt(_)
             | Type::Logger
             | Type::Never
             | Type::Err => None,
@@ -383,7 +383,9 @@ impl Owned {
             // An aggregate owns its places (a store into one is a move), so
             // releasing it releases them. `Option` and `Result` resolve to
             // enums and take this arm.
-            t @ (Type::Record(_) | Type::Enum(_) | Type::ArrayN(..)) => {
+            t @ (Type::Record(_)
+            | Type::Enum(_)
+            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)) => {
                 owns_heap(&t, &*self.types).then_some(DropKind::Deep(t))
             }
             // `resolve` answers `lazy T` as `fn() -> T`; this is its
@@ -400,7 +402,7 @@ impl Owned {
             | Type::Elem(_)
             | Type::Order(_)
             | Type::Named(_)
-            | Type::App(..) => None,
+            | Type::App(Head::Decl(_), _) => None,
         };
         kind
     }
@@ -418,7 +420,7 @@ pub fn builtin_release(ty: &Type) -> Option<String> {
 /// instead of overflowing the stack; the type declares its own `Copy`.
 pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
     fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>) -> Option<String> {
-        if let Type::Named(n) | Type::App(n, _) = ty {
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
             if seen.iter().any(|s| s == n) {
                 return Some(n.clone());
             }
@@ -432,12 +434,8 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
         }
         let mut deeper = |t: &Type| go(t, types, seen);
         match ty {
-            Type::Array(t)
-            | Type::ArrayN(t, _)
-            | Type::SmallArray(t, _)
-            | Type::Lazy(t)
-            | Type::Stream(t)
-            | Type::Task(t) => deeper(t),
+            Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
+            Type::Lazy(t) | Type::Stream(t) | Type::Task(t) => deeper(t),
             Type::Map(a, b) => deeper(a).or_else(|| deeper(b)),
             Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
             Type::Enum(vs) => vs
@@ -456,7 +454,7 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
         // A name that reaches itself owns heap: the recursive field must be
         // boxed. A depth limit here answered `false` for `type Tree` and leaked
         // every tree's boxes; do not bring one back.
-        if let Type::Named(n) | Type::App(n, _) = ty {
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
             if seen.iter().any(|x| x == n) {
                 return true;
             }
@@ -475,11 +473,12 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
         match &*crate::types::resolved(ty, types) {
             Type::Str
             | Type::Array(_)
-            | Type::SmallArray(..)
+            | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::Map(..)
             | Type::Stream(_)
             | Type::Task(_) => true,
-            Type::ArrayN(t, _) | Type::Lazy(t) => deeper(t),
+            t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => t.children().any(deeper),
+            Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().any(|f| deeper(&f.ty)),
             // A boxed payload owns its box; `types::payload_boxed` is the
             // emitter's own rule.

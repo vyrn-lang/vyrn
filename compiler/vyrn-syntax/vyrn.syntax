@@ -264,12 +264,14 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / int / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
+// A declaration's type argument: a type, or a constant the checker refuses.
+TypeArg = int / Type
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
-DottedType = &(ident '.') ident ('.' Ident)+ ('<' list Type sep ',' until '>' Close)?
+DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = Primitive
           / &('Stream' / 'Task' / 'Array' / 'SmallArray' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
-          / TypeName (?scoped / '<' list Type sep ',' until '>' Close)?
+          / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
           / 'Float64' / 'Float32' / 'F32x4' / 'I32x4' / 'Mask32x4' / 'F64x2' / 'Mask64x2'
           / 'Bool' / 'String' / 'Unit' / 'Logger'

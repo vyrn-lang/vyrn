@@ -17,9 +17,9 @@ use std::sync::Arc;
 
 use crate::effects::Waiting;
 use vyrn_frontend::ast::{
-    ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Id, LambdaBody,
-    Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program, SourceBody, Speech, Step, Stmt,
-    Type, TypeDecl, UnOp,
+    ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
+    Intrinsic, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
+    SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -771,8 +771,8 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 if len > limit {
                     return Some(rule!(ArrayLiteralTooLong, len, limit).render());
                 }
-                match resolved(e)? {
-                    Type::SmallArray(_, n) if len > n => {
+                match resolved(e)?.as_inline() {
+                    Some((Intrinsic::SmallArray, _, n)) if len > n => {
                         Some(rule!(SmallArrayOverflow, len, n).render())
                     }
                     _ => None,
@@ -4731,8 +4731,10 @@ impl<'a> Builder<'a> {
         let resolved = vyrn_frontend::types::resolve(&ty, self.proto.types());
         let t = self.body.speech().ty(&resolved).to_string();
         let refusal = match resolved {
-            Type::Array(_) | Type::SmallArray(..) | Type::Err => return None,
-            Type::ArrayN(..) => rule!(ShrinkFixedArray, op, t),
+            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Err => {
+                return None
+            }
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => rule!(ShrinkFixedArray, op, t),
             _ => rule!(ShrinkNeedsArray, op, t),
         };
         Some(Said::of(line, recv, refusal.render()))
@@ -4824,7 +4826,7 @@ impl<'a> Builder<'a> {
             }
             let indexed = matches!(
                 &*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Array(_) | Type::SmallArray(..) | Type::Str
+                Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Str
             );
             if !indexed
                 || !heap
@@ -5319,8 +5321,7 @@ impl<'a> Builder<'a> {
                 Type::Record(_)
                     | Type::Enum(_)
                     | Type::Array(_)
-                    | Type::ArrayN(..)
-                    | Type::SmallArray(..)
+                    | Type::App(Head::Intrinsic(_), _)
                     | Type::Map(..)
             );
             // A binder a desugar made is spelled nowhere: the match's line.
@@ -5548,13 +5549,14 @@ impl<'a> Builder<'a> {
         // A view LENDS, unless the element it hands out is a heap-free copy.
         let decls = self.proto.types();
         let views = mc::lends_result(callee, &self.own.place_names);
-        let view_copies = views
-            && matches!(&*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Array(ref et)
-                    | Type::ArrayN(ref et, _)
-                    | Type::SmallArray(ref et, _)
-                    | Type::Stream(ref et) if !self.proto.owns_heap(et)
-            );
+        let view_copies = views && {
+            let t = vyrn_frontend::types::resolved(&ty, &decls);
+            let et = match &*t {
+                Type::Stream(et) => Some(&**et),
+                t => t.elem(),
+            };
+            et.is_some_and(|et| !self.proto.owns_heap(et))
+        };
         let s = mc::ArgTemp {
             callee: callee.to_string(),
             ix,
@@ -6335,7 +6337,7 @@ impl<'a> Builder<'a> {
         else {
             return None;
         };
-        let [Type::Named(t) | Type::App(t, _)] = type_args.as_slice() else {
+        let [Type::Named(t) | Type::App(Head::Decl(t), _)] = type_args.as_slice() else {
             return None;
         };
         let types = self.proto.types();
@@ -6422,11 +6424,7 @@ impl<'a> Builder<'a> {
             && self.ty_of(&args[0]).is_ok_and(|t| {
                 matches!(
                     &*vyrn_frontend::types::resolved(&t, self.proto.types()),
-                    Type::Array(_)
-                        | Type::ArrayN(..)
-                        | Type::SmallArray(..)
-                        | Type::Str
-                        | Type::Map(..)
+                    Type::Array(_) | Type::App(Head::Intrinsic(_), _) | Type::Str | Type::Map(..)
                 )
             })
     }

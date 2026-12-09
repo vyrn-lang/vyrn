@@ -6305,7 +6305,7 @@ fn spellings(
 /// are the two constructors that carry one.
 pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
     crate::types::walk_type(ty, &mut |t| {
-        if let Type::Named(n) | Type::App(n, _) = t {
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
         }
     });
@@ -6313,7 +6313,7 @@ pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
 
 fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut String)) {
     crate::types::walk_type_mut(ty, &mut |t| {
-        if let Type::Named(n) | Type::App(n, _) = t {
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
         }
     });

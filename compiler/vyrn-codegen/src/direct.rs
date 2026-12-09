@@ -25,6 +25,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use vyrn_frontend::ast::Arg as TyArg;
 use vyrn_frontend::ast::*;
 use vyrn_frontend::core::check::{integer_rule, Check, Guard, Raises, Verdict};
 /// The core's statements and values.
@@ -54,6 +55,15 @@ use crate::wasm::{
 /// every gap, because the ladder groups blockers by the text after the colon.
 fn unsupported<T>(what: &str, line: usize) -> Result<T, String> {
     Err(gap(what, line))
+}
+
+/// The element and length of an `Array<T, N>` or `SmallArray<T, N>`, as
+/// [`Type::inline`] writes them.
+fn inline(args: &[TyArg], line: usize) -> Result<(&Type, usize), String> {
+    match args {
+        [TyArg::Type(e), TyArg::Const(n)] => Ok((e, n.value())),
+        _ => internal("an intrinsic type without its element and length", line),
+    }
 }
 
 fn gap(what: &str, line: usize) -> String {
@@ -2380,7 +2390,7 @@ impl<'a> Cx<'a> {
             // Unreachable for a well-typed program, because [`Cx::sub`] runs first. Kept as a
             // refusal because `shape_of` gives `Void` for a parameter, and `Void` is no diagnostic.
             Type::Param(p) => return Some(format!("the unsolved type parameter `{p}`")),
-            Type::Named(n) | Type::App(n, _) => match self.types.get(n) {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n) {
                 Some(_) => {}
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
                 None if vyrn_frontend::ast::is_gen_handle(n)
@@ -2391,7 +2401,10 @@ impl<'a> Cx<'a> {
         }
         match self.resolve(&ty) {
             Type::Record(fs) => fs.iter().find_map(|f| self.ty_gap(&f.ty, depth + 1)),
-            Type::Array(i) | Type::ArrayN(i, _) => self.ty_gap(&i, depth + 1),
+            Type::Array(i) => self.ty_gap(&i, depth + 1),
+            t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => {
+                t.children().find_map(|i| self.ty_gap(i, depth + 1))
+            }
             Type::Map(a, b) => self
                 .ty_gap(&a, depth + 1)
                 .or_else(|| self.ty_gap(&b, depth + 1)),
@@ -4248,7 +4261,7 @@ impl<'p> Fn_<'_, 'p> {
     /// The address of a `SmallArray`'s live slots: the inline block while `cap == N`, the
     /// spilled buffer otherwise. Copy and release share it.
     fn sa_base(&mut self, b: &mut Frame, a: u32, ty: &Type, line: usize) -> Result<u32, String> {
-        let Type::SmallArray(_, cap_n) = self.cx.resolve(ty) else {
+        let Some((Intrinsic::SmallArray, _, cap_n)) = self.cx.resolve(ty).as_inline() else {
             return Err(gap("a SmallArray base", line));
         };
         let l = self.cx.layout(ty, line)?;
@@ -4455,14 +4468,15 @@ impl<'p> Fn_<'_, 'p> {
             }
             // `sa_base` finds the live slots. `data` is null while inline, and `free` refuses
             // null.
-            Type::SmallArray(inner, _) if self.deep_row(ty) => {
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) if self.deep_row(ty) => {
+                let (inner, _) = inline(&args, line)?;
                 let l = self.cx.layout(ty, line)?;
-                let stride = self.stride(&inner, line)?;
+                let stride = self.stride(inner, line)?;
                 let n = b.local(ValType::I32);
                 load_wrapped(b, a, l.fields[small_array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 let base = self.sa_base(b, a, ty, line)?;
-                self.each(m, b, ShapeWalk::Rel, base, n, stride, &inner, line)?;
+                self.each(m, b, ShapeWalk::Rel, base, n, stride, inner, line)?;
                 b.ins(&Instruction::LocalGet(a))
                     .ins(&Instruction::I32Load(word_at(l.fields[small_array::DATA])))
                     .ins(&Instruction::Call(self.cx.rt.free));
@@ -4498,7 +4512,9 @@ impl<'p> Fn_<'_, 'p> {
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
-            Type::Array(_) | Type::SmallArray(..) | Type::Map(..) => {
+            Type::Array(_)
+            | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+            | Type::Map(..) => {
                 let offs = match self.rel_for(ty, line)? {
                     Some(Rel::Buffers(o)) => o,
                     _ => return Ok(()),
@@ -4527,12 +4543,13 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             // A fixed `[N x T]` is inline, so only its slots are released.
-            Type::ArrayN(inner, n) => {
-                let stride = self.stride(&inner, line)?;
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                let (inner, n) = inline(&args, line)?;
+                let stride = self.stride(inner, line)?;
                 let count = b.local(ValType::I32);
                 b.ins(&Instruction::I32Const(n as i32));
                 b.ins(&Instruction::LocalSet(count));
-                self.each(m, b, ShapeWalk::Rel, a, count, stride, &inner, line)
+                self.each(m, b, ShapeWalk::Rel, a, count, stride, inner, line)
             }
             Type::Enum(_) => {
                 for (tag, name, slots) in self.owning_payloads(ty, line)? {
@@ -5281,20 +5298,22 @@ impl<'p> Fn_<'_, 'p> {
             }
             // A fixed `[N x T]` literal into an `Array<T>`, the growable triple.
             crate::Rung::Heapify => {
-                let Type::ArrayN(inner, n) = self.cx.resolve(from) else {
+                let from_ty = self.cx.resolve(from);
+                let Some((Intrinsic::ArrayN, inner, n)) = from_ty.as_inline() else {
                     return Err(crate::plan_disagrees(from, to, rung));
                 };
-                self.heapify(b, &inner, n, to, line)
+                self.heapify(b, inner, n, to, line)
             }
             // A literal into a `SmallArray<T, N>` stays inline, with `cap` set to `N` as the
             // state discriminant. The checker proved `len <= N`.
             crate::Rung::Inline => {
-                let (Type::ArrayN(inner, len), Type::SmallArray(_, n)) =
-                    (self.cx.resolve(from), self.cx.resolve(to))
+                let (from_ty, to_ty) = (self.cx.resolve(from), self.cx.resolve(to));
+                let (Some((Intrinsic::ArrayN, inner, len)), Some((Intrinsic::SmallArray, _, n))) =
+                    (from_ty.as_inline(), to_ty.as_inline())
                 else {
                     return Err(crate::plan_disagrees(from, to, rung));
                 };
-                self.sa_from_fixed(b, &inner, len, to, n, line)
+                self.sa_from_fixed(b, inner, len, to, n, line)
             }
             crate::Rung::Identity => Ok(()),
             // Record width subtyping. A rebuild rather than a prefix copy, because the two
@@ -6709,11 +6728,12 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(base, line)?;
                 b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
             }
-            ("length", Type::ArrayN(_, n)) => {
+            ("length", Type::App(Head::Intrinsic(Intrinsic::ArrayN), args)) => {
+                let (_, n) = inline(&args, line)?;
                 b.ins(&Instruction::Drop);
                 b.ins(&Instruction::I64Const(n as i64));
             }
-            ("length", Type::SmallArray(..)) => {
+            ("length", Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => {
                 let l = self.cx.layout(base, line)?;
                 b.ins(&Instruction::I64Load(at(l.fields[small_array::LEN])));
             }
@@ -7346,15 +7366,16 @@ impl<'p> Fn_<'_, 'p> {
                 }
             }
             // A fixed array's slot address is element 0.
-            Type::ArrayN(inner, n) => {
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                let (inner, n) = inline(&args, line)?;
                 b.ins(&Instruction::I64Const(n as i64));
                 b.ins(&Instruction::LocalSet(len));
-                let stride = self.stride(&inner, line)?;
+                let stride = self.stride(inner, line)?;
                 Walk {
                     data: addr,
                     len,
                     stride,
-                    elem: *inner,
+                    elem: inner.clone(),
                     byte: false,
                 }
             }
@@ -7374,16 +7395,17 @@ impl<'p> Fn_<'_, 'p> {
             // A `SmallArray` has an inline buffer and two live states, and its first
             // field is a length, not a pointer. The state branch happens here, once,
             // so every element access downstream sees an ordinary base and count.
-            Type::SmallArray(inner, n) => {
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) => {
+                let (inner, n) = inline(&args, line)?;
                 let ty = self.cx.resolve(ty);
                 let l = self.cx.layout(&ty, line)?;
                 let (sl, _cap, base) = self.sa_parts(b, addr, &l, n);
-                let stride = self.stride(&inner, line)?;
+                let stride = self.stride(inner, line)?;
                 Walk {
                     data: base,
                     len: sl,
                     stride,
-                    elem: *inner,
+                    elem: inner.clone(),
                     byte: false,
                 }
             }
@@ -8077,9 +8099,10 @@ impl<'p> Fn_<'_, 'p> {
             [(v, _)] => Ok(v),
             _ => internal(&format!("`{name}` with no operand"), line),
         };
-        if let (Type::SmallArray(inner, n), "push") = (self.cx.resolve(aty), verb) {
+        let small = self.cx.resolve(aty);
+        if let (Some((Intrinsic::SmallArray, inner, n)), "push") = (small.as_inline(), verb) {
             let l = self.cx.layout(aty, line)?;
-            let stride = self.stride(&inner, line)? as i32;
+            let stride = self.stride(inner, line)? as i32;
             let hdr = b.local(ValType::I32);
             b.ins(&Instruction::LocalTee(hdr));
             b.ins(&Instruction::I32Const(stride));
@@ -8280,11 +8303,12 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let (elem, len_at) = match self.cx.resolve(aty) {
-            Type::Array(elem) => (elem, array::LEN),
-            Type::SmallArray(elem, _) => (elem, small_array::LEN),
+            Type::Array(elem) => (*elem, array::LEN),
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) => {
+                (inline(&args, line)?.0.clone(), small_array::LEN)
+            }
             _ => return unsupported(&format!("`pop` on `{aty}`"), line),
         };
-        let elem = *elem;
         let al = self.cx.layout(aty, line)?;
         let opt = Type::option(elem.clone());
         let ol = self.cx.layout(&opt, line)?;
@@ -8345,7 +8369,7 @@ impl<'p> Fn_<'_, 'p> {
         // An `Array` keeps its pointer first, a `SmallArray` its length.
         let len_at = match self.cx.resolve(aty) {
             Type::Array(_) => array::LEN,
-            Type::SmallArray(..) => small_array::LEN,
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => small_array::LEN,
             _ => return unsupported(&format!("`swapRemove` on `{aty}`"), line),
         };
         let al = self.cx.layout(aty, line)?;
@@ -8744,7 +8768,8 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(data));
                 self.each(m, b, ShapeWalk::Hold, data, n, stride, inner, line)
             }
-            Type::SmallArray(inner, _) => {
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) => {
+                let (inner, _) = inline(args, line)?;
                 let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(inner, line)?;
                 let n = b.local(ValType::I32);
@@ -8753,10 +8778,11 @@ impl<'p> Fn_<'_, 'p> {
                 let base = self.sa_base(b, a, &t, line)?;
                 self.each(m, b, ShapeWalk::Hold, base, n, stride, inner, line)
             }
-            Type::ArrayN(inner, n) => {
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                let (inner, n) = inline(args, line)?;
                 let stride = self.stride(inner, line)?;
                 let count = b.local(ValType::I32);
-                b.ins(&Instruction::I32Const(*n as i32));
+                b.ins(&Instruction::I32Const(n as i32));
                 b.ins(&Instruction::LocalSet(count));
                 self.each(m, b, ShapeWalk::Hold, a, count, stride, inner, line)
             }
@@ -8871,9 +8897,10 @@ impl<'p> Fn_<'_, 'p> {
             }
             // A `SmallArray<T, N>` that has not spilled owns no buffer, so the
             // header copy is the whole copy of its storage.
-            Type::SmallArray(inner, cap_n) => {
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) => {
+                let (inner, cap_n) = inline(&args, line)?;
                 let l = self.cx.layout(ty, line)?;
-                let stride = self.stride(&inner, line)?;
+                let stride = self.stride(inner, line)?;
                 let (n, base) = (b.local(ValType::I32), b.local(ValType::I32));
                 load_wrapped(b, a, l.fields[small_array::LEN]);
                 b.ins(&Instruction::LocalSet(n));
@@ -8978,12 +9005,13 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 Ok(())
             }
-            Type::ArrayN(inner, n) => {
-                let stride = self.stride(&inner, line)?;
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                let (inner, n) = inline(&args, line)?;
+                let stride = self.stride(inner, line)?;
                 let count = b.local(ValType::I32);
                 b.ins(&Instruction::I32Const(n as i32));
                 b.ins(&Instruction::LocalSet(count));
-                self.each(m, b, ShapeWalk::Copy, a, count, stride, &inner, line)
+                self.each(m, b, ShapeWalk::Copy, a, count, stride, inner, line)
             }
             // A copy that skipped a boxed payload would share the box, and both copies would
             // release it.
@@ -10526,17 +10554,18 @@ impl<'p> Fn_<'_, 'p> {
         aty: &Type,
         line: usize,
     ) -> Result<(Arc<Layout>, Walk), String> {
-        let Type::SmallArray(inner, n) = self.cx.resolve(aty) else {
+        let small = self.cx.resolve(aty);
+        let Some((Intrinsic::SmallArray, inner, n)) = small.as_inline() else {
             return unsupported(&format!("a SmallArray operation on `{aty}`"), line);
         };
         let l = self.cx.layout(aty, line)?;
-        let stride = self.stride(&inner, line)?;
+        let stride = self.stride(inner, line)?;
         let (len, _cap, base) = self.sa_parts(b, hdr, &l, n);
         let w = Walk {
             data: base,
             len,
             stride,
-            elem: *inner,
+            elem: inner.clone(),
             byte: false,
         };
         Ok((l, w))
@@ -11038,7 +11067,7 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
         ("byteLength", Type::Str)
             | (
                 "length",
-                Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) | Type::Map(..)
+                Type::Array(_) | Type::App(Head::Intrinsic(_), _) | Type::Map(..)
             )
     )
     .then_some(Type::Int)
@@ -13684,12 +13713,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(thunk_of(self.field_of(&bty, f, 0).ok()?.1))
             }
             At::Elem(base, _) => match self.cx.resolve(&self.core_place_ty(base)?) {
-                Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => Some(*e),
                 Type::Str => Some(Type::IntN {
                     bits: 8,
                     signed: false,
                 }),
-                _ => None,
+                t => t.elem().cloned(),
             },
             At::Key(..) => None,
         }
@@ -13704,7 +13732,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             && info.borrow
             && matches!(
                 *self.cx.resolved(&info.ty),
-                Type::Array(_) | Type::SmallArray(..) | Type::Str
+                Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Str
             )
     }
 
@@ -14502,17 +14530,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let parts = vs;
                     self.array_lit_heap(m, b, dest, &inner, parts, taken, line, true)?;
                 }
-                Type::ArrayN(inner, n) if n == vs.len() => {
-                    let parts = vs;
-                    self.fixed_elems(m, b, dest, &inner, parts, line)?;
-                    dest.addr(b, 0);
-                }
-                Type::SmallArray(inner, n) if vs.len() <= n => {
-                    let parts = vs;
-                    self.sa_into(m, b, dest, ty, &inner, n, parts, line)?;
-                    dest.addr(b, 0);
-                }
-                _ => return internal("an array literal the row does not place", line),
+                t => match t.as_inline() {
+                    Some((Intrinsic::ArrayN, inner, n)) if n == vs.len() => {
+                        let parts = vs;
+                        self.fixed_elems(m, b, dest, inner, parts, line)?;
+                        dest.addr(b, 0);
+                    }
+                    Some((Intrinsic::SmallArray, inner, n)) if vs.len() <= n => {
+                        let parts = vs;
+                        self.sa_into(m, b, dest, ty, inner, n, parts, line)?;
+                        dest.addr(b, 0);
+                    }
+                    _ => return internal("an array literal the row does not place", line),
+                },
             },
             Rhs::Make(Ctor::Map, vs) => {
                 let parts = vs;
@@ -14684,8 +14714,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .filter(|(l, a)| {
                 (self.lets_of(*l).iter()).any(|(_, r)| matches!(r, Rhs::Make(Ctor::Array, _)))
                     && matches!(
-                        (self.cx.resolve(&body.names[l.index()].ty), self.cx.resolve(&body.names[a.index()].ty)),
-                        (Type::ArrayN(e, _), Type::Array(g)) if e == g
+                        (self.cx.resolve(&body.names[l.index()].ty).as_inline(), self.cx.resolve(&body.names[a.index()].ty)),
+                        (Some((Intrinsic::ArrayN, e, _)), Type::Array(g)) if *e == *g
                     )
             })
             .collect()
@@ -14792,12 +14822,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .collect()
             }
             (Ctor::Array, Type::Array(inner)) => Some(vec![(**inner).clone(); n]),
-            (Ctor::Array, Type::ArrayN(inner, k)) if *k == n && n > 0 => {
-                Some(vec![(**inner).clone(); n])
-            }
-            (Ctor::Array, Type::SmallArray(inner, k)) if n <= *k => {
-                Some(vec![(**inner).clone(); n])
-            }
+            (Ctor::Array, t @ Type::App(Head::Intrinsic(_), _)) => match t.as_inline()? {
+                (Intrinsic::ArrayN, inner, k) if k == n && n > 0 => Some(vec![inner.clone(); n]),
+                (Intrinsic::SmallArray, inner, k) if n <= k => Some(vec![inner.clone(); n]),
+                _ => None,
+            },
             // A key and a value per entry.
             (Ctor::Map, Type::Map(k, v)) if n % 2 == 0 => Some(
                 (0..n)
@@ -14959,21 +14988,29 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let k = decl.iter().position(|f| f.name == names[at])?;
                 (decl[k].ty.clone(), l.fields[k], PartIn::Parent)
             }
-            (Ctor::Array, Type::ArrayN(inner, n)) if n == ps.len() => {
-                let off = self.stride(&inner, 0).ok()? * at as u32;
-                (*inner, off, PartIn::Parent)
+            (Ctor::Array, Type::App(Head::Intrinsic(Intrinsic::ArrayN), args)) => {
+                let (inner, n) = inline(&args, 0).ok()?;
+                if n != ps.len() {
+                    return None;
+                }
+                let off = self.stride(inner, 0).ok()? * at as u32;
+                (inner.clone(), off, PartIn::Parent)
             }
             (Ctor::Array, Type::Array(inner)) => {
                 let off = self.stride(&inner, 0).ok()? * at as u32;
                 let bytes = self.extent(&inner, ps.len(), 0).ok()?;
                 (*inner, off, PartIn::Buffer(bytes))
             }
-            (Ctor::Array, Type::SmallArray(inner, n)) if ps.len() <= n => {
+            (Ctor::Array, Type::App(Head::Intrinsic(Intrinsic::SmallArray), args)) => {
+                let (inner, n) = inline(&args, 0).ok()?;
                 let Ok(Repr::Agg(l)) = self.cx.repr(ty, 0) else {
                     return None;
                 };
-                let off = l.fields[small_array::INLINE] + self.stride(&inner, 0).ok()? * at as u32;
-                (*inner, off, PartIn::Parent)
+                if ps.len() > n {
+                    return None;
+                }
+                let off = l.fields[small_array::INLINE] + self.stride(inner, 0).ok()? * at as u32;
+                (inner.clone(), off, PartIn::Parent)
             }
             _ => return None,
         };
@@ -16170,7 +16207,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     || matches!(
                         (callee.as_str(), &*self.cx.resolved(&body.names[x.index()].ty)),
                         (_, Type::Array(_))
-                            | ("@push", Type::SmallArray(..))
+                            | ("@push", Type::App(Head::Intrinsic(Intrinsic::SmallArray), _))
                             | ("@tally" | "@tallyBytes", Type::Map(..))
                     ))
                     && core_global(body, *x).is_none_or(|g| self.cx.gappend.contains_key(g))
@@ -16215,12 +16252,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let agg = match (callee, &*self.cx.resolved(&ty)) {
             ("@remove", Type::Map(..)) => false,
-            ("@pop", Type::Array(_) | Type::SmallArray(..)) => true,
-            (
-                "@swapRemove" | "@replace",
-                Type::Array(e) | Type::SmallArray(e, _) | Type::ArrayN(e, _),
-            ) => {
-                matches!(self.cx.repr(e, 0), Ok(Repr::Agg(_)))
+            ("@pop", Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => true,
+            ("@swapRemove" | "@replace", t) if t.is_seq() => {
+                matches!(self.cx.repr(t.elem()?, 0), Ok(Repr::Agg(_)))
             }
             _ => return None,
         };
@@ -17162,7 +17196,7 @@ mod tests {
         assert!(c.ty_gap(&t, 0).is_none());
         // Through a constructor too: the element stride depends on `T`.
         assert_eq!(
-            c.shape(&Type::ArrayN(Box::new(t.clone()), 3)),
+            c.shape(&Type::inline(Intrinsic::ArrayN, t.clone(), 3)),
             Shape::Array(3, Box::new(i64.clone()))
         );
         assert_eq!(

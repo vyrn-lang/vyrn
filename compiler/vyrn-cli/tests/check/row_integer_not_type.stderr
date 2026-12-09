@@ -1,0 +1,1 @@
+row_integer_not_type.vyrn:1:35: an integer is not a type; only `SmallArray<T, N>` takes an integer argument

@@ -93,7 +93,7 @@ pub fn type_key(ty: &Type) -> Option<String> {
         Type::Str => Some("String".to_string()),
         Type::Named(n) => Some(n.clone()),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string()),
-        Type::App(n, _) => Some(n.clone()),
+        Type::App(Head::Decl(n), _) => Some(n.clone()),
         _ => None,
     }
 }
@@ -108,7 +108,7 @@ pub fn home_key(ty: &Type) -> Option<String> {
 /// The [`home_key`] of a built-in type, without allocating.
 pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
-        Type::Array(_) | Type::ArrayN(..) | Type::SmallArray(..) => "Array",
+        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => "Array",
         Type::Map(..) => "Map",
         Type::Str => "String",
         Type::Bool => "Bool",
@@ -200,7 +200,7 @@ impl Impls {
     /// Whether the declared type `ty` has an `impl protocol` with the member
     /// `method`. It allocates nothing, so a path may ask it of every operator.
     pub fn has_member(&self, protocol: &str, ty: &Type, method: &str) -> bool {
-        let (Type::Named(k) | Type::App(k, _)) = ty else {
+        let (Type::Named(k) | Type::App(Head::Decl(k), _)) = ty else {
             return false;
         };
         (self.of_key(k))
@@ -1098,7 +1098,7 @@ fn size_go(
         return false;
     }
     let here = match ty {
-        Type::Named(s) | Type::App(s, _) => Some((s.clone(), type_depth(ty))),
+        Type::Named(s) | Type::App(Head::Decl(s), _) => Some((s.clone(), type_depth(ty))),
         _ => None,
     };
     if let Some(k) = &here {
@@ -1110,7 +1110,7 @@ fn size_go(
     let r;
     let t = match ty {
         Type::Named(_)
-        | Type::App(..)
+        | Type::App(Head::Decl(_), _)
         | Type::Omit(..)
         | Type::Pick(..)
         | Type::Merge(..)
@@ -1143,9 +1143,14 @@ pub fn mentions_param(ty: &Type) -> bool {
 pub fn substitute(ty: &Type, subst: &HashMap<String, Type>) -> Type {
     match ty {
         Type::Param(t) => subst.get(t).cloned().unwrap_or_else(|| ty.clone()),
-        Type::App(name, args) => Type::App(
-            name.clone(),
-            args.iter().map(|a| substitute(a, subst)).collect(),
+        Type::App(head, args) => Type::App(
+            head.clone(),
+            (args.iter())
+                .map(|a| match a {
+                    Arg::Type(t) => Arg::Type(substitute(t, subst)),
+                    Arg::Const(n) => Arg::Const(*n),
+                })
+                .collect(),
         ),
         Type::Record(fields) => Type::Record(
             fields
@@ -1172,8 +1177,6 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Type>) -> Type {
         ),
         Type::Partial(b) => Type::Partial(Box::new(substitute(b, subst))),
         Type::Array(inner) => Type::Array(Box::new(substitute(inner, subst))),
-        Type::ArrayN(inner, n) => Type::ArrayN(Box::new(substitute(inner, subst)), *n),
-        Type::SmallArray(inner, n) => Type::SmallArray(Box::new(substitute(inner, subst)), *n),
         Type::Map(k, v) => Type::Map(
             Box::new(substitute(k, subst)),
             Box::new(substitute(v, subst)),
@@ -1241,7 +1244,7 @@ impl<T: Decls + ?Sized> Decls for &T {
 /// sorted. `None` for a type that names no record.
 pub fn record_node(ty: &Type) -> Option<Cow<'_, str>> {
     match ty {
-        Type::Named(n) | Type::App(n, _) => Some(Cow::Borrowed(n)),
+        Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Cow::Borrowed(n)),
         Type::Record(fs) => {
             let mut names: Vec<&str> = fs.iter().map(|f| f.name.as_str()).collect();
             names.sort_unstable();
@@ -1276,12 +1279,14 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
             Reach::Parts => {}
         }
         match ty {
-            Type::Named(n) | Type::App(n, _) => {
-                let args = match ty {
-                    Type::App(_, a) => a.as_slice(),
+            Type::Named(n) | Type::App(Head::Decl(n), _) => {
+                let args: &[Arg] = match ty {
+                    Type::App(_, a) => a,
                     _ => &[],
                 };
-                args.iter().any(|a| go(a, types, at, seen))
+                args.iter()
+                    .filter_map(Arg::ty)
+                    .any(|a| go(a, types, at, seen))
                     || (!seen.contains(&n.as_str())
                         && types.decl(n).is_some_and(|d| {
                             seen.push(n);
@@ -1375,7 +1380,9 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
     let mut absorbed = false;
     for m in flattened {
         let rule = match &m {
-            Type::Named(n) | Type::App(n, _) => types.decl(n).filter(|d| d.predicate.is_some()),
+            Type::Named(n) | Type::App(Head::Decl(n), _) => {
+                types.decl(n).filter(|d| d.predicate.is_some())
+            }
             _ => None,
         };
         let base = resolve(&m, types);
@@ -1494,7 +1501,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
                 | Type::Str
                 | Type::Map(..)
                 | Type::Array(_)
-                | Type::ArrayN(..)
+                | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)
                 // A named function type is its structural form.
                 | Type::Fn(..)
             )
@@ -1522,7 +1529,10 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     // A type argument counts where no field mentions it: a `Handle<Order>` is
     // no `Handle<Person>`. A field that mentions one already demands this.
     if let (Type::App(n, aa), Type::App(m, bb)) = (from, to) {
-        let fits = |(a, b): (&Type, &Type)| assignable_d(a, b, false, depth + 1, types);
+        let fits = |(a, b): (&Arg, &Arg)| match (a, b) {
+            (Arg::Type(a), Arg::Type(b)) => assignable_d(a, b, false, depth + 1, types),
+            (a, b) => a == b,
+        };
         if n == m && !aa.iter().zip(bb).all(fits) {
             return false;
         }
@@ -1543,7 +1553,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
         return assignable_d(a, b, false, depth + 1, types);
     }
     // Invariant in the capacity `N`.
-    if let (Type::SmallArray(a, na), Type::SmallArray(b, nb)) = (from, to) {
+    if let (Some((Intrinsic::SmallArray, a, na)), Some((Intrinsic::SmallArray, b, nb))) =
+        (from.as_inline(), to.as_inline())
+    {
         return na == nb && assignable_d(a, b, false, depth + 1, types);
     }
     // A predicated named type admits only itself.
@@ -1599,7 +1611,6 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
     match resolve(t, types) {
         Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(&r))),
         Type::Array(i) => Type::Array(Box::new(norm(&i))),
-        Type::ArrayN(i, n) => Type::ArrayN(Box::new(norm(&i)), n),
         Type::Map(k, v) => Type::Map(Box::new(norm(&k)), Box::new(norm(&v))),
         // Every sum, `Option` and `Result` included. Payloads normalize too, or
         // a sum registers under a spelling the dispatcher does not look up.
@@ -1619,7 +1630,10 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
                 })
                 .collect(),
         ),
-        other => other,
+        t => match t.as_inline() {
+            Some((Intrinsic::ArrayN, i, n)) => Type::inline(Intrinsic::ArrayN, norm(i), n),
+            _ => t,
+        },
     }
 }
 
@@ -1762,13 +1776,10 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             Some(m) => resolve_d(m, types, depth + 1),
             None => Owned(Type::Unit),
         },
-        Type::App(name, args) => match types.decl(name) {
+        Type::App(Head::Decl(name), args) => match types.decl(name) {
             Some(d) if d.type_params.len() == args.len() => {
-                let s: HashMap<String, Type> = d
-                    .type_params
-                    .iter()
-                    .cloned()
-                    .zip(args.iter().cloned())
+                let s: HashMap<String, Type> = (d.type_params.iter().cloned())
+                    .zip(args.iter().filter_map(Arg::ty).cloned())
                     .collect();
                 let based = substitute(&d.base, &s);
                 Owned(resolve_d(&based, types, depth + 1).into_owned())
@@ -1918,14 +1929,14 @@ mod struct_key_tests {
         ("R", "6dc9d47663615470"),
         ("Option<Int64>", "6f617664e3df370a"),
         ("Array<Int64>", "d9c366f005660b4f"),
-        ("Array<Int64, 4>", "789ccf35c7706c73"),
+        ("Array<Int64, 4>", "875dace550d855df"),
         ("{ a: Int64 }", "9410e46ed45e2516"),
         ("{ b: Int64 }", "b1e8f1e6073bf44e"),
         ("{ a: String }", "71a7ba0548c213ff"),
         ("enum { A }", "4312633fc2f748cb"),
         ("Result<Int64, String>", "56958aa3efc9473c"),
         ("Map<String, Int64>", "4986ea0126622a62"),
-        ("Box<Int64>", "9969edc012fba3aa"),
+        ("Box<Int64>", "9d9e621b715fb71e"),
     ];
 
     fn pinned_types() -> Vec<(&'static str, Type)> {
@@ -1951,7 +1962,10 @@ mod struct_key_tests {
             ("R", Type::Named("R".into())),
             ("Option<Int64>", Type::option(Type::Int)),
             ("Array<Int64>", Type::Array(b(Type::Int))),
-            ("Array<Int64, 4>", Type::ArrayN(b(Type::Int), 4)),
+            (
+                "Array<Int64, 4>",
+                Type::inline(Intrinsic::ArrayN, Type::Int, 4),
+            ),
             (
                 "{ a: Int64 }",
                 Type::Record(vec![Field {
@@ -1982,7 +1996,7 @@ mod struct_key_tests {
             ),
             ("Result<Int64, String>", Type::result(Type::Int, Type::Str)),
             ("Map<String, Int64>", Type::Map(b(Type::Str), b(Type::Int))),
-            ("Box<Int64>", Type::App("Box".into(), vec![Type::Int])),
+            ("Box<Int64>", Type::app("Box", [Type::Int])),
         ]
     }
 
@@ -2069,13 +2083,13 @@ mod struct_key_tests {
                 seeds.extend([
                     Type::option(t.clone()),
                     Type::Array(b()),
-                    Type::ArrayN(b(), 4),
-                    Type::ArrayN(b(), 8),
-                    Type::SmallArray(b(), 4),
+                    Type::inline(Intrinsic::ArrayN, t.clone(), 4),
+                    Type::inline(Intrinsic::ArrayN, t.clone(), 8),
+                    Type::inline(Intrinsic::SmallArray, t.clone(), 4),
                     Type::Stream(b()),
                     Type::Lazy(b()),
-                    Type::App("P".into(), vec![t.clone()]),
-                    Type::App("Q".into(), vec![t.clone()]),
+                    Type::app("P", [t.clone()]),
+                    Type::app("Q", [t.clone()]),
                     Type::Fn(vec![], b()),
                     Type::Fn(vec![t.clone()], Box::new(Type::Unit)),
                     Type::Record(vec![f("a", t.clone())]),
@@ -2090,7 +2104,7 @@ mod struct_key_tests {
                     seeds.extend([
                         Type::result(a.clone(), c.clone()),
                         Type::Map(Box::new(a.clone()), Box::new(c.clone())),
-                        Type::App("P".into(), vec![a.clone(), c.clone()]),
+                        Type::app("P", [a.clone(), c.clone()]),
                         Type::Fn(vec![a.clone(), c.clone()], Box::new(Type::Unit)),
                     ]);
                 }
@@ -2375,29 +2389,28 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Type>) {
         Type::Param(t) => {
             subst.entry(t.clone()).or_insert_with(|| aty.clone());
         }
+        // An array literal is a fixed `[N x T]` until `coerce` reshapes it,
+        // after this solve, so a growable or small parameter binds from one.
         Type::App(pn, pa) => {
             if let Type::App(an, aa) = aty {
-                if pn == an && pa.len() == aa.len() {
+                let small = *pn == Head::Intrinsic(Intrinsic::SmallArray)
+                    && *an == Head::Intrinsic(Intrinsic::ArrayN);
+                if (pn == an || small) && pa.len() == aa.len() {
                     for (p, a) in pa.iter().zip(aa) {
-                        solve_param(p, a, subst);
+                        if let (Arg::Type(p), Arg::Type(a)) = (p, a) {
+                            solve_param(p, a, subst);
+                        }
                     }
                 }
             }
         }
-        // An array literal is a fixed `[N x T]` until `coerce` reshapes it,
-        // after this solve, so a growable or small parameter binds from one.
         Type::Array(p) => match aty {
-            Type::Array(a) | Type::ArrayN(a, _) => solve_param(p, a, subst),
-            _ => {}
-        },
-        Type::ArrayN(p, _) => {
-            if let Type::ArrayN(a, _) = aty {
-                solve_param(p, a, subst);
+            Type::Array(a) => solve_param(p, a, subst),
+            a => {
+                if let Some((Intrinsic::ArrayN, a, _)) = a.as_inline() {
+                    solve_param(p, a, subst);
+                }
             }
-        }
-        Type::SmallArray(p, _) => match aty {
-            Type::SmallArray(a, _) | Type::ArrayN(a, _) => solve_param(p, a, subst),
-            _ => {}
         },
         Type::Stream(p) => {
             if let Type::Stream(a) = aty {
@@ -2492,7 +2505,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Type>) {
         | Type::Unit
         | Type::Named(_)
         | Type::Union(_)
-        | Type::ConstInt(_)
         | Type::Logger
         | Type::Never
         | Type::Order(_)

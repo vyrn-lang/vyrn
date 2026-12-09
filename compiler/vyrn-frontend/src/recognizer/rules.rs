@@ -1724,10 +1724,22 @@ impl Recognizer<'_> {
         me.depth += 1;
         let hit = me._record_type()?
             || me._fn_type()?
-            || me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+            || ({
+                let p0 = me.save();
+                (matches!(me.peek(), Tok::Int(0..))
+                    && (me.refuse((me.here().0, me.here().1), |me| rule!(IntegerNotType))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(IntegerNotType))?)))
+                || { me.back(p0); false }
+            })
             || me._dotted_type()?
             || me._named_type()?;
         me.depth -= 1;
+        Ok(hit)
+    }
+
+    fn _type_arg(&mut self) -> R {
+        let me = self;
+        let hit = me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+            || me._type()?;
         Ok(hit)
     }
 
@@ -1770,7 +1782,7 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Lt)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }
             }); true }))
@@ -1796,7 +1808,7 @@ impl Recognizer<'_> {
                     || ({
                         let p0 = me.save();
                         (me.eat(&Tok::Lt)
-                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
                             && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                         || { me.back(p0); false }
                     })

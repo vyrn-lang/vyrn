@@ -452,16 +452,7 @@ fn the_layout_census_only_shrinks() {
     let starts =
         |l: &str, pats: &[&str]| usize::from(pats.iter().any(|p| l.trim_start().starts_with(p)));
     let arms = [
-        "Str",
-        "Array",
-        "Stream",
-        "Map",
-        "ArrayN",
-        "SmallArray",
-        "Record",
-        "Enum",
-        "Fn",
-        "Named",
+        "Str", "Array", "Stream", "Map", "Record", "Enum", "Fn", "Named",
     ];
     let mut rows: Vec<(&str, usize)> = vec![
         (
@@ -511,7 +502,7 @@ fn the_layout_census_only_shrinks() {
             count(DIRECT, &|_, l| {
                 let t = l.trim_start();
                 usize::from(
-                    (t.starts_with("Type::Array(") || t.starts_with("Type::SmallArray("))
+                    (t.starts_with("Type::Array(") || t.starts_with("Type::App(Head::Intrinsic("))
                         && (digit_between(t, "=> ", ",") + digit_between(t, ", ", "),")) > 0,
                 )
             }),

@@ -10,7 +10,9 @@
 //! `value`, `@list` and `pullAt` allocate but have no contract, because their
 //! result type is one no signature spells.
 
-use crate::ast::{Capability, Expr, Function, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl};
+use crate::ast::{
+    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl,
+};
 use crate::core::check::Flow;
 use crate::effects::Effect;
 use crate::project::ELEM;
@@ -424,8 +426,8 @@ impl Shape {
     pub fn of(ty: &Type) -> Option<Shape> {
         Some(match ty {
             Type::Array(_) => Shape::Array,
-            Type::ArrayN(..) => Shape::ArrayN,
-            Type::SmallArray(..) => Shape::SmallArray,
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
             Type::Map(..) => Shape::Map,
             Type::Str => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
@@ -1207,7 +1209,7 @@ fn table() -> Vec<Builtin> {
                 "fromJson",
                 &["T"],
                 &[("s", Read, Str)],
-                Type::App("Validation".to_string(), vec![t()]),
+                Type::app("Validation", [t()]),
                 &[],
             ),
             "T",
@@ -1604,7 +1606,7 @@ impl Method {
 /// `Array` and none of its declared methods.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::ArrayN(..) | Type::SmallArray(..) => None,
+        Type::App(Head::Intrinsic(_), _) => None,
         t => crate::types::built_in_key(t),
     }
 }
@@ -1787,7 +1789,10 @@ pub fn rebuilds(name: &str) -> bool {
         return false;
     };
     f.params.first().is_some_and(|p| p.ty == f.ret)
-        && matches!(f.ret, Type::Array(_) | Type::SmallArray(..) | Type::Map(..))
+        && matches!(
+            f.ret,
+            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Map(..)
+        )
 }
 
 /// Whether `value(arg)` boxes a copy of `arg` rather than `arg` itself: a
@@ -1947,9 +1952,11 @@ mod tests {
                 type_code(k),
                 type_code(v)
             ),
-            Type::App(n, args) => {
-                let args: Vec<String> = args.iter().map(type_code).collect();
-                format!("Type::App({n:?}.into(), vec![{}])", args.join(", "))
+            Type::App(Head::Decl(n), args) => {
+                let args: Vec<String> = (args.iter())
+                    .map(|a| type_code(a.ty().expect("a type argument the table can spell")))
+                    .collect();
+                format!("Type::app({n:?}, [{}])", args.join(", "))
             }
             other => panic!("a type the table cannot spell: {other:?}"),
         }

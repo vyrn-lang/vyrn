@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use vyrn_codegen::observe;
-use vyrn_frontend::ast::{Program, Type, TypeDecl};
+use vyrn_frontend::ast::{Arg, Head, Program, Type, TypeDecl};
 use vyrn_frontend::types::{decl_map, mentions_param, resolve};
 
 /// Not `canonicalize`: on Windows that returns a `\\?\` verbatim path, which the
@@ -172,8 +172,6 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
     match &t {
         Type::Array(a) => Type::Array(d(a)),
         Type::Stream(a) => Type::Stream(d(a)),
-        Type::ArrayN(a, n) => Type::ArrayN(d(a), *n),
-        Type::SmallArray(a, n) => Type::SmallArray(d(a), *n),
         Type::Map(a, b) => Type::Map(d(a), d(b)),
         // `resolve` answers `Enum` for `Option` and `Result`, so a payload that is
         // a name stays unresolved unless the walk descends here.
@@ -192,7 +190,12 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
         Type::Fn(ps, r) => Type::Fn(ps.iter().map(|p| deep(p, decls, depth + 1)).collect(), d(r)),
         Type::App(n, args) => Type::App(
             n.clone(),
-            args.iter().map(|a| deep(a, decls, depth + 1)).collect(),
+            (args.iter())
+                .map(|a| match a {
+                    Arg::Type(a) => Arg::Type(deep(a, decls, depth + 1)),
+                    Arg::Const(c) => Arg::Const(*c),
+                })
+                .collect(),
         ),
         Type::Record(fields) => Type::Record(
             fields
@@ -209,16 +212,13 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
 
 /// `Crate` where the other said `Crate<Cargo>`: the generic's arguments are gone.
 fn dropped_args(a: &Type, b: &Type) -> bool {
-    matches!((a, b), (Type::App(x, _), Type::Named(y)) | (Type::Named(y), Type::App(x, _)) if x == y)
+    matches!((a, b), (Type::App(Head::Decl(x), _), Type::Named(y)) | (Type::Named(y), Type::App(Head::Decl(x), _)) if x == y)
 }
 
 /// `Array<E>` against `Array<E, N>` or `SmallArray<E, N>`, at the top or under
 /// one container.
 fn array_shape(a: &Type, b: &Type) -> bool {
-    let elem = |t: &Type| match t {
-        Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => Some((**e).clone()),
-        _ => None,
-    };
+    let elem = |t: &Type| t.elem().cloned();
     match (elem(a), elem(b)) {
         (Some(x), Some(y)) => {
             x == y || array_shape(&x, &y) || defaulted(&x, &y) || defaulted(&y, &x)
@@ -242,8 +242,6 @@ fn defaulted(a: &Type, b: &Type) -> bool {
         }
         match (a, b) {
             (Type::Array(x), Type::Array(y)) | (Type::Stream(x), Type::Stream(y)) => walk(x, y),
-            (Type::ArrayN(x, _), Type::ArrayN(y, _))
-            | (Type::SmallArray(x, _), Type::SmallArray(y, _)) => walk(x, y),
             (Type::Map(x1, x2), Type::Map(y1, y2)) => walk(x1, y1) && walk(x2, y2),
             // `Option` and `Result` resolve to variant lists, so the defaulted half
             // is a payload rather than a type argument.
@@ -254,8 +252,12 @@ fn defaulted(a: &Type, b: &Type) -> bool {
                         && x.payload.iter().zip(&y.payload).all(|(p, q)| walk(p, q))
                 })
             }
+            // `Array<T, N>` and `SmallArray<T, N>` compare their elements only.
             (Type::App(n1, a1), Type::App(n2, a2)) if n1 == n2 && a1.len() == a2.len() => {
-                a1.iter().zip(a2).all(|(x, y)| walk(x, y))
+                a1.iter().zip(a2).all(|(x, y)| match (x, y) {
+                    (Arg::Type(x), Arg::Type(y)) => walk(x, y),
+                    _ => matches!(n1, Head::Intrinsic(_)) || x == y,
+                })
             }
             (Type::Fn(p1, r1), Type::Fn(p2, r2)) if p1.len() == p2.len() => {
                 p1.iter().zip(p2).all(|(x, y)| walk(x, y)) && walk(r1, r2)
@@ -625,8 +627,8 @@ fn coercion_census() -> Vec<CoercionSite> {
         code,
     };
     vec![
-        site("vyrn-codegen/src/lib.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 54),
-        site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 174),
+        site("vyrn-codegen/src/lib.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 56),
+        site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 176),
         site("vyrn-frontend/src/checker.rs", "fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {", "checker", false, false, 27),
     ]
 }
@@ -714,8 +716,8 @@ fn every_coercion_site_keeps_its_pinned_code_lines() {
         }
     }
     assert_eq!(
-        ladder, 174,
-        "the rung ladder is {ladder} code lines, not 174"
+        ladder, 176,
+        "the rung ladder is {ladder} code lines, not 176"
     );
     // An engine that asks another site's statement of the rung rule is not one.
     let statements: std::collections::BTreeSet<&str> = census

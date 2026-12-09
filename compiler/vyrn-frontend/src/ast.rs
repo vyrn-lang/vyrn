@@ -1440,8 +1440,10 @@ pub enum Type {
     Enum(Vec<EnumVariant>),
     /// A type parameter: opaque in the body, substituted at each call site.
     Param(String),
-    /// A generic named type applied to arguments, such as `Box<Int64>`.
-    App(String, Vec<Type>),
+    /// A constructor applied to arguments, such as `Box<Int64>` or
+    /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
+    /// arguments' kinds; the checker refuses a const argument to a declaration.
+    App(Head, Vec<Arg>),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
@@ -1451,16 +1453,6 @@ pub enum Type {
     Elem(Box<Type>),
     /// A growable heap array: `{ ptr data, i64 len, i64 cap }`.
     Array(Box<Type>),
-    /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
-    ArrayN(Box<Type>, usize),
-    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
-    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
-    /// `cap == N` means inline, `cap > N` spilled.
-    SmallArray(Box<Type>, usize),
-    /// An integer literal as a type argument, such as the `8` in
-    /// `SmallArray<Int64, 8>`. Only `SmallArray` consumes it; the checker
-    /// refuses it anywhere else.
-    ConstInt(u64),
     /// An insertion-ordered dictionary of key and value types. An update keeps
     /// the slot; a remove then insert moves the key to the end.
     Map(Box<Type>, Box<Type>),
@@ -1498,12 +1490,82 @@ pub enum Type {
     Err,
 }
 
+/// What a [`Type::App`] applies: a generic declaration by its linked name, or
+/// a constructor the compiler supplies.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Head {
+    Decl(String),
+    Intrinsic(Intrinsic),
+}
+
+/// A constructor the compiler supplies, applied as `Name<T, N>`: the element
+/// type, then the const length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Intrinsic {
+    /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
+    ArrayN,
+    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
+    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
+    /// `cap == N` means inline, `cap > N` spilled.
+    SmallArray,
+}
+
+/// An argument of a [`Type::App`]: a type, or a constant such as the `8` in
+/// `SmallArray<Int64, 8>`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Arg {
+    Type(Type),
+    Const(Norm),
+}
+
+/// A const type argument in normal form, so structural equality is equality
+/// of the constants. A program writes only a literal, so the form is its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Norm(usize);
+
+impl Arg {
+    /// Returns the type a type argument holds.
+    pub fn ty(&self) -> Option<&Type> {
+        match self {
+            Arg::Type(t) => Some(t),
+            Arg::Const(_) => None,
+        }
+    }
+}
+
+impl Norm {
+    pub fn lit(n: usize) -> Norm {
+        Norm(n)
+    }
+
+    pub fn value(self) -> usize {
+        self.0
+    }
+}
+
+impl std::fmt::Display for Intrinsic {
+    /// Writes the constructor as Vyrn source spells it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Intrinsic::ArrayN => "Array",
+            Intrinsic::SmallArray => "SmallArray",
+        })
+    }
+}
+
+impl std::fmt::Display for Norm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
 /// only in the reference they take: `&` or `&mut`.
 macro_rules! children {
     ($t:expr, $iter:ident, $($ref_:tt)+) => {{
-        let (list, fields, variants, boxes): (
+        let (list, args, fields, variants, boxes): (
             $($ref_)+ [Type],
+            $($ref_)+ [Arg],
             $($ref_)+ [Field],
             $($ref_)+ [EnumVariant],
             [Option<$($ref_)+ Type>; 2],
@@ -1513,19 +1575,18 @@ macro_rules! children {
             | Type::Task(a)
             | Type::Partial(a)
             | Type::Lazy(a)
-            | Type::ArrayN(a, _)
-            | Type::SmallArray(a, _)
             | Type::Omit(a, _)
             | Type::Elem(a)
-            | Type::Pick(a, _) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), None]),
-            Type::Order(o) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ o.elem), None]),
+            | Type::Pick(a, _) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), None]),
+            Type::Order(o) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ o.elem), None]),
             Type::Merge(a, b) | Type::Map(a, b) => {
-                ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), Some($($ref_)+ **b)])
+                ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), Some($($ref_)+ **b)])
             }
-            Type::App(_, args) | Type::Union(args) => (args, $($ref_)+ [], $($ref_)+ [], [None, None]),
-            Type::Record(fs) => ($($ref_)+ [], fs, $($ref_)+ [], [None, None]),
-            Type::Enum(vs) => ($($ref_)+ [], $($ref_)+ [], vs, [None, None]),
-            Type::Fn(params, ret) => (params, $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **ret), None]),
+            Type::Union(list) => (list, $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
+            Type::App(_, args) => ($($ref_)+ [], args, $($ref_)+ [], $($ref_)+ [], [None, None]),
+            Type::Record(fs) => ($($ref_)+ [], $($ref_)+ [], fs, $($ref_)+ [], [None, None]),
+            Type::Enum(vs) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], vs, [None, None]),
+            Type::Fn(params, ret) => (params, $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **ret), None]),
             // No `_` arm: a new variant must say which types it holds.
             Type::Int
             | Type::IntN { .. }
@@ -1541,12 +1602,15 @@ macro_rules! children {
             | Type::Unit
             | Type::Named(_)
             | Type::Param(_)
-            | Type::ConstInt(_)
             | Type::Logger
             | Type::Never
-            | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
+            | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
         };
         list.$iter()
+            .chain(args.$iter().filter_map(|a| match a {
+                Arg::Type(t) => Some(t),
+                Arg::Const(_) => None,
+            }))
             .chain(fields.$iter().map(|f| $($ref_)+ f.ty))
             .chain(variants.$iter().flat_map(|v| $($ref_)+ v.payload))
             .chain(boxes.into_iter().flatten())
@@ -1582,7 +1646,35 @@ impl Type {
     /// it answers `None`; a pass that iterates one names it beside this.
     pub fn elem(&self) -> Option<&Type> {
         match self {
-            Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => Some(e),
+            Type::Array(e) => Some(e),
+            t => t.as_inline().map(|(_, e, _)| e),
+        }
+    }
+
+    /// Returns the declaration `name` applied to the types `args`.
+    pub fn app(name: impl Into<String>, args: impl IntoIterator<Item = Type>) -> Type {
+        Type::App(
+            Head::Decl(name.into()),
+            args.into_iter().map(Arg::Type).collect(),
+        )
+    }
+
+    /// Returns `Array<T, N>` or `SmallArray<T, N>`.
+    pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
+        Type::App(
+            Head::Intrinsic(k),
+            vec![Arg::Type(elem), Arg::Const(Norm::lit(n))],
+        )
+    }
+
+    /// Returns the constructor, element and length of a type
+    /// [`Type::inline`] built.
+    pub fn as_inline(&self) -> Option<(Intrinsic, &Type, usize)> {
+        match self {
+            Type::App(Head::Intrinsic(k), args) => match args.as_slice() {
+                [Arg::Type(e), Arg::Const(n)] => Some((*k, e, n.value())),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1631,42 +1723,10 @@ impl Type {
     /// has no case (PR #173). `vyrn-codegen` asserts every variant has a layout,
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
-        "Int",
-        "IntN",
-        "Float",
-        "Float32",
-        "F32x4",
-        "I32x4",
-        "F64x2",
-        "Mask32x4",
-        "Mask64x2",
-        "Bool",
-        "Str",
-        "Unit",
-        "Named",
-        "Union",
-        "Record",
-        "Omit",
-        "Pick",
-        "Merge",
-        "Partial",
-        "Enum",
-        "Param",
-        "App",
-        "Order",
-        "Elem",
-        "Array",
-        "ArrayN",
-        "SmallArray",
-        "ConstInt",
-        "Map",
-        "Stream",
-        "Task",
-        "Logger",
-        "Fn",
-        "Lazy",
-        "Never",
-        "Err",
+        "Int", "IntN", "Float", "Float32", "F32x4", "I32x4", "F64x2", "Mask32x4", "Mask64x2",
+        "Bool", "Str", "Unit", "Named", "Union", "Record", "Omit", "Pick", "Merge", "Partial",
+        "Enum", "Param", "App", "Order", "Elem", "Array", "Map", "Stream", "Task", "Logger", "Fn",
+        "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -1698,9 +1758,6 @@ impl Type {
             Type::Order(_) => "Order",
             Type::Elem(_) => "Elem",
             Type::Array(_) => "Array",
-            Type::ArrayN(..) => "ArrayN",
-            Type::SmallArray(..) => "SmallArray",
-            Type::ConstInt(_) => "ConstInt",
             Type::Map(..) => "Map",
             Type::Stream(_) => "Stream",
             Type::Task(_) => "Task",
@@ -1792,14 +1849,21 @@ impl<'a> std::fmt::Display for Said<'a> {
                     write!(f, "enum {{ {} }}", names.join(", "))
                 }
             },
-            Type::App(n, args) => {
-                let rendered: Vec<String> = args.iter().map(|a| say(a).to_string()).collect();
-                write!(f, "{}<{}>", name(n), rendered.join(", "))
+            Type::App(head, args) => {
+                let rendered: Vec<String> = args
+                    .iter()
+                    .map(|a| match a {
+                        Arg::Type(t) => say(t).to_string(),
+                        Arg::Const(n) => n.to_string(),
+                    })
+                    .collect();
+                let head = match head {
+                    Head::Decl(n) => name(n),
+                    Head::Intrinsic(k) => k.to_string(),
+                };
+                write!(f, "{head}<{}>", rendered.join(", "))
             }
             Type::Array(t) => write!(f, "Array<{}>", say(t)),
-            Type::ArrayN(t, n) => write!(f, "Array<{}, {n}>", say(t)),
-            Type::SmallArray(t, n) => write!(f, "SmallArray<{}, {n}>", say(t)),
-            Type::ConstInt(n) => write!(f, "{n}"),
             Type::Map(k, v) => write!(f, "Map<{}, {}>", say(k), say(v)),
             Type::Stream(t) => write!(f, "Stream<{}>", say(t)),
             Type::Task(t) => write!(f, "Task<{}>", say(t)),

@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{Program, Type};
+use crate::ast::{Arg, Head, Program, Type};
 use crate::rules::{rule, Rule};
 use crate::types::Decls;
 
@@ -356,7 +356,11 @@ fn convert(
     aliases: &HashMap<String, Type>,
     decls: &dyn Decls,
 ) -> Result<Option<Type>, Rule> {
-    let order = |t: &Type| -> Result<Order, Rule> {
+    let order = |a: &Arg| -> Result<Order, Rule> {
+        let t = match a {
+            Arg::Type(t) => t,
+            Arg::Const(n) => return Err(rule!(NotAnOrder, ty = n.value())),
+        };
         match convert(t, names, aliases, decls)? {
             Some(Type::Order(o)) => Ok(*o),
             _ => Err(rule!(NotAnOrder, ty = t.clone())),
@@ -368,7 +372,7 @@ fn convert(
             Some(a) => return Ok(Some(a.clone())),
             None => (n, &[][..]),
         },
-        Type::App(n, args) => (n, args.as_slice()),
+        Type::App(Head::Decl(n), args) => (n, args.as_slice()),
         _ => return Ok(None),
     };
     let Some(k) = names.known(n) else {
@@ -376,10 +380,10 @@ fn convert(
     };
     let arity = |want: &'static str| rule!(OrderArity, name = crate::rules::DeclName(n), want);
     let o = match (k, args) {
-        (Known::Asc, [elem, fields @ ..]) => {
+        (Known::Asc, [Arg::Type(elem), fields @ ..]) => {
             let fs = (fields.iter())
                 .map(|f| match f {
-                    Type::Named(f) | Type::Param(f) => Ok(f.clone()),
+                    Arg::Type(Type::Named(f) | Type::Param(f)) => Ok(f.clone()),
                     _ => Err(arity("a type and field names")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -387,7 +391,7 @@ fn convert(
         }
         (Known::Desc, [o]) => Order::desc(order(o)?),
         (Known::Then, [a, b]) => Order::then(order(a)?, order(b)?)?,
-        (Known::Elem, [Type::Param(p)]) => {
+        (Known::Elem, [Arg::Type(Type::Param(p))]) => {
             return Ok(Some(Type::Elem(Box::new(Type::Param(p.clone())))))
         }
         (Known::Elem, [o]) => return Ok(Some(order(o)?.elem)),

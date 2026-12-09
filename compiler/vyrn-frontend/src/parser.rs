@@ -2091,13 +2091,6 @@ impl<'a> Build<'a> {
             };
             return Type::Fn(params, Box::new(ret));
         }
-        // An integer literal type argument, the `8` in
-        // `SmallArray<Int64, 8>`. Any other constructor carrying one is refused by the
-        // checker, not here.
-        if let Tok::Int(n) = *self.peek() {
-            self.at += 1;
-            return Type::ConstInt(n as u64);
-        }
         let word = matches!(self.event(), Event::Word(_));
         let name = self.ident();
         if word {
@@ -2110,19 +2103,17 @@ impl<'a> Build<'a> {
             full = format!("{full}.{}", self.ident());
         }
         if self.eat(&Tok::Lt) {
-            let args = self.types_to_close();
-            return Type::App(full, args);
+            let mut args = Vec::new();
+            while !self.eat_close() {
+                args.push(match *self.peek() {
+                    Tok::Int(_) => Arg::Const(Norm::lit(self.size())),
+                    _ => Arg::Type(self.type_()),
+                });
+                self.eat(&Tok::Comma);
+            }
+            return Type::App(Head::Decl(full), args);
         }
         Type::Named(full)
-    }
-
-    fn types_to_close(&mut self) -> Vec<Type> {
-        let mut args = Vec::new();
-        while !self.eat_close() {
-            args.push(self.type_());
-            self.eat(&Tok::Comma);
-        }
-        args
     }
 
     /// The type a constructor or primitive word spells, the word consumed.
@@ -2172,23 +2163,23 @@ impl<'a> Build<'a> {
             "Task" => Type::Task(Box::new(one(self))),
             "Array" => {
                 self.eat(&Tok::Lt);
-                let inner = Box::new(self.type_());
+                let inner = self.type_();
                 let size = self.eat(&Tok::Comma).then(|| self.size());
                 self.eat_close();
                 match size {
-                    Some(n) => Type::ArrayN(inner, n),
-                    None => Type::Array(inner),
+                    Some(n) => Type::inline(Intrinsic::ArrayN, inner, n),
+                    None => Type::Array(Box::new(inner)),
                 }
             }
             // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
             // past `N`. The checker enforces `1 <= N <= 64`.
             "SmallArray" => {
                 self.eat(&Tok::Lt);
-                let inner = Box::new(self.type_());
+                let inner = self.type_();
                 self.eat(&Tok::Comma);
                 let n = self.size();
                 self.eat_close();
-                Type::SmallArray(inner, n)
+                Type::inline(Intrinsic::SmallArray, inner, n)
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.

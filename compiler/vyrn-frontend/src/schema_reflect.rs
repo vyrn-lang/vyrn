@@ -576,10 +576,13 @@ fn push_node(
         | Type::Str
         | Type::Unit => ("", "", Vec::new(), Vec::new()),
         Type::Named(n) => ("named", n, Vec::new(), Vec::new()),
-        Type::App(n, ts) => ("named", n, ts.clone(), Vec::new()),
+        Type::App(Head::Decl(n), ts) => {
+            let ts = ts.iter().filter_map(Arg::ty).cloned().collect();
+            ("named", n, ts, Vec::new())
+        }
         Type::Param(n) => ("param", n, Vec::new(), Vec::new()),
-        Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => {
-            ("array", "", vec![(**e).clone()], Vec::new())
+        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
+            ("array", "", ty.children().cloned().collect(), Vec::new())
         }
         Type::Map(k, v) => ("map", "", vec![(**k).clone(), (**v).clone()], Vec::new()),
         Type::Record(fs) => ("record", "", Vec::new(), fields(fs)),
@@ -735,7 +738,9 @@ fn unspellable_lazy(ty: &Type) -> bool {
     match ty {
         Type::Lazy(_) => true,
         Type::Record(fs) => fs.iter().any(|f| unspellable_lazy(&f.ty)),
-        Type::Array(t) | Type::ArrayN(t, _) => unspellable_lazy(t),
+        Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => {
+            ty.children().any(unspellable_lazy)
+        }
         Type::Map(a, b) => unspellable_lazy(a) || unspellable_lazy(b),
         Type::Enum(vs) => vs.iter().any(|v| v.payload.iter().any(unspellable_lazy)),
         _ => false,

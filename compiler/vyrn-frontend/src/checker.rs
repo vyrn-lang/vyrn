@@ -429,7 +429,7 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
         Type::Int | Type::Bool | Type::Str => true,
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
-        Type::Named(n) | Type::App(n, _) => matches!(
+        Type::Named(n) | Type::App(Head::Decl(n), _) => matches!(
             types.get(n.as_str()).map(|(_, d)| &d.base),
             Some(Type::Enum(_) | Type::Record(_))
         ),
@@ -947,7 +947,7 @@ fn check_accum_inner(
             }
             _ => {
                 let named_scalar = match &imp.ty {
-                    Type::Named(n) | Type::App(n, _) => types
+                    Type::Named(n) | Type::App(Head::Decl(n), _) => types
                         .get(n.as_str())
                         .map(|(_, d)| &d.base)
                         .filter(|b| !matches!(b, Type::Enum(_) | Type::Record(_))),
@@ -2368,7 +2368,9 @@ impl<'a> Checker<'a> {
         }
         // Only a declaration head can close a cycle. Key it by its full shape:
         // a bare constructor would let `Option<Int64>` mask `Option<Ring>`.
-        if matches!(ty, Type::Named(_) | Type::App(..)) && !seen.insert(format!("{ty:?}")) {
+        if matches!(ty, Type::Named(_) | Type::App(Head::Decl(_), _))
+            && !seen.insert(format!("{ty:?}"))
+        {
             return None;
         }
         let base = self.base(ty);
@@ -2376,12 +2378,11 @@ impl<'a> Checker<'a> {
             return Some(ty.clone());
         }
         let mut deeper = |t: &Type| self.declared_owned_in(t, seen);
+        if let Some(t) = base.elem() {
+            return deeper(t);
+        }
         match base {
-            Type::ArrayN(t, _)
-            | Type::Array(t)
-            | Type::SmallArray(t, _)
-            | Type::Lazy(t)
-            | Type::Stream(t) => deeper(&t),
+            Type::Lazy(t) | Type::Stream(t) => deeper(&t),
             Type::Map(k, v) => deeper(&k).or_else(|| deeper(&v)),
             Type::Record(fs) => fs.iter().find_map(|f| deeper(&f.ty)),
             Type::Enum(vs) => vs
@@ -2655,10 +2656,9 @@ impl<'a> Checker<'a> {
                 }
                 _ => {}
             },
-            Type::App(name, args) => {
-                // Only `SmallArray` takes an integer argument. Checked before
-                // arity, so `Box<3>` gets the right diagnostic.
-                if args.iter().any(|a| matches!(a, Type::ConstInt(_))) {
+            Type::App(Head::Decl(name), args) => {
+                // Checked before arity, so `Box<3>` gets the right diagnostic.
+                if args.iter().any(|a| matches!(a, Arg::Const(_))) {
                     return Err(cerr!(line, TypeTakesNoInteger, name));
                 }
                 let d = (self.decl(name)).ok_or_else(|| cerr!(line, UnknownType, n = name))?;
@@ -2671,8 +2671,19 @@ impl<'a> Checker<'a> {
                         got = args.len()
                     ));
                 }
-                for a in args {
+                for a in args.iter().filter_map(Arg::ty) {
                     self.ensure_type_exists(a, line)?;
+                }
+            }
+            // The inline capacity is bounded to keep the inline footprint small.
+            Type::App(Head::Intrinsic(_), _) => {
+                if let Some((Intrinsic::SmallArray, _, n)) = ty.as_inline() {
+                    if !(1..=64).contains(&n) {
+                        return Err(cerr!(line, SmallArrayCapacity));
+                    }
+                }
+                for c in ty.children() {
+                    self.ensure_type_exists(c, line)?;
                 }
             }
             Type::Record(fields) => {
@@ -2712,7 +2723,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Type::Array(inner) | Type::ArrayN(inner, _) => self.ensure_type_exists(inner, line)?,
+            Type::Array(inner) => self.ensure_type_exists(inner, line)?,
             Type::Union(ms) => {
                 for m in ms {
                     self.ensure_type_exists(m, line)?;
@@ -2727,14 +2738,6 @@ impl<'a> Checker<'a> {
             Type::Stream(inner) | Type::Task(inner) => self.ensure_type_exists(inner, line)?,
             // A `lazy T` stores a T, so T's rules apply through it.
             Type::Lazy(inner) => self.ensure_type_exists(inner, line)?,
-            // The inline capacity is bounded to keep the inline footprint small.
-            Type::SmallArray(inner, n) => {
-                if *n < 1 || *n > 64 {
-                    return Err(cerr!(line, SmallArrayCapacity));
-                }
-                self.ensure_type_exists(inner, line)?;
-            }
-            Type::ConstInt(_) => return Err(cerr!(line, IntegerNotType)),
             // A key implements `Hashable`: a built-in type where std/builtins
             // says so, a parameter by its bound, or a heapless user type by
             // its impl. Floats are refused by name.
@@ -2960,7 +2963,7 @@ impl<'a> Checker<'a> {
         let wrapper = match &t.base {
             Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
             Type::Map(..) => Some("Map"),
-            Type::Array(_) | Type::ArrayN(..) => Some("Array"),
+            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
             _ => None,
         };
         if let Some(noun) = wrapper {
@@ -4311,7 +4314,7 @@ impl<'a> Checker<'a> {
                     // A generic enum's nullary variant takes its type
                     // arguments from context, as `None` does.
                     return match expected {
-                        Some(Type::App(en, _)) if en == &info.enum_name => {
+                        Some(Type::App(Head::Decl(en), _)) if en == &info.enum_name => {
                             Ok(expected.unwrap().clone())
                         }
                         _ => Err(cerr!(line, InferBinding, name)),
@@ -4460,7 +4463,7 @@ impl<'a> Checker<'a> {
                 };
                 // `schemaOf<T>()` lowers through the literal it stands for, so
                 // the checker types those nodes too (`project::schema`).
-                if let ("schemaOf", [Type::Named(tn) | Type::App(tn, _)], true) =
+                if let ("schemaOf", [Type::Named(tn) | Type::App(Head::Decl(tn), _)], true) =
                     (name.as_str(), type_args.as_slice(), self.recording())
                 {
                     if let Some(lit) = self.decl(tn).and_then(|d| self.expansions.schema(expr, d)) {
@@ -4563,7 +4566,9 @@ impl<'a> Checker<'a> {
                 if elems.is_empty() {
                     return match expected {
                         Some(Type::Array(t)) => Ok(Type::Array(t.clone())),
-                        Some(Type::SmallArray(t, n)) => Ok(Type::SmallArray(t.clone(), *n)),
+                        Some(t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => {
+                            Ok(t.clone())
+                        }
                         Some(_) => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
                         None => Err(cerr!(line, InferEmptyArray)),
                     };
@@ -4571,10 +4576,9 @@ impl<'a> Checker<'a> {
                 // Against `Array<T>` the literal is that growable array;
                 // otherwise it is a fixed-size `Array<T, N>`.
                 let (elem_expected, growable) = match expected {
-                    Some(Type::ArrayN(t, _)) => (Some((**t).clone()), false),
                     Some(Type::Array(t)) => (Some((**t).clone()), true),
-                    Some(Type::SmallArray(t, _)) => (Some((**t).clone()), false),
-                    _ => (None, false),
+                    Some(t) => (t.as_inline().map(|(_, e, _)| e.clone()), false),
+                    None => (None, false),
                 };
                 let first = self.expr(&elems[0], scope, elem_expected.as_ref(), fn_ret)?;
                 // An open parameter settles nothing; the first element does.
@@ -4595,12 +4599,12 @@ impl<'a> Checker<'a> {
                     self.prove_coercion(e, &elem_ty, *line)?;
                     self.prove_string_interpolation(e, &elem_ty, scope, fn_ret, *line)?;
                 }
-                if let Some(Type::SmallArray(_, n)) = expected {
-                    Ok(Type::SmallArray(Box::new(elem_ty), *n))
+                if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
+                    Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
                 } else if growable {
                     Ok(Type::Array(Box::new(elem_ty)))
                 } else {
-                    Ok(Type::ArrayN(Box::new(elem_ty), elems.len()))
+                    Ok(Type::inline(Intrinsic::ArrayN, elem_ty, elems.len()))
                 }
             }
             Expr::MapLit {
@@ -4694,12 +4698,7 @@ impl<'a> Checker<'a> {
         // parameter (`[]` for `Array<T>`, or `Handle<T>`, which stores no `T`).
         if !pairs.is_empty() {
             if let Some(want) = expected {
-                let mine = Type::App(
-                    name.to_string(),
-                    (pairs.iter())
-                        .map(|(_, f)| Type::Param(f.clone()))
-                        .collect(),
-                );
+                let mine = Type::app(name, pairs.iter().map(|(_, f)| Type::Param(f.clone())));
                 let _ = self.unify(&mine, want, &mut subst, line);
                 // Keep only what the expectation settles: `T = T` from an
                 // enclosing open literal would look solved.
@@ -4761,9 +4760,7 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        let args = decl
-            .type_params
-            .iter()
+        let args: Vec<Type> = (decl.type_params.iter())
             .map(|tp| solved[tp].clone())
             .collect();
         // A field typed before `T` was solved recorded `Array<T>`; the
@@ -4771,7 +4768,7 @@ impl<'a> Checker<'a> {
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::App(name.to_string(), args))
+        Ok(Type::app(name, args))
     }
 
     /// Checks `expr?` and returns the payload type. `expr` is an `Option`, a
@@ -4909,7 +4906,7 @@ impl<'a> Checker<'a> {
         let sp = self.spellings;
         let hidden = (evs.iter()).find_map(|v| sp.decls.get(&v.name).filter(|(w, _)| w == vname));
         let enum_name = match sty {
-            Type::App(n, _) | Type::Named(n) => Some(n),
+            Type::App(Head::Decl(n), _) | Type::Named(n) => Some(n),
             _ => None,
         };
         let d = match (hidden, enum_name) {
@@ -5974,17 +5971,21 @@ impl<'a> Checker<'a> {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
             // a `SmallArray<T, N>` binding.
-            let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match self.base(&at) {
-                Type::Array(inner) => ((*inner).clone(), Box::new(|e| Type::Array(Box::new(e)))),
-                Type::SmallArray(inner, n) => (
-                    (*inner).clone(),
-                    Box::new(move |e| Type::SmallArray(Box::new(e), n)),
+            let base = self.base(&at);
+            let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, base.as_inline())
+            {
+                (Type::Array(inner), _) => {
+                    ((**inner).clone(), Box::new(|e| Type::Array(Box::new(e))))
+                }
+                (_, Some((Intrinsic::SmallArray, inner, n))) => (
+                    inner.clone(),
+                    Box::new(move |e| Type::inline(Intrinsic::SmallArray, e, n)),
                 ),
-                other => {
+                (other, _) => {
                     // A receiver built from a refused value (`[x]`, `x` typed
                     // `Err`) was refused where it was built.
                     let mut err = false;
-                    crate::types::walk_type(&other, &mut |t| err |= matches!(t, Type::Err));
+                    crate::types::walk_type(other, &mut |t| err |= matches!(t, Type::Err));
                     if err {
                         return Ok(Type::Err);
                     }
@@ -6100,9 +6101,11 @@ impl<'a> Checker<'a> {
         if name == "@toArray" {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             let elem = match self.base(&at) {
-                Type::SmallArray(inner, _) => (*inner).clone(),
                 Type::Err => return Ok(Type::Err),
-                other => return Err(cerr!(line, ToArrayReceiver, other)),
+                other => match other.as_inline() {
+                    Some((Intrinsic::SmallArray, e, _)) => e.clone(),
+                    _ => return Err(cerr!(line, ToArrayReceiver, other)),
+                },
             };
             return Ok(Type::Array(Box::new(elem)));
         }
@@ -6306,9 +6309,12 @@ impl<'a> Checker<'a> {
             }
             let a = self.expr(&args[0], scope, None, fn_ret)?;
             match self.base(&a) {
-                Type::ArrayN(inner, _) | Type::Array(inner) => return Ok(Type::Array(inner)),
+                Type::Array(inner) => return Ok(Type::Array(inner)),
                 Type::Err => return Ok(Type::Err),
-                other => return Err(cerr!(line, ListType, other)),
+                other => match other.as_inline() {
+                    Some((Intrinsic::ArrayN, e, _)) => return Ok(Type::Array(Box::new(e.clone()))),
+                    _ => return Err(cerr!(line, ListType, other)),
+                },
             }
         }
 
@@ -6401,9 +6407,9 @@ impl<'a> Checker<'a> {
             }
             // The expected type fills what the payload leaves open:
             // `Invalid(issues)` learns `T` from a `Validation<T>` return.
-            if let Some(Type::App(en, targs)) = expected {
+            if let Some(Type::App(Head::Decl(en), targs)) = expected {
                 if en == &info.enum_name {
-                    for (tp, ta) in tps.iter().zip(targs) {
+                    for (tp, ta) in tps.iter().zip(targs.iter().filter_map(Arg::ty)) {
                         subst.entry(tp.clone()).or_insert_with(|| ta.clone());
                     }
                 }
@@ -6413,8 +6419,8 @@ impl<'a> Checker<'a> {
                     return Err(cerr!(line, InferParam, tp, name = info.enum_name));
                 }
             }
-            let targs = tps.iter().map(|tp| subst[tp].clone()).collect();
-            return Ok(Type::App(info.enum_name.clone(), targs));
+            let targs = tps.iter().map(|tp| subst[tp].clone());
+            return Ok(Type::app(info.enum_name.clone(), targs));
         }
 
         // Only a validated type constructs; an alias has no constructor, and
@@ -7366,23 +7372,37 @@ impl<'a> Checker<'a> {
                 (_, Type::Elem(a)) => self.unify_at(o, a, false, subst, line),
                 _ => Err(cerr!(line, ArgExpected, pty, aty)),
             },
-            Type::App(pn, pargs) => match aty {
-                Type::App(an, aargs) if pn == an && pargs.len() == aargs.len() => {
-                    for (p, a) in pargs.iter().zip(aargs) {
-                        self.unify_at(p, a, false, subst, line)?;
+            // A const argument must match: integer arguments do not infer.
+            Type::App(pn, pargs) => {
+                let resolved;
+                let shape = match pn {
+                    Head::Intrinsic(Intrinsic::SmallArray) => {
+                        resolved = crate::types::resolve(aty, self);
+                        &resolved
                     }
-                    Ok(())
+                    _ => aty,
+                };
+                match shape {
+                    Type::App(an, aargs)
+                        if pn == an
+                            && pargs.len() == aargs.len()
+                            && (pargs.iter().zip(aargs))
+                                .all(|(p, a)| matches!(p, Arg::Type(_)) || p == a) =>
+                    {
+                        for (p, a) in pargs.iter().zip(aargs) {
+                            if let (Arg::Type(p), Arg::Type(a)) = (p, a) {
+                                self.unify_at(p, a, false, subst, line)?;
+                            }
+                        }
+                        Ok(())
+                    }
+                    _ => Err(cerr!(line, Expected, pty, aty)),
                 }
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
+            }
             // Collections bind `T` from the element type; an alias resolves
             // first.
             Type::Array(inner) => match crate::types::resolve(aty, self) {
                 Type::Array(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
-            Type::ArrayN(inner, n) => match aty {
-                Type::ArrayN(a, m) if m == n => self.unify_at(inner, a, false, subst, line),
                 _ => Err(cerr!(line, Expected, pty, aty)),
             },
             Type::Stream(inner) => match crate::types::resolve(aty, self) {
@@ -7391,11 +7411,6 @@ impl<'a> Checker<'a> {
             },
             Type::Task(inner) => match crate::types::resolve(aty, self) {
                 Type::Task(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
-            // `N` must match: integer arguments do not infer.
-            Type::SmallArray(inner, n) => match crate::types::resolve(aty, self) {
-                Type::SmallArray(a, m) if m == *n => self.unify_at(inner, &a, false, subst, line),
                 _ => Err(cerr!(line, Expected, pty, aty)),
             },
             // A generic function type binds through the value's signature. Two
@@ -7615,10 +7630,11 @@ impl<'a> Checker<'a> {
             _ => self.expr(recv, scope, None, fn_ret)?,
         };
         match self.base(&ty) {
-            Type::Array(inner) => Ok((*inner).clone()),
-            Type::SmallArray(inner, _) | Type::ArrayN(inner, _) => Ok((*inner).clone()),
             Type::Err => Ok(Type::Err),
-            _ => self.judged(),
+            t => match t.elem() {
+                Some(e) => Ok(e.clone()),
+                None => self.judged(),
+            },
         }
     }
 }

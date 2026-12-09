@@ -40,7 +40,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use vyrn_frontend::ast::{BinOp, Capability, Field, FnId, Type, TypeDecl, UnOp};
+use vyrn_frontend::ast::{BinOp, Capability, Field, FnId, Head, Intrinsic, Type, TypeDecl, UnOp};
 use vyrn_frontend::effects::Effect;
 use vyrn_frontend::prelude::{self, ShapeMap, LENGTH};
 use vyrn_frontend::prim::Cmp;
@@ -260,7 +260,7 @@ impl Records {
         let mut stack: Vec<&Type> = roots.into_iter().collect();
         while let Some(t) = stack.pop() {
             vyrn_frontend::types::walk_type(t, &mut |x| {
-                if let Type::Named(n) | Type::App(n, _) = x {
+                if let Type::Named(n) | Type::App(Head::Decl(n), _) = x {
                     if let Some(d) = decls.get(n).filter(|_| !host.contains(n)) {
                         host.insert(n.clone());
                         stack.push(&d.base);
@@ -272,7 +272,7 @@ impl Records {
             .flat_map(|(g, f)| {
                 (f.params.iter().enumerate()).filter_map(move |(k, p)| {
                     match (&p.capability, &p.ty) {
-                        (Capability::Modify, Type::Named(d) | Type::App(d, _)) => {
+                        (Capability::Modify, Type::Named(d) | Type::App(Head::Decl(d), _)) => {
                             Some(((g, k), d.clone()))
                         }
                         _ => None,
@@ -429,7 +429,9 @@ impl RecordFacts {
             return Vec::new();
         }
         match ty {
-            Type::Named(d) | Type::App(d, _) => self.by_decl.get(d).into_iter().flatten().collect(),
+            Type::Named(d) | Type::App(Head::Decl(d), _) => {
+                self.by_decl.get(d).into_iter().flatten().collect()
+            }
             Type::Record(fs) => self.within(&record_node(ty), fs, decls),
             _ => Vec::new(),
         }
@@ -1651,7 +1653,12 @@ fn invariants(
         (elements().flat_map(|e| e.through.iter().copied())).collect();
     let loose: BTreeSet<&str> = elements().flat_map(|e| e.loose.iter().copied()).collect();
     let shrunk: BTreeSet<&str> = elements().flat_map(|e| e.shrunk.iter().copied()).collect();
-    let array = |t: &Type| matches!(resolve(t), Type::Array(_) | Type::SmallArray(..));
+    let array = |t: &Type| {
+        matches!(
+            resolve(t),
+            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+        )
+    };
     let mut of: BTreeSet<RecordFact> = BTreeSet::new();
     for (name, d) in decls {
         let Type::Record(fs) = &d.base else { continue };
@@ -4914,7 +4921,7 @@ impl<'a> Walk<'a> {
             Kind::Int(64, false) => st.assume(&Lin::of(Term::Val(n)), self.src(Premise::Type(n))),
             Kind::Seq => {
                 let ty = vyrn_frontend::types::resolve(&self.body.names[n.index()].ty, self.decls);
-                if let Type::ArrayN(_, len) = ty {
+                if let Some((Intrinsic::ArrayN, _, len)) = ty.as_inline() {
                     st.assume_eq(
                         &Lin::of(Term::Len(n)),
                         &Lin::k(len as i64),

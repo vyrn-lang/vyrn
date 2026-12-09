@@ -36,7 +36,7 @@ pub use world::{analyze, FnRow, Fns, World};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
-    Expr, FnId, Function, LambdaBody, NodeId, Program, SourceBody, Stmt, Type,
+    Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program, SourceBody, Stmt, Type,
 };
 use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
@@ -750,7 +750,7 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
         // something stores it somewhere growable.
         Expr::ArrayLit { elems, .. } => match elems.first() {
             None => Type::Array(Box::new(UNCONSTRAINED)),
-            Some(first) => Type::ArrayN(Box::new(kid(first)?), elems.len()),
+            Some(first) => Type::inline(Intrinsic::ArrayN, kid(first)?, elems.len()),
         },
         Expr::MapLit { entries, .. } => Type::Map(
             Box::new(Type::Str),
@@ -1261,14 +1261,13 @@ fn released<'f>(
                 }
             };
             match t {
-                Type::Array(e) | Type::SmallArray(e, _) | Type::ArrayN(e, _) => part(e),
                 Type::Map(k, v) => {
                     part(k);
                     part(v);
                 }
                 Type::Record(fs) => fs.iter().for_each(|f| part(&f.ty)),
                 Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).for_each(part),
-                _ => {}
+                t => t.elem().into_iter().for_each(part),
             }
         }
         _ => {}
