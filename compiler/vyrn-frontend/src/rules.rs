@@ -385,7 +385,6 @@ rules! {
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
-    SmallArrayCapacity {} "smallArray capacity must be between 1 and 64";
     IntegerNotType {}
         "an integer is not a type; it is the argument of a const parameter, \
         as `N` is in `SmallArray<T, N>`";
@@ -1522,6 +1521,9 @@ rules! {
         is lowered element by element into one call frame, so its length is a compile-time \
         cost on both backends\n  note: a table this long belongs in a file the program \
         reads, not in the program";
+    InlineTooLarge { name, bytes, ty, max }
+        "`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}\n  \
+        note: a value this big belongs on the heap, as an `Array<T>`";
     SmallArrayOverflow { len, n } "this literal has {len} elements but the slot is SmallArray<_, {n}>";
     NegNeedsNumber { t } "unary `-` needs a numeric type, found {t}";
     NotNeedsBool { t } "unary `!` needs Bool, found {t}";
