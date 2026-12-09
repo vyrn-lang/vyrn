@@ -253,6 +253,80 @@ fn part(p: LayoutPart) -> Shape {
     }
 }
 
+/// The most bytes a scalar, a pointer or a built-in header takes: a `Stream`
+/// takes 48, the widest.
+const WIDE: u64 = 64;
+
+/// Returns an upper bound on the size of [`shape_of`]`(ty)`'s layout, or
+/// `None` where the walk cannot bound it: a transformer, a union, a constant
+/// left as a parameter, a name it does not hold, or a nesting past 64.
+///
+/// It allocates nothing, so a pass that measures every local asks it first
+/// and builds the layout only past its limit. A record adds 16 bytes of
+/// padding per field and at its end; a sum is its tag and at most two words
+/// per payload, because [`payload_boxed`] boxes a wider one.
+pub fn frame_bound(ty: &Type, types: &HashMap<String, TypeDecl>) -> Option<u64> {
+    bound(ty, types, &Env::Root, 0)
+}
+
+/// The type arguments in scope while [`bound`] walks a generic declaration.
+enum Env<'a> {
+    Root,
+    Decl {
+        params: &'a [crate::ast::TypeParam],
+        args: &'a [crate::ast::Arg],
+        up: &'a Env<'a>,
+    },
+}
+
+fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32) -> Option<u64> {
+    if depth > 64 {
+        return None;
+    }
+    let d = depth + 1;
+    Some(match ty {
+        Type::Param(p) => {
+            // A parameter no declaration binds is a generic body's own, which
+            // `shape_of` lays out as `Void`.
+            let Env::Decl { params, args, up } = env else {
+                return Some(WIDE);
+            };
+            let i = params.iter().position(|t| &t.name == p)?;
+            return bound(args.get(i)?.ty()?, types, up, d);
+        }
+        Type::Named(n) => {
+            let decl = types.get(n).filter(|t| t.type_params.is_empty())?;
+            return bound(&decl.base, types, &Env::Root, d);
+        }
+        Type::App(Head::Decl(n), args) => {
+            let decl = types.get(n)?;
+            let env = Env::Decl {
+                params: &decl.type_params,
+                args,
+                up: env,
+            };
+            return bound(&decl.base, types, &env, d);
+        }
+        Type::App(Head::Intrinsic(_), _) => {
+            let (_, inner, n) = ty.as_inline()?;
+            (n as u64)
+                .saturating_mul(bound(inner, types, env, d)?)
+                .saturating_add(WIDE)
+        }
+        Type::Record(fs) => fs.iter().try_fold(16u64, |s, f| {
+            Some(
+                s.saturating_add(bound(&f.ty, types, env, d)?)
+                    .saturating_add(16),
+            )
+        })?,
+        Type::Enum(vs) => 8 + 16 * vs.iter().map(|v| v.payload.len() as u64).max().unwrap_or(0),
+        Type::Union(_) | Type::Omit(..) | Type::Pick(..) | Type::Merge(..) | Type::Partial(..) => {
+            return None
+        }
+        _ => WIDE,
+    })
+}
+
 /// The offset and size in bytes of the header field `path`, `"Type.field"` as
 /// [`layouts::NAMED`] names it, from the address a value of the type holds;
 /// `None` for a name the table does not hold. The offsets are [`header`]'s
@@ -793,5 +867,43 @@ mod tests {
         }
         assert_eq!(reached, [true; 9], "a leaf no type reaches");
         assert!(all.len() > 4_000, "the corpus shrank to {}", all.len());
+    }
+
+    /// Over the trees of the test above and a generic record nested twelve
+    /// deep: where [`frame_bound`] answers, the layout is no larger.
+    #[test]
+    fn the_frame_bound_is_never_below_the_layout() {
+        let toks = crate::lexer::lex("type P<T> = { a: T, b: T }").expect("lex");
+        let decl = crate::parser::parse(toks)
+            .expect("parse")
+            .type_decls
+            .remove(0);
+        let types = HashMap::from([(decl.name.clone(), decl)]);
+        let nested = (0..12).fold(
+            Type::IntN {
+                bits: 8,
+                signed: true,
+            },
+            |t, _| Type::app("P", [t]),
+        );
+        let seeds = layout_seeds();
+        let d1 = grow(&seeds, &seeds[..8]);
+        let wrapped = in_records(&d1[..60]);
+        let all = (seeds.iter().chain(&d1).chain(&wrapped)).chain([&nested]);
+        let mut bounded = 0;
+        for ty in all {
+            let Some(b) = frame_bound(ty, &types) else {
+                continue;
+            };
+            let l = shape_of(ty, &types).layout().unwrap();
+            assert!(
+                u64::from(l.size) <= b,
+                "`{ty}`: size {} past bound {b}",
+                l.size
+            );
+            bounded += 1;
+        }
+        assert!(bounded > 800, "{bounded} trees bounded");
+        assert!(frame_bound(&nested, &types).is_some());
     }
 }
