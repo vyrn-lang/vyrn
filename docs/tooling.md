@@ -518,8 +518,10 @@ linker. `vyrn deps` records its path and version instead.
 `std/laws.lock` records the clauses of every exported std function: one
 tab-separated row per function, its module, its name, then each conjunct as
 `param: conjunct` or `-> conjunct`. A caller outside the build rests on
-them, so a law only strengthens: a result conjunct stays, and no parameter
-conjunct joins. One clause implies another only where it holds each of the other's
+them, so a law only strengthens. The load of a std root refuses a result
+conjunct the lock records and the module no longer states, a deleted
+function's included, and a parameter conjunct the lock does not record.
+One clause implies another only where it holds each of the other's
 conjuncts, spelled alike, so an equivalent rewrite also reads as lost.
 
 - `vyrn laws`: writes the lock from std's modules, and writes nothing where

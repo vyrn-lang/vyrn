@@ -2115,6 +2115,9 @@ fn load_modules(
             true => interface_parse(key, &text, &hash, root_key, opts, resolver)?,
             false => module_parse(key, &text, &hash, root_key, opts)?,
         };
+        if is_root && opts.nest.depth == 0 {
+            breaks_laws(key, &program, opts, resolver)?;
+        }
 
         // Only the root configures logging. A default is indistinguishable from
         // unset, and both behave the same.
@@ -2981,6 +2984,40 @@ fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
     let spec = file.map(|f| format!("std/{f}"));
     (spec.and_then(|s| resolve_spec(&s, key, opts).ok()))
         .is_some_and(|k| same_file(key, &k, opts, &mut HashMap::new()))
+}
+
+/// Refuses the std root `key` where its exported functions break a row of
+/// the [`crate::laws::LOCK`] beside it. Any other root reads no lock.
+fn breaks_laws(
+    key: &str,
+    program: &Program,
+    opts: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+) -> Result<(), Vec<Diagnostic>> {
+    if !(StdTree::new(opts).holds(key) || is_std_file(key, opts)) {
+        return Ok(());
+    }
+    let lock = match dir_of(key) {
+        "" => crate::laws::LOCK.to_string(),
+        dir => format!("{dir}/{}", crate::laws::LOCK),
+    };
+    let Ok(lock) = resolver.read(&lock) else {
+        return Ok(());
+    };
+    let module = std::path::Path::new(key)
+        .file_stem()
+        .and_then(|s| s.to_str());
+    let module = module.unwrap_or_default();
+    let locked = crate::laws::read(&lock);
+    let now = crate::laws::stated(module, program);
+    let rows = locked.iter().filter(|l| l.module == module);
+    let breaks = crate::laws::refused(rows, &now);
+    match breaks.is_empty() {
+        true => Ok(()),
+        false => Err((breaks.into_iter())
+            .map(|(line, rule)| load_error(key, key, line, rule))
+            .collect()),
+    }
 }
 
 /// Whether this load gives each non-generic function of an imported std
