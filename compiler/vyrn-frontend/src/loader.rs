@@ -8097,38 +8097,23 @@ fn drop_unreached(
 /// function, by call node, into the call: `x.f()` calls `T.f` or `x::T.f()`
 /// does, which a `Method` call then names.
 pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, String>) {
-    struct Writer<'c>(&'c HashMap<NodeId, String>);
-    impl BodyVisitMut for Writer<'_> {
-        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
-            if let Expr::Call { form, name, id, .. } = e {
-                if let Some(callee) = self.0.get(&id.0) {
-                    name.clone_from(callee);
-                    *form = CallForm::Method;
-                }
+    if callees.is_empty() {
+        return;
+    }
+    let mut write = |e: &mut Expr| {
+        if let Expr::Call { form, name, id, .. } = e {
+            if let Some(callee) = callees.get(&id.0) {
+                name.clone_from(callee);
+                *form = CallForm::Method;
             }
-            true
         }
-    }
-    if !callees.is_empty() {
-        each_body_mut(p, &mut Writer(callees));
-    }
-}
-
-/// Hands `v` every written body of `p`: functions, impl methods and
-/// projections, tests and benches, each scope starting at its parameters.
-fn each_body_mut(p: &mut Program, v: &mut impl BodyVisitMut) {
-    let impls = p
-        .impls
-        .iter_mut()
-        .flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
-    for f in p.functions.iter_mut().chain(impls) {
-        let mut locals: HashSet<String> = f.params.iter().map(|q| q.name.clone()).collect();
-        if let Some(b) = f.body.written_mut() {
-            body_block_mut(b, &mut locals, v);
-        }
+    };
+    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for b in (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut()) {
+        crate::project::walk_block(b, &mut write);
     }
     for t in p.tests.iter_mut().chain(&mut p.benches) {
-        body_block_mut(&mut t.body, &mut HashSet::new(), v);
+        crate::project::walk_block(&mut t.body, &mut write);
     }
 }
 
