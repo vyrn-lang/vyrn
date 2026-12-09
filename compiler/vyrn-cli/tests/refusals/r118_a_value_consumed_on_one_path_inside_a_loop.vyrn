@@ -1,0 +1,19 @@
+// A path inside a loop that did not take an outside name releases it where
+// the paths join, so the next turn finds it released.
+fn eat(xs: consume Array<String>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<String> = ["a".copy()]
+    let mut i = 0
+    while i < 3 {
+        i = i + 1
+        if i == 5 {
+            i = i + 1
+        } else {
+            let k = eat(consume xs) + 1
+        }
+    }
+    return i
+}

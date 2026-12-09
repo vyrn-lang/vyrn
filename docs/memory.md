@@ -458,6 +458,10 @@ takes as an argument, since the callee reads that until it returns.
 A body the core cannot build returns a `Gap`. The kernel reports it as
 "internal error: the core cannot state ..., so `f` is not judged", and the
 emitter refuses to emit it. A gap is a compiler defect, never a user error.
+So is a store the plan states against the kernel's state: a held name the
+store does not release, or a release before a store over a name already gone.
+The kernel reports it as "internal error: the kernel reached ...; please
+report it" (`KernelDefect`).
 
 ## Diagnosing a refusal
 

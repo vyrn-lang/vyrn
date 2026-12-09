@@ -1,0 +1,15 @@
+// A prefix `consume` leaves a hole at the field it takes, so a store into an
+// element of that field writes into what left.
+type P = { xs: Array<String>, n: Int64 }
+
+fn eat(xs: consume Array<String>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    let mut p = P { xs: ["a".copy()], n: 1 }
+    let k = eat(consume p.xs)
+    p.xs[0] = "b".copy()
+    p.xs = []
+    return k + p.n
+}

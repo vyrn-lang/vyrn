@@ -652,8 +652,6 @@ pub enum Old {
     Nothing,
     /// The plan placed a release of the old value before this store.
     Released,
-    /// The old value owns heap and nothing released it. The kernel refuses.
-    Unreleased,
     /// The stored value was built from the place's own value
     /// (`xs = xs.push(v)`), so the name keeps holding without a release.
     Transferred,

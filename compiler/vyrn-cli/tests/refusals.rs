@@ -751,6 +751,57 @@ fn census() -> Vec<Row> {
             "`old(e)` is the value of `e` where a call starts, so only a result clause names it",
             Kernel::Elsewhere,
         ),
+        row(
+            "r115_a_store_under_a_hole.vyrn",
+            "a store under a hole writes into what left",
+            "`p.xs` was moved here into `consume`\nline 12: ... and `p.xs[..]` is written here, \
+             under the hole",
+            Kernel::Its,
+        ),
+        row(
+            "r116_module_state_passed_to_a_call_that_stores_into_it.vyrn",
+            "an argument may not read module state the callee stores into",
+            "`names` is written here while `names` still reads out of it\nline 13: ... and \
+             `names` is read by `grow(..)` again here",
+            Kernel::Its,
+        ),
+        row(
+            "r117_a_must_use_value_disposed_inside_a_loop.vyrn",
+            "a back edge finds a must-use value as the loop's entry has it",
+            "`t` is a `Txn` and is never disposed",
+            Kernel::Its,
+        ),
+        row(
+            "r118_a_value_consumed_on_one_path_inside_a_loop.vyrn",
+            "a back edge finds an outside name as the loop's entry has it",
+            "`xs` is released inside a loop, so it would be used again on the next iteration",
+            Kernel::Its,
+        ),
+        row(
+            "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
+            "a back edge finds an outside name as the loop's entry has it",
+            "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
+            Kernel::Its,
+        ),
+        // A false refusal: the `if` a short-circuit operator becomes has no
+        // site, so the placer puts no release on the edge that skips the right
+        // operand. The fix that accepts this program loses the row.
+        row(
+            "r120_a_move_in_the_right_operand_of_a_short_circuit.vyrn",
+            "every edge reaching a join holds a name alike",
+            "`xs` was moved here into `eat(..)` on one path and not on the other, and nothing \
+             releases it where the paths join",
+            Kernel::Its,
+        ),
+        // A false refusal: a written `drop` releases around the holes its name
+        // has anywhere in the body, not on its own path. The fix that accepts
+        // this program loses the row.
+        row(
+            "r121_a_drop_around_a_hole_another_path_took.vyrn",
+            "a release skips only the holes its name has where it runs",
+            "`p` (line 10) is released around `p.xs` on a path that did not take it",
+            Kernel::Its,
+        ),
     ]
 }
 
