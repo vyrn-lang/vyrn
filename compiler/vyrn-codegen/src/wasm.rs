@@ -5,10 +5,10 @@
 //! [`Module::finish`] alone writes sections, in the order the format fixes.
 //! The memory map: a [`STACK_BYTES`] shadow stack growing down from
 //! [`STACK_TOP`], then data from [`DATA_BASE`] up, ending below
-//! [`STATICS_LIMIT`]. A frame push past address 0 wraps and the first access
-//! traps, instead of walking into the data. The wrap leaves [`SP`] past the end
-//! of memory, which is how a host tells this overflow from another
-//! out-of-bounds trap.
+//! [`STATICS_LIMIT`], then the heap. A frame push past address 0 wraps and
+//! the first access traps, instead of walking into the data. The wrap leaves
+//! [`SP`] past the end of memory, which is how a host tells this overflow from
+//! another out-of-bounds trap.
 
 use std::collections::HashMap;
 pub use wasm_encoder::{BlockType, Instruction, MemArg, ValType};
@@ -29,7 +29,10 @@ const STACK_TOP: u32 = STACK_BYTES;
 /// here.
 pub const DATA_BASE: u32 = STACK_BYTES;
 /// The end of everything a module statically occupies must stay below this
-/// address, about 8 MB above [`DATA_BASE`].
+/// address, about 8 MB above [`DATA_BASE`]. The heap begins here in every
+/// module, so no heap address depends on the statics: a rebuild that adds a
+/// literal moves no heap block, the precondition of a reload that keeps the
+/// memory.
 pub const STATICS_LIMIT: u32 = 16 * 1024 * 1024;
 
 /// Bytes `std/runtime` occupies at `heapBase()` before its first block: the
@@ -38,6 +41,10 @@ pub const STATICS_LIMIT: u32 = 16 * 1024 * 1024;
 /// must cover it, or the first host call that uses the scratch writes past the
 /// end of memory.
 const HEAP_HEADER_BYTES: u32 = 8_768;
+
+/// The pages every module's memory starts with: the stack, the statics and the
+/// runtime header. `malloc` grows memory from there.
+const MEMORY_PAGES: u32 = (STATICS_LIMIT + HEAP_HEADER_BYTES).div_ceil(65_536);
 
 /// clang's frame alignment on wasm32.
 const FRAME_ALIGN: u32 = 16;
@@ -98,11 +105,6 @@ pub struct Module {
     site: bool,
     /// Whether every body counts its calls and operations ([`Module::count_ops`]).
     ops: bool,
-    /// Where the instrument's statics begin: the pool length and the reservation end at that
-    /// moment ([`Module::begin_instrument`]).
-    instrument_at: Option<(usize, u32)>,
-    /// The end of the live statics before `instrument_at`, set by the sweep.
-    plain_end: u32,
 }
 
 impl Default for Module {
@@ -128,8 +130,6 @@ impl Module {
             nesting: None,
             site: false,
             ops: false,
-            instrument_at: None,
-            plain_end: DATA_BASE,
         }
     }
 
@@ -137,16 +137,6 @@ impl Module {
     /// row it counts.
     pub fn profile(&mut self) {
         self.site = true;
-    }
-
-    /// Marks the pool's current end as where the profile instrument's statics begin, so that
-    /// everything after it is the instrument's. [`Module::finish`] puts the heap above those
-    /// statics, a whole number of pages higher than a module without the instrument would,
-    /// and adds those pages to the memory. The program then sees the heap at the same offset
-    /// in the same number of free bytes, so `memory.grow` runs at the same allocation with
-    /// and without the instrument. Nothing the program needs may be placed after this call.
-    pub fn begin_instrument(&mut self) {
-        self.instrument_at = Some((self.pool.len(), self.reserved));
     }
 
     /// Makes [`Module::finish`] count, for each function it keeps, its calls and the operations
@@ -480,18 +470,9 @@ impl Module {
             }
         }
         let mut end = self.reserved;
-        let first = self
-            .instrument_at
-            .map_or(u32::MAX, |(pool, _)| DATA_BASE + pool as u32);
-        self.plain_end = self
-            .instrument_at
-            .map_or(DATA_BASE, |(_, reserved)| reserved);
         for (i, &(at, len)) in self.spans.iter().enumerate() {
             if live[i] {
                 end = end.max(at + len);
-                if at < first {
-                    self.plain_end = self.plain_end.max(at + len);
-                }
             } else {
                 let lo = (at - DATA_BASE) as usize;
                 self.pool[lo..lo + len as usize].fill(0);
@@ -524,7 +505,7 @@ impl Module {
             return Err(format!(
                 "this module's statics need {} bytes, {} of {room}\n  \
                  note: the data segments begin at {DATA_BASE}, where the shadow stack ends, and \
-                 must end below {STATICS_LIMIT}, where the runtime shim's own stack begins\n  \
+                 must end below {STATICS_LIMIT}, where the heap begins\n  \
                  note: the size is the sum of every string literal, regex table and \
                  module-state binding in the program AND in everything it imports; a large \
                  catalogue belongs in a file the program reads at run time, not in the module",
@@ -595,31 +576,8 @@ impl Module {
             exports.export(name, ExportKind::Func, *i);
         }
 
-        // The heap's first byte and the pages the memory starts with. With the instrument they
-        // are what the program's own statics alone give, moved up by whole pages past the
-        // instrument's statics ([`Module::begin_instrument`]).
-        let (heap, pages) = match self.instrument_at {
-            None => (
-                round_up(self.data_end(), 16),
-                round_up(self.data_end() + HEAP_HEADER_BYTES, 65_536) / 65_536,
-            ),
-            Some((pool, _)) => {
-                let plain = if self.sweep {
-                    self.plain_end
-                } else {
-                    DATA_BASE + pool as u32
-                };
-                let gap = round_up(round_up(self.data_end(), 16) - round_up(plain, 16), 65_536);
-                (
-                    round_up(plain, 16) + gap,
-                    round_up(plain + HEAP_HEADER_BYTES, 65_536) / 65_536 + gap / 65_536,
-                )
-            }
-        };
         let mem = MemoryType {
-            // Covers the statics and the runtime header above them; `malloc`
-            // grows memory from there.
-            minimum: pages as u64,
+            minimum: u64::from(MEMORY_PAGES),
             maximum: None,
             memory64: false,
             shared: false,
@@ -639,16 +597,6 @@ impl Module {
                 shared: false,
             },
             &ConstExpr::i32_const(STACK_TOP as i32),
-        );
-        // [`HEAP_BASE`]: 16-aligned so a `malloc` result is aligned for
-        // anything `layout` can put in it.
-        globals.global(
-            GlobalType {
-                val_type: ValType::I32,
-                mutable: false,
-                shared: false,
-            },
-            &ConstExpr::i32_const(heap as i32),
         );
         for _ in 0..u32::from(self.site) + u32::from(self.ops) {
             globals.global(
@@ -1014,14 +962,9 @@ pub const OVERFLOW_EXPORT: &str = "__vyrn_overflow";
 /// word that counts the open regions.
 pub const NESTING_EXPORT: &str = "__vyrn_nesting";
 
-/// The global index of the first heap byte, 16-aligned past the statics.
-/// Immutable, so `free` of an address below it, such as a `String` literal in
-/// the data segment, is a no-op.
-pub const HEAP_BASE: u32 = 1;
-
 /// The global index of the allocating site a profile build last entered
 /// ([`Module::profile`]). [`NESTING_EXPORT`]'s global follows it when both exist.
-pub const SITE: u32 = 2;
+pub const SITE: u32 = 1;
 
 /// The most bytes [`Frame::copy`] moves as words instead of `memory.copy`: two `i64`s, a
 /// two-word sum such as `Option<Int64>`.
@@ -1668,57 +1611,8 @@ mod tests {
         );
     }
 
-    /// The boundary case: data ending exactly on a page needs another page.
     #[test]
-    fn the_declared_memory_covers_the_runtime_header() {
-        let mut m = Module::new();
-        m.data(&vec![7u8; (65_536 - DATA_BASE % 65_536) as usize], 1);
-        let f = m.func(&[], &[], &[], 0, |_| {});
-        m.export("_start", f);
-        let end = m.data_end();
-        assert_eq!(end % 65_536, 0, "the witness is data ending on a page");
-        let bytes = m.finish().expect("finish");
-        let pages = read_memory_minimum(&bytes);
-        assert!(
-            pages * 65_536 >= end + HEAP_HEADER_BYTES,
-            "{pages} pages stop at {} and the header ends at {}",
-            pages * 65_536,
-            end + HEAP_HEADER_BYTES
-        );
-    }
-
-    fn read_memory_minimum(bytes: &[u8]) -> u32 {
-        let mut i = 8;
-        while i < bytes.len() {
-            let id = bytes[i];
-            i += 1;
-            let (size, next) = uleb(bytes, i);
-            i = next;
-            if id == 5 {
-                let (_count, j) = uleb(bytes, i);
-                let (_flags, j) = (bytes[j], j + 1);
-                return uleb(bytes, j).0;
-            }
-            i += size as usize;
-        }
-        panic!("no memory section");
-    }
-
-    fn uleb(bytes: &[u8], mut i: usize) -> (u32, usize) {
-        let (mut out, mut shift) = (0u32, 0);
-        loop {
-            let b = bytes[i];
-            i += 1;
-            out |= ((b & 0x7f) as u32) << shift;
-            shift += 7;
-            if b & 0x80 == 0 {
-                return (out, i);
-            }
-        }
-    }
-
-    #[test]
-    fn statics_past_the_line_the_shim_needs_are_a_diagnostic() {
+    fn statics_past_the_heap_base_are_a_diagnostic() {
         let mut m = Module::new();
         m.data(&vec![0u8; STATICS_LIMIT as usize], 1);
         let e = m

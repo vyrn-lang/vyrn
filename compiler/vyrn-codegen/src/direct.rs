@@ -46,8 +46,8 @@ use vyrn_frontend::prelude::LayoutPart;
 
 use crate::layout::{self, Layout, Shape};
 use crate::wasm::{
-    self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, HEAP_BASE, MEMORY_COPY,
-    SITE,
+    self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
+    STATICS_LIMIT,
 };
 
 /// Refuses a construct this backend cannot lower, naming it and its line. One message shape for
@@ -676,7 +676,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // and passed to `auditInit`. Nothing else reaches the two functions, so an unaudited build
     // sweeps them.
     let audit = if cx.audit {
-        m.begin_instrument();
         let words = [
             cx.rt.intern(&mut m, "free audit: "),
             cx.rt.intern(&mut m, " block(s), "),
@@ -2669,7 +2668,7 @@ fn mem_ins(
         "fill" => I::MemoryFill(0),
         "memorySize" => I::MemorySize(0),
         "grow" => I::MemoryGrow(0),
-        "heapBase" => I::GlobalGet(HEAP_BASE),
+        "heapBase" => I::I32Const(STATICS_LIMIT as i32),
         "site" if cx.profile => I::GlobalGet(SITE),
         "site" => I::I32Const(0),
         "ioTable" => I::I32Const(rt.io as i32),
@@ -4977,7 +4976,7 @@ impl<'p> Fn_<'_, 'p> {
     /// to `Gen::str_alloc`'s, or the two backends own a block differently.
     fn arena_route(&mut self, b: &mut Frame, on: bool) {
         if !self.regions.is_empty() {
-            b.ins(&Instruction::GlobalGet(HEAP_BASE))
+            b.ins(&Instruction::I32Const(STATICS_LIMIT as i32))
                 .ins(&Instruction::I32Const(i32::from(on)))
                 .ins(&Instruction::I32Store(word_at(ARENA_ON)));
         }
