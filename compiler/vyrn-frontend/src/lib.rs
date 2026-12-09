@@ -20,6 +20,7 @@ pub mod floor;
 pub mod fmt;
 pub mod gen;
 pub mod hash;
+pub mod laws;
 pub mod lexer;
 pub mod loader;
 pub mod manifest;

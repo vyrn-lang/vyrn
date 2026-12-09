@@ -682,7 +682,7 @@ impl Invariant {
 }
 
 /// Appends to `out` the `&&` operands of `e`, each no `&&` itself.
-fn split<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+pub(crate) fn split<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     match e {
         Expr::Binary {
             op: BinOp::And,
