@@ -1631,8 +1631,9 @@ fn upstream() -> Upstream {
 }
 
 /// A `handle` that fetches from the upstream on `port`. `/timeout` gives a request that
-/// never answers 200 ms; `/trap` races one against a task that traps; any other path
-/// is fetched from the upstream and its body answered.
+/// never answers 200 ms, counted from the release of a `/held` fetch it waits on first;
+/// `/trap` races one against a task that traps; any other path is fetched from the
+/// upstream and its body answered.
 fn fetching_src(port: u16) -> String {
     r#"
 import { fetchText, FetchError } from "std/fetch"
@@ -1657,7 +1658,9 @@ fn boom(n: Int64) -> Int64 {
 
 fn handle(req: Request) -> Response {
     if req.path == "/timeout" {
-        return match await timeout(200, fork hang()) {
+        let slow = fork hang()
+        let held = await fetchText(upstream() + "/held")
+        return match await timeout(200, slow) {
             Some(_) => reply("answered"),
             None => reply("fallback"),
         }
@@ -1736,7 +1739,8 @@ fn a_worker_answers_its_fetching_requests_in_completion_order() {
 }
 
 /// A `timeout` around an upstream that never answers answers its fallback, and the
-/// upstream request is aborted.
+/// upstream request is aborted. The timer starts once both fetches arrived, so the
+/// cancel comes after the request it aborts is on the wire, however loaded the machine.
 #[test]
 fn a_timeout_around_a_slow_upstream_answers_its_fallback_and_aborts_the_request() {
     let _deadline = common::deadline(
@@ -1745,7 +1749,14 @@ fn a_timeout_around_a_slow_upstream_answers_its_fallback_and_aborts_the_request(
     );
     let up = upstream();
     let s = start_server_on(&fetching_src(up.port), &[]);
-    assert_eq!(get(s.server.port, "/timeout").1, "fallback");
+    let slow = get_later(s.server.port, "/timeout", Duration::ZERO);
+    for _ in 0..2 {
+        up.arrived
+            .recv_timeout(Duration::from_secs(30))
+            .expect("both fetches arrived");
+    }
+    up.release.send(()).expect("start the timer");
+    assert_eq!(slow.join().unwrap().0 .1, "fallback");
     let aborted = up.aborted.recv_timeout(Duration::from_secs(10));
     assert!(aborted.is_ok(), "the upstream request was not aborted");
 }
