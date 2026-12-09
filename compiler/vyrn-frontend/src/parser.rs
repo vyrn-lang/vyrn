@@ -1904,7 +1904,7 @@ impl<'a> Build<'a> {
         };
         match self.peek() {
             Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
-            Tok::Ident(_) if self.at_word("min") || self.at_word("max") => {
+            Tok::Ident(_) if self.at_word(Norm::MIN) || self.at_word(Norm::MAX) => {
                 Arg::Const(self.const_sum())
             }
             Tok::Ident(_) if op(self.peek_next()) => Arg::Const(self.const_sum()),
@@ -1963,7 +1963,7 @@ impl<'a> Build<'a> {
             };
             return Norm::lit(i128::from(v));
         }
-        let word = self.at_word("min") || self.at_word("max");
+        let word = self.at_word(Norm::MIN) || self.at_word(Norm::MAX);
         let name = self.ident();
         if !word {
             return Norm::param(name);
@@ -1975,9 +1975,9 @@ impl<'a> Build<'a> {
             rest.push(self.const_sum());
         }
         self.eat(&Tok::RParen);
-        match name.as_str() {
-            "min" => Norm::min(first, rest),
-            _ => Norm::max(first, rest),
+        match name == Norm::MIN {
+            true => Norm::min(first, rest),
+            false => Norm::max(first, rest),
         }
     }
 

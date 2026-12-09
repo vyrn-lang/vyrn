@@ -26,6 +26,10 @@ pub enum Atom {
 }
 
 impl Norm {
+    /// The words that spell the two extrema in a constant.
+    pub const MIN: &'static str = "min";
+    pub const MAX: &'static str = "max";
+
     pub fn lit(n: i128) -> Norm {
         Norm::sum(vec![(Vec::new(), n)])
     }
@@ -318,8 +322,8 @@ impl fmt::Display for Atom {
                 })?;
                 operand(f, y)
             }
-            Atom::Min(xs) => list(f, "min", xs),
-            Atom::Max(xs) => list(f, "max", xs),
+            Atom::Min(xs) => list(f, Norm::MIN, xs),
+            Atom::Max(xs) => list(f, Norm::MAX, xs),
             Atom::Overflow => f.write_str("overflow"),
         }
     }
