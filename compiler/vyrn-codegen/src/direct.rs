@@ -10898,8 +10898,8 @@ impl Rt {
     }
 }
 
-/// A string literal as the data segment holds it: an allocator block header of class 0, which
-/// `free` refuses as it refuses an arena block, then the String header, the bytes, and the NUL.
+/// A string literal as the data segment holds it: an allocator class word of 0, which `free`
+/// refuses as it refuses an arena block, then the String header, the bytes, and the NUL.
 /// An all-ones `cap` marks it static. A run-time empty `String` has `cap` 0, so 0 cannot be the
 /// mark.
 fn literal(s: &str) -> Vec<u8> {
@@ -10914,9 +10914,9 @@ fn literal(s: &str) -> Vec<u8> {
     bytes
 }
 
-/// Offset of a literal's first byte from its data-segment entry: the eight-byte block header
-/// `std/runtime`'s `free` reads, then [`SHDR`].
-const LIT: u32 = 8 + SHDR;
+/// Offset of a literal's first byte from its data-segment entry: the class word
+/// `std/runtime`'s `free` reads at `p - 4`, then [`SHDR`].
+const LIT: u32 = 4 + SHDR;
 
 /// Size of the header in front of every `String`'s bytes: `std/strings` declares its fields,
 /// each a 4-byte word.

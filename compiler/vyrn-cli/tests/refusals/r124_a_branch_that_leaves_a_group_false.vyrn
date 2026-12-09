@@ -1,0 +1,15 @@
+// The `if` continues the group, and the path where `k` is false closes it with `c.a` longer than `c.b`.
+type Cols = { a: Array<Int64>, b: Array<Int64> } where a.length == b.length
+
+fn half(k: Bool) -> Int64 {
+    let mut c = Cols { a: [], b: [] }
+    c.a.push(1)
+    if k {
+        c.b.push(1)
+    }
+    return c.a.length
+}
+
+fn main() -> Int64 {
+    return half(false)
+}

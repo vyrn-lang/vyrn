@@ -556,7 +556,9 @@ fn kernel_secs(file: &std::path::Path) -> f64 {
 
 /// The kernel's cost follows the facts at each join, not the names the body
 /// declares: eight times the blocks costs about eight times the time, where a
-/// state sized to every name costs sixty-four.
+/// state sized to every name costs sixty-four. The kernel counts no work of
+/// its own, so this times it, best of 5, at sizes runner noise cannot double:
+/// about 4 ms at 400 blocks and 18 ms at 3200.
 #[test]
 #[ignore = "times the kernel; run explicitly: cargo test --release -p vyrn-cli --test kernel -- --ignored copies"]
 fn the_kernel_is_linear_in_copies() {
@@ -565,12 +567,12 @@ fn the_kernel_is_linear_in_copies() {
     let best = |n: usize| {
         let file = dir.join(format!("copies{n}.vyrn"));
         std::fs::write(&file, copies(n)).expect("write");
-        (0..3).map(|_| kernel_secs(&file)).fold(f64::MAX, f64::min)
+        (0..5).map(|_| kernel_secs(&file)).fold(f64::MAX, f64::min)
     };
-    let (small, large) = (best(100), best(800));
+    let (small, large) = (best(400), best(3200));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         large < 16.0 * small,
-        "100 blocks: {small:.4} s, 800 blocks: {large:.4} s"
+        "400 blocks: {small:.4} s, 3200 blocks: {large:.4} s"
     );
 }
