@@ -1,6 +1,5 @@
 import { apiGroups, apiHref } from "./docs"
 import { areaChapters, areaGroups, groupChapters, chapterHref } from "./guide"
-import { contains } from "std/strpred"
 import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
 import { Html, Markup, markupString, toMarkup } from "std/html"
 import { icons, iconAttrs } from "std/icons"
@@ -215,12 +214,12 @@ export fn docSubnav(current: String) -> String {
 
 test "the subnav names every area and marks exactly one" {
     let html = docSubnav("reference")
-    assert(contains(html, "/guide.html"))
-    assert(contains(html, "/web.html"))
-    assert(contains(html, "/tooling.html"))
-    assert(contains(html, "/docs.html"))
-    assert(contains(html, "/benchmarks.html"))
+    assert(html.contains("/guide.html"))
+    assert(html.contains("/web.html"))
+    assert(html.contains("/tooling.html"))
+    assert(html.contains("/docs.html"))
+    assert(html.contains("/benchmarks.html"))
     assertEq((html.split("aria-current").length - 1), 1)
-    assert(contains(html, "/docs.html\" aria-current"))
+    assert(html.contains("/docs.html\" aria-current"))
     assertEq((docSubnav("nope").split("aria-current").length - 1), 0)
 }

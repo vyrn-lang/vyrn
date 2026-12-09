@@ -1,6 +1,5 @@
 // k-nucleotide, from the Computer Language Benchmarks Game.
 
-import { startsWith } from "std/strpred"
 import { Asc, Desc, Then, sort } from "std/order"
 import { print } from "std/io"
 import { panic } from "std/assert"
@@ -33,8 +32,8 @@ fn thirdSequence() -> Array<UInt8> {
     let mut out: Array<UInt8> = []
     let mut inThird = false
     while let Some(l) = readLine() {
-        if startsWith(l, ">") {
-            inThird = startsWith(l, ">THREE")
+        if l.startsWith(">") {
+            inThird = l.startsWith(">THREE")
         } else if inThird {
             for b in bytes(l.toUpper()) {
                 out.push(b)

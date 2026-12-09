@@ -1,11 +1,11 @@
 // `std/text`: UTF-8 decoding and line and column.
 
-import { chars, colAt, decodeUtf8, lineAt, showCps, stringFromBytes } from "std/text"
+import { colAt, decodeUtf8, lineAt, showCps, stringFromBytes } from "std/text"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
 fn cps(s: String) -> String {
-    return showCps(chars(s))
+    return showCps(s.chars())
 }
 
 fn verdict(b: Array<UInt8>) -> String {
@@ -14,7 +14,7 @@ fn verdict(b: Array<UInt8>) -> String {
         None => "reject",
     }
     let theirs = match stringFromBytes(b) {
-        Ok(s) => "accept " + showCps(chars(s)),
+        Ok(s) => "accept " + showCps(s.chars()),
         Err(e) => "reject: " + e,
     }
     return mine + " | " + theirs

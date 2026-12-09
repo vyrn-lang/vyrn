@@ -1,5 +1,5 @@
-//! The text tier: `std/text`'s `chars`, `decodeUtf8`, `lineAt` and `colAt`, and
-//! `std/strings`' `charCount`, judged against Rust or a pinned digest.
+//! The text tier: `std/text`'s `decodeUtf8`, `lineAt` and `colAt`, and
+//! `std/strings`' `chars` and `charCount`, judged against Rust or a pinned digest.
 //!
 //! `chars` is pinned by a digest; the malformed half is judged by
 //! `std::str::from_utf8`; `lineAt`/`colAt` by a count made in Rust.
@@ -72,7 +72,7 @@ fn run_lines(tag: &str, src: &str) -> Vec<String> {
 
 /// Prints both verdicts for one buffer, `stringFromBytes` + `chars` and
 /// `decodeUtf8`, for the Rust side to judge against `from_utf8`.
-const DECODE_HARNESS: &str = r#"import { chars, decodeUtf8, showCps, stringFromBytes } from "std/text"
+const DECODE_HARNESS: &str = r#"import { decodeUtf8, showCps, stringFromBytes } from "std/text"
 
 fn mine(b: Array<UInt8>) -> String {
     return match decodeUtf8(b) {
@@ -86,7 +86,7 @@ fn mine(b: Array<UInt8>) -> String {
 /// make this side compare `chars` with itself.
 fn theirs(b: Array<UInt8>) -> String {
     return match stringFromBytes(b) {
-        Ok(s) => showCps(chars(s)),
+        Ok(s) => showCps(s.chars()),
         Err(e) => "reject",
     }
 }
@@ -132,11 +132,11 @@ fn the_chars_builtin_decodes_the_codepoint_space_exactly_as_it_did() {
 
     // `showCps` renders scalar values, so a wrong codepoint that still renders
     // cannot hide.
-    let harness = r#"import { chars, showCps, stringFromBytes } from "std/text"
+    let harness = r#"import { showCps, stringFromBytes } from "std/text"
 
 fn row(b: Array<UInt8>) -> String {
     return match stringFromBytes(b) {
-        Ok(s) => showCps(chars(s)),
+        Ok(s) => showCps(s.chars()),
         Err(e) => "reject",
     }
 }
@@ -378,13 +378,13 @@ fn charcount_agrees_with_chars_over_the_codepoint_corpus() {
         buffers.push(w.iter().flat_map(|c| utf8_of(*c)).collect());
     }
 
-    let harness = r#"import { chars, stringFromBytes } from "std/text"
+    let harness = r#"import { stringFromBytes } from "std/text"
 
-/// `charCount` beside `chars(s).length` and `byteLength`, so a mismatch says which
+/// `charCount` beside `s.chars().length` and `byteLength`, so a mismatch says which
 /// of the three disagreed rather than just that something did.
 fn cmp(s: String) -> String {
     let scan = s.charCount()
-    let decode = chars(s).length
+    let decode = s.chars().length
     if scan == decode {
         return "ok " + scan.toString() + " of " + s.byteLength.toString()
     }

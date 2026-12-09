@@ -2,9 +2,7 @@
 
 import { fromMillis, hour, minute, second, format, Instant } from "std/time"
 import { fnv1aStr } from "std/hash"
-import { toHex } from "std/strings"
 import { cli, cliOf, flag, opt, positionals, Args } from "std/args"
-import { contains } from "std/strpred"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
@@ -228,7 +226,7 @@ fn cmdFilter(recs: Array<Rec>, a: Args) -> Int64 {
             matchesLevel(r, wantLower)
         }
         let containsOk = if hasContains {
-            contains(r.line.msg, containsSub)
+            r.line.msg.contains(containsSub)
         } else {
             true
         }
@@ -260,7 +258,7 @@ fn cmdStats(recs: Array<Rec>) -> Int64 {
     print("last:  \{format(fromMillis(maxTs))}")
     print("span:  \{humanizeDuration(maxTs - minTs)}")
     let corpus = String.join(raws, "\n")
-    print("fingerprint: \{toHex(fnv1aStr(corpus))}")
+    print("fingerprint: \{String.toHex(fnv1aStr(corpus))}")
     return 0
 }
 
@@ -373,8 +371,8 @@ test "case folds over ASCII only" {
 }
 
 test "toHex is 16 lowercase nibbles" {
-    assertEq(toHex(255), "00000000000000ff")
-    assertEq(toHex(0), "0000000000000000")
+    assertEq(String.toHex(255), "00000000000000ff")
+    assertEq(String.toHex(0), "0000000000000000")
 }
 
 test "padStart zero-pads below width" {

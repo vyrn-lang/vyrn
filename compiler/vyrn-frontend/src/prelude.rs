@@ -1046,8 +1046,8 @@ fn table() -> Vec<Builtin> {
             .indexes(Indexes::Bytes),
         // A String cut from a String at two character boundaries is valid UTF-8
         // with no NUL, so the copy runs no check. The range is the `bytes`
-        // row's check; a cut on a continuation byte is `None`. `std/strpred`'s
-        // `slice` is the one caller, after its own checks.
+        // row's check; a cut on a continuation byte is `None`. `String.slice` in
+        // `std/strings` is the one caller, after its own checks.
         b("stringOf")
             .sig(row(
                 "stringOf",
@@ -1058,8 +1058,8 @@ fn table() -> Vec<Builtin> {
             ))
             .spec(Spec::Builds(opt(Str)))
             .indexes(Indexes::Bytes)
-            .home("std/strpred")
-            .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strpred` may call it, and `slice` is the one to call"),
+            .home("std/strings")
+            .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strings` may call it, and `s.slice(start, end)` is the one to call"),
         b("logger")
             .sig(row("logger", &[], &[("name", Read, Str)], Type::Logger, &[]))
             .spec(Spec::Logs),

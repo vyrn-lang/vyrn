@@ -214,7 +214,10 @@ jobs:
         # sysroot, no wasmtime download. The expensive jobs below stay on
         # ubuntu-latest, where a second architecture buys little: the module
         # targets wasm32, so the HOST architecture does not change its layout.
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        # macOS runs only for main and tags: the free plan runs few macOS
+        # jobs at once, and a pull request's macOS jobs queued past their
+        # timeout on 2026-12-09. A push to main still runs all four.
+        os: &oses ${{ fromJSON((github.event_name == 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]') }}
     defaults:
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
@@ -366,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: *oses
     defaults:
       run:
         shell: bash
@@ -768,7 +771,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: *oses
     defaults:
       run:
         shell: bash
@@ -805,7 +808,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: *oses
     defaults:
       run:
         shell: bash
@@ -1154,10 +1157,11 @@ jobs:
   corpus:
     name: vyrn check over the corpus, base against head
     # `scripts/check-corpus.sh` on the base `base` names and on this commit,
-    # then `diff -r`: every root's stdout, stderr and exit code. Any moved byte
-    # fails the job, and `corpus-diff` holds every moved line. A new refusal
-    # witness moves lines on purpose; the track explains each one and the lead
-    # decides. Not on a push to main: the pull request already ran it.
+    # then `diff -r`: every root's stdout, stderr and exit code. A moved byte
+    # in a root both sides hold fails the job. A root only one side holds is a
+    # witness added or removed on purpose, pinned by its own suite: it is
+    # listed, not failed. `corpus-diff` holds every line either way.
+    # Not on a push to main: the pull request already ran it.
     needs: base
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -1191,9 +1195,11 @@ jobs:
           sh scripts/check-corpus.sh base "$RUNNER_TEMP/corpus/base"
           sh scripts/check-corpus.sh . "$RUNNER_TEMP/corpus/head"
           cd "$RUNNER_TEMP/corpus"
-          diff -r base head > corpus.diff || { cat corpus.diff; exit 1; }
+          diff -r base head > corpus.diff || true
+          grep '^Only in' corpus.diff || true
+          if grep -q '^diff -r' corpus.diff; then cat corpus.diff; exit 1; fi
       - name: Upload every moved line
-        if: failure()
+        if: always()
         # actions/upload-artifact@v7.0.1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

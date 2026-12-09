@@ -244,7 +244,13 @@ fn css(scope: vyrn_syntax::Scope) -> &'static str {
         S::Doc | S::Comment => "c",
         S::TypeName | S::SupportType => "t",
         S::Function | S::Parameter | S::Variable => "f",
-        S::Operator | S::Group | S::Quantifier | S::Alternation | S::Lookaround | S::Anchor | S::Backref => "i",
+        S::Operator
+        | S::Group
+        | S::Quantifier
+        | S::Alternation
+        | S::Lookaround
+        | S::Anchor
+        | S::Backref => "i",
     }
 }
 
@@ -962,7 +968,7 @@ mod tests {
     #[test]
     fn the_standard_library_and_the_projects_tabs_are_here() {
         let std_import = check_json(
-            "import { toHex } from \"std/strings\"\nfn main() -> Int64 { return 0 }\n",
+            "import { SliceError } from \"std/strings\"\nfn main() -> Int64 { return 0 }\n",
             &Project::default(),
         );
         assert_eq!(std_import, "{\"diagnostics\":[]}");
@@ -1135,7 +1141,7 @@ mod tests {
         assert_eq!(json_str("a\u{1}b\n"), "\"a\\u0001b\\n\"");
     }
 
-    const CONTAINS: &str = "import { contains } from \"std/strpred\"\n\nfn main() -> Int64 {\n    let parts = contains(\"a,b\", \",\")\n    return 0\n}\n";
+    const FIELD_PATH: &str = "import { fieldPath } from \"std/jsondec\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
 
     #[test]
     fn a_dot_still_being_typed_offers_the_receivers_members() {
@@ -1152,8 +1158,8 @@ mod tests {
 
     #[test]
     fn a_name_offers_locals_imports_and_keywords() {
-        let json = complete_json(CONTAINS, 5, 5);
-        for m in ["parts", "contains", "main", "return"] {
+        let json = complete_json(FIELD_PATH, 5, 5);
+        for m in ["parts", "fieldPath", "main", "return"] {
             assert!(json.contains(&format!("\"label\":\"{m}\"")), "{json}");
         }
     }
@@ -1166,23 +1172,32 @@ mod tests {
 
     #[test]
     fn hover_on_a_std_function_shows_its_signature_and_doc() {
-        let json = hover_json(resolve(&analysis(CONTAINS), 4, 17), None);
-        assert!(json.contains("fn contains(s: String, needle: String)"), "{json}");
-        assert!(json.contains("Whether `needle` occurs in `s`"), "{json}");
+        let json = hover_json(resolve(&analysis(FIELD_PATH), 4, 17), None);
+        assert!(
+            json.contains("fn fieldPath(parent: String, field: String)"),
+            "{json}"
+        );
+        assert!(
+            json.contains("A dotted path extended by a record field"),
+            "{json}"
+        );
     }
 
     #[test]
     fn signature_help_names_the_call_and_the_argument_under_the_cursor() {
-        assert_eq!(call_at(CONTAINS, 4, 33), Some((4, 17, 1)));
-        assert_eq!(call_at(CONTAINS, 4, 10), None);
+        assert_eq!(call_at(FIELD_PATH, 4, 34), Some((4, 17, 1)));
+        assert_eq!(call_at(FIELD_PATH, 4, 10), None);
         assert_eq!(call_at("f(g(1), [2,", 1, 12), None);
     }
 
     #[test]
     fn signature_help_resolves_an_imported_callee_while_its_call_is_open() {
-        let open = CONTAINS.replace("contains(\"a,b\", \",\")", "contains(\"a,b\", ");
-        let json = signature_json(&open, 4, 33);
-        assert!(json.contains("fn contains(s: String, needle: String)"), "{json}");
+        let open = FIELD_PATH.replace("fieldPath(\"a,b\", \",\")", "fieldPath(\"a,b\", ");
+        let json = signature_json(&open, 4, 34);
+        assert!(
+            json.contains("fn fieldPath(parent: String, field: String)"),
+            "{json}"
+        );
         assert!(json.contains("\"arg\":1"), "{json}");
     }
 }

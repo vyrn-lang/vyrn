@@ -2,8 +2,8 @@
 
 UTF-8 decoding and byte-offset line and column, in Vyrn.
 
-`lineAt` and `colAt` read a byte offset as a line and a column; `chars` and
-`decodeUtf8` decode. `utf8Width` is the one
+`lineAt` and `colAt` read a byte offset as a line and a column;
+`decodeUtf8` decodes. `utf8Width` is the one
 statement of what UTF-8 admits, and `decodeUtf8` and `stringFault` both ask it,
 so `tests/text.rs` checks them against Rust's `std::str::from_utf8`, not against
 each other.
@@ -47,17 +47,6 @@ Every engine calls this as the check half of `stringFromBytes` and keeps only
 the build. The NUL scan covers the whole array first, so
 `[0xFF, 0x00]` is a NUL error. ASCII steps inline so the digits `intStr` hands
 in cost no call.
-
-## chars
-
-```vyrn
-fn chars(s: String) -> Array<UInt32>
-```
-
-The codepoints of `s`.
-
-The `None` arm is unreachable: every boundary that builds a `String` validates
-its UTF-8.
 
 ## lineAt
 

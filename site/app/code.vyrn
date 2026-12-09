@@ -1,4 +1,3 @@
-import { contains } from "std/strpred"
 import { Markup, markupString } from "std/html"
 import { assertEq } from "std/assert"
 
@@ -258,6 +257,6 @@ fn demoLineHtml(line: String) -> String {
         return ""
     }
     let text = escapeHtml(line)
-    let cls = if contains(line, "/") { "pa" } else { "pl" }
+    let cls = if line.contains("/") { "pa" } else { "pl" }
     return "<span class=\"" + cls + "\">" + text + "</span>"
 }

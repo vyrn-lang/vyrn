@@ -213,7 +213,7 @@ fn a_program_compiled_after_another_in_one_process_is_the_same_bytes() {
 fn many(edited: bool) -> String {
     let mut src = String::new();
     if edited {
-        src.push_str("import { contains } from \"std/strpred\"\n\n");
+        src.push_str("import { hexEncode } from \"std/codecs\"\n\n");
     }
     for i in 0..60 {
         let step = if edited && i == 3 { i + 1 } else { i };
@@ -228,7 +228,7 @@ fn many(edited: bool) -> String {
         src.push_str(&format!("    t = t + f{i}(xs, {i})\n"));
     }
     if edited {
-        src.push_str("    if contains(\"abc\", \"b\") {\n        t = t + 1\n    }\n");
+        src.push_str("    if hexEncode(\"b\") == \"62\" {\n        t = t + 1\n    }\n");
     }
     src.push_str("    print(\"\\{t}\")\n    return 0\n}\n");
     src

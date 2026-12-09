@@ -1,7 +1,6 @@
 // File-based routing on generator imports.
 import { pages } from "std/ui"
 import { route, hrefUsers, hrefItems, rootPath, itemsPath } from pages("./pages")
-import { contains } from "std/strpred"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
@@ -46,14 +45,14 @@ test "an unknown path 404s" {
 test "a loader Invalid renders a 422 error page" {
     let r = route(Request { method: "GET", path: "/users/0", headers: [:], body: "" })
     assertEq(r.status, 422)
-    assert(contains(r.body, "no user with id 0"))
+    assert(r.body.contains("no user with id 0"))
 }
 
 test "a rendered page carries its content and typed-URL helpers hold" {
     let r = route(Request { method: "GET", path: "/users/7", headers: [:], body: "" })
     assertEq(r.status, 200)
-    assert(contains(r.body, "User 7"))
-    assert(contains(r.body, "user7, age 30"))
+    assert(r.body.contains("User 7"))
+    assert(r.body.contains("user7, age 30"))
     assertEq(hrefUsers(7), "/users/7")
     assertEq(itemsPath(), "/items")
 }
