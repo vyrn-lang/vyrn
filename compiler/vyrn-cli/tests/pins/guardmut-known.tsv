@@ -1,16 +1,8 @@
 # Known survivors of tests/guardmut.rs, one `name<TAB>kind` row each.
 # The list only shrinks. A new survivor fails the gate; a row that no longer
 # survives is reported, and VYRN_PIN=write deletes it. Grow it by hand, with a reason here.
-# The rows below are the guards no corpus root made hold when the gate landed:
-# each wants a witness root. Overwritten, ReleasedBeforeStore and
-# StoreReleasesNothing check the placer's output.
-JoinMoved	unreached
-LoopBound	unreached
-LoopReleased	unreached
-NeverDisposedEdge	unreached
+# Overwritten, ReleasedBeforeStore and StoreReleasesNothing check the
+# placer's output, so no source program reaches them.
 Overwritten	unreached
-ReleasedAround	unreached
 ReleasedBeforeStore	unreached
-StateRead	unreached
 StoreReleasesNothing	unreached
-StoreUnderHole	unreached

@@ -1,0 +1,14 @@
+// A callee reads a `modify` argument until it returns, so a store into the
+// module state the argument names would write under that read.
+let mut names: Array<String> = []
+
+fn grow(xs: modify Array<String>) -> Int64 {
+    names.push("b".copy())
+    xs.push("c".copy())
+    return 0
+}
+
+fn main() -> Int64 {
+    names.push("a".copy())
+    return grow(names)
+}
