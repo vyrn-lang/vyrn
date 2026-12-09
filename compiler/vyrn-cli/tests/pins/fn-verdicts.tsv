@@ -1527,7 +1527,7 @@ site/app/bench.vyrn	historyFile	yes	no, the result is String, not an integer, Bo
 site/app/bench.vyrn	after	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	upTo	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	objectAt	no, it calls `after`, which is not trap-free	no, its effect set is alloc, trap
-site/app/bench.vyrn	scalarAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	scalarAt__from0	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	textAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	unescaped	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	hexAt	no, it keeps an index check	no, its effect set is alloc
@@ -3061,24 +3061,10 @@ std/strings.vyrn	skipTable	yes	no, its effect set is alloc
 std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	byteAt	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	seqWidth	yes	yes, emulated Int64
-std/strings.vyrn	decodeAt	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	scalarStartBefore	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	spacesFrom	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	spacesBack	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	hexValue	yes	no, `t` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	mapRun	yes	no, `t` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	fullRecord	yes	no, `t` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	hasCase	yes	no, the value of line 689 is String, not an integer, Bool or a read array of one
-std/strings.vyrn	endsCasedWord	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strings.vyrn	pushScalar	yes	no, its effect set is alloc
+std/strings.vyrn	scalarAt	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	spaceRun	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	caseOf	yes	no, `upperFull` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	caseMapped	yes	no, its effect set is alloc
-std/strings.vyrn	isWhiteSpace	yes	yes, emulated Int64
-std/strings.vyrn	upperRuns	yes	no, the result is String, not an integer, Bool or a read array of one
-std/strings.vyrn	lowerRuns	yes	no, the result is String, not an integer, Bool or a read array of one
-std/strings.vyrn	upperFull	yes	no, the result is String, not an integer, Bool or a read array of one
-std/strings.vyrn	lowerFull	yes	no, the result is String, not an integer, Bool or a read array of one
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free
