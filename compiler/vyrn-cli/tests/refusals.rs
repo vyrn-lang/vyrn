@@ -802,6 +802,21 @@ fn census() -> Vec<Row> {
             "`p` (line 10) is released around `p.xs` on a path that did not take it",
             Kernel::Its,
         ),
+        row(
+            "r122_a_break_inside_a_statement_that_opens_a_group.vyrn",
+            "a group of stores into a `where` record has no `break` or `continue`",
+            "`break` leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
+        ),
+        // The row's own refusal is the second: the store at line 7 has no
+        // check before the loop turns. The first is the condition's exit, a
+        // `break` the source does not write, on the `while` line.
+        row(
+            "r123_a_store_in_a_loop_condition.vyrn",
+            "a loop checks the groups it opened before it turns",
+            "`break` leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

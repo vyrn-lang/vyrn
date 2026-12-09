@@ -1,0 +1,11 @@
+// A store in a `while` condition opens a group no statement closes: the loop turns, and exits, with the rule unchecked.
+type Cols = { a: Array<Int64>, b: Array<Int64> } where a.length == b.length
+
+fn main() -> Int64 {
+    let mut c = Cols { a: [1, 2], b: [3, 4] }
+    let mut n = 0
+    while (c.a.pop() ?? 0) > 0 {
+        n = n + 1
+    }
+    return n
+}
