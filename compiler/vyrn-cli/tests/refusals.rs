@@ -784,6 +784,21 @@ fn census() -> Vec<Row> {
             "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
             Kernel::Its,
         ),
+        row(
+            "r122_a_break_inside_a_statement_that_opens_a_group.vyrn",
+            "a group of stores into a `where` record has no `break` or `continue`",
+            "`break` leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
+        ),
+        // The row's own refusal is the second: the store at line 7 has no
+        // check before the loop turns. The first is the condition's exit, a
+        // `break` the source does not write, on the `while` line.
+        row(
+            "r123_a_store_in_a_loop_condition.vyrn",
+            "a loop checks the groups it opened before it turns",
+            "`break` leaves `c` with its `where` rule unchecked",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
