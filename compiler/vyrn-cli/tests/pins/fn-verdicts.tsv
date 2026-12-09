@@ -895,7 +895,7 @@ examples/placeorder.vyrn	peek	no, it keeps an index check	no, its effect set is 
 examples/placeorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/polyrecursion.vyrn	main	no, it calls `f`, which is not trap-free	no, its effect set is alloc, write-output
 examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, its effect set is alloc
-examples/polyrecursion.vyrn	mk	yes	no, the value of line 7 is P<Int64>, not an integer, Bool or a read array of one
+examples/polyrecursion.vyrn	mk	yes	no, `x` is E, not an integer, Bool or a read array of one
 examples/projection.vyrn	build	yes	no, its effect set is alloc
 examples/projection.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/projection_generator_site.vyrn	probe__from1	yes	no, `q` is Q, not an integer, Bool or a read array of one
