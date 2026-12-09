@@ -2508,6 +2508,11 @@ fn a_drop_on_a_path_that_took_no_part_runs() {
     shape_runs_clean("a-drop-on-a-path-that-took-no-part", "30\n");
 }
 
+#[test]
+fn a_push_in_a_braceless_match_arm_runs() {
+    shape_runs_clean("a-push-in-a-braceless-match-arm", "22\n");
+}
+
 /// Runs the shape `stem` of `tests/shapes/` under the free audit, and asserts
 /// it prints `want`, exits 0 and prints nothing on stderr.
 fn shape_runs_clean(stem: &str, want: &str) {
