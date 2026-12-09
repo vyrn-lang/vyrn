@@ -4046,7 +4046,11 @@ impl<'a> Builder<'a> {
                 // declares its release runs that release, which walks no hole.
                 let ty = &self.body.names[n.index()].ty;
                 let whole = self.proto.declares_release(ty).is_some();
-                out.push(St::Drop(n, Site::Node(sid), *line, whole.then(Vec::new)));
+                let row = match whole {
+                    true => Some(Vec::new()),
+                    false => self.own.placed.drops.get(&sid).cloned(),
+                };
+                out.push(St::Drop(n, Site::Node(sid), *line, row));
             }
             // An unaudited build states neither the audit hook nor its operand;
             // `p + 8` alone costs four instructions per allocation.
@@ -9987,7 +9991,9 @@ fn report(
             }
             // A sub-place row says nothing about the binding as a whole, and
             // a store row names a place that may be nobody's binding.
-            crate::kernel::MissingKind::EdgePlace { .. } | crate::kernel::MissingKind::Store => {}
+            crate::kernel::MissingKind::EdgePlace { .. }
+            | crate::kernel::MissingKind::Store
+            | crate::kernel::MissingKind::Drop => {}
         }
     }
     // Taken out and put back at the end, so `own` (whose type table holds
@@ -10260,6 +10266,12 @@ fn place_frames(
                 }
                 continue;
             }
+            if m.kind == MissingKind::Drop {
+                if own.placed.drops.insert(m.site, m.holes.clone()).is_none() {
+                    touched.insert(owner);
+                }
+                continue;
+            }
             let info = &body.names[m.name.index()];
             let kind = own.proto.release_kind(&info.ty);
             if trace {
@@ -10332,7 +10344,9 @@ fn place_frames(
                     continue;
                 }
                 MissingKind::Exit => {}
-                MissingKind::Store => unreachable!("read above, keyed by the store"),
+                MissingKind::Store | MissingKind::Drop => {
+                    unreachable!("read above, keyed by the statement")
+                }
             }
             // A field read's unnamed receiver is stated on the name
             // (`NameInfo::receiver`, `NameInfo::holes`), not as a row.

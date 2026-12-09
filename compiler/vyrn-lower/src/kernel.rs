@@ -91,6 +91,9 @@ pub enum MissingKind {
     /// A store whose place is still held: the plan's store table. Keyed by
     /// `site` alone; the place may be module state, so `name` means nothing.
     Store,
+    /// A written `drop` whose path has other holes than the binding's set:
+    /// the plan's drop table, keyed by the `drop`.
+    Drop,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1779,7 +1782,7 @@ impl<'b> Kernel<'b> {
         st: &mut State,
         n: Name,
         holes: &[String],
-        at: Option<(Exit, NodeId)>,
+        at: Option<(Exit, NodeId, MissingKind)>,
     ) -> Result<(), Refusal> {
         if guard!(ReleasedUnowned, !self.owned(n)) {
             // A release is a take, so releasing a borrow is refused.
@@ -1843,11 +1846,11 @@ impl<'b> Kernel<'b> {
                 (holes.iter()).find(|r| guard!(ReleasedAround, !state.iter().any(|h| covers(h, r))))
             {
                 match (self.mode, at) {
-                    (Mode::Place, Some((exit, site))) => self.missing.push(Missing {
+                    (Mode::Place, Some((exit, site, kind))) => self.missing.push(Missing {
                         exit,
                         site,
                         name: n,
-                        kind: MissingKind::Exit,
+                        kind,
                         holes: state,
                     }),
                     _ => {
@@ -2703,9 +2706,17 @@ impl<'b> Kernel<'b> {
                 self.refusals.push(self.obligation(*n, false));
                 self.unbind(st, *n);
             }
-            St::Drop(n, _, _, row) => {
+            // A written `drop` releases by type, so the plan gives the row
+            // this path's holes unless the type declares its release.
+            St::Drop(n, site, line, row) => {
                 let holes = self.body.drop_holes(*n, row).to_vec();
-                self.drop(st, *n, &holes, None)?;
+                let at = match (site, row) {
+                    (Site::Node(at), None) if *line > 0 => {
+                        Some((Exit::Block, *at, MissingKind::Drop))
+                    }
+                    _ => None,
+                };
+                self.drop(st, *n, &holes, at)?;
             }
             St::Row {
                 name,
@@ -2713,7 +2724,7 @@ impl<'b> Kernel<'b> {
                 exit,
                 site,
             } => {
-                self.drop(st, *name, holes, Some((*exit, *site)))?;
+                self.drop(st, *name, holes, Some((*exit, *site, MissingKind::Exit)))?;
             }
             St::If {
                 cond,

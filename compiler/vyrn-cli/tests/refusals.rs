@@ -783,15 +783,6 @@ fn census() -> Vec<Row> {
             "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
             Kernel::Its,
         ),
-        // A false refusal: a written `drop` releases around the holes its name
-        // has anywhere in the body, not on its own path. The fix that accepts
-        // this program loses the row.
-        row(
-            "r121_a_drop_around_a_hole_another_path_took.vyrn",
-            "a release skips only the holes its name has where it runs",
-            "`p` (line 10) is released around `p.xs` on a path that did not take it",
-            Kernel::Its,
-        ),
     ]
 }
 
