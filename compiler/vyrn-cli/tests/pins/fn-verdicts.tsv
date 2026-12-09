@@ -660,7 +660,7 @@ examples/lib/gen_shape.vyrn	shapeOf	no, it calls `describe`, which is not trap-f
 examples/lib/gen_surface.vyrn	surface	yes	no, its effect set is alloc, gen-only
 examples/lib/gen_table.vyrn	table	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
 examples/lib/gen_table.vyrn	reportHereFailed	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-examples/lib/gen_table.vyrn	contains__from0	yes	no, `names` is Array<String>, not an integer, Bool or a read array of one
+examples/lib/gen_table.vyrn	contains	yes	no, `names` is Array<String>, not an integer, Bool or a read array of one
 examples/lib/gen_von.vyrn	vonModule	no, it calls `panic`	no, its effect set is alloc, fs-read, trap, gen-only
 examples/lib/gen_von.vyrn	headTypeName	yes	no, its effect set is alloc
 examples/lib/gen_von.vyrn	topFieldNames	yes	no, its effect set is alloc
@@ -1959,9 +1959,8 @@ std/bench.vyrn	median	no, it keeps an index check	no, its effect set is alloc
 std/bench.vyrn	pad2__from0	yes	no, its effect set is alloc
 std/bench.vyrn	twoDecimals	yes	no, its effect set is alloc
 std/bench.vyrn	formatDuration	yes	no, its effect set is alloc
-std/bench.vyrn	padRight	yes	no, its effect set is alloc
 std/bench.vyrn	benchMeasure	no, it calls a function value	no, its effect set is alloc, clock
-std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, its effect set is alloc, write-output, clock
+std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, its effect set is alloc, write-output, clock, trap
 std/bench.vyrn	benchJson	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 std/cli.vyrn	cliIssueOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliOptAt	yes	no, `opts` is Array<CliOpt>, not an integer, Bool or a read array of one
@@ -3034,7 +3033,12 @@ std/stream.vyrn	cursorGet	no, it calls `panic`	no, its effect set is module-stat
 std/stream.vyrn	cursorSet	no, it calls `panic`	no, its effect set is module-state, trap
 std/stream.vyrn	srcOf	no, it calls `panic`	no, its effect set is module-state, trap
 std/strings.vyrn	isAsciiSpace	yes	yes, packed UInt8
-std/strings.vyrn	toHex	yes	no, its effect set is alloc
+std/strings.vyrn	String.toHex	yes	no, its effect set is alloc
+std/strings.vyrn	String.startsWith	yes	no, `self` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	String.endsWith	yes	no, `self` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	String.contains	yes	no, its effect set is alloc
+std/strings.vyrn	String.slice	yes	no, its effect set is alloc
+std/strings.vyrn	String.chars	yes	no, its effect set is alloc
 std/strings.vyrn	String.fromBytesOr	yes	no, its effect set is alloc
 std/strings.vyrn	String.repeat	yes	no, its effect set is alloc
 std/strings.vyrn	String.join	yes	no, its effect set is alloc
@@ -3054,15 +3058,10 @@ std/strings.vyrn	String.padStart	no, it calls `panic`	no, its effect set is allo
 std/strings.vyrn	String.padEnd	no, it calls `panic`	no, its effect set is alloc, trap
 std/strings.vyrn	String.editDistance	yes	no, its effect set is alloc
 std/strings.vyrn	String.charCount	yes	no, `self` is String, not an integer, Bool or a read array of one
-std/strpred.vyrn	byteLengthV	yes	no, its effect set is alloc
-std/strpred.vyrn	startsWith	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strpred.vyrn	endsWith	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strpred.vyrn	skipTable	yes	no, its effect set is alloc
-std/strpred.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strpred.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
-std/strpred.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
-std/strpred.vyrn	contains	yes	no, its effect set is alloc
-std/strpred.vyrn	slice	yes	no, its effect set is alloc
+std/strings.vyrn	skipTable	yes	no, its effect set is alloc
+std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free
@@ -3126,7 +3125,6 @@ std/task.vyrn	task$regionCarry	no, it calls `arenaSwap`, which is not trap-free	
 std/text.vyrn	text$decodeUtf8	yes	no, its effect set is alloc
 std/text.vyrn	text$utf8Width	yes	yes, emulated Int64
 std/text.vyrn	text$stringFault	yes	no, the loop is no counter loop
-std/text.vyrn	text$chars	yes	no, its effect set is alloc
 std/text.vyrn	text$lineAt	yes	yes, emulated Int64
 std/text.vyrn	text$colAt	yes	no, the loop is no counter loop
 std/text.vyrn	text$showCps	yes	no, its effect set is alloc
@@ -3229,7 +3227,7 @@ std/ui.vyrn	headHtml	yes	no, its effect set is alloc
 std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Bool or a read array of one
-std/ui.vyrn	uiNoView	yes	no, the value of line 238 is Html, not an integer, Bool or a read array of one
+std/ui.vyrn	uiNoView	yes	no, the value of line 237 is Html, not an integer, Bool or a read array of one
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc
