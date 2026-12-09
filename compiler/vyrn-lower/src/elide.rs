@@ -3557,7 +3557,8 @@ struct Walk<'a> {
     slot: Vec<Slot>,
     /// The records a store into a field has left unchecked: from the store to
     /// the record's rule check ([`Guard::Rule`]), each field's length is a
-    /// term of its own ([`Walk::col`]).
+    /// term of its own ([`Walk::col`]). Each branch starts from the set its
+    /// `if` or `switch` entered with; the join holds the union of their ends.
     open: BTreeSet<Name>,
     refuted: Vec<Refuted>,
     /// Whether the walk serves [`invariants`]: it gathers `broken`.
@@ -5193,8 +5194,11 @@ impl<'a> Walk<'a> {
                     }
                     _ => (st.clone(), st),
                 };
+                let entry = self.open.clone();
                 let mut a = self.block(yes, then);
+                let opened = std::mem::replace(&mut self.open, entry);
                 let mut b = self.block(no, els);
+                self.open.extend(opened);
                 if a.dead || b.dead {
                     return State::join(&mut [a, b]);
                 }
@@ -5211,7 +5215,10 @@ impl<'a> Walk<'a> {
             } => self.looped(st, body, invariant.as_deref()),
             St::Switch { on, arms, .. } => {
                 let mut outs = vec![st];
+                let entry = self.open.clone();
+                let mut opened = entry.clone();
                 for a in arms.iter_mut() {
+                    opened.extend(std::mem::replace(&mut self.open, entry.clone()));
                     let mut s = outs[0].clone();
                     for b in &a.binds {
                         self.slot[b.index()].origin = self.origin_of_val(on);
@@ -5220,6 +5227,7 @@ impl<'a> Walk<'a> {
                     self.unwrapped(&mut s, on, a);
                     outs.push(self.block(s, &mut a.body));
                 }
+                self.open.extend(opened);
                 if outs.iter().filter(|s| !s.dead).count() > 1 {
                     for (s, a) in outs[1..].iter_mut().zip(arms.iter()) {
                         leave(s, &a.body, &a.binds);
