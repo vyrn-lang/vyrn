@@ -4477,6 +4477,11 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(b.ty);
                 }
+                // A const parameter is an `Int64` value; each instance reads
+                // its constant.
+                if self.const_kind(name).is_some() {
+                    return Ok(Type::Int);
+                }
                 if let Some(info) = self.resolve_variant(name) {
                     if !info.payload.is_empty() {
                         return self.judged();

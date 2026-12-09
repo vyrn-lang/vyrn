@@ -19,7 +19,7 @@ use crate::effects::Waiting;
 use vyrn_frontend::ast::Arg as TyArg;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
-    Intrinsic, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
+    Intrinsic, Kind, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
     SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
@@ -1323,6 +1323,16 @@ fn seeded<'a>(
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
+            // A const parameter an instance leaves open is an `Int64` the
+            // caller does not pass: a parameter after the written ones, so a
+            // generic body is judged over every constant.
+            for tp in (f.type_params.iter()).filter(|tp| tp.kind != Kind::Type) {
+                if !b.consts.contains_key(&tp.name) {
+                    let n = b.name(&tp.name, Type::Int, false, f.line);
+                    b.frame.scope.push((tp.name.clone(), n));
+                    b.body.params.push(n);
+                }
+            }
             // Every call row checks the clauses, so every entry has them. A
             // clause the checker refused states nothing.
             let params = &b.body.params;
@@ -1501,6 +1511,8 @@ struct Builder<'a> {
     produced: &'a HashMap<NodeId, Type>,
     solved: &'a HashMap<NodeId, Vec<(String, TyArg)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
+    /// The instance's const parameters, by name, each read as its constant.
+    consts: HashMap<String, i64>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1665,6 +1677,12 @@ impl<'a> Builder<'a> {
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
             judged(facts, own, &sp, islanded(program)),
         );
+        let consts = match source {
+            Source::Instance(inst) => (inst.subst.iter())
+                .filter_map(|(p, a)| Some((p.clone(), a.norm()?.constant()?.try_into().ok()?)))
+                .collect(),
+            _ => HashMap::new(),
+        };
         Builder {
             program,
             own,
@@ -1676,6 +1694,7 @@ impl<'a> Builder<'a> {
             produced: &all.produced,
             solved: &all.solved,
             placed,
+            consts,
             body: Body {
                 id,
                 name,
@@ -4717,8 +4736,21 @@ impl<'a> Builder<'a> {
         self.read_val(cond, out)
     }
 
+    /// The constant a read of a const parameter no binding shadows is.
+    fn const_of(&self, e: &Expr) -> Option<Lit> {
+        let Expr::Var { name, .. } = e else {
+            return None;
+        };
+        let c = self
+            .consts
+            .get(name)
+            .filter(|_| self.lookup(name).is_none())?;
+        Some(Lit::Int(*c))
+    }
+
     fn answers(&self, name: &str) -> bool {
         self.lookup(name).is_some()
+            || self.consts.contains_key(name)
             || !self.closed && self.program.globals.iter().any(|g| g.name == name)
     }
 
@@ -5867,7 +5899,10 @@ impl<'a> Builder<'a> {
         // The rebind flag covers this expression only: in
         // `n = n + size(if c { names } else { .. })` the join still owns.
         let rebinding = std::mem::take(&mut self.frame.rebinding);
-        if let Some(l) = lit_of(e).or_else(|| self.schema(e)) {
+        if let Some(l) = lit_of(e)
+            .or_else(|| self.schema(e))
+            .or_else(|| self.const_of(e))
+        {
             return Ok(Val::Lit(l));
         }
         match e {
