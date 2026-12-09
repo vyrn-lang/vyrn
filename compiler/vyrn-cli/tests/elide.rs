@@ -1594,45 +1594,62 @@ fn a_bound_by_a_difference_of_lengths_keeps_the_counter_exact() {
     );
 }
 
-/// `std/strpred`'s `findSkipping` states `from >= 0` and a table of at least
-/// 256 entries, so its reads are proved: an entry is a `UInt32`, so the step
-/// `i + entry` is exact and keeps `i >= 0`. A call the caller's facts do not
-/// show keeps its clause check and traps there: a short table, a negative
-/// start, and a table a callee shortened through `modify`.
+/// `std/strings`'s private `findSkipping` states `from >= 0` and a table of at
+/// least 256 entries, so its reads are proved: an entry is a `UInt32`, so the
+/// step `i + entry` is exact and keeps `i >= 0`. `contains` reaches it on a
+/// haystack of 512 bytes or more.
 #[test]
 fn a_skip_table_clause_proves_find_skippings_reads() {
-    let src = "import { findSkipping, skipTable } from \"std/strpred\"
+    let src = "fn found(s: String) -> Bool {
+    return s.contains(\"ab\")
+}
+";
+    let call = "    print(\"\\{found(\"x\".repeat(600) + \"ab\")}\")";
+    let (err, rows) = oracle(src, call, "findSkipping");
+    let verdicts: Vec<&str> = rows.iter().map(|r| r.split(' ').nth(3).unwrap()).collect();
+    assert_eq!((err.as_str(), verdicts), ("", vec!["proved"; 5]));
+}
+
+/// A call the caller's facts do not show keeps its clause check and traps
+/// there: a short table, a negative start, and a table a callee shortened
+/// through `modify`.
+#[test]
+fn a_call_its_facts_do_not_show_keeps_the_clause_check() {
+    let src = "fn table() -> Array<UInt32> {
+    let mut t: Array<UInt32> = []
+    while t.length < 256 {
+        t.push(UInt32(1))
+    }
+    return t
+}
+fn skipAt(from: Int64 where value >= 0, skip: Array<UInt32> where value.length >= 256) -> Int64 {
+    return from + Int64(skip[0])
+}
 fn shorten(t: modify Array<UInt32>) {
     t.clear()
 }
-fn found(s: String) -> Int64 {
-    return findSkipping(s, \"ab\", 0, skipTable(\"ab\", 1000)) ?? 0 - 1
-}
-fn short(s: String) -> Int64 {
+fn short() -> Int64 {
     let t: Array<UInt32> = [UInt32(1)]
-    return findSkipping(s, \"ab\", 0, t) ?? 0 - 1
+    return skipAt(0, t)
 }
-fn below(s: String, from: Int64) -> Int64 {
-    return findSkipping(s, \"ab\", from, skipTable(\"ab\", 1000)) ?? 0 - 1
+fn below(from: Int64) -> Int64 {
+    return skipAt(from, table())
 }
-fn shortened(s: String) -> Int64 {
-    let mut t = skipTable(\"ab\", 1000)
+fn shortened() -> Int64 {
+    let mut t = table()
     shorten(t)
-    return findSkipping(s, \"ab\", 0, t) ?? 0 - 1
+    return skipAt(0, t)
 }
 ";
     let print = |call: &str| format!("    print({call}.toString())");
-    let (err, rows) = oracle(src, &print("found(\"xxaxab\")"), "findSkipping");
-    let verdicts: Vec<&str> = rows.iter().map(|r| r.split(' ').nth(3).unwrap()).collect();
-    assert_eq!((err.as_str(), verdicts), ("", vec!["proved"; 5]));
     for (call, param, row) in [
-        ("short(\"ab\")", "skip", "10 1 where-arg kept 1"),
-        ("below(\"ab\", 0 - 1)", "from", "13 0 where-arg kept 1"),
-        ("shortened(\"ab\")", "skip", "18 1 where-arg kept 1"),
+        ("short()", "skip", "16 1 where-arg kept 1"),
+        ("below(0 - 1)", "from", "19 0 where-arg kept 1"),
+        ("shortened()", "skip", "24 1 where-arg kept 1"),
     ] {
         let body = call.split('(').next().unwrap();
         let (err, rows) = oracle(src, &print(call), body);
-        let says = format!("validation failed for parameter `{param}` of `findSkipping`");
+        let says = format!("validation failed for parameter `{param}` of `skipAt`");
         assert_eq!(err, format!("error: {says}\n"), "{call}");
         assert!(rows.iter().any(|r| r == row), "{call}: {rows:?}");
     }

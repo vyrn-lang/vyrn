@@ -11,7 +11,7 @@ const intelJs = await readFile(fileURLToPath(new URL("site/public/play-intel.js"
 const play = await instantiatePlay(await readFile(fileURLToPath(new URL("out/play.wasm", root))));
 const labels = (answer) => answer.items.map((i) => i.label);
 
-const CONTAINS = 'import { contains } from "std/strpred"\n\nfn main() -> Int64 {\n    let parts = contains("a,b", ",")\n    return 0\n}\n';
+const FIELD_PATH = 'import { fieldPath } from "std/jsondec"\n\nfn main() -> Int64 {\n    let parts = fieldPath("a,b", ",")\n    return 0\n}\n';
 
 test("a caret maps to a 1-based line and a column in code points", () => {
   assert.deepEqual(lineCol("ab\n\u{1F600}c", 6), { line: 2, col: 3 });
@@ -44,21 +44,21 @@ test("typing a dot after an array offers the array's members", () => {
 });
 
 test("a name offers the locals, the imports and the keywords", () => {
-  const got = labels(play.complete(CONTAINS, 5, 5));
-  for (const m of ["parts", "contains", "return"]) assert.ok(got.includes(m), `${m} in ${got}`);
+  const got = labels(play.complete(FIELD_PATH, 5, 5));
+  for (const m of ["parts", "fieldPath", "return"]) assert.ok(got.includes(m), `${m} in ${got}`);
 });
 
 test("hovering a std function shows its signature and its doc", () => {
-  const h = play.hover(CONTAINS, 4, 18);
-  assert.match(h.signature, /fn contains\(s: String, needle: String\) -> Bool/);
-  assert.match(h.doc, /^Whether `needle` occurs in `s`/);
+  const h = play.hover(FIELD_PATH, 4, 18);
+  assert.match(h.signature, /fn fieldPath\(parent: String, field: String\) -> String/);
+  assert.match(h.doc, /^A dotted path extended by a record field/);
 });
 
 test("inside a call the signature names the argument under the caret", () => {
-  const h = play.signature(CONTAINS, 4, 33);
-  assert.match(h.signature, /fn contains/);
+  const h = play.signature(FIELD_PATH, 4, 34);
+  assert.match(h.signature, /fn fieldPath/);
   assert.equal(h.arg, 1);
-  assert.deepEqual(play.signature(CONTAINS, 5, 5), {});
+  assert.deepEqual(play.signature(FIELD_PATH, 5, 5), {});
 });
 
 test("a floating box's classes are styled only under .intel, so no shell rule reaches it", () => {

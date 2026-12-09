@@ -1,6 +1,5 @@
 // Who owns a block while a `region` is open, once per escape route.
 
-import { slice } from "std/strpred"
 import { print } from "std/io"
 
 type Tagged = { label: String, size: Int64 }
@@ -81,7 +80,7 @@ fn main() -> Int64 {
 
     region {
         let s = six + sixb
-        n = n + match slice(s, 0, 4) {
+        n = n + match s.slice(0, 4) {
             Ok(v) => v.byteLength,
             Err(e) => 0,
         }

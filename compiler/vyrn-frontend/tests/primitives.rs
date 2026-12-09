@@ -351,7 +351,7 @@ fn the_refusals_keep_their_reasons() {
     let by_name: BTreeMap<&str, Why> = CENSUS.iter().map(|(n, w, _)| (*n, *w)).collect();
     assert!(
         !by_name.contains_key("slice"),
-        "`slice` is `std/strpred`'s — a census row for it \
+        "`slice` is a `String` method in `std/strings` — a census row for it \
          is a Rust implementation nobody reaches"
     );
     for (name, why) in [("logger", Syscall), ("text$stringFromBytes", View)] {

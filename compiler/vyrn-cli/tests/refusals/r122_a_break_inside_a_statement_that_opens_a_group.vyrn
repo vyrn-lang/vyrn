@@ -1,0 +1,18 @@
+// The `match` stores into `c.a` before its arm breaks, so the `break` leaves the loop with the rule unchecked.
+type Cols = { a: Array<Int64>, b: Array<Int64> } where a.length == b.length
+
+fn main() -> Int64 {
+    let mut c = Cols { a: [1, 2], b: [3, 4] }
+    let mut n = 0
+    while true {
+        match c.a.pop() {
+            Some(x) => {
+                n = n + x
+            }
+            None => {
+                break
+            }
+        }
+    }
+    return n
+}

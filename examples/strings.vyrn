@@ -1,7 +1,5 @@
 // std/strings. The run ends in the UTF-8 boundary trap on purpose.
 
-import { slice } from "std/strpred"
-import { toHex } from "std/strings"
 import { print } from "std/io"
 
 fn showIdx(label: String, o: Option<Int64>) -> Int64 {
@@ -44,9 +42,9 @@ fn main() -> Int64 {
     print("padStart: [\{"7".padStart(4, "0")}]") // [0007]
     print("padEnd: [\{"7".padEnd(4, ".")}]") // [7...]
     print("repeat: \{"ab".repeat(3)}") // ababab
-    print("hex: \{toHex(255)}") // 00000000000000ff
+    print("hex: \{String.toHex(255)}") // 00000000000000ff
 
-    print(match slice(s, 0, 2) {
+    print(match s.slice(0, 2) {
         Ok(v) => v,
         Err(e) => "slice declined: the cut is inside a character",
     })

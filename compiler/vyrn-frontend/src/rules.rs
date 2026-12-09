@@ -1150,12 +1150,12 @@ rules! {
     ImportCycle { cycle, key } "import cycle: {cycle} -> {key}";
     CannotLoad { key, why } "cannot load `{key}`: {why}";
     LoggingRootOnly { key } "`{key}`: only the root module may configure `logging {{ .. }}`";
-    LawLost { name, clause }
-        "`{name}` no longer promises `{clause}`, which `laws.lock` records and a caller \
+    LawLost { name, clause, lock }
+        "`{name}` no longer promises `{clause}`, which `{lock}` records and a caller \
         outside the build may rest on"
         fix "`vyrn laws accept` records the weaker law";
-    LawRequired { name, param, clause }
-        "`{name}` requires `{clause}` of `{param}`, which `laws.lock` does not record \
+    LawRequired { name, param, clause, lock }
+        "`{name}` requires `{clause}` of `{param}`, which `{lock}` does not record \
         and a caller outside the build may not prove"
         fix "`vyrn laws accept` records the stronger requirement";
     DeclaredByBoth { name, first, second }

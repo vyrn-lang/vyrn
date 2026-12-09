@@ -1,0 +1,5 @@
+law:core/bad	get
+law:core/locality	declared
+law:core/locality	inferred
+law:core/scan	at	i: value >= 0	i: value < xs.length
+law:core/scan	total

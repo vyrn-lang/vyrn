@@ -148,7 +148,7 @@ A `String` is UTF-8 bytes with no NUL.
 - `s =~ "pattern"` is a whole-string regular-expression match against a string literal, compiled at build time to one exact DFA. The literal is an island of `std/regex.syntax`: the editor colours it with that grammar, and a refusal stands at its place inside the literal. Lookahead `(?=..)` `(?!..)` and lookbehind `(?<=..)` `(?<!..)` nest to any depth; `^` and `$` are the string's ends, or a line's under `(?m)`; `\A`, `\z` and `\Z` are the string's ends; `\b`, `\B`, `\<`, `\>` and the `\b{..}` forms are ASCII word boundaries. A repeat after an assertion and a capturing group inside a lookaround are refused. A pattern with a backreference, an atomic group `(?>..)` or a possessive repeat has no DFA: `=~` runs `std/regex`'s backtracking search at run time, which the build links for it and which traps past its step budget, and a refinement type over such a pattern is never proved, so a constant keeps its run-time check. [std/regex](std.md#text) searches, counts and replaces.
 - `x.toString()` renders a number, a `Bool`, a `String` or a type with `impl Show`.
 
-Offsets in every string function are byte offsets. The `impl String` block of [std/strings](std.md#text) holds split, join, trim, case, search and padding.
+Offsets in every string function are byte offsets. The `impl String` block of [std/strings](std.md#text) holds every String operation: split, join, slice, trim, case, search and padding.
 
 ### Interpolation and templates
 
@@ -668,7 +668,7 @@ impl Index for Window {
 A file is a module. `export` decides what leaves it.
 
 ```vyrn
-import { contains, startsWith } from "std/strpred"
+import { hexEncode, urlEncode } from "std/codecs"
 import { scale as scaled } from "./lib/mathutil"
 import * as math from "std/math"
 import type { User, Port } from "./user.schema.json"

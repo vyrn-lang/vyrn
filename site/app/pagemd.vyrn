@@ -3,7 +3,6 @@ import { apiModules, apiEntries, apiIntro, apiHref } from "./docs"
 import { published } from "./nav"
 import { siteOrigin } from "./repo"
 import { decodeEntities } from "./meta"
-import { startsWith, endsWith, contains } from "std/strpred"
 import { urlEncode } from "std/codecs"
 import { markupString } from "std/html"
 import { pageTitle, lede, notice, features, featuresHeading, featuresIntro, featuresCap, featuresNotice, installHeading, installIntro, installNotice, installCap, otherHeading, otherIntro, otherClose, steps } from "./editors"
@@ -19,7 +18,7 @@ export fn mdName(path: String) -> String {
 }
 
 fn swapExtension(name: String, ext: String) -> String {
-    if !endsWith(name, ".html") {
+    if !name.endsWith(".html") {
         return name.copy()
     }
     return name.substring(0, name.byteLength - 5) + ext
@@ -45,16 +44,16 @@ export fn markdownOf(path: String) -> String {
     if path == "/docs/graph" {
         return graphMd()
     }
-    if startsWith(path, "/guide/") {
+    if path.startsWith("/guide/") {
         return chapterMd(path.substring(7, path.byteLength))
     }
-    if startsWith(path, "/web/") {
+    if path.startsWith("/web/") {
         return chapterMd(path.substring(5, path.byteLength))
     }
-    if startsWith(path, "/tooling/") {
+    if path.startsWith("/tooling/") {
         return chapterMd(path.substring(9, path.byteLength))
     }
-    if startsWith(path, "/docs/std/") {
+    if path.startsWith("/docs/std/") {
         return moduleMd(path.substring(10, path.byteLength))
     }
     return ""
@@ -129,7 +128,7 @@ fn trailer(url: String) -> String {
 }
 
 fn absolute(url: String) -> String {
-    if startsWith(url, "/") {
+    if url.startsWith("/") {
         return siteOrigin() + url.substring(1, url.byteLength)
     }
     return url.copy()
@@ -219,7 +218,7 @@ fn upTo(text: String, close: String) -> String {
 
 fn collapse(s: String) -> String {
     let mut out = s.copy()
-    while contains(out, "\n\n\n") {
+    while out.contains("\n\n\n") {
         out = out.replace("\n\n\n", "\n\n")
     }
     return out
@@ -262,28 +261,28 @@ test "every chapter and every module publishes a markdown twin" {
 
 test "a chapter's markdown carries its programs and its prose" {
     let md = markdownOf("/guide/getting-started")
-    assert(startsWith(md, "# Getting started\n"))
-    assert(contains(md, "\n## Install and check\n"))
-    assert(contains(md, "```vyrn\n"))
-    assert(contains(md, "fn main() -> Int64"))
-    assert(contains(md, "Built output:\n\n```\nhello, world\n```"))
-    assert(!contains(md, "\n\n\n"))
-    assert(!contains(md, "<code>"))
-    assert(!contains(md, "<a href"))
-    assert(!contains(md, "](/"))
-    assert(!contains(md, "&lt;"))
-    assert(contains(md, siteOrigin()))
+    assert(md.startsWith("# Getting started\n"))
+    assert(md.contains("\n## Install and check\n"))
+    assert(md.contains("```vyrn\n"))
+    assert(md.contains("fn main() -> Int64"))
+    assert(md.contains("Built output:\n\n```\nhello, world\n```"))
+    assert(!md.contains("\n\n\n"))
+    assert(!md.contains("<code>"))
+    assert(!md.contains("<a href"))
+    assert(!md.contains("](/"))
+    assert(!md.contains("&lt;"))
+    assert(md.contains(siteOrigin()))
 }
 
 test "a module's markdown carries every export it documents" {
     let md = markdownOf("/docs/std/json")
-    assert(startsWith(md, "# std/json\n"))
+    assert(md.startsWith("# std/json\n"))
     for e in apiEntries("json") {
-        assert(contains(md, "\n## \{e.name}\n"))
+        assert(md.contains("\n## \{e.name}\n"))
     }
-    assert(contains(md, "import {"))
-    assert(!contains(md, "<span"))
-    assert(!contains(md, "&quot;"))
+    assert(md.contains("import {"))
+    assert(!md.contains("<span"))
+    assert(!md.contains("&quot;"))
 }
 
 export fn askClaudeUrl(pageHref: String, title: String) -> String {
@@ -293,7 +292,7 @@ export fn askClaudeUrl(pageHref: String, title: String) -> String {
 
 test "the hand-off link carries the twin's absolute URL, encoded" {
     let url = askClaudeUrl("/docs/std/json.html", "std/json")
-    assert(startsWith(url, "https://claude.ai/new?q=Read%20"))
+    assert(url.startsWith("https://claude.ai/new?q=Read%20"))
     if let Some(i) = url.indexOf(urlEncode(siteOrigin())) {
         assert(i > 0)
     } else {

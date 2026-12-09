@@ -19,7 +19,6 @@ import { report, reportHere, Severity } from "std/diag"
 // `rpc` and `client` bake a `symbolMap()` into the module they emit, so the
 // content-hash cache invalidates the map with the code it describes.
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
-import { contains, endsWith, slice, startsWith } from "std/strpred"
 import { panic, assert, assertEq } from "std/assert"
 
 /// What a procedure module may export. Open: procedure names are the
@@ -75,7 +74,7 @@ fn rpcWhyNotSerializable(spelling: String, uncodable: String, iface: ModuleInter
     if spelling == "" {
         return ""
     }
-    if startsWith(spelling, "Stream<") {
+    if spelling.startsWith("Stream<") {
         return "a procedure answers all at once, and a stream is still producing \u{2014} publish a feed with `sse` or `ws` from a dotted projection module beside the procedures"
     }
     if uncodable != "" {
@@ -254,7 +253,7 @@ gen fn rpcSchemaFn(entries: Code) -> Code {
 /// procedure under `prefix`, and `None` for any other path.
 gen fn rpcRouterFn(prefix: String, arms: Code) -> Code {
     let tail = vyrn"""
-        if startsWith(req.path, \{prefix + "/"}) {
+        if req.path.startsWith(\{prefix + "/"}) {
             return Some(Response { status: 404, contentType: "text/plain", body: "no such procedure", vary: "", headers: [:] })
         }
         return None
@@ -298,7 +297,6 @@ export gen fn rpcServer(contract: String) -> Code {
 
 gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
     let mut out = vyrn"""
-        import { startsWith } from "std/strpred"
 
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
@@ -558,15 +556,15 @@ gen fn rpcScan(dir: String, prefix: String) -> Array<RpcModule> {
     }
     let mut out: Array<RpcModule> = []
     for name in entries {
-        if endsWith(name, "/") {
-            let bare = slice(name, 0, name.byteLength - 1) ?? panic("rpcScan: the cut is at the listing's own ASCII `/`")
+        if name.endsWith("/") {
+            let bare = name.slice(0, name.byteLength - 1) ?? panic("rpcScan: the cut is at the listing's own ASCII `/`")
             let deeper = if prefix == "" { bare.copy() } else { prefix + "/" + bare }
             for m in rpcScan(dir + "/" + bare, deeper) {
                 out.push(m)
             }
-        } else if endsWith(name, ".vyrn") {
+        } else if name.endsWith(".vyrn") {
             let st = rpcStem(name)
-            if st != "module" && contains(st, ".") == false {
+            if st != "module" && st.contains(".") == false {
                 let rel = if prefix == "" { st.copy() } else { prefix + "/" + st }
                 out.push(RpcModule { modPath: dir + "/" + st, rel: rel })
             }
@@ -903,7 +901,6 @@ export gen fn rpc(dir: String) -> Code {
 
 gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code {
     let mut out = vyrn"""
-        import { startsWith } from "std/strpred"
 
         """
     out = out + rpcDirImports(mods) + vyrn"""
@@ -1011,7 +1008,7 @@ test "distinct module/export pairs can derive one qualified name" {
 
 test "rpcQualClashMessage names both sources of one derived name" {
     let msg = rpcQualClashMessage(["aBC", "aBC"], ["a/b/c", "a/bC"])
-    assert(contains(msg, "`a/b/c` and `a/bC`"))
-    assert(contains(msg, "both derive the flat name `aBC`"))
+    assert(msg.contains("`a/b/c` and `a/bC`"))
+    assert(msg.contains("both derive the flat name `aBC`"))
     assertEq(rpcQualClashMessage(["aB", "aC"], ["a/b", "a/c"]), "")
 }

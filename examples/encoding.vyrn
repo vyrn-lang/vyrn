@@ -1,11 +1,10 @@
 // UTF-8 strings and the hex, base64 and URL encodings.
 
 import { base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode } from "std/codecs"
-import { chars } from "std/text"
 import { print } from "std/io"
 
 fn charCount(s: String) -> Int64 {
-    return chars(s).length
+    return s.chars().length
 }
 
 fn show(o: Option<String>) -> String {
@@ -19,7 +18,7 @@ fn main() -> Int64 {
     let s = "café" // 'é' (U+00E9) is 2 UTF-8 bytes
     print(s.byteLength) // 5   — byte length
     print(charCount(s)) // 4   — code points: c, a, f, é
-    print(chars(s)[3] == '\xe9') // true  (é's code point 233 == byte 0xe9)
+    print(s.chars()[3] == '\xe9') // true  (é's code point 233 == byte 0xe9)
 
     let grin = "\u{1F600}" // an emoji: one code point, four bytes
     print(grin.byteLength) // 4
