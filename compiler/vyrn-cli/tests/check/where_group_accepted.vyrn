@@ -20,11 +20,28 @@ fn exitOwned(o: Option<Int64>) -> Option<Int64> {
     return Some(c.a.length)
 }
 
+fn branched(o: Option<Int64>, k: Bool) -> Int64 {
+    let mut c = Cols { a: [], b: [] }
+    c.a.push(1)
+    match o {
+        Some(x) => { c.b.push(x) }
+        None => { c.b.push(0) }
+    }
+    c.a.push(2)
+    if k {
+        c.b.push(3)
+    } else {
+        c.b.push(4)
+    }
+    return c.a.length
+}
+
 fn main() -> Int64 {
     let mut c = Cols { a: [], b: [] }
     pushBoth(c, 1)
     print(returnAfter(c))
     print(exitOwned(Some(3)) ?? 0)
+    print(branched(Some(5), true))
     return 0
 }
 import { print } from "std/io"
