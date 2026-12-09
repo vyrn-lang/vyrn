@@ -3013,10 +3013,14 @@ impl<'b> Kernel<'b> {
                     edges[*i].add_hole(n, h.clone());
                 }
             }
-            let gone = live.iter().any(|i| edges[*i].own(n) == Own::Gone);
-            if !gone || held.is_empty() {
+            // The edge release takes nothing: a later refusal names what took
+            // `n` on the edge that took it, not the statement judged last.
+            let Some(taken) = (live.iter())
+                .find(|i| edges[**i].own(n) == Own::Gone)
+                .map(|i| edges[*i].taker(n).cloned())
+            else {
                 continue;
-            }
+            };
             for i in held {
                 let holes = self.holes_owned(&edges[i], n);
                 let (site, edge) = key(i);
@@ -3030,7 +3034,8 @@ impl<'b> Kernel<'b> {
                         holes,
                     },
                 );
-                self.gone(&mut edges[i], n);
+                self.unbind(&mut edges[i], n);
+                edges[i].set_taker(n, taken.clone());
             }
         }
     }

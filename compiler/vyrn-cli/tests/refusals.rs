@@ -774,7 +774,8 @@ fn census() -> Vec<Row> {
         row(
             "r118_a_value_consumed_on_one_path_inside_a_loop.vyrn",
             "a back edge finds an outside name as the loop's entry has it",
-            "`xs` is released inside a loop, so it would be used again on the next iteration",
+            "`xs` is consumed by `eat(..)` inside a loop, so it would be used again on the next \
+             iteration",
             Kernel::Its,
         ),
         row(
