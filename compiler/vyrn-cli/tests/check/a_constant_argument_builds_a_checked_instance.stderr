@@ -1,0 +1,1 @@
+a_constant_argument_builds_a_checked_instance.vyrn:7:13: smallArray capacity must be between 1 and 64

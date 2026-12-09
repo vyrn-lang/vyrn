@@ -186,7 +186,7 @@ impl Given {
     ///
     /// Where `f` has no row: [`Given::read`] gives every given function one,
     /// and only the placer's lowering walks a given body.
-    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Type>)> {
+    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Arg>)> {
         let s = self.rows.get(&f.name);
         let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
         (s.judgment.calls.iter())
@@ -316,7 +316,7 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut String)) {
     }
     for (c, subst) in &mut j.calls {
         f(c);
-        subst.iter_mut().for_each(|(_, t)| type_names(t, f));
+        (subst.iter_mut().filter_map(|(_, a)| a.ty_mut())).for_each(|t| type_names(t, f));
     }
     s.fenced.calls.iter_mut().for_each(f);
 }
@@ -643,6 +643,7 @@ const LAZY: usize = INT_N + 13;
 const ELEM: usize = INT_N + 14;
 const MAP: usize = INT_N + 15;
 const TASK: usize = INT_N + 16;
+const CONST_PARAM: usize = INT_N + 17;
 
 /// The code of a call's mark, whether it passes a function value and whether
 /// it binds an owned result.
@@ -757,9 +758,13 @@ impl<'a> Enc<'a> {
     fn arg(&mut self, a: &'a Arg) {
         match a {
             Arg::Type(t) => self.ty(t),
-            Arg::Const(n) => {
+            Arg::Const(Norm::Lit(n)) => {
                 self.u(CONST_INT);
-                self.u(n.value());
+                self.u(*n);
+            }
+            Arg::Const(Norm::Param(p)) => {
+                self.u(CONST_PARAM);
+                self.s(p);
             }
         }
     }
@@ -868,9 +873,9 @@ impl<'a> Enc<'a> {
         });
         self.list(j.calls.iter(), |e, (c, subst)| {
             e.s(c);
-            e.list(subst.iter(), |e, (p, t)| {
+            e.list(subst.iter(), |e, (p, a)| {
                 e.s(p);
-                e.ty(t);
+                e.arg(a);
             });
         });
         self.opt(s.fenced.impure.as_deref());
@@ -971,7 +976,8 @@ impl<'t> Dec<'t> {
 
     fn arg(&mut self) -> Option<Arg> {
         match self.u()? {
-            CONST_INT => Some(Arg::Const(Norm::lit(self.u()?))),
+            CONST_INT => Some(Arg::Const(Norm::Lit(self.u()?))),
+            CONST_PARAM => Some(Arg::Const(Norm::Param(self.s()?))),
             tag => self.tagged(tag).map(Arg::Type),
         }
     }
@@ -1067,7 +1073,7 @@ impl<'t> Dec<'t> {
                 order: d.ty()?,
             })
         })?;
-        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.ty()?)))?)))?;
+        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
         let judgment = Judgment {
             verdict: Vec::new(),
             frames,

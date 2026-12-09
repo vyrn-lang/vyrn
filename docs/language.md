@@ -592,6 +592,8 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 }
 ```
 
+A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type or takes it written, `make<8>()`. A literal outside the bound's range is refused, a type where a constant belongs is refused and so is a constant where a type belongs, and each instance a constant builds is checked as if written: `make<0>()` of a `SmallArray<Int64, N>` is refused as `SmallArray<Int64, 0>` is. A body cannot yet read `N` as a value, and no clause bounds it.
+
 A bound limits a parameter: `<T: Ord>`, `<T: Show + Eq>`. `Eq` (`==`), `Ord` (comparisons) and `Num` (arithmetic) are prelude protocols; `Num` implies `Ord` and `Ord` implies `Eq`. `std/builtins` implements `Eq` for every scalar, `Ord` for every number and `String`, which orders by its bytes, and `Num` for every number. Any protocol is also a bound.
 
 A protocol names methods. `impl P for T` provides them for one type, a built-in type included.

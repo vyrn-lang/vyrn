@@ -104,7 +104,7 @@ pub struct FnRow {
     pub name: String,
     /// An instance of a generic: the generic's row and the type arguments,
     /// by parameter name in its order, as a call row's `solved` names them.
-    pub generic: Option<(FnId, Vec<(String, Type)>)>,
+    pub generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Arg)>)>,
 }
 
 /// The function rows in [`FnId`] order: [`crate::Lowered::source`], then
@@ -171,7 +171,7 @@ impl Fns {
         &self,
         program: &Program,
         id: FnId,
-    ) -> Option<(FnId, &[(String, Type)])> {
+    ) -> Option<(FnId, &[(String, vyrn_frontend::ast::Arg)])> {
         let declared = program.functions.len();
         if id.index() < declared {
             return Some((id, &[]));
@@ -195,7 +195,7 @@ impl Fns {
         match self.instance_id(inst) {
             Some(id) => id,
             None => {
-                let args = inst.func.type_params.iter().cloned();
+                let args = inst.func.type_params.iter().map(|tp| tp.name.clone());
                 let named = args.zip(inst.type_args.iter().cloned()).collect();
                 self.push(inst.spelling(), Some((inst.func_id, named)))
             }
@@ -232,7 +232,11 @@ impl Fns {
         ids
     }
 
-    fn push(&mut self, name: String, generic: Option<(FnId, Vec<(String, Type)>)>) -> FnId {
+    fn push(
+        &mut self,
+        name: String,
+        generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Arg)>)>,
+    ) -> FnId {
         let id = FnId::nth(self.rows.len());
         self.ids.entry(name.clone()).or_insert(id);
         self.rows.push(FnRow { name, generic });
@@ -606,7 +610,8 @@ impl World {
                 .filter(|(f, _)| !generic.contains(f) && runs(f))
                 .filter_map(|(f, s)| Some((*f, &s.as_ref()?.body)));
             let records = known.then_some(&self.records);
-            let mut instances: HashMap<FnId, Vec<(Vec<(String, Type)>, FnId)>> = HashMap::new();
+            let mut instances: HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Arg)>, FnId)>> =
+                HashMap::new();
             for (i, r) in self.fns.rows.iter().enumerate() {
                 if let Some((g, args)) = &r.generic {
                     instances

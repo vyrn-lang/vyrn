@@ -36,7 +36,7 @@ pub use world::{analyze, FnRow, Fns, World};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
-    Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program, SourceBody, Stmt, Type,
+    Arg, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program, SourceBody, Stmt, Type,
 };
 use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
@@ -62,7 +62,7 @@ pub struct NodeTypes<'a> {
     pub produced: HashMap<NodeId, Type>,
     /// At a generic call or a `?` on a generic `Fallible`, the type arguments
     /// the checker solved, by parameter name in the callee's order.
-    pub solved: HashMap<NodeId, Vec<(String, Type)>>,
+    pub solved: HashMap<NodeId, Vec<(String, Arg)>>,
     /// Every expression the body holds, expansions included, in reading
     /// order, each with its line. A literal has no line of its own and takes
     /// the line of the statement or binding around it.
@@ -113,8 +113,8 @@ pub struct Instance<'a> {
     /// generic shares it.
     pub func_id: FnId,
     /// The type arguments, in the function's own type-parameter order.
-    pub type_args: Vec<Type>,
-    pub subst: BTreeMap<String, Type>,
+    pub type_args: Vec<Arg>,
+    pub subst: BTreeMap<String, Arg>,
     pub facts: NodeTypes<'a>,
     /// [`vyrn_frontend::own::Ownership::releases`] for this body, in `own`'s
     /// order, with this instance's substitution applied to each step's type.
@@ -126,12 +126,12 @@ pub struct Instance<'a> {
     pub releases: Vec<Release>,
     /// Each call the body's walk found, release dispatches included, with the
     /// callee's solved type parameters: what the worklist followed.
-    pub calls: Vec<(String, HashMap<String, Type>)>,
+    pub calls: Vec<(String, HashMap<String, Arg>)>,
 }
 
 /// The name an instance of `name` at `type_args` is built and emitted under:
 /// `name` alone, or `map<Int64, String>`. It is the key of [`World::body_of`].
-pub fn spell(name: &str, type_args: &[Type]) -> String {
+pub fn spell(name: &str, type_args: &[Arg]) -> String {
     if type_args.is_empty() {
         return name.to_string();
     }
@@ -188,7 +188,7 @@ pub struct Unresolved {
     pub line: usize,
     /// The type arguments the call solved; a refusal is worded from these.
     /// Empty when the checker left a parameter open.
-    pub args: Vec<Type>,
+    pub args: Vec<Arg>,
     pub why: Why,
 }
 
@@ -345,10 +345,17 @@ pub(crate) fn lowered<'a>(
 /// callee's `T` renamed apart. The solution recorded on the call node applies
 /// to its subtree. It names only the callee's renamed parameters, so it never
 /// rewrites a caller's `T`.
-type Chain = Vec<HashMap<String, Type>>;
+type Chain = Vec<HashMap<String, Arg>>;
 
 fn apply(ty: &Type, chain: &Chain) -> Type {
     chain.iter().fold(ty.clone(), |t, s| substitute(&t, s))
+}
+
+/// [`apply`] over a type argument.
+fn apply_arg(a: &Arg, chain: &Chain) -> Arg {
+    (chain.iter()).fold(a.clone(), |a, s| {
+        vyrn_frontend::types::substitute_arg(&a, s)
+    })
 }
 
 /// The walk that gathers one body's [`NodeTypes`], and the generic calls it makes.
@@ -364,7 +371,7 @@ struct Walk<'a, 'r> {
     functions: &'a [Function],
     facts: NodeTypes<'a>,
     /// `(callee, its solved type arguments by name)`, already concrete.
-    calls: Vec<(String, HashMap<String, Type>)>,
+    calls: Vec<(String, HashMap<String, Arg>)>,
     lambda_bodies: std::collections::HashSet<NodeId>,
     chain: Chain,
     /// Per open expression: its recorded type, and whether it pushed a
@@ -385,7 +392,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn new(
         recorded: &'r checker::Recorded,
         program: &'a Program,
-        subst: HashMap<String, Type>,
+        subst: HashMap<String, Arg>,
     ) -> Self {
         Walk {
             recorded,
@@ -608,16 +615,16 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         // names them renamed apart (`T'n`); the instance names them as written.
         let pushed = match self.recorded.node_substs.get(&key) {
             Some((callee, args)) => {
-                let at: Vec<(String, Type)> = args
+                let at: Vec<(String, Arg)> = args
                     .iter()
-                    .map(|(p, t)| (p.clone(), apply(t, &self.chain)))
+                    .map(|(p, t)| (p.clone(), apply_arg(t, &self.chain)))
                     .collect();
                 // A record literal solves parameters too, and it is not a call:
                 // only a call, or a `?` on a `Fallible` operand, which the
                 // checker types as a call of `Fallible$Key$success`, adds an
                 // instance to the worklist.
                 if matches!(e, Expr::Call { .. } | Expr::Try { .. }) {
-                    let written: Vec<(String, Type)> = (at.iter())
+                    let written: Vec<(String, Arg)> = (at.iter())
                         .map(|(p, t)| (vyrn_frontend::ast::written_param(p).to_string(), t.clone()))
                         .collect();
                     self.calls
@@ -775,7 +782,7 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
 /// makes and its lambda bodies.
 struct Walked<'a> {
     facts: NodeTypes<'a>,
-    calls: Vec<(String, HashMap<String, Type>)>,
+    calls: Vec<(String, HashMap<String, Arg>)>,
     lambda_bodies: std::collections::HashSet<NodeId>,
 }
 
@@ -785,7 +792,7 @@ fn walk_of<'a>(
     recorded: &checker::Recorded,
     program: &'a Program,
     f: &'a Function,
-    subst: HashMap<String, Type>,
+    subst: HashMap<String, Arg>,
     given: &crate::stdrows::Given,
 ) -> Walked<'a> {
     match &f.body {
@@ -802,7 +809,7 @@ fn walk<'a>(
     recorded: &checker::Recorded,
     program: &'a Program,
     body: &'a vyrn_frontend::ast::Block,
-    subst: HashMap<String, Type>,
+    subst: HashMap<String, Arg>,
 ) -> Walked<'a> {
     let mut w = Walk::new(recorded, program, subst);
     facts_block(body, &mut Default::default(), &mut w);
@@ -847,7 +854,7 @@ const WALK_STALE: u64 = 2;
 /// another unit, so no entry holds it.
 struct Walks<'a> {
     now: u64,
-    kept: HashMap<(u64, Vec<Type>), (Vec<(String, HashMap<String, Type>)>, u64)>,
+    kept: HashMap<(u64, Vec<Arg>), (Vec<(String, HashMap<String, Arg>)>, u64)>,
     /// The session's slot, which holds no walk while this lowering has them.
     slot: &'a std::sync::Mutex<vyrn_frontend::session::Walks>,
     /// Each function body's serial in this check.
@@ -875,7 +882,7 @@ impl<'a> Walks<'a> {
     }
 
     /// The calls the kept walk of `f`'s body at `type_args` found.
-    fn reuse(&mut self, f: FnId, type_args: &[Type]) -> Option<Walked<'static>> {
+    fn reuse(&mut self, f: FnId, type_args: &[Arg]) -> Option<Walked<'static>> {
         let serial = *self.serials.get(&f)?;
         let (calls, used) = self.kept.get_mut(&(serial, type_args.to_vec()))?;
         *used = self.now;
@@ -886,7 +893,7 @@ impl<'a> Walks<'a> {
         })
     }
 
-    fn keep(&mut self, f: FnId, type_args: &[Type], w: &Walked) {
+    fn keep(&mut self, f: FnId, type_args: &[Arg], w: &Walked) {
         if let Some(&serial) = self.serials.get(&f) {
             let kept = (w.calls.clone(), self.now);
             self.kept.insert((serial, type_args.to_vec()), kept);
@@ -921,7 +928,7 @@ fn build<'a>(
 
     // The roots are every non-generic function with a body, given or
     // written. An `extern` has none.
-    let mut queue: VecDeque<(FnId, &Function, Vec<Type>)> = (program.functions.iter())
+    let mut queue: VecDeque<(FnId, &Function, Vec<Arg>)> = (program.functions.iter())
         .enumerate()
         .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern)
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
@@ -1012,7 +1019,7 @@ fn build<'a>(
     // teardown drops by; an unannotated global of such a type fails the gate
     // as a missing instantiation. Only an audited build emits the teardown.
     if vyrn_frontend::loader::audit_build(program.host.gen) {
-        let mut teardown_calls: Vec<(String, HashMap<String, Type>)> = Vec::new();
+        let mut teardown_calls: Vec<(String, HashMap<String, Arg>)> = Vec::new();
         for g in &program.globals {
             let Some(gty) = &g.ty else { continue };
             let Some(vyrn_frontend::own::DropKind::Release(f, _)) =
@@ -1026,7 +1033,7 @@ fn build<'a>(
             if target.type_params.is_empty() {
                 continue;
             }
-            let mut solved: HashMap<String, Type> = HashMap::new();
+            let mut solved: HashMap<String, Arg> = HashMap::new();
             if let Some(p) = target.params.first() {
                 vyrn_frontend::types::solve_param(&p.ty, gty, &mut solved);
             }
@@ -1050,14 +1057,14 @@ fn build<'a>(
     // thread would. `ahead` holds a walk for each of the first bodies in the
     // queue, so a body queued after the wave waits for the next one.
     let mut ahead: VecDeque<Walked> = VecDeque::new();
-    let subst_of = |func: &Function, type_args: &[Type]| -> BTreeMap<String, Type> {
-        (func.type_params.iter().cloned())
+    let subst_of = |func: &Function, type_args: &[Arg]| -> BTreeMap<String, Arg> {
+        (func.type_params.iter().map(|tp| tp.name.clone()))
             .zip(type_args.iter().cloned())
             .collect()
     };
     while let Some((func_id, func, type_args)) = queue.pop_front() {
         let subst = subst_of(func, &type_args);
-        let flat: HashMap<String, Type> = subst.clone().into_iter().collect();
+        let flat: HashMap<String, Arg> = subst.clone().into_iter().collect();
 
         if ahead.is_empty() {
             let wave: Vec<_> = std::iter::once((func_id, func, &type_args[..]))
@@ -1184,16 +1191,13 @@ pub fn as_written<'a>(
         .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern)
         .map(|(i, func)| {
             let func_id = FnId::nth(i);
-            let type_args: Vec<Type> = func.type_params.iter().cloned().map(Type::Param).collect();
+            let type_args: Vec<Arg> = func.type_params.iter().map(|tp| tp.arg()).collect();
             let body = func.body.written().expect("a generic is written");
             let facts = walk(&recorded, program, body, HashMap::new()).facts;
             Instance {
                 func,
                 func_id,
-                subst: func
-                    .type_params
-                    .iter()
-                    .cloned()
+                subst: (func.type_params.iter().map(|tp| tp.name.clone()))
                     .zip(type_args.iter().cloned())
                     .collect(),
                 type_args,
@@ -1220,7 +1224,7 @@ pub(crate) fn dispatched<'f>(
     releases: &[Release],
     proto: &vyrn_frontend::declared::Owned,
     by_name: &HashMap<&str, (FnId, &'f Function)>,
-) -> Vec<(&'f str, HashMap<String, Type>)> {
+) -> Vec<(&'f str, HashMap<String, Arg>)> {
     let mut out = Vec::new();
     for r in releases {
         released(&r.kind, proto, by_name, &mut Vec::new(), &mut out);
@@ -1236,7 +1240,7 @@ fn released<'f>(
     proto: &vyrn_frontend::declared::Owned,
     by_name: &HashMap<&str, (FnId, &'f Function)>,
     seen: &mut Vec<Type>,
-    out: &mut Vec<(&'f str, HashMap<String, Type>)>,
+    out: &mut Vec<(&'f str, HashMap<String, Arg>)>,
 ) {
     match kind {
         DropKind::Release(f, recv) => {
@@ -1247,7 +1251,7 @@ fn released<'f>(
                 // A root of the worklist already.
                 return;
             }
-            let mut solved: HashMap<String, Type> = HashMap::new();
+            let mut solved: HashMap<String, Arg> = HashMap::new();
             if let Some(p) = target.params.first() {
                 vyrn_frontend::types::solve_param(&p.ty, recv, &mut solved);
             }
@@ -1288,7 +1292,9 @@ pub(crate) fn dispatches_new(
         .iter()
         .any(|(name, solved)| {
             let params = &by_name[name].1.type_params;
-            let args: Option<Vec<Type>> = params.iter().map(|p| solved.get(p).cloned()).collect();
+            let args: Option<Vec<Arg>> = (params.iter())
+                .map(|p| solved.get(&p.name).cloned())
+                .collect();
             args.is_none_or(|args| !had.contains(&spell(name, &args)))
         })
 }
@@ -1311,12 +1317,12 @@ fn fallible_twin(callee: &str) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn follow<'a>(
     caller: &str,
-    calls: &[(String, HashMap<String, Type>)],
+    calls: &[(String, HashMap<String, Arg>)],
     by_name: &HashMap<&str, (FnId, &'a Function)>,
     intrinsics: &[Function],
     decls: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
     seen: &mut Vec<(String, String)>,
-    queue: &mut VecDeque<(FnId, &'a Function, Vec<Type>)>,
+    queue: &mut VecDeque<(FnId, &'a Function, Vec<Arg>)>,
     unresolved: &mut Vec<Unresolved>,
 ) {
     // A call to a `Fallible` impl's `success` also calls its `isSuccess`,
@@ -1328,7 +1334,7 @@ fn follow<'a>(
     });
     for (callee, solved) in twinned {
         let callee: &str = &callee;
-        let mut stop = |why, line, args: Vec<Type>| {
+        let mut stop = |why, line, args: Vec<Arg>| {
             unresolved.push(Unresolved {
                 caller: caller.to_string(),
                 callee: callee.to_string(),
@@ -1349,19 +1355,21 @@ fn follow<'a>(
             stop(Why::NotAFunction, 0, Vec::new());
             continue;
         };
-        if target.type_params.iter().any(|p| !solved.contains_key(p)) {
+        if target
+            .type_params
+            .iter()
+            .any(|p| !solved.contains_key(&p.name))
+        {
             stop(Why::UnsolvedParameter, target.line, Vec::new());
             continue;
         }
-        let next: Vec<Type> = target
-            .type_params
-            .iter()
-            .map(|p| solved[p].clone())
+        let next: Vec<Arg> = (target.type_params.iter())
+            .map(|p| solved[&p.name].clone())
             .collect();
         // Polymorphic recursion (`f<T>` calling `f<P<T>>`) has no fixed point;
         // without this bound the worklist never ends
         // (`examples/polyrecursion.vyrn`).
-        if next.iter().any(|t| {
+        if next.iter().filter_map(Arg::ty).any(|t| {
             type_depth(t) > MONO_DEPTH_LIMIT || expanded_size(t, decls, MONO_SIZE_LIMIT).is_none()
         }) {
             stop(Why::PastTheLimit, target.line, next);
@@ -1411,7 +1419,7 @@ pub fn lint(l: &Lowered) -> Vec<String> {
             ));
         }
         for a in &i.type_args {
-            if mentions_param(a) {
+            if vyrn_frontend::types::arg_mentions_param(a) {
                 bad.push(format!(
                     "{}: type argument `{a}` still names a type parameter \u{2014} an \
                      instance is concrete or it is not an instance",
@@ -1516,7 +1524,9 @@ mod tests {
     fn the_lint_refuses_an_instance_that_is_not_concrete() {
         let p = program("fn main() -> Int64 {\n    return 0\n}\n");
         let mut l = lower(&p);
-        l.instances[0].type_args.push(Type::Param("T".into()));
+        l.instances[0]
+            .type_args
+            .push(Arg::Type(Type::Param("T".into())));
         assert!(!lint(&l).is_empty());
     }
 }

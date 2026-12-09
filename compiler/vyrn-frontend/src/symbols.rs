@@ -3078,7 +3078,8 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let tp = if f.type_params.is_empty() {
         String::new()
     } else {
-        format!("<{}>", f.type_params.join(", "))
+        let tps: Vec<String> = f.type_params.iter().map(|tp| tp.to_string()).collect();
+        format!("<{}>", tps.join(", "))
     };
     // `extern fn`, `export extern fn` and `mut fn` show
     // their markers: the boundary crossing and its direction, and what makes a

@@ -929,7 +929,8 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
     out.push_str(&t.name);
     if !t.type_params.is_empty() {
         out.push('<');
-        out.push_str(&t.type_params.join(", "));
+        let tps: Vec<String> = t.type_params.iter().map(|tp| tp.to_string()).collect();
+        out.push_str(&tps.join(", "));
         out.push('>');
     }
     out.push_str(" = ");

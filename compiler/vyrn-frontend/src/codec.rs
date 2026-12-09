@@ -357,7 +357,7 @@ mod tests {
             export_to: Vec::new(),
             module: None,
             doc: None,
-            type_params: params,
+            type_params: params.into_iter().map(TypeParam::ty).collect(),
             is_enum: matches!(base, Type::Enum(_)),
             base,
             predicate: None,

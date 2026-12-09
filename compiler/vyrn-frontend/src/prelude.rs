@@ -11,7 +11,8 @@
 //! result type is one no signature spells.
 
 use crate::ast::{
-    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl,
+    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type,
+    TypeDecl, TypeParam,
 };
 use crate::core::check::Flow;
 use crate::effects::Effect;
@@ -351,7 +352,7 @@ fn row(
     place: &[&str],
 ) -> Function {
     Function {
-        type_params: type_params.iter().map(|s| s.to_string()).collect(),
+        type_params: type_params.iter().map(|s| TypeParam::ty(*s)).collect(),
         ..Function::synth(
             name,
             params

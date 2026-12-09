@@ -155,7 +155,7 @@ export intrinsic type Array<T> { data: Int32, len: Int64, cap: Int64 }
 // `inline` is the first of `N` elements stored in place. `cap == N` means the
 // elements are the inline ones; past that they live at `data`. Its home is
 // `Array<T>`'s, so it states only its layout.
-intrinsic type SmallArray<T, N> { len: Int64, cap: Int64, data: Int32, inline: T }
+intrinsic type SmallArray<T, N: UInt32> { len: Int64, cap: Int64, data: Int32, inline: T }
 
 // The builtin methods. The machine supplies each body, so each clause is a
 // postulate (`vyrn why --postulates`) over `std/option`'s `isSome`, `isNone`,
