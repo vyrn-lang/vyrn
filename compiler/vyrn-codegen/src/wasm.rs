@@ -11,6 +11,8 @@
 //! another out-of-bounds trap.
 
 use std::collections::HashMap;
+
+use vyrn_frontend::layout::Leaf;
 pub use wasm_encoder::{BlockType, Instruction, MemArg, ValType};
 use wasm_encoder::{
     CodeSection, ConstExpr, CustomSection, DataSection, EntityType, ExportKind, ExportSection,
@@ -55,6 +57,54 @@ pub fn mem_arg(off: u32, align: u32) -> MemArg {
         offset: off as u64,
         align,
         memory_index: 0,
+    }
+}
+
+/// The wasm value type a leaf travels as: wasm has no value narrower than
+/// `i32`, so `I1`, `I8`, `I16` and `Ptr` widen to it.
+pub fn val_type(l: Leaf) -> ValType {
+    match l {
+        Leaf::I1 | Leaf::I8 | Leaf::I16 | Leaf::I32 | Leaf::Ptr => ValType::I32,
+        Leaf::I64 => ValType::I64,
+        Leaf::F32 => ValType::F32,
+        Leaf::F64 => ValType::F64,
+        Leaf::V128 => ValType::V128,
+    }
+}
+
+/// The load of a leaf at a static offset, at its natural alignment.
+///
+/// `I8` is both `Int8` and `UInt8`, so `signed` carries the sign across the
+/// load. The other leaves ignore it: their carrier is their width, and a
+/// `Bool` is a byte of 0 or 1.
+pub fn load(l: Leaf, off: u32, signed: bool) -> Instruction<'static> {
+    let m = |align| mem_arg(off, align);
+    match l {
+        Leaf::I64 => Instruction::I64Load(m(3)),
+        Leaf::F64 => Instruction::F64Load(m(3)),
+        Leaf::F32 => Instruction::F32Load(m(2)),
+        Leaf::I32 | Leaf::Ptr => Instruction::I32Load(m(2)),
+        Leaf::I16 if signed => Instruction::I32Load16S(m(1)),
+        Leaf::I16 => Instruction::I32Load16U(m(1)),
+        Leaf::I8 if signed => Instruction::I32Load8S(m(0)),
+        Leaf::I8 | Leaf::I1 => Instruction::I32Load8U(m(0)),
+        // `align: 0` understates on purpose, as `@f32x4Load` does: a frame is
+        // only 8-aligned, and an overstated hint is a lie the engine may act on.
+        Leaf::V128 => Instruction::V128Load(m(0)),
+    }
+}
+
+/// The store of a leaf at a static offset. See [`load`] for the `V128` hint.
+pub fn store(l: Leaf, off: u32) -> Instruction<'static> {
+    let m = |align| mem_arg(off, align);
+    match l {
+        Leaf::I64 => Instruction::I64Store(m(3)),
+        Leaf::F64 => Instruction::F64Store(m(3)),
+        Leaf::F32 => Instruction::F32Store(m(2)),
+        Leaf::I32 | Leaf::Ptr => Instruction::I32Store(m(2)),
+        Leaf::I16 => Instruction::I32Store16(m(1)),
+        Leaf::I8 | Leaf::I1 => Instruction::I32Store8(m(0)),
+        Leaf::V128 => Instruction::V128Store(m(0)),
     }
 }
 

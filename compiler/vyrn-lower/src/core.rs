@@ -24,6 +24,7 @@ use vyrn_frontend::ast::{
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
+use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
@@ -73,7 +74,7 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
 }
 
 /// The base and offset of a `std/mem` `fieldAt(base, "T.f")` whose field
-/// [`prelude::header_part`] states. The core builder lowers it to `base`
+/// [`layout::header_part`] states. The core builder lowers it to `base`
 /// plus the offset, so its row holds no name; a name no layout states stays a
 /// call the emitter refuses.
 fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
@@ -82,11 +83,11 @@ fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
     else {
         return None;
     };
-    Some((base, prelude::header_part(field)?.0))
+    Some((base, layout::header_part(field)?.0))
 }
 
 /// A `std/mem` header load `load32At(base, "T.f")` or store
-/// `store64At(base, "T.f", v)` whose part [`prelude::header_part`] states with
+/// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
 /// part's offset and the stored value. The core builder lowers it to that load
 /// or store at base plus the offset, so its row holds no name; any other part
@@ -103,7 +104,7 @@ fn part_at<'e>(
             ("store64At", [b, Expr::Str(p, _), v]) => ("store", 64, b, p, Some(v)),
             _ => return None,
         };
-    let (off, size) = prelude::header_part(part)?;
+    let (off, size) = layout::header_part(part)?;
     (size * 8 == width).then_some((verb, width, base, off, v))
 }
 
