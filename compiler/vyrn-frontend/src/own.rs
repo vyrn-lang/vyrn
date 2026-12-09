@@ -190,6 +190,9 @@ pub struct Placed {
     /// The store nodes the kernel found a held place at: the stores that
     /// release what they displace, with the holes each release walks around.
     pub stores: HashMap<NodeId, Vec<String>>,
+    /// The written `drop` nodes whose path holds other holes than the
+    /// binding's set, with the holes the release walks around there.
+    pub drops: HashMap<NodeId, Vec<String>>,
     /// The nodes that produced a borrowed receiver still held, whose free
     /// rides as an argument-temporary drop.
     pub producers: std::collections::HashSet<NodeId>,

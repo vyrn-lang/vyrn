@@ -1,0 +1,25 @@
+// a drop on a path that took no part
+// A written `drop` walks around the holes its own path took: the path that
+// took `p.xs` skips it, and the other releases `p` whole (witness: base
+// refused it as r121). Both paths run: 3 * 10 + 0 = 30.
+type P = { xs: Array<String>, ys: Array<String> }
+
+fn eat(xs: consume Array<String>) -> Int64 {
+    return xs.length
+}
+
+fn one(k: Int64) -> Int64 {
+    let p = P { xs: ["a".copy(), "b".copy(), "c".copy()], ys: ["d".copy()] }
+    let mut n = 0
+    if k == 0 {
+        n = eat(consume p.xs)
+        drop p
+    } else {
+        drop p
+    }
+    return n
+}
+
+fn vyrnTestMain() -> Int64 {
+    return one(0) * 10 + one(1)
+}
