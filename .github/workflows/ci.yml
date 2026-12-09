@@ -1,7 +1,18 @@
 # WHERE THIS WORKFLOW'S TIME GOES, measured rather than guessed: median step
 # seconds over the last four main-branch runs (32303455868, 32310445020,
-# 32316020952, 32387445497), from `gh run view --json jobs`. Every job starts at
-# once, so the wall clock is the slowest job and the slowest job is `test`.
+# 32316020952, 32387445497), from `gh run view --json jobs`. Every job then
+# started at once, so the wall clock was the slowest job and that was `test`.
+#
+# THE TIERS, since 2026-12-09. The free plan runs about 20 jobs at once for
+# the organization and one run is about 25, so a run waits for runners. The
+# quick tier is Linux only and holds what failed most on that day's pull
+# requests: `test` and `checks` on ubuntu-latest, `base`, `corpus`,
+# `check-allocs` and `gen-engine`. The full tier (`test-full`, `checks-full`,
+# `wasmhash`, `fixtures`, `route`, `judgments`) needs it, and on a pull
+# request or a dispatch it is skipped when a quick job fails. On a push to
+# main it runs whatever the quick tier says, so main reports every platform.
+# The wall clock is the quick tier's slowest job plus the full tier's. The
+# columns below are per platform and still hold; a matrix leg is a job.
 #
 #   step                          ubuntu  arm    windows  macos
 #   Rust cache (restore)              10    6        14      10
@@ -98,12 +109,11 @@
 #
 # THERE IS NO SINGLE POLE any more — except that the exit-residue ratchet (in
 # the route job) compiles the corpus a second and a third time and roughly
-# doubles that job, which makes `route` the pole again at about 17 minutes. It
-# is a whole-corpus gate that has caught real leaks and it runs in parallel with
-# everything else, so the added WALL time is its own excess over the test job
-# and nothing else waits on it. The Windows test leg sits at ~310-320 s. Cutting
-# further therefore means the two harnesses themselves — a change to them, not
-# to this file.
+# doubles that job, which makes `route` the pole of the full tier at about 17
+# minutes. It is a whole-corpus gate that has caught real leaks and it runs in
+# parallel with the rest of that tier, and nothing waits on it. The Windows
+# test leg sits at ~310-320 s. Cutting further therefore means the two
+# harnesses themselves — a change to them, not to this file.
 
 name: CI
 
@@ -139,9 +149,10 @@ on:
 permissions:
   contents: read
 # Stacked pushes cancel the superseded run — only the newest commit's
-# verdict matters on a branch.
+# verdict matters on a branch. The group is the branch name, so a pull
+# request's run also cancels the track's dispatched run on the same branch.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -196,29 +207,12 @@ env:
 jobs:
   test:
     name: tests (workspace) — ${{ matrix.os }}
+    # The quick tier's leg. `test-full` runs the same steps on the other hosts.
     runs-on: ${{ matrix.os }}
     strategy:
-      # The opposite of the release matrix's setting, for the opposite reason:
-      # there a partial matrix must not publish, so the first failure cancels the
-      # rest. Here the whole point is to learn WHICH platforms are broken. One
-      # red leg cancelling the other three would hide a second bug behind the
-      # first and cost another round trip to find it.
-      fail-fast: false
       matrix:
-        # The platforms release.yml ships, and only those: every published binary
-        # is now built by a machine whose tests ran. Before this, no test had
-        # ever executed on macOS, and Windows was covered only by the
-        # maintainer's dev machine — informally, and never on a pull request.
-        #
-        # This is the cheap tier on purpose: pure Rust, no clang, no wasi
-        # sysroot, no wasmtime download. The expensive jobs below stay on
-        # ubuntu-latest, where a second architecture buys little: the module
-        # targets wasm32, so the HOST architecture does not change its layout.
-        # macOS runs only for main and tags: the free plan runs few macOS
-        # jobs at once, and a pull request's macOS jobs queued past their
-        # timeout on 2026-12-09. A push to main still runs all four.
-        os: &oses ${{ fromJSON((github.event_name == 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]') }}
-    defaults:
+        os: [ubuntu-latest]
+    defaults: &bash
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
         # in`. windows-latest defaults to pwsh, which parses none of it. Git Bash
@@ -226,7 +220,7 @@ jobs:
         # the four legs running byte-identical scripts instead of forking every
         # step on `runner.os`.
         shell: bash
-    steps:
+    steps: &test-steps
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Rust cache
@@ -249,7 +243,7 @@ jobs:
         # shape as the route job's, with two differences that matter:
         #
         #   * `${{ matrix.os }}` is in the key, because this is a four-platform
-                #     job is ubuntu-only and needs no such word.
+        #     job; the route job is ubuntu-only and needs no such word.
         #   * a DISTINCT prefix from `vyrn-tools-`, because the two jobs put
         #     different subsets of the same directory in the cache. Sharing one
         #     key would let this job's nextest-only save answer the route job's
@@ -343,6 +337,35 @@ jobs:
         # failures and the summary, not 1753 lines of PASS.
         run: cargo nextest run --no-fail-fast --status-level fail
 
+  test-full:
+    name: tests (workspace) — ${{ matrix.os }}
+    needs: &quick [test, checks, base, corpus, check-allocs, gen-engine]
+    if: &after-quick ${{ !cancelled() && (github.event_name == 'push' || !contains(needs.*.result, 'failure')) }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # The opposite of the release matrix's setting, for the opposite reason:
+      # there a partial matrix must not publish, so the first failure cancels the
+      # rest. Here the whole point is to learn WHICH platforms are broken. One
+      # red leg cancelling the other three would hide a second bug behind the
+      # first and cost another round trip to find it.
+      fail-fast: false
+      matrix:
+        # The platforms release.yml ships, and only those: every published binary
+        # is now built by a machine whose tests ran. Before this, no test had
+        # ever executed on macOS, and Windows was covered only by the
+        # maintainer's dev machine — informally, and never on a pull request.
+        #
+        # This is the cheap tier on purpose: pure Rust, no clang, no wasi
+        # sysroot, no wasmtime download. The expensive jobs below stay on
+        # ubuntu-latest, where a second architecture buys little: the module
+        # targets wasm32, so the HOST architecture does not change its layout.
+        # macOS runs only for main and tags: the free plan runs few macOS
+        # jobs at once, and a pull request's macOS jobs queued past their
+        # timeout on 2026-12-09. A push to main still runs all four.
+        os: &others ${{ fromJSON((github.event_name == 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || '["ubuntu-24.04-arm", "windows-latest"]') }}
+    defaults: *bash
+    steps: *test-steps
+
   checks:
     name: checks (bench, LSP, genwasm, docs, install) — ${{ matrix.os }}
     # THE OTHER HALF OF THE OLD `test` JOB, and the reason it is a job rather
@@ -365,15 +388,15 @@ jobs:
     # from 7 to 11, and if eviction starts making runs partially cold, merging
     # this job's `compiler` slot with the test job's via rust-cache's
     # `shared-key` is the first thing to try.
+    #
+    # This is the quick tier's leg; `checks-full` runs the same steps on the
+    # other hosts.
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false
       matrix:
-        os: *oses
-    defaults:
-      run:
-        shell: bash
-    steps:
+        os: [ubuntu-latest]
+    defaults: *bash
+    steps: &checks-steps
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Rust cache
@@ -510,6 +533,18 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+  checks-full:
+    name: checks (bench, LSP, genwasm, docs, install) — ${{ matrix.os }}
+    needs: *quick
+    if: *after-quick
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: *others
+    defaults: *bash
+    steps: *checks-steps
+
   judgments:
     name: the judgments over the corpus (kernel, effects, typed, core tables)
     # These four suites build the named core for every instance of every corpus
@@ -521,6 +556,9 @@ jobs:
     # own RATCHET).
     # The test sweep runs here too: it checks every program a test writes with
     # the kernel and without it, and it is ignored for the same reason.
+    # Full tier: about twenty minutes on 2026-12-09.
+    needs: *quick
+    if: *after-quick
     runs-on: ubuntu-latest
     steps:
       # actions/checkout@v7.0.1
@@ -599,6 +637,8 @@ jobs:
     #
     # A cheap, real addition — deliberately left as its own change, because a
     # matrix leg nobody has watched go green is a claim, not a gate.
+    needs: *quick
+    if: *after-quick
     runs-on: ubuntu-latest
     steps:
       # actions/checkout@v7.0.1
@@ -767,14 +807,16 @@ jobs:
     # emits the module itself. The debug `vyrn` is the one the test spawns; the
     # manifest was written by a release build, so a leg that differs also
     # catches a compiler whose output depends on its optimization level.
+    needs: *quick
+    if: *after-quick
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: *oses
-    defaults:
-      run:
-        shell: bash
+        os: *others
+        include:
+          - os: ubuntu-latest
+    defaults: *bash
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -804,14 +846,16 @@ jobs:
     # Its own job for the reason `wasmhash` is one: no clang, no sysroot, no
     # external wasmtime, and the whole matrix, since the host it runs under is
     # hand-written and each platform's file and stream calls are its own.
+    needs: *quick
+    if: *after-quick
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: *oses
-    defaults:
-      run:
-        shell: bash
+        os: *others
+        include:
+          - os: ubuntu-latest
+    defaults: *bash
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1216,8 +1260,11 @@ jobs:
     # editor grammar. The `pins` artifact holds every file the run changed or
     # added, under its repository path, and `pins.patch`, which `git apply`
     # takes. It never commits: the track reads each moved line and commits it.
-    # Dispatch only: a pull request runs the same suites in check mode.
-    if: github.event_name == 'workflow_dispatch'
+    # Every dispatch runs it. A pull request runs it only when the ubuntu
+    # workspace suite fails, which is where a stale census or pin shows first;
+    # the track's dispatched run is cancelled once its pull request opens.
+    needs: test
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.test.result == 'failure')) }}
     runs-on: ubuntu-latest
     defaults:
       run:

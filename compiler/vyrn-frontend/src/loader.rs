@@ -3228,7 +3228,71 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface8";
+const INTERFACE_TAG: &str = "interface9";
+
+/// `text` with each top-level `test` and `bench` block, its doc lines
+/// included, cut out and its newlines kept. An imported module's parse skips
+/// the blocks ([`parser::parse_imported`]), so its interface need not lex them.
+fn cut_tests(text: String) -> Result<String, Diagnostic> {
+    use lexer::Tok;
+    let broken = |t: &lexer::Token| {
+        let why = "internal error: a test block lies where the module has no text";
+        Diagnostic::error(t.line, 0, "load", why.to_string())
+    };
+    let tokens = lexer::lex_imported(&text)?;
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let at = |t: &lexer::Token| -> Result<usize, Diagnostic> {
+        let start = *starts
+            .get(t.line.wrapping_sub(1))
+            .ok_or_else(|| broken(t))?;
+        let (i, _) =
+            (text[start..].char_indices().nth(t.col.wrapping_sub(1))).ok_or_else(|| broken(t))?;
+        Ok(start + i)
+    };
+    let mut cuts = Vec::new();
+    let (mut depth, mut docs, mut i) = (0usize, None, 0);
+    while let Some(t) = tokens.get(i) {
+        match &t.tok {
+            Tok::Doc(_) if depth == 0 => docs = docs.or(Some(i)),
+            Tok::Ident(w) if depth == 0 && (w == "test" || w == "bench") => {
+                if let Some(Tok::Str(_)) = tokens.get(i + 1).map(|t| &t.tok) {
+                    let from = at(&tokens[docs.unwrap_or(i)])?;
+                    // The block's braces: the first `{` after the name and its match.
+                    let mut j = i + 2;
+                    let mut d = 0usize;
+                    while let Some(u) = tokens.get(j) {
+                        match u.tok {
+                            Tok::LBrace => d += 1,
+                            Tok::RBrace if d == 1 => break,
+                            Tok::RBrace => d = d.saturating_sub(1),
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let close = tokens.get(j).ok_or_else(|| broken(t))?;
+                    cuts.push(from..at(close)? + 1);
+                    i = j;
+                }
+                docs = None;
+            }
+            Tok::LBrace => (depth, docs) = (depth + 1, None),
+            Tok::RBrace => (depth, docs) = (depth.saturating_sub(1), None),
+            _ => docs = None,
+        }
+        i += 1;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for c in cuts {
+        out.push_str(&text[from..c.start]);
+        out.extend(text[c.clone()].chars().filter(|c| *c == '\n'));
+        from = c.end;
+    }
+    out.push_str(&text[from..]);
+    Ok(out)
+}
 
 /// The parse of imported std module `key` as its interface ([`skims`]): its
 /// declarations but each top-level function with a body, which waits as a
@@ -3421,6 +3485,7 @@ impl Interface {
             from = r.cut.span.end;
         }
         out.push_str(&text[from..]);
+        let out = cut_tests(out).map_err(|d| in_key(vec![d]))?;
         Ok(Interface {
             refs: (*full.refs).clone(),
             mentions: full.mentions.clone(),
@@ -6913,7 +6978,7 @@ fn link(
         let Some(key) = crate::types::home_key(ty) else {
             return (false, false);
         };
-        let std = crate::types::built_in_key(ty).is_some() || homes.contains_key(key.as_str());
+        let std = crate::types::built_in_key(ty).is_some() || homes.contains_key(&*key);
         let declares = |(_, m): &(usize, &Module)| {
             (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == key)
         };
@@ -6934,8 +6999,9 @@ fn link(
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             // A module that declares the protocol or the type is in its package.
-            let own_type =
-                |k: String| (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == k);
+            let own_type = |k: std::borrow::Cow<str>| {
+                (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == k)
+            };
             let local = || {
                 m.program.protocols.iter().any(|p| p.name == *protocol)
                     || crate::types::home_key(ty).is_some_and(own_type)
@@ -8019,38 +8085,23 @@ fn drop_unreached(
 /// function, by call node, into the call: `x.f()` calls `T.f` or `x::T.f()`
 /// does, which a `Method` call then names.
 pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, String>) {
-    struct Writer<'c>(&'c HashMap<NodeId, String>);
-    impl BodyVisitMut for Writer<'_> {
-        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
-            if let Expr::Call { form, name, id, .. } = e {
-                if let Some(callee) = self.0.get(&id.0) {
-                    name.clone_from(callee);
-                    *form = CallForm::Method;
-                }
+    if callees.is_empty() {
+        return;
+    }
+    let mut write = |e: &mut Expr| {
+        if let Expr::Call { form, name, id, .. } = e {
+            if let Some(callee) = callees.get(&id.0) {
+                name.clone_from(callee);
+                *form = CallForm::Method;
             }
-            true
         }
-    }
-    if !callees.is_empty() {
-        each_body_mut(p, &mut Writer(callees));
-    }
-}
-
-/// Hands `v` every written body of `p`: functions, impl methods and
-/// projections, tests and benches, each scope starting at its parameters.
-fn each_body_mut(p: &mut Program, v: &mut impl BodyVisitMut) {
-    let impls = p
-        .impls
-        .iter_mut()
-        .flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
-    for f in p.functions.iter_mut().chain(impls) {
-        let mut locals: HashSet<String> = f.params.iter().map(|q| q.name.clone()).collect();
-        if let Some(b) = f.body.written_mut() {
-            body_block_mut(b, &mut locals, v);
-        }
+    };
+    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for b in (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut()) {
+        crate::project::walk_block(b, &mut write);
     }
     for t in p.tests.iter_mut().chain(&mut p.benches) {
-        body_block_mut(&mut t.body, &mut HashSet::new(), v);
+        crate::project::walk_block(&mut t.body, &mut write);
     }
 }
 

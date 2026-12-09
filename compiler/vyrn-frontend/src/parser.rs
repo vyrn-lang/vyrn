@@ -1467,7 +1467,8 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 return;
             }
-            let key = crate::types::home_key(&ty).unwrap_or_else(|| ty.to_string());
+            let key =
+                crate::types::home_key(&ty).map_or_else(|| ty.to_string(), |k| k.into_owned());
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
             loop {

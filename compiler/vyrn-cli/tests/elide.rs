@@ -2589,16 +2589,23 @@ fn a_length_is_not_exact_in_int32() {
     assert_eq!(verdicts(LENGTH_PAST_INT32, "w"), ["check array-index"]);
 }
 
-/// The run behind [`a_length_is_not_exact_in_int32`]; it takes 3 GiB.
+/// The run behind [`a_length_is_not_exact_in_int32`]; it takes 3 GiB. It
+/// appends copies of one MiB, which reuse one freed block. Self-appends
+/// would leave a freed block in each class up to 1 GiB, and the bump region
+/// would pass 4 GiB.
 #[test]
 #[ignore]
 fn a_length_of_two_to_the_31_traps_below_itself() {
-    let calls = "    let mut ys: Array<UInt8> = [1]
-    ys.reserve(1073741823)
-                     let mut i: Int64 = 0
-    while i < 31 {
-        ys.append(ys.copy())
-                         i = i + 1
+    let calls = "    let mut mib: Array<UInt8> = [1]
+    let mut i: Int64 = 0
+    while i < 20 {
+        mib.append(mib.copy())
+        i = i + 1
+    }
+    let mut ys: Array<UInt8> = []
+    ys.reserve(1073741824)
+    while ys.length < 2147483648 {
+        ys.append(mib.copy())
     }
     print(w(ys).toString())";
     let (err, _) = oracle(LENGTH_PAST_INT32, calls, "w");
