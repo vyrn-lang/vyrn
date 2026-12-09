@@ -2716,6 +2716,7 @@ impl Bodies {
             Some((name, bound)) => TypeParam {
                 name: name.to_string(),
                 kind: Kind::of_bound(bound),
+                default: None,
             },
             None => TypeParam::ty(w),
         }))

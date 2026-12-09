@@ -380,6 +380,13 @@ rules! {
     KindMismatch { name, i, got, want } "argument {i} of `{name}` is {got}, and the parameter is {want}";
     ConstOutOfRange { arg, ty, tp } "`{arg}` does not fit `{ty}`, the type of the constant `{tp}`";
     ConstAsType { name } "`{name}` is a constant parameter, not a type";
+    ConstDivZero { arg } "`{arg}` divides by zero in this instance";
+    DefaultNotTrailing { tp } "`{tp}` has no default, but an earlier parameter has one: defaults trail";
+    ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
+    ConstUnequal { want, got }
+        "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
+    ConstOnlyUnderArithmetic { tp, name }
+        "cannot infer `{tp}` of `{name}`: it appears only under arithmetic; write it at the call";
     TypeArity { name, want, got } "`{name}` takes {want} type argument(s), got {got}";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";

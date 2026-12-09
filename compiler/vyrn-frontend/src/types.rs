@@ -1133,7 +1133,9 @@ pub fn mentions_param(ty: &Type) -> bool {
     let mut found = false;
     walk_type(ty, &mut |t| match t {
         Type::Param(_) => found = true,
-        Type::App(_, args) => found |= args.iter().any(|a| matches!(a, Arg::Const(Norm::Param(_)))),
+        Type::App(_, args) => {
+            found |= (args.iter()).any(|a| matches!(a, Arg::Const(n) if n.mentions_param()))
+        }
         _ => {}
     });
     found
@@ -1143,7 +1145,7 @@ pub fn mentions_param(ty: &Type) -> bool {
 pub fn arg_mentions_param(a: &Arg) -> bool {
     match a {
         Arg::Type(t) => mentions_param(t),
-        Arg::Const(n) => n.lit().is_none(),
+        Arg::Const(n) => n.mentions_param(),
     }
 }
 
@@ -1208,11 +1210,11 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
 pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
     match a {
         Arg::Type(t) => Arg::Type(substitute(t, subst)),
-        Arg::Const(Norm::Param(p)) => match subst.get(p) {
-            Some(Arg::Const(n)) => Arg::Const(n.clone()),
-            _ => a.clone(),
-        },
-        Arg::Const(n @ Norm::Lit(_)) => Arg::Const(n.clone()),
+        Arg::Const(n) if !n.mentions_param() => a.clone(),
+        Arg::Const(n) => Arg::Const(n.substitute(&|p| match subst.get(p) {
+            Some(Arg::Const(b)) => Some(b.clone()),
+            _ => None,
+        })),
     }
 }
 
@@ -1230,8 +1232,8 @@ pub fn written_params(ty: &Type) -> Option<Type> {
         Type::Param(n) => note(n, |w| Arg::Type(Type::Param(w))),
         Type::App(_, args) => {
             for a in args {
-                if let Arg::Const(Norm::Param(n)) = a {
-                    note(n, |w| Arg::Const(Norm::Param(w)));
+                if let Arg::Const(c) = a {
+                    c.each_param(&mut |n| note(n, |w| Arg::Const(Norm::param(w))));
                 }
             }
         }
@@ -2401,7 +2403,8 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                     for (p, a) in pa.iter().zip(aa) {
                         match (p, a) {
                             (Arg::Type(p), Arg::Type(a)) => solve_param(p, a, subst),
-                            (Arg::Const(Norm::Param(p)), Arg::Const(a)) if pn == an => {
+                            (Arg::Const(p), Arg::Const(a)) if pn == an => {
+                                let Some(p) = p.as_param() else { continue };
                                 subst
                                     .entry(p.clone())
                                     .or_insert_with(|| Arg::Const(a.clone()));

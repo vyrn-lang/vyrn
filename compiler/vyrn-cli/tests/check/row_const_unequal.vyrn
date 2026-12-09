@@ -1,0 +1,9 @@
+fn pair<N: UInt32>(a: SmallArray<Int64, N + 1>, b: SmallArray<Int64, N>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    let a: SmallArray<Int64, 5> = []
+    let b: SmallArray<Int64, 7> = []
+    return pair(a, b)
+}

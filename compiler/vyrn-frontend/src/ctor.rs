@@ -19,11 +19,11 @@
 //! declaration; the loader stamps no site onto it (see [`crate::loader`]'s
 //! runtime-module rule), so every engine prints the same bytes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Id, Numbering, Param, Program, Stmt,
-    Type, TypeDecl, UnOp,
+    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Head, Id, Numbering, Param, Program,
+    Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::types::Decls;
 
@@ -255,6 +255,43 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 /// first, with the line of its site, 0 where the site has none: a
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
+/// Writes each const default a type application leaves out, so every pass
+/// after this one reads `Pool<String>` as `Pool<String, 64>`. An application
+/// short of a parameter with no default stays short, for the check's
+/// `TypeArity`.
+pub fn fill_defaults(program: &mut Program) {
+    let defaulted: HashMap<String, Vec<TypeParam>> = (program.type_decls.iter())
+        .filter(|d| d.type_params.iter().any(|tp| tp.default.is_some()))
+        .map(|d| (d.name.clone(), d.type_params.clone()))
+        .collect();
+    if defaulted.is_empty() {
+        return;
+    }
+    each_written_type(program, &mut |t, _| {
+        let Type::App(Head::Decl(name), args) = t else {
+            return;
+        };
+        let Some(tps) = defaulted.get(name.as_str()) else {
+            return;
+        };
+        let Some(missing) = tps.get(args.len()..) else {
+            return;
+        };
+        if !missing.iter().all(|tp| tp.default.is_some()) {
+            return;
+        }
+        let mut subst: HashMap<String, Arg> = (tps.iter().zip(args.iter()))
+            .map(|(tp, a)| (tp.name.clone(), a.clone()))
+            .collect();
+        for tp in missing {
+            let Some(d) = &tp.default else { return };
+            let a = crate::types::substitute_arg(&Arg::Const(d.clone()), &subst);
+            subst.insert(tp.name.clone(), a.clone());
+            args.push(a);
+        }
+    });
+}
+
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
     crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
 
