@@ -693,7 +693,10 @@ fn build_from<'a>(
         Source::Block(ob) => ob.name.split('@').next().unwrap_or_default(),
         Source::Globals(_) | Source::Expr { .. } => return Ok(first),
     };
-    frame_holds(&first, proto.types(), fname)?;
+    // Only a constant argument folds a type the checker never saw.
+    let folded =
+        matches!(source, Source::Instance(inst) if inst.subst.values().any(|a| a.norm().is_some()));
+    frame_holds(&first, proto.types(), fname, folded)?;
     let seed = last_owner(&first);
     if seed.is_empty() {
         return Ok(first);
@@ -703,7 +706,8 @@ fn build_from<'a>(
 }
 
 /// Refuses the first local of `body` whose type holds a constant its
-/// parameter refuses, which only this instance builds, or whose own layout is
+/// parameter refuses, which only an instance that `folded` constants builds,
+/// or whose own layout is
 /// past [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold
 /// it. A parameter is its caller's storage, so the caller's local is refused.
 /// The backend still refuses a frame whose locals pass the limit only
@@ -712,12 +716,14 @@ fn frame_holds(
     body: &Body,
     types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
     fname: &str,
+    folded: bool,
 ) -> Result<(), Gap> {
     let max = vyrn_frontend::trap::FRAME_LIMIT;
     let locals = (body.names.iter().enumerate())
         .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
     for (_, n) in locals {
-        if let Some(r) = vyrn_frontend::types::type_const_fault(&n.ty, types) {
+        let fault = folded.then(|| vyrn_frontend::types::type_const_fault(&n.ty, types));
+        if let Some(r) = fault.flatten() {
             return refuse(r, Vec::new(), n.line);
         }
         if layout::frame_bound(&n.ty, types).is_some_and(|b| b <= u64::from(max)) {

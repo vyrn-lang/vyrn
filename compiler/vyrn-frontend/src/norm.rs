@@ -7,11 +7,22 @@
 //! polynomials, which decides `+`, `-` and `*` exactly. Division, remainder,
 //! `min` and `max` stay atoms unless their operands fold: `(2 * N) / 2` and
 //! `N` differ, because a type reads no fact.
+//!
+//! A constant and a lone parameter, the forms nearly every type holds, have
+//! their own variant, so building or cloning one allocates no term list.
 
 use std::fmt;
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Norm(Vec<(Vec<Atom>, i128)>);
+pub struct Norm(Repr);
+
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Repr {
+    Const(i128),
+    Param(String),
+    /// Neither a constant nor a lone parameter: [`Norm::of`] decides.
+    Poly(Vec<(Vec<Atom>, i128)>),
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Atom {
@@ -31,15 +42,38 @@ impl Norm {
     pub const MAX: &'static str = "max";
 
     pub fn lit(n: i128) -> Norm {
-        Norm::sum(vec![(Vec::new(), n)])
+        Norm(Repr::Const(n))
     }
 
     pub fn param(p: impl Into<String>) -> Norm {
-        Norm::atom(Atom::Param(p.into()))
+        Norm(Repr::Param(p.into()))
     }
 
     fn atom(a: Atom) -> Norm {
-        Norm(vec![(vec![a], 1)])
+        Norm::of(vec![(vec![a], 1)])
+    }
+
+    /// The variant canonical terms take.
+    fn of(mut terms: Vec<(Vec<Atom>, i128)>) -> Norm {
+        match terms.as_mut_slice() {
+            [] => Norm::lit(0),
+            [(m, c)] if m.is_empty() => Norm::lit(*c),
+            [(m, 1)] if matches!(m.as_slice(), [Atom::Param(_)]) => match m.pop() {
+                Some(Atom::Param(p)) => Norm::param(p),
+                _ => unreachable!("matched a lone parameter"),
+            },
+            _ => Norm(Repr::Poly(terms)),
+        }
+    }
+
+    /// The terms, sorted, with the constant's empty monomial first.
+    fn terms(&self) -> std::borrow::Cow<'_, [(Vec<Atom>, i128)]> {
+        match &self.0 {
+            Repr::Const(0) => std::borrow::Cow::Borrowed(&[]),
+            Repr::Const(c) => std::borrow::Cow::Owned(vec![(Vec::new(), *c)]),
+            Repr::Param(p) => std::borrow::Cow::Owned(vec![(vec![Atom::Param(p.clone())], 1)]),
+            Repr::Poly(t) => std::borrow::Cow::Borrowed(t),
+        }
     }
 
     fn overflow() -> Norm {
@@ -49,7 +83,10 @@ impl Norm {
     /// Whether a step past `i128` made this; an overflow absorbs, so it sits
     /// at the top level.
     pub fn overflows(&self) -> bool {
-        self.0.iter().any(|(m, _)| m.contains(&Atom::Overflow))
+        match &self.0 {
+            Repr::Poly(t) => t.iter().any(|(m, _)| m.contains(&Atom::Overflow)),
+            Repr::Const(_) | Repr::Param(_) => false,
+        }
     }
 
     /// Sorts `terms`, merges like monomials and drops zero coefficients.
@@ -69,14 +106,23 @@ impl Norm {
             }
         }
         out.retain(|(_, c)| *c != 0);
-        Norm(out)
+        Norm::of(out)
     }
 
     pub fn add(&self, o: &Norm) -> Norm {
         if self.overflows() || o.overflows() {
             return Norm::overflow();
         }
-        Norm::sum(self.0.iter().chain(&o.0).cloned().collect())
+        if let (Some(a), Some(b)) = (self.constant(), o.constant()) {
+            return a.checked_add(b).map_or_else(Norm::overflow, Norm::lit);
+        }
+        Norm::sum(
+            self.terms()
+                .iter()
+                .chain(o.terms().iter())
+                .cloned()
+                .collect(),
+        )
     }
 
     pub fn sub(&self, o: &Norm) -> Norm {
@@ -87,9 +133,13 @@ impl Norm {
         if self.overflows() || o.overflows() {
             return Norm::overflow();
         }
-        let mut terms = Vec::with_capacity(self.0.len() * o.0.len());
-        for (ma, ca) in &self.0 {
-            for (mb, cb) in &o.0 {
+        if let (Some(a), Some(b)) = (self.constant(), o.constant()) {
+            return a.checked_mul(b).map_or_else(Norm::overflow, Norm::lit);
+        }
+        let (ts, to) = (self.terms(), o.terms());
+        let mut terms = Vec::with_capacity(ts.len() * to.len());
+        for (ma, ca) in ts.iter() {
+            for (mb, cb) in to.iter() {
                 let Some(c) = ca.checked_mul(*cb) else {
                     return Norm::overflow();
                 };
@@ -167,10 +217,9 @@ impl Norm {
 
     /// The constant this is, once no atom is left.
     pub fn constant(&self) -> Option<i128> {
-        match self.0.as_slice() {
-            [] => Some(0),
-            [(m, c)] if m.is_empty() => Some(*c),
-            _ => None,
+        match self.0 {
+            Repr::Const(c) => Some(c),
+            Repr::Param(_) | Repr::Poly(_) => None,
         }
     }
 
@@ -179,21 +228,25 @@ impl Norm {
         self.constant().and_then(|c| usize::try_from(c).ok())
     }
 
+    /// The one atom this is, other than a lone parameter.
     fn single_atom(&self) -> Option<&Atom> {
-        match self.0.as_slice() {
-            [(m, 1)] => match m.as_slice() {
-                [a] => Some(a),
+        match &self.0 {
+            Repr::Poly(t) => match t.as_slice() {
+                [(m, 1)] => match m.as_slice() {
+                    [a] => Some(a),
+                    _ => None,
+                },
                 _ => None,
             },
-            _ => None,
+            Repr::Const(_) | Repr::Param(_) => None,
         }
     }
 
     /// The parameter this is, when it stands alone.
     pub fn as_param(&self) -> Option<&String> {
-        match self.single_atom() {
-            Some(Atom::Param(p)) => Some(p),
-            _ => None,
+        match &self.0 {
+            Repr::Param(p) => Some(p),
+            Repr::Const(_) | Repr::Poly(_) => None,
         }
     }
 
@@ -204,7 +257,12 @@ impl Norm {
 
     /// Calls `f` on each parameter, in order, repeats included.
     pub fn each_param(&self, f: &mut dyn FnMut(&String)) {
-        for (m, _) in &self.0 {
+        let terms = match &self.0 {
+            Repr::Const(_) => return,
+            Repr::Param(p) => return f(p),
+            Repr::Poly(t) => t,
+        };
+        for (m, _) in terms {
             for a in m {
                 match a {
                     Atom::Param(p) => f(p),
@@ -227,8 +285,13 @@ impl Norm {
 
     /// Replaces each parameter `bind` answers, and folds again.
     pub fn substitute(&self, bind: &dyn Fn(&str) -> Option<Norm>) -> Norm {
+        let terms = match &self.0 {
+            Repr::Const(_) => return self.clone(),
+            Repr::Param(p) => return bind(p).unwrap_or_else(|| self.clone()),
+            Repr::Poly(t) => t,
+        };
         let mut out = Norm::lit(0);
-        for (m, c) in &self.0 {
+        for (m, c) in terms {
             let mut t = Norm::lit(*c);
             for a in m {
                 t = t.mul(&a.substitute(bind));
@@ -262,10 +325,12 @@ impl Atom {
 /// Writes the term as source spells it, the constant last: `N + 1`.
 impl fmt::Display for Norm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            return f.write_str("0");
-        }
-        let (k, rest): (Vec<_>, Vec<_>) = self.0.iter().partition(|(m, _)| m.is_empty());
+        let terms = match &self.0 {
+            Repr::Const(c) => return write!(f, "{c}"),
+            Repr::Param(p) => return f.write_str(p),
+            Repr::Poly(t) => t,
+        };
+        let (k, rest): (Vec<_>, Vec<_>) = terms.iter().partition(|(m, _)| m.is_empty());
         for (i, (m, c)) in rest.into_iter().chain(k).enumerate() {
             let sign = match (i, *c < 0) {
                 (0, true) => "-",
@@ -296,6 +361,7 @@ impl fmt::Display for Norm {
 impl fmt::Display for Atom {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let operand = |f: &mut fmt::Formatter<'_>, n: &Norm| match n.single_atom().is_some()
+            || n.as_param().is_some()
             || n.constant().is_some_and(|c| c >= 0)
         {
             true => write!(f, "{n}"),
