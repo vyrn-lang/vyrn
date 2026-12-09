@@ -395,10 +395,11 @@ fn panic_locals(program: &Program) -> HashSet<String> {
 
 /// The rewrite [`stamp_sites`] makes at each expression, in one walk:
 /// - `panic(msg)`, where the module imports `panic` (`locals` are its local
-///   names), becomes [`PANIC_AT`]`(msg, "file:line")`, and so does a desugar's
-///   `@panicAt(msg)`. None in the runtime module: its `panic` is a fixed
-///   `trap.rs` wording (`malloc`'s `out of memory`), printed without a site.
-///   None in [`ASSERT_SPEC`] either: its message names the caller's line. An
+///   names), becomes [`PANIC_AT`]`(msg, "file")`, and so does a desugar's
+///   `@panicAt(msg)`. The lowering appends the call's line, which a body's
+///   recheck key counts from the body's first. None in the runtime module:
+///   its `panic` is a fixed `trap.rs` wording (`malloc`'s `out of memory`),
+///   printed without a site. None in [`ASSERT_SPEC`] either: its message names the caller's line. An
 ///   unimported `panic` stays, an unknown name to the checker.
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
 fn site_stamp<'a>(
@@ -413,7 +414,7 @@ fn site_stamp<'a>(
             mark: _,
             name,
             args,
-            line,
+            line: _,
             type_args: _,
             id: _,
         } = e
@@ -421,7 +422,7 @@ fn site_stamp<'a>(
             let panic = locals.contains(name.as_str()) || name == PANIC_AT;
             if panic && args.len() == 1 && !unsited {
                 *name = PANIC_AT.to_string();
-                args.push(Expr::str(format!("{file}:{line}")));
+                args.push(Expr::str(file));
             } else if name == crate::ast::QUOTE
                 && crate::ast::Quote::of(args).is_some_and(|q| q.key().is_none())
             {
