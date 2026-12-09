@@ -2633,22 +2633,19 @@ impl<'b> Kernel<'b> {
                             && *old != Old::Released
                             && *old != Old::Transferred
                         {
-                            // `Pending` is decided here; any other `Old` over
-                            // a held place is a leak.
+                            // `Pending` is decided here. The builder states no
+                            // other `Old` over a name that releases, and the
+                            // plan releases only where the first walk held.
                             if *old == Old::Pending && self.mode == Mode::Place {
                                 self.owe_store(site, holes);
-                            } else if guard!(Overwritten, true) {
-                                let info = self.info(*n);
-                                return Err(self.refuse(self.here, rule!(Overwritten, info)));
+                            } else {
+                                let what = format!("a store over {}, still held", self.info(*n));
+                                return Err(self.refuse(self.here, rule!(KernelDefect, what)));
                             }
                         }
-                        if guard!(
-                            ReleasedBeforeStore,
-                            st.own(*n) == Own::Gone && *old == Old::Released
-                        ) {
-                            let info = self.info(*n);
-                            let r = rule!(ReleasedBeforeStore, info);
-                            return Err(self.refuse(self.here, r));
+                        if st.own(*n) == Own::Gone && *old == Old::Released {
+                            let what = format!("a release before a store over {}", self.info(*n));
+                            return Err(self.refuse(self.here, rule!(KernelDefect, what)));
                         }
                         st.set_own(*n, if fresh_static { Own::Static } else { Own::Held });
                         // The new value is whole.
@@ -2673,10 +2670,6 @@ impl<'b> Kernel<'b> {
                         // The map keeps the key it is handed.
                         if let Place::Key(_, k) = other {
                             self.take(st, k)?;
-                        }
-                        if guard!(StoreReleasesNothing, *old == Old::Unreleased) {
-                            let l = self.line_of(value);
-                            return Err(self.refuse(self.here, rule!(StoreReleasesNothing, l)));
                         }
                         // The kernel tracks whole names, so the rule is over
                         // the root: module state and a `modify` parameter
@@ -3036,13 +3029,6 @@ impl<'b> Kernel<'b> {
             .into_iter()
             .map(str::to_string)
             .collect()
-    }
-
-    fn line_of(&self, v: &Val) -> usize {
-        match v {
-            Val::Name(n) => self.body.names[n.index()].line,
-            Val::Lit(_) => 0,
-        }
     }
 
     /// Refuses a name bound outside the loop `ctx` that the back edge `at`

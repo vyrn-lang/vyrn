@@ -1,8 +1,3 @@
 # Known survivors of tests/guardmut.rs, one `name<TAB>kind` row each.
 # The list only shrinks. A new survivor fails the gate; a row that no longer
 # survives is reported, and VYRN_PIN=write deletes it. Grow it by hand, with a reason here.
-# Overwritten, ReleasedBeforeStore and StoreReleasesNothing check the
-# placer's output, so no source program reaches them.
-Overwritten	unreached
-ReleasedBeforeStore	unreached
-StoreReleasesNothing	unreached
