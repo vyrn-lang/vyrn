@@ -2718,15 +2718,9 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(a, line)?;
                 }
             }
-            // The inline capacity is bounded to keep the inline footprint small.
             Type::App(Head::Intrinsic(k), args) => {
                 for (i, (tp, a)) in k.params().iter().zip(args).enumerate() {
                     self.check_kind(k, i, tp, a, line)?;
-                }
-                if let Some((Intrinsic::SmallArray, _, n)) = ty.as_inline() {
-                    if !(1..=64).contains(&n) {
-                        return Err(cerr!(line, SmallArrayCapacity));
-                    }
                 }
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;

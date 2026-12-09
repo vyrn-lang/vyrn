@@ -37,7 +37,7 @@ compiler/vyrn-cli/tests/check/a_clause_may_call_before.vyrn	0	cbf29ce484222325	2
 compiler/vyrn-cli/tests/check/a_clause_names_a_fields_length_but_no_deeper_part.vyrn	0	cbf29ce484222325	20	17	bcbb14e3a422151c
 compiler/vyrn-cli/tests/check/a_clause_only_intrinsic_is_called_by_no_run.vyrn	0	cbf29ce484222325	20	19	8d9cda47d5e272c0
 compiler/vyrn-cli/tests/check/a_concrete_chain_dispatches.vyrn	0	cbf29ce484222325	20	18	4d6013480718fac8
-compiler/vyrn-cli/tests/check/a_constant_argument_builds_a_checked_instance.vyrn	0	cbf29ce484222325	20	20	d2b3bcb5ea3e9494
+compiler/vyrn-cli/tests/check/a_constant_argument_builds_a_checked_instance.vyrn	0	cbf29ce484222325	20	20	93ddd4a7cc26ee9c
 compiler/vyrn-cli/tests/check/a_constant_argument_to_a_type_parameter_is_refused.vyrn	0	cbf29ce484222325	20	13	a20039951bea37bd
 compiler/vyrn-cli/tests/check/a_constant_outside_every_member_of_a_union_is_refused.vyrn	0	cbf29ce484222325	20	20	fb0a5a3d60a8a7d8
 compiler/vyrn-cli/tests/check/a_consume_of_an_element_names_its_container_at_depth_1.vyrn	0	cbf29ce484222325	20	16	16ed95c2dfc1f1cc
@@ -842,8 +842,8 @@ compiler/vyrn-cli/tests/check/shrink_pop_match.vyrn	0	cbf29ce484222325	20	17	d68
 compiler/vyrn-cli/tests/check/shrink_swapremove.vyrn	0	cbf29ce484222325	20	13	a87b07daf6af55bb
 compiler/vyrn-cli/tests/check/sized_int_minimums_are_writable_negated.vyrn	0	cbf29ce484222325	20	18	12912203b71ad1ac
 compiler/vyrn-cli/tests/check/smallarray_at_a_contract_boundary_is_a_named_error.vyrn	0	cbf29ce484222325	20	17	7dcf7532901d2d4c
-compiler/vyrn-cli/tests/check/smallarray_capacity_above_64_is_rejected.vyrn	0	cbf29ce484222325	20	17	8d7affd6809138de
-compiler/vyrn-cli/tests/check/smallarray_capacity_below_one_is_rejected.vyrn	0	cbf29ce484222325	20	17	60294c01a82bc3c1
+compiler/vyrn-cli/tests/check/smallarray_of_capacity_zero_is_accepted.vyrn	0	cbf29ce484222325	20	17	60294c01a82bc3c1
+compiler/vyrn-cli/tests/check/smallarray_one_past_the_frame_is_rejected.vyrn	0	cbf29ce484222325	20	17	1eb4890f869625dc
 compiler/vyrn-cli/tests/check/some_accepts_a_payload_alias_that_names_an_option.vyrn	0	cbf29ce484222325	20	17	90972c57115611bd
 compiler/vyrn-cli/tests/check/state_block_lambda_is_checked.vyrn	0	cbf29ce484222325	20	17	b14823a2ea577b1a
 compiler/vyrn-cli/tests/check/statement_if_still_allows_a_missing_else.vyrn	0	cbf29ce484222325	20	16	c799f6a129bd735e
@@ -1443,7 +1443,7 @@ examples/payloadkey.vyrn	0	cbf29ce484222325	20	19	92abfa82ef5c487f
 examples/permute.vyrn	0	cbf29ce484222325	20	16	bf0ab8562551a5b4
 examples/pidigits.vyrn	0	cbf29ce484222325	20	17	c619121947c68cba
 examples/placeorder.vyrn	0	cbf29ce484222325	20	16	e5dd18bd4583beca
-examples/polyrecursion.vyrn	0	cbf29ce484222325	20	18	d4a04de7bf7fa196
+examples/polyrecursion.vyrn	0	cbf29ce484222325	20	18	7cc12e83c4cc9a98
 examples/projection.vyrn	0	cbf29ce484222325	20	15	270d9fe4a4bf1fb0
 examples/projection_generator_site.vyrn	0	cbf29ce484222325	20	19	9c2d5184e4424196
 examples/projection_shadows_param.vyrn	0	cbf29ce484222325	20	19	f9c033ffdbb22764
@@ -1514,7 +1514,7 @@ examples/simdwide.vyrn	0	cbf29ce484222325	20	17	99d59ae05ab503e7
 examples/sizedints.vyrn	0	cbf29ce484222325	20	15	569f947eba5926ef
 examples/slots.vyrn	0	cbf29ce484222325	20	17	ce55d151bc8ba817
 examples/slottable.vyrn	0	cbf29ce484222325	20	15	13da03654175d44d
-examples/smallarray.vyrn	0	cbf29ce484222325	20	16	041c5570686743af
+examples/smallarray.vyrn	0	cbf29ce484222325	20	17	adc7823194bf69d6
 examples/sparseset.vyrn	0	cbf29ce484222325	20	18	45752651072d9e6d
 examples/spectralnorm.vyrn	0	cbf29ce484222325	20	17	f97364708fe9d4e0
 examples/statemod/left.vyrn	0	cbf29ce484222325	20	19	e063866b0bc2f488
@@ -1673,7 +1673,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	17	fb33aeb289823dfc
 std/result.vyrn	0	cbf29ce484222325	20	18	42836f518c6272de
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	18	c4659f92f34115d5
-std/runtime.vyrn	0	cbf29ce484222325	20	17	06dfd37b115f0aeb
+std/runtime.vyrn	0	cbf29ce484222325	20	18	ff54c15432b827b2
 std/scan.vyrn	0	cbf29ce484222325	20	18	7a0acf68c0acff73
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7

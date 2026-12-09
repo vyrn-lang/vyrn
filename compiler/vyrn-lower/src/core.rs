@@ -672,15 +672,10 @@ enum Source<'s, 'a> {
     },
 }
 
-impl Source<'_, '_> {
-    /// Whether [`last_owner`] seeds a second build. A root takes nothing.
-    fn two_pass(&self) -> bool {
-        matches!(self, Source::Instance(_) | Source::Block(_))
-    }
-}
-
 /// Builds the body of `source`. The first build records candidates and takes
-/// nothing; where [`last_owner`] names any, a second build takes them.
+/// nothing; where [`last_owner`] names any, a second build takes them. A root
+/// takes nothing, and the backend measures its frame, so only a function
+/// instance or a block is seeded and measured here.
 fn build_from<'a>(
     program: &'a Program,
     own: &'a Ownership,
@@ -693,15 +688,50 @@ fn build_from<'a>(
     let b1 = vyrn_frontend::prof::phase("placer: build: first");
     let first = seeded(program, own, proto, fns, names, source, &none)?;
     drop(b1);
-    if !source.two_pass() {
-        return Ok(first);
-    }
+    let fname = match source {
+        Source::Instance(inst) => &inst.func.name,
+        Source::Block(ob) => ob.name.split('@').next().unwrap_or_default(),
+        Source::Globals(_) | Source::Expr { .. } => return Ok(first),
+    };
+    frame_holds(&first, proto.types(), fname)?;
     let seed = last_owner(&first);
     if seed.is_empty() {
         return Ok(first);
     }
     let _b2 = vyrn_frontend::prof::phase("placer: build: seeded");
     seeded(program, own, proto, fns, names, source, &seed)
+}
+
+/// Refuses the first local of `body` whose own layout is past
+/// [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold it. A
+/// parameter is its caller's storage, so the caller's local is refused. The
+/// backend still refuses a frame whose locals pass the limit only together,
+/// because it alone decides which slots share bytes.
+fn frame_holds(
+    body: &Body,
+    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    fname: &str,
+) -> Result<(), Gap> {
+    let max = vyrn_frontend::trap::FRAME_LIMIT;
+    let locals = (body.names.iter().enumerate())
+        .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
+    for (_, n) in locals {
+        if layout::frame_bound(&n.ty, types).is_some_and(|b| b <= u64::from(max)) {
+            continue;
+        }
+        let bytes = match layout::shape_of(&n.ty, types).layout() {
+            Ok(l) if l.size <= max => continue,
+            Ok(l) => l.size.to_string(),
+            Err(_) => format!("more than {}", u32::MAX),
+        };
+        let (name, ty) = (fname, &n.ty);
+        return refuse(
+            rule!(InlineTooLarge, name, bytes, ty, max),
+            Vec::new(),
+            n.line,
+        );
+    }
+    Ok(())
 }
 
 /// Whether the program reads the pattern of `=~` as an island, which needs the
