@@ -210,6 +210,7 @@ pub fn groups(
             refuted: refuted.get(i).map_or(&[], |r| r.as_slice()),
             ended: &mut ended,
             out: &mut out,
+            loops: Vec::new(),
         };
         let left = g.walk(&f.stmts, Vec::new());
         g.unchecked(&left);
@@ -233,6 +234,8 @@ struct Groups<'b, 'r> {
     refuted: &'b [crate::elide::Refuted],
     ended: &'b mut bool,
     out: &'b mut Vec<Said>,
+    /// The sites of the loops around the row being walked, innermost last.
+    loops: Vec<NodeId>,
 }
 
 impl Groups<'_, '_> {
@@ -252,22 +255,31 @@ impl Groups<'_, '_> {
                     open = ends.reduce(union).unwrap_or(open);
                 }
                 St::Block { body, .. } => open = self.walk(body, open),
-                St::Loop { body, .. } => {
+                St::Loop { body, site, .. } => {
+                    self.loops.push(*site);
                     let end = self.walk(body, open.clone());
+                    self.loops.pop();
                     let turned = end
                         .iter()
                         .filter(|e| guard!(StoreRuledLoop, !open.iter().any(|o| o.name == e.name)));
                     self.unchecked(&turned.cloned().collect::<Vec<_>>());
                 }
-                St::Break { line, .. } | St::Continue { line, .. } => {
+                St::Break { line, site } | St::Continue { line, site } => {
                     let what = if matches!(s, St::Break { .. }) {
                         "break"
                     } else {
                         "continue"
                     };
+                    // A `while`'s condition ends the loop with a `break` keyed
+                    // by the loop's own node.
+                    let head = self.loops.last() == Some(site);
                     for o in open.iter().filter(|_| guard!(GroupExit, true)) {
                         let name = self.src(o.name);
-                        self.refuse(*line, 0, rule!(GroupExit, what, name));
+                        let rule = match head {
+                            true => rule!(GroupExitWhile, name),
+                            false => rule!(GroupExit, what, name),
+                        };
+                        self.refuse(*line, 0, rule);
                     }
                     open.clear();
                 }
