@@ -2987,14 +2987,16 @@ fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// Refuses the std root `key` where its exported functions break a row of
-/// the [`crate::laws::LOCK`] beside it. Any other root reads no lock.
+/// the [`crate::laws::LOCK`] beside it. Any other root reads no lock and
+/// allocates nothing: the std test compares path segments in place, so a
+/// std file named from inside the std tree (`order.vyrn`) is not checked.
 fn breaks_laws(
     key: &str,
     program: &Program,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
 ) -> Result<(), Vec<Diagnostic>> {
-    if !(StdTree::new(opts).holds(key) || is_std_file(key, opts)) {
+    if !under_std(key, opts) {
         return Ok(());
     }
     let lock = match dir_of(key) {
@@ -3018,6 +3020,19 @@ fn breaks_laws(
             .map(|(line, rule)| load_error(key, key, line, rule))
             .collect()),
     }
+}
+
+/// Whether `key` is spelled `std/..` or lies under the std root, decided
+/// without allocating; [`StdTree::holds`] decides the same of a normalized key.
+fn under_std(key: &str, opts: &LoadOptions) -> bool {
+    fn segments(p: &str) -> impl Iterator<Item = &str> {
+        p.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".")
+    }
+    let starts = |root: &str| {
+        let mut k = segments(key);
+        segments(root).next().is_some() && segments(root).all(|r| k.next() == Some(r))
+    };
+    starts("std") || opts.std_root.as_deref().is_some_and(starts)
 }
 
 /// Whether this load gives each non-generic function of an imported std
