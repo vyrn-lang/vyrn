@@ -1850,18 +1850,21 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
             },
             Type::App(head, args) => {
-                let rendered: Vec<String> = args
-                    .iter()
-                    .map(|a| match a {
-                        Arg::Type(t) => say(t).to_string(),
-                        Arg::Const(n) => n.to_string(),
-                    })
-                    .collect();
-                let head = match head {
-                    Head::Decl(n) => name(n),
-                    Head::Intrinsic(k) => k.to_string(),
-                };
-                write!(f, "{head}<{}>", rendered.join(", "))
+                match head {
+                    Head::Decl(n) => f.write_str(&name(n))?,
+                    Head::Intrinsic(k) => write!(f, "{k}")?,
+                }
+                f.write_str("<")?;
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    match a {
+                        Arg::Type(t) => write!(f, "{}", say(t))?,
+                        Arg::Const(n) => write!(f, "{n}")?,
+                    }
+                }
+                f.write_str(">")
             }
             Type::Array(t) => write!(f, "Array<{}>", say(t)),
             Type::Map(k, v) => write!(f, "Map<{}, {}>", say(k), say(v)),
