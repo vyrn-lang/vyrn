@@ -19,7 +19,6 @@ dir=$(printf '%s' "${line#*-> }" | tr '\' '/')
   echo "the pin resolved to a directory with no cargo-nextest in it: $line" >&2
   exit 1
 }
-PATH="$dir:$PATH"
 # A test that builds natively does it in a scratch project, which pins
 # nothing, so the paths are read off this checkout's pin and exported.
 $vyrn update --locked wabt >/dev/null
@@ -30,6 +29,7 @@ VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')
   echo "the pins did not resolve: wasm2c='$VYRN_WASM2C' simde='$VYRN_SIMDE'" >&2
   exit 1
 }
-export PATH VYRN_WASM2C VYRN_SIMDE
+export VYRN_WASM2C VYRN_SIMDE
 # nextest runs every test binary at once; cargo test runs them in series.
-cargo nextest run --no-fail-fast --status-level fail
+# Called by path, because a Windows path in PATH splits at its drive colon.
+"$dir/cargo-nextest" nextest run --no-fail-fast --status-level fail
