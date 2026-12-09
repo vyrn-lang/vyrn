@@ -783,16 +783,6 @@ fn census() -> Vec<Row> {
             "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
             Kernel::Its,
         ),
-        // A false refusal: the `if` a short-circuit operator becomes has no
-        // site, so the placer puts no release on the edge that skips the right
-        // operand. The fix that accepts this program loses the row.
-        row(
-            "r120_a_move_in_the_right_operand_of_a_short_circuit.vyrn",
-            "every edge reaching a join holds a name alike",
-            "`xs` was moved here into `eat(..)` on one path and not on the other, and nothing \
-             releases it where the paths join",
-            Kernel::Its,
-        ),
         // A false refusal: a written `drop` releases around the holes its name
         // has anywhere in the body, not on its own path. The fix that accepts
         // this program loses the row.

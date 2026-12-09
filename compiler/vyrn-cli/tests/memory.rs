@@ -2499,6 +2499,11 @@ fn a_for_over_a_user_container_in_a_field_runs() {
     );
 }
 
+#[test]
+fn a_move_in_the_right_operand_of_a_short_circuit_runs() {
+    shape_runs_clean("a-move-in-the-right-operand-of-a-short-circuit", "1011\n");
+}
+
 /// Runs the shape `stem` of `tests/shapes/` under the free audit, and asserts
 /// it prints `want`, exits 0 and prints nothing on stderr.
 fn shape_runs_clean(stem: &str, want: &str) {

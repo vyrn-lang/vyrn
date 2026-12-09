@@ -1,0 +1,27 @@
+// a move in the right operand of a short-circuit
+// The right operand of `&&` and `||` runs on one edge only, and the other
+// edge releases what it would have taken (witness: base refused it as r120).
+// Each operator runs both edges: 1, 0, 1, 1 read as 1011.
+fn eat(xs: consume Array<String>) -> Bool {
+    return xs.length > 0
+}
+
+fn both(k: Int64) -> Int64 {
+    let xs: Array<String> = ["a".copy()]
+    if k == 1 && eat(consume xs) {
+        return 1
+    }
+    return 0
+}
+
+fn either(k: Int64) -> Int64 {
+    let xs: Array<String> = ["a".copy()]
+    if k == 1 || eat(consume xs) {
+        return 1
+    }
+    return 0
+}
+
+fn vyrnTestMain() -> Int64 {
+    return both(1) * 1000 + both(2) * 100 + either(1) * 10 + either(2)
+}

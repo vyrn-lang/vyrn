@@ -6606,12 +6606,15 @@ impl<'a> Builder<'a> {
 
     /// `a && b` as `if a { b } else { false }`, and `a || b` as
     /// `if a { true } else { b }`, storing into a `Bool` temporary on each
-    /// edge. The checker refuses any operand but `Bool`.
+    /// edge. The checker refuses any operand but `Bool`. The plan keys the
+    /// edge rows by the operator's expression `site`: the right operand may
+    /// take a name the other edge still holds.
     fn short_circuit(
         &mut self,
         op: BinOp,
         lhs: &'a Expr,
         rhs: &'a Expr,
+        site: NodeId,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
@@ -6639,16 +6642,18 @@ impl<'a> Builder<'a> {
         self.drop_since(mark, &mut taken);
         self.frame.drain -= 1;
         let decided = vec![store(Val::Lit(Lit::Bool(op == BinOp::Or)))];
-        let (then, els) = if op == BinOp::And {
+        let (mut then, mut els) = if op == BinOp::And {
             (taken, decided)
         } else {
             (decided, taken)
         };
+        self.edge_drops(site, 0, &mut then)?;
+        self.edge_drops(site, 1, &mut els)?;
         out.push(St::If {
             cond,
             then,
             els,
-            site: NodeId::NONE,
+            site,
         });
         Ok(Rhs::Val(Val::Name(res)))
     }
@@ -6688,7 +6693,7 @@ impl<'a> Builder<'a> {
             } => {
                 // `&&` and `||` are control flow: the right operand may not run.
                 if matches!(op, BinOp::And | BinOp::Or) {
-                    return self.short_circuit(*op, lhs, rhs, *line, out);
+                    return self.short_circuit(*op, lhs, rhs, e.id(), *line, out);
                 }
                 // An operator drains its operands' temporaries in both
                 // compiled backends (`binary`, `gen_binary`).
