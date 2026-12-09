@@ -1290,7 +1290,6 @@ rules! {
         fix "delete the `drop`: the block's exit releases each part still here, and not the whole";
     ReleasedWithHole { info, h }
         "{info} is released whole although a `consume` took `{h}` out of it";
-    ReleasedAround { info, h } "{info} is released around `{h}` on a path that did not take it";
     // A store releases what it displaces, and a release is no disposal of a
     // must-use value.
     StoreOverMustUse { s }
@@ -1300,17 +1299,10 @@ rules! {
     HeldAtExit { info, exit } "{info} is still held at {exit}: no release is placed for it";
     HeldAtArmEnd { info }
         "{info} is still held where its arm ends: no release is placed for it";
-    JoinMoved { s, by }
-        "`{s}` was moved here into {by} on one path and not on the other, and nothing \
-        releases it where the paths join";
-    JoinReleased { s }
-        "`{s}` is released on one path and still held on another where the paths join";
     JoinHole { info } "{info} has a `consume` hole on one edge of a join and not on another";
     LoopMoved { s, by }
         "`{s}` is consumed by {by} inside a loop, so it would be used again on the next \
         iteration";
-    LoopReleased { s }
-        "`{s}` is released inside a loop, so it would be used again on the next iteration";
     LoopBound { info } "{info} is bound inside a loop that would use it again on the next turn";
     LoopHole { s, h }
         "`{s}{h}` is consumed by `consume` inside a loop, so it would be used again on the \

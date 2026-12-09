@@ -774,7 +774,8 @@ fn census() -> Vec<Row> {
         row(
             "r118_a_value_consumed_on_one_path_inside_a_loop.vyrn",
             "a back edge finds an outside name as the loop's entry has it",
-            "`xs` is released inside a loop, so it would be used again on the next iteration",
+            "`xs` is consumed by `eat(..)` inside a loop, so it would be used again on the next \
+             iteration",
             Kernel::Its,
         ),
         row(
@@ -783,31 +784,12 @@ fn census() -> Vec<Row> {
             "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
             Kernel::Its,
         ),
-        // A false refusal: the `if` a short-circuit operator becomes has no
-        // site, so the placer puts no release on the edge that skips the right
-        // operand. The fix that accepts this program loses the row.
-        row(
-            "r120_a_move_in_the_right_operand_of_a_short_circuit.vyrn",
-            "every edge reaching a join holds a name alike",
-            "`xs` was moved here into `eat(..)` on one path and not on the other, and nothing \
-             releases it where the paths join",
-            Kernel::Its,
-        ),
-        // A false refusal: a written `drop` releases around the holes its name
-        // has anywhere in the body, not on its own path. The fix that accepts
-        // this program loses the row.
-        row(
-            "r121_a_drop_around_a_hole_another_path_took.vyrn",
-            "a release skips only the holes its name has where it runs",
-            "`p` (line 10) is released around `p.xs` on a path that did not take it",
-            Kernel::Its,
-        ),
     ]
 }
 
 /// A refusal sits where the source spells what it refuses: a must-use
 /// temporary at the call that made it, a variant at its pattern, an
-/// interpolated value at its hole.
+/// interpolated value at its hole, a name a loop binds again at the store.
 #[test]
 fn a_refusal_sits_where_its_subject_is_spelled() {
     for (file, at) in [
@@ -824,6 +806,10 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         (
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
             "12:9",
+        ),
+        (
+            "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
+            "13:9",
         ),
     ] {
         let (_, text) = refusal(file, false);

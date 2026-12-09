@@ -4046,7 +4046,11 @@ impl<'a> Builder<'a> {
                 // declares its release runs that release, which walks no hole.
                 let ty = &self.body.names[n.index()].ty;
                 let whole = self.proto.declares_release(ty).is_some();
-                out.push(St::Drop(n, Site::Node(sid), *line, whole.then(Vec::new)));
+                let row = match whole {
+                    true => Some(Vec::new()),
+                    false => self.own.placed.drops.get(&sid).cloned(),
+                };
+                out.push(St::Drop(n, Site::Node(sid), *line, row));
             }
             // An unaudited build states neither the audit hook nor its operand;
             // `p + 8` alone costs four instructions per allocation.
@@ -6606,12 +6610,15 @@ impl<'a> Builder<'a> {
 
     /// `a && b` as `if a { b } else { false }`, and `a || b` as
     /// `if a { true } else { b }`, storing into a `Bool` temporary on each
-    /// edge. The checker refuses any operand but `Bool`.
+    /// edge. The checker refuses any operand but `Bool`. The plan keys the
+    /// edge rows by the operator's expression `site`: the right operand may
+    /// take a name the other edge still holds.
     fn short_circuit(
         &mut self,
         op: BinOp,
         lhs: &'a Expr,
         rhs: &'a Expr,
+        site: NodeId,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
@@ -6639,16 +6646,18 @@ impl<'a> Builder<'a> {
         self.drop_since(mark, &mut taken);
         self.frame.drain -= 1;
         let decided = vec![store(Val::Lit(Lit::Bool(op == BinOp::Or)))];
-        let (then, els) = if op == BinOp::And {
+        let (mut then, mut els) = if op == BinOp::And {
             (taken, decided)
         } else {
             (decided, taken)
         };
+        self.edge_drops(site, 0, &mut then)?;
+        self.edge_drops(site, 1, &mut els)?;
         out.push(St::If {
             cond,
             then,
             els,
-            site: NodeId::NONE,
+            site,
         });
         Ok(Rhs::Val(Val::Name(res)))
     }
@@ -6688,7 +6697,7 @@ impl<'a> Builder<'a> {
             } => {
                 // `&&` and `||` are control flow: the right operand may not run.
                 if matches!(op, BinOp::And | BinOp::Or) {
-                    return self.short_circuit(*op, lhs, rhs, *line, out);
+                    return self.short_circuit(*op, lhs, rhs, e.id(), *line, out);
                 }
                 // An operator drains its operands' temporaries in both
                 // compiled backends (`binary`, `gen_binary`).
@@ -9982,7 +9991,9 @@ fn report(
             }
             // A sub-place row says nothing about the binding as a whole, and
             // a store row names a place that may be nobody's binding.
-            crate::kernel::MissingKind::EdgePlace { .. } | crate::kernel::MissingKind::Store => {}
+            crate::kernel::MissingKind::EdgePlace { .. }
+            | crate::kernel::MissingKind::Store
+            | crate::kernel::MissingKind::Drop => {}
         }
     }
     // Taken out and put back at the end, so `own` (whose type table holds
@@ -10255,6 +10266,12 @@ fn place_frames(
                 }
                 continue;
             }
+            if m.kind == MissingKind::Drop {
+                if own.placed.drops.insert(m.site, m.holes.clone()).is_none() {
+                    touched.insert(owner);
+                }
+                continue;
+            }
             let info = &body.names[m.name.index()];
             let kind = own.proto.release_kind(&info.ty);
             if trace {
@@ -10327,7 +10344,9 @@ fn place_frames(
                     continue;
                 }
                 MissingKind::Exit => {}
-                MissingKind::Store => unreachable!("read above, keyed by the store"),
+                MissingKind::Store | MissingKind::Drop => {
+                    unreachable!("read above, keyed by the statement")
+                }
             }
             // A field read's unnamed receiver is stated on the name
             // (`NameInfo::receiver`, `NameInfo::holes`), not as a row.
