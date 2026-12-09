@@ -1844,10 +1844,10 @@ impl<'b> Kernel<'b> {
                 };
                 return Err(self.refuse(self.here, r));
             }
-            // Every hole the row skips must be under a place that left.
-            if let Some(r) =
-                (holes.iter()).find(|r| guard!(ReleasedAround, !state.iter().any(|h| covers(h, r))))
-            {
+            // Every hole the row skips must be under a place that left. The
+            // plan gives the row this path's set; only a row the plan did
+            // not key can skip more.
+            if let Some(r) = (holes.iter()).find(|r| !state.iter().any(|h| covers(h, r))) {
                 match (self.mode, at) {
                     (Mode::Place, Some((exit, site, kind))) => self.missing.push(Missing {
                         exit,
@@ -1857,8 +1857,13 @@ impl<'b> Kernel<'b> {
                         holes: state,
                     }),
                     _ => {
-                        let (info, h) = (self.info(n), format!("{}{}", self.src(n), spell(r)));
-                        return Err(self.refuse(self.here, rule!(ReleasedAround, info, h)));
+                        let what = format!(
+                            "a release of {} around `{}{}`, which its path holds",
+                            self.info(n),
+                            self.src(n),
+                            spell(r)
+                        );
+                        return Err(self.refuse(self.here, rule!(KernelDefect, what)));
                     }
                 }
             }
@@ -3074,36 +3079,32 @@ impl<'b> Kernel<'b> {
             return Ok(());
         }
         let (oa, ob, heap) = (a.own(n), b.own(n), self.releases(n));
-        // The state that took `n` where the other still has it.
-        let took = match point {
-            Point::Join if guard!(JoinMoved, heap && (oa == Own::Gone) != (ob == Own::Gone)) => {
-                Some(if oa == Own::Gone { a } else { b })
-            }
-            Point::Back(_) if guard!(LoopMoved, oa == Own::Gone && ob != Own::Gone) => Some(a),
-            _ => None,
-        };
-        let s = self.src(n);
-        if guard!(
-            NeverDisposedEdge,
-            took.is_some() && self.body.owes(n).is_some()
-        ) {
+        // equalize releases a name one edge took on every edge that holds
+        // it, so two edges disagree only at a join the builder gave no site.
+        if matches!(point, Point::Join) && heap && (oa == Own::Gone) != (ob == Own::Gone) {
+            let what = format!("a join where {} is gone on one edge only", self.info(n));
+            return Err(self.refuse(self.here, rule!(KernelDefect, what)));
+        }
+        // A back edge that took `n` where the loop's entry still has it.
+        let took = matches!(point, Point::Back(_))
+            && guard!(LoopMoved, oa == Own::Gone && ob != Own::Gone);
+        if guard!(NeverDisposedEdge, took && self.body.owes(n).is_some()) {
             return Err(self.obligation(n, false));
         }
-        if let Some(g) = took {
-            return Err(match (g.taker(n), point) {
-                (Some((l, by, _, at)), _) if *by != By::Nothing => {
-                    let r = match point {
-                        Point::Join => rule!(JoinMoved, s, by),
-                        Point::Back(_) => rule!(LoopMoved, s, by),
-                    };
-                    Self::placed(self.refuse(*l, r), at.as_ref())
+        if took {
+            return match a.taker(n) {
+                Some((l, by, _, at)) if *by != By::Nothing => {
+                    let r = self.refuse(*l, rule!(LoopMoved, s = self.src(n), by));
+                    Err(Self::placed(r, at.as_ref()))
                 }
-                (_, Point::Join) => self.refuse(self.here, rule!(JoinReleased, s)),
-                (_, Point::Back(_)) if guard!(LoopReleased, heap) => {
-                    self.refuse(self.here, rule!(LoopReleased, s))
+                _ if !heap => Ok(()),
+                // A release inside a loop of a name from outside it is an
+                // edge release, which carries the take it repairs.
+                _ => {
+                    let what = format!("a back edge where nothing took {}", self.info(n));
+                    Err(self.refuse(self.here, rule!(KernelDefect, what)))
                 }
-                _ => return Ok(()),
-            });
+            };
         }
         let info = || self.info(n);
         match point {
@@ -3135,7 +3136,7 @@ impl<'b> Kernel<'b> {
         Err(match (point, made) {
             (Point::Join, _) => self.refuse(self.here, rule!(JoinHole, info = info())),
             (Point::Back(_), Some(h)) => {
-                let r = rule!(LoopHole, s, h = spell(h));
+                let r = rule!(LoopHole, s = self.src(n), h = spell(h));
                 let r = self.refuse(self.hole_line(a, n, h), r);
                 self.copying_hole(a, n, h, r)
             }
