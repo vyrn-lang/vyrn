@@ -1931,9 +1931,10 @@ struct Resume {
 enum Region {
     /// A region that holds no `await`: the arena's mark, which `regionExit` frees back to.
     Mark(u32),
-    /// A region that holds an `await` and has an arena of its own: the arena outside it, which
-    /// `std/task`'s `regionSwap` exchanges for the region's at each suspension and resume.
-    Own(u32),
+    /// A region that holds an `await` and has an arena of its own: the chunk and next-byte
+    /// locals of the arena outside it, which [`Fn_::region_swap`] exchanges for the region's at
+    /// each suspension and resume.
+    Own([u32; 2]),
 }
 
 /// How many awaited call rows `s` holds, itself included: the points of its subtree.
@@ -4745,13 +4746,15 @@ impl<'p> Fn_<'_, 'p> {
                 Region::Mark(mark)
             }
             (true, Some(r)) => {
-                let outer = b.local(ValType::I64);
-                b.ins(&Instruction::LocalGet(outer))
-                    .ins(&Instruction::I64Const(0))
-                    .ins(&Instruction::LocalGet(r.at))
-                    .ins(&Instruction::Select)
-                    .ins(&Instruction::Call(self.cx.task("regionSwap", 0)?))
-                    .ins(&Instruction::LocalSet(outer));
+                let outer = [b.local(ValType::I32), b.local(ValType::I32)];
+                for w in outer {
+                    b.ins(&Instruction::LocalGet(w))
+                        .ins(&Instruction::I32Const(0))
+                        .ins(&Instruction::LocalGet(r.at))
+                        .ins(&Instruction::Select)
+                        .ins(&Instruction::LocalSet(w));
+                }
+                self.region_swap(b, outer, 0)?;
                 Region::Own(outer)
             }
         };
@@ -4770,8 +4773,9 @@ impl<'p> Fn_<'_, 'p> {
             Region::Mark(mark) => b
                 .ins(&Instruction::LocalGet(mark))
                 .ins(&Instruction::Call(self.cx.rt.region_exit)),
-            Region::Own(outer) => b
-                .ins(&Instruction::LocalGet(outer))
+            Region::Own([chunk, next]) => b
+                .ins(&Instruction::LocalGet(chunk))
+                .ins(&Instruction::LocalGet(next))
                 .ins(&Instruction::Call(self.cx.task("regionClose", 0)?)),
         };
         self.region_bump(b, -1);
@@ -4786,11 +4790,21 @@ impl<'p> Fn_<'_, 'p> {
             let Region::Own(outer) = *region else {
                 return unsupported("a suspension inside a region that holds no `await`", line);
             };
-            b.ins(&Instruction::LocalGet(outer))
-                .ins(&Instruction::Call(self.cx.task("regionSwap", line)?))
-                .ins(&Instruction::LocalSet(outer));
+            self.region_swap(b, outer, line)?;
             self.region_bump(b, -1);
         }
+        Ok(())
+    }
+
+    /// Makes the arena in `outer` current and leaves the one it replaced there: `regionEnter`
+    /// reads the next byte before `std/task`'s `regionSwap` returns the chunk.
+    fn region_swap(&self, b: &mut Frame, outer: [u32; 2], line: usize) -> Result<(), String> {
+        b.ins(&Instruction::Call(self.cx.rt.region_enter))
+            .ins(&Instruction::LocalGet(outer[0]))
+            .ins(&Instruction::LocalGet(outer[1]))
+            .ins(&Instruction::Call(self.cx.task("regionSwap", line)?))
+            .ins(&Instruction::LocalSet(outer[0]))
+            .ins(&Instruction::LocalSet(outer[1]));
         Ok(())
     }
 
@@ -4986,8 +5000,9 @@ impl<'p> Fn_<'_, 'p> {
     /// A region without an `await` moves only the nesting counter, so the frame's other blocks
     /// leak; one with an arena of its own hands its chunks to the arena outside it.
     fn region_pop(&self, b: &mut Frame, region: Region) -> Result<(), String> {
-        if let Region::Own(outer) = region {
-            b.ins(&Instruction::LocalGet(outer))
+        if let Region::Own([chunk, next]) = region {
+            b.ins(&Instruction::LocalGet(chunk))
+                .ins(&Instruction::LocalGet(next))
                 .ins(&Instruction::Call(self.cx.task("regionCarry", 0)?));
         }
         self.region_bump(b, -1);

@@ -2925,7 +2925,7 @@ std/runtime.vyrn	runtime$auditExit	no, it calls `load32`	no, its effect set is t
 std/runtime.vyrn	runtime$arenaAlloc	no, it calls `panic`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$regionEnter	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	runtime$regionExit	no, it calls `load32`	no, its effect set is trap
-std/runtime.vyrn	runtime$arenaSwap	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	runtime$arenaSwap	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	runtime$strNew	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$strConcat	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$strAppend	no, it calls `load32`	no, its effect set is alloc, trap

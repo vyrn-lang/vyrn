@@ -747,29 +747,27 @@ fn releaseHeld(id: Int64) {
 
 // A `region` that holds an `await` has an arena of its own, so tasks that
 // wait inside regions never bump or free one arena out of
-// order. The emitter keeps the arena outside such a region in a local of the
-// frame and calls these by name: `regionSwap(0)` where the region opens,
-// `regionSwap` at each suspension and each resume inside it, `regionClose` at
-// its closing brace, a `break`, a `continue` and a cancellation, and
-// `regionCarry` at a `return`.
+// order. The emitter keeps the arena outside such a region in two locals of
+// the frame and calls these by name: `regionSwap(0, 0)` where the region
+// opens, `regionSwap` at each suspension and each resume inside it,
+// `regionClose` at its closing brace, a `break`, a `continue` and a
+// cancellation, and `regionCarry` at a `return`.
 
-/// Makes `other` the arena and returns the arena it replaced.
-fn regionSwap(other: Int64) -> Int64 {
-    return arenaSwap(other, false)
+/// Makes `chunk` and `next` the arena and returns the replaced arena's chunk.
+fn regionSwap(chunk: Int32, next: Int32) -> Int32 {
+    return arenaSwap(chunk, next, false)
 }
 
-/// Frees the region's arena and makes `outer` the arena again: `regionExit(0)`
-/// frees every chunk but the oldest, which the swap hands back to `free`.
-fn regionClose(outer: Int64) {
+/// Frees the region's arena and makes `chunk` and `next` the arena again:
+/// `regionExit(0)` frees every chunk but the oldest, which the swap hands
+/// back to `free`.
+fn regionClose(chunk: Int32, next: Int32) {
     regionExit(0)
-    free(Int32(arenaSwap(outer, false)))
+    free(arenaSwap(chunk, next, false))
 }
 
-/// Hands the region's chunks to `outer`, whose region frees them: a `return`
-/// carries a value out that may live in them.
-fn regionCarry(outer: Int64) {
-    let mine = arenaSwap(outer, false)
-    if mine != 0 {
-        arenaSwap(mine, true)
-    }
+/// Hands the region's chunks to the arena outside it, whose region frees
+/// them: a `return` carries a value out that may live in them.
+fn regionCarry(chunk: Int32, next: Int32) {
+    arenaSwap(chunk, next, true)
 }

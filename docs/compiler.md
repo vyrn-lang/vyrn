@@ -587,8 +587,9 @@ The module's shape:
   which forgets the running task and every wait it held and returns the host's
   id for it, so the trap ends that task alone.
 - Regions that wait: a `region` that holds a point keeps the arena outside it
-  in a local (`Region::Own`). `std/task`'s `regionSwap` exchanges the two
-  where the region opens, at each suspension inside it (`Fn_::regions_suspend`)
+  in two locals, its chunk and next byte (`Region::Own`). `Fn_::region_swap`
+  reads the next byte with `regionEnter` and `std/task`'s `regionSwap`
+  exchanges the two arenas where the region opens, at each suspension inside it (`Fn_::regions_suspend`)
   and at each resume that enters it (`Fn_::region_enter`); `regionClose` and
   `regionCarry` end it. They use `std/runtime`'s `arenaSwap`, exported only
   to `std/task`, and `regionExit` and `free`, so the emitter writes no arena
