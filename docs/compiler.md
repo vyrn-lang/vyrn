@@ -121,7 +121,8 @@ the playground serves an embedded `std/`. The loader:
   one pair;
 - takes an imported `std/` module as its interface: the load lexes and parses
   the module's interface entry (`loader::interface_parse`), its text with each
-  top-level function that has a body cut out to its newlines, a row per cut
+  top-level function that has a body and each `test` and `bench` block cut
+  out to its newlines, a row per cut
   function (its name, flags, type parameters and places), the method-form
   names the module answers to and the names a given body spells, keyed by the
   compiler's identity, the module's key and its text hash, in the generator

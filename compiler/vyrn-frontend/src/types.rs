@@ -101,8 +101,11 @@ pub fn type_key(ty: &Type) -> Option<String> {
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
 /// [`type_key`], or the name of a sized integer, a float, a vector or mask,
 /// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.
-pub fn home_key(ty: &Type) -> Option<String> {
-    (built_in_key(ty).map(str::to_string)).or_else(|| type_key(ty))
+pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
+    match built_in_key(ty) {
+        Some(k) => Some(k.into()),
+        None => type_key(ty).map(Into::into),
+    }
 }
 
 /// The [`home_key`] of a built-in type, without allocating.
