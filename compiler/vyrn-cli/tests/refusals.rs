@@ -774,7 +774,8 @@ fn census() -> Vec<Row> {
         row(
             "r118_a_value_consumed_on_one_path_inside_a_loop.vyrn",
             "a back edge finds an outside name as the loop's entry has it",
-            "`xs` is released inside a loop, so it would be used again on the next iteration",
+            "`xs` is consumed by `eat(..)` inside a loop, so it would be used again on the next \
+             iteration",
             Kernel::Its,
         ),
         row(
@@ -783,31 +784,12 @@ fn census() -> Vec<Row> {
             "`xs` (line 8) is bound inside a loop that would use it again on the next turn",
             Kernel::Its,
         ),
-        // A false refusal: the `if` a short-circuit operator becomes has no
-        // site, so the placer puts no release on the edge that skips the right
-        // operand. The fix that accepts this program loses the row.
-        row(
-            "r120_a_move_in_the_right_operand_of_a_short_circuit.vyrn",
-            "every edge reaching a join holds a name alike",
-            "`xs` was moved here into `eat(..)` on one path and not on the other, and nothing \
-             releases it where the paths join",
-            Kernel::Its,
-        ),
-        // A false refusal: a written `drop` releases around the holes its name
-        // has anywhere in the body, not on its own path. The fix that accepts
-        // this program loses the row.
-        row(
-            "r121_a_drop_around_a_hole_another_path_took.vyrn",
-            "a release skips only the holes its name has where it runs",
-            "`p` (line 10) is released around `p.xs` on a path that did not take it",
-            Kernel::Its,
-        ),
     ]
 }
 
 /// A refusal sits where the source spells what it refuses: a must-use
 /// temporary at the call that made it, a variant at its pattern, an
-/// interpolated value at its hole.
+/// interpolated value at its hole, a name a loop binds again at the store.
 #[test]
 fn a_refusal_sits_where_its_subject_is_spelled() {
     for (file, at) in [
@@ -824,6 +806,10 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         (
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
             "12:9",
+        ),
+        (
+            "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
+            "13:9",
         ),
     ] {
         let (_, text) = refusal(file, false);
@@ -3113,6 +3099,123 @@ fn std_copy(dir: &Path) -> PathBuf {
         }
     }
     std_dir
+}
+
+/// A std copy in a scratch directory whose `module` has `from` replaced by
+/// `to`, and `vyrn args..` run there with the copy as the std root: its
+/// success and standard error.
+struct EditedStd(common::Scratch, PathBuf);
+
+impl EditedStd {
+    fn new(tag: &str, module: &str, from: &str, to: &str) -> EditedStd {
+        let dir = common::scratch(tag);
+        let std_dir = std_copy(&dir);
+        let file = std_dir.join(format!("{module}.vyrn"));
+        let text = std::fs::read_to_string(&file).expect("read the std module");
+        assert_eq!(
+            text.matches(from).count(),
+            1,
+            "{module}.vyrn states `{from}` once"
+        );
+        std::fs::write(&file, text.replace(from, to)).expect("write the std module");
+        EditedStd(dir, std_dir)
+    }
+
+    fn run(&self, args: &[&str]) -> (bool, String) {
+        let out = vyrn()
+            .current_dir(&*self.0)
+            .args(args)
+            .env("VYRN_STD", &self.1)
+            .output()
+            .expect("vyrn");
+        let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+        (out.status.success(), err)
+    }
+
+    fn lock(&self) -> String {
+        std::fs::read_to_string(self.1.join("laws.lock")).expect("read laws.lock")
+    }
+}
+
+/// A std result clause that loses a conjunct `std/laws.lock` records is
+/// refused at the function.
+#[test]
+fn a_std_result_clause_may_not_weaken() {
+    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let to = ") -> Int64 where value >= 0 {";
+    let (ok, err) =
+        EditedStd::new("law-weaker", "order", from, to).run(&["check", "std/order.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/order.vyrn:166:0: `lowerBound` no longer promises `value <= xs.length`, which \
+         `laws.lock` records and a caller outside the build may rest on\n  \
+         fix: `vyrn laws accept` records the weaker law\n"
+    );
+}
+
+/// A deleted std function loses its result clause.
+#[test]
+fn a_std_function_with_a_result_clause_may_not_go() {
+    let (from, to) = ("export fn dedupSorted<", "export fn dedupSortedGone<");
+    let (ok, err) = EditedStd::new("law-gone", "order", from, to).run(&["check", "std/order.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/order.vyrn:0:0: `dedupSorted` no longer promises `strict<O>(value)`, which \
+         `laws.lock` records and a caller outside the build may rest on\n  \
+         fix: `vyrn laws accept` records the weaker law\n"
+    );
+}
+
+/// A std parameter clause that gains a conjunct is refused: a caller
+/// outside the build proved only the recorded one.
+#[test]
+fn a_std_parameter_clause_may_not_strengthen() {
+    let from = "from: Int64 where value >= 0) -> Option<Int64> {";
+    let to = "from: Int64 where value >= 0 && value < 9) -> Option<Int64> {";
+    let std = EditedStd::new("law-requires", "strpred", from, to);
+    let (ok, err) = std.run(&["check", "std/strpred.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/strpred.vyrn:80:0: `findPlain` requires `value < 9` of `from`, which `laws.lock` \
+         does not record and a caller outside the build may not prove\n  \
+         fix: `vyrn laws accept` records the stronger requirement\n"
+    );
+}
+
+/// A stronger std result clause is accepted, and `vyrn laws` records it.
+#[test]
+fn a_std_result_clause_may_strengthen() {
+    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let to = ") -> Int64 where value >= 0 && value <= xs.length && value <= xs.length + 1 {";
+    let std = EditedStd::new("law-stronger", "order", from, to);
+    let (ok, err) = std.run(&["check", "std/order.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+    let (ok, err) = std.run(&["laws"]);
+    assert!(ok, "refused:\n{err}");
+    let recorded = std.lock().contains("\t-> value <= xs.length + 1\n");
+    assert!(recorded, "not recorded");
+}
+
+/// `vyrn laws` writes nothing where a law weakens; `vyrn laws accept` does.
+#[test]
+fn only_accept_records_a_weaker_std_law() {
+    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let to = ") -> Int64 where value >= 0 {";
+    let std = EditedStd::new("law-accept", "order", from, to);
+    let before = std.lock();
+    let (ok, _) = std.run(&["laws"]);
+    assert!(!ok, "vyrn laws recorded a weaker law");
+    assert_eq!(std.lock(), before);
+    let (ok, err) = std.run(&["laws", "accept"]);
+    assert!(ok, "refused:\n{err}");
+    assert!(!std.lock().contains("value <= xs.length"), "not recorded");
+    assert!(
+        std.run(&["check", "std/order.vyrn"]).0,
+        "refused after accept"
+    );
 }
 
 /// A std module may import another whose `impl Owned` type has the name of
