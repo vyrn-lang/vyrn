@@ -248,12 +248,39 @@ impl Proved {
     /// relative to the manifest's directory, matches one. A module outside
     /// the directory (std, a remote or vendored module) is none.
     pub fn holds(&self, key: &str) -> bool {
+        self.module(key).is_some()
+    }
+
+    /// The name the [`Proved::book`] records the module `key` by, if the
+    /// globs name it: its real path relative to the manifest's directory,
+    /// without `.vyrn`.
+    pub fn module(&self, key: &str) -> Option<String> {
         if self.is_empty() {
-            return false;
+            return None;
         }
         let path = real_path(key).unwrap_or_else(|| key.replace('\\', "/"));
-        crate::audience::relative_to(&path, &self.base)
-            .is_some_and(|rel| self.globs.iter().any(|g| glob_path(g, &rel)))
+        let rel = crate::audience::relative_to(&path, &self.base)?;
+        let named = self.globs.iter().any(|g| glob_path(g, &rel));
+        named.then(|| rel.strip_suffix(".vyrn").unwrap_or(&rel).to_string())
+    }
+
+    /// The project's book of laws, its `vyrn.lock`.
+    pub fn book(&self) -> crate::laws::Book {
+        crate::laws::Book::project(&self.base)
+    }
+
+    /// The modules the globs name, each by [`Proved::module`]'s name, in
+    /// path order. The walk skips what [`glob_files`] skips.
+    pub fn modules(&self) -> Vec<(String, PathBuf)> {
+        let mut files = Vec::new();
+        glob_files(
+            Path::new(&self.base),
+            &["**", "*.vyrn"],
+            usize::MAX,
+            &mut files,
+        );
+        let named = |f: PathBuf| Some((self.module(f.to_str()?)?, f));
+        files.into_iter().filter_map(named).collect()
     }
 }
 
@@ -559,6 +586,9 @@ pub struct Lock {
     pub dirty: bool,
     /// `entries` as read: [`Lock::save`] applies only what changed since.
     loaded: BTreeMap<String, (String, String)>,
+    /// The law rows ([`crate::laws::ROW`]) as read, each with its line
+    /// break, which [`Lock::save`] keeps.
+    laws: String,
 }
 
 impl Lock {
@@ -574,9 +604,14 @@ impl Lock {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         };
+        let mut laws = String::new();
         for (i, line) in text.lines().enumerate() {
             let no = i + 1;
             if line.trim().is_empty() {
+                continue;
+            }
+            if line.starts_with(crate::laws::ROW) {
+                laws.extend([line, "\n"]);
                 continue;
             }
             let fields: Vec<&str> = line.split('\t').collect();
@@ -603,6 +638,7 @@ impl Lock {
             loaded: entries.clone(),
             entries,
             dirty: false,
+            laws,
         })
     }
 
@@ -616,7 +652,8 @@ impl Lock {
     pub fn save(&self) -> Result<(), String> {
         let dir = self.path.parent().filter(|d| !d.as_os_str().is_empty());
         let _held = lock_project_files(dir.unwrap_or(Path::new(".")))?;
-        let mut merged = Lock::load(self.path.clone())?.entries;
+        let now = Lock::load(self.path.clone())?;
+        let mut merged = now.entries;
         merged.retain(|spec, _| self.entries.contains_key(spec) || !self.loaded.contains_key(spec));
         for (spec, pin) in &self.entries {
             if self.loaded.get(spec) != Some(pin) {
@@ -638,6 +675,7 @@ impl Lock {
             }
             out.push_str(&format!("{spec}\t{url}\t{sha}\n"));
         }
+        out.push_str(&now.laws);
         write_whole(&self.path, out.as_bytes()).map_err(|e| e.to_string())
     }
 }
@@ -1180,6 +1218,19 @@ mod tests {
         lock.save().unwrap();
         let reloaded = Lock::load(path).unwrap();
         assert_eq!(lock.entries, reloaded.entries);
+    }
+
+    /// A pin's save keeps the law rows a load wrote ([`crate::laws::Book`]).
+    #[test]
+    fn a_save_keeps_the_law_rows() {
+        let path = tmp("lock-laws").join("vyrn.lock");
+        std::fs::write(&path, "law:core/m\tf\t-> value >= 0\n").unwrap();
+        let mut lock = Lock::load(path.clone()).unwrap();
+        lock.entries
+            .insert("tool:x".into(), ("u".into(), "h".into()));
+        lock.save().unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(text, "tool:x\tu\th\nlaw:core/m\tf\t-> value >= 0\n");
     }
 
     #[test]

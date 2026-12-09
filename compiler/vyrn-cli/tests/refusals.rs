@@ -3218,6 +3218,168 @@ fn only_accept_records_a_weaker_std_law() {
     );
 }
 
+/// A std module checked by its bare name from inside the std tree keeps
+/// its laws.
+#[test]
+fn a_std_module_named_from_inside_std_keeps_its_laws() {
+    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let to = ") -> Int64 where value >= 0 {";
+    let std = EditedStd::new("law-inside", "order", from, to);
+    let out = vyrn()
+        .current_dir(&std.1)
+        .args(["check", "order.vyrn"])
+        .env("VYRN_STD", &std.1)
+        .output()
+        .expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    assert!(!out.status.success(), "accepted");
+    assert!(
+        err.starts_with("order.vyrn:166:0: `lowerBound` no longer promises"),
+        "{err}"
+    );
+}
+
+/// The proved module `core/m.vyrn` of a scratch project whose manifest
+/// names `core/**` in `proved`, checked once so that `vyrn.lock` records it.
+struct Proved(common::Scratch);
+
+impl Proved {
+    const MODULE: &'static str =
+        "export fn clamp(n: Int64, hi: Int64 where value >= 0) -> Int64 where value >= 0 && value <= hi {
+    if n < 0 {
+        return 0
+    }
+    if n > hi {
+        return hi
+    }
+    return n
+}
+";
+
+    fn new(tag: &str) -> Proved {
+        let dir = common::scratch(tag);
+        std::fs::create_dir_all(dir.join("core")).expect("create core");
+        let manifest = "{ \"proved\": [\"core/**\"] }\n";
+        std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+        let p = Proved(dir);
+        p.edit("", "");
+        assert_eq!(p.check(), (true, String::new()));
+        p
+    }
+
+    /// Writes the module with `from` replaced by `to`.
+    fn edit(&self, from: &str, to: &str) {
+        let text = Proved::MODULE.replacen(from, to, 1);
+        std::fs::write(self.0.join("core/m.vyrn"), text).expect("write core/m.vyrn");
+    }
+
+    fn check(&self) -> (bool, String) {
+        let out = vyrn()
+            .current_dir(&*self.0)
+            .args(["check", "core/m.vyrn"])
+            .output()
+            .expect("vyrn");
+        let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+        (out.status.success(), err)
+    }
+
+    fn lock(&self) -> String {
+        std::fs::read_to_string(self.0.join("vyrn.lock")).expect("read vyrn.lock")
+    }
+}
+
+/// A proved module's result clause that loses a conjunct `vyrn.lock`
+/// records is refused at the function.
+#[test]
+fn a_proved_result_clause_may_not_weaken() {
+    let p = Proved::new("law-proved-weaker");
+    p.edit("value >= 0 && value <= hi {", "value >= 0 {");
+    assert_eq!(
+        p.check(),
+        (
+            false,
+            "core/m.vyrn:1:0: `clamp` no longer promises `value <= hi`, which `vyrn.lock` \
+             records and a caller outside the build may rest on\n  \
+             fix: `vyrn laws accept` records the weaker law\n"
+                .to_string()
+        )
+    );
+}
+
+/// A deleted proved function loses its result clause.
+#[test]
+fn a_proved_function_with_a_result_clause_may_not_go() {
+    let p = Proved::new("law-proved-gone");
+    p.edit("export fn clamp(", "export fn clampGone(");
+    let (ok, err) = p.check();
+    assert!(!ok, "accepted");
+    assert!(
+        err.starts_with(
+            "core/m.vyrn:0:0: `clamp` no longer promises `value >= 0`, which `vyrn.lock` records"
+        ),
+        "{err}"
+    );
+}
+
+/// A proved module's parameter clause that gains a conjunct is refused.
+#[test]
+fn a_proved_parameter_clause_may_not_strengthen() {
+    let p = Proved::new("law-proved-requires");
+    p.edit(
+        "hi: Int64 where value >= 0)",
+        "hi: Int64 where value >= 0 && value < 9)",
+    );
+    assert_eq!(
+        p.check(),
+        (
+            false,
+            "core/m.vyrn:1:0: `clamp` requires `value < 9` of `hi`, which `vyrn.lock` does not \
+             record and a caller outside the build may not prove\n  \
+             fix: `vyrn laws accept` records the stronger requirement\n"
+                .to_string()
+        )
+    );
+}
+
+/// A stronger proved result clause is accepted and `vyrn.lock` records it,
+/// so that only `vyrn laws accept` takes it back.
+#[test]
+fn a_proved_result_clause_strengthens_and_the_lock_follows() {
+    let p = Proved::new("law-proved-stronger");
+    let row = "law:core/m\tclamp\thi: value >= 0\t-> value >= 0\t-> value <= hi\n";
+    assert_eq!(p.lock(), row);
+    p.edit("value <= hi {", "value <= hi && value <= hi + 1 {");
+    assert_eq!(p.check(), (true, String::new()));
+    assert!(p.lock().contains("\t-> value <= hi + 1\n"), "not recorded");
+    p.edit("", "");
+    assert!(!p.check().0, "a recorded result conjunct was lost");
+    let out = vyrn()
+        .current_dir(&*p.0)
+        .args(["laws", "accept"])
+        .output()
+        .expect("vyrn");
+    assert!(out.status.success());
+    assert_eq!(p.lock(), row);
+}
+
+/// A module the `proved` key does not name, and a project with no `proved`
+/// key, read and write no lock.
+#[test]
+fn an_unproved_module_writes_no_lock() {
+    for manifest in ["{ \"proved\": [\"core/**\"] }\n", "{}\n"] {
+        let dir = common::scratch("law-unproved");
+        std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+        std::fs::write(dir.join("m.vyrn"), Proved::MODULE).expect("write m.vyrn");
+        let out = vyrn()
+            .current_dir(&*dir)
+            .args(["check", "m.vyrn"])
+            .output()
+            .expect("vyrn");
+        assert!(out.status.success());
+        assert!(!dir.join("vyrn.lock").exists(), "{manifest}");
+    }
+}
+
 /// A std module may import another whose `impl Owned` type has the name of
 /// one of its own types: the importer links the method under a renamed type,
 /// and reads its stored row by the name its module wrote.
