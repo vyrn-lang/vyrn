@@ -124,8 +124,8 @@ the playground serves an embedded `std/`. The loader:
   top-level function that has a body cut out to its newlines, a row per cut
   function (its name, flags, type parameters and places), the method-form
   names the module answers to and the names a given body spells, keyed by the
-  compiler's identity, the module's key and its text hash, in the generator
-  cache's directory. Under `vyrn
+  module's key and its text hash, in the build's directory of the generator
+  cache. Under `vyrn
   check` (`loader::std_given`) each non-generic function's body is
   `ast::Body::Given`, unparsed and untyped, and its module's stored row stands
   for it (below). A body that names its module's mutable state is given only
