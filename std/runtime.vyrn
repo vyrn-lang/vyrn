@@ -183,10 +183,10 @@ export fn regexRun(s: Int32, table: Int32, start: Int32, accept: Int32) -> Bool 
 // which is an empty state for each, so nothing initializes them. A freed
 // block's list link lives in its payload.
 //
-// `free` silently ignores a pointer below `heapBase()` (a literal's data
-// segment, an unspilled `SmallArray`'s null) and a header class outside 3-115.
-// Both leak rather than corrupt. An arena block carries class 0, so `free`
-// ignores it and only `regionExit` reclaims it.
+// `free` silently ignores a null pointer (an unspilled `SmallArray`, an empty
+// buffer) and a header class outside 3-115. Both leak rather than corrupt. An
+// arena block carries class 0, so `free` ignores it and only `regionExit`
+// reclaims it; a literal in the data segment carries class 0 too.
 //
 // The request is an `Int64` because callers compute `count * stride` from an
 // `Int64` length, and an `Int32` product would wrap. The width check comes
@@ -238,8 +238,7 @@ export fn malloc(n: Int64) -> Int32 {
 
 /// `free`: pushes `p`'s block on its class's list. See the refusals above.
 export fn free(p: Int32) {
-    let base = heapBase()
-    if UInt32(p) < UInt32(base) {
+    if p == 0 {
         return
     }
     let cls = Int32(load32(p - 8))
@@ -247,7 +246,7 @@ export fn free(p: Int32) {
         return
     }
     auditDeath(p, cls)
-    let h = base + (cls << 2)
+    let h = heapBase() + (cls << 2)
     store32(p, load32(h))
     store32(h, UInt32(p))
 }

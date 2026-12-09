@@ -32,8 +32,8 @@
 //!   element hole is `.[]`, any index.
 //! - Static: a name bound to a literal releases nothing until a store gives it
 //!   a value; a loop that stores is judged again from that state. A literal
-//!   lives in the data segment with an all-ones `cap`, and `free` ignores any
-//!   address below `heapBase()`.
+//!   lives in the data segment with an all-ones `cap`, behind a block header
+//!   of class 0, which `free` ignores.
 //! - Borrows: a name the body does not own whose type owns heap. A read out of
 //!   a place is an alias of it: a take of the alias is refused (the place owns
 //!   the buffer), and a write to the place, including a `modify` argument, ends

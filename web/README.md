@@ -120,7 +120,7 @@ here too, after decoding: a return is owned, and an `export extern fn` that
 hands back something it does not own fails to compile: it may not return module state, may not return a projection, and may
 not declare a `consume` String parameter. Each refusal names `.copy()`. A String
 literal is the one pointer an export may return that is not heap, and it needs
-no rule — it carries `cap = 0` and sits below `HEAP_BASE`, which `__vyrn_free`
+no rule: it sits behind a block header of class 0, which `__vyrn_free`
 ignores. `vyrn` exports `__vyrn_malloc` and `__vyrn_free` whenever an
 `export extern fn` takes OR returns a String.
 
