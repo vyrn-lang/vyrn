@@ -218,6 +218,34 @@ fn grown(xs: modify Array<Int64>) -> Int64 {
     assert_eq!(verdicts(&bare, "grown"), ["check array-index"]);
 }
 
+/// A callee that only pops its `modify` argument keeps the caller's upper
+/// bounds on its length: `ys[xs.length - 1]` after the call runs no check.
+/// A callee that also pushes moves the length either way, and the check
+/// stays and traps.
+#[test]
+fn a_callee_that_only_shrinks_keeps_the_upper_bounds() {
+    let src = "fn shrink(xs: modify Array<Int64>) {
+    while xs.length > 2 {
+        let _ = xs.pop()
+    }
+}
+fn last(xs: modify Array<Int64>, ys: Array<Int64>) -> Int64 {
+    if xs.length <= ys.length {
+        shrink(xs)
+        if xs.length > 0 {
+            return ys[xs.length - 1]
+        }
+    }
+    return 0
+}
+";
+    assert_eq!(verdicts(src, "last"), ["proved array-index"]);
+    let both = src.replace("}\n}\nfn last", "}\n    xs.push(0)\n}\nfn last");
+    let calls = "    let mut a: Array<Int64> = [1, 2]\n    print(last(a, [7, 8]).toString())";
+    let (err, _) = oracle(&both, calls, "last");
+    assert!(err.contains("array index 2 out of bounds"), "{err}");
+}
+
 /// A clause over `old(e)` that the body cannot prove runs at the return,
 /// over the value bound where the body starts.
 #[test]

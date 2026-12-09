@@ -992,12 +992,15 @@ fn forward(
 
 /// How a call may move a slot of a `modify` argument: a record's array or
 /// String field's length or integer field's value, or an array's or String's
-/// length. Ordered from the least change up, so a join is `max`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// length. `Keeps` is the least and `Any` the greatest; `Grows` and `Shrinks`
+/// join to `Any`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moves {
     Keeps,
     /// The length never falls.
     Grows,
+    /// The length never rises.
+    Shrinks,
     Any,
 }
 
@@ -1007,6 +1010,15 @@ impl Moves {
         match map {
             ShapeMap::Copies(0) | ShapeMap::Writes(_) => Moves::Keeps,
             ShapeMap::Pushes(_) | ShapeMap::Appends(_) => Moves::Grows,
+            ShapeMap::DropsLast | ShapeMap::SwapsOut(_) | ShapeMap::Empties => Moves::Shrinks,
+            ShapeMap::Copies(_) | ShapeMap::Unknown => Moves::Any,
+        }
+    }
+
+    fn join(self, m: Moves) -> Moves {
+        match (self, m) {
+            (a, b) if a == b => a,
+            (Moves::Keeps, x) | (x, Moves::Keeps) => x,
             _ => Moves::Any,
         }
     }
@@ -1196,10 +1208,10 @@ fn frame<'o>(
     };
     let record = fields.is_some();
     let raise = |out: &mut [Moves], h: Hit, m: Moves| match (h, record) {
-        (Hit::Slot(i), _) => out[i] = out[i].max(m),
+        (Hit::Slot(i), _) => out[i] = out[i].join(m),
         // A record replaced whole moves every slot.
         (Hit::Whole, true) => out.fill(Moves::Any),
-        (Hit::Whole, false) => out[0] = out[0].max(m),
+        (Hit::Whole, false) => out[0] = out[0].join(m),
         (Hit::Inside, _) => {}
     };
     let mut takers: Vec<Name> = Vec::new();
@@ -1261,7 +1273,7 @@ fn frame<'o>(
                             match callee(rhs, i).filter(|t| t.len() == out.len()) {
                                 Some(theirs) => {
                                     for (o, t) in out.iter_mut().zip(theirs) {
-                                        *o = (*o).max(*t);
+                                        *o = o.join(*t);
                                     }
                                     continue;
                                 }
@@ -6422,7 +6434,7 @@ impl<'a> Walk<'a> {
                 if t.is_length() {
                     st.assume(&Lin::of(t), self.src(Premise::Ensures(Some(g))));
                 }
-                st.shift(t, lo, hi);
+                st.shift(t, Some(lo), hi);
                 st.fresh.remove(&n);
                 if let Some(l) = self.loops.last_mut() {
                     l.seen.resized.insert(n);
@@ -6437,7 +6449,7 @@ impl<'a> Walk<'a> {
                     let old = Lin::of(*t);
                     match (lo.sub(&old), hi.sub(&old)) {
                         (Some(a), Some(b)) if a.is_const() && b.is_const() => {
-                            st.shift(*t, a.c, Some(b.c))
+                            st.shift(*t, Some(a.c), Some(b.c))
                         }
                         _ => self.resize(st, n),
                     }
@@ -6963,7 +6975,8 @@ impl<'a> Walk<'a> {
 
     /// Moves the slots of `n`, a whole `modify` argument, as the callee's
     /// frame states ([`frames`]): a kept slot keeps its facts, one that grows
-    /// keeps those that bound it from below, and any other forgets them. A
+    /// keeps those that bound it from below, one that shrinks those that
+    /// bound it from above, and any other forgets them. A
     /// field term of a class of equal lengths moves as its fields' join.
     fn frame(&mut self, st: &mut State, n: Name, frame: &Frame) {
         let moves = frame.moves.as_slice();
@@ -6979,7 +6992,7 @@ impl<'a> Walk<'a> {
             (fs.iter().zip(moves))
                 .filter(|(f, _)| self.col(n, &f.name).is_some_and(|(_, l)| l == i))
                 .map(|(_, m)| *m)
-                .max()
+                .reduce(Moves::join)
                 .unwrap_or(Moves::Any)
         };
         let mut moved = false;
@@ -6994,7 +7007,8 @@ impl<'a> Walk<'a> {
             };
             match m {
                 Moves::Keeps => {}
-                Moves::Grows => st.shift(t, 0, None),
+                Moves::Grows => st.shift(t, Some(0), None),
+                Moves::Shrinks => st.shift(t, None, Some(0)),
                 Moves::Any => st.forget(t),
             }
             moved |= m != Moves::Keeps;

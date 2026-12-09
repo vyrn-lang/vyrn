@@ -38,7 +38,7 @@ export intrinsic fn memorySize() -> Int32
 /// engine refuses.
 export intrinsic fn grow(delta: Int32) -> Int32 effects alloc
 
-/// The `HEAP_BASE` global: where the data segment ends and the heap begins.
+/// The heap's first byte, `STATICS_LIMIT` in every module, above the data segment.
 export intrinsic fn heapBase() -> Int32
 
 /// The `SITE` global: the source row a profile build last entered, counted
