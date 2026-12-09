@@ -253,10 +253,11 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 
 /// Gives a parameter bounded by a refined integer type, as `N: Positive`
 /// with `type Positive = UInt32 where value >= 1`, the kind of that type.
-/// A function's parser read each `N` as a type argument, so this writes it
-/// as the constant `N`; a declaration's parser read it as a constant. A
-/// function's parameter with another bound keeps it as a protocol; a type
-/// declaration's keeps `Kind::Type`, for the check's `KindNotInteger`.
+/// A function's or an impl's parser read each `N` as a type argument, so
+/// this writes it as the constant `N`; a declaration's parser read it as a
+/// constant. A function's or an impl's parameter with another bound keeps
+/// it as a protocol; a type declaration's keeps `Kind::Type`, for the
+/// check's `KindNotInteger`.
 pub fn refine_kinds(program: &mut Program) {
     let kinds: HashMap<String, Kind> = (program.type_decls.iter())
         .filter(|d| d.predicate.is_some() && d.type_params.is_empty())
@@ -269,25 +270,39 @@ pub fn refine_kinds(program: &mut Program) {
     for d in &mut program.type_decls {
         refine(&mut d.type_params, &kinds, |tp| tp.refined.clone());
     }
+    for i in &mut program.impls {
+        let named = bounded(&mut i.type_params, &mut i.type_bounds, &kinds);
+        crate::types::walk_type_mut(&mut i.ty, &mut |t| applied(t, &named));
+    }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
-        let bounds = &f.type_bounds;
-        let named = refine(&mut f.type_params, &kinds, |tp| {
-            match bounds.get(&tp.name).map(Vec::as_slice) {
-                Some([one]) => Some(one.clone()),
-                _ => None,
-            }
-        });
+        let named = bounded(&mut f.type_params, &mut f.type_bounds, &kinds);
         if named.is_empty() {
             continue;
         }
-        f.type_bounds.retain(|n, _| !named.contains(n));
         let mut sites = Sites {
             ty: &mut |t, _| applied(t, &named),
             args: Some(&mut |args| const_args(args, &named)),
         };
         sites.function(f);
     }
+}
+
+/// [`refine`] on the parameters of a function or an impl whose one bound
+/// in `bounds` is a refined integer type, which leaves `bounds`.
+fn bounded(
+    tps: &mut [TypeParam],
+    bounds: &mut HashMap<String, Vec<String>>,
+    kinds: &HashMap<String, Kind>,
+) -> HashSet<String> {
+    let named = refine(tps, kinds, |tp| {
+        match bounds.get(&tp.name).map(Vec::as_slice) {
+            Some([one]) => Some(one.clone()),
+            _ => None,
+        }
+    });
+    bounds.retain(|n, _| !named.contains(n));
+    named
 }
 
 /// Gives each type parameter of `tps` whose `bound` names a refined

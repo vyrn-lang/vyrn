@@ -334,6 +334,7 @@ compiler/vyrn-cli/tests/check/accepts_modify_with_mut_argument.vyrn	0	cbf29ce484
 compiler/vyrn-cli/tests/check/accepts_option_and_match.vyrn	0	cbf29ce484222325	20	15	ff8001359b2f5bce
 compiler/vyrn-cli/tests/check/accepts_predicated_named_record_itself.vyrn	0	cbf29ce484222325	20	19	24966a364c814e40
 compiler/vyrn-cli/tests/check/accepts_refined_const_kinds.vyrn	0	cbf29ce484222325	20	19	00a002113c772064
+compiler/vyrn-cli/tests/check/accepts_refined_const_kinds_in_impls.vyrn	0	cbf29ce484222325	20	17	279a8b16d28b48bb
 compiler/vyrn-cli/tests/check/accepts_region_with_nonheap_result.vyrn	0	cbf29ce484222325	20	14	286132f92bdb81da
 compiler/vyrn-cli/tests/check/accepts_result_and_question_mark.vyrn	0	cbf29ce484222325	20	19	f7b36fb276e616c7
 compiler/vyrn-cli/tests/check/accepts_strings.vyrn	0	cbf29ce484222325	20	12	0631c0c821b46cfc
