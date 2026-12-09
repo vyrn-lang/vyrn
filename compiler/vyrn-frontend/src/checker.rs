@@ -4756,7 +4756,7 @@ impl<'a> Checker<'a> {
                 // otherwise it is a fixed-size `Array<T, N>`.
                 let (elem_expected, growable) = match expected {
                     Some(Type::Array(t)) => (Some((**t).clone()), true),
-                    Some(t) => (t.as_inline().map(|(_, e, _)| e.clone()), false),
+                    Some(t) => (t.as_intrinsic().map(|(_, e, _)| e.clone()), false),
                     None => (None, false),
                 };
                 let first = self.expr(&elems[0], scope, elem_expected.as_ref(), fn_ret)?;
@@ -6158,15 +6158,19 @@ impl<'a> Checker<'a> {
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
             // a `SmallArray<T, N>` binding.
             let base = self.base(&at);
-            let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, base.as_inline())
-            {
+            let at_n = base.as_intrinsic();
+            let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, at_n) {
                 (Type::Array(inner), _) => {
                     ((**inner).clone(), Box::new(|e| Type::Array(Box::new(e))))
                 }
-                (_, Some((Intrinsic::SmallArray, inner, n))) => (
-                    inner.clone(),
-                    Box::new(move |e| Type::inline(Intrinsic::SmallArray, e, n)),
-                ),
+                (_, Some((k @ Intrinsic::SmallArray, inner, n))) => {
+                    let n = Arg::Const(n.clone());
+                    let head = Head::Intrinsic(k);
+                    (
+                        inner.clone(),
+                        Box::new(move |e| Type::App(head.clone(), vec![Arg::Type(e), n.clone()])),
+                    )
+                }
                 (other, _) => {
                     // A receiver built from a refused value (`[x]`, `x` typed
                     // `Err`) was refused where it was built.
@@ -6288,7 +6292,7 @@ impl<'a> Checker<'a> {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             let elem = match self.base(&at) {
                 Type::Err => return Ok(Type::Err),
-                other => match other.as_inline() {
+                other => match other.as_intrinsic() {
                     Some((Intrinsic::SmallArray, e, _)) => e.clone(),
                     _ => return Err(cerr!(line, ToArrayReceiver, other)),
                 },
@@ -6497,7 +6501,7 @@ impl<'a> Checker<'a> {
             match self.base(&a) {
                 Type::Array(inner) => return Ok(Type::Array(inner)),
                 Type::Err => return Ok(Type::Err),
-                other => match other.as_inline() {
+                other => match other.as_intrinsic() {
                     Some((Intrinsic::ArrayN, e, _)) => return Ok(Type::Array(Box::new(e.clone()))),
                     _ => return Err(cerr!(line, ListType, other)),
                 },
