@@ -6853,7 +6853,14 @@ impl<'a> Builder<'a> {
                 type_args: _,
                 id: _,
             } if builtin_row(name, false) == Some(&Spec::Traps) => {
-                let r = self.call(name, args, *line, self.produced(e), None, out)?;
+                let mut r = self.call(name, args, *line, self.produced(e), None, out)?;
+                // The loader stamps the file alone, so a body's recheck key
+                // holds no absolute line; the site's line is the call's.
+                if let Rhs::Call { args, .. } = &mut r {
+                    if let [_, (Arg::Val(Val::Lit(Lit::Str(at))), _)] = &mut args[..] {
+                        *at = format!("{at}:{line}");
+                    }
+                }
                 out.push(St::Do {
                     rhs: r,
                     line: *line,
