@@ -45,11 +45,11 @@ use vyrn_lower::core::Spec;
 use vyrn_frontend::prelude::layouts::{array, map, small_array, string};
 use vyrn_frontend::prelude::LayoutPart;
 
-use crate::layout::{self, Layout, Shape};
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
     STATICS_LIMIT,
 };
+use vyrn_frontend::layout::{self, Layout, Shape};
 
 /// Refuses a construct this backend cannot lower, naming it and its line. One message shape for
 /// every gap, because the ladder groups blockers by the text after the colon.
@@ -1203,7 +1203,7 @@ impl MapKey {
     /// The bytes one entry of the key column takes.
     fn stride(self) -> i32 {
         match self {
-            MapKey::Str => 4,
+            MapKey::Str => layout::PTR_BYTES as i32,
             MapKey::I64 => 8,
             MapKey::Pack(n) => n as i32,
         }
@@ -1397,7 +1397,7 @@ struct Dispatch {
 }
 
 /// One release, one copy and one hold function per type, so a drop site emits a call.
-/// Every step of the walk is a byte offset from [`crate::layout`], so the walk lives here.
+/// Every step of the walk is a byte offset from [`layout`], so the walk lives here.
 #[derive(Clone, Default)]
 struct Shapes {
     /// Each body's function index, key and line, found by a linear scan: a module has tens of
@@ -2095,7 +2095,7 @@ impl<'a> Cx<'a> {
 
     /// The machine shape of `ty`.
     fn shape(&self, ty: &Type) -> Shape {
-        crate::shape_of(&self.sub(ty), &self.types)
+        layout::shape_of(&self.sub(ty), &self.types)
     }
 
     /// The layout of `ty`, or the refusal of a shape past 4 GB.
@@ -2104,7 +2104,7 @@ impl<'a> Cx<'a> {
         if let Some(l) = self.cached(&ty, |c| &c.layouts) {
             return Ok(l);
         }
-        let l = crate::shape_of(&ty, &self.types)
+        let l = layout::shape_of(&ty, &self.types)
             .layout()
             .map_err(|e| format!("direct backend: layout of `{ty}` at line {line}: {e}"))?;
         let l = Arc::new(l);
@@ -2126,7 +2126,7 @@ impl<'a> Cx<'a> {
 
     /// The slots a payload of type `ty` rides in.
     fn words(&self, ty: &Type) -> usize {
-        crate::payload_words_of(&self.sub(ty), &self.types)
+        layout::payload_words(&self.sub(ty), &self.types)
     }
 
     /// The aggregate member index the `i`th payload of a variant starts at
@@ -2157,11 +2157,11 @@ impl<'a> Cx<'a> {
     /// and `UInt8` share the leaf `I8`.
     fn load(&self, ty: &Type, off: u32) -> Instruction<'static> {
         let signed = Num::of(&self.resolve(ty)).is_some_and(|n| n.signed);
-        self.leaf(ty).load(off, signed)
+        wasm::load(self.leaf(ty), off, signed)
     }
 
     fn store(&self, ty: &Type, off: u32) -> Instruction<'static> {
-        self.leaf(ty).store(off)
+        wasm::store(self.leaf(ty), off)
     }
 
     /// Returns the signature of a body discovered during emission, reserving its function index
@@ -2305,7 +2305,7 @@ impl<'a> Cx<'a> {
         }
         let r = match self.shape(ty) {
             Shape::Void => Repr::Unit,
-            Shape::Leaf(l) => Repr::Scalar(l.val_type()),
+            Shape::Leaf(l) => Repr::Scalar(wasm::val_type(l)),
             Shape::Struct(_) | Shape::Array(..) => Repr::Agg(self.layout(ty, line)?),
         };
         (self.caches.borrow_mut().reprs).insert(key.into_owned(), r.clone());
@@ -2417,7 +2417,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// The fields of the record `ty` in memory order ([`crate::in_layout_order`]), once per
+    /// The fields of the record `ty` in memory order ([`layout::in_layout_order`]), once per
     /// substituted type: field `i` sits at `layout.fields[i]`.
     fn fields(&self, ty: &Type) -> Option<Arc<[Field]>> {
         let ty = self.sub(ty);
@@ -2425,7 +2425,7 @@ impl<'a> Cx<'a> {
             return fs;
         }
         let fs = ftypes::record_fields(&ty, &self.types).map(|fields| {
-            let order = crate::in_layout_order(&fields, &self.types);
+            let order = layout::in_layout_order(&fields, &self.types);
             order.into_iter().map(|(f, _)| f.clone()).collect()
         });
         (self.caches.borrow_mut().members).insert(ty.into_owned(), fs.clone());
@@ -3899,8 +3899,8 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
         // operand stack.
         let handed = matches!((&dsig.ret, &tsig.ret), (Ret::Words(a), Ret::Words(t)) if a == t)
             && matches!(
-                crate::coerce_plan(&cx.sub(&tsig.ret_ty), &cx.sub(ret), &cx.types),
-                crate::Rung::Identity | crate::Rung::FnRetag
+                layout::coerce_plan(&cx.sub(&tsig.ret_ty), &cx.sub(ret), &cx.types),
+                layout::Rung::Identity | layout::Rung::FnRetag
             );
         f.words_wanted = handed;
         // Each value crosses at the target's parameter type, as an argument
@@ -4002,8 +4002,8 @@ fn dispatch_resumable(
     let (_, mut dr) = cx.wasm_sig(dsig, 0)?;
     (tr.pop(), dr.pop());
     let same = matches!(
-        crate::coerce_plan(&cx.sub(&tsig.ret_ty), &cx.sub(ret), &cx.types),
-        crate::Rung::Identity | crate::Rung::FnRetag
+        layout::coerce_plan(&cx.sub(&tsig.ret_ty), &cx.sub(ret), &cx.types),
+        layout::Rung::Identity | layout::Rung::FnRetag
     ) && tr == dr
         && tsig.ret.out().map(|l| l.size) == dsig.ret.out().map(|l| l.size);
     let dropped = dr.is_empty() && dsig.ret.out().is_none() && tsig.ret.out().is_none();
@@ -5185,7 +5185,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok((l.fields[i], fs[i].ty.clone()))
     }
 
-    /// Converts the value on the stack from `from` to `to` by the rung [`crate::coerce_plan`]
+    /// Converts the value on the stack from `from` to `to` by the rung [`layout::coerce_plan`]
     /// picks. Every flow site reaches here: a typed `let`, an assignment, a field or element
     /// store, a call argument, a return, a join arm, an enum payload. The plan owns the rung
     /// order; this is one arm per rung.
@@ -5200,13 +5200,13 @@ impl<'p> Fn_<'_, 'p> {
         // Substituted, not resolved: a declared name must survive to the plan, but a `Param`
         // must not, or `T = Age` would silently skip `Age`'s validation.
         let (from, to) = (&self.cx.sub(from), &self.cx.sub(to));
-        let rung = crate::coerce_plan(from, to, &self.cx.types);
+        let rung = layout::coerce_plan(from, to, &self.cx.types);
         crate::observe::note_rung(from, to, rung);
         match rung {
             // A `Never` comes from a `panic` that ended in `unreachable`; the polymorphic stack
             // satisfies `to`.
-            crate::Rung::Never => Ok(()),
-            crate::Rung::Validate => {
+            layout::Rung::Never => Ok(()),
+            layout::Rung::Validate => {
                 let Some(decl) = crate::validation_required(from, to, &self.cx.types).cloned()
                 else {
                     return Err(crate::plan_disagrees(from, to, rung));
@@ -5217,7 +5217,7 @@ impl<'p> Fn_<'_, 'p> {
                 self.emit_validation(b, &decl, line)
             }
             // Widening reads the source's signedness; narrowing renormalizes into the target's.
-            crate::Rung::Resize => {
+            layout::Rung::Resize => {
                 let (Some(f), Some(t)) = (
                     Num::of(&self.cx.resolve(from)),
                     Num::of(&self.cx.resolve(to)),
@@ -5242,7 +5242,7 @@ impl<'p> Fn_<'_, 'p> {
             // because plain `trunc` traps out of range and the interpreter saturates (Rust `as`).
             // Float to a sized int saturates to 64 bits and then narrows, as the interpreter
             // does: `Int8(1e10)` is 0 that way and -1 through an `i32`.
-            crate::Rung::FloatCross => {
+            layout::Rung::FloatCross => {
                 let (fr, tr) = (self.cx.resolve(from), self.cx.resolve(to));
                 let flt = |t: &Type| match t {
                     Type::Float => Some(true),
@@ -5285,9 +5285,9 @@ impl<'p> Fn_<'_, 'p> {
                 }
             }
             // Every `fn` spelling shares the `{ i64, i64 }` shape.
-            crate::Rung::FnRetag => Ok(()),
+            layout::Rung::FnRetag => Ok(()),
             // Only a pair whose elements share a shape lowers here.
-            crate::Rung::Elementwise => {
+            layout::Rung::Elementwise => {
                 if self.cx.shape(from) == self.cx.shape(to) {
                     return Ok(());
                 }
@@ -5297,7 +5297,7 @@ impl<'p> Fn_<'_, 'p> {
                 )
             }
             // A fixed `[N x T]` literal into an `Array<T>`, the growable triple.
-            crate::Rung::Heapify => {
+            layout::Rung::Heapify => {
                 let from_ty = self.cx.resolve(from);
                 let Some((Intrinsic::ArrayN, inner, n)) = from_ty.as_inline() else {
                     return Err(crate::plan_disagrees(from, to, rung));
@@ -5306,7 +5306,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             // A literal into a `SmallArray<T, N>` stays inline, with `cap` set to `N` as the
             // state discriminant. The checker proved `len <= N`.
-            crate::Rung::Inline => {
+            layout::Rung::Inline => {
                 let (from_ty, to_ty) = (self.cx.resolve(from), self.cx.resolve(to));
                 let (Some((Intrinsic::ArrayN, inner, len)), Some((Intrinsic::SmallArray, _, n))) =
                     (from_ty.as_inline(), to_ty.as_inline())
@@ -5315,10 +5315,10 @@ impl<'p> Fn_<'_, 'p> {
                 };
                 self.sa_from_fixed(b, inner, len, to, n, line)
             }
-            crate::Rung::Identity => Ok(()),
+            layout::Rung::Identity => Ok(()),
             // Record width subtyping. A rebuild rather than a prefix copy, because the two
             // field orders need not agree.
-            crate::Rung::Rebuild => {
+            layout::Rung::Rebuild => {
                 let (got, want) = (from, to);
                 let (Some(ff), Some(tf)) = (self.cx.fields(got), self.cx.fields(want)) else {
                     return Err(crate::plan_disagrees(from, to, rung));
@@ -5364,7 +5364,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             // Two shapes of one sum. The tag is at offset 0 and the slots follow,
             // so the shared bytes are a prefix: zero the destination, then copy the prefix.
-            crate::Rung::Reshape => {
+            layout::Rung::Reshape => {
                 let src = self.scratch(b, ValType::I32, 0);
                 b.ins(&Instruction::LocalSet(src));
                 let Repr::Agg(dl) = self.cx.repr(to, line)? else {
@@ -5382,7 +5382,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.slot(off);
                 Ok(())
             }
-            crate::Rung::Refuse => {
+            layout::Rung::Refuse => {
                 unsupported(&format!("a conversion from `{from}` to `{to}`"), line)
             }
         }
@@ -16328,12 +16328,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
         handed[n.index()]
     }
 
-    /// Whether a value of `from` is one of `to` with no instruction ([`crate::coerce_plan`]):
+    /// Whether a value of `from` is one of `to` with no instruction ([`layout::coerce_plan`]):
     /// an alias's type, or a function type under another spelling.
     fn core_as_is(&self, from: &Type, to: &Type) -> bool {
         matches!(
-            crate::coerce_plan(&self.cx.sub(from), &self.cx.sub(to), &self.cx.types),
-            crate::Rung::Identity | crate::Rung::FnRetag
+            layout::coerce_plan(&self.cx.sub(from), &self.cx.sub(to), &self.cx.types),
+            layout::Rung::Identity | layout::Rung::FnRetag
         )
     }
 

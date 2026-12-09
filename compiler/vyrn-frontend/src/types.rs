@@ -1678,37 +1678,6 @@ pub fn resolved<'a>(ty: &'a Type, types: &'a dyn Decls) -> Cow<'a, Type> {
     resolve_d(ty, types, 0)
 }
 
-/// How many `i64` slots a payload of type `t` rides in inside a sum: two for a stored `fn`, a `lazy` and a record of two words,
-/// one for anything else, boxed if wider. Structural rather than asking the
-/// LLVM shape, which would loop on `type R = { a: Int64, b: Option<R> }`.
-pub fn payload_words(ty: &Type, types: &dyn Decls) -> usize {
-    let word = |t: &Type| matches!(*resolved(t, types), Type::Int | Type::IntN { bits: 64, .. });
-    match &*resolved(ty, types) {
-        Type::Fn(..) | Type::Lazy(_) => 2,
-        Type::Record(fs) if fs.len() == 2 && fs.iter().all(|f| word(&f.ty)) => 2,
-        _ => 1,
-    }
-}
-
-/// Whether a sum payload of type `t` travels boxed, so the sum owns a heap
-/// block per live payload. `Code` answers boxed although the emitter puts it
-/// in the word: a release row that frees nothing.
-pub fn payload_boxed(ty: &Type, types: &dyn Decls) -> bool {
-    if payload_words(ty, types) == 2 {
-        return false;
-    }
-    !matches!(
-        *resolved(ty, types),
-        Type::Int
-            | Type::IntN { bits: 64, .. }
-            | Type::Bool
-            | Type::Str
-            | Type::Unit
-            | Type::Never
-            | Type::Param(_)
-    )
-}
-
 /// The fields of `ty` if it resolves to a record.
 pub fn record_fields<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, [Field]>> {
     match resolved(ty, types) {
