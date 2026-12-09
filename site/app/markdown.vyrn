@@ -5,7 +5,6 @@
 /// own `h1`.
 import { ghBlob, ghRaw } from "./github"
 import { escapeHtml } from "./code"
-import { startsWith, contains } from "std/strpred"
 import { assertEq } from "std/assert"
 
 /// Returns `md` as HTML. `dir` is the README's directory from the repository
@@ -17,7 +16,7 @@ export fn markdownHtml(md: String, dir: String) -> String {
     let mut rows: Array<String> = []
     for line in md.lines() {
         let flat = line.trim()
-        let fence = startsWith(flat, "```")
+        let fence = flat.startsWith("```")
         if kind == "code" && !fence {
             rows.push(line.copy())
             continue
@@ -55,7 +54,7 @@ fn headingLevel(flat: String) -> Int64 {
 }
 
 fn listKind(flat: String) -> String {
-    if startsWith(flat, "- ") || startsWith(flat, "* ") {
+    if flat.startsWith("- ") || flat.startsWith("* ") {
         return "ul"
     }
     let raw = bytes(flat)
@@ -63,7 +62,7 @@ fn listKind(flat: String) -> String {
     while n < raw.length && raw[n] >= '0' && raw[n] <= '9' {
         n = n + 1
     }
-    return if n > 0 && startsWith(flat.substring(n, flat.byteLength), ". ") { "ol" } else { "" }
+    return if n > 0 && flat.substring(n, flat.byteLength).startsWith(". ") { "ol" } else { "" }
 }
 
 fn markerEnd(flat: String) -> Int64 {
@@ -147,10 +146,10 @@ fn linksHtml(s: String, dir: String) -> String {
 }
 
 fn urlOf(target: String, dir: String, raw: Bool) -> String {
-    if contains(target, ":") || startsWith(target, "#") {
+    if target.contains(":") || target.startsWith("#") {
         return target.copy()
     }
-    let path = if startsWith(target, "/") { target.substring(1, target.byteLength) } else { dir + "/" + target }
+    let path = if target.startsWith("/") { target.substring(1, target.byteLength) } else { dir + "/" + target }
     return if raw { ghRaw("main", path) } else { ghBlob(path) }
 }
 

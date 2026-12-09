@@ -35,7 +35,6 @@ import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxParseTemplate } from "std
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/code"
-import { contains, endsWith, slice, startsWith } from "std/strpred"
 import { lineAt } from "std/text"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
@@ -98,10 +97,10 @@ gen fn vhScan(p: HintPolicy, dir: String, out: modify Array<Code>) -> Int64 {
     }
     let mut checked = 0
     for name in listed.names {
-        if endsWith(name, "/") {
-            let bare = slice(name, 0, name.byteLength - 1) ?? panic("vhScan: the cut is at the listing's own ASCII `/`")
+        if name.endsWith("/") {
+            let bare = name.slice(0, name.byteLength - 1) ?? panic("vhScan: the cut is at the listing's own ASCII `/`")
             checked = checked + vhScan(p, dir + "/" + bare, out)
-        } else if endsWith(name, ".vyx") {
+        } else if name.endsWith(".vyx") {
             let path = dir + "/" + name
             let got = match readFile(path) {
                 Ok(v) => VhFileRead { src: v, err: "" },
@@ -153,7 +152,7 @@ gen fn vhFindings(p: HintPolicy, src: String) -> Array<Finding> {
     }
     vhNodes(t.nodes, bytes(src), false, false, false, false, found)
     // Only a template carrying a marker pays for the waiver audit.
-    if contains(src, "vyrn-ignore") {
+    if src.contains("vyrn-ignore") {
         for w in unusedWaivers(p, src, found) {
             found.push(w)
         }
@@ -233,7 +232,7 @@ fn vhElemRules(
 
     // html/deprecated and html/element-name. Not inside `<svg>`/`<math>`, whose
     // vocabulary the table does not describe. A tag with `-` is a custom element.
-    if inForeign == false && contains(tag, "-") == false {
+    if inForeign == false && tag.contains("-") == false {
         if vhDeprecatedTag(tag) {
             // `"error"` in `html-validate`'s recommended preset.
             out.push(Finding {
@@ -305,7 +304,7 @@ fn vhElemRules(
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
         // referrer the new document receives.
         if a.name.text == "target" && vyxDyn(a) == false && v.text == "_blank" {
-            if contains(vhValue(attrs, "rel").toLower(), "noreferrer") == false {
+            if vhValue(attrs, "rel").toLower().contains("noreferrer") == false {
                 out.push(Finding {
                     code: "sec/blank-target",
                     dflt: Warning,
@@ -329,7 +328,7 @@ fn vhElemRules(
         }
         // a11y/aria-name. The ARIA vocabulary is closed, so an unknown `aria*`
         // name is a typo, and browsers ignore it silently. Bound names count too.
-        if vyxEvt(a) == false && startsWith(a.name.text, "aria") && vhAriaAttr(a.name.text) == false {
+        if vyxEvt(a) == false && a.name.text.startsWith("aria") && vhAriaAttr(a.name.text) == false {
             out.push(Finding {
                 code: "a11y/aria-name",
                 dflt: Warning,
@@ -358,12 +357,12 @@ fn vhElemRules(
         && inForeign == false
         && tag != "svg"
         && tag != "math"
-        && contains(tag, "-") == false
+        && tag.contains("-") == false
         && vhKnownTag(tag)
-        && startsWith(a.name.text, "v-") == false
+        && a.name.text.startsWith("v-") == false
         && a.name.text != "key"
-        && startsWith(a.name.text, "data-") == false
-        && startsWith(a.name.text, "aria") == false
+        && a.name.text.startsWith("data-") == false
+        && a.name.text.startsWith("aria") == false
         && a.name.text != "role"
         && vhGlobalAttr(a.name.text) == false
         && vhElementAttr(tag, a.name.text) == false
@@ -617,7 +616,7 @@ fn vhSriUrlAttr(tag: String, attrs: Array<vx.VyxAttr>) -> String {
 /// absolute `http`/`https`.
 fn vhIsExternalUrl(value: String) -> Bool {
     let s = value.trim().toLower()
-    return startsWith(s, "//") || startsWith(s, "http://") || startsWith(s, "https://")
+    return s.startsWith("//") || s.startsWith("http://") || s.startsWith("https://")
 }
 
 /// Elements a pointer and a keyboard can both operate without help.
@@ -640,7 +639,7 @@ fn vhIsUrlAttr(name: String) -> Bool {
 /// bytes at the ends, tab/CR/LF anywhere. Interior spaces stay, because they
 /// make the URL inert, and a false report here is an error.
 fn vhIsJavascriptUrl(value: String) -> Bool {
-    return startsWith(vhStripForScheme(value).toLower(), "javascript:")
+    return vhStripForScheme(value).toLower().startsWith("javascript:")
 }
 
 fn vhStripForScheme(s: String) -> String {
@@ -677,7 +676,7 @@ fn vhStripForScheme(s: String) -> String {
 /// `s[from..to]` for ASCII byte positions this module walked to, so the slice
 /// cannot split a character.
 fn vhSlice(s: String, from: Int64, to: Int64) -> String {
-    return match slice(s, from, to) {
+    return match s.slice(from, to) {
         Ok(v) => v,
         Err(e) => "",
     }
@@ -1805,7 +1804,7 @@ gen fn checkOf(markup: String) -> String {
 
 /// Whether the reports for `markup` mention `code`.
 gen fn fires(markup: String, code: String) -> Bool {
-    return contains(checkOf(markup), code)
+    return checkOf(markup).contains(code)
 }
 
 test "img without alt fires; alt=\"\" and :alt do not" {
@@ -1834,8 +1833,8 @@ test "a click handler on a non-interactive element fires unless it is made reach
 
 test "an inline on* handler is an error; @click and data- attributes are not" {
     let out = checkOf("<div onclick=\"go()\">x</div>")
-    assert(contains(out, "error T.vyx:2:15 sec/inline-handler:"))
-    assert(contains(out, "write `@click`"))
+    assert(out.contains("error T.vyx:2:15 sec/inline-handler:"))
+    assert(out.contains("write `@click`"))
     assert(fires("<div @click=\"go()\" role=\"button\" tabindex=\"0\">x</div>", "sec/inline-handler") == false)
     assert(fires("<div data-nav=\"prefetch\">x</div>", "sec/inline-handler") == false)
     assert(fires("<ol start=\"2\"><li>x</li></ol>", "sec/inline-handler") == false)
@@ -1844,7 +1843,7 @@ test "an inline on* handler is an error; @click and data- attributes are not" {
 }
 
 test "a literal javascript: URL is an error; http, relative and dynamic are not" {
-    assert(contains(checkOf("<a href=\"javascript:go()\">x</a>"), "error T.vyx:2:10 sec/unsafe-url:"))
+    assert(checkOf("<a href=\"javascript:go()\">x</a>").contains("error T.vyx:2:10 sec/unsafe-url:"))
     assert(fires("<a href=\"JavaScript:go()\">x</a>", "sec/unsafe-url"))
     assert(fires("<a href=\"java\tscript:go()\">x</a>", "sec/unsafe-url"))
     assert(fires("<a href=\"/p/1\">x</a>", "sec/unsafe-url") == false)
@@ -1906,7 +1905,7 @@ test "a handler button inside a form fires unless it names its type" {
 }
 
 test "a static style attribute is an error; a bound :style is not" {
-    assert(contains(checkOf("<p style=\"color:red\">x</p>"), "error T.vyx:2:11 sec/inline-style:"))
+    assert(checkOf("<p style=\"color:red\">x</p>").contains("error T.vyx:2:11 sec/inline-style:"))
     assert(fires("<p :style=\"barStyle(b)\">x</p>", "sec/inline-style") == false)
     assert(fires("<p class=\"lede\">x</p>", "sec/inline-style") == false)
 }
@@ -1995,25 +1994,25 @@ test "a waiver that waives nothing fires; one that earns its keep does not" {
         "<template>\n<!-- vyrn-ignore a11y/tabindex-positive: the tour sets the order -->\n<div tabindex=\"2\">x</div>\n</template>\n",
         "T.vyx",
     )
-    assert(contains(used, "a11y/tabindex-positive") == false)
-    assert(contains(used, "hint/unused-waiver") == false)
+    assert(used.contains("a11y/tabindex-positive") == false)
+    assert(used.contains("hint/unused-waiver") == false)
     // The same marker over a plain div waives nothing.
     let stale = checkText(
         noPolicy(),
         "<template>\n<!-- vyrn-ignore a11y/tabindex-positive: the tour sets the order -->\n<div>x</div>\n</template>\n",
         "T.vyx",
     )
-    assert(contains(stale, "hint/unused-waiver"))
-    assert(contains(stale, "waives nothing here"))
+    assert(stale.contains("hint/unused-waiver"))
+    assert(stale.contains("waives nothing here"))
     // A template with no marker never pays the audit pass, and says nothing.
-    assert(contains(checkText(noPolicy(), "<template>\n<div>x</div>\n</template>\n", "T.vyx"), "unused-waiver") == false)
+    assert(checkText(noPolicy(), "<template>\n<div>x</div>\n</template>\n", "T.vyx").contains("unused-waiver") == false)
     // A marker may vouch for a marker: the audit rule is waivable like any other.
     let vouched = checkText(
         noPolicy(),
         "<template>\n<!-- vyrn-ignore hint/unused-waiver: seasonal template, rule returns -->\n<!-- vyrn-ignore a11y/tabindex-positive -->\n<div>x</div>\n</template>\n",
         "T.vyx",
     )
-    assert(contains(vouched, "hint/unused-waiver") == false)
+    assert(vouched.contains("hint/unused-waiver") == false)
 }
 
 test "a misspelled aria attribute fires; the vocabulary and bound values do not" {
@@ -2069,8 +2068,8 @@ test "configuration turns a rule off and moves another to error" {
         Err(e) => noPolicy(),
     }
     let out = checkText(p, "<template>\n<img src=\"/a.png\"/>\n</template>\n", "T.vyx")
-    assert(contains(out, "perf/img-size") == false)
-    assert(contains(out, "error T.vyx:2:11 a11y/img-alt:"))
+    assert(out.contains("perf/img-size") == false)
+    assert(out.contains("error T.vyx:2:11 a11y/img-alt:"))
 }
 
 test "a template that does not parse earns no advice" {

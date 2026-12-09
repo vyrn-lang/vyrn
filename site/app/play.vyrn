@@ -1,4 +1,3 @@
-import { contains } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 export type Example = { id: String, title: String, src: String, stdin: String }
@@ -121,7 +120,7 @@ test "every example is a whole program with a unique id" {
     for e in all {
         assert(e.id.byteLength > 0)
         assert(e.title.byteLength > 0)
-        assert(contains(e.src, "fn main() -> Int64"))
+        assert(e.src.contains("fn main() -> Int64"))
         let mut seen = 0
         for other in playExamples() {
             if other.id == e.id {

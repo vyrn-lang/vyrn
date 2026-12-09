@@ -108,7 +108,6 @@
 /// diagnostic.
 
 // `vyxSlice` stays private: it slices a byte array, so `substring` does not fit.
-import { toHex } from "std/strings"
 import { fnv1aStr } from "std/hash"
 // `components` checks its emitted surface against the `Component` contract.
 // `Html` is imported only for that contract; the generated module's
@@ -118,7 +117,6 @@ import { Html } from "std/html"
 // A provider tag's static attributes travel as one JSON string argument;
 // `std/json`'s writer makes that lossless.
 import { Json, JsonField, emit } from "std/json"
-import { contains, endsWith, startsWith } from "std/strpred"
 import { report, reportHere, Severity } from "std/diag"
 import { join, arm, ifChain, ifChainOr } from "std/code"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
@@ -418,7 +416,7 @@ gen fn vyxReports(errs: Array<VyxErr>) -> Code {
 /// Whether some finding's message holds `text`, for a test.
 fn vyxErrsSay(errs: Array<VyxErr>, text: String) -> Bool {
     for e in errs {
-        if contains(e.message, text) {
+        if e.message.contains(text) {
             return true
         }
     }
@@ -642,7 +640,7 @@ type VyxSource = { path: String, bytes: Array<UInt8>, scope: String }
 /// for a same-line whitespace run, and `""`, no node, for one that holds a line break.
 fn vyxTextOf(raw: String) -> String {
     if raw.trim().byteLength == 0 {
-        return if contains(raw, "\n") { "" } else { " " }
+        return if raw.contains("\n") { "" } else { " " }
     }
     return vyxCollapseWs(raw)
 }
@@ -1412,7 +1410,7 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
     let mut classes: Array<VyxClassUse> = []
     if let Some(st) = file.style {
         let key = appPath(srcPath)
-        scope = "data-v-" + vyxSlice(bytes(toHex(fnv1aStr(key))), 0, 8)
+        scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1aStr(key))), 0, 8)
         css = "/* " + key + " */\n" + vyxScopeItems(st.body.items, ba, scope)
         classes.push(VyxClassUse { name: "<style>", file: srcPath.copy(), line: vyxLineAt(ba, st.start), col: 1, kind: "class-block" })
         if let Some(t) = file.template {
@@ -1633,7 +1631,7 @@ fn vyxCssPulls(comps: Array<VyxComp>) -> Array<VyxCssPull> {
     let mut specs: Array<String> = []
     for c in comps {
         for imp in c.script.imports {
-            let call = startsWith(imp.spec, "components(") || startsWith(imp.spec, "componentsThemed(")
+            let call = imp.spec.startsWith("components(") || imp.spec.startsWith("componentsThemed(")
             if call && imp.ns == false && specs.includes(imp.spec) == false {
                 specs.push(imp.spec.copy())
                 out.push(VyxCssPull { path: c.src.path.copy(), imp: imp.copy() })
@@ -1649,7 +1647,7 @@ gen fn vyxCssImports(pulls: Array<VyxCssPull>) -> Code {
     let mut out: Array<Code> = []
     let mut k = 0
     for p in pulls {
-        let semi = if endsWith(p.imp.span.text, ";") { 1 } else { 0 }
+        let semi = if p.imp.span.text.endsWith(";") { 1 } else { 0 }
         let spec = vyxCopyTail(p.path, p.imp, p.imp.span.text.byteLength - p.imp.spec.byteLength - semi)
         out.push(vyrn"import { vyxCss as \{name("vyxCss" + k.toString())} } from \{spec}")
         k = k + 1
@@ -2289,15 +2287,15 @@ gen fn vyxCopyImport(src: String, imp: VyxImport, keep: Array<Int64>) -> Code {
 gen fn vyxCopyTail(src: String, imp: VyxImport, from: Int64) -> Code {
     let sp = imp.span
     let ba = bytes(sp.text)
-    let source = ba.length - imp.spec.byteLength - (if endsWith(sp.text, ";") { 1 } else { 0 })
+    let source = ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 })
     let q1 = vyxFind(ba, bytes("\""), source)
     let q2 = if q1 < 0 { 0 - 1 } else { vyxFind(ba, bytes("\""), q1 + 1) }
-    let isCall = startsWith(imp.spec, "\"") == false
+    let isCall = imp.spec.startsWith("\"") == false
     if isCall == false || q2 < 0 {
         return vyxCopyPart(src, sp, from, ba.length)
     }
     let arg = vyxSlice(ba, q1 + 1, q2)
-    if startsWith(arg, "./") == false && startsWith(arg, "../") == false {
+    if arg.startsWith("./") == false && arg.startsWith("../") == false {
         return vyxCopyPart(src, sp, from, ba.length)
     }
     let joined = vyxDirOf(src) + "/" + arg
@@ -2479,7 +2477,7 @@ gen fn vyxHelperBlock(c: VyxComp, page: Bool) -> Code {
             while i < lines.length && lines[i].line <= last {
                 i = i + 1
             }
-        } else if page && startsWith(lines[i].text.trim(), "type Data") {
+        } else if page && lines[i].text.trim().startsWith("type Data") {
             out.push(vyxExportType(c.src.path, lines[i]))
             i = i + 1
         } else {
@@ -2677,7 +2675,7 @@ gen fn vyxComponentsIn(dir: String, themed: Bool, theme: String) -> Code {
     let mut comps: Array<VyxComp> = []
     let mut errs: Array<VyxErr> = []
     for name in listed.entries {
-        if endsWith(name, ".vyx") {
+        if name.endsWith(".vyx") {
             let nb = bytes(name)
             let stem = vyxSlice(nb, 0, nb.length - 4)
             let path = dir + "/" + name
@@ -2721,16 +2719,16 @@ type VyxPageShape = { paramNames: Array<String>, paramTypes: Array<String>, hasL
 ///   2  `ParamQuery<P, T>`    blocking, deferred call takes `Params`
 ///   3  `ParamLazy<P, T>`     render-then-fill, deferred call takes `Params`
 fn vyxDataForm(ret: String) -> Int64 {
-    if startsWith(ret, "Query<") {
+    if ret.startsWith("Query<") {
         return 0
     }
-    if startsWith(ret, "Lazy<") {
+    if ret.startsWith("Lazy<") {
         return 1
     }
-    if startsWith(ret, "ParamQuery<") {
+    if ret.startsWith("ParamQuery<") {
         return 2
     }
-    if startsWith(ret, "ParamLazy<") {
+    if ret.startsWith("ParamLazy<") {
         return 3
     }
     return 0 - 1
@@ -2790,7 +2788,7 @@ export to "./ui" gen fn vyxQueryDataType(ret: String) -> String {
 /// the first argument of `Result<T, PageError>`; "" with no loader. It types the page's
 /// `data` prop, so a page loads straight into a wire type with no `type Data` alias.
 gen fn vyxLoaderDataType(loadRet: String) -> String {
-    if startsWith(loadRet, "Validation<") || startsWith(loadRet, "Result<") {
+    if loadRet.startsWith("Validation<") || loadRet.startsWith("Result<") {
         let args = vyxTypeArgs(loadRet)
         return if args.length == 0 { "Data" } else { args[0].copy() }
     }
@@ -2802,9 +2800,9 @@ gen fn vyxLoaderDataType(loadRet: String) -> String {
 fn vyxScriptLayoutNone(script: String) -> Bool {
     for line in script.lines() {
         let t = line.trim()
-        if startsWith(t, "layout") {
+        if t.startsWith("layout") {
             let rest = vyxSlice(bytes(t), 6, bytes(t).length).trim()
-            if startsWith(rest, "=") {
+            if rest.startsWith("=") {
                 let val = vyxSlice(bytes(rest), 1, bytes(rest).length).trim()
                 if val == "\"none\"" || val == "'none'" || val == "none" {
                     return true
@@ -2819,11 +2817,11 @@ fn vyxScriptLayoutNone(script: String) -> Bool {
 /// and is dropped from the pass-through.
 fn vyxIsLayoutLine(line: String) -> Bool {
     let t = line.trim()
-    if startsWith(t, "layout") == false {
+    if t.startsWith("layout") == false {
         return false
     }
     let rest = vyxSlice(bytes(t), 6, bytes(t).length).trim()
-    return startsWith(rest, "=")
+    return rest.startsWith("=")
 }
 
 /// How a page declares its data: whether it has a `data` accessor, and the
@@ -2979,15 +2977,15 @@ gen fn vyxParseHead(ba: Array<UInt8>, start: Int64, end: Int64, srcFile: String)
         let le = if nl < 0 || nl > end { end } else { nl }
         let at = vyxSkipWs(ba, ls, le)
         let t = vyxSlice(ba, at, le).trim()
-        if t.byteLength == 0 || startsWith(t, "//") {
+        if t.byteLength == 0 || t.startsWith("//") {
             // blank / comment
-        } else if startsWith(t, "title:") {
+        } else if t.startsWith("title:") {
             items.push(vyxHeadEntry(ba, "title", at + 6, le))
-        } else if startsWith(t, "stylesheet ") {
+        } else if t.startsWith("stylesheet ") {
             items.push(vyxHeadEntry(ba, "stylesheet", at + 11, le))
-        } else if startsWith(t, "module ") {
+        } else if t.startsWith("module ") {
             items.push(vyxHeadEntry(ba, "module", at + 7, le))
-        } else if startsWith(t, "script ") {
+        } else if t.startsWith("script ") {
             items.push(vyxHeadEntry(ba, "script", at + 7, le))
         } else {
             return VyxHead { found: true, items: items, errs: [vyxErr(srcFile, 0, "`\{t}` is not a `head` entry \u{2014} a head entry is `title:`, `stylesheet`, `module` or `script`")] }
@@ -3216,7 +3214,7 @@ fn vyxStripDeadLines(lines: Array<VyxSpan>, fns: Array<VyxFn>, imports: Array<Vy
 gen fn vyxClientHelperViolation(imports: Array<VyxImport>, lines: Array<VyxSpan>, template: String) -> String {
     let corpus = vyxSpansText(lines) + template
     for imp in imports {
-        if startsWith(imp.spec, "\"./") || startsWith(imp.spec, "\"../") {
+        if imp.spec.startsWith("\"./") || imp.spec.startsWith("\"../") {
             for nm in imp.names {
                 let bound = vyxImportBoundName(nm)
                 if vyxMentions(corpus, bound, true) {
@@ -3611,7 +3609,7 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
     let headArgs = vyxHeadCallArgs(headTypes, hasParams, hasLoad)
     // The client omits `head`/`headTitle` and exports `clientRender` instead.
     if client {
-        top.push(vyxEmitClientRender(hasLoad, hasParams, data, contains(dataType, "<")))
+        top.push(vyxEmitClientRender(hasLoad, hasParams, data, dataType.contains("<")))
         // A lazy page also exports `pageLoading` and `clientRenderLoading`, so a
         // soft nav paints the skeleton, then fills `Ready(props)`.
         if lazy {
@@ -3974,7 +3972,7 @@ test "a helper identifier named props is not a props block" {
     let comp = vyxCompileComponent("C", src, "./c")
     assertEq(comp.errs.length, 0)
     assertEq(comp.script.props.length, 0)
-    assert(contains(vyxHelperText(comp.script), "let props = 5"))
+    assert(vyxHelperText(comp.script).contains("let props = 5"))
 }
 
 test "an HTML comment inside the template is stripped, not a bad tag" {
@@ -3992,7 +3990,7 @@ test "a lone brace in text stays literal" {
 test "a literal close-script tag inside a helper string does not truncate the section" {
     let src = "<script>\nfn f() -> String { return \"</script>\" }\n</script>\n<template><li>{{ f() }}</li></template>"
     // The section must reach past the string literal to the real closing tag.
-    assert(contains(vyxScriptBodyOf(src), "return"))
+    assert(vyxScriptBodyOf(src).contains("return"))
 }
 
 // The template section is markup. Each case asserts the exact extent; read as
@@ -4048,7 +4046,7 @@ test "a helper string containing props-brace and template tags is inert" {
     let comp = vyxCompileComponent("C", src, "./c")
     assertEq(comp.errs.length, 0)
     assertEq(comp.script.props.length, 0)
-    assert(contains(vyxHelperText(comp.script), "props { fake: Int64 }"))
+    assert(vyxHelperText(comp.script).contains("props { fake: Int64 }"))
 }
 
 test "comments may mention props template and script freely (the CreateForm regression)" {

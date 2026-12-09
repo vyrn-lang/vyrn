@@ -7,7 +7,6 @@
 /// starts with `-` before the first `--` is a flag or option token; every token
 /// after `--` is positional.
 
-import { contains, startsWith } from "std/strpred"
 import { assert, assertEq } from "std/assert"
 
 /// The command-line arguments after the program name.
@@ -65,7 +64,7 @@ export fn opt(a: Args, name: String) -> Option<String> {
             if tok == name {
                 if i + 1 < end {
                     let next = a.argv[i + 1]
-                    if !startsWith(next, "-") {
+                    if !next.startsWith("-") {
                         return Some(next.copy())
                     }
                 }
@@ -87,8 +86,8 @@ export fn positionals(a: Args) -> Array<String> {
     let mut i = 0
     while i < end {
         let tok = a.argv[i]
-        if startsWith(tok, "-") {
-            if !contains(tok, "=") && i + 1 < end && !startsWith(a.argv[i + 1], "-") {
+        if tok.startsWith("-") {
+            if !tok.contains("=") && i + 1 < end && !a.argv[i + 1].startsWith("-") {
                 i = i + 2
             } else {
                 i = i + 1

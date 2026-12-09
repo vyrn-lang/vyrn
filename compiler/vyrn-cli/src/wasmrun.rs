@@ -1193,10 +1193,6 @@ fn main() -> Int64 {
                     include_str!("../../../std/text.vyrn").to_string(),
                 ),
                 (
-                    "std/strpred.vyrn".to_string(),
-                    include_str!("../../../std/strpred.vyrn").to_string(),
-                ),
-                (
                     "std/num.vyrn".to_string(),
                     include_str!("../../../std/num.vyrn").to_string(),
                 ),

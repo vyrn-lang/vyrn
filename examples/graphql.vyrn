@@ -2,7 +2,6 @@
 import { graphqlServer, gqlAnswer } from "std/graphql"
 import { graphqlHandle } from graphqlServer("./shelf/server/api/books")
 import { Json, JsonField } from "std/json"
-import { contains } from "std/strpred"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
@@ -104,11 +103,11 @@ fn reply(body: String) -> String {
 
 test "the projection omits every field the query did not select" {
     let body = reply("{ browse { books { title } } }")
-    assert(contains(body, "\"title\":\"SICP\""))
-    assert(contains(body, "url") == false)
-    assert(contains(body, "rating") == false)
-    assert(contains(body, "tags") == false)
-    assert(contains(body, "\"id\"") == false)
+    assert(body.contains("\"title\":\"SICP\""))
+    assert(body.contains("url") == false)
+    assert(body.contains("rating") == false)
+    assert(body.contains("tags") == false)
+    assert(body.contains("\"id\"") == false)
 }
 
 test "an undeclared field is a request fault — validation runs before anything executes" {
@@ -120,30 +119,30 @@ test "an undeclared field is a request fault — validation runs before anything
 
 test "one invalid root field refuses the whole document before any of it answers" {
     let body = reply("{ browse { books { title } } nope }")
-    assert(contains(body, "\"title\":\"SICP\"") == false)
-    assert(contains(body, "\"message\":\"Cannot query field `nope` on type `Query`.\""))
-    assert(contains(body, "\"data\"") == false)
+    assert(body.contains("\"title\":\"SICP\"") == false)
+    assert(body.contains("\"message\":\"Cannot query field `nope` on type `Query`.\""))
+    assert(body.contains("\"data\"") == false)
 }
 
 test "a selection below a scalar field is refused before the list is walked" {
     let body = reply("{ browse { books { title { nope } } } }")
-    assert(contains(body, "\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\""))
-    assert(contains(body, "\"path\"") == false)
-    assert(contains(body, "\"data\"") == false)
+    assert(body.contains("\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\""))
+    assert(body.contains("\"path\"") == false)
+    assert(body.contains("\"data\"") == false)
 }
 
 test "a selection on a byId scalar is a request fault — the procedure never runs" {
     let body = reply("{ byId(input: { id: 1 }) { Ok { title { deep } } } }")
-    assert(contains(body, "must not have a selection since type `Title` has no subfields."))
-    assert(contains(body, "\"data\"") == false)
+    assert(body.contains("must not have a selection since type `Title` has no subfields."))
+    assert(body.contains("\"data\"") == false)
 }
 
 test "a resolver-owned fault keeps its path and its siblings answer" {
     let body = reply("{ byId(id: 1) { Ok { title } } browse { books { title } } }")
-    assert(contains(body, "\"message\":\"Unknown argument `id` on field `byId`.\""))
-    assert(contains(body, "\"path\":[\"byId\"]"))
-    assert(contains(body, "\"title\":\"SICP\""))
-    assert(contains(body, "\"data\":null") == false)
+    assert(body.contains("\"message\":\"Unknown argument `id` on field `byId`.\""))
+    assert(body.contains("\"path\":[\"byId\"]"))
+    assert(body.contains("\"title\":\"SICP\""))
+    assert(body.contains("\"data\":null") == false)
 }
 
 test "an argument reaches the procedure and the right record comes back" {
@@ -151,7 +150,7 @@ test "an argument reaches the procedure and the right record comes back" {
         reply("{ byId(input: { id: 2 }) { Ok { title } } }"),
         "{\"data\":{\"byId\":{\"Ok\":{\"title\":\"SICP\"}}}}",
     )
-    assert(contains(reply("{ byId(input: { id: -1 }) { Ok { title } } }"), "invalid argument"))
+    assert(reply("{ byId(input: { id: -1 }) { Ok { title } } }").contains("invalid argument"))
     assertEq(
         reply("{ byId(id: 1) { Ok { title } } }"),
         "{\"errors\":[{\"message\":\"Unknown argument `id` on field `byId`.\","
@@ -168,11 +167,11 @@ test "an alias renames the answer and nothing else" {
 
 test "an undeclared member field is refused against the type graph, not the value" {
     let body = reply("{ browse { books { nope } } }")
-    assert(contains(body, "\"message\":\"Cannot query field `nope` on type `Book`.\""))
-    assert(contains(body, "\"data\"") == false)
+    assert(body.contains("\"message\":\"Cannot query field `nope` on type `Book`.\""))
+    assert(body.contains("\"data\"") == false)
 }
 
 test "a selection on a scalar is refused — M1's second hole" {
     let body = reply("{ browse { books { title { nope } } } }")
-    assert(contains(body, "\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\""))
+    assert(body.contains("\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\""))
 }

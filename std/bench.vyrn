@@ -90,17 +90,6 @@ export fn formatDuration(ns: Int64) -> String {
     return "\{twoDecimals(ns, 1000000000)} s"
 }
 
-/// Right-pads `s` with spaces to `width` bytes; never truncates.
-export fn padRight(s: String, width: Int64) -> String {
-    let mut out = s.copy()
-    let mut i = s.byteLength
-    while i < width {
-        out = out + " "
-        i = i + 1
-    }
-    return out
-}
-
 /// One bench's per-iteration statistics in nanoseconds, and the
 /// sample and iteration counts. Compare regressions on `minNs`, the least
 /// noisy.
@@ -180,7 +169,7 @@ export fn benchMeasure(name: String, body: fn() -> Unit) -> BenchResult {
 /// width, computed from every bench name.
 export fn benchOne(name: String, width: Int64, body: fn() -> Unit) {
     let r = benchMeasure(name, body)
-    let label = padRight("bench \"\{name}\"", width)
+    let label = "bench \"\{name}\"".padEnd(width, " ")
     print("\{label}   min \{formatDuration(r.minNs)}   median \{formatDuration(r.medianNs)}   mean \{formatDuration(r.meanNs)}   (\{r.samples} samples \u{d7} \{r.iters} iters)")
 }
 
@@ -220,11 +209,6 @@ test "median and mean over a small sample" {
     assertEq(minOf(xs), 10)
     assertEq(median(xs), 30)
     assertEq(mean(xs), 30)
-}
-
-test "padRight fills to width and never truncates" {
-    assertEq(padRight("ab", 5), "ab   ")
-    assertEq(padRight("abcdef", 3), "abcdef")
 }
 
 test "benchJson emits the locked schema in stable order" {

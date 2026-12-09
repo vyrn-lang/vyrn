@@ -1,6 +1,6 @@
 // A sentence spells both modules as the importer imports them, never by the
 // machine's path to them.
-import { toHex } from "std/arrays"
+import { panic } from "std/arrays"
 
 fn main() -> Int64 {
     print("a")

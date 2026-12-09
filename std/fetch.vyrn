@@ -6,7 +6,6 @@
 /// redirect. The request and the reply cross the host boundary as packed
 /// fields (compiler.md, Host waits).
 
-import { slice } from "std/strpred"
 import { parseInt64 } from "std/num"
 
 /// Sends a packed request and waits for the packed reply while the host runs
@@ -71,7 +70,7 @@ fn fetchFieldAt(s: String, at: Int64) -> Option<FetchRead> {
     if i == at || i == s.byteLength {
         return None
     }
-    return match slice(s, i + 1, i + 1 + n) {
+    return match s.slice(i + 1, i + 1 + n) {
         Ok(t) => Some(FetchRead { text: t, end: i + 1 + n }),
         Err(_) => None,
     }

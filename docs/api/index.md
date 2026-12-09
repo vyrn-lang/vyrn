@@ -51,7 +51,6 @@
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
-- [std/strpred](std/strpred.md) — The string predicates and `slice`, written on the byte view
 - [std/sum](std/sum.md) — The exact sum of an `Array<Float64>`, written in Vyrn.
 - [std/symbolmap](std/symbolmap.md) — The symbol map of a generated module: for each
 - [std/syntax](std/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.

@@ -96,10 +96,6 @@ const STD: &[(&str, &str)] = &[
         include_str!("../../../std/syntaxreport.vyrn"),
     ),
     (
-        "std/strpred.vyrn",
-        include_str!("../../../std/strpred.vyrn"),
-    ),
-    (
         "std/symbolmap.vyrn",
         include_str!("../../../std/symbolmap.vyrn"),
     ),

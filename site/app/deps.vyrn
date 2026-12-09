@@ -1,4 +1,3 @@
-import { endsWith } from "std/strpred"
 import { importsOf } from "./guidecode"
 import { quotedList, branch, lookup, entriesOf, vyrnStems, fenced } from "./gensrc"
 import { readFile, listDirKinds } from "std/fs"
@@ -43,7 +42,7 @@ gen fn dirsOf(dir: String) -> Array<String> {
     }
     let mut out: Array<String> = []
     for name in names {
-        if endsWith(name, "/") {
+        if name.endsWith("/") {
             out.push(name.substring(0, name.byteLength - 1))
         }
     }
@@ -56,7 +55,7 @@ gen fn walk(root: String, sub: String, depth: Int64) -> Array<Uses> {
     let mut out: Array<Uses> = []
     for entry in entriesOf(dir) {
         let shown = if sub.byteLength == 0 { entry.copy() } else { sub + "/" + entry }
-        if endsWith(entry, ".vyrn") {
+        if entry.endsWith(".vyrn") {
             out.push(usesOf(dir, entry, shown))
         } else if depth > 0 && dirs.includes(entry) {
             for deeper in walk(root, shown, depth - 1) {
