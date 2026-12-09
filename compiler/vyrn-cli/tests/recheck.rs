@@ -365,6 +365,22 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
     assert_eq!(rechecked[3].0, 1, "the moved refusal: {:?}", rechecked[3]);
 }
 
+/// A panic's site is no part of its body's text, so `std/regex`, which
+/// panics in many bodies, is replayed whole after a moved line.
+#[test]
+#[ignore = "walks corpus programs; in the gate list"]
+fn a_moved_panic_is_replayed() {
+    let (path, text) = program("std/regex.vyrn");
+    let steps = [text.clone(), format!("\n{text}")].map(|root| Edit {
+        what: "move every line",
+        root,
+        overlays: HashMap::new(),
+        refused: false,
+    });
+    let rechecked = replay(&path, steps.into());
+    assert_eq!(rechecked[1].0, 0, "the moved module: {:?}", rechecked[1]);
+}
+
 /// A generator's input is an open buffer the root does not name. Its edit
 /// changes what the generator writes, so the edit checks a body again.
 #[test]

@@ -566,7 +566,7 @@ fn the_layout_census_only_shrinks() {
     // region arena lay out their own blocks.
     let mut vyrn = [0usize; 6];
     for (f, l) in fn_lines("std/runtime.vyrn") {
-        if l.contains("heap + 476") || l.contains("base + 8768") {
+        if l.contains("heap + 476") || l.contains("base + 8772") {
             vyrn[5] += 1;
         }
         let own = ["audit", "malloc", "free", "classSize", "arena", "region"];

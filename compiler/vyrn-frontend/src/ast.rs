@@ -1,6 +1,7 @@
 //! Abstract syntax tree for Vyrn source.
 
-/// The internal name of a `panic` stamped with its site: `@panicAt(msg, "file:line")`.
+/// The internal name of a `panic` stamped with its file: `@panicAt(msg, "file")`.
+/// The lowering appends the call's line to the site.
 ///
 /// The loader stamps every `panic`, because only it knows both the file and the
 /// line. `@` does not lex, so no source can write this call; the same reason
