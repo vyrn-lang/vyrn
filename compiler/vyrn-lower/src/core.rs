@@ -693,7 +693,7 @@ fn build_from<'a>(
         Source::Block(ob) => ob.name.split('@').next().unwrap_or_default(),
         Source::Globals(_) | Source::Expr { .. } => return Ok(first),
     };
-    frame_holds(&first, proto.types(), fname)?;
+    frame_holds(&first, proto, names, fname)?;
     let seed = last_owner(&first);
     if seed.is_empty() {
         return Ok(first);
@@ -707,19 +707,15 @@ fn build_from<'a>(
 /// parameter is its caller's storage, so the caller's local is refused. The
 /// backend still refuses a frame whose locals pass the limit only together,
 /// because it alone decides which slots share bytes.
-fn frame_holds(
-    body: &Body,
-    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
-    fname: &str,
-) -> Result<(), Gap> {
+fn frame_holds(body: &Body, proto: &Owned, memo: &mut NameMemo, fname: &str) -> Result<(), Gap> {
     let max = vyrn_frontend::trap::FRAME_LIMIT;
     let locals = (body.names.iter().enumerate())
         .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
     for (_, n) in locals {
-        let bytes = match layout::shape_of(&n.ty, types).layout() {
-            Ok(l) if l.size <= max => continue,
-            Ok(l) => l.size.to_string(),
-            Err(_) => format!("more than {}", u32::MAX),
+        let bytes = match proto.frame_bytes(&n.ty, memo) {
+            Some(size) if size <= max => continue,
+            Some(size) => size.to_string(),
+            None => format!("more than {}", u32::MAX),
         };
         let (name, ty) = (fname, &n.ty);
         return refuse(
@@ -1723,7 +1719,7 @@ impl<'a> Builder<'a> {
     }
 
     fn name(&mut self, source: &str, ty: Type, releases: bool, line: usize) -> Name {
-        let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
+        let (heap, linear, runs, _) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
             source: source.to_string(),
             ty,

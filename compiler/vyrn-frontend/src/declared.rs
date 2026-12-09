@@ -30,8 +30,9 @@ pub struct Owned {
 }
 
 /// What a binding of a type needs from its release: whether it owns heap,
-/// the row that makes it linear, and its [`Owned::declared_releases`].
-type NameFacts = (bool, Option<crate::own::Linear>, Vec<String>);
+/// the row that makes it linear, and its [`Owned::declared_releases`]; and
+/// the bytes it takes in a frame, `None` past 4 GiB.
+type NameFacts = (bool, Option<Linear>, Vec<String>, Option<u32>);
 
 /// [`Owned::name_facts`] of one program's tables by type, indexed by
 /// `params_own`. The caller owns it, so each thread that builds bodies keeps
@@ -200,9 +201,9 @@ impl Owned {
         &self.types
     }
 
-    /// [`Owned::owns_heap`], [`Owned::linear_kind`] and
-    /// [`Owned::declared_releases`] of `ty`, each walk made once per type and
-    /// `memo`. `memo` serves this program's tables only.
+    /// [`Owned::owns_heap`], [`Owned::linear_kind`],
+    /// [`Owned::declared_releases`] and the layout size of `ty`, each walk made
+    /// once per type and `memo`. `memo` serves this program's tables only.
     pub fn name_facts(&self, ty: &Type, memo: &mut NameMemo) -> NameFacts {
         let memo = &mut memo[usize::from(self.params_own)];
         if let Some(f) = memo.get(ty) {
@@ -212,9 +213,19 @@ impl Owned {
             self.owns_heap(ty),
             self.linear_kind(ty),
             self.declared_releases(ty),
+            (crate::layout::shape_of(ty, &self.types).layout().ok()).map(|l| l.size),
         );
         memo.insert(ty.clone(), f.clone());
         f
+    }
+
+    /// The bytes a local of `ty` takes in a frame, `None` past 4 GiB, from
+    /// `memo` once [`Owned::name_facts`] has seen `ty`.
+    pub fn frame_bytes(&self, ty: &Type, memo: &mut NameMemo) -> Option<u32> {
+        match memo[usize::from(self.params_own)].get(ty) {
+            Some(f) => f.3,
+            None => self.name_facts(ty, memo).3,
+        }
     }
 
     /// Whether `ty` transitively owns heap. Differs from
