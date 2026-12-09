@@ -702,16 +702,20 @@ fn build_from<'a>(
     seeded(program, own, proto, fns, names, source, &seed)
 }
 
-/// Refuses the first local of `body` whose own layout is past
-/// [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold it. A
-/// parameter is its caller's storage, so the caller's local is refused. The
-/// backend still refuses a frame whose locals pass the limit only together,
-/// because it alone decides which slots share bytes.
+/// Refuses the first local of `body` whose type holds a constant its
+/// parameter refuses, which only this instance builds, or whose own layout is
+/// past [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold
+/// it. A parameter is its caller's storage, so the caller's local is refused.
+/// The backend still refuses a frame whose locals pass the limit only
+/// together, because it alone decides which slots share bytes.
 fn frame_holds(body: &Body, proto: &Owned, memo: &mut NameMemo, fname: &str) -> Result<(), Gap> {
     let max = vyrn_frontend::trap::FRAME_LIMIT;
     let locals = (body.names.iter().enumerate())
         .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
     for (_, n) in locals {
+        if let Some(r) = vyrn_frontend::types::type_const_fault(&n.ty, proto.types()) {
+            return refuse(r, Vec::new(), n.line);
+        }
         let bytes = match proto.frame_bytes(&n.ty, memo) {
             Some(size) if size <= max => continue,
             Some(size) => size.to_string(),

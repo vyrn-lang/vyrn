@@ -1,0 +1,1 @@
+a_constant_only_a_generic_body_builds_is_checked.vyrn:2:0: `-1` does not fit `UInt32`, the type of the constant `N`

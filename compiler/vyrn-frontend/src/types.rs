@@ -1218,6 +1218,44 @@ pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
     }
 }
 
+/// The refusal of the closed constant `n` as an argument of `tp`: outside
+/// the range of its kind, past `i128`, or dividing by zero. `None` where it
+/// fits, or where it still names a parameter.
+pub fn const_fault(n: &Norm, tp: &crate::ast::TypeParam) -> Option<crate::rules::Rule> {
+    use crate::rules::rule;
+    let (kind, ty) = (tp.kind, tp.kind.int_type()?);
+    let tp = &tp.name;
+    match n.constant() {
+        Some(c) if kind.holds(c) => None,
+        Some(_) => Some(rule!(ConstOutOfRange, arg = n, ty, tp)),
+        None if n.overflows() => Some(rule!(ConstOutOfRange, arg = n, ty, tp)),
+        None if n.mentions_param() => None,
+        None => Some(rule!(ConstDivZero, arg = n)),
+    }
+}
+
+/// The first [`const_fault`] of a constant argument in `ty`: an instance's
+/// type, whose constants a substitution folded.
+pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
+    let mut fault = None;
+    walk_type(ty, &mut |t| {
+        let Type::App(head, args) = t else { return };
+        let params: &[crate::ast::TypeParam] = match head {
+            Head::Intrinsic(k) => k.params(),
+            Head::Decl(name) => match types.decl(name) {
+                Some(d) => &d.type_params,
+                None => return,
+            },
+        };
+        for (tp, a) in params.iter().zip(args) {
+            if let (None, Arg::Const(n)) = (&fault, a) {
+                fault = const_fault(n, tp);
+            }
+        }
+    });
+    fault
+}
+
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
 /// ([`crate::ast::written_param`]), or `None` when it holds none.
 pub fn written_params(ty: &Type) -> Option<Type> {

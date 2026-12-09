@@ -3013,14 +3013,11 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Option<Kind>, Diagnostic> {
         let want = tp.kind;
-        let Some(ty) = want.int_type() else {
-            return Ok(None);
-        };
+        if let Some(r) = crate::types::const_fault(n, tp) {
+            return Err(cerr!(line; r));
+        }
         match n.constant() {
-            Some(c) if want.holds(c) => Ok(None),
-            Some(_) => Err(cerr!(line, ConstOutOfRange, arg = n, ty, tp = &tp.name)),
-            None if n.overflows() => Err(cerr!(line, ConstOutOfRange, arg = n, ty, tp = &tp.name)),
-            None if !n.mentions_param() => Err(cerr!(line, ConstDivZero, arg = n)),
+            Some(_) => Ok(None),
             None => {
                 let (mut other, mut stray) = (None, None);
                 n.each_param(&mut |p| match self.const_kind(p) {
