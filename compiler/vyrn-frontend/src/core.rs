@@ -425,7 +425,7 @@ pub enum Rhs {
         /// A generic callee's type arguments as the checker solved them here,
         /// by parameter name in the callee's order (`vyrn_lower::NodeTypes::solved`).
         /// Empty for a non-generic callee or an unsolved call.
-        solved: Vec<(String, Type)>,
+        solved: Vec<(String, crate::ast::Arg)>,
         /// For a callee with `fn`-typed parameters: the target each
         /// is bound to, in the callee's order. An argument no [`Target`] names
         /// stays in `args`.

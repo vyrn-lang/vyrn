@@ -768,7 +768,7 @@ pub struct TypeDecl {
     /// `None` for the root module. Set by the loader.
     pub module: Option<String>,
     pub doc: Option<String>,
-    pub type_params: Vec<String>,
+    pub type_params: Vec<TypeParam>,
     pub base: Type,
     /// Whether the body is a variant list, `enum { .. }`: then `base` is the
     /// [`Type::Enum`] the declaration declares. An alias of a sum, as
@@ -1045,7 +1045,7 @@ pub struct ImplBlock {
     /// The type variables of `impl<T> P for C<T>`; empty for a concrete impl.
     /// Each method inherits them, so monomorphization specializes it per
     /// receiver instantiation.
-    pub type_params: Vec<String>,
+    pub type_params: Vec<TypeParam>,
     pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub ty: Type,
     /// The associated type names this impl binds, in declaration order. The
@@ -1103,7 +1103,7 @@ pub struct Function {
     /// `None` for the root module. Set by the loader.
     pub module: Option<String>,
     pub doc: Option<String>,
-    pub type_params: Vec<String>,
+    pub type_params: Vec<TypeParam>,
     /// Bounds per type parameter: `<T: Ord>` gives `{ "T": ["Ord"] }`.
     pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub params: Vec<Param>,
@@ -1221,7 +1221,7 @@ impl Function {
                 named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
             });
         }
-        self.type_params.iter().any(|q| q == p) && !named
+        self.type_params.iter().any(|q| q.name == p) && !named
     }
 
     /// The written body of a function a host emits or runs.
@@ -1519,9 +1519,22 @@ pub enum Arg {
 }
 
 /// A const type argument in normal form, so structural equality is equality
-/// of the constants. A program writes only a literal, so the form is its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Norm(usize);
+/// of the constants: a literal, or a const parameter in scope, which a
+/// substitution replaces ([`crate::types::substitute`]).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Norm {
+    Lit(usize),
+    Param(String),
+}
+
+impl std::fmt::Display for Arg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Arg::Type(t) => t.fmt(f),
+            Arg::Const(n) => n.fmt(f),
+        }
+    }
+}
 
 impl Arg {
     /// Returns the type a type argument holds.
@@ -1531,15 +1544,162 @@ impl Arg {
             Arg::Const(_) => None,
         }
     }
+
+    /// Returns the type a type argument holds, to rewrite.
+    pub fn ty_mut(&mut self) -> Option<&mut Type> {
+        match self {
+            Arg::Type(t) => Some(t),
+            Arg::Const(_) => None,
+        }
+    }
+}
+
+/// `Debug` of a type keys its synthesized symbols (`types::struct_key`), so a
+/// literal prints as it did before `Norm` held a parameter: `Norm(4)`.
+impl std::fmt::Debug for Norm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Norm::Lit(n) => f.debug_tuple("Norm").field(n).finish(),
+            Norm::Param(p) => f.debug_tuple("Norm").field(p).finish(),
+        }
+    }
 }
 
 impl Norm {
-    pub fn lit(n: usize) -> Norm {
-        Norm(n)
+    /// Returns the constant a literal holds; a parameter has none until a
+    /// substitution binds it.
+    pub fn lit(&self) -> Option<usize> {
+        match self {
+            Norm::Lit(n) => Some(*n),
+            Norm::Param(_) => None,
+        }
+    }
+}
+
+/// A parameter of a generic declaration: `T` or `N: UInt32`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TypeParam {
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// What a [`TypeParam`] ranges over. The parser decides it from the binder:
+/// a parameter bounded by an integer type is a constant of that type, and
+/// any other is a type, its bounds protocols ([`Function::type_bounds`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Type,
+    /// The integer type the parameter's constants have.
+    Const {
+        bits: u8,
+        signed: bool,
+    },
+}
+
+impl Kind {
+    /// The kind of a parameter bounded by `bound` alone: a constant of the
+    /// integer type it names, or a type.
+    pub fn of_bound(bound: &str) -> Kind {
+        match crate::types::numeric_conv_target(bound) {
+            Some(Type::Int) => Kind::Const {
+                bits: 64,
+                signed: true,
+            },
+            Some(Type::IntN { bits, signed }) => Kind::Const { bits, signed },
+            _ => Kind::Type,
+        }
     }
 
-    pub fn value(self) -> usize {
-        self.0
+    /// Whether `n` is a constant of this kind.
+    pub fn holds(self, n: usize) -> bool {
+        match self {
+            Kind::Type => false,
+            Kind::Const { bits, signed } => (n as u128) < 1u128 << (bits - u8::from(signed)),
+        }
+    }
+}
+
+impl Kind {
+    /// The integer type of a const kind's constants.
+    pub fn int_type(self) -> Option<Type> {
+        match self {
+            Kind::Type => None,
+            Kind::Const {
+                bits: 64,
+                signed: true,
+            } => Some(Type::Int),
+            Kind::Const { bits, signed } => Some(Type::IntN { bits, signed }),
+        }
+    }
+}
+
+impl std::fmt::Display for Kind {
+    /// Writes the kind as a sentence names it: a type, or a `UInt32` constant.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.int_type() {
+            None => f.write_str("a type"),
+            Some(ty) => write!(f, "a `{ty}` constant"),
+        }
+    }
+}
+
+impl std::fmt::Display for TypeParam {
+    /// Writes the parameter as its binder spells it: `T` or `N: UInt32`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind.int_type() {
+            None => f.write_str(&self.name),
+            Some(ty) => write!(f, "{}: {ty}", self.name),
+        }
+    }
+}
+
+impl TypeParam {
+    /// A type parameter named `name`.
+    pub fn ty(name: impl Into<String>) -> TypeParam {
+        TypeParam {
+            name: name.into(),
+            kind: Kind::Type,
+        }
+    }
+
+    /// The argument that names this parameter: `T` or the constant `N`.
+    pub fn arg(&self) -> Arg {
+        match self.kind {
+            Kind::Type => Arg::Type(Type::Param(self.name.clone())),
+            Kind::Const { .. } => Arg::Const(Norm::Param(self.name.clone())),
+        }
+    }
+}
+
+impl Intrinsic {
+    /// The parameters the constructor takes: the element type, then the
+    /// length, a `UInt32` constant.
+    pub fn params(self) -> &'static [TypeParam; 2] {
+        static PARAMS: std::sync::OnceLock<[TypeParam; 2]> = std::sync::OnceLock::new();
+        PARAMS.get_or_init(|| {
+            let n = Kind::Const {
+                bits: 32,
+                signed: false,
+            };
+            [
+                TypeParam::ty("T"),
+                TypeParam {
+                    name: "N".to_string(),
+                    kind: n,
+                },
+            ]
+        })
+    }
+}
+
+impl Intrinsic {
+    /// The owner key of the members its `impl` block declares: `Array<T, N>`
+    /// keeps `Array`'s spelling and needs a key of its own.
+    pub fn key(self) -> &'static str {
+        match self {
+            Intrinsic::ArrayN => "ArrayN",
+            Intrinsic::SmallArray => "SmallArray",
+        }
     }
 }
 
@@ -1555,7 +1715,10 @@ impl std::fmt::Display for Intrinsic {
 
 impl std::fmt::Display for Norm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        match self {
+            Norm::Lit(n) => write!(f, "{n}"),
+            Norm::Param(p) => f.write_str(p),
+        }
     }
 }
 
@@ -1647,7 +1810,7 @@ impl Type {
     pub fn elem(&self) -> Option<&Type> {
         match self {
             Type::Array(e) => Some(e),
-            t => t.as_inline().map(|(_, e, _)| e),
+            t => t.as_intrinsic().map(|(_, e, _)| e),
         }
     }
 
@@ -1663,16 +1826,24 @@ impl Type {
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
-            vec![Arg::Type(elem), Arg::Const(Norm::lit(n))],
+            vec![Arg::Type(elem), Arg::Const(Norm::Lit(n))],
         )
     }
 
     /// Returns the constructor, element and length of a type
-    /// [`Type::inline`] built.
+    /// [`Type::inline`] built: one whose length is a literal, as every type
+    /// of an instance's body is.
     pub fn as_inline(&self) -> Option<(Intrinsic, &Type, usize)> {
+        let (k, e, n) = self.as_intrinsic()?;
+        Some((k, e, n.lit()?))
+    }
+
+    /// Returns the constructor, element and length of `Array<T, N>` or
+    /// `SmallArray<T, N>`, the length a literal or a const parameter.
+    pub fn as_intrinsic(&self) -> Option<(Intrinsic, &Type, &Norm)> {
         match self {
             Type::App(Head::Intrinsic(k), args) => match args.as_slice() {
-                [Arg::Type(e), Arg::Const(n)] => Some((*k, e, n.value())),
+                [Arg::Type(e), Arg::Const(n)] => Some((*k, e, n)),
                 _ => None,
             },
             _ => None,
@@ -2272,7 +2443,7 @@ pub enum Expr {
         /// The checker seeds the solve with them and infers the rest, so a
         /// partial list is legal and an over-long one is refused. Backends read
         /// them only where the arguments cannot answer.
-        type_args: Vec<Type>,
+        type_args: Vec<Arg>,
         line: usize,
         id: Id,
     },

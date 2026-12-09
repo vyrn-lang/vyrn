@@ -61,7 +61,7 @@ fn unsupported<T>(what: &str, line: usize) -> Result<T, String> {
 /// [`Type::inline`] writes them.
 fn inline(args: &[TyArg], line: usize) -> Result<(&Type, usize), String> {
     match args {
-        [TyArg::Type(e), TyArg::Const(n)] => Ok((e, n.value())),
+        [TyArg::Type(e), TyArg::Const(Norm::Lit(n))] => Ok((e, *n)),
         _ => internal("an intrinsic type without its element and length", line),
     }
 }
@@ -574,7 +574,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         };
         if let Some(p) = p {
             // The shared instantiation cap: polymorphic recursion leaves an instance every turn.
-            crate::check_inst_depth(&p.f.name, p.subst.values(), p.f.line, &cx.types)?;
+            let args = p.subst.values().filter_map(TyArg::ty);
+            crate::check_inst_depth(&p.f.name, args, p.f.line, &cx.types)?;
             // A `Key::Lambda` has no program name to record. The other kinds are one callee at one
             // list of type arguments, which `vyrn-lower`'s worklist keys on.
             match &p.key {
@@ -1332,14 +1333,14 @@ struct Sig {
 #[derive(Clone, PartialEq)]
 enum Key {
     /// A generic instantiation: the callee and its type arguments.
-    Generic(String, Vec<Type>),
+    Generic(String, Vec<TyArg>),
     /// A specialization over `fn`-typed parameters: the callee, its type arguments, and each `fn` parameter's
     /// target. A different lambda makes a different function.
-    Ho(String, Vec<Type>, Vec<FnTarget>),
+    Ho(String, Vec<TyArg>, Vec<FnTarget>),
     /// A lifted lambda: the literal's core key ([`vyrn_lower::core::lambda_spelling`]), its
     /// concrete shape (captures, parameters, return), and its substitution. One literal in a
     /// generic body lifts once per instantiation, even when the shape does not differ.
-    Lambda(String, Vec<Type>, Vec<(String, Type)>),
+    Lambda(String, Vec<Type>, Vec<(String, TyArg)>),
 }
 
 /// One body discovered while another was being emitted, with its promised function index.
@@ -1352,7 +1353,7 @@ struct Pending {
     sig: Sig,
     /// The monomorphization the body is lowered under; empty for a lifted lambda
     /// outside any generic.
-    subst: HashMap<String, Type>,
+    subst: HashMap<String, TyArg>,
     /// The target each `fn`-typed parameter is bound to, by name.
     binds: HashMap<String, FnBinding>,
     /// The name the core built this body under ([`vyrn_lower::World::body_of`]).
@@ -2030,7 +2031,7 @@ struct Cx<'a> {
     caches: RefCell<Caches>,
     /// The monomorphization whose body is being lowered; empty for an ordinary
     /// function.
-    subst: HashMap<String, Type>,
+    subst: HashMap<String, TyArg>,
     reg: RefCell<Reg>,
     /// The lookups [`merge`] checks, made since the last [`emit`] began.
     queries: RefCell<Vec<Query>>,
@@ -2171,7 +2172,7 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         key: Key,
         f: Arc<Function>,
-        subst: HashMap<String, Type>,
+        subst: HashMap<String, TyArg>,
         binds: HashMap<String, FnBinding>,
         core_key: String,
     ) -> Result<Sig, String> {
@@ -2256,8 +2257,8 @@ impl<'a> Cx<'a> {
         &self,
         m: &mut Log,
         f: &'a Function,
-        type_args: Vec<Type>,
-        subst: HashMap<String, Type>,
+        type_args: Vec<TyArg>,
+        subst: HashMap<String, TyArg>,
         targets: Vec<FnTarget>,
     ) -> Result<Sig, String> {
         let (sf, binds) = ho_shell(self, f, &subst, &targets);
@@ -2277,8 +2278,8 @@ impl<'a> Cx<'a> {
         &self,
         m: &mut Log,
         f: &'a Function,
-        type_args: Vec<Type>,
-        subst: HashMap<String, Type>,
+        type_args: Vec<TyArg>,
+        subst: HashMap<String, TyArg>,
     ) -> Result<Sig, String> {
         let core_key = vyrn_lower::spell(&f.name, &type_args);
         self.enqueue(
@@ -6531,7 +6532,7 @@ impl<'p> Fn_<'_, 'p> {
         let mut shape: Vec<Type> = cap_tys.clone();
         shape.extend(ptys.iter().cloned());
         shape.push(ret);
-        let mut under: Vec<(String, Type)> = self
+        let mut under: Vec<(String, TyArg)> = self
             .cx
             .subst
             .iter()
@@ -12838,7 +12839,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
         args: &[(Arg, vyrn_frontend::ast::Capability)],
         ret: Option<&Type>,
@@ -12880,7 +12881,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
         args: &[(Arg, vyrn_frontend::ast::Capability)],
         ret: Option<&Type>,
@@ -13058,7 +13059,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
         args: &[(Val, vyrn_frontend::ast::Capability)],
         ret: Option<&Type>,
@@ -13352,7 +13353,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         m: &mut Log,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
         args: &'x [(Arg, vyrn_frontend::ast::Capability)],
         line: usize,
@@ -13420,7 +13421,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
         args: &[(Arg, vyrn_frontend::ast::Capability)],
         hint: Option<(Dest, Type)>,
@@ -15399,7 +15400,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &self,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
     ) -> Option<Sig> {
         if let Some((_, t)) = self.core_through(kind) {
@@ -15437,8 +15438,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &self,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
-    ) -> Option<(&'p Function, Vec<Type>, HashMap<String, Type>)> {
+        solved: &[(String, TyArg)],
+    ) -> Option<(&'p Function, Vec<TyArg>, HashMap<String, TyArg>)> {
         let f = (self.cx.generics.get(callee).copied()).filter(|_| kind.direct())?;
         let (targs, subst) = solved_instance(f, solved)?;
         Some((f, targs, subst))
@@ -15452,12 +15453,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &self,
         callee: &str,
         kind: Callee,
-        solved: &[(String, Type)],
+        solved: &[(String, TyArg)],
         targets: &[Target],
     ) -> Option<(
         &'p Function,
-        Vec<Type>,
-        HashMap<String, Type>,
+        Vec<TyArg>,
+        HashMap<String, TyArg>,
         Vec<FnTarget>,
     )> {
         let f = (self.cx.higher_order.get(callee).copied()).filter(|_| kind.direct())?;
@@ -16805,7 +16806,7 @@ fn core_extent<'r>(ss: &'r [St], n: Name, occurs: &[u32]) -> Option<&'r [St]> {
 
 /// The signature of one instance of the generic `f`: its parameters and its
 /// result under `subst`, with no type parameters and no body.
-fn instance_shell(f: &Function, subst: &HashMap<String, Type>) -> Function {
+fn instance_shell(f: &Function, subst: &HashMap<String, TyArg>) -> Function {
     let mut sf = shell_of(f);
     for p in &f.params {
         sf.params.push(Param {
@@ -16828,13 +16829,13 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Type>) -> Function {
 /// walk solves nothing itself.
 fn solved_instance(
     f: &Function,
-    solved: &[(String, Type)],
-) -> Option<(Vec<Type>, HashMap<String, Type>)> {
-    let subst: HashMap<String, Type> = solved.iter().cloned().collect();
-    let targs: Vec<Type> = (f.type_params.iter())
-        .map(|p| subst.get(p).cloned())
+    solved: &[(String, TyArg)],
+) -> Option<(Vec<TyArg>, HashMap<String, TyArg>)> {
+    let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
+    let targs: Vec<TyArg> = (f.type_params.iter())
+        .map(|p| subst.get(&p.name).cloned())
         .collect::<Option<_>>()?;
-    (!targs.iter().any(vyrn_frontend::types::mentions_param)).then_some((targs, subst))
+    (!targs.iter().any(vyrn_frontend::types::arg_mentions_param)).then_some((targs, subst))
 }
 
 /// The signature of `f`'s specialization per `targets`, and what each `fn` parameter is bound
@@ -16844,7 +16845,7 @@ fn solved_instance(
 fn ho_shell(
     cx: &Cx<'_>,
     f: &Function,
-    subst: &HashMap<String, Type>,
+    subst: &HashMap<String, TyArg>,
     targets: &[FnTarget],
 ) -> (Function, HashMap<String, FnBinding>) {
     let mut sf = shell_of(f);
@@ -17191,7 +17192,7 @@ mod tests {
         assert!(c.repr(&t, 0).is_err());
         assert_eq!(c.shape(&t), Shape::Void);
         // Inside one: the type the instantiation fixed, at every entry point.
-        c.subst.insert("T".into(), Type::Int);
+        c.subst.insert("T".into(), TyArg::Type(Type::Int));
         assert_eq!(c.repr(&t, 0).unwrap(), Repr::Scalar(ValType::I64));
         let i64 = Shape::Leaf(layout::Leaf::I64);
         assert_eq!(c.shape(&t), i64);

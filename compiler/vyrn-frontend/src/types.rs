@@ -1128,29 +1128,37 @@ fn size_go(
     ok
 }
 
-/// Whether `ty` mentions a type parameter anywhere inside it.
+/// Whether `ty` mentions a type or const parameter anywhere inside it.
 pub fn mentions_param(ty: &Type) -> bool {
     let mut found = false;
-    walk_type(ty, &mut |t| {
-        if matches!(t, Type::Param(_)) {
-            found = true;
-        }
+    walk_type(ty, &mut |t| match t {
+        Type::Param(_) => found = true,
+        Type::App(_, args) => found |= args.iter().any(|a| matches!(a, Arg::Const(Norm::Param(_)))),
+        _ => {}
     });
     found
 }
 
-/// Replaces type parameters in `ty` with their bindings in `subst`.
-pub fn substitute(ty: &Type, subst: &HashMap<String, Type>) -> Type {
+/// Whether the type argument `a` mentions a type or const parameter.
+pub fn arg_mentions_param(a: &Arg) -> bool {
+    match a {
+        Arg::Type(t) => mentions_param(t),
+        Arg::Const(n) => n.lit().is_none(),
+    }
+}
+
+/// Replaces type and const parameters in `ty` with their bindings in
+/// `subst`. A binding of the other kind is left unread: a kind mismatch is
+/// the checker's to refuse.
+pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
     match ty {
-        Type::Param(t) => subst.get(t).cloned().unwrap_or_else(|| ty.clone()),
+        Type::Param(t) => match subst.get(t) {
+            Some(Arg::Type(b)) => b.clone(),
+            _ => ty.clone(),
+        },
         Type::App(head, args) => Type::App(
             head.clone(),
-            (args.iter())
-                .map(|a| match a {
-                    Arg::Type(t) => Arg::Type(substitute(t, subst)),
-                    Arg::Const(n) => Arg::Const(*n),
-                })
-                .collect(),
+            (args.iter()).map(|a| substitute_arg(a, subst)).collect(),
         ),
         Type::Record(fields) => Type::Record(
             fields
@@ -1196,17 +1204,38 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Type>) -> Type {
     }
 }
 
+/// [`substitute`] over a type argument.
+pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
+    match a {
+        Arg::Type(t) => Arg::Type(substitute(t, subst)),
+        Arg::Const(Norm::Param(p)) => match subst.get(p) {
+            Some(Arg::Const(n)) => Arg::Const(n.clone()),
+            _ => a.clone(),
+        },
+        Arg::Const(n @ Norm::Lit(_)) => Arg::Const(n.clone()),
+    }
+}
+
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
 /// ([`crate::ast::written_param`]), or `None` when it holds none.
 pub fn written_params(ty: &Type) -> Option<Type> {
-    let mut back: HashMap<String, Type> = HashMap::new();
-    walk_type(ty, &mut |t| {
-        if let Type::Param(n) = t {
-            let w = crate::ast::written_param(n);
-            if w.len() < n.len() {
-                back.insert(n.clone(), Type::Param(w.to_string()));
+    let mut back: HashMap<String, Arg> = HashMap::new();
+    let mut note = |n: &String, arg: fn(String) -> Arg| {
+        let w = crate::ast::written_param(n);
+        if w.len() < n.len() {
+            back.insert(n.clone(), arg(w.to_string()));
+        }
+    };
+    walk_type(ty, &mut |t| match t {
+        Type::Param(n) => note(n, |w| Arg::Type(Type::Param(w))),
+        Type::App(_, args) => {
+            for a in args {
+                if let Arg::Const(Norm::Param(n)) = a {
+                    note(n, |w| Arg::Const(Norm::Param(w)));
+                }
             }
         }
+        _ => {}
     });
     (!back.is_empty()).then(|| substitute(ty, &back))
 }
@@ -1747,8 +1776,9 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         },
         Type::App(Head::Decl(name), args) => match types.decl(name) {
             Some(d) if d.type_params.len() == args.len() => {
-                let s: HashMap<String, Type> = (d.type_params.iter().cloned())
-                    .zip(args.iter().filter_map(Arg::ty).cloned())
+                let s: HashMap<String, Arg> = (d.type_params.iter())
+                    .map(|tp| tp.name.clone())
+                    .zip(args.iter().cloned())
                     .collect();
                 let based = substitute(&d.base, &s);
                 Owned(resolve_d(&based, types, depth + 1).into_owned())
@@ -2353,21 +2383,30 @@ mod json_schema_tests {
 /// argument type, as the checker's `unify` does without its errors: the same
 /// constructor recurses, a different one binds nothing. The outer match has no
 /// `_` arm, so a new [`Type`] variant must answer.
-pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Type>) {
+pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
     match pty {
         Type::Param(t) => {
-            subst.entry(t.clone()).or_insert_with(|| aty.clone());
+            subst
+                .entry(t.clone())
+                .or_insert_with(|| Arg::Type(aty.clone()));
         }
         // An array literal is a fixed `[N x T]` until `coerce` reshapes it,
-        // after this solve, so a growable or small parameter binds from one.
+        // after this solve, so a growable or small parameter binds its
+        // element from one, and its length only from its own head.
         Type::App(pn, pa) => {
             if let Type::App(an, aa) = aty {
                 let small = *pn == Head::Intrinsic(Intrinsic::SmallArray)
                     && *an == Head::Intrinsic(Intrinsic::ArrayN);
                 if (pn == an || small) && pa.len() == aa.len() {
                     for (p, a) in pa.iter().zip(aa) {
-                        if let (Arg::Type(p), Arg::Type(a)) = (p, a) {
-                            solve_param(p, a, subst);
+                        match (p, a) {
+                            (Arg::Type(p), Arg::Type(a)) => solve_param(p, a, subst),
+                            (Arg::Const(Norm::Param(p)), Arg::Const(a)) if pn == an => {
+                                subst
+                                    .entry(p.clone())
+                                    .or_insert_with(|| Arg::Const(a.clone()));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -2376,7 +2415,7 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Type>) {
         Type::Array(p) => match aty {
             Type::Array(a) => solve_param(p, a, subst),
             a => {
-                if let Some((Intrinsic::ArrayN, a, _)) = a.as_inline() {
+                if let Some((Intrinsic::ArrayN, a, _)) = a.as_intrinsic() {
                     solve_param(p, a, subst);
                 }
             }

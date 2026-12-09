@@ -179,7 +179,7 @@ ImportName = Ident ('as' Ident)?
 DeclName = Ident
 Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
-TypeDecl = 'type' DeclName ('<' list TName sep ',' until '>' Close)? '=' +collect(EnumType / Type) ('where' Expr)? ';'?
+TypeDecl = 'type' DeclName DeclBinder? '=' +collect(EnumType / Type) ('where' Expr)? ';'?
 EnumType = 'enum' '{' list Variant sep ',' until '}' '}'
 Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
@@ -192,7 +192,12 @@ TestBody = Block
 GenFn = &('gen' 'fn') 'gen' FnDecl
 MutFn = &('mut' 'fn') 'mut' FnDecl
 TypeBinder = '<' list TParam sep ',' until '>' Close
-TParam = TName (':' Ident ('+' Ident)*)?
+// A parameter bounded by an integer type alone is a const parameter.
+TParam = TName (':' (IntType / Ident ('+' Ident)*))?
+IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
+// A type declaration's parameter: a type, or a constant of an integer type.
+DeclBinder = '<' list DParam sep ',' until '>' Close
+DParam = TName (':' IntType)?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'
@@ -212,7 +217,7 @@ Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params R
 // A type the compiler supplies: its spelling and operations are the compiler's, and the
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
-IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName ('<' list TName sep ',' until '>' Close)? RecordBody? ';'?
+IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ';'?
 Effects = &('effects' ident) 'effects' Ident (&(',' ident) ',' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody
@@ -265,7 +270,8 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
 nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
-// A declaration's type argument: a type, or a constant the checker refuses.
+// A declaration's type argument: a type, or a constant, which the checker
+// holds to the parameter's kind.
 TypeArg = int / Type
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
@@ -277,8 +283,8 @@ Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32'
           / 'Bool' / 'String' / 'Unit' / 'Logger'
 Constructor = 'Stream' '<' Type Close
             / 'Task' '<' Type Close
-            / 'Array' '<' Type (',' (int / ^ArraySize))? Close
-            / 'SmallArray' '<' Type (',' / ^SmallArrayNeedsCapacity) (int / ^SmallArrayCapacityType) Close
+            / 'Array' '<' Type (',' TypeArg)? Close
+            / 'SmallArray' '<' Type (',' / ^SmallArrayNeedsCapacity) TypeArg Close
             / 'Map' '<' Type ',' Type Close
             / 'Option' '<' Type Close
             / 'Result' '<' Type ',' Type Close
@@ -377,7 +383,7 @@ Tagged = ident tagged
 IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs &'('))? (Args / !?nostruct StructBody / )
 Folded = '.' ident
 Fallible = '?'
-TypeArgs = '<' Type (',' Type)* '>'
+TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr
 LambdaHead = '(' ')' '->' / '(' ident (',' ident)* ')' '->'

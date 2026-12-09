@@ -446,9 +446,9 @@ fn render_impl_head(imp: &crate::ast::ImplBlock) -> Hole {
         let ps: Vec<String> = imp
             .type_params
             .iter()
-            .map(|p| match imp.type_bounds.get(p) {
-                Some(bs) => format!("{p}: {}", bs.join(" + ")),
-                None => p.clone(),
+            .map(|p| match imp.type_bounds.get(&p.name) {
+                Some(bs) => format!("{}: {}", p.name, bs.join(" + ")),
+                None => p.to_string(),
             })
             .collect();
         format!("<{}>", ps.join(", "))
@@ -1611,7 +1611,7 @@ pub struct Recorded {
     /// parameter goes by its renamed-apart name (`T'n`,
     /// [`crate::ast::written_param`]), as the subtree's types name it, so a
     /// caller's `T` stays apart from the callee's.
-    pub node_substs: HashMap<NodeId, (String, Vec<(String, Type)>)>,
+    pub node_substs: HashMap<NodeId, (String, Vec<(String, Arg)>)>,
     /// A declared call whose arity, type-argument count or argument the typed
     /// judgment refuses, keyed by the [`Expr::Call`] node.
     pub calls: HashMap<NodeId, CallDecl>,
@@ -1875,7 +1875,7 @@ struct Checker<'a> {
     /// The substitution the innermost generic call just solved, for the
     /// [`Checker::expr`] wrapper that knows the call node's address. A nested
     /// call consumes and clears it before its caller writes one.
-    pending_subst: RefCell<Option<(String, Vec<(String, Type)>)>>,
+    pending_subst: RefCell<Option<(String, Vec<(String, Arg)>)>>,
     /// The declaration of the call [`Checker::check_declared_call`] just typed
     /// `Err`, for the same wrapper.
     pending_call: RefCell<Option<CallDecl>>,
@@ -1909,6 +1909,9 @@ struct Frame {
     /// Its type parameters no call fixes ([`Function::unfixed`]): the
     /// instance takes each at `Never`, so only a clause names one.
     unfixed: Vec<String>,
+    /// The const parameters in scope: the function's, or a type
+    /// declaration's while [`Checker::check_type_decl`] reads its body.
+    consts: Vec<TypeParam>,
 }
 
 impl Frame {
@@ -1920,11 +1923,18 @@ impl Frame {
             bounds: f.type_bounds.clone(),
             name: f.name.clone(),
             unfixed: (f.type_params.iter())
-                .filter(|p| f.unfixed(p))
-                .cloned()
+                .filter(|p| f.unfixed(&p.name))
+                .map(|p| p.name.clone())
                 .collect(),
+            consts: consts_of(&f.type_params),
         }
     }
+}
+
+/// The const parameters of `type_params`.
+fn consts_of(type_params: &[TypeParam]) -> Vec<TypeParam> {
+    let consts = type_params.iter().filter(|tp| tp.kind != Kind::Type);
+    consts.cloned().collect()
 }
 
 impl<'a> std::ops::Deref for Checker<'a> {
@@ -1947,7 +1957,7 @@ struct DeclaredCall<'a> {
     shown: &'a str,
     params: &'a [Type],
     ret: &'a Type,
-    type_params: Option<&'a Vec<String>>,
+    type_params: Option<&'a Vec<TypeParam>>,
     caps: Option<&'a Vec<Capability>>,
     bounds: Option<&'a HashMap<String, Vec<String>>>,
     /// The already typed receiver of a dispatched call. It is solved, not
@@ -1955,7 +1965,7 @@ struct DeclaredCall<'a> {
     recv: Option<&'a Type>,
     /// The type arguments the caller wrote (`fromJson<Shape>(s)`), in
     /// declaration order; the arguments infer the rest.
-    written: &'a [Type],
+    written: &'a [Arg],
 }
 
 struct VariantInfo {
@@ -2066,8 +2076,8 @@ impl<'a> Checker<'a> {
 
     /// Hands the solved type arguments to the [`Checker::expr`] wrapper,
     /// keyed by the names [`Checker::rename_apart`] gave them in `pairs`.
-    fn note_subst(&self, name: &str, subst: &HashMap<String, Type>, pairs: &[(String, String)]) {
-        let args: Vec<(String, Type)> = (pairs.iter())
+    fn note_subst(&self, name: &str, subst: &HashMap<String, Arg>, pairs: &[(String, String)]) {
+        let args: Vec<(String, Arg)> = (pairs.iter())
             .filter_map(|(_, f)| subst.get(f).map(|t| (f.clone(), t.clone())))
             .collect();
         *self.pending_subst.borrow_mut() = Some((name.to_string(), args));
@@ -2081,15 +2091,21 @@ impl<'a> Checker<'a> {
     /// record carry it ([`crate::types::written_params`]).
     fn rename_apart(
         &self,
-        type_params: &[String],
-    ) -> (HashMap<String, Type>, Vec<(String, String)>) {
+        type_params: &[TypeParam],
+    ) -> (HashMap<String, Arg>, Vec<(String, String)>) {
         let n = self.fresh.get();
         self.fresh.set(n + 1);
         let pairs: Vec<(String, String)> = (type_params.iter())
-            .map(|tp| (tp.clone(), format!("{tp}'{n}")))
+            .map(|tp| (tp.name.clone(), format!("{}'{n}", tp.name)))
             .collect();
-        let ren = (pairs.iter())
-            .map(|(tp, f)| (tp.clone(), Type::Param(f.clone())))
+        let ren = (type_params.iter().zip(&pairs))
+            .map(|(tp, (p, f))| {
+                let fresh = match tp.kind {
+                    Kind::Type => Arg::Type(Type::Param(f.clone())),
+                    Kind::Const { .. } => Arg::Const(Norm::Param(f.clone())),
+                };
+                (p.clone(), fresh)
+            })
             .collect();
         (ren, pairs)
     }
@@ -2097,9 +2113,9 @@ impl<'a> Checker<'a> {
     /// `subst`, solved under [`Checker::rename_apart`]'s `pairs`, keyed by
     /// the written parameters again.
     fn solved_as_written(
-        subst: &HashMap<String, Type>,
+        subst: &HashMap<String, Arg>,
         pairs: &[(String, String)],
-    ) -> HashMap<String, Type> {
+    ) -> HashMap<String, Arg> {
         (pairs.iter())
             .filter_map(|(tp, f)| Some((tp.clone(), subst.get(f)?.clone())))
             .collect()
@@ -2303,7 +2319,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
         line: usize,
-    ) -> Result<HashMap<String, Type>, Diagnostic> {
+    ) -> Result<HashMap<String, Arg>, Diagnostic> {
         if args.len() - 1 != f.params.len() - 1 {
             return Err(cerr!(
                 line,
@@ -2313,7 +2329,7 @@ impl<'a> Checker<'a> {
                 got = args.len() - 1
             ));
         }
-        let mut subst: HashMap<String, Type> = HashMap::new();
+        let mut subst: HashMap<String, Arg> = HashMap::new();
         self.unify(&imp.ty, recv, &mut subst, line)?;
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
@@ -2392,7 +2408,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn enum_type_params(&self, enum_name: &str) -> Vec<String> {
+    fn enum_type_params(&self, enum_name: &str) -> Vec<TypeParam> {
         self.decl(enum_name)
             .map(|d| d.type_params.clone())
             .unwrap_or_default()
@@ -2463,23 +2479,46 @@ impl<'a> Checker<'a> {
     /// current function's own. An open parameter in an expectation says
     /// nothing, so the value decides: `Deque { front: [2, 1] }` passes
     /// `Array<T>` down with `T` unsolved.
-    fn mentions_open_param(&self, ty: &Type) -> bool {
-        !self.open_params(ty).is_empty()
+    fn mentions_open_param(&self, arg: &Arg) -> bool {
+        match arg {
+            Arg::Type(ty) => !self.open_params(ty).is_empty(),
+            Arg::Const(n) => self.open_const(n).is_some(),
+        }
     }
 
-    /// The open parameters in `ty`, by written name, in order, without
-    /// repeats.
+    /// The written name of `n` when it is a const parameter no enclosing
+    /// declaration binds.
+    fn open_const<'n>(&self, n: &'n Norm) -> Option<&'n str> {
+        let Norm::Param(p) = n else { return None };
+        let cur = self.frame.borrow();
+        let rigid = self.type_params(&cur.name);
+        let bound = rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *p));
+        (!bound).then(|| crate::ast::written_param(p))
+    }
+
+    /// The open parameters in `ty`, type and const, by written name, in
+    /// order, without repeats.
     fn open_params(&self, ty: &Type) -> Vec<String> {
         let cur = self.frame.borrow();
         let rigid = self.type_params(&cur.name);
         let mut out: Vec<String> = Vec::new();
-        walk_type(ty, &mut |t| {
-            if let Type::Param(n) = t {
-                let w = crate::ast::written_param(n);
-                if !rigid.is_some_and(|ps| ps.contains(n)) && !out.iter().any(|o| o == w) {
-                    out.push(w.to_string());
+        let mut note = |n: &String| {
+            let w = crate::ast::written_param(n);
+            let bound = rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *n));
+            if !bound && !out.iter().any(|o| o == w) {
+                out.push(w.to_string());
+            }
+        };
+        walk_type(ty, &mut |t| match t {
+            Type::Param(n) => note(n),
+            Type::App(_, args) => {
+                for a in args {
+                    if let Arg::Const(Norm::Param(n)) = a {
+                        note(n);
+                    }
                 }
             }
+            _ => {}
         });
         out
     }
@@ -2488,7 +2527,7 @@ impl<'a> Checker<'a> {
     /// mentions one (`Array<T>`) is not: a backend builds a literal inside
     /// out, so a nested element's type must be known first.
     fn is_open_param(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Param(_)) && self.mentions_open_param(ty)
+        matches!(ty, Type::Param(_)) && !self.open_params(ty).is_empty()
     }
 
     /// Whether a key of type `k` fits a map keyed by `key`, both at their base.
@@ -2656,11 +2695,14 @@ impl<'a> Checker<'a> {
                 }
                 _ => {}
             },
+            Type::Param(n) if self.const_kind(n).is_some() => {
+                return Err(cerr!(
+                    line,
+                    ConstAsType,
+                    name = crate::ast::written_param(n)
+                ));
+            }
             Type::App(Head::Decl(name), args) => {
-                // Checked before arity, so `Box<3>` gets the right diagnostic.
-                if args.iter().any(|a| matches!(a, Arg::Const(_))) {
-                    return Err(cerr!(line, TypeTakesNoInteger, name));
-                }
                 let d = (self.decl(name)).ok_or_else(|| cerr!(line, UnknownType, n = name))?;
                 if d.type_params.len() != args.len() {
                     return Err(cerr!(
@@ -2671,12 +2713,18 @@ impl<'a> Checker<'a> {
                         got = args.len()
                     ));
                 }
+                for (i, (tp, a)) in d.type_params.iter().zip(args).enumerate() {
+                    self.check_kind(&DeclName(name), i, tp, a, line)?;
+                }
                 for a in args.iter().filter_map(Arg::ty) {
                     self.ensure_type_exists(a, line)?;
                 }
             }
             // The inline capacity is bounded to keep the inline footprint small.
-            Type::App(Head::Intrinsic(_), _) => {
+            Type::App(Head::Intrinsic(k), args) => {
+                for (i, (tp, a)) in k.params().iter().zip(args).enumerate() {
+                    self.check_kind(k, i, tp, a, line)?;
+                }
                 if let Some((Intrinsic::SmallArray, _, n)) = ty.as_inline() {
                     if !(1..=64).contains(&n) {
                         return Err(cerr!(line, SmallArrayCapacity));
@@ -2908,7 +2956,64 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// Refuses `a`, argument `i` of `name`, unless it is of the kind of
+    /// `tp`, the parameter it binds; a literal must fit the parameter's type.
+    /// A const parameter keeps its own integer type: no constant widens.
+    fn check_kind(
+        &self,
+        name: &dyn crate::rules::IntoHole,
+        i: usize,
+        tp: &TypeParam,
+        a: &Arg,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let want = tp.kind;
+        let got = match a {
+            Arg::Type(_) => Kind::Type,
+            Arg::Const(Norm::Lit(n)) => match want.int_type() {
+                Some(ty) if !want.holds(*n) => {
+                    return Err(cerr!(line, ConstOutOfRange, arg = n, ty, tp = &tp.name));
+                }
+                Some(_) => return Ok(()),
+                None => {
+                    let got = "a constant";
+                    return Err(cerr!(line, KindMismatch, name, i = i + 1, got, want));
+                }
+            },
+            // A renamed-apart parameter of a callee is solved, not scoped.
+            Arg::Const(Norm::Param(p)) => match self.const_kind(p) {
+                Some(k) => k,
+                None => return Ok(()),
+            },
+        };
+        match got == want {
+            true => Ok(()),
+            false => Err(cerr!(line, KindMismatch, name, i = i + 1, got, want)),
+        }
+    }
+
+    /// The kind of `name` when it is a const parameter in scope.
+    fn const_kind(&self, name: &str) -> Option<Kind> {
+        let frame = self.frame.borrow();
+        frame
+            .consts
+            .iter()
+            .find(|tp| tp.name == name)
+            .map(|tp| tp.kind)
+    }
+
+    /// Checks a type declaration with its const parameters in scope.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
+        let outer = std::mem::replace(
+            &mut self.frame.borrow_mut().consts,
+            consts_of(&t.type_params),
+        );
+        let r = self.check_type_decl_body(t);
+        self.frame.borrow_mut().consts = outer;
+        r
+    }
+
+    fn check_type_decl_body(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
         }
@@ -4202,7 +4307,7 @@ impl<'a> Checker<'a> {
         let call = self.pending_call.take();
         let mut recorded = t.clone();
         crate::types::decay_unions(&mut recorded, self);
-        for (_, ty) in pending.iter_mut().flat_map(|(_, s)| s) {
+        for ty in (pending.iter_mut().flat_map(|(_, s)| s)).filter_map(|(_, a)| a.ty_mut()) {
             crate::types::decay_unions(ty, self);
         }
         if let Some(r) = &mut self.acc.borrow_mut().record {
@@ -4463,8 +4568,11 @@ impl<'a> Checker<'a> {
                 };
                 // `schemaOf<T>()` lowers through the literal it stands for, so
                 // the checker types those nodes too (`project::schema`).
-                if let ("schemaOf", [Type::Named(tn) | Type::App(Head::Decl(tn), _)], true) =
-                    (name.as_str(), type_args.as_slice(), self.recording())
+                if let (
+                    "schemaOf",
+                    [Arg::Type(Type::Named(tn) | Type::App(Head::Decl(tn), _))],
+                    true,
+                ) = (name.as_str(), type_args.as_slice(), self.recording())
                 {
                     if let Some(lit) = self.decl(tn).and_then(|d| self.expansions.schema(expr, d)) {
                         self.record_desugar(scope, |c, sc| {
@@ -4690,7 +4798,7 @@ impl<'a> Checker<'a> {
             return self.judged();
         };
         let mut provided = std::collections::HashSet::new();
-        let mut subst: HashMap<String, Type> = HashMap::new();
+        let mut subst: HashMap<String, Arg> = HashMap::new();
         // The record's parameters are renamed apart from the enclosing
         // function's, as a callee's are ([`Checker::check_declared_call`]).
         let (ren, pairs) = self.rename_apart(decl.map_or(&[][..], |d| &d.type_params));
@@ -4698,7 +4806,11 @@ impl<'a> Checker<'a> {
         // parameter (`[]` for `Array<T>`, or `Handle<T>`, which stores no `T`).
         if !pairs.is_empty() {
             if let Some(want) = expected {
-                let mine = Type::app(name, pairs.iter().map(|(_, f)| Type::Param(f.clone())));
+                let params = decl.map_or(&[][..], |d| &d.type_params);
+                let mine = Type::App(
+                    Head::Decl(name.to_string()),
+                    params.iter().map(|tp| ren[&tp.name].clone()).collect(),
+                );
                 let _ = self.unify(&mine, want, &mut subst, line);
                 // Keep only what the expectation settles: `T = T` from an
                 // enclosing open literal would look solved.
@@ -4745,30 +4857,33 @@ impl<'a> Checker<'a> {
         };
         let solved = Self::solved_as_written(&subst, &pairs);
         for tp in &decl.type_params {
-            if !solved.contains_key(tp) {
+            if !solved.contains_key(&tp.name) {
                 let shape: Vec<String> = decl
                     .type_params
                     .iter()
-                    .map(|p| if p == tp { "..".to_string() } else { p.clone() })
+                    .map(|p| match p == tp {
+                        true => "..".to_string(),
+                        false => p.name.clone(),
+                    })
                     .collect();
                 return Err(cerr!(
                     line,
                     InferRecordParam,
-                    tp,
+                    tp = &tp.name,
                     name,
                     shape = shape.join(", ")
                 ));
             }
         }
-        let args: Vec<Type> = (decl.type_params.iter())
-            .map(|tp| solved[tp].clone())
+        let args: Vec<Arg> = (decl.type_params.iter())
+            .map(|tp| solved[&tp.name].clone())
             .collect();
         // A field typed before `T` was solved recorded `Array<T>`; the
         // substitution lets the record's reader replace it.
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::app(name, args))
+        Ok(Type::App(Head::Decl(name.to_string()), args))
     }
 
     /// Checks `expr?` and returns the payload type. `expr` is an `Option`, a
@@ -5435,7 +5550,7 @@ impl<'a> Checker<'a> {
         name: &str,
         (node, form): (NodeId, &CallForm),
         args: &[Expr],
-        written: &[Type],
+        written: &[Arg],
         line: usize,
         scope: &Scope,
         expected: Option<&Type>,
@@ -5824,7 +5939,7 @@ impl<'a> Checker<'a> {
         &self,
         name: &str,
         (args, dot): (&[Expr], bool),
-        written: &[Type],
+        written: &[Arg],
         line: usize,
         scope: &Scope,
         expected: Option<&Type>,
@@ -5954,7 +6069,7 @@ impl<'a> Checker<'a> {
                 if self.recording() {
                     let (_, pairs) = self.rename_apart(&self.functions[d.index()].type_params);
                     let subst = (pairs.iter())
-                        .map(|(_, f)| (f.clone(), a.clone()))
+                        .map(|(_, f)| (f.clone(), Arg::Type(a.clone())))
                         .collect();
                     self.note_subst(name, &subst, &pairs);
                 }
@@ -6227,13 +6342,13 @@ impl<'a> Checker<'a> {
         }
         // The answer is computed from the declaration where the check reads
         // the call, and a type parameter names none there.
-        if let ("schemaOf" | "jsonSchema", [t]) = (name, written) {
+        if let ("schemaOf" | "jsonSchema", [Arg::Type(t)]) = (name, written) {
             if crate::types::mentions_param(t) {
                 return Err(cerr!(line, SchemaOfParam, name, t));
             }
         }
         // No schema keyword states a call.
-        if let ("schemaOf" | "jsonSchema", [Type::Named(n)]) = (name, written) {
+        if let ("schemaOf" | "jsonSchema", [Arg::Type(Type::Named(n))]) = (name, written) {
             let calls = |p: &Expr| consteval::calls(p).is_some_and(|cs| !cs.is_empty());
             if self
                 .decl(n)
@@ -6244,7 +6359,7 @@ impl<'a> Checker<'a> {
             }
         }
         // A `Schema` describes one declaration, and a union is none of its own.
-        if let ("schemaOf", [t]) = (name, written) {
+        if let ("schemaOf", [Arg::Type(t)]) = (name, written) {
             if crate::types::union_of(t, self).is_some() {
                 return Err(cerr!(line, SchemaOfUnion, t));
             }
@@ -6396,7 +6511,7 @@ impl<'a> Checker<'a> {
                     got = args.len()
                 ));
             }
-            let mut subst: HashMap<String, Type> = HashMap::new();
+            let mut subst: HashMap<String, Arg> = HashMap::new();
             for (arg, pty) in args.iter().zip(&payload) {
                 let aty = self.expr(arg, scope, Some(pty), fn_ret)?;
                 self.unify(pty, &aty, &mut subst, line)?;
@@ -6409,18 +6524,23 @@ impl<'a> Checker<'a> {
             // `Invalid(issues)` learns `T` from a `Validation<T>` return.
             if let Some(Type::App(Head::Decl(en), targs)) = expected {
                 if en == &info.enum_name {
-                    for (tp, ta) in tps.iter().zip(targs.iter().filter_map(Arg::ty)) {
-                        subst.entry(tp.clone()).or_insert_with(|| ta.clone());
+                    for (tp, ta) in tps.iter().zip(targs) {
+                        subst.entry(tp.name.clone()).or_insert_with(|| ta.clone());
                     }
                 }
             }
             for tp in &tps {
-                if !subst.contains_key(tp) {
-                    return Err(cerr!(line, InferParam, tp, name = info.enum_name));
+                if !subst.contains_key(&tp.name) {
+                    return Err(cerr!(
+                        line,
+                        InferParam,
+                        tp = &tp.name,
+                        name = info.enum_name
+                    ));
                 }
             }
-            let targs = tps.iter().map(|tp| subst[tp].clone());
-            return Ok(Type::app(info.enum_name.clone(), targs));
+            let targs = tps.iter().map(|tp| subst[&tp.name].clone()).collect();
+            return Ok(Type::App(Head::Decl(info.enum_name.clone()), targs));
         }
 
         // Only a validated type constructs; an alias has no constructor, and
@@ -6589,16 +6709,20 @@ impl<'a> Checker<'a> {
                 .map(|p| crate::types::substitute(p, &ren))
                 .collect::<Vec<_>>();
             let ret = &crate::types::substitute(ret, &ren);
-            let mut subst: HashMap<String, Type> = HashMap::new();
+            let mut subst: HashMap<String, Arg> = HashMap::new();
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
             if d.written.len() > type_params.len() {
                 return refused();
             }
-            for ((_, f), ty) in pairs.iter().zip(d.written) {
-                self.ensure_type_exists(ty, line)?;
-                subst.insert(f.clone(), ty.clone());
+            for (i, ((tp, (_, f)), a)) in type_params.iter().zip(&pairs).zip(d.written).enumerate()
+            {
+                self.check_kind(&DeclName(shown), i, tp, a, line)?;
+                if let Arg::Type(ty) = a {
+                    self.ensure_type_exists(ty, line)?;
+                }
+                subst.insert(f.clone(), a.clone());
             }
             let mut atys: Vec<Type> = vec![Type::Err; args.len()];
             // Pass 1: the non-`fn` arguments bind first, so the lambda in
@@ -6671,7 +6795,7 @@ impl<'a> Checker<'a> {
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {
-                    let mut from_ctx: HashMap<String, Type> = HashMap::new();
+                    let mut from_ctx: HashMap<String, Arg> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         for (_, f) in &pairs {
                             if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
@@ -6697,24 +6821,34 @@ impl<'a> Checker<'a> {
             let mut unfixed: Vec<&str> = Vec::new();
             for (tp, f) in &pairs {
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
-                    subst.insert(f.clone(), Type::Never);
+                    subst.insert(f.clone(), Arg::Type(Type::Never));
                     unfixed.push(tp);
                 }
             }
             let solved = Self::solved_as_written(&subst, &pairs);
-            for tp in type_params {
-                if !solved.contains_key(tp) {
+            for (i, tp) in type_params.iter().enumerate() {
+                let Some(a) = solved.get(&tp.name) else {
                     // An argument already refused leaves its parameter open;
                     // answer `Err` rather than a second sentence.
                     if atys.iter().any(|t| matches!(t, Type::Err)) {
                         return Ok(Type::Err);
                     }
-                    return Err(cerr!(line, InferParam, tp, name = DeclName(shown)));
+                    return Err(cerr!(
+                        line,
+                        InferParam,
+                        tp = &tp.name,
+                        name = DeclName(shown)
+                    ));
+                };
+                // A constant an argument's type carried is held to the
+                // callee's parameter as a written one is.
+                if tp.kind != Kind::Type {
+                    self.check_kind(&DeclName(shown), i, tp, a, line)?;
                 }
             }
             if let Some(bounds) = d.bounds {
                 for (tp, bs) in bounds {
-                    let Some(concrete) = solved.get(tp) else {
+                    let Some(Arg::Type(concrete)) = solved.get(tp) else {
                         continue;
                     };
                     // An unfixed parameter's `Never` is no argument.
@@ -6739,11 +6873,19 @@ impl<'a> Checker<'a> {
                 }
             }
             let rty = crate::types::substitute(ret, &subst);
+            // A constant argument builds the instance's types, which the
+            // declaration's own check never saw: `SmallArray<T, N>` at `N = 0`.
+            if type_params.iter().any(|tp| tp.kind != Kind::Type) {
+                for t in params.iter().chain([ret]) {
+                    self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
+                }
+            }
             // `fromJson<T>(s)` calls what `std/jsondec`'s generator writes for
             // `T`, and the solve is the one place `T` is known. A type
             // parameter has no decoder; the bound refuses it per instance.
             if d.key == "fromJson" {
-                let concrete = solved.get("T").filter(|t| !crate::types::mentions_param(t));
+                let concrete = (solved.get("T").and_then(Arg::ty))
+                    .filter(|t| !crate::types::mentions_param(t));
                 if let Some(t) = concrete {
                     self.acc.borrow_mut().derive.push(crate::gen::Site {
                         g: crate::loader::JSON_DECODERS.to_string(),
@@ -6766,7 +6908,7 @@ impl<'a> Checker<'a> {
                 (0, Some(r)) => r.clone(),
                 _ => {
                     if let Type::Fn(..) = pty {
-                        let mut ignored: HashMap<String, Type> = HashMap::new();
+                        let mut ignored: HashMap<String, Arg> = HashMap::new();
                         if !self.check_fn_arg(
                             shown,
                             i,
@@ -6811,7 +6953,7 @@ impl<'a> Checker<'a> {
         &self,
         want: &Type,
         actual: &Type,
-        subst: &mut HashMap<String, Type>,
+        subst: &mut HashMap<String, Arg>,
         line: usize,
     ) -> Type {
         let _ = self.unify(want, actual, subst, line);
@@ -6831,7 +6973,7 @@ impl<'a> Checker<'a> {
         expected_fn: &Type,
         scope: &Scope,
         fn_ret: Option<&Type>,
-        subst: &mut HashMap<String, Type>,
+        subst: &mut HashMap<String, Arg>,
         line: usize,
     ) -> Result<bool, Diagnostic> {
         let (ptys, ret) = match expected_fn {
@@ -6844,7 +6986,7 @@ impl<'a> Checker<'a> {
         // type, so a record matches only an interchangeable one.
         let params_accept = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Type>|
+                             subst: &mut HashMap<String, Arg>|
          -> Result<bool, Diagnostic> {
             for (a, b) in vptys.iter().zip(&ptys) {
                 let b = &self.solve_fn_param(b, a, subst, line);
@@ -6858,7 +7000,7 @@ impl<'a> Checker<'a> {
         };
         let value_matches = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Type>|
+                             subst: &mut HashMap<String, Arg>|
          -> Result<bool, Diagnostic> {
             if vptys.len() != ptys.len() {
                 return Ok(false);
@@ -7301,7 +7443,7 @@ impl<'a> Checker<'a> {
         &self,
         pty: &Type,
         aty: &Type,
-        subst: &mut HashMap<String, Type>,
+        subst: &mut HashMap<String, Arg>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         self.unify_at(pty, aty, true, subst, line)
@@ -7314,7 +7456,7 @@ impl<'a> Checker<'a> {
         pty: &Type,
         aty: &Type,
         top: bool,
-        subst: &mut HashMap<String, Type>,
+        subst: &mut HashMap<String, Arg>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         let fits = |from: &Type, to: &Type| match top {
@@ -7328,16 +7470,13 @@ impl<'a> Checker<'a> {
         }
         match pty {
             Type::Param(t) => match subst.get(t) {
+                Some(Arg::Type(bound)) if fits(aty, bound) => Ok(()),
                 Some(bound) => {
-                    if !fits(aty, bound) {
-                        let t = crate::ast::written_param(t);
-                        Err(cerr!(line, ParamConflict, t, bound, aty))
-                    } else {
-                        Ok(())
-                    }
+                    let t = crate::ast::written_param(t);
+                    Err(cerr!(line, ParamConflict, t, bound, aty))
                 }
                 None => {
-                    subst.insert(t.clone(), aty.clone());
+                    subst.insert(t.clone(), Arg::Type(aty.clone()));
                     Ok(())
                 }
             },
@@ -7362,8 +7501,8 @@ impl<'a> Checker<'a> {
             // the order's element once `O` is solved, and else matches `Elem`
             // of the caller's own order parameter.
             Type::Elem(o) => match (&**o, aty) {
-                (Type::Param(p), _) if matches!(subst.get(p), Some(Type::Order(_))) => {
-                    let Some(Type::Order(ord)) = subst.get(p) else {
+                (Type::Param(p), _) if matches!(subst.get(p), Some(Arg::Type(Type::Order(_)))) => {
+                    let Some(Arg::Type(Type::Order(ord))) = subst.get(p) else {
                         unreachable!("matched above")
                     };
                     let elem = ord.elem().clone();
@@ -7372,7 +7511,8 @@ impl<'a> Checker<'a> {
                 (_, Type::Elem(a)) => self.unify_at(o, a, false, subst, line),
                 _ => Err(cerr!(line, ArgExpected, pty, aty)),
             },
-            // A const argument must match: integer arguments do not infer.
+            // A const parameter binds from the argument's constant; two
+            // constants must be equal.
             Type::App(pn, pargs) => {
                 let resolved;
                 let shape = match pn {
@@ -7383,15 +7523,34 @@ impl<'a> Checker<'a> {
                     _ => aty,
                 };
                 match shape {
-                    Type::App(an, aargs)
-                        if pn == an
-                            && pargs.len() == aargs.len()
-                            && (pargs.iter().zip(aargs))
-                                .all(|(p, a)| matches!(p, Arg::Type(_)) || p == a) =>
-                    {
+                    Type::App(an, aargs) if pn == an && pargs.len() == aargs.len() => {
                         for (p, a) in pargs.iter().zip(aargs) {
-                            if let (Arg::Type(p), Arg::Type(a)) = (p, a) {
-                                self.unify_at(p, a, false, subst, line)?;
+                            match (p, a) {
+                                (Arg::Type(p), Arg::Type(a)) => {
+                                    self.unify_at(p, a, false, subst, line)?
+                                }
+                                (Arg::Const(Norm::Param(n)), Arg::Const(a))
+                                    if self.open_const(&Norm::Param(n.clone())).is_some() =>
+                                {
+                                    match subst.get(n) {
+                                        Some(Arg::Const(b)) if b == a => {}
+                                        Some(b) => {
+                                            let t = crate::ast::written_param(n);
+                                            return Err(cerr!(
+                                                line,
+                                                ParamConflict,
+                                                t,
+                                                bound = b,
+                                                aty = a
+                                            ));
+                                        }
+                                        None => {
+                                            subst.insert(n.clone(), Arg::Const(a.clone()));
+                                        }
+                                    }
+                                }
+                                (p, a) if p == a => {}
+                                _ => return Err(cerr!(line, Expected, pty, aty)),
                             }
                         }
                         Ok(())
@@ -7598,7 +7757,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type parameters of the generic function named `name`.
-    fn type_params(&self, name: &str) -> Option<&'a Vec<String>> {
+    fn type_params(&self, name: &str) -> Option<&'a Vec<TypeParam>> {
         let f = &self.functions[self.resolve_fn(name)?.index()];
         Some(&f.type_params).filter(|ps| !ps.is_empty())
     }
@@ -8376,13 +8535,16 @@ mod tests {
         };
         assert_eq!(types, vec!["Int64", "Int64", "Int64", "T"], "{types:?}");
 
-        let calls: Vec<&(String, Vec<(String, Type)>)> = r.node_substs.values().collect();
+        let calls: Vec<&(String, Vec<(String, Arg)>)> = r.node_substs.values().collect();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "id");
         let [(p, t)] = &calls[0].1[..] else {
             panic!("one solved argument: {:?}", calls[0].1)
         };
-        assert_eq!((crate::ast::written_param(p), t), ("T", &Type::Int));
+        assert_eq!(
+            (crate::ast::written_param(p), t),
+            ("T", &Arg::Type(Type::Int))
+        );
     }
 
     /// Each width or shape coercion is one edge, and an exact type none.

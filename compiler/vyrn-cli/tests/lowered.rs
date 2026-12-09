@@ -62,11 +62,16 @@ fn corpus() -> Vec<PathBuf> {
 /// Spells an instance as its callee and type arguments resolved through every alias
 /// ([`deep`]), because the backend and the lowering reach one instance by different
 /// routes (`Age` and `Int64`). Not `mangle_name`: two records mangle alike (#165).
-fn inst_key(name: &str, args: &[Type], decls: &HashMap<String, TypeDecl>) -> String {
+fn inst_key(name: &str, args: &[Arg], decls: &HashMap<String, TypeDecl>) -> String {
     if args.is_empty() {
         return name.to_string();
     }
-    let args: Vec<String> = args.iter().map(|a| deep(a, decls, 0).to_string()).collect();
+    let args: Vec<String> = (args.iter())
+        .map(|a| match a {
+            Arg::Type(t) => deep(t, decls, 0).to_string(),
+            Arg::Const(n) => n.to_string(),
+        })
+        .collect();
     format!("{name}<{}>", args.join(", "))
 }
 
@@ -193,7 +198,7 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
             (args.iter())
                 .map(|a| match a {
                     Arg::Type(a) => Arg::Type(deep(a, decls, depth + 1)),
-                    Arg::Const(c) => Arg::Const(*c),
+                    Arg::Const(c) => Arg::Const(c.clone()),
                 })
                 .collect(),
         ),
