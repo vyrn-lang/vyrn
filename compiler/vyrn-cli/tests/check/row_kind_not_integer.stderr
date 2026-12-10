@@ -1,0 +1,1 @@
+row_kind_not_integer.vyrn:1:0: `N` is bounded by `String`, which is no integer type with a `where` clause

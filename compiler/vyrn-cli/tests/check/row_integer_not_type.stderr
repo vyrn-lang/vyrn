@@ -1,0 +1,1 @@
+row_integer_not_type.vyrn:1:35: an integer is not a type; it is the argument of a const parameter, as `N` is in `SmallArray<T, N>`

@@ -1,0 +1,8 @@
+fn spare<N: UInt32>() -> Int64 {
+    let xs: SmallArray<Int64, N - 3> = []
+    return xs.length
+}
+
+fn main() -> Int64 {
+    return spare<2>()
+}

@@ -1,1 +1,0 @@
-fn main() -> Int64 { let xs: SmallArray<Int64, 65> = [] return xs.length }

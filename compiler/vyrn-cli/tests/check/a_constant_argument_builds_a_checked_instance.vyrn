@@ -1,0 +1,9 @@
+// `make<1100>` builds a `SmallArray<Int64, 1100>`, which no frame holds.
+fn make<N: UInt32>() -> SmallArray<Int64, N> {
+    return []
+}
+
+fn main() -> Int64 {
+    let s = make<1100>()
+    return s.length
+}

@@ -293,7 +293,7 @@ pub struct Opaque {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Head {
     /// A call of the function linked under the name, at the type arguments.
-    Call(String, Vec<Type>),
+    Call(String, Vec<crate::ast::Arg>),
     /// A comparison of the two arguments.
     Compare(BinOp),
 }
@@ -379,7 +379,7 @@ impl Opaque {
     }
 
     /// The atom with each type argument of its call replaced by `by`'s answer.
-    pub fn typed(&self, by: &dyn Fn(&Type) -> Type) -> Opaque {
+    pub fn typed(&self, by: &dyn Fn(&crate::ast::Arg) -> crate::ast::Arg) -> Opaque {
         let head = match &self.head {
             Head::Call(n, ts) => Head::Call(n.clone(), ts.iter().map(by).collect()),
             h => h.clone(),
@@ -468,6 +468,25 @@ pub fn clauses<'f>(
         out.push((k, atoms));
     }
     Ok(out)
+}
+
+/// The comparisons the `where` clause `e` of a refined integer type states
+/// of its `value`, over `Val::Name(Name(0))` ([`Atom::with`]): what a const
+/// parameter of that kind assumes. The error is the rule the checker
+/// refuses the clause with.
+pub fn value_atoms(
+    e: &Expr,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Vec<Atom>, crate::rules::Rule> {
+    let of = Of::Let {
+        name: "value",
+        ty: &Type::Int,
+        bounds: None,
+    };
+    let mut atoms = Vec::new();
+    conjuncts(of, e, decls, &mut atoms, &mut Rest::of(orders))?;
+    Ok(atoms)
 }
 
 /// Which fact a fact clause states of a sequence.
@@ -1620,7 +1639,7 @@ fn conj(
         } if !neg => {
             if let Some(word) = Word::of(name, rest.orders) {
                 return match (type_args.as_slice(), args.as_slice()) {
-                    ([o], [Expr::Var { name, .. }]) if name == "value" => {
+                    ([crate::ast::Arg::Type(o)], [Expr::Var { name, .. }]) if name == "value" => {
                         rest.facts.push((word, o.clone()));
                         Ok(())
                     }

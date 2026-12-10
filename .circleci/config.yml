@@ -1,15 +1,87 @@
-# CircleCI adds runners beside GitHub Actions; ci.yml stays the merge gate.
+# CircleCI runs the heavy Linux x86 jobs beside GitHub Actions, on every
+# pushed branch, main included. Each job's steps are one script in
+# scripts/ci/, which ci.yml calls where GitHub runs the same check.
+# No macOS job: scripts/ci/test.sh took 379 s cold on m4pro.medium, at 200
+# credits a minute about 1260 credits, so the free 30,000 a month buy about
+# 24 runs, fewer than main's pushes. macOS runs on GitHub for main.
 version: 2.1
 
-jobs:
-  fmt:
+parameters:
+  rust:
+    type: string
+    default: "1.100.1"
+
+executors:
+  linux:
     docker:
-      - image: cimg/rust:1.90
+      - image: cimg/rust:<< pipeline.parameters.rust >>-node
+    resource_class: large
+    environment:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      # A missing external tool fails a test instead of skipping it.
+      VYRN_REQUIRE_TOOLS: "1"
+
+commands:
+  # The cache is keyed on the toolchain and Cargo.lock. Only main saves, one
+  # entry per commit, so a branch restores main's newest target and a cache
+  # never goes stale against the lock.
+  restore:
+    parameters:
+      slot: { type: string }
+    steps:
+      - restore_cache:
+          keys:
+            - v1-<< parameters.slot >>-{{ arch }}-rust<< pipeline.parameters.rust >>-{{ checksum "compiler/Cargo.lock" }}-
+            - v1-<< parameters.slot >>-{{ arch }}-rust<< pipeline.parameters.rust >>-
+  save:
+    parameters:
+      slot: { type: string }
+    steps:
+      - when:
+          condition: { equal: [main, << pipeline.git.branch >>] }
+          steps:
+            - save_cache:
+                key: v1-<< parameters.slot >>-{{ arch }}-rust<< pipeline.parameters.rust >>-{{ checksum "compiler/Cargo.lock" }}-{{ .Revision }}
+                paths:
+                  - ~/.cargo/registry/index
+                  - ~/.cargo/registry/cache
+                  - ~/.cargo/git/db
+                  - ~/.vyrn/tools
+                  - compiler/target
+  script:
+    parameters:
+      job: { type: string }
     steps:
       - checkout
-      - run: cd compiler && cargo fmt --all --check
+      - restore: { slot: << parameters.job >> }
+      - run:
+          name: scripts/ci/<< parameters.job >>.sh
+          command: sh scripts/ci/<< parameters.job >>.sh
+          no_output_timeout: 30m
+      - save: { slot: << parameters.job >> }
+      - store_artifacts: { path: /tmp/i444 }
+
+jobs:
+  judgments:
+    executor: linux
+    steps: [script: { job: judgments }]
+  # x86 only: the module targets wasm32, so a second host adds only what
+  # the C compiler decides.
+  route:
+    executor: linux
+    steps: [script: { job: route }]
+  wasmhash:
+    executor: linux
+    steps: [script: { job: wasmhash }]
+  fixtures:
+    executor: linux
+    steps: [script: { job: fixtures }]
 
 workflows:
   main:
     jobs:
-      - fmt
+      - judgments
+      - route
+      - wasmhash
+      - fixtures

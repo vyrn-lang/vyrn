@@ -1,0 +1,8 @@
+fn half<N: UInt32, M: UInt32>(xs: SmallArray<Int64, N>) -> SmallArray<Int64, N / M> {
+    return []
+}
+
+fn main() -> Int64 {
+    let a: SmallArray<Int64, 8> = []
+    return half<8, 0>(a).length
+}

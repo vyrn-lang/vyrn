@@ -525,13 +525,7 @@ impl Recognizer<'_> {
             let p0 = me.save();
             (me.eat(&Tok::Type)
                 && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.eat(&Tok::Lt)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._t_name()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            }); true })
+                && ({ let _ = me._decl_binder()?; true })
                 && (me.eat(&Tok::Eq) || (me.committed(p0) && me.expected("Eq")?))
                 && (({ let old = std::mem::replace(&mut me.flags.collect, true); let hit = (
                 me._enum_type()?
@@ -715,13 +709,77 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Colon)
-                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && ({ loop { let p = me.cur; if !({
-                    let p0 = me.save();
-                    (me.eat(&Tok::Plus)
-                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
-                    || { me.back(p0); false }
-                }) || me.cur == p { break; } } true }))
+                    && ((
+                    ({
+                        let p0 = me.save();
+                        (me._int_type()?
+                            && ({ let _ = ({
+                            let p0 = me.save();
+                            (me.eat(&Tok::Eq)
+                                && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                            || { me.back(p0); false }
+                        }); true }))
+                        || { me.back(p0); false }
+                    })
+                    || ({
+                        let p0 = me.save();
+                        (me._ident()?
+                            && ({ loop { let p = me.cur; if !({
+                            let p0 = me.save();
+                            (me.eat(&Tok::Plus)
+                                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                            || { me.back(p0); false }
+                        }) || me.cur == p { break; } } true }))
+                        || { me.back(p0); false }
+                    })
+                ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _int_type(&mut self) -> R {
+        let me = self;
+        let hit = me.word_if(matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Int64" | "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "UInt64")));
+        Ok(hit)
+    }
+
+    fn _decl_binder(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::Lt)
+                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._d_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _d_param(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me._t_name()?
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Colon)
+                    && ((
+                    ({
+                        let p0 = me.save();
+                        (me._int_type()?
+                            && ({ let _ = ({
+                            let p0 = me.save();
+                            (me.eat(&Tok::Eq)
+                                && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                            || { me.back(p0); false }
+                        }); true }))
+                        || { me.back(p0); false }
+                    })
+                    || me._ident()?
+                ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true }))
             || { me.back(p0); false }
@@ -914,13 +972,7 @@ impl Recognizer<'_> {
                 && (me.word("intrinsic") || (me.committed(p0) && me.expected("\"intrinsic\"")?))
                 && (me.eat(&Tok::Type) || (me.committed(p0) && me.expected("Type")?))
                 && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.eat(&Tok::Lt)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._t_name()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            }); true })
+                && ({ let _ = me._decl_binder()?; true })
                 && ({ let _ = me._record_body()?; true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
@@ -1724,10 +1776,121 @@ impl Recognizer<'_> {
         me.depth += 1;
         let hit = me._record_type()?
             || me._fn_type()?
-            || me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+            || ({
+                let p0 = me.save();
+                (matches!(me.peek(), Tok::Int(0..))
+                    && (me.refuse((me.here().0, me.here().1), |me| rule!(IntegerNotType))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(IntegerNotType))?)))
+                || { me.back(p0); false }
+            })
             || me._dotted_type()?
             || me._named_type()?;
         me.depth -= 1;
+        Ok(hit)
+    }
+
+    fn _type_arg(&mut self) -> R {
+        let me = self;
+        let hit = ({
+                let p0 = me.save();
+                (me.look(|me| Ok((
+                    me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+                    || me.eat(&Tok::LParen)
+                    || ({
+                        let p0 = me.save();
+                        ((
+                            me.word("min")
+                            || me.word("max")
+                        )
+                            && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?)))
+                        || { me.back(p0); false }
+                    })
+                    || ({
+                        let p0 = me.save();
+                        (me.eat_if(matches!(me.peek(), Tok::Ident(_)))
+                            && ((
+                            me.eat(&Tok::Plus)
+                            || me.eat(&Tok::Minus)
+                            || me.eat(&Tok::Star)
+                            || me.eat(&Tok::Slash)
+                            || me.eat(&Tok::Percent)
+                        ) || (me.committed(p0) && me.expected("Percent")?)))
+                        || { me.back(p0); false }
+                    })
+                )))
+                    && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            })
+            || me._type()?;
+        Ok(hit)
+    }
+
+    fn _const(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me._c_term()?
+                && ({ loop { let p = me.cur; if !({
+                let p0 = me.save();
+                ((
+                    me.eat(&Tok::Plus)
+                    || me.eat(&Tok::Minus)
+                )
+                    && (me._c_term()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }) || me.cur == p { break; } } true }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _c_term(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me._c_atom()?
+                && ({ loop { let p = me.cur; if !({
+                let p0 = me.save();
+                ((
+                    me.eat(&Tok::Star)
+                    || me.eat(&Tok::Slash)
+                    || me.eat(&Tok::Percent)
+                )
+                    && (me._c_atom()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }) || me.cur == p { break; } } true }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _c_atom(&mut self) -> R {
+        let me = self;
+        let hit = me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+            || ({
+                let p0 = me.save();
+                (me.eat(&Tok::LParen)
+                    && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                ((
+                    me.word("min")
+                    || me.word("max")
+                )
+                    && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
+                    && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && ({ loop { let p = me.cur; if !({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Comma)
+                        && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    || { me.back(p0); false }
+                }) || me.cur == p { break; } } true })
+                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+                || { me.back(p0); false }
+            })
+            || me._ident()?;
         Ok(hit)
     }
 
@@ -1770,7 +1933,7 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Lt)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }
             }); true }))
@@ -1796,7 +1959,7 @@ impl Recognizer<'_> {
                     || ({
                         let p0 = me.save();
                         (me.eat(&Tok::Lt)
-                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
                             && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                         || { me.back(p0); false }
                     })
@@ -1838,10 +2001,7 @@ impl Recognizer<'_> {
                     && ({ let _ = ({
                     let p0 = me.save();
                     (me.eat(&Tok::Comma)
-                        && ((
-                        me.eat_if(matches!(me.peek(), Tok::Int(0..)))
-                        || me.refuse((me.here().0, me.here().1), |me| rule!(ArraySize))?
-                    ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ArraySize))?)))
+                        && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                     || { me.back(p0); false }
                 }); true })
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
@@ -1856,10 +2016,7 @@ impl Recognizer<'_> {
                     me.eat(&Tok::Comma)
                     || me.refuse((me.here().0, me.here().1), |me| rule!(SmallArrayNeedsCapacity))?
                 ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SmallArrayNeedsCapacity))?))
-                    && ((
-                    me.eat_if(matches!(me.peek(), Tok::Int(0..)))
-                    || me.refuse((me.here().0, me.here().1), |me| rule!(SmallArrayCapacityType))?
-                ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SmallArrayCapacityType))?))
+                    && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }
             })
@@ -2834,11 +2991,11 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Lt)
-                && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ loop { let p = me.cur; if !({
                 let p0 = me.save();
                 (me.eat(&Tok::Comma)
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }) || me.cur == p { break; } } true })
                 && (me.eat(&Tok::Gt) || (me.committed(p0) && me.expected("Gt")?)))
