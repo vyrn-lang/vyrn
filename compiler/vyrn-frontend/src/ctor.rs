@@ -22,8 +22,8 @@
 use std::collections::HashSet;
 
 use crate::ast::{
-    BinOp, Block, ContractMemberKind, Expr, Function, Id, Numbering, Param, Program, Stmt, Type,
-    TypeDecl, UnOp,
+    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Id, Numbering, Param, Program, Stmt,
+    Type, TypeDecl, UnOp,
 };
 use crate::types::Decls;
 
@@ -285,7 +285,7 @@ pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Ty
             } = e
             {
                 let line = *line;
-                for t in type_args {
+                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
                     crate::types::walk_type_mut(t, &mut |t| (self.0)(t, line));
                 }
             }

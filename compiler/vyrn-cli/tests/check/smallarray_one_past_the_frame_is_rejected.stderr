@@ -1,0 +1,2 @@
+smallarray_one_past_the_frame_is_rejected.vyrn:1:0: `main` needs 8200 bytes of stack for one `SmallArray<Int64, 1022>`, past the frame limit of 8192
+  note: a value this big belongs on the heap, as an `Array<T>`

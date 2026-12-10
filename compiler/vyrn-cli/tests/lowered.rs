@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use vyrn_codegen::observe;
-use vyrn_frontend::ast::{Program, Type, TypeDecl};
+use vyrn_frontend::ast::{Arg, Head, Program, Type, TypeDecl};
 use vyrn_frontend::types::{decl_map, mentions_param, resolve};
 
 /// Not `canonicalize`: on Windows that returns a `\\?\` verbatim path, which the
@@ -62,11 +62,16 @@ fn corpus() -> Vec<PathBuf> {
 /// Spells an instance as its callee and type arguments resolved through every alias
 /// ([`deep`]), because the backend and the lowering reach one instance by different
 /// routes (`Age` and `Int64`). Not `mangle_name`: two records mangle alike (#165).
-fn inst_key(name: &str, args: &[Type], decls: &HashMap<String, TypeDecl>) -> String {
+fn inst_key(name: &str, args: &[Arg], decls: &HashMap<String, TypeDecl>) -> String {
     if args.is_empty() {
         return name.to_string();
     }
-    let args: Vec<String> = args.iter().map(|a| deep(a, decls, 0).to_string()).collect();
+    let args: Vec<String> = (args.iter())
+        .map(|a| match a {
+            Arg::Type(t) => deep(t, decls, 0).to_string(),
+            Arg::Const(n) => n.to_string(),
+        })
+        .collect();
     format!("{name}<{}>", args.join(", "))
 }
 
@@ -172,8 +177,6 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
     match &t {
         Type::Array(a) => Type::Array(d(a)),
         Type::Stream(a) => Type::Stream(d(a)),
-        Type::ArrayN(a, n) => Type::ArrayN(d(a), *n),
-        Type::SmallArray(a, n) => Type::SmallArray(d(a), *n),
         Type::Map(a, b) => Type::Map(d(a), d(b)),
         // `resolve` answers `Enum` for `Option` and `Result`, so a payload that is
         // a name stays unresolved unless the walk descends here.
@@ -192,7 +195,12 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
         Type::Fn(ps, r) => Type::Fn(ps.iter().map(|p| deep(p, decls, depth + 1)).collect(), d(r)),
         Type::App(n, args) => Type::App(
             n.clone(),
-            args.iter().map(|a| deep(a, decls, depth + 1)).collect(),
+            (args.iter())
+                .map(|a| match a {
+                    Arg::Type(a) => Arg::Type(deep(a, decls, depth + 1)),
+                    Arg::Const(c) => Arg::Const(c.clone()),
+                })
+                .collect(),
         ),
         Type::Record(fields) => Type::Record(
             fields
@@ -209,16 +217,13 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
 
 /// `Crate` where the other said `Crate<Cargo>`: the generic's arguments are gone.
 fn dropped_args(a: &Type, b: &Type) -> bool {
-    matches!((a, b), (Type::App(x, _), Type::Named(y)) | (Type::Named(y), Type::App(x, _)) if x == y)
+    matches!((a, b), (Type::App(Head::Decl(x), _), Type::Named(y)) | (Type::Named(y), Type::App(Head::Decl(x), _)) if x == y)
 }
 
 /// `Array<E>` against `Array<E, N>` or `SmallArray<E, N>`, at the top or under
 /// one container.
 fn array_shape(a: &Type, b: &Type) -> bool {
-    let elem = |t: &Type| match t {
-        Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => Some((**e).clone()),
-        _ => None,
-    };
+    let elem = |t: &Type| t.elem().cloned();
     match (elem(a), elem(b)) {
         (Some(x), Some(y)) => {
             x == y || array_shape(&x, &y) || defaulted(&x, &y) || defaulted(&y, &x)
@@ -242,8 +247,6 @@ fn defaulted(a: &Type, b: &Type) -> bool {
         }
         match (a, b) {
             (Type::Array(x), Type::Array(y)) | (Type::Stream(x), Type::Stream(y)) => walk(x, y),
-            (Type::ArrayN(x, _), Type::ArrayN(y, _))
-            | (Type::SmallArray(x, _), Type::SmallArray(y, _)) => walk(x, y),
             (Type::Map(x1, x2), Type::Map(y1, y2)) => walk(x1, y1) && walk(x2, y2),
             // `Option` and `Result` resolve to variant lists, so the defaulted half
             // is a payload rather than a type argument.
@@ -254,8 +257,12 @@ fn defaulted(a: &Type, b: &Type) -> bool {
                         && x.payload.iter().zip(&y.payload).all(|(p, q)| walk(p, q))
                 })
             }
+            // `Array<T, N>` and `SmallArray<T, N>` compare their elements only.
             (Type::App(n1, a1), Type::App(n2, a2)) if n1 == n2 && a1.len() == a2.len() => {
-                a1.iter().zip(a2).all(|(x, y)| walk(x, y))
+                a1.iter().zip(a2).all(|(x, y)| match (x, y) {
+                    (Arg::Type(x), Arg::Type(y)) => walk(x, y),
+                    _ => matches!(n1, Head::Intrinsic(_)) || x == y,
+                })
             }
             (Type::Fn(p1, r1), Type::Fn(p2, r2)) if p1.len() == p2.len() => {
                 p1.iter().zip(p2).all(|(x, y)| walk(x, y)) && walk(r1, r2)
@@ -288,10 +295,12 @@ fn gate() {
     let mut rel_lambda = 0usize;
     let mut inst_rules: std::collections::BTreeMap<InstRule, usize> = Default::default();
     // (planned rung, rung taken) -> count, and the ones no rule explains.
-    let mut ladder: std::collections::BTreeMap<(vyrn_codegen::Rung, vyrn_codegen::Rung), usize> =
-        Default::default();
+    let mut ladder: std::collections::BTreeMap<
+        (vyrn_frontend::layout::Rung, vyrn_frontend::layout::Rung),
+        usize,
+    > = Default::default();
     let mut unruled: std::collections::BTreeMap<
-        (vyrn_codegen::Rung, vyrn_codegen::Rung),
+        (vyrn_frontend::layout::Rung, vyrn_frontend::layout::Rung),
         std::collections::BTreeSet<String>,
     > = Default::default();
     // Spelled instance -> example.
@@ -364,14 +373,16 @@ fn gate() {
         // Every boundary crossing against the plan, keyed by the type pair
         // because `coerce` is reached from call sites no node identifies.
         for c in &crossings {
-            let planned = vyrn_codegen::coerce_plan(&c.from, &c.to, &decls);
+            let planned = vyrn_frontend::layout::coerce_plan(&c.from, &c.to, &decls);
             *ladder.entry((planned, c.rung)).or_insert(0) += 1;
             if planned == c.rung {
                 t.rungs_planned += 1;
                 continue;
             }
             t.rungs_unruled += 1;
-            if planned == vyrn_codegen::Rung::Refuse || c.rung == vyrn_codegen::Rung::Refuse {
+            if planned == vyrn_frontend::layout::Rung::Refuse
+                || c.rung == vyrn_frontend::layout::Rung::Refuse
+            {
                 t.rungs_terminal += 1;
             }
             unruled
@@ -569,9 +580,9 @@ note: the lowering is the worklist now. A body only a              backend knows
 /// the rung order, which a green corpus cannot see.
 #[test]
 fn the_plan_places_the_rungs_the_two_ladders_were_read_at() {
-    use vyrn_codegen::Rung as R;
+    use vyrn_frontend::layout::Rung as R;
     let decls: HashMap<String, TypeDecl> = HashMap::new();
-    let plan = |a: &Type, b: &Type| vyrn_codegen::coerce_plan(a, b, &decls);
+    let plan = |a: &Type, b: &Type| vyrn_frontend::layout::coerce_plan(a, b, &decls);
     let i8t = Type::IntN {
         bits: 8,
         signed: true,
@@ -625,8 +636,8 @@ fn coercion_census() -> Vec<CoercionSite> {
         code,
     };
     vec![
-        site("vyrn-codegen/src/lib.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 54),
-        site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 174),
+        site("vyrn-frontend/src/layout.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 50),
+        site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 176),
         site("vyrn-frontend/src/checker.rs", "fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {", "checker", false, false, 27),
     ]
 }
@@ -714,8 +725,8 @@ fn every_coercion_site_keeps_its_pinned_code_lines() {
         }
     }
     assert_eq!(
-        ladder, 174,
-        "the rung ladder is {ladder} code lines, not 174"
+        ladder, 176,
+        "the rung ladder is {ladder} code lines, not 176"
     );
     // An engine that asks another site's statement of the rung rule is not one.
     let statements: std::collections::BTreeSet<&str> = census

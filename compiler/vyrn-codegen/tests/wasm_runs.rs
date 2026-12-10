@@ -11,9 +11,9 @@
 //! rather than a silent pass.
 
 use std::path::{Path, PathBuf};
-use vyrn_codegen::layout::{Leaf, Shape};
 use vyrn_codegen::toolchain::require_tools;
 use vyrn_codegen::wasm::{Instruction, MemArg, Module, ValType};
+use vyrn_frontend::layout::{Leaf, Shape};
 
 fn find_wasmtime() -> Option<PathBuf> {
     require_tools(

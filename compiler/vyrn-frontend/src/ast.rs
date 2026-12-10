@@ -769,7 +769,7 @@ pub struct TypeDecl {
     /// `None` for the root module. Set by the loader.
     pub module: Option<String>,
     pub doc: Option<String>,
-    pub type_params: Vec<String>,
+    pub type_params: Vec<TypeParam>,
     pub base: Type,
     /// Whether the body is a variant list, `enum { .. }`: then `base` is the
     /// [`Type::Enum`] the declaration declares. An alias of a sum, as
@@ -1046,7 +1046,7 @@ pub struct ImplBlock {
     /// The type variables of `impl<T> P for C<T>`; empty for a concrete impl.
     /// Each method inherits them, so monomorphization specializes it per
     /// receiver instantiation.
-    pub type_params: Vec<String>,
+    pub type_params: Vec<TypeParam>,
     pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub ty: Type,
     /// The associated type names this impl binds, in declaration order. The
@@ -1104,7 +1104,7 @@ pub struct Function {
     /// `None` for the root module. Set by the loader.
     pub module: Option<String>,
     pub doc: Option<String>,
-    pub type_params: Vec<String>,
+    pub type_params: Vec<TypeParam>,
     /// Bounds per type parameter: `<T: Ord>` gives `{ "T": ["Ord"] }`.
     pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub params: Vec<Param>,
@@ -1222,7 +1222,7 @@ impl Function {
                 named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
             });
         }
-        self.type_params.iter().any(|q| q == p) && !named
+        self.type_params.iter().any(|q| q.name == p) && !named
     }
 
     /// The written body of a function a host emits or runs.
@@ -1441,8 +1441,10 @@ pub enum Type {
     Enum(Vec<EnumVariant>),
     /// A type parameter: opaque in the body, substituted at each call site.
     Param(String),
-    /// A generic named type applied to arguments, such as `Box<Int64>`.
-    App(String, Vec<Type>),
+    /// A constructor applied to arguments, such as `Box<Int64>` or
+    /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
+    /// arguments' kinds; the checker refuses a const argument to a declaration.
+    App(Head, Vec<Arg>),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
@@ -1452,16 +1454,6 @@ pub enum Type {
     Elem(Box<Type>),
     /// A growable heap array: `{ ptr data, i64 len, i64 cap }`.
     Array(Box<Type>),
-    /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
-    ArrayN(Box<Type>, usize),
-    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
-    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
-    /// `cap == N` means inline, `cap > N` spilled.
-    SmallArray(Box<Type>, usize),
-    /// An integer literal as a type argument, such as the `8` in
-    /// `SmallArray<Int64, 8>`. Only `SmallArray` consumes it; the checker
-    /// refuses it anywhere else.
-    ConstInt(u64),
     /// An insertion-ordered dictionary of key and value types. An update keeps
     /// the slot; a remove then insert moves the key to the end.
     Map(Box<Type>, Box<Type>),
@@ -1499,12 +1491,245 @@ pub enum Type {
     Err,
 }
 
+/// What a [`Type::App`] applies: a generic declaration by its linked name, or
+/// a constructor the compiler supplies.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Head {
+    Decl(String),
+    Intrinsic(Intrinsic),
+}
+
+/// A constructor the compiler supplies, applied as `Name<T, N>`: the element
+/// type, then the const length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Intrinsic {
+    /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
+    ArrayN,
+    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
+    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
+    /// `cap == N` means inline, `cap > N` spilled.
+    SmallArray,
+}
+
+/// An argument of a [`Type::App`]: a type, or a constant such as the `8` in
+/// `SmallArray<Int64, 8>`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Arg {
+    Type(Type),
+    Const(Norm),
+}
+
+/// A const type argument in normal form, so structural equality is equality
+/// of the constants: a literal, or a const parameter in scope, which a
+/// substitution replaces ([`crate::types::substitute`]).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Norm {
+    Lit(usize),
+    Param(String),
+}
+
+impl std::fmt::Display for Arg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Arg::Type(t) => t.fmt(f),
+            Arg::Const(n) => n.fmt(f),
+        }
+    }
+}
+
+impl Arg {
+    /// Returns the type a type argument holds.
+    pub fn ty(&self) -> Option<&Type> {
+        match self {
+            Arg::Type(t) => Some(t),
+            Arg::Const(_) => None,
+        }
+    }
+
+    /// Returns the type a type argument holds, to rewrite.
+    pub fn ty_mut(&mut self) -> Option<&mut Type> {
+        match self {
+            Arg::Type(t) => Some(t),
+            Arg::Const(_) => None,
+        }
+    }
+}
+
+/// `Debug` of a type keys its synthesized symbols (`types::struct_key`), so a
+/// literal prints as it did before `Norm` held a parameter: `Norm(4)`.
+impl std::fmt::Debug for Norm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Norm::Lit(n) => f.debug_tuple("Norm").field(n).finish(),
+            Norm::Param(p) => f.debug_tuple("Norm").field(p).finish(),
+        }
+    }
+}
+
+impl Norm {
+    /// Returns the constant a literal holds; a parameter has none until a
+    /// substitution binds it.
+    pub fn lit(&self) -> Option<usize> {
+        match self {
+            Norm::Lit(n) => Some(*n),
+            Norm::Param(_) => None,
+        }
+    }
+}
+
+/// A parameter of a generic declaration: `T` or `N: UInt32`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TypeParam {
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// What a [`TypeParam`] ranges over. The parser decides it from the binder:
+/// a parameter bounded by an integer type is a constant of that type, and
+/// any other is a type, its bounds protocols ([`Function::type_bounds`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Type,
+    /// The integer type the parameter's constants have.
+    Const {
+        bits: u8,
+        signed: bool,
+    },
+}
+
+impl Kind {
+    /// The kind of a parameter bounded by `bound` alone: a constant of the
+    /// integer type it names, or a type.
+    pub fn of_bound(bound: &str) -> Kind {
+        match crate::types::numeric_conv_target(bound) {
+            Some(Type::Int) => Kind::Const {
+                bits: 64,
+                signed: true,
+            },
+            Some(Type::IntN { bits, signed }) => Kind::Const { bits, signed },
+            _ => Kind::Type,
+        }
+    }
+
+    /// Whether `n` is a constant of this kind.
+    pub fn holds(self, n: usize) -> bool {
+        match self {
+            Kind::Type => false,
+            Kind::Const { bits, signed } => (n as u128) < 1u128 << (bits - u8::from(signed)),
+        }
+    }
+}
+
+impl Kind {
+    /// The integer type of a const kind's constants.
+    pub fn int_type(self) -> Option<Type> {
+        match self {
+            Kind::Type => None,
+            Kind::Const {
+                bits: 64,
+                signed: true,
+            } => Some(Type::Int),
+            Kind::Const { bits, signed } => Some(Type::IntN { bits, signed }),
+        }
+    }
+}
+
+impl std::fmt::Display for Kind {
+    /// Writes the kind as a sentence names it: a type, or a `UInt32` constant.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.int_type() {
+            None => f.write_str("a type"),
+            Some(ty) => write!(f, "a `{ty}` constant"),
+        }
+    }
+}
+
+impl std::fmt::Display for TypeParam {
+    /// Writes the parameter as its binder spells it: `T` or `N: UInt32`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind.int_type() {
+            None => f.write_str(&self.name),
+            Some(ty) => write!(f, "{}: {ty}", self.name),
+        }
+    }
+}
+
+impl TypeParam {
+    /// A type parameter named `name`.
+    pub fn ty(name: impl Into<String>) -> TypeParam {
+        TypeParam {
+            name: name.into(),
+            kind: Kind::Type,
+        }
+    }
+
+    /// The argument that names this parameter: `T` or the constant `N`.
+    pub fn arg(&self) -> Arg {
+        match self.kind {
+            Kind::Type => Arg::Type(Type::Param(self.name.clone())),
+            Kind::Const { .. } => Arg::Const(Norm::Param(self.name.clone())),
+        }
+    }
+}
+
+impl Intrinsic {
+    /// The parameters the constructor takes: the element type, then the
+    /// length, a `UInt32` constant.
+    pub fn params(self) -> &'static [TypeParam; 2] {
+        static PARAMS: std::sync::OnceLock<[TypeParam; 2]> = std::sync::OnceLock::new();
+        PARAMS.get_or_init(|| {
+            let n = Kind::Const {
+                bits: 32,
+                signed: false,
+            };
+            [
+                TypeParam::ty("T"),
+                TypeParam {
+                    name: "N".to_string(),
+                    kind: n,
+                },
+            ]
+        })
+    }
+}
+
+impl Intrinsic {
+    /// The owner key of the members its `impl` block declares: `Array<T, N>`
+    /// keeps `Array`'s spelling and needs a key of its own.
+    pub fn key(self) -> &'static str {
+        match self {
+            Intrinsic::ArrayN => "ArrayN",
+            Intrinsic::SmallArray => "SmallArray",
+        }
+    }
+}
+
+impl std::fmt::Display for Intrinsic {
+    /// Writes the constructor as Vyrn source spells it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Intrinsic::ArrayN => "Array",
+            Intrinsic::SmallArray => "SmallArray",
+        })
+    }
+}
+
+impl std::fmt::Display for Norm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Norm::Lit(n) => write!(f, "{n}"),
+            Norm::Param(p) => f.write_str(p),
+        }
+    }
+}
+
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
 /// only in the reference they take: `&` or `&mut`.
 macro_rules! children {
     ($t:expr, $iter:ident, $($ref_:tt)+) => {{
-        let (list, fields, variants, boxes): (
+        let (list, args, fields, variants, boxes): (
             $($ref_)+ [Type],
+            $($ref_)+ [Arg],
             $($ref_)+ [Field],
             $($ref_)+ [EnumVariant],
             [Option<$($ref_)+ Type>; 2],
@@ -1514,19 +1739,18 @@ macro_rules! children {
             | Type::Task(a)
             | Type::Partial(a)
             | Type::Lazy(a)
-            | Type::ArrayN(a, _)
-            | Type::SmallArray(a, _)
             | Type::Omit(a, _)
             | Type::Elem(a)
-            | Type::Pick(a, _) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), None]),
-            Type::Order(o) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ o.elem), None]),
+            | Type::Pick(a, _) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), None]),
+            Type::Order(o) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ o.elem), None]),
             Type::Merge(a, b) | Type::Map(a, b) => {
-                ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), Some($($ref_)+ **b)])
+                ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), Some($($ref_)+ **b)])
             }
-            Type::App(_, args) | Type::Union(args) => (args, $($ref_)+ [], $($ref_)+ [], [None, None]),
-            Type::Record(fs) => ($($ref_)+ [], fs, $($ref_)+ [], [None, None]),
-            Type::Enum(vs) => ($($ref_)+ [], $($ref_)+ [], vs, [None, None]),
-            Type::Fn(params, ret) => (params, $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **ret), None]),
+            Type::Union(list) => (list, $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
+            Type::App(_, args) => ($($ref_)+ [], args, $($ref_)+ [], $($ref_)+ [], [None, None]),
+            Type::Record(fs) => ($($ref_)+ [], $($ref_)+ [], fs, $($ref_)+ [], [None, None]),
+            Type::Enum(vs) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], vs, [None, None]),
+            Type::Fn(params, ret) => (params, $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **ret), None]),
             // No `_` arm: a new variant must say which types it holds.
             Type::Int
             | Type::IntN { .. }
@@ -1542,12 +1766,15 @@ macro_rules! children {
             | Type::Unit
             | Type::Named(_)
             | Type::Param(_)
-            | Type::ConstInt(_)
             | Type::Logger
             | Type::Never
-            | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
+            | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
         };
         list.$iter()
+            .chain(args.$iter().filter_map(|a| match a {
+                Arg::Type(t) => Some(t),
+                Arg::Const(_) => None,
+            }))
             .chain(fields.$iter().map(|f| $($ref_)+ f.ty))
             .chain(variants.$iter().flat_map(|v| $($ref_)+ v.payload))
             .chain(boxes.into_iter().flatten())
@@ -1583,7 +1810,43 @@ impl Type {
     /// it answers `None`; a pass that iterates one names it beside this.
     pub fn elem(&self) -> Option<&Type> {
         match self {
-            Type::Array(e) | Type::ArrayN(e, _) | Type::SmallArray(e, _) => Some(e),
+            Type::Array(e) => Some(e),
+            t => t.as_intrinsic().map(|(_, e, _)| e),
+        }
+    }
+
+    /// Returns the declaration `name` applied to the types `args`.
+    pub fn app(name: impl Into<String>, args: impl IntoIterator<Item = Type>) -> Type {
+        Type::App(
+            Head::Decl(name.into()),
+            args.into_iter().map(Arg::Type).collect(),
+        )
+    }
+
+    /// Returns `Array<T, N>` or `SmallArray<T, N>`.
+    pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
+        Type::App(
+            Head::Intrinsic(k),
+            vec![Arg::Type(elem), Arg::Const(Norm::Lit(n))],
+        )
+    }
+
+    /// Returns the constructor, element and length of a type
+    /// [`Type::inline`] built: one whose length is a literal, as every type
+    /// of an instance's body is.
+    pub fn as_inline(&self) -> Option<(Intrinsic, &Type, usize)> {
+        let (k, e, n) = self.as_intrinsic()?;
+        Some((k, e, n.lit()?))
+    }
+
+    /// Returns the constructor, element and length of `Array<T, N>` or
+    /// `SmallArray<T, N>`, the length a literal or a const parameter.
+    pub fn as_intrinsic(&self) -> Option<(Intrinsic, &Type, &Norm)> {
+        match self {
+            Type::App(Head::Intrinsic(k), args) => match args.as_slice() {
+                [Arg::Type(e), Arg::Const(n)] => Some((*k, e, n)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1632,42 +1895,10 @@ impl Type {
     /// has no case (PR #173). `vyrn-codegen` asserts every variant has a layout,
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
-        "Int",
-        "IntN",
-        "Float",
-        "Float32",
-        "F32x4",
-        "I32x4",
-        "F64x2",
-        "Mask32x4",
-        "Mask64x2",
-        "Bool",
-        "Str",
-        "Unit",
-        "Named",
-        "Union",
-        "Record",
-        "Omit",
-        "Pick",
-        "Merge",
-        "Partial",
-        "Enum",
-        "Param",
-        "App",
-        "Order",
-        "Elem",
-        "Array",
-        "ArrayN",
-        "SmallArray",
-        "ConstInt",
-        "Map",
-        "Stream",
-        "Task",
-        "Logger",
-        "Fn",
-        "Lazy",
-        "Never",
-        "Err",
+        "Int", "IntN", "Float", "Float32", "F32x4", "I32x4", "F64x2", "Mask32x4", "Mask64x2",
+        "Bool", "Str", "Unit", "Named", "Union", "Record", "Omit", "Pick", "Merge", "Partial",
+        "Enum", "Param", "App", "Order", "Elem", "Array", "Map", "Stream", "Task", "Logger", "Fn",
+        "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -1699,9 +1930,6 @@ impl Type {
             Type::Order(_) => "Order",
             Type::Elem(_) => "Elem",
             Type::Array(_) => "Array",
-            Type::ArrayN(..) => "ArrayN",
-            Type::SmallArray(..) => "SmallArray",
-            Type::ConstInt(_) => "ConstInt",
             Type::Map(..) => "Map",
             Type::Stream(_) => "Stream",
             Type::Task(_) => "Task",
@@ -1793,14 +2021,24 @@ impl<'a> std::fmt::Display for Said<'a> {
                     write!(f, "enum {{ {} }}", names.join(", "))
                 }
             },
-            Type::App(n, args) => {
-                let rendered: Vec<String> = args.iter().map(|a| say(a).to_string()).collect();
-                write!(f, "{}<{}>", name(n), rendered.join(", "))
+            Type::App(head, args) => {
+                match head {
+                    Head::Decl(n) => f.write_str(&name(n))?,
+                    Head::Intrinsic(k) => write!(f, "{k}")?,
+                }
+                f.write_str("<")?;
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    match a {
+                        Arg::Type(t) => write!(f, "{}", say(t))?,
+                        Arg::Const(n) => write!(f, "{n}")?,
+                    }
+                }
+                f.write_str(">")
             }
             Type::Array(t) => write!(f, "Array<{}>", say(t)),
-            Type::ArrayN(t, n) => write!(f, "Array<{}, {n}>", say(t)),
-            Type::SmallArray(t, n) => write!(f, "SmallArray<{}, {n}>", say(t)),
-            Type::ConstInt(n) => write!(f, "{n}"),
             Type::Map(k, v) => write!(f, "Map<{}, {}>", say(k), say(v)),
             Type::Stream(t) => write!(f, "Stream<{}>", say(t)),
             Type::Task(t) => write!(f, "Task<{}>", say(t)),
@@ -2206,7 +2444,7 @@ pub enum Expr {
         /// The checker seeds the solve with them and infers the rest, so a
         /// partial list is legal and an over-long one is refused. Backends read
         /// them only where the arguments cannot answer.
-        type_args: Vec<Type>,
+        type_args: Vec<Arg>,
         line: usize,
         id: Id,
     },

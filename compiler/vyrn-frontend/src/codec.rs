@@ -125,13 +125,6 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         Type::Bool => Ok(Wire::Bool),
         Type::Str => Ok(Wire::Str),
         Type::Array(inner) => Ok(Wire::Array(*inner)),
-        Type::ArrayN(inner, n) => {
-            if decode {
-                Err(Type::ArrayN(inner, n))
-            } else {
-                Ok(Wire::FixedArray(*inner, n))
-            }
-        }
         // A map is a JSON object; the key type picks the spelling: `String` keys as
         // they are, `Int64` keys as decimal text. Checked programs reach no
         // other key type, but `wire` is also asked about imported and reflected types.
@@ -143,9 +136,14 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         Type::Record(fields) => Ok(Wire::Record(fields)),
         Type::Enum(vs) => Ok(Wire::Enum(vs)),
         // Everything else has no wire form: the vectors, `Ref`, `Task`, `Stream`,
-        // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `ConstInt`,
-        // `Never`, `Err`, and an unresolved name.
-        other => Err(other),
+        // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `Never`,
+        // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
+        other => match other.as_inline() {
+            Some((Intrinsic::ArrayN, inner, n)) if !decode => {
+                Ok(Wire::FixedArray(inner.clone(), n))
+            }
+            _ => Err(other),
+        },
     }
 }
 
@@ -155,7 +153,7 @@ fn resolving_head(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Named(_)
-            | Type::App(..)
+            | Type::App(Head::Decl(_), _)
             | Type::Omit(..)
             | Type::Pick(..)
             | Type::Merge(..)
@@ -265,7 +263,7 @@ fn codable_wire(
 fn is_validation(ty: &Type) -> bool {
     match ty {
         Type::Named(n) => n == "Validation",
-        Type::App(n, _) => n == "Validation",
+        Type::App(Head::Decl(n), _) => n == "Validation",
         _ => false,
     }
 }
@@ -332,11 +330,10 @@ mod tests {
                 payload: vec![Type::Int],
             }]),
             Type::Param("T".into()),
-            Type::App("Box".into(), vec![Type::Int]),
+            Type::app("Box", [Type::Int]),
             Type::Array(b(Type::Int)),
-            Type::ArrayN(b(Type::Int), 4),
-            Type::SmallArray(b(Type::Int), 4),
-            Type::ConstInt(8),
+            Type::inline(Intrinsic::ArrayN, Type::Int, 4),
+            Type::inline(Intrinsic::SmallArray, Type::Int, 4),
             Type::Map(b(Type::Str), b(Type::Int)),
             Type::Stream(b(Type::Int)),
             Type::Task(b(Type::Int)),
@@ -360,7 +357,7 @@ mod tests {
             export_to: Vec::new(),
             module: None,
             doc: None,
-            type_params: params,
+            type_params: params.into_iter().map(TypeParam::ty).collect(),
             is_enum: matches!(base, Type::Enum(_)),
             base,
             predicate: None,
@@ -429,7 +426,7 @@ mod tests {
             all.extend([
                 Type::option(t.clone()),
                 Type::Array(b()),
-                Type::ArrayN(b(), 3),
+                Type::inline(Intrinsic::ArrayN, t.clone(), 3),
                 Type::Lazy(b()),
                 Type::Map(Box::new(Type::Str), b()),
                 Type::Record(vec![Field {
@@ -472,7 +469,7 @@ mod tests {
     fn a_resolved_shape_crosses_the_wire() {
         let types = seed_types();
         for ty in [
-            Type::App("Box".into(), vec![Type::Int]),
+            Type::app("Box", [Type::Int]),
             Type::Omit(Box::new(Type::Named("R".into())), vec!["b".into()]),
             Type::Pick(Box::new(Type::Named("R".into())), vec!["a".into()]),
             Type::Merge(
@@ -585,13 +582,15 @@ mod tests {
 
 /// Returns the user-facing spelling of a type for a codability refusal.
 fn type_display(ty: &Type) -> String {
+    if let Some((Intrinsic::ArrayN, inner, n)) = ty.as_inline() {
+        return format!("Array<{}, {}>", type_display(inner), n);
+    }
     match ty {
         Type::Named(n) => n.clone(),
         // The two built-in sums, read through their payloads, however the sum was
         // built.
         _ if crate::types::result_payloads(ty).is_some() => crate::sums::result().name.to_string(),
         Type::Logger => "Logger".to_string(),
-        Type::ArrayN(inner, n) => format!("Array<{}, {}>", type_display(inner), n),
         _ if crate::types::option_payload(ty).is_some() => format!(
             "{}<{}>",
             crate::sums::option().name,

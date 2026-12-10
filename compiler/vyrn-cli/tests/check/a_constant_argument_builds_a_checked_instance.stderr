@@ -1,0 +1,4 @@
+a_constant_argument_builds_a_checked_instance.vyrn:3:0: `make` needs 8824 bytes of stack for one `SmallArray<Int64, 1100>`, past the frame limit of 8192
+  note: a value this big belongs on the heap, as an `Array<T>`
+a_constant_argument_builds_a_checked_instance.vyrn:7:0: `main` needs 8824 bytes of stack for one `SmallArray<Int64, 1100>`, past the frame limit of 8192
+  note: a value this big belongs on the heap, as an `Array<T>`
