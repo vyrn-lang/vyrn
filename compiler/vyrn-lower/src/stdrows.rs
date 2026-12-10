@@ -645,6 +645,8 @@ const ELEM: usize = INT_N + 14;
 const MAP: usize = INT_N + 15;
 const TASK: usize = INT_N + 16;
 const CONST_PARAM: usize = INT_N + 17;
+const CONST_BOOL: usize = INT_N + 18;
+const CONST_VARIANT: usize = INT_N + 19;
 
 /// The code of a call's mark, whether it passes a function value and whether
 /// it binds an owned result.
@@ -775,6 +777,15 @@ impl<'a> Enc<'a> {
                 }
                 _ => panic!("a stored row holds no const arithmetic: `{n}`"),
             },
+            Arg::Bool(b) => {
+                self.u(CONST_BOOL);
+                self.u(usize::from(*b));
+            }
+            Arg::Variant(e, v) => {
+                self.u(CONST_VARIANT);
+                self.s(e);
+                self.s(v);
+            }
         }
     }
 
@@ -994,6 +1005,8 @@ impl<'t> Dec<'t> {
         match self.u()? {
             CONST_INT => Some(Arg::Const(Norm::lit(self.u()? as i128))),
             CONST_PARAM => Some(Arg::Const(Norm::param(self.s()?))),
+            CONST_BOOL => Some(Arg::Bool(self.u()? == 1)),
+            CONST_VARIANT => Some(Arg::Variant(self.s()?, self.s()?)),
             tag => self.tagged(tag).map(Arg::Type),
         }
     }

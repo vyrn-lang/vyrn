@@ -359,7 +359,7 @@ fn convert(
     let order = |a: &Arg| -> Result<Order, Rule> {
         let t = match a {
             Arg::Type(t) => t,
-            Arg::Const(n) => return Err(rule!(NotAnOrder, ty = n)),
+            a => return Err(rule!(NotAnOrder, ty = a)),
         };
         match convert(t, names, aliases, decls)? {
             Some(Type::Order(o)) => Ok(*o),

@@ -1,0 +1,1 @@
+a_variant_of_another_enum_is_refused.vyrn:7:0: argument 1 of `Codec` is a variant of `Mode`, and the parameter is a variant of `Endian`

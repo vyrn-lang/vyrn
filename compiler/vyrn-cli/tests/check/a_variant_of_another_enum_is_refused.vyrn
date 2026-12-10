@@ -1,0 +1,11 @@
+type Endian = enum { Little, Big }
+type Mode = enum { Fast, Slow }
+
+type Codec<E: Endian> = { buf: Array<UInt8> }
+
+fn main() -> Int64 {
+    let c: Codec<Fast> = Codec { buf: [] }
+    let n = c.buf.length
+    drop c
+    return n
+}
