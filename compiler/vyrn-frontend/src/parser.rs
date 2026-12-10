@@ -585,23 +585,88 @@ pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
 /// a silent write to a copy.
 pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
     let e = Build::read(view, open, answers).expr();
-    let Expr::Call { name, args, .. } = &e else {
-        return true;
+    !matches!(&e, Expr::Call { name, .. } if crate::prelude::rebuilds(name))
+        || write_back(&e).is_some()
+}
+
+/// The place a rebuild call such as `x.push(v)` writes back to when its value
+/// is discarded, or the push lands on a copy: its root's name and id, and the
+/// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
+/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; the index
+/// is evaluated on both the read and the store. `pop`, `swapRemove` and
+/// `remove` return a value and mutate, so they stay calls over their place.
+/// `None` where `e` is no rebuild call over one of these places.
+fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
+    let Expr::Call { name, args, .. } = e else {
+        return None;
     };
     if !crate::prelude::rebuilds(name) {
-        return true;
+        return None;
     }
-    let var = |e: &Expr| matches!(e, Expr::Var { .. });
-    match args.first() {
-        Some(Expr::Var { .. }) => true,
-        Some(Expr::Field { expr, .. }) => var(expr),
-        Some(Expr::Call {
-            name: at,
-            args: iargs,
-            ..
-        }) => at == "@at" && iargs.len() == 2 && var(&iargs[0]),
-        _ => false,
+    fn root(e: &Expr) -> Option<(&str, Id)> {
+        match e {
+            Expr::Var { name, id, .. } => Some((name.as_str(), *id)),
+            _ => None,
+        }
     }
+    match args.first()? {
+        Expr::Field { expr, field, .. } => {
+            let (name, id) = root(expr)?;
+            Some((name, id, Some(At::Field(field))))
+        }
+        Expr::Call {
+            name: at, args: i, ..
+        } if at == crate::project::AT && i.len() == 2 => {
+            let (name, id) = root(&i[0])?;
+            Some((name, id, Some(At::Index(&i[1]))))
+        }
+        recv => {
+            let (name, id) = root(recv)?;
+            Some((name, id, None))
+        }
+    }
+}
+
+/// The statement of `e` in statement position, whose value is discarded. A
+/// [`write_back`] call stores at the receiver's root, as `r = ..` does. A
+/// `match` there may have block arms, and the checker reads the mark. An arm
+/// that is a write-back call is the block arm of its store, so
+/// `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }` are one statement.
+fn discarded(mut e: Expr, line: usize) -> Stmt {
+    if let Some(s) = stored(&mut e, line) {
+        return s;
+    }
+    if let Expr::Match { stmt_pos, arms, .. } = &mut e {
+        *stmt_pos = true;
+        for arm in arms {
+            let ArmBody::Expr(x) = &mut arm.body else {
+                continue;
+            };
+            let line = x.line();
+            if let Some(s) = stored(x, line) {
+                let stmts = vec![s];
+                arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
+            }
+        }
+    }
+    Stmt::expr(e)
+}
+
+/// The store of the [`write_back`] call `e`, which it moves out of `e`; `None`,
+/// with `e` untouched, where `e` is no such call.
+fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
+    let (recv, id, step) = write_back(e)?;
+    let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
+    let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
+    Some(match step {
+        None => Stmt::Assign {
+            id: Id::at(at),
+            name: recv,
+            value: e,
+            line,
+        },
+        Some(step) => Stmt::store(recv, step, e, (line, at)),
+    })
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
@@ -2691,12 +2756,8 @@ impl<'a> Build<'a> {
     }
 
     /// `a.f = v`, `a[i] = v`, `a.b[i].f = v`: `postfix` read `a[i]` as `@at(a, i)`; a
-    /// `=` the grammar let through makes the place a store target. Otherwise a
-    /// statement `x.push(v)` writes the grown array back to wherever `x` lives, or the
-    /// push lands on a copy: `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
-    /// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`. `pop`,
-    /// `swapRemove` and `remove` return a value and mutate, so they stay calls over
-    /// their place.
+    /// `=` the grammar let through makes the place a store target. Otherwise the
+    /// expression's value is [`discarded`].
     fn expr_stmt(&mut self, line: usize) -> Stmt {
         let e = self.expr();
         if self.eat(&Tok::Eq) {
@@ -2715,49 +2776,7 @@ impl<'a> Build<'a> {
             };
         }
         self.eat_semi();
-        if let Expr::Call { name, args, .. } = &e {
-            if crate::prelude::rebuilds(name) {
-                // Each write-back sits at the receiver's root, as `r = ..` does.
-                match args.first() {
-                    Some(Expr::Var { name: recv, id, .. }) => {
-                        return Stmt::Assign {
-                            id: Id::at(id.col()),
-                            name: recv.clone(),
-                            value: e,
-                            line,
-                        };
-                    }
-                    // Writes back as a field store, under the rules of `r.f = ..`.
-                    Some(Expr::Field {
-                        expr: base, field, ..
-                    }) => {
-                        let Expr::Var { name: recv, id, .. } = base.as_ref() else {
-                            unreachable!("PushNoPlace refused this statement")
-                        };
-                        let (recv, at) = (recv.clone(), (line, id.col()));
-                        return Stmt::store(recv, Step::Field(field.clone()), e, at);
-                    }
-                    // Writes back as an element store; the index is evaluated
-                    // on both the read and the store.
-                    Some(Expr::Call { args: iargs, .. }) => {
-                        let Expr::Var { name: recv, id, .. } = &iargs[0] else {
-                            unreachable!("PushNoPlace refused this statement")
-                        };
-                        let (recv, at) = (recv.clone(), (line, id.col()));
-                        let index = iargs[1].clone();
-                        return Stmt::store(recv, Step::Index(index), e, at);
-                    }
-                    _ => unreachable!("PushNoPlace refused this statement"),
-                }
-            }
-        }
-        // Statement position: only a `match` here may have block arms. The
-        // parser marks the node and the checker reads it.
-        let mut e = e;
-        if let Expr::Match { stmt_pos, .. } = &mut e {
-            *stmt_pos = true;
-        }
-        Stmt::expr(e)
+        discarded(e, line)
     }
 
     // Expressions.

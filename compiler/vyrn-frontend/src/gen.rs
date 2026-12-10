@@ -909,9 +909,11 @@ pub type GenEngine = dyn Fn(
     + Sync;
 
 /// Identifies the running compiler build: the crate version and the hash of
-/// the executable's bytes. A persisted generator output, artifact or std entry
-/// is reused only by the same build. Computed on the first call, so a process
-/// that keys no persisted file never hashes the executable.
+/// the executable's bytes. It names the build's cache directory
+/// ([`crate::manifest::gen_build_dir`]), so a persisted generator output,
+/// artifact or std entry is reused only by the same build. Computed on the
+/// first call, so a process that keys no persisted file never hashes the
+/// executable.
 pub fn compiler_identity() -> String {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ID.get_or_init(|| {

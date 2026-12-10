@@ -18,8 +18,9 @@ use vyrn_frontend::diagnostics::Fix;
 use super::{Alias, By, Own, Taker};
 
 /// What consumed a name, for a refusal's wording only: the line, the taker,
-/// and where the reader spelled the name there.
-pub(super) type Taken = (usize, By, Taker, Option<Spelled>);
+/// where the reader spelled the name there, and the edit that copies it
+/// there, none after a prefix `consume`.
+pub(super) type Taken = (usize, By, Taker, Option<Spelled>, Option<Fix>);
 
 /// Where a hole was taken: `(name, path, line, the edits that copy the path
 /// in the take's place)`.

@@ -274,8 +274,7 @@ fn entry(
 
 /// The cache key of module `m`'s entry at text hash `hash`.
 fn entry_key(m: &str, hash: &str) -> String {
-    let id = vyrn_frontend::gen::compiler_identity();
-    let seed = format!("{TAG}\0{id}\0{m}\0{hash}");
+    let seed = format!("{TAG}\0{m}\0{hash}");
     format!("rows-{}", vyrn_frontend::hash::sha256_hex(seed.as_bytes()))
 }
 

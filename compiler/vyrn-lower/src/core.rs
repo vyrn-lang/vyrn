@@ -1748,6 +1748,7 @@ impl<'a> Builder<'a> {
                 mistyped,
                 ends: HashMap::new(),
                 consumes: HashMap::new(),
+                consumed: HashMap::new(),
             },
             frame: Frame::default(),
             temps: 0,
@@ -1991,6 +1992,12 @@ impl<'a> Builder<'a> {
         let fixes = self.uncopy(place, kw);
         let key = (self.frame.stmt, n, String::new());
         self.body.consumes.entry(key).or_insert(fixes);
+        if let Some(at) = self
+            .spelled(place)
+            .filter(|_| self.frame.stmt != NodeId::NONE)
+        {
+            self.body.consumed.entry((self.frame.stmt, n)).or_insert(at);
+        }
     }
 
     /// [`Builder::keyed`] for a `let` the reader wrote.
@@ -6237,6 +6244,7 @@ impl<'a> Builder<'a> {
                 mistyped: Vec::new(),
                 ends: HashMap::new(),
                 consumes: HashMap::new(),
+                consumed: HashMap::new(),
             },
         );
         self.body.name = lambda_spelling(&outer.name, *line, *col);
@@ -7043,6 +7051,7 @@ impl<'a> Builder<'a> {
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 if let Rhs::Call {
                     kind: Callee::Fn(_),
+                    args: passed,
                     solved,
                     targets,
                     ..
@@ -7050,6 +7059,28 @@ impl<'a> Builder<'a> {
                 {
                     if let Some(s) = self.solved.get(&e.id()) {
                         *solved = s.clone();
+                    }
+                    let consts = solved.iter().any(|(_, a)| a.norm().is_some());
+                    let fns = &self.program.functions;
+                    let callee = consts
+                        .then(|| fns.iter().find(|f| f.name == *name))
+                        .flatten();
+                    if let Some(f) = callee {
+                        let at = |n: &String| solved.iter().find(|(p, _)| p == n);
+                        let mut targs: Vec<TyArg> = (f.type_params.iter())
+                            .filter_map(|p| Some(at(&p.name)?.1.clone()))
+                            .collect();
+                        let hidden = match targs.len() == f.type_params.len() {
+                            true => crate::share(&self.own.record, self.program, f, &mut targs),
+                            false => Vec::new(),
+                        };
+                        for (p, t) in f.type_params.iter().zip(targs) {
+                            if let Some((_, a)) = solved.iter_mut().find(|(n, _)| *n == p.name) {
+                                *a = t;
+                            }
+                        }
+                        let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
+                        passed.extend(hidden.into_iter().map(lit));
                     }
                     let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
