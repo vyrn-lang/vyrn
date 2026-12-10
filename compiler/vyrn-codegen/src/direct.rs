@@ -4303,10 +4303,7 @@ impl<'p> Fn_<'_, 'p> {
             Some(DropKind::FreeSmallArr) => Some(bufs(&[small_array::DATA])?),
             Some(DropKind::Deep(d)) => Some(Rel::Deep(d, Vec::new())),
             // A `Stream<T>` is released by the stream lowering; a row here would release it twice.
-            Some(DropKind::CloseStream) | None => match t {
-                Type::Stream(i) => Some(Rel::Stream(*i)),
-                _ => None,
-            },
+            Some(DropKind::CloseStream) | None => t.stream_of().cloned().map(Rel::Stream),
         })
     }
 
@@ -6777,7 +6774,7 @@ impl<'p> Fn_<'_, 'p> {
 
     /// Every `Stream<T>` shares one six-word header layout, whatever `T` is.
     fn stream_layout(&self, line: usize) -> Result<Arc<Layout>, String> {
-        self.cx.layout(&Type::Stream(Box::new(Type::Int)), line)
+        self.cx.layout(&Type::stream(Type::Int), line)
     }
 
     /// Emits `fromArray(xs)`: the array's words into a buffer-tagged header.
@@ -6809,7 +6806,7 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::I64Store(at(off + sl.fields[i])));
         }
         b.slot(off);
-        Ok(Type::Stream(Box::new(inner.clone())))
+        Ok(Type::stream(inner.clone()))
     }
 
     /// Emits `fromStep(slot, gen, step)` into a header without allocating: `std/stream`
@@ -6871,7 +6868,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(c1));
         b.ins(&Instruction::I64Store(at(off + sl.fields[5])));
         b.slot(off);
-        Ok(Type::Stream(Box::new(elem)))
+        Ok(Type::stream(elem))
     }
 
     /// The first word of every boxed stream. `std/stream` can hand any `Int64` as an
@@ -6941,7 +6938,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(8));
         b.ins(&Instruction::I32Add);
         let got = self.core_arg(m, b, "boxStream", args, 0, None, line)?;
-        if !matches!(*self.cx.resolved(&got), Type::Stream(_)) {
+        if self.cx.resolved(&got).stream_of().is_none() {
             return unsupported(&format!("`boxStream` of `{got}`"), line);
         }
         b.copy(sl.size);
@@ -6973,7 +6970,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(a));
         b.ins(&Instruction::Call(self.cx.rt.free));
         b.slot(off);
-        Ok(Type::Stream(Box::new(elem.clone())))
+        Ok(Type::stream(elem.clone()))
     }
 
     /// Emits `pullAt(a)`: one element from the stream in that box, as an `Option`.
@@ -10127,9 +10124,9 @@ impl<'p> Fn_<'_, 'p> {
             // exhaust; the tag tells a stepped stream from a buffer one.
             _ => {
                 let got = self.core_arg(m, b, name, args, 0, None, line)?;
-                let elem = match self.cx.resolve(&got) {
-                    Type::Stream(i) => *i,
-                    other => return unsupported(&format!("`{name}` of `{other}`"), line),
+                let got = self.cx.resolve(&got);
+                let Some(elem) = got.stream_of().cloned() else {
+                    return unsupported(&format!("`{name}` of `{got}`"), line);
                 };
                 let s = b.local(ValType::I32);
                 b.ins(&Instruction::LocalSet(s));
@@ -13268,8 +13265,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ("unboxStream" | "pullAt", [(v, _)]) => {
                         let ret = ret.map(|t| self.cx.resolve(t));
                         match (callee, ret) {
-                            ("unboxStream", Some(Type::Stream(elem))) => {
-                                self.stream_unbox(m, b, &elem, v, line)
+                            ("unboxStream", Some(t)) if t.stream_of().is_some() => {
+                                self.stream_unbox(m, b, t.stream_of().expect("a stream"), v, line)
                             }
                             ("pullAt", Some(opt)) => match ftypes::option_payload(&opt) {
                                 Some(elem) => self.stream_pull_at(m, b, elem, v, line),
@@ -15304,10 +15301,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     fn core_stream_elem(&self, n: Name) -> Option<Type> {
         let body = self.body();
-        match self.cx.resolve(&body.names[n.index()].ty) {
-            Type::Stream(t) => Some(*t),
-            _ => None,
-        }
+        self.cx
+            .resolve(&body.names[n.index()].ty)
+            .stream_of()
+            .cloned()
     }
 
     /// Whether an element read of `base` is the read a stream's pull answers:

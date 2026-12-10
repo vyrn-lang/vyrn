@@ -1439,13 +1439,6 @@ pub enum Type {
     /// An insertion-ordered dictionary of key and value types. An update keeps
     /// the slot; a remove then insert moves the key to the end.
     Map(Box<Type>, Box<Type>),
-    /// A linear sequence: produced once and disposed exactly once, which
-    /// `movecheck` checks.
-    ///
-    /// A type of its own so a consumed stream cannot answer `Array` methods, and
-    /// so `let a: Array<T> = s` cannot launder the obligation away. Its layout
-    /// is a six-word header tagged over the producers, not `Array<T>`'s.
-    Stream(Box<Type>),
     /// A handle from `logger(name)` that the five level methods are called on.
     /// Lowers to a `ptr` to its name.
     Logger,
@@ -1488,6 +1481,13 @@ pub enum Intrinsic {
     /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
     /// `cap == N` means inline, `cap > N` spilled.
     SmallArray,
+    /// `Stream<T>`: a linear sequence: produced once and disposed exactly once, which
+    /// `movecheck` checks.
+    ///
+    /// A type of its own so a consumed stream cannot answer `Array` methods, and
+    /// so `let a: Array<T> = s` cannot launder the obligation away. Its layout
+    /// is a six-word header tagged over the producers, not `Array<T>`'s.
+    Stream,
     /// `Task<T>`: the handle of a task `fork f(..)` started, whose call
     /// answers `T`: the right to its result, owned by one holder and joined,
     /// cancelled or released by `std/task`. Lowers to a `ptr` to the task's block.
@@ -1687,7 +1687,7 @@ impl Intrinsic {
     pub fn params(self) -> &'static [TypeParam] {
         match self {
             Intrinsic::ArrayN | Intrinsic::SmallArray => {}
-            Intrinsic::Task => return &Self::array_params()[..1],
+            Intrinsic::Stream | Intrinsic::Task => return &Self::array_params()[..1],
             _ => return &[],
         }
         Self::array_params()
@@ -1730,6 +1730,7 @@ impl Intrinsic {
         match self {
             Intrinsic::ArrayN => "Array",
             Intrinsic::SmallArray => "SmallArray",
+            Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
             Intrinsic::F32x4 => "F32x4",
             Intrinsic::I32x4 => "I32x4",
@@ -1751,7 +1752,9 @@ impl Intrinsic {
             Intrinsic::F64x2 => (2, Type::Float),
             Intrinsic::Mask32x4 => (4, Type::Bool),
             Intrinsic::Mask64x2 => (2, Type::Bool),
-            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Task => return None,
+            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Stream | Intrinsic::Task => {
+                return None
+            }
         })
     }
 }
@@ -1784,7 +1787,6 @@ macro_rules! children {
             [Option<$($ref_)+ Type>; 2],
         ) = match $t {
             Type::Array(a)
-            | Type::Stream(a)
             | Type::Partial(a)
             | Type::Lazy(a)
             | Type::Omit(a, _)
@@ -1920,6 +1922,19 @@ impl Type {
         self.intrinsic()?.lanes()
     }
 
+    /// Returns `Stream<t>`.
+    pub fn stream(t: Type) -> Type {
+        Type::App(Head::Intrinsic(Intrinsic::Stream), vec![Arg::Type(t)])
+    }
+
+    /// Returns the element type of `Stream<T>`.
+    pub fn stream_of(&self) -> Option<&Type> {
+        match self {
+            Type::App(Head::Intrinsic(Intrinsic::Stream), args) => args.first()?.ty(),
+            _ => None,
+        }
+    }
+
     /// Returns `Task<t>`.
     pub fn task(t: Type) -> Type {
         Type::App(Head::Intrinsic(Intrinsic::Task), vec![Arg::Type(t)])
@@ -1950,7 +1965,7 @@ impl Type {
     pub const VARIANTS: &'static [&'static str] = &[
         "Int", "IntN", "Float", "Float32", "Bool", "Str", "Unit", "Named", "Union", "Record",
         "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Array",
-        "Map", "Stream", "Logger", "Fn", "Lazy", "Never", "Err",
+        "Map", "Logger", "Fn", "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -1978,7 +1993,6 @@ impl Type {
             Type::Elem(_) => "Elem",
             Type::Array(_) => "Array",
             Type::Map(..) => "Map",
-            Type::Stream(_) => "Stream",
             Type::Logger => "Logger",
             Type::Fn(..) => "Fn",
             Type::Lazy(_) => "Lazy",
@@ -2084,7 +2098,6 @@ impl<'a> std::fmt::Display for Said<'a> {
             }
             Type::Array(t) => write!(f, "Array<{}>", say(t)),
             Type::Map(k, v) => write!(f, "Map<{}, {}>", say(k), say(v)),
-            Type::Stream(t) => write!(f, "Stream<{}>", say(t)),
             Type::Logger => write!(f, "Logger"),
             Type::Fn(params, ret) => {
                 let ps: Vec<String> = params.iter().map(|p| say(p).to_string()).collect();

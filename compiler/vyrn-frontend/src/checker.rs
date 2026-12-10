@@ -2371,7 +2371,7 @@ impl<'a> Checker<'a> {
         if let Some(owned) = self.declared_owned_in(t, &mut owned_seen) {
             return Err(cerr!(line, CopyOwned, owned = &owned));
         }
-        if matches!(self.base(t), Type::Stream(_)) {
+        if self.base(t).stream_of().is_some() {
             return Err(cerr!(line, CopyStream));
         }
         if let Some(name) = crate::declared::self_referring(t, self) {
@@ -2408,11 +2408,11 @@ impl<'a> Checker<'a> {
             return Some(ty.clone());
         }
         let mut deeper = |t: &Type| self.declared_owned_in(t, seen);
-        if let Some(t) = base.elem() {
+        if let Some(t) = base.elem().or(base.stream_of()) {
             return deeper(t);
         }
         match base {
-            Type::Lazy(t) | Type::Stream(t) => deeper(&t),
+            Type::Lazy(t) => deeper(&t),
             Type::Map(k, v) => deeper(&k).or_else(|| deeper(&v)),
             Type::Record(fs) => fs.iter().find_map(|f| deeper(&f.ty)),
             Type::Enum(vs) => vs
@@ -2436,7 +2436,7 @@ impl<'a> Checker<'a> {
     /// type arguments.
     fn contains_stream(&self, ty: &Type) -> bool {
         self.reaches(ty, &|t| match t {
-            Type::Stream(_) => Reach::Yes,
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::Yes,
             // A `fn` type stores no stream: its parameters and return are
             // legal stream positions (`std/http`'s `Feed`).
             Type::Fn(_, _) => Reach::No,
@@ -2480,7 +2480,7 @@ impl<'a> Checker<'a> {
             Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
             // A `Stream<T>`'s element is not looked at, unlike the other
             // walks. Looking would refuse programs that check today.
-            Type::Stream(_) => Reach::No,
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::No,
             _ => Reach::Parts,
         })
     }
@@ -2672,8 +2672,7 @@ impl<'a> Checker<'a> {
     fn ensure_type_exists(&self, ty: &Type, line: usize) -> Result<(), Diagnostic> {
         // A stream's lifetime is a scope: legal only at the root of
         // a binding, parameter or return type, where movecheck can see it.
-        if !matches!(*crate::types::resolved(ty, self), Type::Stream(_)) && self.contains_stream(ty)
-        {
+        if crate::types::resolved(ty, self).stream_of().is_none() && self.contains_stream(ty) {
             return Err(cerr!(line, TypeHoldsStream, ty));
         }
         match ty {
@@ -2792,7 +2791,6 @@ impl<'a> Checker<'a> {
                     Err(Bases(a, ab, b, bb)) => return Err(cerr!(line, UnionBases, a, ab, b, bb)),
                 }
             }
-            Type::Stream(inner) => self.ensure_type_exists(inner, line)?,
             // A `lazy T` stores a T, so T's rules apply through it.
             Type::Lazy(inner) => self.ensure_type_exists(inner, line)?,
             // A key implements `Hashable`: a built-in type where std/builtins
@@ -3442,7 +3440,7 @@ impl<'a> Checker<'a> {
                 if self.base(&vty) == Type::Unit {
                     return Err(cerr!(g.line, GlobalUnit, name = DeclName(&g.name)));
                 }
-                if matches!(self.base(&vty), Type::Stream(_)) {
+                if self.base(&vty).stream_of().is_some() {
                     return Err(cerr!(g.line, GlobalStream, name = DeclName(&g.name)));
                 }
                 let held = g.ty.as_ref().unwrap_or(&vty);
@@ -4062,7 +4060,9 @@ impl<'a> Checker<'a> {
                 let base = self.base(&ity);
                 let elem = match (base.elem(), &base) {
                     // The loop consumes a stream; movecheck checks that.
-                    (None, Type::Stream(inner)) => (**inner).clone(),
+                    (None, t) if t.stream_of().is_some() => {
+                        t.stream_of().expect("a stream").clone()
+                    }
                     // Where std/builtins implements `Iterate`: an array yields
                     // its elements, a Map its keys in order, a String its bytes.
                     (e, t) if crate::prelude::built_in(Role::Iterate.name(), t) => match (e, t) {
@@ -6262,7 +6262,7 @@ impl<'a> Checker<'a> {
                 return Err(cerr!(line, StreamElementContext, name, want));
             };
             let ok = match name {
-                "unboxStream" => matches!(self.base(exp), Type::Stream(_)),
+                "unboxStream" => self.base(exp).stream_of().is_some(),
                 _ => crate::types::option_payload(&self.base(exp)).is_some(),
             };
             if !ok {
@@ -7626,7 +7626,9 @@ impl<'a> Checker<'a> {
             Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
-                    Head::Intrinsic(Intrinsic::SmallArray | Intrinsic::Task) => {
+                    Head::Intrinsic(
+                        Intrinsic::SmallArray | Intrinsic::Stream | Intrinsic::Task,
+                    ) => {
                         resolved = crate::types::resolve(aty, self);
                         &resolved
                     }
@@ -7685,10 +7687,6 @@ impl<'a> Checker<'a> {
             // first.
             Type::Array(inner) => match crate::types::resolve(aty, self) {
                 Type::Array(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
-            Type::Stream(inner) => match crate::types::resolve(aty, self) {
-                Type::Stream(a) => self.unify_at(inner, &a, false, subst, line),
                 _ => Err(cerr!(line, Expected, pty, aty)),
             },
             // A generic function type binds through the value's signature. Two
@@ -8345,9 +8343,11 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
                 && ap.iter().zip(bp).all(|(x, y)| fn_sigs_match(x, y))
                 && fn_sigs_match(ar, br)
         }
-        (Type::Array(x), Type::Array(y)) | (Type::Stream(x), Type::Stream(y)) => {
-            fn_sigs_match(x, y)
-        }
+        (Type::Array(x), Type::Array(y)) => fn_sigs_match(x, y),
+        _ if a.stream_of().is_some() && b.stream_of().is_some() => fn_sigs_match(
+            a.stream_of().expect("a stream"),
+            b.stream_of().expect("a stream"),
+        ),
         _ if a.task_of().is_some() && b.task_of().is_some() => {
             fn_sigs_match(a.task_of().expect("a task"), b.task_of().expect("a task"))
         }

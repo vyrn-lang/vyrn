@@ -185,7 +185,9 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // the step answers `None`, and `data` is null. The pairs sit 8-aligned so
         // `&s + 16` and `&s + 32` are those values. Nothing reads a field whose
         // variant it has not tested.
-        Type::Stream(_) => st([vec![leaf(Leaf::Ptr)], words(5)].concat()),
+        Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
+            st([vec![leaf(Leaf::Ptr)], words(5)].concat())
+        }
         Type::Map(..) => header(layouts::map::PARTS, Shape::Void),
         t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
             Some((Intrinsic::ArrayN, inner, n)) => {
@@ -572,12 +574,7 @@ mod tests {
             (Type::option(fn0()), 24, 8, &[0, 8, 16]),
             // A 4-byte hole after the data pointer.
             (Type::Array(Box::new(Type::Str)), 24, 8, &[0, 8, 16]),
-            (
-                Type::Stream(Box::new(Type::Int)),
-                48,
-                8,
-                &[0, 8, 16, 24, 32, 40],
-            ),
+            (Type::stream(Type::Int), 48, 8, &[0, 8, 16, 24, 32, 40]),
             // The trailing index pointer pads the size to 32, not 28.
             (
                 Type::Map(Box::new(Type::Str), Box::new(Type::Int)),
@@ -729,7 +726,7 @@ mod tests {
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 3),
             Type::Map(b(Type::Str), b(Type::Int)),
-            Type::Stream(b(Type::Int)),
+            Type::stream(Type::Int),
             Type::task(Type::Int),
             Type::Logger,
             Type::Fn(vec![Type::Int], b(Type::Unit)),
@@ -780,7 +777,7 @@ mod tests {
             out.extend([
                 Type::option(t.clone()),
                 Type::Array(b()),
-                Type::Stream(b()),
+                Type::stream(t.clone()),
                 Type::Lazy(b()),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 4),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 8),

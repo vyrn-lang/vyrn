@@ -3921,10 +3921,9 @@ impl<'a> Builder<'a> {
                 let it = match iter {
                     Expr::Var { name, .. } if self.lookup(name).is_some() => {
                         let n = self.lookup(name).unwrap();
-                        let pulled = matches!(
-                            &*vyrn_frontend::types::resolved(&ity, &self.proto.types()),
-                            Type::Stream(_)
-                        );
+                        let pulled = vyrn_frontend::types::resolved(&ity, &self.proto.types())
+                            .stream_of()
+                            .is_some();
                         if *consuming {
                             let t = self.temp(ity.clone(), *line);
                             out.push(St::Let(t, Rhs::Val(Val::Name(n))));
@@ -4011,10 +4010,9 @@ impl<'a> Builder<'a> {
                     }
                     None => it,
                 };
-                let streaming = matches!(
-                    &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
-                    Type::Stream(_)
-                );
+                let streaming = vyrn_frontend::types::resolved(&ity, self.proto.types())
+                    .stream_of()
+                    .is_some();
                 if streaming {
                     self.frame.stream_loops.push(it);
                     // The loop takes a stream it is handed unnamed.
@@ -5177,9 +5175,8 @@ impl<'a> Builder<'a> {
     fn elem_ty(&self, ty: &Type, line: usize) -> Result<Type, Gap> {
         let decls = self.proto.types();
         let t = vyrn_frontend::types::resolved(ty, &decls);
-        match (t.elem(), &*t) {
+        match (t.elem().or(t.stream_of()), &*t) {
             (Some(e), _) => Ok(e.clone()),
-            (None, Type::Stream(e)) => Ok((**e).clone()),
             // A `for` over a String yields each byte as an `Int64`, the
             // checker's type; `s[i]` is a `UInt8` and never reaches here.
             (None, Type::Str) => Ok(Type::Int),
@@ -5719,10 +5716,7 @@ impl<'a> Builder<'a> {
         let views = mc::lends_result(callee, &self.own.place_names);
         let view_copies = views && {
             let t = vyrn_frontend::types::resolved(&ty, &decls);
-            let et = match &*t {
-                Type::Stream(et) => Some(&**et),
-                t => t.elem(),
-            };
+            let et = t.stream_of().or(t.elem());
             et.is_some_and(|et| !self.proto.owns_heap(et))
         };
         let s = mc::ArgTemp {

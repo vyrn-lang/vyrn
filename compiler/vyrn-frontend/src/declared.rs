@@ -180,7 +180,7 @@ impl Owned {
             None
         };
         match &*crate::types::resolved(ty, &*self.types) {
-            Type::Stream(_) => Some(Linear::Stream),
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(Linear::Stream),
             t @ (Type::Array(_) | Type::App(Head::Intrinsic(_), _)) => any(&mut t.children()),
             Type::Map(a, b) => any(&mut [&**a, &**b].into_iter()),
             Type::Record(fs) if fields => any(&mut fs.iter().map(|f| &f.ty)),
@@ -249,7 +249,7 @@ impl Owned {
                 return;
             }
             match ty {
-                Type::Fn(..) | Type::Lazy(_) | Type::Stream(_) => {
+                Type::Fn(..) | Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
                     out.extend(o.impls.values().cloned())
                 }
                 Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
@@ -360,7 +360,7 @@ impl Owned {
             }
             // The stream lowering pushes its own release; answering here too
             // would release it twice.
-            Type::Stream(_) => None,
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => None,
             t @ Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
                 builtin_release(&t).map(|f| DropKind::Release(f, ty.clone()))
             }
@@ -432,7 +432,7 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
         let mut deeper = |t: &Type| go(t, types, seen);
         match ty {
             Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
-            Type::Lazy(t) | Type::Stream(t) => deeper(t),
+            Type::Lazy(t) => deeper(t),
             Type::Map(a, b) => deeper(a).or_else(|| deeper(b)),
             Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
             Type::Enum(vs) => vs
@@ -472,7 +472,7 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             | Type::Array(_)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::Map(..)
-            | Type::Stream(_)
+            | Type::App(Head::Intrinsic(Intrinsic::Stream), _)
             | Type::App(Head::Intrinsic(Intrinsic::Task), _) => true,
             t @ Type::App(Head::Intrinsic(_), _) => t.children().any(deeper),
             Type::Lazy(t) => deeper(t),
@@ -682,7 +682,7 @@ mod tests {
         );
         // The seeded row needs no declarations.
         assert_eq!(
-            Owned::default().linear_kind(&Type::Stream(Box::new(Type::Int))),
+            Owned::default().linear_kind(&Type::stream(Type::Int)),
             Some(Linear::Stream)
         );
     }
