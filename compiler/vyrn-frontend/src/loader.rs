@@ -2766,7 +2766,8 @@ impl Bodies {
     /// Lexes and parses the body `cut` of the function with `type_params`.
     fn parse(&self, cut: &Cut, type_params: &[TypeParam]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
-        let tokens = lexer::lex_at(text, cut.open).map_err(|d| vec![d])?;
+        let mut tokens = Vec::new();
+        lexer::lex_at(text, cut.open, &mut tokens).map_err(|d| vec![d])?;
         parser::body(tokens, &self.answers, type_params)
     }
 
@@ -2798,14 +2799,12 @@ impl Bodies {
             if head {
                 let text = &self.source[r.head.clone()];
                 let at = (r.start.0, 1);
-                let mut piece = lexer::lex_at(text, at).map_err(|d| in_key(vec![d]))?;
-                piece.pop();
-                tokens.append(&mut piece);
+                lexer::lex_at(text, at, &mut tokens).map_err(|d| in_key(vec![d]))?;
+                tokens.pop();
             }
             let text = &self.source[r.from..r.cut.span.start];
-            let mut piece = lexer::lex_at(text, r.start).map_err(|d| in_key(vec![d]))?;
-            piece.pop();
-            tokens.append(&mut piece);
+            lexer::lex_at(text, r.start, &mut tokens).map_err(|d| in_key(vec![d]))?;
+            tokens.pop();
             let (line, col) = r.cut.open;
             end = (line, col + 1);
             tokens.push(brace(lexer::Tok::LBrace, r.cut.open));
