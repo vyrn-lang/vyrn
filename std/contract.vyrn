@@ -39,19 +39,6 @@ fn nearThreshold() -> Int64 {
     return 2
 }
 
-fn trimSpaces(s: String) -> String {
-    let b = bytes(s)
-    let mut start = 0
-    while start < b.length && b[start] == ' ' {
-        start = start + 1
-    }
-    let mut end = b.length
-    while end > start && b[end - 1] == ' ' {
-        end = end - 1
-    }
-    return s.slice(start, end) ?? panic("trimSpaces: both offsets came from scanning `s` for ASCII spaces")
-}
-
 /// Whether `name` is a contract member's implicit type parameter: one uppercase
 /// ASCII letter, then optional digits (`T`, `R`, `T1`). Mirrors
 /// `parser::is_member_type_param`; a multi-letter name stays a real type, so a
@@ -80,11 +67,11 @@ fn headOf(spelling: String) -> String {
     let mut i = 0
     while i < b.length {
         if b[i] == '<' {
-            return trimSpaces(spelling.slice(0, i) ?? panic("headOf: the cut is at an ASCII `<`"))
+            return (spelling.slice(0, i) ?? panic("headOf: the cut is at an ASCII `<`")).trimAscii()
         }
         i = i + 1
     }
-    return trimSpaces(spelling)
+    return spelling.trimAscii()
 }
 
 /// The top-level generic arguments: `Map<String, Array<T>>` => `["String", "Array<T>"]`; `Int64` => `[]`.
@@ -112,10 +99,10 @@ fn argsOf(spelling: String) -> Array<String> {
         } else if b[j] == '>' {
             depth = depth - 1
             if depth == 0 {
-                out.push(trimSpaces(spelling.slice(start, j) ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")))
+                out.push((spelling.slice(start, j) ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")).trimAscii())
             }
         } else if b[j] == ',' && depth == 1 {
-            out.push(trimSpaces(spelling.slice(start, j) ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")))
+            out.push((spelling.slice(start, j) ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")).trimAscii())
             start = j + 1
         }
         j = j + 1

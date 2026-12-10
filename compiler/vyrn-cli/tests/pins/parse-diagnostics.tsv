@@ -1657,7 +1657,7 @@ std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
 std/columns.vyrn	0	cbf29ce484222325	20	17	6b63ac67102ccb64
 std/connect.vyrn	0	cbf29ce484222325	20	18	61e34cbc84a1e34b
-std/contract.vyrn	0	cbf29ce484222325	20	16	1ef5b03b63392150
+std/contract.vyrn	0	cbf29ce484222325	20	17	ed674c415ae82744
 std/diag.vyrn	0	cbf29ce484222325	20	16	734fda59d0c4b4a4
 std/fetch.vyrn	0	cbf29ce484222325	20	17	266dfcd77ae89d35
 std/float32.vyrn	0	cbf29ce484222325	20	15	1d3d7e42a0403a46
@@ -1701,7 +1701,7 @@ std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
 std/stream.vyrn	0	cbf29ce484222325	20	14	116c5504132bbb9a
-std/strings.vyrn	0	cbf29ce484222325	20	17	b48f4a9b79d9d02c
+std/strings.vyrn	0	cbf29ce484222325	20	18	657b9929a06b61e2
 std/sum.vyrn	0	cbf29ce484222325	20	18	af9a92c52f7a4cc4
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	377c7e2f4d10e538
 std/syntax.vyrn	0	cbf29ce484222325	20	15	774c67bd2ad6df9f
