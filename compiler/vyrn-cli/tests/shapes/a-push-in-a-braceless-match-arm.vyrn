@@ -1,0 +1,33 @@
+// a push in a braceless match arm
+// In statement position the arm Some(x) => b.push(x) writes the grown array
+// back, as the block arm Some(x) => { b.push(x) } does; it was refused as a
+// move of b into push. Both spellings run: 2 * 10 + 2 = 22.
+fn bare(o: Option<Int64>, p: Option<Int64>) -> Int64 {
+    let mut b: Array<Int64> = []
+    match o {
+        Some(x) => b.push(x),
+        None => {},
+    }
+    match p {
+        Some(x) => b.push(x),
+        None => {},
+    }
+    return b.length
+}
+
+fn braced(o: Option<Int64>, p: Option<Int64>) -> Int64 {
+    let mut b: Array<Int64> = []
+    match o {
+        Some(x) => { b.push(x) },
+        None => {},
+    }
+    match p {
+        Some(x) => { b.push(x) },
+        None => {},
+    }
+    return b.length
+}
+
+fn vyrnTestMain() -> Int64 {
+    return bare(Some(3), Some(4)) * 10 + braced(Some(3), Some(4))
+}

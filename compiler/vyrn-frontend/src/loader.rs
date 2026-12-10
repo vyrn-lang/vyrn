@@ -3330,8 +3330,7 @@ fn interface_parse(
         return Ok(p);
     }
     let entry = (!gen_cache_off()).then(|| {
-        let id = crate::gen::compiler_identity();
-        let seed = format!("{INTERFACE_TAG}\0{id}\0{key}\0{hash}");
+        let seed = format!("{INTERFACE_TAG}\0{key}\0{hash}");
         format!("interface-{}", crate::hash::sha256_hex(seed.as_bytes()))
     });
     let stored = (entry.as_deref())
@@ -3588,8 +3587,7 @@ const CLOSED_TAG: &str = "closed1";
 
 /// The cache key of std module `owner`'s closed entry at text hash `hash`.
 fn closed_key(owner: &str, hash: &str) -> String {
-    let id = crate::gen::compiler_identity();
-    let seed = format!("{CLOSED_TAG}\0{id}\0{owner}\0{hash}");
+    let seed = format!("{CLOSED_TAG}\0{owner}\0{hash}");
     format!("closed-{}", crate::hash::sha256_hex(seed.as_bytes()))
 }
 
@@ -3835,8 +3833,7 @@ fn recorded_gens(
         .collect();
     let consts = consts?;
     let call = gen_call(key, &consts, root_key, opts);
-    let id = crate::gen::compiler_identity();
-    let entry_key = generator_cache_key(&id, target, name, &call, opts);
+    let entry_key = generator_cache_key(target, name, &call, opts);
     cached(&entry_key, target, opts, resolver, read)?
         .gens
         .clone()
@@ -4560,8 +4557,8 @@ pub(crate) enum GenFault {
 /// Runs gen fn `name` of the module `gen_mod_key` on `call`, under `inner`
 /// ([`generator_opts`]): the cache, the load and check of the generator's
 /// program, and the run. An import line's generator, an annotation's and a
-/// `toJson` generator share this path and its cache. The key names the compiler, the module, the
-/// gen fn, the arguments and the input roots ([`generator_cache_key`]); the
+/// `toJson` generator share this path and its cache. The key names the module,
+/// the gen fn, the arguments and the input roots ([`generator_cache_key`]); the
 /// entry records every input the run read and the generator's sources, and a
 /// hit checks each one by its stamp or its hash. `(cache, memo)`: with `cache`
 /// false the output is neither looked up nor stored; with `memo` a checked
@@ -4578,10 +4575,8 @@ pub(crate) fn generation(
     engine: Option<&crate::gen::GenEngine>,
     (read, checked): (&mut HashMap<String, Option<String>>, &mut CheckedGens),
 ) -> Result<Generated, GenFault> {
-    let sources_hash = (cache && !gen_cache_off()).then(|| {
-        let id = crate::gen::compiler_identity();
-        generator_cache_key(&id, gen_mod_key, name, &call, inner)
-    });
+    let sources_hash =
+        (cache && !gen_cache_off()).then(|| generator_cache_key(gen_mod_key, name, &call, inner));
     let hit = (sources_hash.as_deref()).and_then(|k| cached(k, gen_mod_key, inner, resolver, read));
     if let Some(entry) = hit {
         return Ok(Generated {
@@ -4993,19 +4988,17 @@ fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<
     }
 }
 
-/// The cache lookup key: `sha256(compiler identity ++ generator module ++ name
-/// ++ args ++ resolved input roots ++ dependency aliases)`. The identity is
-/// [`crate::gen::compiler_identity`], because recorded inputs cannot tell two
-/// compilers' outputs apart. The aliases decide what the generator's own
-/// imports resolve to, and its recorded sources still hash alike after a
-/// re-pin.
+/// The cache lookup key: `sha256(generator module ++ name ++ args ++ resolved
+/// input roots ++ dependency aliases)`. It omits the compiler, whose build
+/// directory ([`crate::manifest::gen_build_dir`]) holds the entry. The aliases
+/// decide what the generator's own imports resolve to, and its recorded
+/// sources still hash alike after a re-pin.
 ///
 /// The key omits the generator's sources: finding them means parsing the whole
 /// generator graph on every hit. The entry records them among its inputs, so a
 /// hit checks them and misses if any changed. Two versions of a generator
 /// share one key and take turns owning the entry.
 fn generator_cache_key(
-    identity: &str,
     gen_mod_key: &str,
     name: &str,
     call: &GenCall<'_>,
@@ -5018,21 +5011,14 @@ fn generator_cache_key(
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
-    let parts = [
-        identity,
-        gen_mod_key,
-        name,
-        &call.arg_repr,
-        &call.project,
-        &count,
-    ]
-    .into_iter()
-    .chain(inputs.into_iter().map(String::as_str))
-    .chain(
-        aliases
-            .into_iter()
-            .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
-    );
+    let parts = [gen_mod_key, name, &call.arg_repr, &call.project, &count]
+        .into_iter()
+        .chain(inputs.into_iter().map(String::as_str))
+        .chain(
+            aliases
+                .into_iter()
+                .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
+        );
     for part in parts {
         blob.extend_from_slice(part.as_bytes());
         blob.push(0);
@@ -9290,13 +9276,6 @@ mod tests {
         assert!(read_cache_entry(key, &entry, None).is_none());
     }
 
-    #[test]
-    fn two_compilers_do_not_share_a_generator_output() {
-        let call = gen_call("m.vyrn", &[], "m.vyrn", &LoadOptions::default());
-        let key = |id: &str| generator_cache_key(id, "m.vyrn", "g", &call, &LoadOptions::default());
-        assert_ne!(key("0.1.0:1:2"), key("0.1.0:1:3"));
-    }
-
     /// A re-pinned dependency alias misses: the generator's recorded sources
     /// still hash alike, but its imports resolve to another module.
     #[test]
@@ -9306,7 +9285,7 @@ mod tests {
             ..Default::default()
         };
         let call = gen_call("m.vyrn", &[], "m.vyrn", &LoadOptions::default());
-        let key = |o: &LoadOptions| generator_cache_key("id", "g.vyrn", "mk", &call, o);
+        let key = |o: &LoadOptions| generator_cache_key("g.vyrn", "mk", &call, o);
         assert_ne!(key(&pinned("./a.vyrn")), key(&pinned("./b.vyrn")));
     }
 }
