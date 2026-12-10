@@ -872,6 +872,9 @@ pub struct ProtocolDecl {
     /// Associated types, in declaration order. A method signature names one as
     /// a [`Type::Param`] that the implementing type binds.
     pub assoc: Vec<String>,
+    /// Associated constants, `let SIZE: Int64`, in declaration order: each
+    /// impl binds every one.
+    pub consts: Vec<(String, Type)>,
     pub methods: Vec<MethodSig>,
     pub line: usize,
 }
@@ -1053,6 +1056,9 @@ pub struct ImplBlock {
     /// parser has already substituted each binding into the methods; a stored
     /// bound [`Type`] would be a second copy no loader walk rewrites.
     pub assoc: Vec<String>,
+    /// The associated constants this impl binds, `let SIZE: Int64 = 16`, in
+    /// declaration order.
+    pub consts: Vec<(String, Type, Expr)>,
     pub methods: Vec<Function>,
     /// Place projections: members whose result carries a capability, such as
     /// `fn at(read self, i: Int64) -> read T`. A projection is never called,
@@ -1684,6 +1690,12 @@ impl std::fmt::Display for TypeParam {
 }
 
 impl TypeParam {
+    /// Returns how many of `tps` a call may write: an associated
+    /// constant's parameter, `B.SIZE`, takes its value from `B`'s impl.
+    pub fn written(tps: &[TypeParam]) -> usize {
+        tps.iter().filter(|tp| !tp.name.contains('.')).count()
+    }
+
     /// A type parameter named `name`.
     pub fn ty(name: impl Into<String>) -> TypeParam {
         TypeParam {

@@ -158,22 +158,6 @@ export to "./vyx.editor" fn vyxIsIdent(b: UInt8) -> Bool {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-/// Lowercases the first ASCII byte of `s` (`ItemRow` -> `itemRow`).
-export to "./vyx.editor" fn vyxLowerFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'A' && b <= 'Z' {
-            out.push(b + 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// `arr` with `s` appended; the input is unchanged. Unused.
 fn vyxAppend(arr: Array<String>, s: String) -> Array<String> {
     let mut out = arr.copy()
@@ -639,7 +623,7 @@ type VyxSource = { path: String, bytes: Array<UInt8>, scope: String }
 /// The text a run `raw` renders: each whitespace run collapsed to one space, one space
 /// for a same-line whitespace run, and `""`, no node, for one that holds a line break.
 fn vyxTextOf(raw: String) -> String {
-    if raw.trim().byteLength == 0 {
+    if raw.trimAscii().byteLength == 0 {
         return if raw.contains("\n") { "" } else { " " }
     }
     return vyxCollapseWs(raw)
@@ -683,7 +667,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource) -> VyxOne {
 /// Whether `n` ends an open `v-if` chain: whitespace and a chained directive do not.
 fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
     return match n {
-        VyxNodeVyxText(t) => t.value.text.trim().byteLength > 0,
+        VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
         VyxNodeVyxInterp(x) => true,
         VyxNodeVyxElem(e) => e.tag.text == "slot" || vyxDir(ba, e.attrs, "v-if").found || (vyxDir(ba, e.attrs, "v-else-if").found == false && vyxDir(ba, e.attrs, "v-else").found == false),
     }
@@ -708,7 +692,7 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource) -> VyxGroup {
             VyxNodeVyxText(t) => {
                 // Whitespace between branches belongs to no branch.
                 let text = vyxTextOf(t.value.text)
-                if text.byteLength > 0 && (conds.length == 0 || text.trim().byteLength > 0) {
+                if text.byteLength > 0 && (conds.length == 0 || text.trimAscii().byteLength > 0) {
                     out.push(VNText(text))
                 }
             }
@@ -1311,7 +1295,7 @@ gen fn vyxCompileComponent(compName: String, source: String, dir: String) -> Vyx
 /// and `skip` a block the script leaves out (a layout's `head`), "" for none.
 gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String, skip: String) -> VyxComp {
     let ba = bytes(source)
-    let fnName = vyxLowerFirst(compName)
+    let fnName = compName.toAsciiLowerFirst()
     if vyxIsIdentifier(fnName) == false {
         // `My-Widget.vyx` or `404.vyx` would emit an invalid fn name, a lexer
         // error far from the cause.
@@ -1692,7 +1676,7 @@ fn vyxElementRoots(nodes: consume Array<VyxFlow>) -> Array<VyxFlow> {
     let mut out: Array<VyxFlow> = []
     for n in consume nodes {
         let keep = match n {
-            VNText(s) => s.trim().byteLength > 0,
+            VNText(s) => s.trimAscii().byteLength > 0,
             VNElem(tag, isComp, attrs, kids, l) => true,
             VNInterp(x) => true,
             VNRaw(x) => true,
@@ -1851,7 +1835,7 @@ gen fn vyxEmitComp(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
             errs.push(vyxErr(src.path, line, "`<\{tag}>` has no prop `\{n}` \u{2014} its `props` block decides what it takes"))
         }
     }
-    let hasKids = vyxChildText(kids).trim().byteLength > 0 || kids.length > 0
+    let hasKids = vyxChildText(kids).trimAscii().byteLength > 0 || kids.length > 0
     if comp.takesChildren {
         let kacc = name("k" + path)
         let body = vyxEmitChildren(kids, "k" + path, path, reg, src, errs, imports)
@@ -2908,23 +2892,7 @@ export to "./ui", "./ui.editor" gen fn vyxPageShape(source: String) -> VyxPageSh
 /// module has its own `head` and `data`, so the author's accessors are renamed
 /// and the generated wrappers call them.
 fn vyxAccessorName(name: String) -> String {
-    return "uiPg" + vyxUpperFirst(name)
-}
-
-/// `s` with an upper-case first byte (`data` => `Data`).
-fn vyxUpperFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
+    return "uiPg" + name.toAsciiUpperFirst()
 }
 
 /// The `p.<name>` argument list forwarding a `Params` value into the page view.

@@ -1,0 +1,19 @@
+// An impl's associated constant folds to an integer of its declared type.
+protocol Block {
+    let SIZE: UInt8
+    fn name(self) -> String
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt8 = 2 * 8 + 239
+    fn name(self) -> String {
+        return "aes"
+    }
+}
+
+fn main() -> Int64 {
+    let a = Aes { key: 1 }
+    return a.name().byteLength
+}

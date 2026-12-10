@@ -746,6 +746,47 @@ fn check_accum_inner(
                     ));
                 }
             }
+            let bound = |n: &String| imp.consts.iter().any(|(c, ..)| c == n);
+            for (name, _) in p.consts.iter().filter(|(n, _)| !bound(n)) {
+                let (protocol, ty) = (&imp.protocol, &imp.ty);
+                let at = imp.head_span();
+                out.push(cerr_at!(
+                    imp.line,
+                    at,
+                    AssocConstMissing,
+                    protocol,
+                    ty,
+                    name
+                ));
+            }
+            for (name, ty, e) in &imp.consts {
+                let declared = p.consts.iter().find(|(c, _)| c == name);
+                if let Some((_, want)) = declared.filter(|(_, want)| want != ty) {
+                    let protocol = &imp.protocol;
+                    out.push(cerr!(
+                        imp.line,
+                        AssocConstType,
+                        protocol,
+                        name,
+                        want,
+                        got = ty
+                    ));
+                } else if let Err(r) = crate::types::assoc_value(name, ty, e) {
+                    out.push(cerr!(imp.line; r));
+                }
+                if declared.is_none() {
+                    let (protocol, ty) = (&imp.protocol, &imp.ty);
+                    let at = imp.head_span();
+                    out.push(cerr_at!(
+                        imp.line,
+                        at,
+                        ImplBindsUndeclaredConst,
+                        protocol,
+                        ty,
+                        name
+                    ));
+                }
+            }
             for name in &imp.assoc {
                 if !declared.contains(name) {
                     out.push(cerr_at!(
@@ -6813,7 +6854,7 @@ impl<'a> Checker<'a> {
                 let decl = CallDecl {
                     shown: shown.to_string(),
                     params: params.to_vec(),
-                    type_params: d.type_params.map_or(0, Vec::len),
+                    type_params: d.type_params.map_or(0, |tps| TypeParam::written(tps)),
                     recv: recv.is_some(),
                 };
                 *self.pending_call.borrow_mut() = Some(decl);
@@ -6836,7 +6877,7 @@ impl<'a> Checker<'a> {
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
-            if d.written.len() > type_params.len() {
+            if d.written.len() > TypeParam::written(type_params) {
                 return refused();
             }
             for (i, ((tp, (_, f)), a)) in type_params.iter().zip(&pairs).zip(d.written).enumerate()
@@ -6960,6 +7001,29 @@ impl<'a> Checker<'a> {
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst));
                 }
             }
+            // `B.SIZE` is the constant the impl of `B`'s solution binds. An
+            // argument that proposed another is held to it.
+            let mut moved = false;
+            for (tp, (_, f)) in type_params.iter().zip(&pairs) {
+                let Some((owner, name)) = tp.name.split_once('.') else {
+                    continue;
+                };
+                let solved =
+                    (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
+                let Some(Arg::Type(t)) = solved else { continue };
+                if let Some(Ok(v)) = self.impls.assoc_const(t, name) {
+                    let v = Arg::Const(Norm::lit(v));
+                    moved |= subst.get(f).is_some_and(|a| *a != v);
+                    subst.insert(f.clone(), v);
+                }
+            }
+            for (i, pty) in params.iter().enumerate().filter(|_| moved) {
+                if !matches!(pty, Type::Fn(..)) && !matches!(atys[i], Type::Err) {
+                    let mut solved = subst.clone();
+                    (self.unify(pty, &atys[i], &mut solved, line))
+                        .map_err(|d| argued(d, shown, i))?;
+                }
+            }
             let mut unfixed: Vec<&str> = Vec::new();
             for (tp, f) in (type_params.iter().zip(&pairs))
                 .filter(|(tp, _)| tp.kind == Kind::Type)
@@ -6974,9 +7038,13 @@ impl<'a> Checker<'a> {
             for (i, tp) in type_params.iter().enumerate() {
                 let Some(a) = solved.get(&tp.name) else {
                     // An argument already refused leaves its parameter open;
-                    // answer `Err` rather than a second sentence.
+                    // answer `Err` rather than a second sentence. `B.SIZE` is
+                    // open where `B`'s solution has no impl: the bound says so.
                     if atys.iter().any(|t| matches!(t, Type::Err)) {
                         return Ok(Type::Err);
+                    }
+                    if tp.name.contains('.') {
+                        continue;
                     }
                     let (tp, name) = (&tp.name, DeclName(shown));
                     if under_arithmetic(params.iter().chain([ret]), |q| q == pairs[i].1) {

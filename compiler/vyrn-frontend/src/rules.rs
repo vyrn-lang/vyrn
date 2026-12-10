@@ -260,6 +260,15 @@ rules! {
     ImplMissesAssociatedType { protocol, ty, name }
         "`impl {protocol} for {ty}` does not bind the associated type `{name}`: \
         add `type {name} = ..` (protocol `{protocol}` declares it)";
+    AssocConstNotInteger { name, ty }
+        "`let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`";
+    AssocConstType { protocol, name, want, got }
+        "`let {name}` has type `{got}`, and protocol `{protocol}` declares `{want}`";
+    AssocConstMissing { protocol, ty, name }
+        "`impl {protocol} for {ty}` does not bind `let {name}`";
+    ImplBindsUndeclaredConst { protocol, ty, name }
+        "`impl {protocol} for {ty}` binds `let {name}`, which protocol `{protocol}` \
+        does not declare";
     ImplBindsUndeclaredType { protocol, ty, name }
         "`impl {protocol} for {ty}` binds `type {name}`, which protocol `{protocol}` \
         does not declare";

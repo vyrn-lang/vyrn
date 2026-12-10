@@ -1,0 +1,22 @@
+// `B.SIZE` in a type is the constant the impl of B's solution binds.
+protocol Block {
+    let SIZE: UInt32
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+}
+
+fn pad<B: Block>(b: B) -> SmallArray<Int64, B.SIZE> {
+    let xs: SmallArray<Int64, B.SIZE> = []
+    return xs
+}
+
+fn main() -> Int64 {
+    let xs = pad(Aes { key: 1 })
+    let n = xs.length
+    drop xs
+    return n
+}

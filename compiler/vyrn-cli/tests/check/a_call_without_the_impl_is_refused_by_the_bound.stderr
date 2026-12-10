@@ -1,0 +1,1 @@
+a_call_without_the_impl_is_refused_by_the_bound.vyrn:18:14: `pad` requires `B: Block`, but Int64 does not satisfy `Block`

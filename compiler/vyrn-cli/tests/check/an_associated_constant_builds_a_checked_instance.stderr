@@ -1,0 +1,4 @@
+an_associated_constant_builds_a_checked_instance.vyrn:13:0: `pad` needs 8824 bytes of stack for one `SmallArray<Int64, 1100>`, past the frame limit of 8192
+  note: a value this big belongs on the heap, as an `Array<T>`
+an_associated_constant_builds_a_checked_instance.vyrn:18:0: `main` needs 8824 bytes of stack for one `SmallArray<Int64, 1100>`, past the frame limit of 8192
+  note: a value this big belongs on the heap, as an `Array<T>`
