@@ -1,0 +1,1 @@
+a_refined_kind_default_satisfies_its_clause.vyrn:4:0: 0 does not satisfy `Positive` (predicate `where value >= 1` is false)

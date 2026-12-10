@@ -563,9 +563,7 @@ fn analyze_inner(
                     (judged.diagnostics, judged.binders)
                 }
                 None => {
-                    crate::ctor::refine_kinds(prog);
-                    crate::ctor::fill_defaults(prog);
-                    crate::ctor::name_unions(prog);
+                    crate::ctor::before_check(prog);
                     checker::check_accum_recording(prog)
                 }
             });

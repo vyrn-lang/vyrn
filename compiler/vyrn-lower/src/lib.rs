@@ -146,7 +146,9 @@ pub fn spell(name: &str, type_args: &[Arg]) -> String {
 /// constant. A function that takes a `fn` value shares none, because its
 /// specializations are keyed by the solution too.
 pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
-    let consts = (f.type_params.iter()).filter(|tp| tp.kind != vyrn_frontend::ast::Kind::Type);
+    // Only an integer constant travels as a hidden `Int64`; a `Bool` or a
+    // variant has an instance per constant.
+    let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
     let sig = || (f.params.iter().map(|p| &p.ty)).chain([&f.ret]);
     let mut shared: Vec<String> = consts
         .filter(|tp| !sig().any(|t| names_const(t, &tp.name)))
@@ -163,6 +165,7 @@ pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Functi
         let named = |a: &Arg| match a {
             Arg::Type(t) => names_const(t, n),
             Arg::Const(c) => norm_names(c, n),
+            Arg::Bool(_) | Arg::Variant(..) => false,
         };
         let facts = &w.facts;
         let mut typed = facts.types.values().chain(facts.produced.values());
