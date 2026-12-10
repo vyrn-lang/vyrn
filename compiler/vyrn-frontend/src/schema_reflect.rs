@@ -585,7 +585,9 @@ fn push_node(
         | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
             ("array", "", ty.children().cloned().collect(), Vec::new())
         }
-        Type::Map(k, v) => ("map", "", vec![(**k).clone(), (**v).clone()], Vec::new()),
+        ref map_ty if let Some((k, v)) = map_ty.map_of() => {
+            ("map", "", vec![k.clone(), v.clone()], Vec::new())
+        }
         Type::Record(fs) => ("record", "", Vec::new(), fields(fs)),
         Type::Omit(..) | Type::Pick(..) | Type::Merge(..) | Type::Partial(..) => {
             let fs = crate::types::record_fields(ty, types).unwrap_or_default();
@@ -742,7 +744,9 @@ fn unspellable_lazy(ty: &Type) -> bool {
         Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => {
             ty.children().any(unspellable_lazy)
         }
-        Type::Map(a, b) => unspellable_lazy(a) || unspellable_lazy(b),
+        ref map_ty if let Some((a, b)) = map_ty.map_of() => {
+            unspellable_lazy(a) || unspellable_lazy(b)
+        }
         Type::Enum(vs) => vs.iter().any(|v| v.payload.iter().any(unspellable_lazy)),
         _ => false,
     }

@@ -2392,7 +2392,7 @@ impl<'a> Cx<'a> {
             t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => {
                 t.children().find_map(|i| self.ty_gap(i, depth + 1))
             }
-            Type::Map(a, b) => self
+            ref map_ty if let Some((a, b)) = map_ty.map_of() => self
                 .ty_gap(&a, depth + 1)
                 .or_else(|| self.ty_gap(&b, depth + 1)),
             // Every sum, one arm: the built-in sums resolve to their variant lists.
@@ -4468,7 +4468,8 @@ impl<'p> Fn_<'_, 'p> {
             }
             // Two parallel buffers, elements first. String keys are released per entry; Int64
             // and packed keys go with their buffer.
-            Type::Map(kt, vt) if self.deep_row(ty) => {
+            map_ty if map_ty.map_of().is_some() && self.deep_row(ty) => {
+                let (kt, vt) = map_ty.map_of().expect("a map");
                 let mk = self.map_key(&kt, line)?;
                 let l = self.cx.layout(ty, line)?;
                 let vstride = self.stride(&vt, line)?;
@@ -4498,7 +4499,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             Type::Array(_)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-            | Type::Map(..) => {
+            | Type::App(Head::Intrinsic(Intrinsic::Map), _) => {
                 let offs = match self.rel_for(ty, line)? {
                     Some(Rel::Buffers(o)) => o,
                     _ => return Ok(()),
@@ -6729,7 +6730,7 @@ impl<'p> Fn_<'_, 'p> {
                 let l = self.cx.layout(base, line)?;
                 b.ins(&Instruction::I64Load(at(l.fields[small_array::LEN])));
             }
-            ("length", Type::Map(..)) => {
+            ("length", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
                 let l = self.cx.layout(base, line)?;
                 b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
             }
@@ -8779,7 +8780,7 @@ impl<'p> Fn_<'_, 'p> {
                 self.each(m, b, ShapeWalk::Hold, a, count, stride, inner, line)
             }
             // A key is a `String` or a number, so only the values hold handles.
-            Type::Map(_, vt) => {
+            ref map_ty if let Some((_, vt)) = map_ty.map_of() => {
                 let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(vt, line)?;
                 let (n, buf) = (b.local(ValType::I32), b.local(ValType::I32));
@@ -8930,7 +8931,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::End);
                 self.each(m, b, ShapeWalk::Copy, base, n, stride, &inner, line)
             }
-            Type::Map(kt, vt) => {
+            ref map_ty if let Some((kt, vt)) = map_ty.map_of() => {
                 // String keys are dup'd per entry; Int64 and packed keys copy
                 // with the buffer.
                 let mk = self.map_key(&kt, line)?;
@@ -9503,7 +9504,7 @@ impl<'p> Fn_<'_, 'p> {
         parts: &[Val],
         line: usize,
     ) -> Result<(), String> {
-        let Type::Map(key_t, val) = self.cx.resolve(mty) else {
+        let Some((key_t, val)) = self.cx.resolve(mty).into_map() else {
             return unsupported(&format!("a map literal of `{mty}`"), line);
         };
         let l = self.cx.layout(mty, line)?;
@@ -9535,7 +9536,7 @@ impl<'p> Fn_<'_, 'p> {
         count: &Val,
         line: usize,
     ) -> Result<Type, String> {
-        let Type::Map(..) = self.cx.resolve(mty) else {
+        let Type::App(Head::Intrinsic(Intrinsic::Map), _) = self.cx.resolve(mty) else {
             return unsupported(&format!("`tallyBytes` on `{mty}`"), line);
         };
         let l = self.cx.layout(mty, line)?;
@@ -9650,7 +9651,10 @@ impl<'p> Fn_<'_, 'p> {
         count: &Val,
         line: usize,
     ) -> Result<Type, String> {
-        if !matches!(*self.cx.resolved(mty), Type::Map(..)) {
+        if !matches!(
+            *self.cx.resolved(mty),
+            Type::App(Head::Intrinsic(Intrinsic::Map), _)
+        ) {
             return unsupported(&format!("`tally` on `{mty}`"), line);
         }
         let (k, l, mk) = self.map_key_local(m, b, mty, key, line)?;
@@ -9990,10 +9994,11 @@ impl<'p> Fn_<'_, 'p> {
         key: &Val,
         line: usize,
     ) -> Result<(u32, Arc<Layout>, MapKey), String> {
-        let key_t = match self.cx.resolve(mty) {
-            Type::Map(k, _) => *k,
-            _ => Type::Str,
-        };
+        let key_t = self
+            .cx
+            .resolve(mty)
+            .into_map()
+            .map_or(Type::Str, |(k, _)| k);
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
         let k = match mk {
@@ -10337,12 +10342,12 @@ impl<'p> Fn_<'_, 'p> {
         mty: &Type,
         line: usize,
     ) -> Result<Type, String> {
-        let Type::Map(key_t, _) = self.cx.resolve(mty) else {
+        let Some((key_t, _)) = self.cx.resolve(mty).into_map() else {
             return unsupported(&format!("`keys` on `{mty}`"), line);
         };
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
-        let aty = Type::Array(key_t);
+        let aty = Type::Array(Box::new(key_t));
         let al = self.cx.layout(&aty, line)?;
         let (len, buf) = (b.local(ValType::I32), b.local(ValType::I32));
         load_wrapped(b, hdr, l.fields[map::LEN]);
@@ -10383,7 +10388,7 @@ impl<'p> Fn_<'_, 'p> {
         key: &Val,
         line: usize,
     ) -> Result<Type, String> {
-        let Type::Map(_, val) = self.cx.resolve(mty) else {
+        let Some((_, val)) = self.cx.resolve(mty).into_map() else {
             return unsupported(&format!("`remove` on `{mty}`"), line);
         };
         let (idx, l, mk) = self.map_find(m, b, hdr, mty, key, line)?;
@@ -10403,7 +10408,7 @@ impl<'p> Fn_<'_, 'p> {
         // own nothing. Nothing aliases the entry, because `keys()` copies. No `region`
         // check: the arena refuses `String` keys, and a map built in one holds buffers
         // the arena never had.
-        let mut cols = vec![(l.fields[map::VALS], esz, val.as_ref().clone())];
+        let mut cols = vec![(l.fields[map::VALS], esz, val.clone())];
         if mk == MapKey::Str {
             cols.insert(0, (l.fields[map::KEYS], 4i32, Type::Str));
         }
@@ -11069,7 +11074,7 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
                         Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray),
                         _
                     )
-                    | Type::Map(..)
+                    | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             )
     )
     .then_some(Type::Int)
@@ -12050,10 +12055,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             let (mty, off) = self.core_addr(m, b, base, line)?;
                             self.core_step(b, off);
                             let mty = self.cx.resolve(&mty);
-                            let Type::Map(_, val) = &mty else {
+                            let Some((_, val)) = mty.map_of() else {
                                 return internal("a key read of no map", line);
                             };
-                            let val = (**val).clone();
+                            let val = val.clone();
                             self.map_at(m, b, &mty, &val, k, line)?;
                         }
                         _ => return internal("an aggregate row that is no call", line),
@@ -12198,7 +12203,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 } => {
                     let (mty, off) = self.core_addr(m, b, base, *line)?;
                     self.core_step(b, off);
-                    let Type::Map(key_t, val) = self.cx.resolve(&mty) else {
+                    let Some((key_t, val)) = self.cx.resolve(&mty).into_map() else {
                         return internal("a key store into no map", *line);
                     };
                     let hdr = b.local(ValType::I32);
@@ -14831,17 +14836,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 _ => None,
             },
             // A key and a value per entry.
-            (Ctor::Map, Type::Map(k, v)) if n % 2 == 0 => Some(
-                (0..n)
-                    .map(|i| {
-                        if i % 2 == 0 {
-                            (**k).clone()
-                        } else {
-                            (**v).clone()
-                        }
-                    })
-                    .collect(),
-            ),
+            (Ctor::Map, t)
+                if let Some((k, v)) = t.map_of()
+                    && n % 2 == 0 =>
+            {
+                Some(
+                    (0..n)
+                        .map(|i| if i % 2 == 0 { k.clone() } else { v.clone() })
+                        .collect(),
+                )
+            }
             (Ctor::Try(name), _) if n == 1 => {
                 let base = &self.cx.types.get(name)?.base;
                 self.core_framed(base).then(|| vec![base.clone()])
@@ -15994,7 +15998,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     At::Key(m, _) => {
                         match self.core_place_ty( m).map(|t| self.cx.resolve(&t)) {
-                            Some(Type::Map(_, v)) => Some(*v),
+                            Some(t) => t.into_map().map(|(_, v)| v),
                             _ => None,
                         }
                     }
@@ -16186,7 +16190,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (self.core_val_readable(k) || self.core_layout_name(k))
                     && matches!(
                         self.core_place_ty(base).map(|t| self.cx.resolve(&t)),
-                        Some(Type::Map(..))
+                        Some(Type::App(Head::Intrinsic(Intrinsic::Map), _))
                     )
             }
             _ => false,
@@ -16211,7 +16215,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         (callee.as_str(), &*self.cx.resolved(&body.names[x.index()].ty)),
                         (_, Type::Array(_))
                             | ("@push", Type::App(Head::Intrinsic(Intrinsic::SmallArray), _))
-                            | ("@tally" | "@tallyBytes", Type::Map(..))
+                            | ("@tally" | "@tallyBytes", Type::App(Head::Intrinsic(Intrinsic::Map), _))
                     ))
                     && core_global(body, *x).is_none_or(|g| self.cx.gappend.contains_key(g))
                     && self.core_args_readable( rest))
@@ -16254,7 +16258,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Arg::Val(Val::Lit(_)) => return None,
         };
         let agg = match (callee, &*self.cx.resolved(&ty)) {
-            ("@remove", Type::Map(..)) => false,
+            ("@remove", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => false,
             ("@pop", Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => true,
             ("@swapRemove" | "@replace", t) if t.is_seq() => {
                 matches!(self.cx.repr(t.elem()?, 0), Ok(Repr::Agg(_)))
@@ -16459,7 +16463,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // that hands back an aggregate is an aggregate call.
             Some(Spec::Removes) => self.core_removes(callee, kind, args) == Some(false),
             Some(Spec::Finds) => matches!(args, [(Arg::Val(Val::Name(x)), _), _]
-                if matches!(*self.cx.resolved(&body.names[x.index()].ty), Type::Map(..))),
+                if matches!(*self.cx.resolved(&body.names[x.index()].ty), Type::App(Head::Intrinsic(Intrinsic::Map), _))),
             // A rebuild is read together with the store after it
             // ([`Fn_::core_rebuilt`]), a built aggregate as an aggregate call
             // ([`Fn_::core_agg_call`]), and a routed builtin as the declared

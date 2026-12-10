@@ -2403,7 +2403,7 @@ impl<'a> Build<'a> {
             // rule, because a validated string type resolves to `String` only there.
             "Map" => {
                 let (key, val) = two(self);
-                Type::Map(Box::new(key), Box::new(val))
+                Type::map(key, val)
             }
             // Compile-time transformers.
             "Omit" | "Pick" => {

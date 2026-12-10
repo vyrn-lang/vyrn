@@ -347,8 +347,8 @@ fn a_fresh_key_snapshot_is_released() {
     assert_eq!(
         kinds,
         vec![
+            DropKind::Deep(Type::map(Type::Str, Type::Int)),
             DropKind::Deep(Type::Array(Box::new(Type::Str))),
-            DropKind::Deep(Type::Map(Box::new(Type::Str), Box::new(Type::Int))),
         ]
     );
 }

@@ -856,7 +856,7 @@ impl<'a> Enc<'a> {
                 });
                 self.ty(b);
             }
-            Type::Map(k, v) => {
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => {
                 self.u(MAP);
                 self.ty(k);
                 self.ty(v);
@@ -1038,7 +1038,7 @@ impl<'t> Dec<'t> {
             TASK => Type::task(self.ty()?),
             LAZY => Type::Lazy(self.boxed()?),
             ELEM => Type::Elem(self.boxed()?),
-            MAP => Type::Map(self.boxed()?, self.boxed()?),
+            MAP => Type::map(self.ty()?, self.ty()?),
             _ => return None,
         })
     }
