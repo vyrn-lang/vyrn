@@ -1974,7 +1974,6 @@ std/cli.vyrn	cliNotNumber	yes	no, its effect set is alloc
 std/cli.vyrn	cliRefused	yes	no, its effect set is alloc
 std/cli.vyrn	cliUnexpected	yes	no, its effect set is alloc
 std/cli.vyrn	cliKebab	yes	no, its effect set is alloc
-std/cli.vyrn	cliCapFirst	yes	no, its effect set is alloc
 std/cli.vyrn	cliInitial	yes	no, its effect set is alloc
 std/cli.vyrn	cliTypeOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliBaseOf	yes	no, its effect set is alloc
@@ -2019,7 +2018,6 @@ std/codecs.vyrn	urlDecode	yes	no, its effect set is alloc
 std/columns.vyrn	columns	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/columns.vyrn	columnsOf	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/columns.vyrn	columnsType	yes	no, its effect set is gen-only
-std/connect.vyrn	connectCapFirst	yes	no, its effect set is alloc
 std/connect.vyrn	connectIsNamedType	yes	no, `spelling` is String, not an integer, Bool or a read array of one
 std/connect.vyrn	connectServiceName	yes	no, its effect set is alloc
 std/connect.vyrn	connectValidateContract	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -2311,7 +2309,6 @@ std/http.vyrn	httpInput	no, it calls `emit`, which is not trap-free	no, its effe
 std/http.vyrn	httpValue	yes	no, its effect set is alloc
 std/http.vyrn	httpAt	yes	no, its effect set is alloc
 std/http.vyrn	httpBodyFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
-std/http.vyrn	httpCapFirst	yes	no, its effect set is alloc
 std/http.vyrn	httpBasePath	no, it keeps an index check	no, its effect set is alloc, trap
 std/http.vyrn	httpFields	no, it keeps an index check	no, its effect set is alloc
 std/http.vyrn	httpIsNumeric	yes	no, `n` is TypeNode, not an integer, Bool or a read array of one
@@ -2336,11 +2333,9 @@ std/http.vyrn	Wire$Live$resumable	yes	no, its effect set is alloc
 std/http.vyrn	Frames$Socket$closeCode	yes	no, its effect set is alloc
 std/http.vyrn	Frames$Socket$subprotocol	yes	no, its effect set is alloc
 std/http.vyrn	Frames$Socket$maxFrame	yes	no, its effect set is alloc
-std/i18n.vyrn	upperFirst	yes	no, its effect set is alloc
 std/i18n.vyrn	keyTypeBase	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	keyFnName	no, it calls `keyTypeBase`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	keyPlainName	no, it calls `keyTypeBase`, which is not trap-free	no, its effect set is alloc, trap
-std/i18n.vyrn	lowerFirst	yes	no, its effect set is alloc
 std/i18n.vyrn	regexEscapeKey	yes	no, its effect set is alloc
 std/i18n.vyrn	dataError	yes	no, its effect set is alloc
 std/i18n.vyrn	i18nUnsupported	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -2854,7 +2849,6 @@ std/regex.vyrn	genAtomPattern	no, it keeps an index check	no, its effect set is 
 std/regex.vyrn	backVerdicts	no, it calls `lookBits`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/rpc.editor.vyrn	vyrnSymbolMapsRpc	yes	no, the result is String, not an integer, Bool or a read array of one
 std/rpc.editor.vyrn	vyrnDevServerRpc	yes	no, the result is String, not an integer, Bool or a read array of one
-std/rpc.vyrn	capFirst	yes	no, its effect set is alloc
 std/rpc.vyrn	isNamedType	yes	no, `spelling` is String, not an integer, Bool or a read array of one
 std/rpc.vyrn	rpcWhyNotSerializable	yes	no, its effect set is alloc
 std/rpc.vyrn	validateContract	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -3053,6 +3047,8 @@ std/strings.vyrn	String.toLower	yes	no, its effect set is alloc
 std/strings.vyrn	String.toUpper	yes	no, its effect set is alloc
 std/strings.vyrn	String.toAsciiLower	yes	no, its effect set is alloc
 std/strings.vyrn	String.toAsciiUpper	yes	no, its effect set is alloc
+std/strings.vyrn	String.toAsciiUpperFirst	yes	no, its effect set is alloc
+std/strings.vyrn	String.toAsciiLowerFirst	yes	no, its effect set is alloc
 std/strings.vyrn	String.trimAscii	yes	no, its effect set is alloc
 std/strings.vyrn	String.replace	no, it calls `panic`	no, its effect set is alloc, trap
 std/strings.vyrn	String.padStart	yes	no, its effect set is alloc
@@ -3242,7 +3238,6 @@ std/ui.vyrn	uiDataResponse	yes	no, its effect set is alloc
 std/ui.vyrn	uiDataMiss	yes	no, its effect set is alloc
 std/ui.vyrn	uiErrorResponseOf	no, it calls `derive$json$jsonEncoders$t565771f7ce08c4d9`, which is not trap-free	no, its effect set is alloc, trap
 std/ui.vyrn	uiSliceStr	no, it keeps an index check	no, its effect set is alloc
-std/ui.vyrn	uiUpperFirst	yes	no, its effect set is alloc
 std/ui.vyrn	uiAppendStr	yes	no, its effect set is alloc
 std/ui.vyrn	uiRegexEscapeLit	yes	no, its effect set is alloc
 std/ui.vyrn	uiStem	no, it calls `uiSliceStr`, which is not trap-free	no, its effect set is alloc
@@ -3499,7 +3494,6 @@ std/vyx.editor.vyrn	vyrnDefinitionVyx	no, it keeps an index check	no, its effect
 std/vyx.vyrn	vyxSlice	no, it keeps an index check	no, its effect set is alloc
 std/vyx.vyrn	vyxIsWs	yes	yes, packed UInt8
 std/vyx.vyrn	vyxIsIdent	yes	yes, packed UInt8
-std/vyx.vyrn	vyxLowerFirst	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxAppend	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxLineAt	yes	yes, emulated Int64
 std/vyx.vyrn	vyxColAt	no, it keeps an index check	no, it is not trap-free
@@ -3644,7 +3638,6 @@ std/vyx.vyrn	vyxPageInterface	no, it calls `vyxParseScriptAt`, which is not trap
 std/vyx.vyrn	vyxShapeErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxPageShape	no, it calls `vyxParseScriptAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxAccessorName	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxUpperFirst	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxPageArgs	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxNoHead	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxHeadEntry	no, it calls `vyxSkipWs`, which is not trap-free	no, its effect set is alloc, trap
