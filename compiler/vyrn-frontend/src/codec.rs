@@ -335,7 +335,7 @@ mod tests {
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 4),
             Type::Map(b(Type::Str), b(Type::Int)),
-            Type::Stream(b(Type::Int)),
+            Type::stream(Type::Int),
             Type::task(Type::Int),
             Type::Logger,
             Type::Fn(vec![Type::Int], b(Type::Unit)),

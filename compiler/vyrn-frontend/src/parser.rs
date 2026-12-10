@@ -2371,7 +2371,7 @@ impl<'a> Build<'a> {
             "Unit" => Type::Unit,
             "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
-            "Stream" => Type::Stream(Box::new(one(self))),
+            "Stream" => Type::stream(one(self)),
             "Task" => Type::task(one(self)),
             "Array" => {
                 self.eat(&Tok::Lt);

@@ -715,7 +715,7 @@ fn table() -> Vec<Builtin> {
     let k = || Type::Param("K".to_string());
     let arr = |e: Type| Type::Array(Box::new(e));
     let opt = |e: Type| Type::option(e);
-    let stm = |e: Type| Type::Stream(Box::new(e));
+    let stm = Type::stream;
     let u8_ = || Type::IntN {
         bits: 8,
         signed: false,

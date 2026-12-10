@@ -121,7 +121,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Float32 => "Float32",
         Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
         Type::Logger => "Logger",
-        Type::Stream(_) => "Stream",
+        Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::IntN { bits, signed } => match (bits, signed) {
             (8, true) => "Int8",
             (16, true) => "Int16",
@@ -1191,7 +1191,6 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
             Box::new(substitute(k, subst)),
             Box::new(substitute(v, subst)),
         ),
-        Type::Stream(inner) => Type::Stream(Box::new(substitute(inner, subst))),
         Type::Fn(params, ret) => Type::Fn(
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
@@ -2146,7 +2145,7 @@ mod struct_key_tests {
                     Type::inline(Intrinsic::ArrayN, t.clone(), 4),
                     Type::inline(Intrinsic::ArrayN, t.clone(), 8),
                     Type::inline(Intrinsic::SmallArray, t.clone(), 4),
-                    Type::Stream(b()),
+                    Type::stream(t.clone()),
                     Type::Lazy(b()),
                     Type::app("P", [t.clone()]),
                     Type::app("Q", [t.clone()]),
@@ -2482,11 +2481,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                 }
             }
         },
-        Type::Stream(p) => {
-            if let Type::Stream(a) = aty {
-                solve_param(p, a, subst);
-            }
-        }
         Type::Map(pk, pv) => {
             if let Type::Map(ak, av) = aty {
                 solve_param(pk, ak, subst);
