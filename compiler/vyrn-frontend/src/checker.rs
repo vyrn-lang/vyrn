@@ -2985,34 +2985,38 @@ impl<'a> Checker<'a> {
         a: &Arg,
         line: usize,
     ) -> Result<(), Diagnostic> {
-        let want = kind_text(tp);
-        let got = match a {
-            Arg::Type(_) => Kind::Type.to_string(),
-            Arg::Bool(_) => Kind::Bool.to_string(),
-            Arg::Variant(e, _) => format!("a variant of `{e}`"),
+        let refuse = |got: String| {
+            let want = kind_text(tp);
+            Err(cerr!(line, KindMismatch, name, i = i + 1, got, want))
+        };
+        let same = |k: Kind, refined: Option<&str>| {
+            k == tp.kind && (k != Kind::Enum || refined == tp.refined.as_deref())
+        };
+        match a {
+            Arg::Type(_) if tp.kind == Kind::Type => Ok(()),
+            Arg::Bool(_) if tp.kind == Kind::Bool => Ok(()),
+            Arg::Variant(e, _) if same(Kind::Enum, Some(e)) => Ok(()),
+            Arg::Type(_) => refuse(Kind::Type.to_string()),
+            Arg::Bool(_) => refuse(Kind::Bool.to_string()),
+            Arg::Variant(e, _) => refuse(format!("a variant of `{e}`")),
             Arg::Const(n) => match n.as_param() {
                 // A renamed-apart parameter of a callee is solved, not scoped.
-                Some(p) => match self.const_param(p) {
-                    Some(tp) => kind_text(&tp),
-                    None => return Ok(()),
-                },
-                None if tp.kind == Kind::Type => {
-                    let got = "a constant";
-                    return Err(cerr!(line, KindMismatch, name, i = i + 1, got, want));
+                Some(p) => {
+                    let got = {
+                        let frame = self.frame.borrow();
+                        let c = frame.consts.iter().find(|c| c.name == *p);
+                        c.filter(|c| !same(c.kind, c.refined.as_deref()))
+                            .map(kind_text)
+                    };
+                    got.map_or(Ok(()), refuse)
                 }
-                None if tp.kind.int_type().is_none() => {
-                    let got = "an integer constant";
-                    return Err(cerr!(line, KindMismatch, name, i = i + 1, got, want));
-                }
+                None if tp.kind == Kind::Type => refuse("a constant".to_string()),
+                None if tp.kind.int_type().is_none() => refuse("an integer constant".to_string()),
                 None => match self.check_const(n, tp, line)? {
-                    Some(k) => k.to_string(),
-                    None => return Ok(()),
+                    Some(k) => refuse(k.to_string()),
+                    None => Ok(()),
                 },
             },
-        };
-        match got == want {
-            true => Ok(()),
-            false => Err(cerr!(line, KindMismatch, name, i = i + 1, got, want)),
         }
     }
 
@@ -3052,13 +3056,12 @@ impl<'a> Checker<'a> {
 
     /// The kind of `name` when it is a const parameter in scope.
     fn const_kind(&self, name: &str) -> Option<Kind> {
-        self.const_param(name).map(|tp| tp.kind)
-    }
-
-    /// The const parameter in scope named `name`.
-    fn const_param(&self, name: &str) -> Option<TypeParam> {
         let frame = self.frame.borrow();
-        frame.consts.iter().find(|tp| tp.name == name).cloned()
+        frame
+            .consts
+            .iter()
+            .find(|tp| tp.name == name)
+            .map(|tp| tp.kind)
     }
 
     /// Refuses a parameter without a default after one with a default, and
@@ -4493,8 +4496,8 @@ impl<'a> Checker<'a> {
                 }
                 // An integer const parameter is an `Int64` value and a `Bool`
                 // one a `Bool`; each instance reads its constant.
-                if let Some(tp) = self.const_param(name) {
-                    return match tp.kind {
+                if let Some(kind) = self.const_kind(name) {
+                    return match kind {
                         Kind::Bool => Ok(Type::Bool),
                         Kind::Enum => Err(cerr!(line, ConstVariantValue, name)),
                         _ => Ok(Type::Int),
