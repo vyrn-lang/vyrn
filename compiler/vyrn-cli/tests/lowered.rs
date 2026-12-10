@@ -69,7 +69,7 @@ fn inst_key(name: &str, args: &[Arg], decls: &HashMap<String, TypeDecl>) -> Stri
     let args: Vec<String> = (args.iter())
         .map(|a| match a {
             Arg::Type(t) => deep(t, decls, 0).to_string(),
-            Arg::Const(n) => n.to_string(),
+            a => a.to_string(),
         })
         .collect();
     format!("{name}<{}>", args.join(", "))
@@ -198,7 +198,7 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
             (args.iter())
                 .map(|a| match a {
                     Arg::Type(a) => Arg::Type(deep(a, decls, depth + 1)),
-                    Arg::Const(c) => Arg::Const(c.clone()),
+                    a => a.clone(),
                 })
                 .collect(),
         ),

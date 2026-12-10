@@ -272,9 +272,9 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
 nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
-// A declaration's type argument: a type, or a constant, which the checker
+// A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('+' / '-' / '*' / '/' / '%')) Const / Type
+TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident

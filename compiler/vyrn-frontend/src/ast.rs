@@ -1511,12 +1511,17 @@ pub enum Intrinsic {
     SmallArray,
 }
 
-/// An argument of a [`Type::App`]: a type, or a constant such as the `8` in
-/// `SmallArray<Int64, 8>`.
+/// An argument of a [`Type::App`]: a type, an integer constant such as the
+/// `8` in `SmallArray<Int64, 8>`, or a `Bool` or variant constant. Only an
+/// integer is arithmetic, so only it is a [`Norm`]; a parameter of any const
+/// kind is referred to as `Const(Norm::param(..))`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Arg {
     Type(Type),
     Const(Norm),
+    Bool(bool),
+    /// A fieldless variant: its enum, then its name.
+    Variant(String, String),
 }
 
 pub use crate::norm::Norm;
@@ -1526,6 +1531,8 @@ impl std::fmt::Display for Arg {
         match self {
             Arg::Type(t) => t.fmt(f),
             Arg::Const(n) => n.fmt(f),
+            Arg::Bool(b) => b.fmt(f),
+            Arg::Variant(_, v) => f.write_str(v),
         }
     }
 }
@@ -1535,15 +1542,15 @@ impl Arg {
     pub fn ty(&self) -> Option<&Type> {
         match self {
             Arg::Type(t) => Some(t),
-            Arg::Const(_) => None,
+            _ => None,
         }
     }
 
     /// Returns the constant a const argument holds.
     pub fn norm(&self) -> Option<&Norm> {
         match self {
-            Arg::Type(_) => None,
             Arg::Const(n) => Some(n),
+            _ => None,
         }
     }
 
@@ -1551,7 +1558,7 @@ impl Arg {
     pub fn ty_mut(&mut self) -> Option<&mut Type> {
         match self {
             Arg::Type(t) => Some(t),
-            Arg::Const(_) => None,
+            _ => None,
         }
     }
 }
@@ -1583,6 +1590,9 @@ pub enum Kind {
         bits: u8,
         signed: bool,
     },
+    Bool,
+    /// A fieldless enum's variants, the enum named by [`TypeParam::refined`].
+    Enum,
 }
 
 impl Kind {
@@ -1610,7 +1620,7 @@ impl Kind {
     /// Whether `n` is a constant of this kind.
     pub fn holds(self, n: i128) -> bool {
         match self {
-            Kind::Type => false,
+            Kind::Type | Kind::Bool | Kind::Enum => false,
             Kind::Const {
                 bits,
                 signed: false,
@@ -1626,7 +1636,7 @@ impl Kind {
     /// The integer type of a const kind's constants.
     pub fn int_type(self) -> Option<Type> {
         match self {
-            Kind::Type => None,
+            Kind::Type | Kind::Bool | Kind::Enum => None,
             Kind::Const {
                 bits: 64,
                 signed: true,
@@ -1639,9 +1649,11 @@ impl Kind {
 impl std::fmt::Display for Kind {
     /// Writes the kind as a sentence names it: a type, or a `UInt32` constant.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.int_type() {
-            None => f.write_str("a type"),
-            Some(ty) => write!(f, "a `{ty}` constant"),
+        match (self, self.int_type()) {
+            (Kind::Bool, _) => f.write_str("a `Bool` constant"),
+            (Kind::Enum, _) => f.write_str("a variant"),
+            (_, None) => f.write_str("a type"),
+            (_, Some(ty)) => write!(f, "a `{ty}` constant"),
         }
     }
 }
@@ -1651,7 +1663,8 @@ impl std::fmt::Display for TypeParam {
     /// `N: UInt32 = 64` or `N: Positive`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match (self.kind.int_type(), &self.default, &self.refined) {
-            (_, _, Some(r)) => write!(f, "{}: {r}", self.name),
+            (_, None, Some(r)) => write!(f, "{}: {r}", self.name),
+            (_, Some(d), Some(r)) => write!(f, "{}: {r} = {d}", self.name),
             (None, ..) => f.write_str(&self.name),
             (Some(ty), None, _) => write!(f, "{}: {ty}", self.name),
             (Some(ty), Some(d), _) => write!(f, "{}: {ty} = {d}", self.name),
@@ -1674,7 +1687,9 @@ impl TypeParam {
     pub fn arg(&self) -> Arg {
         match self.kind {
             Kind::Type => Arg::Type(Type::Param(self.name.clone())),
-            Kind::Const { .. } => Arg::Const(Norm::param(self.name.clone())),
+            Kind::Const { .. } | Kind::Bool | Kind::Enum => {
+                Arg::Const(Norm::param(self.name.clone()))
+            }
         }
     }
 }
@@ -1773,7 +1788,7 @@ macro_rules! children {
         list.$iter()
             .chain(args.$iter().filter_map(|a| match a {
                 Arg::Type(t) => Some(t),
-                Arg::Const(_) => None,
+                _ => None,
             }))
             .chain(fields.$iter().map(|f| $($ref_)+ f.ty))
             .chain(variants.$iter().flat_map(|v| $($ref_)+ v.payload))
@@ -2033,7 +2048,7 @@ impl<'a> std::fmt::Display for Said<'a> {
                     }
                     match a {
                         Arg::Type(t) => write!(f, "{}", say(t))?,
-                        Arg::Const(n) => write!(f, "{n}")?,
+                        a => write!(f, "{a}")?,
                     }
                 }
                 f.write_str(">")

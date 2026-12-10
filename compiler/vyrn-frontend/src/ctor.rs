@@ -259,14 +259,15 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 /// it as a protocol; a type declaration's keeps `Kind::Type`, for the
 /// check's `KindNotInteger`.
 fn refine_kinds(program: &mut Program) {
-    let kinds: HashMap<String, Kind> = (program.type_decls.iter())
+    let refined = (program.type_decls.iter())
         .filter(|d| d.predicate.is_some() && d.type_params.is_empty())
         .map(|d| (d.name.clone(), Kind::of_type(&d.base)))
-        .filter(|(_, k)| *k != Kind::Type)
-        .collect();
-    if kinds.is_empty() {
-        return;
-    }
+        .filter(|(_, k)| *k != Kind::Type);
+    let enums = (program.type_decls.iter())
+        .filter(|d| fieldless(d).is_some())
+        .map(|d| (d.name.clone(), Kind::Enum));
+    let bool = std::iter::once(("Bool".to_string(), Kind::Bool));
+    let kinds: HashMap<String, Kind> = refined.chain(enums).chain(bool).collect();
     for d in &mut program.type_decls {
         refine(&mut d.type_params, &kinds, |tp| tp.refined.clone());
     }
@@ -345,16 +346,30 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 /// order: kinds, module constants, defaults, then unions.
 pub fn before_check(program: &mut Program) {
     refine_kinds(program);
-    module_consts(program);
+    named_consts(program);
     fill_defaults(program);
     name_unions(program);
 }
 
+/// The variants of `d` when it is a non-generic enum whose every variant is
+/// fieldless: the constants of a kind.
+fn fieldless(d: &TypeDecl) -> Option<&[crate::ast::EnumVariant]> {
+    match &d.base {
+        Type::Enum(vs) if d.is_enum && d.type_params.is_empty() => vs
+            .iter()
+            .all(|v| v.payload.is_empty())
+            .then_some(vs.as_slice()),
+        _ => None,
+    }
+}
+
 /// Writes each module `let` that consteval folds to an integer, as `SIZE`
 /// in `SmallArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
-/// in every type argument and every constant. A parameter of the same name
-/// shadows it, and a `let mut` is state, never a constant.
-fn module_consts(program: &mut Program) {
+/// in every type argument and every constant, and each type argument that
+/// names a variant of a [`fieldless`] enum as that variant. A parameter of
+/// the same name shadows a `let`, and a `let mut` is state, never a
+/// constant.
+fn named_consts(program: &mut Program) {
     let mut env = HashMap::new();
     for g in program.globals.iter().filter(|g| !g.mutable) {
         let int = g.ty.as_ref().is_none_or(|t| Kind::of_type(t) != Kind::Type);
@@ -373,7 +388,13 @@ fn module_consts(program: &mut Program) {
             _ => None,
         })
         .collect();
-    if lets.is_empty() {
+    let types: HashSet<&str> = program.type_decls.iter().map(|d| d.name.as_str()).collect();
+    let variants: HashMap<String, String> = (program.type_decls.iter())
+        .filter_map(|d| Some((d, fieldless(d)?)))
+        .flat_map(|(d, vs)| vs.iter().map(|v| (v.name.clone(), d.name.clone())))
+        .filter(|(v, _)| !types.contains(v.as_str()))
+        .collect();
+    if lets.is_empty() && variants.is_empty() {
         return;
     }
     let bind = |own: &[TypeParam], p: &str| {
@@ -386,8 +407,11 @@ fn module_consts(program: &mut Program) {
                 Arg::Type(Type::Named(n)) if lets.contains_key(n.as_str()) => {
                     *a = Arg::Const(Norm::lit(lets[n.as_str()]));
                 }
+                Arg::Type(Type::Named(n)) if variants.contains_key(n.as_str()) => {
+                    *a = Arg::Variant(variants[n.as_str()].clone(), n.clone());
+                }
                 Arg::Const(n) => *n = n.substitute(&|p| bind(own, p)),
-                Arg::Type(_) => {}
+                _ => {}
             }
         }
     };

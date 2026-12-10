@@ -1911,6 +1911,11 @@ impl<'a> Build<'a> {
         };
         match self.peek() {
             Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
+            Tok::True | Tok::False => {
+                let b = matches!(self.peek(), Tok::True);
+                self.at += 1;
+                Arg::Bool(b)
+            }
             Tok::Ident(_) if self.at_word(Norm::MIN) || self.at_word(Norm::MAX) => {
                 Arg::Const(self.const_sum())
             }

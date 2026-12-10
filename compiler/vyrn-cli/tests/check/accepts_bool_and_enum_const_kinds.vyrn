@@ -1,0 +1,32 @@
+// A parameter bounded by Bool or a fieldless enum is a constant of that
+// kind: an argument is true, false or a variant, and each instance is its
+// own type.
+type Endian = enum { Little, Big }
+
+type Codec<E: Endian> = { buf: Array<UInt8> }
+
+type Flag<B: Bool> = { n: Int64 }
+
+fn pick<B: Bool>(a: Int64, b: Int64) -> Int64 {
+    if B {
+        return a
+    }
+    return b
+}
+
+fn width<E: Endian>(c: Codec<E>) -> Int64 {
+    return c.buf.length
+}
+
+fn count<B: Bool>(f: Flag<B>) -> Int64 {
+    return pick<B>(f.n, 0)
+}
+
+fn main() -> Int64 {
+    let c: Codec<Big> = Codec { buf: [1, 2] }
+    let on: Flag<true> = Flag { n: 5 }
+    let off: Flag<false> = Flag { n: 7 }
+    let n = pick<true>(1, 2) * 100 + pick<false>(1, 2) * 10 + width(c) + count(on) + count(off)
+    drop c
+    return n
+}

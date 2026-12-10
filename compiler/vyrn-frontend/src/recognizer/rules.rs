@@ -1816,6 +1816,8 @@ impl Recognizer<'_> {
                     && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             })
+            || me.eat(&Tok::True)
+            || me.eat(&Tok::False)
             || me._type()?;
         Ok(hit)
     }

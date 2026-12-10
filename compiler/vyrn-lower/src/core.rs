@@ -1343,11 +1343,18 @@ fn seeded<'a>(
             // A const parameter an instance leaves open is an `Int64` the
             // caller does not pass: a parameter after the written ones, so a
             // generic body is judged over every constant.
-            // A refined kind's clause holds of the constant.
+            // A refined kind's clause holds of the constant. A body never
+            // reads a variant constant, so it takes no parameter.
             let mut refined = Vec::new();
-            for tp in (f.type_params.iter()).filter(|tp| tp.kind != Kind::Type) {
+            let read =
+                |tp: &&vyrn_frontend::ast::TypeParam| !matches!(tp.kind, Kind::Type | Kind::Enum);
+            for tp in f.type_params.iter().filter(read) {
                 if !b.consts.contains_key(&tp.name) {
-                    let n = b.name(&tp.name, Type::Int, false, f.line);
+                    let ty = match tp.kind {
+                        Kind::Bool => Type::Bool,
+                        _ => Type::Int,
+                    };
+                    let n = b.name(&tp.name, ty, false, f.line);
                     b.frame.scope.push((tp.name.clone(), n));
                     b.body.params.push(n);
                     let types = b.proto.types();
@@ -1539,7 +1546,7 @@ struct Builder<'a> {
     solved: &'a HashMap<NodeId, Vec<(String, TyArg)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
-    consts: HashMap<String, i64>,
+    consts: HashMap<String, Lit>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1710,7 +1717,11 @@ impl<'a> Builder<'a> {
         );
         let consts = match source {
             Source::Instance(inst) => (inst.subst.iter())
-                .filter_map(|(p, a)| Some((p.clone(), a.norm()?.constant()?.try_into().ok()?)))
+                .filter_map(|(p, a)| match a {
+                    TyArg::Const(n) => Some((p.clone(), Lit::Int(n.constant()?.try_into().ok()?))),
+                    TyArg::Bool(b) => Some((p.clone(), Lit::Bool(*b))),
+                    _ => None,
+                })
                 .collect(),
             _ => HashMap::new(),
         };
@@ -4848,7 +4859,7 @@ impl<'a> Builder<'a> {
             .consts
             .get(name)
             .filter(|_| self.lookup(name).is_none())?;
-        Some(Lit::Int(*c))
+        Some(c.clone())
     }
 
     fn answers(&self, name: &str) -> bool {
