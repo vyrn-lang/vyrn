@@ -629,7 +629,7 @@ fn label<T: Pretty>(x: T) -> String {
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
 - A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
-- A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. The constant grammar does not take `B.SIZE`, so `B.SIZE + 1` is refused as a parse error.
+- A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is.
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
 - A protocol member in a program may not carry a `where` clause: an impl is checked against the member's signature only. Only the prelude's `Copy` states one.
 

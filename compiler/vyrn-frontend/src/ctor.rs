@@ -311,22 +311,28 @@ fn assoc_params(program: &mut Program) {
             Some(Kind::of_type(&declared?.1)).filter(|k| k.int_type().is_some())
         };
         let mut added: Vec<TypeParam> = Vec::new();
+        let mut add = |n: &String| {
+            let Some(k) = kind(n) else { return false };
+            if !added.iter().any(|tp| tp.name == *n) {
+                let tp = TypeParam {
+                    name: n.clone(),
+                    kind: k,
+                    default: None,
+                    refined: None,
+                };
+                added.push(tp);
+            }
+            true
+        };
         let mut rewrite = |args: &mut [Arg]| {
             for a in args {
-                let Arg::Type(Type::Named(n)) = a else {
-                    continue;
-                };
-                let Some(k) = kind(n) else { continue };
-                if !added.iter().any(|tp| tp.name == *n) {
-                    let tp = TypeParam {
-                        name: n.clone(),
-                        kind: k,
-                        default: None,
-                        refined: None,
-                    };
-                    added.push(tp);
+                match a {
+                    Arg::Type(Type::Named(n)) if add(n) => *a = Arg::Const(Norm::param(n.clone())),
+                    Arg::Const(n) => n.each_param(&mut |p| {
+                        add(p);
+                    }),
+                    _ => {}
                 }
-                *a = Arg::Const(Norm::param(n.clone()));
             }
         };
         let mut sites = Sites {

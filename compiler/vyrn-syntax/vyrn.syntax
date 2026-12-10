@@ -278,10 +278,10 @@ Inter = TypeAtom ('&' TypeAtom)*
 nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / Type
+TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
-CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident
+CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = Primitive

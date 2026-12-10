@@ -919,7 +919,12 @@ impl<'a> Build<'a> {
 
     /// The token the event after the next consumed, as [`Self::peek`].
     fn peek_next(&self) -> &Tok {
-        match self.events.get(self.at + 1) {
+        self.peek_nth(1)
+    }
+
+    /// The token the `n`th event after the next consumed, as [`Self::peek`].
+    fn peek_nth(&self, n: usize) -> &Tok {
+        match self.events.get(self.at + n) {
             Some(Event::Token(i) | Event::Word(i) | Event::Bound(i)) => {
                 &self.toks()[*i as usize].tok
             }
@@ -2005,6 +2010,9 @@ impl<'a> Build<'a> {
                 Arg::Const(self.const_sum())
             }
             Tok::Ident(_) if op(self.peek_next()) => Arg::Const(self.const_sum()),
+            Tok::Ident(_) if *self.peek_next() == Tok::Dot && op(self.peek_nth(3)) => {
+                Arg::Const(self.const_sum())
+            }
             Tok::Ident(n)
                 if self.consts.iter().any(|c| *c == **n)
                     && matches!(self.event(), Event::Bound(_)) =>
@@ -2045,7 +2053,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// A literal, `( .. )`, `min( .. )`, `max( .. )` or a name: the
+    /// A literal, `( .. )`, `min( .. )`, `max( .. )`, a name or `B.SIZE`: the
     /// grammar's `CAtom`. The checker refuses a name that is no const
     /// parameter in scope.
     fn const_atom(&mut self) -> Norm {
@@ -2062,6 +2070,9 @@ impl<'a> Build<'a> {
         }
         let word = self.at_word(Norm::MIN) || self.at_word(Norm::MAX);
         let name = self.ident();
+        if !word && self.eat(&Tok::Dot) {
+            return Norm::param(format!("{name}.{}", self.ident()));
+        }
         if !word {
             return Norm::param(name);
         }

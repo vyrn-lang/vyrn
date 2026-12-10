@@ -1835,6 +1835,12 @@ impl Recognizer<'_> {
                     || ({
                         let p0 = me.save();
                         (me.eat_if(matches!(me.peek(), Tok::Ident(_)))
+                            && ({ let _ = ({
+                            let p0 = me.save();
+                            (me.eat(&Tok::Dot)
+                                && (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?)))
+                            || { me.back(p0); false }
+                        }); true })
                             && ((
                             me.eat(&Tok::Plus)
                             || me.eat(&Tok::Minus)
@@ -1920,7 +1926,17 @@ impl Recognizer<'_> {
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             })
-            || me._ident()?;
+            || ({
+                let p0 = me.save();
+                (me._ident()?
+                    && ({ let _ = ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Dot)
+                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    || { me.back(p0); false }
+                }); true }))
+                || { me.back(p0); false }
+            });
         Ok(hit)
     }
 
