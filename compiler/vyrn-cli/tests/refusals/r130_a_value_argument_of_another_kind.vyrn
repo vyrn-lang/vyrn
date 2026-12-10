@@ -1,0 +1,10 @@
+// A value argument has the type its parameter states.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn at(m: Map<String, Int64>, i: Index<m>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

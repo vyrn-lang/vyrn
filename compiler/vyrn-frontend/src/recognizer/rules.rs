@@ -766,10 +766,7 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Colon)
-                    && ((
-                    me._int_type()?
-                    || me._ident()?
-                ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                     && ({ let _ = ({
                     let p0 = me.save();
                     (me.eat(&Tok::Eq)

@@ -394,6 +394,14 @@ rules! {
     ConstOnlyUnderArithmetic { tp, name }
         "cannot infer `{tp}` of `{name}`: it appears only under arithmetic; write it at the call";
     TypeArity { name, want, got } "`{name}` takes {want} type argument(s), got {got}";
+    ValueArgNotName { name, arg }
+        "`{name}` depends on the value of a name, and `{arg}` is not a name; bind it first";
+    ValueArgNotRead { name, ty }
+        "`{ty}` names `{name}`, and a value type names only a `read` parameter written before it";
+    ValueTypePlace { name, ty }
+        "`{name}` depends on a value, so `{ty}` is the whole type of a parameter or a result";
+    ValueConstruct { name }
+        "`{name}` depends on a value and has no constructor: write it as a parameter's type";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";

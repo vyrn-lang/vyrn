@@ -1,0 +1,10 @@
+// A value parameter's argument is a name the rule reads, never a constant.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn at(xs: Array<Int64>, i: Index<3>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}
