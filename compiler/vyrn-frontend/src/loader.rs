@@ -1703,7 +1703,7 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
 /// emitter treat it as a call only where the program declares it.
 pub fn routed_callee<'e>(
     name: &str,
-    type_args: &[Type],
+    type_args: &[Arg],
     args: &'e [Expr],
     ty_of: impl FnOnce(&Expr) -> Option<Type>,
 ) -> Option<(String, &'e [Expr])> {
@@ -1712,7 +1712,9 @@ pub fn routed_callee<'e>(
             Some((crate::checker::gen_entry_contract_of(c), &[]))
         }
         ("toJson", _, [a]) => Some((crate::gen::derived_name(JSON_ENCODERS, &ty_of(a)?), args)),
-        ("fromJson", [t], [_]) => Some((crate::gen::derived_name(JSON_DECODERS, t), args)),
+        ("fromJson", [Arg::Type(t)], [_]) => {
+            Some((crate::gen::derived_name(JSON_DECODERS, t), args))
+        }
         _ => None,
     }
 }
@@ -2671,9 +2673,14 @@ impl Bodies {
                 u8::from(f.exported),
                 f.name
             ));
+            // A const parameter is `N:UInt32`, one word, which `params` reads.
             for p in &f.type_params {
                 table.push(' ');
-                table.push_str(p);
+                table.push_str(&p.name);
+                if let Some(t) = p.kind.int_type() {
+                    use std::fmt::Write;
+                    let _ = write!(table, ":{t}");
+                }
             }
             table.push('\n');
         }
@@ -2704,9 +2711,16 @@ impl Bodies {
     }
 
     /// The type parameters of row `r`.
-    fn params(&self, r: &Row) -> Vec<String> {
+    fn params(&self, r: &Row) -> Vec<TypeParam> {
         let names = self.table[r.names.clone()].split(' ').skip(1);
-        names.map(str::to_string).collect()
+        (names.map(|w| match w.split_once(':') {
+            Some((name, bound)) => TypeParam {
+                name: name.to_string(),
+                kind: Kind::of_bound(bound),
+            },
+            None => TypeParam::ty(w),
+        }))
+        .collect()
     }
 
     /// Whether a row declares `name`.
@@ -2747,7 +2761,7 @@ impl Bodies {
     }
 
     /// Lexes and parses the body `cut` of the function with `type_params`.
-    fn parse(&self, cut: &Cut, type_params: &[String]) -> Result<Block, Vec<Diagnostic>> {
+    fn parse(&self, cut: &Cut, type_params: &[TypeParam]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
         let tokens = lexer::lex_at(text, cut.open).map_err(|d| vec![d])?;
         parser::body(tokens, &self.answers, type_params)
@@ -6421,7 +6435,7 @@ fn spellings(
 /// are the two constructors that carry one.
 pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
     crate::types::walk_type(ty, &mut |t| {
-        if let Type::Named(n) | Type::App(n, _) = t {
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
         }
     });
@@ -6429,7 +6443,7 @@ pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
 
 fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut String)) {
     crate::types::walk_type_mut(ty, &mut |t| {
-        if let Type::Named(n) | Type::App(n, _) = t {
+        if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
         }
     });
@@ -6671,7 +6685,7 @@ impl BodyVisitMut for NsResolver<'_> {
                 let l = *line;
                 // A type argument resolves like any other type spelling:
                 // `fromJson<shapes.Point>(s)`.
-                for t in type_args.iter_mut() {
+                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
                     self.rewrite_type(t);
                 }
                 // `ns.member(rest)`: the first argument is the bare namespace. The
@@ -8665,8 +8679,7 @@ impl BodyVisitMut for ClauseCalls<'_> {
                     n.clone_from(m);
                 }
             };
-            type_args
-                .iter_mut()
+            (type_args.iter_mut().filter_map(Arg::ty_mut))
                 .for_each(|t| type_heads_mut(t, &mut swap));
             swap(name);
         }
@@ -8719,7 +8732,7 @@ impl BodyVisitMut for Renamer<'_> {
                 }
                 // A type argument is renamed too: `fromJson<Pt>(s)` names a type
                 // this module may have renamed for privacy.
-                for t in type_args.iter_mut() {
+                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
                     rewrite_type(t, self.map);
                 }
                 let ns_receiver =

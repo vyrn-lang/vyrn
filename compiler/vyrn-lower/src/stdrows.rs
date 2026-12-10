@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use vyrn_frontend::ast::{Body, Function, Program, Type};
+use vyrn_frontend::ast::{Arg, Body, Function, Head, Intrinsic, Norm, Program, Type};
 use vyrn_frontend::checker::{Fenced, Recorded, StoredLambda, StoredSource};
 use vyrn_frontend::core::check::{Fact, Word};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -186,7 +186,7 @@ impl Given {
     ///
     /// Where `f` has no row: [`Given::read`] gives every given function one,
     /// and only the placer's lowering walks a given body.
-    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Type>)> {
+    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Arg>)> {
         let s = self.rows.get(&f.name);
         let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
         (s.judgment.calls.iter())
@@ -315,7 +315,7 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut String)) {
     }
     for (c, subst) in &mut j.calls {
         f(c);
-        subst.iter_mut().for_each(|(_, t)| type_names(t, f));
+        (subst.iter_mut().filter_map(|(_, a)| a.ty_mut())).for_each(|t| type_names(t, f));
     }
     s.fenced.calls.iter_mut().for_each(f);
 }
@@ -344,7 +344,7 @@ fn frame_name(name: &mut String, f: &mut impl FnMut(&mut String)) {
 
 /// Calls `f` with every type name in `t`.
 fn type_names(t: &mut Type, f: &mut impl FnMut(&mut String)) {
-    if let Type::Named(n) | Type::App(n, _) = t {
+    if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
         f(n);
     }
     t.children_mut().for_each(|c| type_names(c, f));
@@ -642,6 +642,7 @@ const LAZY: usize = INT_N + 13;
 const ELEM: usize = INT_N + 14;
 const MAP: usize = INT_N + 15;
 const TASK: usize = INT_N + 16;
+const CONST_PARAM: usize = INT_N + 17;
 
 /// The code of a call's mark, whether it passes a function value and whether
 /// it binds an owned result.
@@ -752,6 +753,21 @@ impl<'a> Enc<'a> {
         self.list(ts.iter(), Enc::ty);
     }
 
+    /// A type argument: a type, or a const under its own tag.
+    fn arg(&mut self, a: &'a Arg) {
+        match a {
+            Arg::Type(t) => self.ty(t),
+            Arg::Const(Norm::Lit(n)) => {
+                self.u(CONST_INT);
+                self.u(*n);
+            }
+            Arg::Const(Norm::Param(p)) => {
+                self.u(CONST_PARAM);
+                self.s(p);
+            }
+        }
+    }
+
     /// # Panics
     ///
     /// On a type no checked signature or row holds: a type-level operator the
@@ -766,10 +782,6 @@ impl<'a> Enc<'a> {
                 self.u(INT_N);
                 self.u(usize::from(*bits) * 2 + usize::from(*signed));
             }
-            Type::ConstInt(n) => {
-                self.u(CONST_INT);
-                self.u(*n as usize);
-            }
             Type::Named(n) => {
                 self.u(NAMED);
                 self.s(n);
@@ -778,10 +790,10 @@ impl<'a> Enc<'a> {
                 self.u(PARAM);
                 self.s(n);
             }
-            Type::App(n, ts) => {
+            Type::App(Head::Decl(n), args) => {
                 self.u(APP);
                 self.s(n);
-                self.tys(ts);
+                self.list(args.iter(), Enc::arg);
             }
             Type::Union(ts) => {
                 self.u(UNION);
@@ -806,13 +818,15 @@ impl<'a> Enc<'a> {
                     e.tys(&v.payload);
                 });
             }
-            Type::ArrayN(b, n) | Type::SmallArray(b, n) => {
-                self.u(if matches!(t, Type::ArrayN(..)) {
-                    ARRAY_N
-                } else {
-                    SMALL
+            Type::App(Head::Intrinsic(_), _) => {
+                let (k, b, n) = t
+                    .as_inline()
+                    .expect("an intrinsic of an element and a length");
+                self.u(match k {
+                    Intrinsic::ArrayN => ARRAY_N,
+                    Intrinsic::SmallArray => SMALL,
                 });
-                self.u(*n);
+                self.u(n);
                 self.ty(b);
             }
             Type::Array(b) | Type::Stream(b) | Type::Task(b) | Type::Lazy(b) | Type::Elem(b) => {
@@ -858,9 +872,9 @@ impl<'a> Enc<'a> {
         });
         self.list(j.calls.iter(), |e, (c, subst)| {
             e.s(c);
-            e.list(subst.iter(), |e, (p, t)| {
+            e.list(subst.iter(), |e, (p, a)| {
                 e.s(p);
-                e.ty(t);
+                e.arg(a);
             });
         });
         self.opt(s.fenced.impure.as_deref());
@@ -956,6 +970,19 @@ impl<'t> Dec<'t> {
 
     fn ty(&mut self) -> Option<Type> {
         let tag = self.u()?;
+        self.tagged(tag)
+    }
+
+    fn arg(&mut self) -> Option<Arg> {
+        match self.u()? {
+            CONST_INT => Some(Arg::Const(Norm::Lit(self.u()?))),
+            CONST_PARAM => Some(Arg::Const(Norm::Param(self.s()?))),
+            tag => self.tagged(tag).map(Arg::Type),
+        }
+    }
+
+    /// The type whose tag was read.
+    fn tagged(&mut self, tag: usize) -> Option<Type> {
         if let Some(t) = LEAVES.get(tag) {
             return Some(t.clone());
         }
@@ -967,10 +994,9 @@ impl<'t> Dec<'t> {
                     signed: v % 2 == 1,
                 }
             }
-            CONST_INT => Type::ConstInt(self.u()? as u64),
             NAMED => Type::Named(self.s()?),
             PARAM => Type::Param(self.s()?),
-            APP => Type::App(self.s()?, self.tys()?),
+            APP => Type::App(Head::Decl(self.s()?), self.list(Dec::arg)?),
             UNION => Type::Union(self.tys()?),
             FN => Type::Fn(self.tys()?, self.boxed()?),
             RECORD => Type::Record(self.list(|d| {
@@ -984,11 +1010,11 @@ impl<'t> Dec<'t> {
             })?),
             ARRAY_N => {
                 let n = self.u()?;
-                Type::ArrayN(self.boxed()?, n)
+                Type::inline(Intrinsic::ArrayN, self.ty()?, n)
             }
             SMALL => {
                 let n = self.u()?;
-                Type::SmallArray(self.boxed()?, n)
+                Type::inline(Intrinsic::SmallArray, self.ty()?, n)
             }
             ARRAY => Type::Array(self.boxed()?),
             STREAM => Type::Stream(self.boxed()?),
@@ -1046,7 +1072,7 @@ impl<'t> Dec<'t> {
                 order: d.ty()?,
             })
         })?;
-        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.ty()?)))?)))?;
+        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
         let judgment = Judgment {
             verdict: Vec::new(),
             frames,

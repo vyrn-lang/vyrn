@@ -112,13 +112,12 @@ fn step_ty(
             _ => None,
         },
         Step::Elem => match resolve(base?) {
-            Type::Array(t) | Type::ArrayN(t, _) | Type::SmallArray(t, _) => Some(*t),
             // A String indexes as bytes.
             Type::Str => Some(Type::IntN {
                 bits: 8,
                 signed: false,
             }),
-            _ => None,
+            t => t.elem().cloned(),
         },
         Step::Key => match resolve(base?) {
             Type::Map(_, v) => Some(*v),

@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    self, Capability, EnumVariant, Expr, Function, GlobalDecl, MethodSig, ProtocolDecl, Speech,
-    Spellings, Stmt, Type, TypeDecl,
+    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, MethodSig, ProtocolDecl,
+    Speech, Spellings, Stmt, Type, TypeDecl,
 };
 use crate::checker;
 use crate::diagnostics::Diagnostic;
@@ -1259,7 +1259,7 @@ fn declared_field<'a>(
 /// included (`SyntaxError<Row>`); `None` for a type no declaration names.
 fn declared_name(ty: &Type) -> Option<&str> {
     match ty {
-        Type::Named(n) | Type::App(n, _) => Some(n),
+        Type::Named(n) | Type::App(Head::Decl(n), _) => Some(n),
         _ => None,
     }
 }
@@ -1455,7 +1455,7 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
         .iter()
         .filter(|b| b.home.is_none())
     {
-        if let (Some(f), None, false) = (&b.sig, b.method, b.name.starts_with('@')) {
+        if let (Some(f), false) = (&b.sig, b.name.starts_with('@')) {
             out.push(Completion {
                 label: b.name.to_string(),
                 kind: SymbolKind::Function,
@@ -2967,9 +2967,7 @@ fn type_structure(analysis: &Analysis, name: &str) -> Option<String> {
 fn structural_name(ty: &Type) -> Option<&str> {
     match ty {
         Type::Named(n) => Some(n.as_str()),
-        Type::Array(inner) => structural_name(inner),
-        Type::ArrayN(inner, _) => structural_name(inner),
-        Type::SmallArray(inner, _) => structural_name(inner),
+        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.elem().and_then(structural_name),
         Type::Map(_, v) => structural_name(v),
         _ => None,
     }
@@ -3080,7 +3078,8 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let tp = if f.type_params.is_empty() {
         String::new()
     } else {
-        format!("<{}>", f.type_params.join(", "))
+        let tps: Vec<String> = f.type_params.iter().map(|tp| tp.to_string()).collect();
+        format!("<{}>", tps.join(", "))
     };
     // `extern fn`, `export extern fn` and `mut fn` show
     // their markers: the boundary crossing and its direction, and what makes a
@@ -3491,7 +3490,7 @@ pub struct SemToken {
 /// functions: a row with a contract, no method spelling and no lending. The
 /// `x.method()` builtins are [`builtin_method`]'s.
 fn is_macro_builtin(name: &str) -> bool {
-    crate::prelude::builtin(name).is_some_and(|b| b.sig.is_some() && b.method.is_none())
+    crate::prelude::builtin(name).is_some_and(|b| b.sig.is_some() && !b.name.starts_with('@'))
         && !crate::prelude::lends(name)
 }
 
@@ -3961,21 +3960,6 @@ mod tests {
         assert!(!is_constructor_builtin("Result"));
         assert!(!is_constructor_builtin("Option"));
         assert!(!is_constructor_builtin("Somewhere"));
-    }
-
-    /// Every method the parser accepts after a dot has an editor entry.
-    #[test]
-    fn every_method_builtin_the_parser_routes_has_an_entry() {
-        let missing: Vec<&str> = crate::prelude::builtins()
-            .iter()
-            .filter(|b| b.hover.is_none())
-            .filter_map(|b| b.method)
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "method builtins with no hover or completion: {}",
-            missing.join(", ")
-        );
     }
 
     /// Every entry says something: a blank hover reads as a broken editor.

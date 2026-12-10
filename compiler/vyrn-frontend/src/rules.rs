@@ -131,7 +131,9 @@ text_holes!(
     i64,
     char,
     crate::consteval::ConstVal,
-    crate::artifacts::Target
+    crate::artifacts::Target,
+    crate::ast::Intrinsic,
+    crate::ast::Kind
 );
 
 impl<T: IntoHole + ?Sized> IntoHole for &T {
@@ -155,6 +157,21 @@ impl IntoHole for Type {
 impl IntoHole for Hole {
     fn hole(&self) -> Hole {
         self.clone()
+    }
+}
+
+impl IntoHole for crate::ast::Arg {
+    fn hole(&self) -> Hole {
+        match self {
+            crate::ast::Arg::Type(t) => Hole::Type(t.clone()),
+            crate::ast::Arg::Const(n) => Hole::Text(n.to_string()),
+        }
+    }
+}
+
+impl IntoHole for crate::ast::Norm {
+    fn hole(&self) -> Hole {
+        Hole::Text(self.to_string())
     }
 }
 
@@ -360,16 +377,17 @@ rules! {
     UnknownType { n } "unknown type `{n}`";
     UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";
-    TypeTakesNoInteger { name } "type {name} does not take an integer argument";
+    KindMismatch { name, i, got, want } "argument {i} of `{name}` is {got}, and the parameter is {want}";
+    ConstOutOfRange { arg, ty, tp } "`{arg}` does not fit `{ty}`, the type of the constant `{tp}`";
+    ConstAsType { name } "`{name}` is a constant parameter, not a type";
     TypeArity { name, want, got } "`{name}` takes {want} type argument(s), got {got}";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
-    SmallArrayCapacity {} "smallArray capacity must be between 1 and 64";
     IntegerNotType {}
-        "an integer is not a type; only `SmallArray<T, N>` \
-        takes an integer argument";
+        "an integer is not a type; it is the argument of a const parameter, \
+        as `N` is in `SmallArray<T, N>`";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
@@ -1059,11 +1077,9 @@ rules! {
         "`Int` has no size; write `Int64` (or `Int8`/`Int16`/`Int32`, \
         `UInt8`..`UInt64`)";
     FloatUnsized {} "`Float` has no size; write `Float64` (or `Float32`)";
-    ArraySize {} "`Array<T, N>` needs a non-negative integer size";
     SmallArrayNeedsCapacity {}
         "`SmallArray<T, N>` needs an inline capacity, e.g. \
         `SmallArray<Int64, 16>`";
-    SmallArrayCapacityType {} "`SmallArray<T, N>` needs a non-negative integer capacity";
     NeedsField { name } "`{name}` needs at least one field, e.g. `{name}<T, field>`";
     NestingTooDeep { max } "nesting exceeds {max} levels";
     AwaitNotCall {} "`await` marks a call: write `await f(..)`";
@@ -1505,6 +1521,9 @@ rules! {
         is lowered element by element into one call frame, so its length is a compile-time \
         cost on both backends\n  note: a table this long belongs in a file the program \
         reads, not in the program";
+    InlineTooLarge { name, bytes, ty, max }
+        "`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}\n  \
+        note: a value this big belongs on the heap, as an `Array<T>`";
     SmallArrayOverflow { len, n } "this literal has {len} elements but the slot is SmallArray<_, {n}>";
     NegNeedsNumber { t } "unary `-` needs a numeric type, found {t}";
     NotNeedsBool { t } "unary `!` needs Bool, found {t}";

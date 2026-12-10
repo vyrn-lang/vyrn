@@ -173,11 +173,13 @@ impl Skimmed {
 pub fn body(
     mut tokens: Vec<Token>,
     answers: &HashSet<String>,
-    type_params: &[String],
+    type_params: &[TypeParam],
 ) -> Result<Block, Vec<Diagnostic>> {
-    let scope: Vec<&str> = type_params.iter().map(String::as_str).collect();
+    let scope: Vec<&str> = type_params.iter().map(|tp| tp.name.as_str()).collect();
     let (events, mut holes) = recognizer::block(&tokens, Cx::plain(answers), &scope)?;
-    Ok(Build::take(&mut tokens, &mut holes, &events, answers).block())
+    let mut b = Build::take(&mut tokens, &mut holes, &events, answers);
+    b.scope(type_params);
+    Ok(b.block())
 }
 
 fn parse_with(
@@ -813,6 +815,10 @@ struct Build<'a> {
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
+    /// The const parameters in scope, which a type argument reads as a
+    /// constant ([`Build::type_arg`]). A declaration pushes its binder's and
+    /// truncates them as it closes.
+    consts: Vec<String>,
 }
 
 /// What [`Build::peek`] returns where the next event holds no token.
@@ -826,7 +832,7 @@ static REST_GT: Tok = Tok::Gt;
 struct TypeParts {
     line: usize,
     name: String,
-    type_params: Vec<String>,
+    type_params: Vec<TypeParam>,
     base: Type,
     is_enum: bool,
     predicate: Option<Expr>,
@@ -850,6 +856,7 @@ impl<'a> Build<'a> {
             field_preds: None,
             member_anns: Vec::new(),
             extra_stmts: Vec::new(),
+            consts: Vec::new(),
         }
     }
 
@@ -864,6 +871,7 @@ impl<'a> Build<'a> {
             field_preds: None,
             member_anns: Vec::new(),
             extra_stmts: Vec::new(),
+            consts: Vec::new(),
         }
     }
 
@@ -1157,12 +1165,7 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                if self.eat(&Tok::Lt) {
-                    while !self.eat_close() {
-                        self.ident();
-                        self.eat(&Tok::Comma);
-                    }
-                }
+                self.type_param_binder();
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1460,6 +1463,28 @@ impl<'a> Build<'a> {
         let (line, col) = (self.line(), self.col());
         self.at += 1;
         let (type_params, type_bounds) = self.type_param_binder();
+        let mark = self.scope(&type_params);
+        self.impl_members(
+            program,
+            skips,
+            bodies,
+            (line, col),
+            type_params,
+            type_bounds,
+        );
+        self.consts.truncate(mark);
+    }
+
+    /// The rest of [`Build::impl_block`], after its binder.
+    fn impl_members(
+        &mut self,
+        program: &mut Program,
+        skips: &[std::ops::Range<usize>],
+        bodies: &mut Vec<SkimmedBody>,
+        (line, col): (usize, usize),
+        type_params: Vec<TypeParam>,
+        type_bounds: std::collections::HashMap<String, Vec<String>>,
+    ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
             // An imported module's block of intrinsic members, skipped unread.
@@ -1467,8 +1492,10 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 return;
             }
-            let key =
-                crate::types::home_key(&ty).map_or_else(|| ty.to_string(), |k| k.into_owned());
+            let key = match &ty {
+                Type::App(Head::Intrinsic(k), _) => k.key().to_string(),
+                t => crate::types::home_key(t).map_or_else(|| t.to_string(), |k| k.into_owned()),
+            };
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
             loop {
@@ -1800,13 +1827,8 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
-        let mut type_params = Vec::new();
-        if self.eat(&Tok::Lt) {
-            while !self.eat_close() {
-                type_params.push(self.ident());
-                self.eat(&Tok::Comma);
-            }
-        }
+        let (type_params, _) = self.type_param_binder();
+        let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
         self.field_preds = Some(Vec::new());
@@ -1818,6 +1840,7 @@ impl<'a> Build<'a> {
         let preds = self.field_preds.take().unwrap_or_default();
         let predicate = self.eat(&Tok::Where).then(|| self.expr());
         self.eat_semi();
+        self.consts.truncate(mark);
         TypeParts {
             line,
             name,
@@ -1886,28 +1909,61 @@ impl<'a> Build<'a> {
         Type::Record(fields)
     }
 
-    /// An optional `<T: Bound + Other, U>` binder, empty when no `<` follows.
-    /// Shared by `fn` and `impl<..>`, so an impl keeps its bounds.
+    /// An optional `<T: Bound + Other, N: UInt32>` binder, empty when no `<`
+    /// follows. Shared by `fn`, `impl<..>` and `type`, so an impl keeps its
+    /// bounds. A parameter the grammar bounds by an integer type alone is a
+    /// const parameter, with no bound.
     fn type_param_binder(
         &mut self,
-    ) -> (Vec<String>, std::collections::HashMap<String, Vec<String>>) {
+    ) -> (
+        Vec<TypeParam>,
+        std::collections::HashMap<String, Vec<String>>,
+    ) {
         let mut type_params = Vec::new();
         let mut type_bounds: std::collections::HashMap<String, Vec<String>> = Default::default();
         if self.eat(&Tok::Lt) {
             while !self.eat_close() {
-                let tp = self.ident();
+                let name = self.ident();
+                let mut kind = crate::ast::Kind::Type;
                 if self.eat(&Tok::Colon) {
                     let mut bounds = vec![self.ident()];
                     while self.eat(&Tok::Plus) {
                         bounds.push(self.ident());
                     }
-                    type_bounds.insert(tp.clone(), bounds);
+                    kind = crate::ast::Kind::of_bound(&bounds[0]);
+                    if kind == crate::ast::Kind::Type {
+                        type_bounds.insert(name.clone(), bounds);
+                    }
                 }
-                type_params.push(tp);
+                type_params.push(TypeParam { name, kind });
                 self.eat(&Tok::Comma);
             }
         }
         (type_params, type_bounds)
+    }
+
+    /// Puts the const parameters of `type_params` in scope, and returns the
+    /// mark a declaration truncates [`Build::consts`] to as it closes.
+    fn scope(&mut self, type_params: &[TypeParam]) -> usize {
+        let mark = self.consts.len();
+        let consts = (type_params.iter()).filter(|tp| tp.kind != crate::ast::Kind::Type);
+        self.consts.extend(consts.map(|tp| tp.name.clone()));
+        mark
+    }
+
+    /// A type argument: a literal or a const parameter in scope is a
+    /// constant, and anything else a type.
+    fn type_arg(&mut self) -> Arg {
+        match self.peek() {
+            Tok::Int(_) => Arg::Const(Norm::Lit(self.size())),
+            Tok::Ident(n)
+                if self.consts.iter().any(|c| *c == **n)
+                    && matches!(self.event(), Event::Bound(_)) =>
+            {
+                Arg::Const(Norm::Param(self.ident()))
+            }
+            _ => Arg::Type(self.type_()),
+        }
     }
 
     /// `(name: [capability] Type [where clause], ..)`: a function's
@@ -1971,6 +2027,7 @@ impl<'a> Build<'a> {
             (_, other) => unreachable!("the grammar's name is {other:?}"),
         };
         let (type_params, type_bounds) = self.type_param_binder();
+        let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         // No `-> Type` means Unit.
         let ret = match self.eat(&Tok::Arrow) {
@@ -1989,6 +2046,7 @@ impl<'a> Build<'a> {
             }
             _ => self.block(),
         };
+        self.consts.truncate(mark);
         Function {
             name,
             exported: false,
@@ -2027,6 +2085,7 @@ impl<'a> Build<'a> {
             (_, other) => unreachable!("the grammar's name is {other:?}"),
         };
         let (type_params, type_bounds) = self.type_param_binder();
+        let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         let ret = match self.eat(&Tok::Arrow) {
             true => match self.type_() {
@@ -2044,6 +2103,7 @@ impl<'a> Build<'a> {
             }
         }
         self.eat_semi();
+        self.consts.truncate(mark);
         Function {
             type_params,
             type_bounds,
@@ -2157,13 +2217,6 @@ impl<'a> Build<'a> {
             };
             return Type::Fn(params, Box::new(ret));
         }
-        // An integer literal type argument, the `8` in
-        // `SmallArray<Int64, 8>`. Any other constructor carrying one is refused by the
-        // checker, not here.
-        if let Tok::Int(n) = *self.peek() {
-            self.at += 1;
-            return Type::ConstInt(n as u64);
-        }
         let word = matches!(self.event(), Event::Word(_));
         let name = self.ident();
         if word {
@@ -2176,19 +2229,14 @@ impl<'a> Build<'a> {
             full = format!("{full}.{}", self.ident());
         }
         if self.eat(&Tok::Lt) {
-            let args = self.types_to_close();
-            return Type::App(full, args);
+            let mut args = Vec::new();
+            while !self.eat_close() {
+                args.push(self.type_arg());
+                self.eat(&Tok::Comma);
+            }
+            return Type::App(Head::Decl(full), args);
         }
         Type::Named(full)
-    }
-
-    fn types_to_close(&mut self) -> Vec<Type> {
-        let mut args = Vec::new();
-        while !self.eat_close() {
-            args.push(self.type_());
-            self.eat(&Tok::Comma);
-        }
-        args
     }
 
     /// The type a constructor or primitive word spells, the word consumed.
@@ -2238,23 +2286,29 @@ impl<'a> Build<'a> {
             "Task" => Type::Task(Box::new(one(self))),
             "Array" => {
                 self.eat(&Tok::Lt);
-                let inner = Box::new(self.type_());
-                let size = self.eat(&Tok::Comma).then(|| self.size());
+                let inner = self.type_();
+                let size = self.eat(&Tok::Comma).then(|| self.type_arg());
                 self.eat_close();
                 match size {
-                    Some(n) => Type::ArrayN(inner, n),
-                    None => Type::Array(inner),
+                    Some(n) => Type::App(
+                        Head::Intrinsic(Intrinsic::ArrayN),
+                        vec![Arg::Type(inner), n],
+                    ),
+                    None => Type::Array(Box::new(inner)),
                 }
             }
             // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
-            // past `N`. The checker enforces `1 <= N <= 64`.
+            // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
             "SmallArray" => {
                 self.eat(&Tok::Lt);
-                let inner = Box::new(self.type_());
+                let inner = self.type_();
                 self.eat(&Tok::Comma);
-                let n = self.size();
+                let n = self.type_arg();
                 self.eat_close();
-                Type::SmallArray(inner, n)
+                Type::App(
+                    Head::Intrinsic(Intrinsic::SmallArray),
+                    vec![Arg::Type(inner), n],
+                )
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
@@ -3050,7 +3104,7 @@ impl<'a> Build<'a> {
         if self.at_rule(Kind::TypeArgs) {
             self.at += 2;
             loop {
-                type_args.push(self.type_());
+                type_args.push(self.type_arg());
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
@@ -3126,6 +3180,7 @@ impl<'a> Build<'a> {
             field_preds: None,
             member_anns: Vec::new(),
             extra_stmts: Vec::new(),
+            consts: self.consts.clone(),
         };
         let e = sub.expr();
         self.aliases = sub.aliases;
@@ -3312,7 +3367,7 @@ impl<'a> Build<'a> {
             name: "fromJson".to_string(),
             args: vec![text],
             type_args: match t {
-                Expr::Var { name, .. } => vec![Type::Named(name.clone())],
+                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone()))],
                 _ => Vec::new(),
             },
             line,
@@ -3679,14 +3734,9 @@ test \"t\" {{ assert(c(1) == 1) }}"
         got.unwrap_or_default()
     }
 
-    /// The method spellings of `crate::prelude::METHODS` and
-    /// `crate::prelude::builtins`.
+    /// The method spellings of `crate::prelude::METHODS`.
     fn methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-        let declared = crate::prelude::METHODS
-            .iter()
-            .map(|m| (m.name, m.internal()));
-        declared
-            .chain((crate::prelude::builtins().iter()).filter_map(|b| Some((b.method?, b.name))))
+        (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
     /// A method spelling decides from a name, before any type is known. That is

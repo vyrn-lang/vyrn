@@ -1,0 +1,1 @@
+row_const_out_of_range.vyrn:3:29: `300` does not fit `UInt8`, the type of the constant `N`

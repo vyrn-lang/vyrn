@@ -1,0 +1,27 @@
+fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64 {
+    return xs.length
+}
+
+fn first<N: UInt32>(xs: Array<Int64, N>) -> Int64 {
+    return xs[0]
+}
+
+type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }
+
+fn ringLength<T, N: UInt32>(r: Ring<T, N>) -> Int64 {
+    return r.items.length
+}
+
+fn make<N: UInt32>() -> SmallArray<Int64, N> {
+    return []
+}
+
+fn main() -> Int64 {
+    let mut s: SmallArray<Int64, 4> = []
+    s.push(3)
+    let mut t = make<8>()
+    t.push(1)
+    let f: Array<Int64, 3> = [7, 8, 9]
+    let r: Ring<Int64, 2> = Ring { items: [], head: 0 }
+    return size(s) + size(t) + first(f) + ringLength(r)
+}

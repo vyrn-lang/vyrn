@@ -1,0 +1,1 @@
+a_small_array_capacity_is_a_constant.vyrn:1:0: argument 2 of `SmallArray` is a type, and the parameter is a `UInt32` constant

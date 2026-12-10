@@ -548,11 +548,14 @@ The module's shape:
   an address (an argument, a part of a larger value, a join, a copy) decides
   the slot up front. The slot home goes when each such row has a form over
   the parts; arguments by value come first.
-- Layout (`layout.rs`): `shape_of` maps a type to a `Shape` of `Leaf`s, and
-  sizes, alignments, offsets, loads, stores and the call ABI are all read off
-  it. Equal shapes are one representation. Every size is a checked `u32`.
-  A built-in header's parts and field indexes come from `prelude::layouts`,
-  which a test writes from the `intrinsic type` declarations in std.
+- Layout (`vyrn_frontend::layout`, below the emitter so the checker reads
+  it): `shape_of` maps a type to a `Shape` of `Leaf`s, and sizes, alignments,
+  offsets, loads, stores and the call ABI are all read off it. An address is
+  `PTR_BYTES` wide. Equal shapes are one representation. Every size is a
+  checked `u32`. A built-in header's parts and field indexes come from
+  `prelude::layouts`, which a test writes from the `intrinsic type`
+  declarations in std; `header_part` gives a field's offset. A leaf's wasm
+  type, load and store are `wasm.rs`'s.
 - Control flow: `St::If`, `St::Loop`, `St::Block` and `St::Switch` map onto
   wasm's `if`, `block` and `loop`, and `break` and `continue` onto `br`. A body never emits `return`, which would skip the frame's
   epilogue; a `return` is a `br` to the body's outer block.
@@ -612,7 +615,7 @@ The module's shape:
   `trapAt` call per function. The wording is `vyrn_frontend::trap`'s table,
   laid out as data; `std/runtime` prints it. `tests/traps.rs` fails if any
   other source file spells a wording.
-- Boundaries: `coerce_plan` picks the rung a value takes into a declared type
+- Boundaries: `layout::coerce_plan` picks the rung a value takes into a declared type
   (`Rung`): validate, resize, cross the float line, rebuild a record, reshape
   a sum, and the rest. `Rung::Validate` runs the type's `where` predicate.
 - `Module::sweep` drops every import and function the program never reaches,

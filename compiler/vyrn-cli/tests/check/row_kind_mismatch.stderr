@@ -1,0 +1,1 @@
+row_kind_mismatch.vyrn:1:0: argument 2 of `Array` is a type, and the parameter is a `UInt32` constant

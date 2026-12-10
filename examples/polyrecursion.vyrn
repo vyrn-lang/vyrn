@@ -15,6 +15,10 @@ fn f<T>(x: T, n: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    print("\{f(1, 3)}")
+    print("\{f(E {}, 3)}")
     return 0
 }
+
+// Empty, so every frame stays empty: from an `Int64` the frame limit answers
+// first, at every instance past it.
+type E = {}
