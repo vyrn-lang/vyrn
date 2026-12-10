@@ -2035,7 +2035,6 @@ std/connect.vyrn	connectProcFns	yes	no, its effect set is alloc, gen-only
 std/connect.vyrn	connectClient	no, it calls `connectValidateContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/connect.vyrn	connectClientModule	yes	no, its effect set is alloc, gen-only
 std/contract.vyrn	nearThreshold	yes	yes, emulated Int64
-std/contract.vyrn	trimSpaces	no, it calls `panic`	no, its effect set is alloc, trap
 std/contract.vyrn	isTypeParam	yes	no, its effect set is alloc
 std/contract.vyrn	headOf	no, it calls `panic`	no, its effect set is alloc, trap
 std/contract.vyrn	argsOf	no, it calls `panic`	no, its effect set is alloc, trap
@@ -2088,31 +2087,31 @@ std/graphql.vyrn	gqlIsWs	yes	yes, packed UInt8
 std/graphql.vyrn	gqlStripBang	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlDeclaresRecord	no, it keeps an index check	no, it is not trap-free
 std/graphql.vyrn	gqlIsRecord	no, it calls `gqlDeclaresRecord`, which is not trap-free	no, it is not trap-free
-std/graphql.vyrn	gqlPrim	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
-std/graphql.vyrn	gqlRef	no, it calls `gqlNodeRef`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/graphql.vyrn	gqlNodeRef	no, it keeps an index check	no, its effect set is alloc, trap
-std/graphql.vyrn	gqlRawDoc	no, it calls `gqlFoldWs`, which is not trap-free	no, its effect set is alloc, trap
-std/graphql.vyrn	gqlDocOf	no, it calls `gqlRawDoc`, which is not trap-free	no, its effect set is alloc, trap
+std/graphql.vyrn	gqlPrim	yes	no, its effect set is alloc
+std/graphql.vyrn	gqlRef	no, it calls `gqlNodeRef`, which is not trap-free	no, its effect set is alloc, gen-only
+std/graphql.vyrn	gqlNodeRef	no, it keeps an index check	no, its effect set is alloc
+std/graphql.vyrn	gqlRawDoc	yes	no, its effect set is alloc
+std/graphql.vyrn	gqlDocOf	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlDescBlock	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlEscTripleQuote	yes	no, its effect set is alloc
-std/graphql.vyrn	gqlFoldWs	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
-std/graphql.vyrn	gqlMembers	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
-std/graphql.vyrn	gqlNullableMember	no, it calls `gqlRef`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlFoldWs	yes	no, its effect set is alloc
+std/graphql.vyrn	gqlMembers	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/graphql.vyrn	gqlNullableMember	no, it calls `gqlRef`, which is not trap-free	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlBlock	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlObjectSdl	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlRecord	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlEnum	no, it keeps an index check	no, its effect set is alloc
-std/graphql.vyrn	gqlScalar	no, it keeps an index check	no, its effect set is alloc, trap
-std/graphql.vyrn	gqlTypeSdl	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlScalar	no, it keeps an index check	no, its effect set is alloc
+std/graphql.vyrn	gqlTypeSdl	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlDeclNames	no, it calls `gqlDeclaresRecord`, which is not trap-free	no, its effect set is alloc
 std/graphql.vyrn	gqlDefinedBy	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlDefine	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/graphql.vyrn	gqlReservedName	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/graphql.vyrn	gqlRootOf	yes	no, `f` is FnInfo, not an integer, Bool or a read array of one
 std/graphql.vyrn	gqlRootType	yes	no, `root` is String, not an integer, Bool or a read array of one
-std/graphql.vyrn	gqlRootField	no, it calls `gqlRef`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlRootField	no, it calls `gqlRef`, which is not trap-free	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlNamed	yes	no, its effect set is alloc
-std/graphql.vyrn	gqlRootMembers	no, it calls `gqlNullableMember`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlRootMembers	no, it calls `gqlNullableMember`, which is not trap-free	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlPlaceholderMember	yes	no, its effect set is alloc
 std/graphql.vyrn	sdl	no, it calls `gqlTypeSdl`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/graphql.vyrn	gqlSay	yes	no, its effect set is alloc
@@ -2158,13 +2157,13 @@ std/graphql.vyrn	gqlValidate	no, it calls `gqlValidateSel`, which is not trap-fr
 std/graphql.vyrn	gqlAnswer	no, it calls a function value	no, its effect set is alloc, trap
 std/graphql.vyrn	gqlAnswerOne	no, it calls a function value	no, its effect set is alloc
 std/graphql.vyrn	gqlAnswerValue	no, it calls `gqlCheckSel`, which is not trap-free	no, its effect set is alloc
-std/graphql.vyrn	gqlResolverTable	no, it calls `gqlRootMembers`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlResolverTable	no, it calls `gqlRootMembers`, which is not trap-free	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlRunner	yes	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlResolverArm	yes	no, its effect set is alloc, gen-only
-std/graphql.vyrn	gqlSchemaTable	no, it calls `gqlMembers`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlSchemaTable	no, it calls `gqlMembers`, which is not trap-free	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlSchemaArm	yes	no, its effect set is gen-only
 std/graphql.vyrn	graphqlServer	no, it calls `validateContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/graphql.vyrn	gqlServerModule	no, it calls `gqlSchemaTable`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/graphql.vyrn	gqlServerModule	no, it calls `gqlSchemaTable`, which is not trap-free	no, its effect set is alloc, gen-only
 std/graphql.vyrn	gqlTestValue	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlTestSchema	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlTestProject	no, it keeps an index check	no, its effect set is alloc, trap
@@ -2286,7 +2285,7 @@ std/http.vyrn	httpHeaders	yes	no, its effect set is alloc
 std/http.vyrn	httpEtag	yes	no, its effect set is alloc
 std/http.vyrn	httpFresh	no, it calls `httpAnyMatch`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpHeader	yes	no, its effect set is alloc
-std/http.vyrn	httpAnyMatch	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpAnyMatch	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpUnweak	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpMapMissing	no, it calls `httpMaybe404`, which is not trap-free	no, its effect set is alloc
 std/http.vyrn	httpMaybe404	no, it calls `httpAsk`, which is not trap-free	no, it is not trap-free
@@ -3055,6 +3054,9 @@ std/strings.vyrn	String.trimEnd	no, it calls `panic`	no, its effect set is alloc
 std/strings.vyrn	String.trim	no, it calls `panic`	no, its effect set is alloc, trap
 std/strings.vyrn	String.toLower	yes	no, its effect set is alloc
 std/strings.vyrn	String.toUpper	yes	no, its effect set is alloc
+std/strings.vyrn	String.toAsciiLower	yes	no, its effect set is alloc
+std/strings.vyrn	String.toAsciiUpper	yes	no, its effect set is alloc
+std/strings.vyrn	String.trimAscii	yes	no, its effect set is alloc
 std/strings.vyrn	String.replace	no, it calls `panic`	no, its effect set is alloc, trap
 std/strings.vyrn	String.padStart	yes	no, its effect set is alloc
 std/strings.vyrn	String.padEnd	yes	no, its effect set is alloc
@@ -3441,8 +3443,8 @@ std/vyx-hints.vyrn	vhIsNameable	no, it calls `vhValue`, which is not trap-free	n
 std/vyx-hints.vyrn	vhIsVoid	yes	no, `tag` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhHasDirectRow	yes	no, `kids` is Array<VyxNode>, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhIsRow	yes	no, `n` is VyxNode, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhSriUrlAttr	no, it calls `vhIsExternalUrl`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx-hints.vyrn	vhIsExternalUrl	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhSriUrlAttr	no, it calls `vhValue`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhIsExternalUrl	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhInteractive	yes	no, `tag` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhIsUrlAttr	yes	no, `name` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhIsJavascriptUrl	yes	no, its effect set is alloc
@@ -3462,14 +3464,14 @@ std/vyx-hints.vyrn	vhKeyboardHandler	yes	no, `name` is String, not an integer, B
 std/vyx-hints.vyrn	vhFormHandler	yes	no, `name` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhLoadHandler	yes	no, `name` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhEventOf	yes	no, its effect set is alloc
-std/vyx-hints.vyrn	vhPositive	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhPositive	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhHas	yes	no, `attrs` is Array<VyxAttr>, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhHasAny	yes	no, `attrs` is Array<VyxAttr>, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhValue	no, it calls `vyxAttrText`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhHasEvent	yes	no, `attrs` is Array<VyxAttr>, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhAnyEvent	yes	no, `attrs` is Array<VyxAttr>, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhHasContent	no, it calls `vhNodeHasContent`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx-hints.vyrn	vhNodeHasContent	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhHasContent	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhNodeHasContent	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhAnchorLine	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
 std/vyx-hints.vyrn	vhAnchorCol	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
 std/vyx-hints.vyrn	checkText	no, it calls `vhFindings`, which is not trap-free	no, its effect set is alloc, trap
@@ -3536,10 +3538,10 @@ std/vyx.vyrn	vyxCloseFault	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxDir	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxStripDirectives	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxParseForHead	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx.vyrn	vyxTextOf	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxTextOf	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxProcessElem	no, it keeps an index check	no, its effect set is alloc, trap
-std/vyx.vyrn	vyxEndsChain	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx.vyrn	vyxGroupNodes	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxEndsChain	no, it calls `vyxDir`, which is not trap-free	no, its effect set is alloc
+std/vyx.vyrn	vyxGroupNodes	no, it calls `vyxColAt`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx.vyrn	vyxBlocksOf	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxBlank	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxImportsFirstViolation	yes	no, `sc` is VyxScript, not an integer, Bool or a read array of one
@@ -3578,7 +3580,7 @@ std/vyx.vyrn	vyxUnwrapGlobals	no, it keeps an index check	no, its effect set is 
 std/vyx.vyrn	vyxCssPulls	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxCssImports	no, it calls `vyxCopyTail`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxEmitCss	yes	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxElementRoots	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxElementRoots	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxRootLine	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxCompErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxCopy	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, gen-only
