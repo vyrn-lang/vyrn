@@ -1,0 +1,8 @@
+fn shrink<N: UInt32>(xs: SmallArray<Int64, N + 1>) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    let a: SmallArray<Int64, 8> = []
+    return shrink(a)
+}

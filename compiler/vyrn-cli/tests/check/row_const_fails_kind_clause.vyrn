@@ -1,0 +1,10 @@
+// `Pool<String, 0>` is refused: 0 is a `UInt32`, but not a `Positive`.
+type Positive = UInt32 where value >= 1
+
+type Pool<T, N: Positive> = { slots: SmallArray<T, N>, free: Int64 }
+
+fn main() -> Int64 {
+    let p: Pool<String, 0> = Pool { slots: [], free: 0 }
+    drop p
+    return 0
+}

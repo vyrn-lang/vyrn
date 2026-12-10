@@ -1,0 +1,1 @@
+row_const_only_under_arithmetic.vyrn:7:12: cannot infer `N` of `shrink`: it appears only under arithmetic; write it at the call

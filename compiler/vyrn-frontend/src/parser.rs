@@ -1762,7 +1762,12 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
-        let (type_params, _) = self.type_param_binder();
+        // A declaration's parameter bound by a name is a const parameter of
+        // that refined integer type ([`crate::ctor::refine_kinds`]).
+        let (mut type_params, mut bounds) = self.type_param_binder();
+        for tp in &mut type_params {
+            tp.refined = bounds.remove(&tp.name).and_then(|mut b| b.pop());
+        }
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
@@ -1859,7 +1864,7 @@ impl<'a> Build<'a> {
         if self.eat(&Tok::Lt) {
             while !self.eat_close() {
                 let name = self.ident();
-                let mut kind = crate::ast::Kind::Type;
+                let (mut kind, mut default) = (crate::ast::Kind::Type, None);
                 if self.eat(&Tok::Colon) {
                     let mut bounds = vec![self.ident()];
                     while self.eat(&Tok::Plus) {
@@ -1869,8 +1874,16 @@ impl<'a> Build<'a> {
                     if kind == crate::ast::Kind::Type {
                         type_bounds.insert(name.clone(), bounds);
                     }
+                    if self.eat(&Tok::Eq) {
+                        default = Some(self.const_sum());
+                    }
                 }
-                type_params.push(TypeParam { name, kind });
+                type_params.push(TypeParam {
+                    name,
+                    kind,
+                    default,
+                    refined: None,
+                });
                 self.eat(&Tok::Comma);
             }
         }
@@ -1881,23 +1894,97 @@ impl<'a> Build<'a> {
     /// mark a declaration truncates [`Build::consts`] to as it closes.
     fn scope(&mut self, type_params: &[TypeParam]) -> usize {
         let mark = self.consts.len();
-        let consts = (type_params.iter()).filter(|tp| tp.kind != crate::ast::Kind::Type);
+        let consts = (type_params.iter())
+            .filter(|tp| tp.kind != crate::ast::Kind::Type || tp.refined.is_some());
         self.consts.extend(consts.map(|tp| tp.name.clone()));
         mark
     }
 
-    /// A type argument: a literal or a const parameter in scope is a
-    /// constant, and anything else a type.
+    /// A type argument: a literal, arithmetic, or a const parameter in scope
+    /// is a constant, and anything else a type.
     fn type_arg(&mut self) -> Arg {
+        let op = |t: &Tok| {
+            matches!(
+                t,
+                Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent
+            )
+        };
         match self.peek() {
-            Tok::Int(_) => Arg::Const(Norm::Lit(self.size())),
+            Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
+            Tok::Ident(_) if self.at_word(Norm::MIN) || self.at_word(Norm::MAX) => {
+                Arg::Const(self.const_sum())
+            }
+            Tok::Ident(_) if op(self.peek_next()) => Arg::Const(self.const_sum()),
             Tok::Ident(n)
                 if self.consts.iter().any(|c| *c == **n)
                     && matches!(self.event(), Event::Bound(_)) =>
             {
-                Arg::Const(Norm::Param(self.ident()))
+                Arg::Const(Norm::param(self.ident()))
             }
             _ => Arg::Type(self.type_()),
+        }
+    }
+
+    /// `a + b - c`: the grammar's `Const`.
+    fn const_sum(&mut self) -> Norm {
+        let mut n = self.const_term();
+        loop {
+            if self.eat(&Tok::Plus) {
+                n = n.add(&self.const_term());
+            } else if self.eat(&Tok::Minus) {
+                n = n.sub(&self.const_term());
+            } else {
+                return n;
+            }
+        }
+    }
+
+    /// `a * b / c % d`: the grammar's `CTerm`.
+    fn const_term(&mut self) -> Norm {
+        let mut n = self.const_atom();
+        loop {
+            if self.eat(&Tok::Star) {
+                n = n.mul(&self.const_atom());
+            } else if self.eat(&Tok::Slash) {
+                n = n.div(&self.const_atom());
+            } else if self.eat(&Tok::Percent) {
+                n = n.rem(&self.const_atom());
+            } else {
+                return n;
+            }
+        }
+    }
+
+    /// A literal, `( .. )`, `min( .. )`, `max( .. )` or a name: the
+    /// grammar's `CAtom`. The checker refuses a name that is no const
+    /// parameter in scope.
+    fn const_atom(&mut self) -> Norm {
+        if self.eat(&Tok::LParen) {
+            let n = self.const_sum();
+            self.eat(&Tok::RParen);
+            return n;
+        }
+        if let Tok::Int(_) = self.peek() {
+            let Tok::Int(v) = self.advance() else {
+                unreachable!("peeked an integer")
+            };
+            return Norm::lit(i128::from(v));
+        }
+        let word = self.at_word(Norm::MIN) || self.at_word(Norm::MAX);
+        let name = self.ident();
+        if !word {
+            return Norm::param(name);
+        }
+        self.eat(&Tok::LParen);
+        let first = self.const_sum();
+        let mut rest = Vec::new();
+        while self.eat(&Tok::Comma) {
+            rest.push(self.const_sum());
+        }
+        self.eat(&Tok::RParen);
+        match name == Norm::MIN {
+            true => Norm::min(first, rest),
+            false => Norm::max(first, rest),
         }
     }
 
@@ -2282,13 +2369,6 @@ impl<'a> Build<'a> {
                 }
                 None => unreachable!("the grammar's type word is `{other}`"),
             },
-        }
-    }
-
-    fn size(&mut self) -> usize {
-        match self.advance() {
-            Tok::Int(n) => n as usize,
-            other => unreachable!("the grammar's size is {other:?}"),
         }
     }
 

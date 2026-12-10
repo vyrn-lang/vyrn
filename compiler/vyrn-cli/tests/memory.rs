@@ -3430,3 +3430,27 @@ fn drop_releases_a_value_whose_release_the_compiler_writes() {
     let o = Command::new(&exe).output().expect("run the build");
     assert_eq!((o.status.code(), common::norm(&o.stdout)), want);
 }
+
+/// A generic body pushes into `SmallArray<T, N>` at the capacity its
+/// caller fixes, and every pushed `String` is released once.
+#[test]
+fn a_generic_body_pushes_into_a_small_array_of_its_capacity() {
+    let src = r#"fn pair<T, N: UInt32>(a: consume T, b: consume T) -> SmallArray<T, N> {
+    let mut ys: SmallArray<T, N> = []
+    ys.push(a)
+    ys.push(b)
+    return ys
+}
+fn main() -> Int64 {
+    let xs: SmallArray<String, 4> = pair("a", "bc")
+    let ns: SmallArray<Int64, 2> = pair(5, 7)
+    print(xs[1])
+    let n = xs.length + ns.length + ns[0] + ns[1]
+    drop xs
+    drop ns
+    return n
+}
+import { print } from "std/io"
+"#;
+    assert_eq!(audited_run("genpush", src), (Some(16), "bc\n".to_string()));
+}

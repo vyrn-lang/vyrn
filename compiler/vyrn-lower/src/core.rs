@@ -19,7 +19,7 @@ use crate::effects::Waiting;
 use vyrn_frontend::ast::Arg as TyArg;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
-    Intrinsic, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
+    Intrinsic, Kind, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
     SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
@@ -693,7 +693,10 @@ fn build_from<'a>(
         Source::Block(ob) => ob.name.split('@').next().unwrap_or_default(),
         Source::Globals(_) | Source::Expr { .. } => return Ok(first),
     };
-    frame_holds(&first, proto.types(), fname)?;
+    // Only a constant argument folds a type the checker never saw.
+    let folded =
+        matches!(source, Source::Instance(inst) if inst.subst.values().any(|a| a.norm().is_some()));
+    frame_holds(&first, proto.types(), fname, folded)?;
     let seed = last_owner(&first);
     if seed.is_empty() {
         return Ok(first);
@@ -702,20 +705,27 @@ fn build_from<'a>(
     seeded(program, own, proto, fns, names, source, &seed)
 }
 
-/// Refuses the first local of `body` whose own layout is past
-/// [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold it. A
-/// parameter is its caller's storage, so the caller's local is refused. The
-/// backend still refuses a frame whose locals pass the limit only together,
-/// because it alone decides which slots share bytes.
+/// Refuses the first local of `body` whose type holds a constant its
+/// parameter refuses, which only an instance that `folded` constants builds,
+/// or whose own layout is
+/// past [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold
+/// it. A parameter is its caller's storage, so the caller's local is refused.
+/// The backend still refuses a frame whose locals pass the limit only
+/// together, because it alone decides which slots share bytes.
 fn frame_holds(
     body: &Body,
     types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
     fname: &str,
+    folded: bool,
 ) -> Result<(), Gap> {
     let max = vyrn_frontend::trap::FRAME_LIMIT;
     let locals = (body.names.iter().enumerate())
         .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
     for (_, n) in locals {
+        let fault = folded.then(|| vyrn_frontend::types::type_const_fault(&n.ty, types));
+        if let Some(r) = fault.flatten() {
+            return refuse(r, Vec::new(), n.line);
+        }
         if layout::frame_bound(&n.ty, types).is_some_and(|b| b <= u64::from(max)) {
             continue;
         }
@@ -1330,6 +1340,25 @@ fn seeded<'a>(
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
+            // A const parameter an instance leaves open is an `Int64` the
+            // caller does not pass: a parameter after the written ones, so a
+            // generic body is judged over every constant.
+            // A refined kind's clause holds of the constant.
+            let mut refined = Vec::new();
+            for tp in (f.type_params.iter()).filter(|tp| tp.kind != Kind::Type) {
+                if !b.consts.contains_key(&tp.name) {
+                    let n = b.name(&tp.name, Type::Int, false, f.line);
+                    b.frame.scope.push((tp.name.clone(), n));
+                    b.body.params.push(n);
+                    let types = b.proto.types();
+                    let pred = (tp.refined.as_ref()).and_then(|r| types.get(r)?.predicate.as_ref());
+                    let atoms = pred.and_then(|e| {
+                        vyrn_frontend::core::check::value_atoms(e, types, &program.orders).ok()
+                    });
+                    let at = |k: usize| (k == 0).then_some(Val::Name(n));
+                    refined.extend(atoms.iter().flatten().filter_map(|a| a.with(&at)));
+                }
+            }
             // Every call row checks the clauses, so every entry has them. A
             // clause the checker refused states nothing.
             let params = &b.body.params;
@@ -1339,6 +1368,7 @@ fn seeded<'a>(
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
+                .chain(refined)
                 .collect();
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
@@ -1508,6 +1538,8 @@ struct Builder<'a> {
     produced: &'a HashMap<NodeId, Type>,
     solved: &'a HashMap<NodeId, Vec<(String, TyArg)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
+    /// The instance's const parameters, by name, each read as its constant.
+    consts: HashMap<String, i64>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1676,6 +1708,12 @@ impl<'a> Builder<'a> {
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
             judged(facts, own, &sp, islanded(program)),
         );
+        let consts = match source {
+            Source::Instance(inst) => (inst.subst.iter())
+                .filter_map(|(p, a)| Some((p.clone(), a.norm()?.constant()?.try_into().ok()?)))
+                .collect(),
+            _ => HashMap::new(),
+        };
         Builder {
             program,
             own,
@@ -1687,6 +1725,7 @@ impl<'a> Builder<'a> {
             produced: &all.produced,
             solved: &all.solved,
             placed,
+            consts,
             body: Body {
                 id,
                 name,
@@ -4800,8 +4839,21 @@ impl<'a> Builder<'a> {
         self.read_val(cond, out)
     }
 
+    /// The constant a read of a const parameter no binding shadows is.
+    fn const_of(&self, e: &Expr) -> Option<Lit> {
+        let Expr::Var { name, .. } = e else {
+            return None;
+        };
+        let c = self
+            .consts
+            .get(name)
+            .filter(|_| self.lookup(name).is_none())?;
+        Some(Lit::Int(*c))
+    }
+
     fn answers(&self, name: &str) -> bool {
         self.lookup(name).is_some()
+            || self.consts.contains_key(name)
             || !self.closed && self.program.globals.iter().any(|g| g.name == name)
     }
 
@@ -5950,7 +6002,10 @@ impl<'a> Builder<'a> {
         // The rebind flag covers this expression only: in
         // `n = n + size(if c { names } else { .. })` the join still owns.
         let rebinding = std::mem::take(&mut self.frame.rebinding);
-        if let Some(l) = lit_of(e).or_else(|| self.schema(e)) {
+        if let Some(l) = lit_of(e)
+            .or_else(|| self.schema(e))
+            .or_else(|| self.const_of(e))
+        {
             return Ok(Val::Lit(l));
         }
         match e {

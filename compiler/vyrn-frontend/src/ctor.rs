@@ -19,11 +19,11 @@
 //! declaration; the loader stamps no site onto it (see [`crate::loader`]'s
 //! runtime-module rule), so every engine prints the same bytes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Id, Numbering, Param, Program, Stmt,
-    Type, TypeDecl, UnOp,
+    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering, Param,
+    Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::types::Decls;
 
@@ -251,70 +251,198 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
     });
 }
 
+/// Gives a parameter bounded by a refined integer type, as `N: Positive`
+/// with `type Positive = UInt32 where value >= 1`, the kind of that type.
+/// A function's parser read each `N` as a type argument, so this writes it
+/// as the constant `N`; a declaration's parser read it as a constant. A
+/// function's parameter with another bound keeps it as a protocol; a type
+/// declaration's keeps `Kind::Type`, for the check's `KindNotInteger`.
+pub fn refine_kinds(program: &mut Program) {
+    let kinds: HashMap<String, Kind> = (program.type_decls.iter())
+        .filter(|d| d.predicate.is_some() && d.type_params.is_empty())
+        .map(|d| (d.name.clone(), Kind::of_type(&d.base)))
+        .filter(|(_, k)| *k != Kind::Type)
+        .collect();
+    if kinds.is_empty() {
+        return;
+    }
+    for d in &mut program.type_decls {
+        refine(&mut d.type_params, &kinds, |tp| tp.refined.clone());
+    }
+    let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for f in program.functions.iter_mut().chain(fns) {
+        let bounds = &f.type_bounds;
+        let named = refine(&mut f.type_params, &kinds, |tp| {
+            match bounds.get(&tp.name).map(Vec::as_slice) {
+                Some([one]) => Some(one.clone()),
+                _ => None,
+            }
+        });
+        if named.is_empty() {
+            continue;
+        }
+        f.type_bounds.retain(|n, _| !named.contains(n));
+        let mut sites = Sites {
+            ty: &mut |t, _| applied(t, &named),
+            args: Some(&mut |args| const_args(args, &named)),
+        };
+        sites.function(f);
+    }
+}
+
+/// Gives each type parameter of `tps` whose `bound` names a refined
+/// integer type of `kinds` that type's kind, and returns their names.
+fn refine(
+    tps: &mut [TypeParam],
+    kinds: &HashMap<String, Kind>,
+    bound: impl Fn(&TypeParam) -> Option<String>,
+) -> HashSet<String> {
+    let mut named = HashSet::new();
+    for tp in tps.iter_mut().filter(|tp| tp.kind == Kind::Type) {
+        let Some(b) = bound(tp) else { continue };
+        if let Some(k) = kinds.get(&b) {
+            (tp.kind, tp.refined) = (*k, Some(b));
+            named.insert(tp.name.clone());
+        }
+    }
+    named
+}
+
+/// Writes each type argument `N` of `named` in `args` as the constant `N`.
+fn const_args(args: &mut [Arg], named: &HashSet<String>) {
+    for a in args {
+        if let Arg::Type(Type::Param(n)) = a {
+            if named.contains(n) {
+                *a = Arg::Const(Norm::param(n.clone()));
+            }
+        }
+    }
+}
+
+/// [`const_args`] on the arguments of `t`, a type application.
+fn applied(t: &mut Type, named: &HashSet<String>) {
+    if let Type::App(_, args) = t {
+        const_args(args, named);
+    }
+}
+
+/// Writes each const default a type application leaves out, so every pass
+/// after this one reads `Pool<String>` as `Pool<String, 64>`. An application
+/// short of a parameter with no default stays short, for the check's
+/// `TypeArity`.
+pub fn fill_defaults(program: &mut Program) {
+    let defaulted: HashMap<String, Vec<TypeParam>> = (program.type_decls.iter())
+        .filter(|d| d.type_params.iter().any(|tp| tp.default.is_some()))
+        .map(|d| (d.name.clone(), d.type_params.clone()))
+        .collect();
+    if defaulted.is_empty() {
+        return;
+    }
+    each_written_type(program, &mut |t, _| {
+        let Type::App(Head::Decl(name), args) = t else {
+            return;
+        };
+        let Some(tps) = defaulted.get(name.as_str()) else {
+            return;
+        };
+        let Some(missing) = tps.get(args.len()..) else {
+            return;
+        };
+        if !missing.iter().all(|tp| tp.default.is_some()) {
+            return;
+        }
+        let mut subst: HashMap<String, Arg> = (tps.iter().zip(args.iter()))
+            .map(|(tp, a)| (tp.name.clone(), a.clone()))
+            .collect();
+        for tp in missing {
+            let Some(d) = &tp.default else { return };
+            let a = crate::types::substitute_arg(&Arg::Const(d.clone()), &subst);
+            subst.insert(tp.name.clone(), a.clone());
+            args.push(a);
+        }
+    });
+}
+
+crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
+
+/// The hooks of a walk over written types: `ty` on each type and each part
+/// of it, with its line, and `args`, where set, on a call's type arguments
+/// before `ty` sees them.
+struct Sites<'f> {
+    ty: &'f mut dyn FnMut(&mut Type, usize),
+    args: Option<&'f mut dyn FnMut(&mut [Arg])>,
+}
+
+impl Sites<'_> {
+    fn walk(&mut self, t: &mut Type, line: usize) {
+        crate::types::walk_type_mut(t, &mut |t| (self.ty)(t, line));
+    }
+
+    /// The types of `f`'s signature, clauses and body.
+    fn function(&mut self, f: &mut Function) {
+        for p in &mut f.params {
+            self.walk(&mut p.ty, p.line);
+            if let Some(c) = &mut p.clause {
+                sites_expr(c, &mut HashSet::new(), self);
+            }
+        }
+        self.walk(&mut f.ret, f.line);
+        if let Some(c) = &mut f.ret_clause {
+            sites_expr(c, &mut HashSet::new(), self);
+        }
+        if let Some(b) = f.body.written_mut() {
+            sites_block(b, &mut HashSet::new(), self);
+        }
+    }
+}
+
+impl TypeSites for Sites<'_> {
+    const SCOPED: bool = false;
+
+    fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+        if let Stmt::Let {
+            ty: Some(t),
+            clause,
+            line,
+            ..
+        } = s
+        {
+            self.walk(t, *line);
+            if let Some(c) = clause {
+                sites_expr(c, &mut HashSet::new(), self);
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        if let Expr::Call {
+            type_args, line, ..
+        } = e
+        {
+            if let Some(args) = &mut self.args {
+                args(type_args);
+            }
+            for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
+                self.walk(t, *line);
+            }
+        }
+        true
+    }
+}
+
 /// Calls `f` on every type `program` writes, and on each part of it, outer
 /// first, with the line of its site, 0 where the site has none: a
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
-    crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
-
-    struct Sites<'f>(&'f mut dyn FnMut(&mut Type, usize));
-
-    impl TypeSites for Sites<'_> {
-        const SCOPED: bool = false;
-
-        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
-            if let Stmt::Let {
-                ty: Some(t),
-                clause,
-                line,
-                ..
-            } = s
-            {
-                let line = *line;
-                crate::types::walk_type_mut(t, &mut |t| (self.0)(t, line));
-                if let Some(c) = clause {
-                    sites_expr(c, &mut HashSet::new(), self);
-                }
-            }
-        }
-
-        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
-            if let Expr::Call {
-                type_args, line, ..
-            } = e
-            {
-                let line = *line;
-                for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
-                    crate::types::walk_type_mut(t, &mut |t| (self.0)(t, line));
-                }
-            }
-            true
-        }
-    }
-
-    let mut sites = Sites(f);
-    let walk = |t: &mut Type, line: usize, sites: &mut Sites| {
-        crate::types::walk_type_mut(t, &mut |t| (sites.0)(t, line))
-    };
+    let mut sites = Sites { ty: f, args: None };
+    let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);
     for d in &mut program.type_decls {
         walk(&mut d.base, d.line, &mut sites);
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
-        for p in &mut f.params {
-            walk(&mut p.ty, p.line, &mut sites);
-            if let Some(c) = &mut p.clause {
-                sites_expr(c, &mut HashSet::new(), &mut sites);
-            }
-        }
-        walk(&mut f.ret, f.line, &mut sites);
-        if let Some(c) = &mut f.ret_clause {
-            sites_expr(c, &mut HashSet::new(), &mut sites);
-        }
-        if let Some(b) = f.body.written_mut() {
-            sites_block(b, &mut HashSet::new(), &mut sites);
-        }
+        sites.function(f);
     }
     for i in &mut program.impls {
         walk(&mut i.ty, 0, &mut sites);

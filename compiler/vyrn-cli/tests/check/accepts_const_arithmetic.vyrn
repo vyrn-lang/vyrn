@@ -1,0 +1,32 @@
+type Pool<T, N: UInt32 = 4> = { slots: SmallArray<T, N>, free: Int64 }
+
+fn grow<T, N: UInt32>(xs: SmallArray<T, N>) -> SmallArray<T, N + 1> {
+    return []
+}
+
+fn wider<T, N: UInt32, M: UInt32>(a: SmallArray<T, N>, b: SmallArray<T, M>) -> SmallArray<T, 2 * max(N, M) - 1> {
+    let xs: SmallArray<T, max(M, N) * 2 - 1> = []
+    return xs
+}
+
+fn make<T, N: UInt32 = 2 + 1>() -> SmallArray<T, N> {
+    return []
+}
+
+fn count<T, N: UInt32>(p: Pool<T, N>) -> Int64 {
+    return p.slots.length
+}
+
+fn main() -> Int64 {
+    let a: SmallArray<Int64, 8> = []
+    let b: SmallArray<Int64, 9> = grow(a)
+    let c: SmallArray<Int64, 3> = []
+    let d: SmallArray<Int64, 17> = wider(b, c)
+    let e: SmallArray<Int64, 8> = grow<Int64, 7 % 4 * (5 - 3) + 1>([])
+    let p: Pool<String> = Pool { slots: [], free: 0 }
+    let q: Pool<String, 2 * 2> = p
+    let m: SmallArray<Int64, 3> = make()
+    let n = make<Int64>()
+    let o: SmallArray<Int64, 3> = n
+    return b.length + d.length + e.length + count(q) + m.length + o.length
+}
