@@ -1,0 +1,1 @@
+row_assoc_const_not_integer.vyrn:9:0: `let SIZE: UInt8` in an impl must fold to an integer constant of `UInt8`

@@ -1,0 +1,1 @@
+an_associated_constant_fixes_the_result.vyrn:19:9: `xs` declared SmallArray<UInt8, 8> but initializer is SmallArray<UInt8, 16>

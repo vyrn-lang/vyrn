@@ -1,0 +1,17 @@
+// An impl binds only the associated constants its protocol declares.
+protocol Block {
+    fn name(self) -> String
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: Int64 = 16
+    fn name(self) -> String {
+        return "aes"
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}
