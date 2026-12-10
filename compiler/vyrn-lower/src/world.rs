@@ -48,9 +48,9 @@ pub struct World {
     pub(crate) refusals: Vec<Refusal>,
     /// What the typed judgment refused, as `vyrn check` words it.
     pub(crate) typed: Vec<Diagnostic>,
-    /// The effect judgment's set for each instance the placer judged, but a
-    /// `gen fn`'s, with the instance's module: what [`crate::effects::reaches`]
-    /// reads.
+    /// Per module, the join of the effect judgment's sets for the instances
+    /// the placer judged that it declares, a `gen fn` left out: what
+    /// [`crate::effects::reaches`] reads.
     pub(crate) reached: Vec<(Option<String>, vyrn_frontend::effects::Effects)>,
     /// The functions declared outside the root file whose effect set holds `alloc`, as the
     /// placer judged them, a body the judgment memo served included, with their file: what
@@ -197,7 +197,7 @@ impl Fns {
             None => {
                 let args = inst.func.type_params.iter().map(|tp| tp.name.clone());
                 let named = args.zip(inst.type_args.iter().cloned()).collect();
-                self.push(inst.spelling(), Some((inst.func_id, named)))
+                self.push(inst.spelling().into_owned(), Some((inst.func_id, named)))
             }
         }
     }

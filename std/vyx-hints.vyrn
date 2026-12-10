@@ -304,7 +304,7 @@ fn vhElemRules(
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
         // referrer the new document receives.
         if a.name.text == "target" && vyxDyn(a) == false && v.text == "_blank" {
-            if vhValue(attrs, "rel").toLower().contains("noreferrer") == false {
+            if vhValue(attrs, "rel").toAsciiLower().contains("noreferrer") == false {
                 out.push(Finding {
                     code: "sec/blank-target",
                     dflt: Warning,
@@ -615,7 +615,7 @@ fn vhSriUrlAttr(tag: String, attrs: Array<vx.VyxAttr>) -> String {
 /// Whether a static URL names another host: scheme-relative `//host/...` or
 /// absolute `http`/`https`.
 fn vhIsExternalUrl(value: String) -> Bool {
-    let s = value.trim().toLower()
+    let s = value.trimAscii().toAsciiLower()
     return s.startsWith("//") || s.startsWith("http://") || s.startsWith("https://")
 }
 
@@ -639,7 +639,7 @@ fn vhIsUrlAttr(name: String) -> Bool {
 /// bytes at the ends, tab/CR/LF anywhere. Interior spaces stay, because they
 /// make the URL inert, and a false report here is an error.
 fn vhIsJavascriptUrl(value: String) -> Bool {
-    return vhStripForScheme(value).toLower().startsWith("javascript:")
+    return vhStripForScheme(value).toAsciiLower().startsWith("javascript:")
 }
 
 fn vhStripForScheme(s: String) -> String {
@@ -1710,7 +1710,7 @@ fn vhEventOf(name: String) -> String {
 
 /// Whether a static attribute value is an integer above zero.
 fn vhPositive(value: String) -> Bool {
-    return match Int64.parse(value.trim()) {
+    return match Int64.parse(value.trimAscii()) {
         Some(n) => n > 0,
         None => false,
     }
@@ -1771,7 +1771,7 @@ fn vhHasContent(kids: Array<vx.VyxNode>) -> Bool {
 
 fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
     if let VyxNodeVyxText(t) = n {
-        return t.value.text.trim() != ""
+        return t.value.text.trimAscii() != ""
     }
     return true
 }

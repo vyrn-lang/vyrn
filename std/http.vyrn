@@ -518,8 +518,8 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
 /// Matches case-insensitively (RFC 9110 section 7.6.1); see `httpOpenSocket`.
 fn httpTokenAsOffered(value: String, token: String) -> String {
     for part in value.split(",") {
-        let t = part.trim()
-        if t.toLower() == token.toLower() {
+        let t = part.trimAscii()
+        if t.toAsciiLower() == token.toAsciiLower() {
             return t.copy()
         }
     }
@@ -729,11 +729,11 @@ fn httpHeader(req: Request, name: String) -> String {
 /// Whether an `If-None-Match` value names `tag`: `*`, or a list compared weakly
 /// (RFC 9110 section 8.8.3.2), so `W/"..."` still matches.
 fn httpAnyMatch(field: String, tag: String) -> Bool {
-    if field.trim() == "*" {
+    if field.trimAscii() == "*" {
         return true
     }
     for one in field.split(",") {
-        if httpUnweak(one.trim()) == httpUnweak(tag) {
+        if httpUnweak(one.trimAscii()) == httpUnweak(tag) {
             return true
         }
     }

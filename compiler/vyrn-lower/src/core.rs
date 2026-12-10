@@ -1690,7 +1690,7 @@ impl<'a> Builder<'a> {
                 Some(inst.func_id),
                 Some(&inst.func.type_bounds),
                 fns.instance_id(inst),
-                inst.spelling(),
+                inst.spelling().into_owned(),
                 inst.func.is_export_extern,
             ),
             Source::Block(ob) => (Some(ob.id), None, fns.id(&ob.name), ob.name.clone(), false),
@@ -9384,10 +9384,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         .chain(lowered.bodies.iter().map(Job::Outside))
         .map(|job| {
             let key = memo.as_ref().and_then(|m| job.key(m));
-            let served = serve(memo.as_ref(), key.as_ref()).or_else(|| match job {
-                Job::Inst(inst) => given.serve(program, inst.func),
-                Job::Outside(_) => None,
-            });
+            let served = (serve(memo.as_ref(), key.as_ref()))
+                .map(|(key, j)| (Some(key), Cow::Owned(j)))
+                .or_else(|| match job {
+                    Job::Inst(inst) => given.serve(program, inst.func, memo.is_some()),
+                    Job::Outside(_) => None,
+                });
             Pending { job, key, served }
         })
         .collect();
@@ -9484,19 +9486,26 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     Some((frames.collect(), rows(*t, n)))
                 })
                 .collect();
-            let answers: Vec<_> = (served_at.iter().zip(&late))
-                .map(|(at, (_, frames))| rows(*at, frames.len()))
+            // A given body is never built again, so it needs no answer.
+            let answered = states.iter().filter(|s| s.answered().is_some());
+            let answers: Vec<_> = (served_at.iter().zip(&late).zip(answered))
+                .map(|((at, (_, frames)), s)| match s.job.given() {
+                    true => Vec::new(),
+                    false => rows(*at, frames.len()),
+                })
                 .collect();
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
-            let reached: Vec<_> = (built.chain(served))
-                .filter_map(|(s, at)| match s.job {
+            let mut reached = Vec::new();
+            for (s, at) in built.chain(served) {
+                match s.job {
                     Job::Inst(inst) if !inst.func.is_gen => {
-                        Some((inst.func.module.clone(), reach.effects[*at]))
+                        let e = reach.effects[*at];
+                        crate::effects::join_reach(&mut reached, &inst.func.module, e);
                     }
-                    _ => None,
-                })
-                .collect();
+                    _ => {}
+                }
+            }
             // Each function a clause calls whose row does more than allocate
             // and trap.
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
@@ -9619,7 +9628,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             }
         }
         s.kept = Some((frames, rows));
-        s.made = Made::Built(Some(key), top);
+        s.made = Made::Built(key, top);
     }
     own.state_callees = state;
     drop(ej);
@@ -9693,9 +9702,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         let (key, made) = match m {
             Made::Served(key, judgment) => {
                 r.kernel.extend(judgment.verdict.iter().cloned());
-                if let Some(memo) = &memo {
+                if let (Some(memo), Some(key)) = (&memo, key) {
                     memo.tally(true);
-                    memo.put(key, judgment);
+                    memo.put(key, judgment.into_owned());
                 }
                 into.push(None);
                 continue;
@@ -9839,8 +9848,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // worklist follows ([`crate::dispatched`]) only once the row is in the
     // plan, so a program whose rows name an instance it does not hold is
     // lowered again below. The instances it holds had their callees followed.
-    let mut had: std::collections::HashSet<String> =
-        lowered.instances.iter().map(Instance::spelling).collect();
+    let mut had: HashSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
     as_declared(program, own, &w.fns, &mut names, &mut added);
     let placed: Vec<Release> = added.values().flatten().cloned().collect();
     let mut dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
@@ -10103,14 +10111,14 @@ impl Job<'_, '_> {
 struct Pending<'l, 'p> {
     job: Job<'l, 'p>,
     key: Option<JudgmentKey>,
-    served: Option<(JudgmentKey, Judgment)>,
+    served: Option<(Option<JudgmentKey>, Cow<'l, Judgment>)>,
 }
 
 /// One body `augment` works on, in job order: the instances, then the `test`
 /// and `bench` bodies.
 struct JobState<'l, 'p> {
     job: Job<'l, 'p>,
-    made: Made,
+    made: Made<'l>,
     /// What the memo keeps of the body ([`Kept`]), when it was judged.
     kept: Option<Kept>,
 }
@@ -10133,10 +10141,12 @@ impl JobState<'_, '_> {
     }
 }
 
-/// One body `augment` built, or served out of the memo.
-enum Made {
-    /// The memo's entry for it, taken out until `augment` puts it back.
-    Served(JudgmentKey, Judgment),
+/// One body `augment` built, or served out of the memo or a stored row.
+enum Made<'l> {
+    /// The memo's entry for it, taken out until `augment` puts it back, or
+    /// its stored row ([`crate::stdrows::Given::serve`]), keyed only where
+    /// a memo is armed.
+    Served(Option<JudgmentKey>, Cow<'l, Judgment>),
     Built(Option<JudgmentKey>, Result<Body, Gap>),
 }
 
