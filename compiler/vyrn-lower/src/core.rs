@@ -1748,6 +1748,7 @@ impl<'a> Builder<'a> {
                 mistyped,
                 ends: HashMap::new(),
                 consumes: HashMap::new(),
+                consumed: HashMap::new(),
             },
             frame: Frame::default(),
             temps: 0,
@@ -1991,6 +1992,12 @@ impl<'a> Builder<'a> {
         let fixes = self.uncopy(place, kw);
         let key = (self.frame.stmt, n, String::new());
         self.body.consumes.entry(key).or_insert(fixes);
+        if let Some(at) = self
+            .spelled(place)
+            .filter(|_| self.frame.stmt != NodeId::NONE)
+        {
+            self.body.consumed.entry((self.frame.stmt, n)).or_insert(at);
+        }
     }
 
     /// [`Builder::keyed`] for a `let` the reader wrote.
@@ -6242,6 +6249,7 @@ impl<'a> Builder<'a> {
                 mistyped: Vec::new(),
                 ends: HashMap::new(),
                 consumes: HashMap::new(),
+                consumed: HashMap::new(),
             },
         );
         self.body.name = lambda_spelling(&outer.name, *line, *col);

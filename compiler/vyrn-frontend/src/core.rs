@@ -1377,6 +1377,10 @@ pub struct Body {
     /// the statement, the root name and the hole path the take leaves: empty
     /// where the reader's text does not place the take on one line.
     pub consumes: std::collections::HashMap<(NodeId, Name, String), Vec<crate::diagnostics::Fix>>,
+    /// Where the reader spelled a name a prefix `consume` takes whole, keyed
+    /// like [`Body::ends`], which does not hold it: its copy also deletes the
+    /// keyword.
+    pub consumed: std::collections::HashMap<(NodeId, Name), Spelled>,
 }
 
 /// The shape of a candidate construct, which `vyrn_lower::core::last_owner` asks.
