@@ -1965,7 +1965,7 @@ impl Type {
         match self {
             Type::App(Head::Intrinsic(Intrinsic::Array), args) => match args.into_iter().next()? {
                 Arg::Type(t) => Some(t),
-                Arg::Const(_) => None,
+                _ => None,
             },
             _ => None,
         }
