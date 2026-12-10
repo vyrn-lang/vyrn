@@ -97,7 +97,8 @@ The compiler injects these declarations into every program, so a file names them
 
 | Module | Provides |
 |---|---|
-| `std/arrays` | The `impl<T> Array<T>` methods `map`, `filter`, `fold`, `any`, `all`, `sortWith` (a comparator), `sortBy` (an `Int64` key), and `includes(x)` where `T: Eq`. None needs an import: `xs.map(f)`. The imported `concat(a, b)` and `append(a, x)` move inline arrays and an element into a new `Array<T, N + M>` or `Array<T, N + 1>`; the emitter writes `concat`, and `append` is `concat(a, [x])`. |
+| `std/arrays` | The `impl<T> Array<T>` methods `map`, `filter`, `fold`, `any`, `all`, `sortWith` (a comparator), `sortBy` (an `Int64` key), and `includes(x)` where `T: Eq`. None needs an import: `xs.map(f)`. |
+| `std/inline` | `concat(a, b)` and `append(a, x)`: an `Array<T, N + M>` or an `Array<T, N + 1>` built by moving inline arrays and an element. The emitter writes `concat`, and `append` is `concat(a, [x])`. A separate module, so `std/arrays` users do not parse them. |
 | `std/map` | The home of `Map`: `has`, `remove`, `keys`, `tally` and `tallyBytes`. |
 | `std/log` | The home of `Logger`: the levels `trace` to `error`. |
 | `std/builtins` | What the built-in types can do: `Show`, `Hashable`, `Index`, `IndexStore`, `Iterate` and `Length` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN` and `prelude::KEYED`, and no module imports it. |

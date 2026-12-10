@@ -1,7 +1,7 @@
 // `concat` and `append` build an inline array whose length is a sum of
 // constants. Both move their operands, so no element is copied or released.
 
-import { append, concat } from "std/arrays"
+import { append, concat } from "std/inline"
 import { print } from "std/io"
 
 type Tagged = { name: String, tags: Array<String> }

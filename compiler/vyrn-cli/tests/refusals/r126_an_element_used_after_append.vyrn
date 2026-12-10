@@ -1,5 +1,5 @@
 // `append` consumes the element it appends.
-import { append } from "std/arrays"
+import { append } from "std/inline"
 import { print } from "std/io"
 
 fn main() -> Int64 {

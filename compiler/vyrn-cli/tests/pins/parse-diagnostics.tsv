@@ -954,8 +954,8 @@ compiler/vyrn-cli/tests/refusals/r11_consume_a_read_parameter.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/refusals/r122_a_break_inside_a_statement_that_opens_a_group.vyrn	0	cbf29ce484222325	20	18	0f1345c5270284eb
 compiler/vyrn-cli/tests/refusals/r123_a_store_in_a_loop_condition.vyrn	0	cbf29ce484222325	20	18	97448ee1949bac42
 compiler/vyrn-cli/tests/refusals/r124_a_branch_that_leaves_a_group_false.vyrn	0	cbf29ce484222325	20	19	4daab9354a268dea
-compiler/vyrn-cli/tests/refusals/r125_an_inline_array_used_after_concat.vyrn	0	cbf29ce484222325	20	16	749fe500d685e8af
-compiler/vyrn-cli/tests/refusals/r126_an_element_used_after_append.vyrn	0	cbf29ce484222325	20	16	81999b3a75669d5f
+compiler/vyrn-cli/tests/refusals/r125_an_inline_array_used_after_concat.vyrn	0	cbf29ce484222325	20	16	cf29836f2b82e1b6
+compiler/vyrn-cli/tests/refusals/r126_an_element_used_after_append.vyrn	0	cbf29ce484222325	20	16	3aa96a2a43110bae
 compiler/vyrn-cli/tests/refusals/r12_module_state_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	29eaf6b0bc0ce79c
 compiler/vyrn-cli/tests/refusals/r13_read_parameter_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	7370406c98a20107
 compiler/vyrn-cli/tests/refusals/r14_projection_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	8654dedbb63c123c
@@ -1640,7 +1640,7 @@ site/guide/text.vyrn	0	cbf29ce484222325	20	16	0fdc1f5c9b204738
 site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
-std/arrays.vyrn	0	cbf29ce484222325	20	19	e212ba090e8d211d
+std/arrays.vyrn	0	cbf29ce484222325	20	18	55a9c2a45825d9f9
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
 std/builtins.vyrn	0	cbf29ce484222325	20	18	c118ec346e274e09
@@ -1666,6 +1666,7 @@ std/http.vyrn	0	cbf29ce484222325	20	19	1e9e94e4b10cccf8
 std/i18n.vyrn	0	cbf29ce484222325	20	18	9a820b6523b8f8e5
 std/icons.vyrn	0	cbf29ce484222325	20	18	5ae37b6d2c018431
 std/imports.vyrn	0	cbf29ce484222325	20	19	95b7a480dc063936
+std/inline.vyrn	0	cbf29ce484222325	20	19	ce4da29b5aed3d89
 std/int32.vyrn	0	cbf29ce484222325	20	16	9b80d44f702a4c33
 std/int64.vyrn	0	cbf29ce484222325	20	19	51e6c04e6babfc47
 std/io.vyrn	0	cbf29ce484222325	20	15	c1d8b687ad01f4bc

@@ -4827,7 +4827,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
-    /// `std/arrays`'s `concat(x, y)`: a slot of its own holding the elements of `x`, then those
+    /// `std/inline`'s `concat(x, y)`: a slot of its own holding the elements of `x`, then those
     /// of `y`. Both operands are consumed, so their bytes move and neither is released.
     fn concat(
         &mut self,
