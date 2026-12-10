@@ -206,8 +206,9 @@ Every non-overlapping occurrence of `from` in `self` replaced with `to`. An empt
 fn String.padStart(self: String, len: Int64, fill: String) -> String
 ```
 
-`self` left-padded with `fill` to at least `len` bytes. Panics when a multi-byte
-`fill` does not tile the padding width.
+`self` left-padded with copies of `fill` to `len` bytes; unchanged when it is
+that long or `fill` is empty. A multi-byte `fill` that does not tile the width
+stays whole, so the result runs past `len` by less than `fill.byteLength`.
 
 ## String.padEnd
 
@@ -215,8 +216,7 @@ fn String.padStart(self: String, len: Int64, fill: String) -> String
 fn String.padEnd(self: String, len: Int64, fill: String) -> String
 ```
 
-`self` right-padded with `fill` to at least `len` bytes. Panics when a
-multi-byte `fill` does not tile the padding width.
+`self` right-padded as `padStart` pads on the left.
 
 ## String.editDistance
 
