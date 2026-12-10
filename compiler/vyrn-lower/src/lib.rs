@@ -1559,7 +1559,11 @@ mod tests {
                    print(b)\n    return a\n}\n";
         let p = program(src);
         let l = lower(&p);
-        let spelled: Vec<String> = l.instances.iter().map(|i| i.spelling().into_owned()).collect();
+        let spelled: Vec<String> = l
+            .instances
+            .iter()
+            .map(|i| i.spelling().into_owned())
+            .collect();
         assert_eq!(spelled, vec!["id<Int64>", "id<String>", "main"]);
         assert!(lint(&l).is_empty(), "{:?}", lint(&l));
 
