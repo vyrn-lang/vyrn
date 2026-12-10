@@ -7065,7 +7065,19 @@ impl<'a> Builder<'a> {
                         .then(|| fns.iter().find(|f| f.name == *name))
                         .flatten();
                     if let Some(f) = callee {
-                        let hidden = crate::share(&self.own.record, self.program, f, solved);
+                        let at = |n: &String| solved.iter().find(|(p, _)| p == n);
+                        let mut targs: Vec<TyArg> = (f.type_params.iter())
+                            .filter_map(|p| Some(at(&p.name)?.1.clone()))
+                            .collect();
+                        let hidden = match targs.len() == f.type_params.len() {
+                            true => crate::share(&self.own.record, self.program, f, &mut targs),
+                            false => Vec::new(),
+                        };
+                        for (p, t) in f.type_params.iter().zip(targs) {
+                            if let Some((_, a)) = solved.iter_mut().find(|(n, _)| *n == p.name) {
+                                *a = t;
+                            }
+                        }
                         let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
                         passed.extend(hidden.into_iter().map(lit));
                     }

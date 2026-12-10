@@ -189,28 +189,23 @@ fn norm_names(c: &vyrn_frontend::norm::Norm, n: &str) -> bool {
     found
 }
 
-/// Opens each of `f`'s [`shared_consts`] in a call's `solved` and returns
-/// their constants in `f`'s order: the hidden arguments the call passes.
-/// A solution with no constant opens nothing.
+/// Opens each of `f`'s [`shared_consts`] in a call's type arguments, in
+/// `f`'s parameter order, and returns their constants in that order: the
+/// hidden arguments the call passes. Arguments with no constant open nothing.
 pub(crate) fn share(
     recorded: &checker::Recorded,
     program: &Program,
     f: &Function,
-    solved: &mut [(String, Arg)],
+    args: &mut [Arg],
 ) -> Vec<i64> {
-    if !solved
-        .iter()
-        .any(|(_, a)| a.norm().is_some_and(|n| n.constant().is_some()))
-    {
+    let constant = |a: &Arg| a.norm().and_then(|n| i64::try_from(n.constant()?).ok());
+    if !args.iter().any(|a| constant(a).is_some()) {
         return Vec::new();
     }
     let shared = shared_consts(recorded, program, f);
     let mut hidden = Vec::new();
-    for tp in f.type_params.iter().filter(|tp| shared.contains(&tp.name)) {
-        let Some((_, a)) = solved.iter_mut().find(|(n, _)| *n == tp.name) else {
-            continue;
-        };
-        if let Some(c) = a.norm().and_then(|n| i64::try_from(n.constant()?).ok()) {
+    for (tp, a) in f.type_params.iter().zip(args) {
+        if let Some(c) = constant(a).filter(|_| shared.contains(&tp.name)) {
             hidden.push(c);
             *a = Arg::Const(vyrn_frontend::norm::Norm::param(tp.name.clone()));
         }
@@ -1446,11 +1441,10 @@ fn follow<'a>(
             stop(Why::UnsolvedParameter, target.line, Vec::new());
             continue;
         }
-        let mut next: Vec<(String, Arg)> = (target.type_params.iter())
-            .map(|p| (p.name.clone(), solved[&p.name].clone()))
+        let mut next: Vec<Arg> = (target.type_params.iter())
+            .map(|p| solved[&p.name].clone())
             .collect();
         share(recorded, program, target, &mut next);
-        let next: Vec<Arg> = next.into_iter().map(|(_, a)| a).collect();
         // Polymorphic recursion (`f<T>` calling `f<P<T>>`) has no fixed point;
         // without this bound the worklist never ends
         // (`examples/polyrecursion.vyrn`).
