@@ -90,7 +90,7 @@ fn gqlIsRecord(name: String, iface: ModuleInterface) -> Bool {
 
 /// The GraphQL scalar for a Vyrn primitive, or "".
 fn gqlPrim(spelling: String) -> String {
-    let s = spelling.trim()
+    let s = spelling.trimAscii()
     if s == "Int64" || s == "Int8" || s == "Int16" || s == "Int32" || s == "UInt8" || s == "UInt16" || s == "UInt32" || s == "UInt64" {
         return "Int"
     }
@@ -209,7 +209,7 @@ fn gqlFoldWs(s: String) -> String {
             prevWs = false
         }
     }
-    return String.fromBytesOr(out, "").trim()
+    return String.fromBytesOr(out, "").trimAscii()
 }
 
 type GqlMember = { name: String, ref: String, inputRef: String }

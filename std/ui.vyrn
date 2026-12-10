@@ -259,7 +259,7 @@ fn uiAcceptNames(accept: String, ty: String) -> Bool {
 /// No q-value ranking: no client of this router separates the two by weight.
 export to "./ui" fn uiWantsData(req: Request) -> Bool {
     let accept = match req.headers["accept"] {
-        Some(v) => v.toLower(),
+        Some(v) => v.toAsciiLower(),
         None => "",
     }
     return uiAcceptNames(accept, "application/json") && uiAcceptNames(accept, "text/html") == false
