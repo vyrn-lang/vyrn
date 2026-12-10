@@ -719,7 +719,7 @@ examples/map.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapdemo.vyrn	look	yes	no, `m` is Map<String, Int64>, not an integer, Bool or a read array of one
 examples/mapdemo.vyrn	total	yes	no, its effect set is alloc
 examples/mapdemo.vyrn	report	yes	no, its effect set is alloc, write-output
-examples/mapdemo.vyrn	main	no, it calls `derive$json$jsonEncoders$t4986ea0126622a62`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/mapdemo.vyrn	main	no, it calls `derive$json$jsonEncoders$t9ae9f9b00afc4d03`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/mapdemo.vyrn	where$pCount	yes	yes, emulated Int64
 examples/mapdemo.vyrn	where$cCount	no, it calls `panic`	no, its effect set is trap
 examples/mapfor.vyrn	main	yes	no, its effect set is alloc, write-output
