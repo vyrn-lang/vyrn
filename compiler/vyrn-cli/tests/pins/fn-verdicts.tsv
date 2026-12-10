@@ -1470,7 +1470,7 @@ examples/validation.vyrn	translateDe	yes	no, its effect set is alloc
 examples/validation.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/vlog.vyrn	parseLevel	yes	no, its effect set is alloc
 examples/vlog.vyrn	levelName	yes	no, `l` is Level, not an integer, Bool or a read array of one
-examples/vlog.vyrn	hms	no, it calls `String.padStart`, which is not trap-free	no, its effect set is alloc, trap
+examples/vlog.vyrn	hms	yes	no, its effect set is alloc
 examples/vlog.vyrn	humanizeDuration	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
 examples/vlog.vyrn	decodeLine	no, it calls `derive$jsondec$jsonDecoders$t95b53cb0efef827d`, which is not trap-free	no, its effect set is alloc
 examples/vlog.vyrn	readStdinLines	yes	no, its effect set is alloc, read-input
@@ -1480,11 +1480,11 @@ examples/vlog.vyrn	countOf	yes	no, `m` is Map<String, Int64>, not an integer, Bo
 examples/vlog.vyrn	levelsOf	yes	no, its effect set is alloc
 examples/vlog.vyrn	matchesLevel	yes	no, its effect set is alloc
 examples/vlog.vyrn	cmdCount	yes	no, its effect set is alloc, write-output
-examples/vlog.vyrn	cmdFmt	no, it calls `hms`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/vlog.vyrn	cmdFmt	yes	no, its effect set is alloc, write-output
 examples/vlog.vyrn	cmdTail	no, it keeps an index check	no, its effect set is write-output
 examples/vlog.vyrn	cmdFilter	no, it calls `opt`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/vlog.vyrn	cmdStats	no, it calls `humanizeDuration`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/vlog.vyrn	cmdOverview	no, it calls `cmdFmt`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/vlog.vyrn	cmdOverview	no, it calls `cmdStats`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/vlog.vyrn	usage	yes	no, its effect set is write-output
 examples/vlog.vyrn	loadLines	no, it calls `opt`, which is not trap-free	no, its effect set is alloc, read-input, fs-read, trap
 examples/vlog.vyrn	main	no, it calls `opt`, which is not trap-free	no, its effect set is alloc, read-input, write-output, fs-read, args, trap
@@ -1542,31 +1542,31 @@ site/app/bench.vyrn	loadCells	no, it keeps an index check	no, its effect set is 
 site/app/bench.vyrn	cellOf	no, it calls `loadCells`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	p50Of	no, it calls `cellOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	tenthsText	yes	no, its effect set is alloc
-site/app/bench.vyrn	hundredthsText	no, it calls `String.padStart`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	hundredthsText	yes	no, its effect set is alloc
 site/app/bench.vyrn	msOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	wholeOf	yes	no, its effect set is alloc
-site/app/bench.vyrn	secsOf	no, it calls `hundredthsText`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	secsOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	memOf	no, it calls `grouped`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	sizeOf	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	hundredths	yes	yes, emulated Int64
-site/app/bench.vyrn	ratioText	no, it calls `hundredthsText`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	ratioText	yes	no, its effect set is alloc
 site/app/bench.vyrn	grouped	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	ratioOf	no, it calls `p50Of`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	atLeast0	yes	yes, emulated Int64
 site/app/bench.vyrn	totalOf	yes	no, `c` is Measure, not an integer, Bool or a read array of one
 site/app/bench.vyrn	endOf	yes	no, `c` is Measure, not an integer, Bool or a read array of one
 site/app/bench.vyrn	shareOf	yes	no, its effect set is alloc
-site/app/bench.vyrn	thousandthsText	no, it calls `String.padStart`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	thousandthsText	yes	no, its effect set is alloc
 site/app/bench.vyrn	buildOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	lanesFor	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	summed	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	frontLanes	no, it calls `summed`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	seriesOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	lanesOf	no, it keeps an index check	no, its effect set is alloc, trap
-site/app/bench.vyrn	fullGroups	no, it calls `ratioText`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	fullGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	frontGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	srcHref	yes	no, its effect set is alloc
-site/app/bench.vyrn	nativeVsRust	no, it calls `ratioText`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	nativeVsRust	no, it calls `ratioOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	axisPanels	no, it calls `programs`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	listAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	sparkOf	no, it keeps a division check	no, its effect set is alloc, fs-read, module-state, trap
@@ -1912,7 +1912,7 @@ site/guide/hello.vyrn	demo	yes	no, the result is String, not an integer, Bool or
 site/guide/html.vyrn	row	yes	no, its effect set is alloc
 site/guide/html.vyrn	view	yes	no, its effect set is alloc
 site/guide/html.vyrn	demo	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/imports.vyrn	demo	no, it calls `String.padStart`, which is not trap-free	no, its effect set is alloc, trap
+site/guide/imports.vyrn	demo	yes	no, its effect set is alloc
 site/guide/lambdas.vyrn	double	yes	yes, emulated Int64
 site/guide/lambdas.vyrn	demo	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
 site/guide/maps.vyrn	score	yes	no, its effect set is alloc
@@ -1960,7 +1960,7 @@ std/bench.vyrn	pad2__from0	yes	no, its effect set is alloc
 std/bench.vyrn	twoDecimals	yes	no, its effect set is alloc
 std/bench.vyrn	formatDuration	yes	no, its effect set is alloc
 std/bench.vyrn	benchMeasure	no, it calls a function value	no, its effect set is alloc, clock
-std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, its effect set is alloc, write-output, clock, trap
+std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, its effect set is alloc, write-output, clock
 std/bench.vyrn	benchJson	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 std/cli.vyrn	cliIssueOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliOptAt	yes	no, `opts` is Array<CliOpt>, not an integer, Bool or a read array of one
@@ -1986,7 +1986,7 @@ std/cli.vyrn	cliPlansOf	no, it keeps an index check	no, its effect set is alloc,
 std/cli.vyrn	cliDeclaresHelp	yes	no, `plans` is Array<CliPlan>, not an integer, Bool or a read array of one
 std/cli.vyrn	cliHelpLeft	yes	no, its effect set is alloc
 std/cli.vyrn	cliHelpRight	yes	no, its effect set is alloc
-std/cli.vyrn	cliHelpText	no, it calls `String.padEnd`, which is not trap-free	no, its effect set is alloc, trap
+std/cli.vyrn	cliHelpText	yes	no, its effect set is alloc
 std/cli.vyrn	cliEmitHelp	yes	no, its effect set is gen-only
 std/cli.vyrn	cliOptRow	yes	no, its effect set is gen-only
 std/cli.vyrn	cliEmitSpec	yes	no, its effect set is alloc, gen-only
@@ -2296,9 +2296,9 @@ std/http.vyrn	httpPayload	no, it calls `httpSingle`, which is not trap-free	no, 
 std/http.vyrn	httpScalar	no, it calls `httpPayload`, which is not trap-free	no, its effect set is alloc
 std/http.vyrn	httpText	yes	no, its effect set is alloc
 std/http.vyrn	httpFill	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	httpStamp	no, it calls `httpDate`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	httpDate	no, it keeps an index check	no, its effect set is alloc, trap
-std/http.vyrn	httpPad2	no, it calls `String.padStart`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpStamp	no, it calls `httpDate`, which is not trap-free	no, its effect set is alloc
+std/http.vyrn	httpDate	no, it keeps an index check	no, its effect set is alloc
+std/http.vyrn	httpPad2	yes	no, its effect set is alloc
 std/http.vyrn	httpMatch	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpIsUrl	no, it calls `httpPathOnly`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpPathOnly	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -3053,8 +3053,8 @@ std/strings.vyrn	String.trim	no, it calls `panic`	no, its effect set is alloc, t
 std/strings.vyrn	String.toLower	yes	no, its effect set is alloc
 std/strings.vyrn	String.toUpper	yes	no, its effect set is alloc
 std/strings.vyrn	String.replace	no, it calls `panic`	no, its effect set is alloc, trap
-std/strings.vyrn	String.padStart	no, it calls `panic`	no, its effect set is alloc, trap
-std/strings.vyrn	String.padEnd	no, it calls `panic`	no, its effect set is alloc, trap
+std/strings.vyrn	String.padStart	yes	no, its effect set is alloc
+std/strings.vyrn	String.padEnd	yes	no, its effect set is alloc
 std/strings.vyrn	String.editDistance	yes	no, its effect set is alloc
 std/strings.vyrn	String.charCount	yes	no, `self` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	skipTable	yes	no, its effect set is alloc

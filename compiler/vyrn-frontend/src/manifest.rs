@@ -813,8 +813,9 @@ pub fn profile_dir() -> PathBuf {
 
 /// This build's part of the generator cache: `<gen>/<build>/`, where
 /// `<build>` is 32 hex digits of the sha256 of
-/// [`crate::gen::compiler_identity`]. Every entry this build writes is keyed
-/// by its identity, so no other build reads it.
+/// [`crate::gen::compiler_identity`]. Every persisted entry, generator output
+/// and artifact lives under it, so no other build reads one, and no cache key
+/// repeats the identity.
 ///
 /// The first call of a process stamps the directory's [`BUILD_MARK`] when the
 /// mark is a day old or missing, and then removes each sibling build
@@ -827,7 +828,7 @@ pub fn gen_build_dir() -> &'static Path {
     DIR.get_or_init(|| {
         let root = gen_cache_dir();
         let id = crate::gen::compiler_identity();
-        let dir = root.join(&crate::hash::sha256_hex(id.as_bytes())[..32]);
+        let dir = build_dir(&root, &id);
         if age(&dir.join(BUILD_MARK)).is_none_or(|a| a > DAY) {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(dir.join(BUILD_MARK), id);
@@ -835,6 +836,11 @@ pub fn gen_build_dir() -> &'static Path {
         }
         dir
     })
+}
+
+/// The directory under the generator cache `root` of the build `id` names.
+fn build_dir(root: &Path, id: &str) -> PathBuf {
+    root.join(&crate::hash::sha256_hex(id.as_bytes())[..32])
 }
 
 /// The file whose modification time says when a build last ran.
@@ -1013,6 +1019,12 @@ pub fn write_blob(dir: &Path, sha: &str, bytes: &[u8]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::audience::{audience_of, Audience};
+
+    #[test]
+    fn two_compilers_do_not_share_a_cache_directory() {
+        let root = Path::new("gen");
+        assert_ne!(build_dir(root, "0.1.0:1:2"), build_dir(root, "0.1.0:1:3"));
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("vyrn-manifest-{name}-{}", std::process::id()));
