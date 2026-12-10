@@ -218,6 +218,25 @@ fn String.toAsciiUpper(self: String) -> String
 
 `self` with ASCII `a`-`z` uppercased and every other byte kept.
 
+## String.toAsciiUpperFirst
+
+```vyrn
+fn String.toAsciiUpperFirst(self: String) -> String
+```
+
+`self` with its first byte uppercased when it is ASCII `a`-`z`, for a
+name built from an identifier: `getBook` gives `GetBook`. A non-ASCII
+first letter stays as it is.
+
+## String.toAsciiLowerFirst
+
+```vyrn
+fn String.toAsciiLowerFirst(self: String) -> String
+```
+
+`self` with its first byte lowercased when it is ASCII `A`-`Z`:
+`ItemRow` gives `itemRow`. A non-ASCII first letter stays as it is.
+
 ## String.trimAscii
 
 ```vyrn
