@@ -1,0 +1,10 @@
+// `append` consumes the element it appends.
+import { append } from "std/arrays"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let s = "x"
+    let b = append(["a"], s)
+    print(s)
+    return b.length
+}

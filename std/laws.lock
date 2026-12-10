@@ -18,6 +18,8 @@ arrays	SmallArray.swapRemove	-> self.length == old(self.length) - 1	-> self == p
 arrays	SmallArray.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
 arrays	SmallArray.toArray
 arrays	ArrayN.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
+arrays	concat
+arrays	append
 assert	panic
 assert	assert
 assert	assertEq

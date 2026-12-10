@@ -804,6 +804,19 @@ fn census() -> Vec<Row> {
             "this group of stores into `c` ends after line 7 with `c.a` longer than `c.b`, which breaks the `where` rule of `Cols`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r125_an_inline_array_used_after_concat.vyrn",
+            "rule 1: `concat` moves both inline arrays into its result",
+            "`a` was moved here into `concat(..)`\nline 8: ... and `a` is used again here",
+            Kernel::Its,
+        ),
+        row(
+            "r126_an_element_used_after_append.vyrn",
+            "rule 1: `append` takes the element it appends",
+            "`s` is used here but was already consumed by `append(..)` on line 7\n  (a `consume` \
+             parameter takes ownership; the value can't be used afterward)",
+            Kernel::Its,
+        ),
     ]
 }
 

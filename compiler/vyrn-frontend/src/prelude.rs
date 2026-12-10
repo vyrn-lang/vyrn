@@ -11,8 +11,8 @@
 //! result type is one no signature spells.
 
 use crate::ast::{
-    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type,
-    TypeDecl, TypeParam,
+    Arg, Capability, Expr, Function, Head, Intrinsic, Norm, Param, Program, ProtocolDecl, Stmt,
+    Type, TypeDecl, TypeParam,
 };
 use crate::core::check::Flow;
 use crate::effects::Effect;
@@ -1449,6 +1449,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // A `Result`, because the bytes may not be UTF-8. Spelling it `String`
             // released the aggregate as a String buffer and crashed native code.
             op("text$stringFromBytes", Spec::Builds(Type::result(Str, Str))),
+            // `std/arrays`'s `concat`: the elements of both operands, moved
+            // bitwise into the result's slot. Neither operand is released.
+            op("concat", Spec::Builds(concat_ret())),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
             op("hostFetch", Spec::HostWait(Str)),
@@ -1486,6 +1489,16 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             ),
         ]
     })
+}
+
+/// `Array<T, N + M>`, the result `std/arrays` declares for `concat`.
+fn concat_ret() -> Type {
+    let n = Norm::param("N").add(&Norm::param("M"));
+    let t = Type::Param("T".into());
+    Type::App(
+        Head::Intrinsic(Intrinsic::ArrayN),
+        vec![Arg::Type(t), Arg::Const(n)],
+    )
 }
 
 /// The row of [`intrinsic_ops`] for the intrinsic `name`, by its linked name.
