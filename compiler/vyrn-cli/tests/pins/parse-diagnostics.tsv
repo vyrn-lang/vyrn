@@ -330,6 +330,7 @@ compiler/vyrn-cli/tests/check/accepts_array_operations.vyrn	0	cbf29ce484222325	2
 compiler/vyrn-cli/tests/check/accepts_associated_constant_arithmetic.vyrn	0	cbf29ce484222325	20	19	f065772cb7f9a329
 compiler/vyrn-cli/tests/check/accepts_associated_constant_in_a_type.vyrn	0	cbf29ce484222325	20	19	996260532eafdee8
 compiler/vyrn-cli/tests/check/accepts_associated_constant_members.vyrn	0	cbf29ce484222325	20	17	84d0a0791056ad45
+compiler/vyrn-cli/tests/check/accepts_associated_constant_read_in_a_body.vyrn	0	cbf29ce484222325	20	17	e7baf2fa578da78d
 compiler/vyrn-cli/tests/check/accepts_associated_constant_values.vyrn	0	cbf29ce484222325	20	18	ed41b424a5d8328d
 compiler/vyrn-cli/tests/check/accepts_bool_and_enum_const_kinds.vyrn	0	cbf29ce484222325	20	17	20bd6453a83c5bc5
 compiler/vyrn-cli/tests/check/accepts_const_arithmetic.vyrn	0	cbf29ce484222325	20	17	d11414eb7b855c92

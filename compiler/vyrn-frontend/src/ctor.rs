@@ -284,15 +284,16 @@ fn refine_kinds(program: &mut Program) {
         let mut sites = Sites {
             ty: &mut |t, _| applied(t, &named),
             args: Some(&mut |args| const_args(args, &named)),
+            value: None,
         };
         sites.function(f);
     }
 }
 
-/// Gives each function that writes `B.SIZE` as a type argument, where a
-/// protocol bounding its parameter `B` declares `let SIZE` of an integer
-/// type, a trailing const parameter named `B.SIZE` of that kind, and writes
-/// the argument as that constant. A call solves it from the impl that `B`'s
+/// Gives each function that writes `B.SIZE` in a type argument or a body,
+/// where a protocol bounding its parameter `B` declares `let SIZE` of an
+/// integer type, a trailing const parameter named `B.SIZE` of that kind,
+/// and writes the use as that constant. A call solves it from the impl that `B`'s
 /// solution has ([`crate::types::Impls::assoc_const`]).
 fn assoc_params(program: &mut Program) {
     let protocols = &program.protocols;
@@ -310,9 +311,10 @@ fn assoc_params(program: &mut Program) {
                 .find_map(|p| p.consts.iter().find(|(c, _)| c == name));
             Some(Kind::of_type(&declared?.1)).filter(|k| k.int_type().is_some())
         };
-        let mut added: Vec<TypeParam> = Vec::new();
-        let mut add = |n: &String| {
+        let added: std::cell::RefCell<Vec<TypeParam>> = Default::default();
+        let add = |n: &String| {
             let Some(k) = kind(n) else { return false };
+            let mut added = added.borrow_mut();
             if !added.iter().any(|tp| tp.name == *n) {
                 let tp = TypeParam {
                     name: n.clone(),
@@ -342,10 +344,25 @@ fn assoc_params(program: &mut Program) {
                 }
             },
             args: None,
+            value: Some(&mut |e| {
+                let Expr::Field { expr, field, .. } = e else {
+                    return;
+                };
+                let Expr::Var { name, line, id } = &**expr else {
+                    return;
+                };
+                if !type_bounds.contains_key(name) {
+                    return;
+                }
+                let (n, line, id) = (format!("{name}.{field}"), *line, *id);
+                if add(&n) {
+                    *e = Expr::Var { name: n, line, id };
+                }
+            }),
         };
         sites.function(f);
         f.type_bounds = type_bounds;
-        f.type_params.extend(added);
+        f.type_params.extend(added.into_inner());
     }
 }
 
@@ -530,6 +547,7 @@ fn named_consts(program: &mut Program) {
                 }
             },
             args: Some(&mut |args| fold(args, &own)),
+            value: None,
         };
         sites.function(f);
     }
@@ -580,11 +598,13 @@ fn fill_defaults(program: &mut Program) {
 crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
 
 /// The hooks of a walk over written types: `ty` on each type and each part
-/// of it, with its line, and `args`, where set, on a call's type arguments
-/// before `ty` sees them.
+/// of it, with its line; `args`, where set, on a call's type arguments
+/// before `ty` sees them; and `value`, where set, on each expression before
+/// its parts.
 struct Sites<'f> {
     ty: &'f mut dyn FnMut(&mut Type, usize),
     args: Option<&'f mut dyn FnMut(&mut [Arg])>,
+    value: Option<&'f mut dyn FnMut(&mut Expr)>,
 }
 
 impl Sites<'_> {
@@ -629,6 +649,9 @@ impl TypeSites for Sites<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        if let Some(value) = &mut self.value {
+            value(e);
+        }
         if let Expr::Call {
             type_args, line, ..
         } = e
@@ -649,7 +672,11 @@ impl TypeSites for Sites<'_> {
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
-    let mut sites = Sites { ty: f, args: None };
+    let mut sites = Sites {
+        ty: f,
+        args: None,
+        value: None,
+    };
     let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);
     for d in &mut program.type_decls {
         walk(&mut d.base, d.line, &mut sites);
