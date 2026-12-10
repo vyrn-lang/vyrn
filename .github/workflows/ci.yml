@@ -9,7 +9,9 @@
 # requests: `test` and `checks` on ubuntu-latest, `base`, `corpus`,
 # `check-allocs` and `gen-engine`. The full tier (`test-full`, `checks-full`,
 # `wasmhash` and `fixtures` off Linux x86) needs it, and on a pull request or
-# a dispatch it is skipped when a quick job fails. On a push to main it runs
+# a dispatch it is skipped when a quick job fails. `corpus` is not a need: it
+# fails on every moved byte, which a feature moves on purpose and the lead
+# reads, so it must not skip the platforms that gate the merge. On a push to main it runs
 # whatever the quick tier says, so main reports every platform.
 #
 # CIRCLECI, since 2026-12-10, runs the heavy Linux x86 jobs on every pushed
@@ -264,7 +266,7 @@ jobs:
 
   test-full:
     name: tests (workspace) — ${{ matrix.os }}
-    needs: &quick [test, checks, base, corpus, check-allocs, gen-engine]
+    needs: &quick [test, checks, base, check-allocs, gen-engine]
     if: &after-quick ${{ !cancelled() && (github.event_name == 'push' || !contains(needs.*.result, 'failure')) }}
     runs-on: ${{ matrix.os }}
     strategy:
