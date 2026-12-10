@@ -8434,8 +8434,8 @@ fn fn_body_ref_names(f: &Function) -> Vec<(Cow<'_, str>, usize, &'static str)> {
         ns: &HashSet::new(),
         amb: None,
     };
-    let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
     if let Some(b) = f.body.written() {
+        let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
         body_block(b, &mut locals, &mut v);
     }
     v.out
