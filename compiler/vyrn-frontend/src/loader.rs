@@ -5713,10 +5713,10 @@ fn resolve_aliases(
     // Top-level decl names per module.
     let mut module_decls: HashMap<&str, HashSet<&str>> = HashMap::new();
     let (no_names, no_exports) = (HashSet::new(), HashSet::new());
-    // `all_names` only lets `rename_apart` mint a `__fromN` that no declaration
-    // and no binder spells, and most programs never rename, so it fills on
-    // first use.
-    let mut all_names: HashSet<String> = HashSet::new();
+    // The declarations and binders that spell a `__from`, which only a minted
+    // name may equal: `rename_apart` mints one no other name spells. Most
+    // programs never rename, so it fills on first use.
+    let mut minted: Option<HashSet<String>> = None;
     for m in modules.iter() {
         (module_decls.entry(&m.key).or_default()).extend(decls(&m.program).map(|d| d.name));
     }
@@ -5793,18 +5793,20 @@ fn resolve_aliases(
         if renames.get(target).is_some_and(|r| r.contains_key(name)) {
             return;
         }
-        if all_names.is_empty() {
-            for names in module_decls.values() {
-                all_names.extend(names.iter().map(|n| n.to_string()));
-            }
+        let minted = minted.get_or_insert_with(|| {
+            let decls = module_decls.values().flatten().copied();
+            let mut out: HashSet<String> = (decls.filter(|n| n.contains(MINTED)))
+                .map(str::to_string)
+                .collect();
             for m in modules.iter() {
-                bound_names(&m.program, &mut all_names);
+                bound_names(&m.program, &mut out);
             }
-        }
+            out
+        });
         let mut n = 0usize;
         let fresh = loop {
-            let cand = format!("{name}__from{n}");
-            if all_names.insert(cand.clone()) {
+            let cand = format!("{name}{MINTED}{n}");
+            if minted.insert(cand.clone()) {
                 break cand;
             }
             n += 1;
@@ -5851,8 +5853,8 @@ fn resolve_aliases(
                 }
             }
         }
-        // No `all_names` entry: `rename_apart` mints only `x__fromN`, which has
-        // no `$`, and touching `all_names` here would defeat its lazy fill.
+        // No `minted` entry: `rename_apart` mints only `x__fromN`, which has
+        // no `$`, and touching `minted` here would defeat its lazy fill.
         let into = foreign_renames.entry(key.clone()).or_default();
         for n in names {
             let linked = format!("{prefix}{n}");
@@ -6454,15 +6456,21 @@ fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut String)) {
 
 // The scope-aware descent over a body is `ast::body_scope_descent!`.
 
-/// Adds every name a body of `p` binds to `out`: parameters, `let`s, loop
-/// variables, pattern binders and lambda parameters. A renamed reference must
-/// not resolve to one of them.
+/// The infix of a name `rename_apart` mints in [`resolve_aliases`]:
+/// `{name}__from{n}`.
+const MINTED: &str = "__from";
+
+/// Adds every name a body of `p` binds that spells [`MINTED`] to `out`:
+/// parameters, `let`s, loop variables, pattern binders and lambda parameters.
+/// A renamed reference must not resolve to one of them.
 fn bound_names(p: &Program, out: &mut HashSet<String>) {
     struct Binders<'a>(&'a mut HashSet<String>);
 
     impl BodyVisit<'_> for Binders<'_> {
         fn bind(&mut self, name: &str, _: usize, _: usize, _: LocalKind, _: Option<&Type>) {
-            self.0.insert(name.to_string());
+            if name.contains(MINTED) {
+                self.0.insert(name.to_string());
+            }
         }
     }
 
@@ -6471,7 +6479,8 @@ fn bound_names(p: &Program, out: &mut HashSet<String>) {
         .iter()
         .flat_map(|i| i.methods.iter().chain(&i.places));
     for f in p.functions.iter().chain(fns) {
-        out.extend(f.params.iter().map(|q| q.name.clone()));
+        let params = f.params.iter().filter(|q| q.name.contains(MINTED));
+        out.extend(params.map(|q| q.name.clone()));
         if let Some(b) = f.body.written() {
             body_block(b, &mut HashSet::new(), &mut Binders(out));
         }
