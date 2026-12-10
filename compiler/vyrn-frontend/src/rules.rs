@@ -164,7 +164,7 @@ impl IntoHole for crate::ast::Arg {
     fn hole(&self) -> Hole {
         match self {
             crate::ast::Arg::Type(t) => Hole::Type(t.clone()),
-            crate::ast::Arg::Const(n) => Hole::Text(n.to_string()),
+            a => Hole::Text(a.to_string()),
         }
     }
 }
@@ -260,6 +260,15 @@ rules! {
     ImplMissesAssociatedType { protocol, ty, name }
         "`impl {protocol} for {ty}` does not bind the associated type `{name}`: \
         add `type {name} = ..` (protocol `{protocol}` declares it)";
+    AssocConstNotInteger { name, ty }
+        "`let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`";
+    AssocConstType { protocol, name, want, got }
+        "`let {name}` has type `{got}`, and protocol `{protocol}` declares `{want}`";
+    AssocConstMissing { protocol, ty, name }
+        "`impl {protocol} for {ty}` does not bind `let {name}`";
+    ImplBindsUndeclaredConst { protocol, ty, name }
+        "`impl {protocol} for {ty}` binds `let {name}`, which protocol `{protocol}` \
+        does not declare";
     ImplBindsUndeclaredType { protocol, ty, name }
         "`impl {protocol} for {ty}` binds `type {name}`, which protocol `{protocol}` \
         does not declare";
@@ -390,6 +399,8 @@ rules! {
     ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
     KindNotInteger { tp, kind }
         "`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause";
+    ConstVariantValue { name }
+        "`{name}` is a variant constant, and a body reads only an integer or `Bool` constant";
     ConstUnequal { want, got }
         "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
     ConstOnlyUnderArithmetic { tp, name }

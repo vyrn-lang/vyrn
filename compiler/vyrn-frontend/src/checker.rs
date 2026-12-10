@@ -746,6 +746,47 @@ fn check_accum_inner(
                     ));
                 }
             }
+            let bound = |n: &String| imp.consts.iter().any(|(c, ..)| c == n);
+            for (name, _) in p.consts.iter().filter(|(n, _)| !bound(n)) {
+                let (protocol, ty) = (&imp.protocol, &imp.ty);
+                let at = imp.head_span();
+                out.push(cerr_at!(
+                    imp.line,
+                    at,
+                    AssocConstMissing,
+                    protocol,
+                    ty,
+                    name
+                ));
+            }
+            for (name, ty, e) in &imp.consts {
+                let declared = p.consts.iter().find(|(c, _)| c == name);
+                if let Some((_, want)) = declared.filter(|(_, want)| want != ty) {
+                    let protocol = &imp.protocol;
+                    out.push(cerr!(
+                        imp.line,
+                        AssocConstType,
+                        protocol,
+                        name,
+                        want,
+                        got = ty
+                    ));
+                } else if let Err(r) = crate::types::assoc_value(name, ty, e) {
+                    out.push(cerr!(imp.line; r));
+                }
+                if declared.is_none() {
+                    let (protocol, ty) = (&imp.protocol, &imp.ty);
+                    let at = imp.head_span();
+                    out.push(cerr_at!(
+                        imp.line,
+                        at,
+                        ImplBindsUndeclaredConst,
+                        protocol,
+                        ty,
+                        name
+                    ));
+                }
+            }
             for name in &imp.assoc {
                 if !declared.contains(name) {
                     out.push(cerr_at!(
@@ -1963,6 +2004,14 @@ impl Frame {
     }
 }
 
+/// The kind of `tp` as a sentence names it: an enum kind names its enum.
+fn kind_text(tp: &TypeParam) -> String {
+    match (tp.kind, &tp.refined) {
+        (Kind::Enum, Some(e)) => format!("a variant of `{e}`"),
+        (k, _) => k.to_string(),
+    }
+}
+
 /// The const parameters of `type_params`.
 fn consts_of(type_params: &[TypeParam]) -> Vec<TypeParam> {
     let consts = type_params.iter().filter(|tp| tp.kind != Kind::Type);
@@ -2134,7 +2183,7 @@ impl<'a> Checker<'a> {
             .map(|(tp, (p, f))| {
                 let fresh = match tp.kind {
                     Kind::Type => Arg::Type(Type::Param(f.clone())),
-                    Kind::Const { .. } => Arg::Const(Norm::param(f.clone())),
+                    _ => Arg::Const(Norm::param(f.clone())),
                 };
                 (p.clone(), fresh)
             })
@@ -2515,6 +2564,7 @@ impl<'a> Checker<'a> {
         match arg {
             Arg::Type(ty) => !self.open_params(ty).is_empty(),
             Arg::Const(n) => self.open_const(n),
+            Arg::Bool(_) | Arg::Variant(..) => false,
         }
     }
 
@@ -2991,28 +3041,38 @@ impl<'a> Checker<'a> {
         a: &Arg,
         line: usize,
     ) -> Result<(), Diagnostic> {
-        let want = tp.kind;
-        let got = match a {
-            Arg::Type(_) => Kind::Type,
+        let refuse = |got: String| {
+            let want = kind_text(tp);
+            Err(cerr!(line, KindMismatch, name, i = i + 1, got, want))
+        };
+        let same = |k: Kind, refined: Option<&str>| {
+            k == tp.kind && (k != Kind::Enum || refined == tp.refined.as_deref())
+        };
+        match a {
+            Arg::Type(_) if tp.kind == Kind::Type => Ok(()),
+            Arg::Bool(_) if tp.kind == Kind::Bool => Ok(()),
+            Arg::Variant(e, _) if same(Kind::Enum, Some(e)) => Ok(()),
+            Arg::Type(_) => refuse(Kind::Type.to_string()),
+            Arg::Bool(_) => refuse(Kind::Bool.to_string()),
+            Arg::Variant(e, _) => refuse(format!("a variant of `{e}`")),
             Arg::Const(n) => match n.as_param() {
                 // A renamed-apart parameter of a callee is solved, not scoped.
-                Some(p) => match self.const_kind(p) {
-                    Some(k) => k,
-                    None => return Ok(()),
-                },
-                None if want == Kind::Type => {
-                    let got = "a constant";
-                    return Err(cerr!(line, KindMismatch, name, i = i + 1, got, want));
+                Some(p) => {
+                    let got = {
+                        let frame = self.frame.borrow();
+                        let c = frame.consts.iter().find(|c| c.name == *p);
+                        c.filter(|c| !same(c.kind, c.refined.as_deref()))
+                            .map(kind_text)
+                    };
+                    got.map_or(Ok(()), refuse)
                 }
+                None if tp.kind == Kind::Type => refuse("a constant".to_string()),
+                None if tp.kind.int_type().is_none() => refuse("an integer constant".to_string()),
                 None => match self.check_const(n, tp, line)? {
-                    Some(k) => k,
-                    None => return Ok(()),
+                    Some(k) => refuse(k.to_string()),
+                    None => Ok(()),
                 },
             },
-        };
-        match got == want {
-            true => Ok(()),
-            false => Err(cerr!(line, KindMismatch, name, i = i + 1, got, want)),
         }
     }
 
@@ -4493,10 +4553,14 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(b.ty);
                 }
-                // A const parameter is an `Int64` value; each instance reads
-                // its constant.
-                if self.const_kind(name).is_some() {
-                    return Ok(Type::Int);
+                // An integer const parameter is an `Int64` value and a `Bool`
+                // one a `Bool`; each instance reads its constant.
+                if let Some(kind) = self.const_kind(name) {
+                    return match kind {
+                        Kind::Bool => Ok(Type::Bool),
+                        Kind::Enum => Err(cerr!(line, ConstVariantValue, name)),
+                        _ => Ok(Type::Int),
+                    };
                 }
                 if let Some(info) = self.resolve_variant(name) {
                     if !info.payload.is_empty() {
@@ -6792,7 +6856,7 @@ impl<'a> Checker<'a> {
                 let decl = CallDecl {
                     shown: shown.to_string(),
                     params: params.to_vec(),
-                    type_params: d.type_params.map_or(0, Vec::len),
+                    type_params: d.type_params.map_or(0, |tps| TypeParam::written(tps)),
                     recv: recv.is_some(),
                 };
                 *self.pending_call.borrow_mut() = Some(decl);
@@ -6815,7 +6879,7 @@ impl<'a> Checker<'a> {
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
-            if d.written.len() > type_params.len() {
+            if d.written.len() > TypeParam::written(type_params) {
                 return refused();
             }
             for (i, ((tp, (_, f)), a)) in type_params.iter().zip(&pairs).zip(d.written).enumerate()
@@ -6939,6 +7003,29 @@ impl<'a> Checker<'a> {
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst));
                 }
             }
+            // `B.SIZE` is the constant the impl of `B`'s solution binds. An
+            // argument that proposed another is held to it.
+            let mut moved = false;
+            for (tp, (_, f)) in type_params.iter().zip(&pairs) {
+                let Some((owner, name)) = tp.name.split_once('.') else {
+                    continue;
+                };
+                let solved =
+                    (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
+                let Some(Arg::Type(t)) = solved else { continue };
+                if let Some(Ok(v)) = self.impls.assoc_const(t, name) {
+                    let v = Arg::Const(Norm::lit(v));
+                    moved |= subst.get(f).is_some_and(|a| *a != v);
+                    subst.insert(f.clone(), v);
+                }
+            }
+            for (i, pty) in params.iter().enumerate().filter(|_| moved) {
+                if !matches!(pty, Type::Fn(..)) && !matches!(atys[i], Type::Err) {
+                    let mut solved = subst.clone();
+                    (self.unify(pty, &atys[i], &mut solved, line))
+                        .map_err(|d| argued(d, shown, i))?;
+                }
+            }
             let mut unfixed: Vec<&str> = Vec::new();
             for (tp, f) in (type_params.iter().zip(&pairs))
                 .filter(|(tp, _)| tp.kind == Kind::Type)
@@ -6953,9 +7040,13 @@ impl<'a> Checker<'a> {
             for (i, tp) in type_params.iter().enumerate() {
                 let Some(a) = solved.get(&tp.name) else {
                     // An argument already refused leaves its parameter open;
-                    // answer `Err` rather than a second sentence.
+                    // answer `Err` rather than a second sentence. `B.SIZE` is
+                    // open where `B`'s solution has no impl: the bound says so.
                     if atys.iter().any(|t| matches!(t, Type::Err)) {
                         return Ok(Type::Err);
+                    }
+                    if tp.name.contains('.') {
+                        continue;
                     }
                     let (tp, name) = (&tp.name, DeclName(shown));
                     if under_arithmetic(params.iter().chain([ret]), |q| q == pairs[i].1) {
@@ -7659,12 +7750,14 @@ impl<'a> Checker<'a> {
                                 (Arg::Type(p), Arg::Type(a)) => {
                                     self.unify_at(p, a, false, subst, line)?
                                 }
-                                (Arg::Const(p), Arg::Const(a))
-                                    if p.as_param().is_some() && self.open_const(p) =>
+                                (Arg::Const(p), a)
+                                    if !matches!(a, Arg::Type(_))
+                                        && p.as_param().is_some()
+                                        && self.open_const(p) =>
                                 {
                                     let Some(n) = p.as_param() else { continue };
                                     match subst.get(n) {
-                                        Some(Arg::Const(b)) if b == a => {}
+                                        Some(b) if b == a => {}
                                         Some(b) => {
                                             let t = crate::ast::written_param(n);
                                             return Err(cerr!(
@@ -7676,7 +7769,7 @@ impl<'a> Checker<'a> {
                                             ));
                                         }
                                         None => {
-                                            subst.insert(n.clone(), Arg::Const(a.clone()));
+                                            subst.insert(n.clone(), a.clone());
                                         }
                                     }
                                 }
@@ -7818,7 +7911,8 @@ impl<'a> Checker<'a> {
                 return Some(b.clone());
             }
         }
-        if scope.globals {
+        // A const parameter shadows module state of its name.
+        if scope.globals && self.const_kind(name).is_none() {
             return self.resolve_global(name);
         }
         None

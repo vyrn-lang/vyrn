@@ -21,22 +21,6 @@ import { importBlock, procImports } from "std/imports"
 import { reportHere, Severity } from "std/diag"
 import { assertEq } from "std/assert"
 
-/// Uppercases the first ASCII byte: `getBook` gives `onGetBook` and `connectDoneGetBook`.
-fn connectCapFirst(s: String) -> String {
-    let raw = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in raw {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 fn connectIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {
     for t in iface.types {
         if t.name == spelling {
@@ -103,7 +87,7 @@ gen fn connectValidateContract(iface: ModuleInterface) -> Option<Code> {
 /// One procedure's dispatcher: decode, call, encode. A decode failure is a 400
 /// `invalid_argument`; a `Unit` return is a 200 `{}`.
 gen fn connectDispatchFn(f: FnCode) -> Code {
-    let cap = connectCapFirst(f.info.name)
+    let cap = f.info.name.toAsciiUpperFirst()
     let handler = name("connectDispatch" + cap)
     let run = name("connectRun" + cap)
     let call = name(f.info.name)
@@ -157,7 +141,7 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
     let prefix = "/" + service + "."
     let mut body = vyrn""
     for f in m.functions {
-        let dispatch = name("connectDispatch" + connectCapFirst(f.info.name))
+        let dispatch = name("connectDispatch" + f.info.name.toAsciiUpperFirst())
         body = body + vyrn"""
             if req.path == \{prefix + f.info.name} {
                 if req.method != "POST" {
@@ -218,7 +202,7 @@ gen fn connectServerModule(m: ModuleCode, contract: String) -> Code {
 /// the Connect error's `details`, anything else is one `connect.transport` Issue
 /// (status 0 = unreachable).
 gen fn connectUnifyFn(f: FnCode) -> Code {
-    let unify = name("connectUnify" + connectCapFirst(f.info.name))
+    let unify = name("connectUnify" + f.info.name.toAsciiUpperFirst())
     let ok = match f.ret {
         Some(r) => vyrn"return fromJson<\{r}>(body)",
         None => vyrn"return Valid(true)",
@@ -247,7 +231,7 @@ gen fn connectUnifyFn(f: FnCode) -> Code {
 /// the `export extern fn` completion the host calls, which hands the unified
 /// reply to the user's `on<Proc>` handler.
 gen fn connectProcFns(f: FnCode, service: String) -> Code {
-    let cap = connectCapFirst(f.info.name)
+    let cap = f.info.name.toAsciiUpperFirst()
     let path = "/" + service + "." + f.info.name
     let stub = if f.params.length == 1 {
         vyrn"""
@@ -304,9 +288,4 @@ test "connectServiceName strips the path and the .vyrn suffix" {
     assertEq(connectServiceName("./contract"), "contract")
     assertEq(connectServiceName("std/shelf.vyrn"), "shelf")
     assertEq(connectServiceName("wire"), "wire")
-}
-
-test "connectCapFirst uppercases only the first ASCII byte" {
-    assertEq(connectCapFirst("getBook"), "GetBook")
-    assertEq(connectCapFirst("tagCounts"), "TagCounts")
 }

@@ -1,0 +1,26 @@
+// An impl's `N: Positive` is a `UInt32` constant whose clause holds, as a
+// function's is: the loop's invariant holds where it starts.
+type Positive = UInt32 where value >= 1
+
+type Ring<T, N: Positive> = { items: SmallArray<T, N>, head: Int64 }
+
+protocol Steps {
+    fn steps(self) -> Int64
+}
+
+impl<T, N: Positive> Steps for Ring<T, N> {
+    fn steps(self) -> Int64 {
+        let mut k = N
+        while k < 10 where k >= 1 {
+            k = k + 1
+        }
+        return k
+    }
+}
+
+fn main() -> Int64 {
+    let r: Ring<Int64, 4> = Ring { items: [], head: 0 }
+    let n = r.steps()
+    drop r
+    return n
+}

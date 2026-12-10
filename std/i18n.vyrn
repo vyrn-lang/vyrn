@@ -37,27 +37,12 @@ import * as mf from syntax("./i18n.syntax")
 import { assert, assertEq } from "std/assert"
 import { readFile, listDir } from "std/fs"
 
-gen fn upperFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// The PascalCase type-name base of a dotted key: `cart.items` -> `CartItems`.
 gen fn keyTypeBase(key: String) -> String {
     let segs = key.split(".")
     let mut out = ""
     for seg in segs {
-        out = out + upperFirst(seg)
+        out = out + seg.toAsciiUpperFirst()
     }
     return out
 }
@@ -71,23 +56,7 @@ gen fn keyFnName(key: String) -> String {
 /// `cart.items` -> `cartItems`, so `t.cartItems()` reads naturally. Emitted
 /// beside the prefixed name.
 gen fn keyPlainName(key: String) -> String {
-    return lowerFirst(keyTypeBase(key))
-}
-
-/// Lowercase the first ASCII byte of `s` (`AppTitle` -> `appTitle`).
-gen fn lowerFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'A' && b <= 'Z' {
-            out.push(b + 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
+    return keyTypeBase(key).toAsciiLowerFirst()
 }
 
 /// `key` with every regex metacharacter escaped, for a `value =~ "..."`
@@ -1090,10 +1059,10 @@ gen fn buildModule(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Ar
     let base = datas[0]
     let mut locales: Array<Code> = []
     for tag in tags {
-        locales.push(vyrn"\{name(upperFirst(tag))}")
+        locales.push(vyrn"\{name(tag.toAsciiUpperFirst())}")
     }
     let variants = join(locales, vyrn", ")
-    let first = name(upperFirst(tags[0]))
+    let first = name(tags[0].toAsciiUpperFirst())
     let mut keys: Array<String> = []
     for e in base.entries {
         keys.push(regexEscapeKey(e.key))
@@ -1160,7 +1129,7 @@ gen fn buildTransKey(base: LocaleData) -> Code {
 
 /// The type of select argument `arg` of `key`: `TStatusState`.
 gen fn selectType(key: String, arg: String) -> Name {
-    return name("T" + keyTypeBase(key) + upperFirst(arg))
+    return name("T" + keyTypeBase(key) + arg.toAsciiUpperFirst())
 }
 
 /// The parameters `count: Int64, name: String` of a key's arguments.
@@ -1208,9 +1177,9 @@ gen fn buildKeyFns(ki: Int64, tags: Array<String>, datas: Array<LocaleData>, msg
     let mut arms: Array<Code> = []
     let mut li = 0
     while li < tags.length {
-        let helper = name(keyFnName(key) + "__" + upperFirst(tags[li]))
+        let helper = name(keyFnName(key) + "__" + tags[li].toAsciiUpperFirst())
         helpers.push(buildLocaleFn(key, tags[li], msgs[li][entryIndex(datas[li], key)], args))
-        arms.push(vyrn"\{name(upperFirst(tags[li]))} => \{helper}(\{forward})")
+        arms.push(vyrn"\{name(tags[li].toAsciiUpperFirst())} => \{helper}(\{forward})")
         li = li + 1
     }
     let fns = join(helpers, vyrn"\n")
@@ -1232,7 +1201,7 @@ gen fn buildKeyFns(ki: Int64, tags: Array<String>, datas: Array<LocaleData>, msg
 /// The function of `key` in the locale `tag`: the message `m`, under the base
 /// locale's arguments `args`.
 gen fn buildLocaleFn(key: String, tag: String, m: Message, args: Array<Arg>) -> Code {
-    let helper = name(keyFnName(key) + "__" + upperFirst(tag))
+    let helper = name(keyFnName(key) + "__" + tag.toAsciiUpperFirst())
     let params = paramList(key, args)
     return vyrn"""
         fn \{helper}(\{params}) -> String {
@@ -1270,7 +1239,7 @@ gen fn buildT(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<M
             let mut li = 0
             while li < tags.length {
                 let text = msgs[li][entryIndex(datas[li], e.key)].text
-                arms.push(vyrn"\{name(upperFirst(tags[li]))} => \{text}")
+                arms.push(vyrn"\{name(tags[li].toAsciiUpperFirst())} => \{text}")
                 li = li + 1
             }
             let texts = join(arms, vyrn", ")

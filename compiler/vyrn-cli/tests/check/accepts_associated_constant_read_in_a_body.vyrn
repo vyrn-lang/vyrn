@@ -1,0 +1,28 @@
+// A body reads `B.SIZE` as an Int64, as it reads `N`: 32 for Aes, 16 for Des.
+import { print } from "std/io"
+
+protocol Block {
+    let SIZE: UInt32
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+}
+
+type Des = { key: Int64 }
+
+impl Block for Des {
+    let SIZE: UInt32 = 8
+}
+
+fn width<B: Block>(b: B) -> Int64 {
+    return B.SIZE * 2
+}
+
+fn main() -> Int64 {
+    print(width(Aes { key: 1 }))
+    print(width(Des { key: 2 }))
+    return 0
+}

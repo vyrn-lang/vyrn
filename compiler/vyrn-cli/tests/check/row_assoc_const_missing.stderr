@@ -1,0 +1,1 @@
+row_assoc_const_missing.vyrn:9:1: `impl Block for Aes` does not bind `let SIZE`

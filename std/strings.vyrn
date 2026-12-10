@@ -350,6 +350,75 @@ impl String {
         return caseMapped(self, true)
     }
 
+    /// `self` with ASCII `A`-`Z` lowercased and every other byte kept, for
+    /// protocol text that compares ASCII case-insensitively: an HTTP token, a
+    /// MIME type, a URL scheme. `toLower` would also map `\u{212a}` to `k`.
+    fn toAsciiLower(self) -> String {
+        let mut out: Array<UInt8> = []
+        let mut i = 0
+        while i < self.byteLength {
+            let c = self[i]
+            out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+            i = i + 1
+        }
+        return String.fromBytesOr(out, self)
+    }
+
+    /// `self` with ASCII `a`-`z` uppercased and every other byte kept.
+    fn toAsciiUpper(self) -> String {
+        let mut out: Array<UInt8> = []
+        let mut i = 0
+        while i < self.byteLength {
+            let c = self[i]
+            out.push(if c >= 'a' && c <= 'z' { c - 32 } else { c })
+            i = i + 1
+        }
+        return String.fromBytesOr(out, self)
+    }
+
+    /// `self` with its first byte uppercased when it is ASCII `a`-`z`, for a
+    /// name built from an identifier: `getBook` gives `GetBook`. A non-ASCII
+    /// first letter stays as it is.
+    fn toAsciiUpperFirst(self) -> String {
+        let mut out: Array<UInt8> = []
+        let mut i = 0
+        while i < self.byteLength {
+            let c = self[i]
+            out.push(if i == 0 && c >= 'a' && c <= 'z' { c - 32 } else { c })
+            i = i + 1
+        }
+        return String.fromBytesOr(out, self)
+    }
+
+    /// `self` with its first byte lowercased when it is ASCII `A`-`Z`:
+    /// `ItemRow` gives `itemRow`. A non-ASCII first letter stays as it is.
+    fn toAsciiLowerFirst(self) -> String {
+        let mut out: Array<UInt8> = []
+        let mut i = 0
+        while i < self.byteLength {
+            let c = self[i]
+            out.push(if i == 0 && c >= 'A' && c <= 'Z' { c + 32 } else { c })
+            i = i + 1
+        }
+        return String.fromBytesOr(out, self)
+    }
+
+    /// `self` with leading and trailing ASCII whitespace removed: space, tab,
+    /// LF, form feed and CR, the set of WHATWG Infra. Use it where a format
+    /// names these bytes, as HTTP and HTML do; `trim` also takes `\u{a0}`.
+    fn trimAscii(self) -> String {
+        let mut a = 0
+        let mut b = self.byteLength
+        while a < b && (self[a] == ' ' || (self[a] >= 9 && self[a] <= 13 && self[a] != 11)) {
+            a = a + 1
+        }
+        while b > a && (self[b - 1] == ' ' || (self[b - 1] >= 9 && self[b - 1] <= 13 && self[b - 1] != 11)) {
+            b = b - 1
+        }
+        // Each cut sits at an end or beside an ASCII byte, so `slice` answers `Ok`.
+        return self.slice(a, b) ?? ""
+    }
+
     /// Every non-overlapping occurrence of `from` in `self` replaced with `to`. An empty
     /// `from` returns `self` unchanged.
     fn replace(self, from: String, to: String) -> String {
@@ -1344,4 +1413,33 @@ test "trim and split take every White_Space scalar and nothing else" {
     assertEq(parts[2], "\u{1f600}")
     assertEq("".splitWhitespace().length, 0)
     assertEq("\u{a0} ".splitWhitespace().length, 0)
+}
+
+test "the ASCII case and trim methods touch ASCII bytes only" {
+    assertEq("".toAsciiLower(), "")
+    assertEq("".toAsciiUpper(), "")
+    assertEq("@AZ[`az{".toAsciiLower(), "@az[`az{")
+    assertEq("@AZ[`az{".toAsciiUpper(), "@AZ[`AZ{")
+    assertEq("Content-Type".toAsciiLower(), "content-type")
+    assertEq("\u{212a}I\u{130}\u{c9}".toAsciiLower(), "\u{212a}i\u{130}\u{c9}")
+    assertEq("i\u{131}\u{df}\u{e9}".toAsciiUpper(), "I\u{131}\u{df}\u{e9}")
+    assertEq("".trimAscii(), "")
+    assertEq(" \t\n\u{c}\r".trimAscii(), "")
+    assertEq(" \t x y\r\n".trimAscii(), "x y")
+    assertEq("\u{b}x\u{b}".trimAscii(), "\u{b}x\u{b}")
+    assertEq("\u{a0}x\u{3000}".trimAscii(), "\u{a0}x\u{3000}")
+    assertEq(" \u{e9} ".trimAscii(), "\u{e9}")
+}
+
+test "the ASCII first-letter methods change only an ASCII first letter" {
+    assertEq("".toAsciiUpperFirst(), "")
+    assertEq("".toAsciiLowerFirst(), "")
+    assertEq("getBook".toAsciiUpperFirst(), "GetBook")
+    assertEq("ItemRow".toAsciiLowerFirst(), "itemRow")
+    assertEq("aB".toAsciiUpperFirst(), "AB")
+    assertEq("Ab".toAsciiLowerFirst(), "ab")
+    assertEq("`{".toAsciiUpperFirst(), "`{")
+    assertEq("@[".toAsciiLowerFirst(), "@[")
+    assertEq("\u{e4}x".toAsciiUpperFirst(), "\u{e4}x")
+    assertEq("\u{c4}x".toAsciiLowerFirst(), "\u{c4}x")
 }

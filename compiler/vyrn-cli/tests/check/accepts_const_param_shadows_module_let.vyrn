@@ -1,0 +1,14 @@
+// A const parameter shadows a module let of its name, in a body as in a
+// type: width reads the 9 its argument carries, not the module's 4.
+let SIZE: UInt32 = 4
+
+fn width<SIZE: UInt32>(xs: SmallArray<Int64, SIZE>) -> Int64 {
+    return SIZE
+}
+
+fn main() -> Int64 {
+    let xs: SmallArray<Int64, 9> = []
+    let n = width(xs)
+    drop xs
+    return n
+}
