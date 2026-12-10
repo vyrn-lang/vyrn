@@ -322,6 +322,7 @@ compiler/vyrn-cli/tests/check/a_write_drops_an_opaque_predicate.vyrn	0	cbf29ce48
 compiler/vyrn-cli/tests/check/a_write_in_a_loop_breaks_an_opaque_invariant.vyrn	0	cbf29ce484222325	20	17	eb66035f41d19b6d
 compiler/vyrn-cli/tests/check/accepts_array_operations.vyrn	0	cbf29ce484222325	20	17	24b0b4569615c298
 compiler/vyrn-cli/tests/check/accepts_const_arithmetic.vyrn	0	cbf29ce484222325	20	17	d11414eb7b855c92
+compiler/vyrn-cli/tests/check/accepts_const_param_shadows_module_let.vyrn	0	cbf29ce484222325	20	18	de6665e9ca965925
 compiler/vyrn-cli/tests/check/accepts_const_parameters.vyrn	0	cbf29ce484222325	20	18	8a459c408789f2f5
 compiler/vyrn-cli/tests/check/accepts_const_values.vyrn	0	cbf29ce484222325	20	17	e6080f5b5773c447
 compiler/vyrn-cli/tests/check/accepts_enum_and_match.vyrn	0	cbf29ce484222325	20	19	c797dd80de19b1ba

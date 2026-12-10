@@ -7808,7 +7808,8 @@ impl<'a> Checker<'a> {
                 return Some(b.clone());
             }
         }
-        if scope.globals {
+        // A const parameter shadows module state of its name.
+        if scope.globals && self.const_kind(name).is_none() {
             return self.resolve_global(name);
         }
         None
