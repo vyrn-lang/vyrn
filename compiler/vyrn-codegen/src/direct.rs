@@ -5648,18 +5648,23 @@ impl<'p> Fn_<'_, 'p> {
                 });
             }
             // A sign-bit flip, not `splat(0.0) - v`, so a zero keeps its sign.
-            (UnOp::Neg, None) if rt == Type::F32x4 => {
+            (UnOp::Neg, None) if rt == Type::F32X4 => {
                 b.ins(&Instruction::F32x4Neg);
             }
-            (UnOp::Neg, None) if rt == Type::F64x2 => {
+            (UnOp::Neg, None) if rt == Type::F64X2 => {
                 b.ins(&Instruction::F64x2Neg);
             }
             // Wraps: `-Int32.min` is `Int32.min`, as at scalar width.
-            (UnOp::Neg, None) if rt == Type::I32x4 => {
+            (UnOp::Neg, None) if rt == Type::I32X4 => {
                 b.ins(&Instruction::I32x4Neg);
             }
             // `v128.not` has no lane width, and a mask lane is all-ones or all-zeros.
-            (UnOp::BitNot, None) if matches!(rt, Type::Mask32x4 | Type::Mask64x2 | Type::I32x4) => {
+            (UnOp::BitNot, None)
+                if matches!(
+                    rt.intrinsic(),
+                    Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2 | Intrinsic::I32x4)
+                ) =>
+            {
                 b.ins(&Instruction::V128Not);
             }
             (UnOp::Not, _) if rt == Type::Bool => {
@@ -5734,7 +5739,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         // wasm's `f32x4.lt`..`ge` and `eq` are ordered (false on NaN) and `ne` is unordered,
         // the pairing scalar floats use.
-        if lt == Type::F32x4 {
+        if lt == Type::F32X4 {
             let mask = op.compare().is_some();
             b.ins(&match op {
                 BinOp::Add => Instruction::F32x4Add,
@@ -5749,9 +5754,9 @@ impl<'p> Fn_<'_, 'p> {
                 BinOp::NotEq => Instruction::F32x4Ne,
                 _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
             });
-            return Ok(if mask { Type::Mask32x4 } else { lt });
+            return Ok(if mask { Type::MASK32X4 } else { lt });
         }
-        if lt == Type::F64x2 {
+        if lt == Type::F64X2 {
             let mask = op.compare().is_some();
             b.ins(&match op {
                 BinOp::Add => Instruction::F64x2Add,
@@ -5766,11 +5771,14 @@ impl<'p> Fn_<'_, 'p> {
                 BinOp::NotEq => Instruction::F64x2Ne,
                 _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
             });
-            return Ok(if mask { Type::Mask64x2 } else { lt });
+            return Ok(if mask { Type::MASK64X2 } else { lt });
         }
         // Width-agnostic `v128` bit ops are exact on masks, because a mask lane is all-ones or
         // all-zeros.
-        if matches!(lt, Type::Mask32x4 | Type::Mask64x2) {
+        if matches!(
+            lt.intrinsic(),
+            Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2)
+        ) {
             b.ins(&match op {
                 BinOp::BitAnd => Instruction::V128And,
                 BinOp::BitOr => Instruction::V128Or,
@@ -5781,7 +5789,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         // No `Div`: wasm has no SIMD integer divide. Comparisons are signed, for the `Int32`
         // lane. Arithmetic wraps, as scalar `Int32` does.
-        if lt == Type::I32x4 {
+        if lt == Type::I32X4 {
             let mask = op.compare().is_some();
             b.ins(&match op {
                 BinOp::Add => Instruction::I32x4Add,
@@ -5798,7 +5806,7 @@ impl<'p> Fn_<'_, 'p> {
                 BinOp::BitXor => Instruction::V128Xor,
                 _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
             });
-            return Ok(if mask { Type::Mask32x4 } else { lt });
+            return Ok(if mask { Type::MASK32X4 } else { lt });
         }
         if matches!(lt, Type::Float | Type::Float32) {
             let wide = lt == Type::Float;
@@ -10212,11 +10220,11 @@ impl<'p> Fn_<'_, 'p> {
                 let wide = name == "F64x2";
                 let int = name == "I32x4";
                 let (vec, lane) = if int {
-                    (Type::I32x4, INT32)
+                    (Type::I32X4, INT32)
                 } else if wide {
-                    (Type::F64x2, Type::Float)
+                    (Type::F64X2, Type::Float)
                 } else {
-                    (Type::F32x4, Type::Float32)
+                    (Type::F32X4, Type::Float32)
                 };
                 b.ins(&Instruction::V128Const(0));
                 for i in 0..args.len() {
@@ -10236,23 +10244,24 @@ impl<'p> Fn_<'_, 'p> {
             "@lane" if args.len() == 2 => {
                 let vt = self.core_arg(m, b, name, args, 0, None, line)?;
                 let vt = self.cx.resolve(&vt);
-                let lanes = if matches!(vt, Type::F64x2 | Type::Mask64x2) {
-                    2
-                } else {
-                    4
-                };
+                let lanes =
+                    if matches!(vt.intrinsic(), Some(Intrinsic::F64x2 | Intrinsic::Mask64x2)) {
+                        2
+                    } else {
+                        4
+                    };
                 let Some(k) = core_lane(args, 1, lanes) else {
                     return internal("a lane index that is not a constant", line);
                 };
                 // A mask lane is all-ones or all-zeros and `Bool` must be 0 or 1, so
                 // two `eqz` normalise it. The wide mask's first `eqz` is `i64.eqz`.
-                if vt == Type::Mask64x2 {
+                if vt == Type::MASK64X2 {
                     b.ins(&Instruction::I64x2ExtractLane(k));
                     b.ins(&Instruction::I64Eqz);
                     b.ins(&Instruction::I32Eqz);
                     return Ok(Type::Bool);
                 }
-                if vt == Type::Mask32x4 {
+                if vt == Type::MASK32X4 {
                     b.ins(&Instruction::I32x4ExtractLane(k));
                     b.ins(&Instruction::I32Eqz);
                     b.ins(&Instruction::I32Eqz);
@@ -10260,11 +10269,11 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 // An `Int32` lane needs no normalising: `i32x4.extract_lane` is
                 // already the whole 32-bit value, and `Int32` rides an `i32`.
-                if vt == Type::I32x4 {
+                if vt == Type::I32X4 {
                     b.ins(&Instruction::I32x4ExtractLane(k));
                     return Ok(INT32);
                 }
-                if vt == Type::F64x2 {
+                if vt == Type::F64X2 {
                     b.ins(&Instruction::F64x2ExtractLane(k));
                     return Ok(Type::Float);
                 }
@@ -10275,8 +10284,8 @@ impl<'p> Fn_<'_, 'p> {
             "@replaceLane" if args.len() == 3 => {
                 let vt = self.core_arg(m, b, name, args, 0, None, line)?;
                 let vt = self.cx.resolve(&vt);
-                let int = vt == Type::I32x4;
-                let wide = vt == Type::F64x2;
+                let int = vt == Type::I32X4;
+                let wide = vt == Type::F64X2;
                 let Some(k) = core_lane(args, 1, if wide { 2 } else { 4 }) else {
                     return internal("a lane index that is not a constant", line);
                 };
@@ -10304,7 +10313,7 @@ impl<'p> Fn_<'_, 'p> {
             "@anyTrue" | "@allTrue" if args.len() == 1 => {
                 let mt = self.core_arg(m, b, name, args, 0, None, line)?;
                 let mt = self.cx.resolve(&mt);
-                let wide = mt == Type::Mask64x2;
+                let wide = mt == Type::MASK64X2;
                 b.ins(&if name == "@anyTrue" {
                     Instruction::V128AnyTrue
                 } else if wide {
@@ -10323,11 +10332,11 @@ impl<'p> Fn_<'_, 'p> {
             {
                 let span = span?;
                 let vec = if name.starts_with("@i32x4") {
-                    Type::I32x4
+                    Type::I32X4
                 } else if name.starts_with("@f64x2") {
-                    Type::F64x2
+                    Type::F64X2
                 } else {
-                    Type::F32x4
+                    Type::F32X4
                 };
                 let aty = self.core_arg(m, b, name, args, 0, None, line)?;
                 let w = self.walk(b, &aty, line)?;
@@ -11091,7 +11100,12 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
         ("byteLength", Type::Str)
             | (
                 "length",
-                Type::Array(_) | Type::App(Head::Intrinsic(_), _) | Type::Map(..)
+                Type::Array(_)
+                    | Type::App(
+                        Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray),
+                        _
+                    )
+                    | Type::Map(..)
             )
     )
     .then_some(Type::Int)
@@ -16589,11 +16603,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         match v {
             Val::Name(n) => {
                 let t = self.cx.resolve(&body.names[n.index()].ty);
-                core_scalar(&t)
-                    || matches!(
-                        t,
-                        Type::F32x4 | Type::I32x4 | Type::F64x2 | Type::Mask32x4 | Type::Mask64x2
-                    )
+                core_scalar(&t) || t.lanes().is_some()
             }
             Val::Lit(l) => !matches!(l, Lit::Opaque(_) | Lit::Str(_)),
         }
