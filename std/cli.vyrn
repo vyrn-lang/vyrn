@@ -238,22 +238,6 @@ fn cliKebab(name: String) -> String {
     return String.fromBytesOr(out, name)
 }
 
-/// Uppercase the first byte (ASCII), for the generated locals' names.
-fn cliCapFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    while i < ba.length {
-        if i == 0 && ba[i] >= 'a' && ba[i] <= 'z' {
-            out.push(ba[i] - 32)
-        } else {
-            out.push(ba[i])
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// The first character of a field name, ASCII-lowercased, as a short-flag letter.
 fn cliInitial(name: String) -> String {
     let ba = bytes(name)
@@ -589,7 +573,7 @@ gen fn cliEmitAccept(p: CliPlan, value: Name) -> Code {
     if p.named == "" {
         return cliStore(p, value)
     }
-    let ok = name("ok" + cliCapFirst(p.field))
+    let ok = name("ok" + p.field.toAsciiUpperFirst())
     let want = cliWant(p.named, p.base, p.bounds)
     return vyrn"""
         if let Some(\{ok}) = \{name(p.named)}?(\{value}) {
@@ -627,8 +611,8 @@ gen fn cliEmitField(p: CliPlan) -> Code {
     // Every local carries the field's name: two sibling `if let`s that bind one
     // name, the first moved into a validated construction, are refused as one
     // moved binding (a checker defect).
-    let text = name("text" + cliCapFirst(p.field))
-    let num = name("num" + cliCapFirst(p.field))
+    let text = name("text" + p.field.toAsciiUpperFirst())
+    let num = name("num" + p.field.toAsciiUpperFirst())
     let accept = if p.base == "Int64" {
         vyrn"""
             if let Some(\{num}) = Int64.parse(\{text}) {

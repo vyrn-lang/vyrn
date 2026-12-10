@@ -376,6 +376,33 @@ impl String {
         return String.fromBytesOr(out, self)
     }
 
+    /// `self` with its first byte uppercased when it is ASCII `a`-`z`, for a
+    /// name built from an identifier: `getBook` gives `GetBook`. A non-ASCII
+    /// first letter stays as it is.
+    fn toAsciiUpperFirst(self) -> String {
+        let mut out: Array<UInt8> = []
+        let mut i = 0
+        while i < self.byteLength {
+            let c = self[i]
+            out.push(if i == 0 && c >= 'a' && c <= 'z' { c - 32 } else { c })
+            i = i + 1
+        }
+        return String.fromBytesOr(out, self)
+    }
+
+    /// `self` with its first byte lowercased when it is ASCII `A`-`Z`:
+    /// `ItemRow` gives `itemRow`. A non-ASCII first letter stays as it is.
+    fn toAsciiLowerFirst(self) -> String {
+        let mut out: Array<UInt8> = []
+        let mut i = 0
+        while i < self.byteLength {
+            let c = self[i]
+            out.push(if i == 0 && c >= 'A' && c <= 'Z' { c + 32 } else { c })
+            i = i + 1
+        }
+        return String.fromBytesOr(out, self)
+    }
+
     /// `self` with leading and trailing ASCII whitespace removed: space, tab,
     /// LF, form feed and CR, the set of WHATWG Infra. Use it where a format
     /// names these bytes, as HTTP and HTML do; `trim` also takes `\u{a0}`.
@@ -1402,4 +1429,17 @@ test "the ASCII case and trim methods touch ASCII bytes only" {
     assertEq("\u{b}x\u{b}".trimAscii(), "\u{b}x\u{b}")
     assertEq("\u{a0}x\u{3000}".trimAscii(), "\u{a0}x\u{3000}")
     assertEq(" \u{e9} ".trimAscii(), "\u{e9}")
+}
+
+test "the ASCII first-letter methods change only an ASCII first letter" {
+    assertEq("".toAsciiUpperFirst(), "")
+    assertEq("".toAsciiLowerFirst(), "")
+    assertEq("getBook".toAsciiUpperFirst(), "GetBook")
+    assertEq("ItemRow".toAsciiLowerFirst(), "itemRow")
+    assertEq("aB".toAsciiUpperFirst(), "AB")
+    assertEq("Ab".toAsciiLowerFirst(), "ab")
+    assertEq("`{".toAsciiUpperFirst(), "`{")
+    assertEq("@[".toAsciiLowerFirst(), "@[")
+    assertEq("\u{e4}x".toAsciiUpperFirst(), "\u{e4}x")
+    assertEq("\u{c4}x".toAsciiLowerFirst(), "\u{c4}x")
 }
