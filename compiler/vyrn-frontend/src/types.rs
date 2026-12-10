@@ -1136,7 +1136,9 @@ pub fn mentions_param(ty: &Type) -> bool {
     let mut found = false;
     walk_type(ty, &mut |t| match t {
         Type::Param(_) => found = true,
-        Type::App(_, args) => found |= args.iter().any(|a| matches!(a, Arg::Const(Norm::Param(_)))),
+        Type::App(_, args) => {
+            found |= (args.iter()).any(|a| matches!(a, Arg::Const(n) if n.mentions_param()))
+        }
         _ => {}
     });
     found
@@ -1146,7 +1148,7 @@ pub fn mentions_param(ty: &Type) -> bool {
 pub fn arg_mentions_param(a: &Arg) -> bool {
     match a {
         Arg::Type(t) => mentions_param(t),
-        Arg::Const(n) => n.lit().is_none(),
+        Arg::Const(n) => n.mentions_param(),
     }
 }
 
@@ -1211,12 +1213,72 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
 pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
     match a {
         Arg::Type(t) => Arg::Type(substitute(t, subst)),
-        Arg::Const(Norm::Param(p)) => match subst.get(p) {
-            Some(Arg::Const(n)) => Arg::Const(n.clone()),
-            _ => a.clone(),
-        },
-        Arg::Const(n @ Norm::Lit(_)) => Arg::Const(n.clone()),
+        Arg::Const(n) if !n.mentions_param() => a.clone(),
+        Arg::Const(n) => Arg::Const(n.substitute(&|p| match subst.get(p) {
+            Some(Arg::Const(b)) => Some(b.clone()),
+            _ => None,
+        })),
     }
+}
+
+/// The refusal of the closed constant `n` as an argument of `tp`: outside
+/// the range of its kind, failing the `where` clause of its refined kind,
+/// past `i128`, or dividing by zero. `None` where it fits, or where it
+/// still names a parameter.
+pub fn const_fault(
+    n: &Norm,
+    tp: &crate::ast::TypeParam,
+    types: &dyn Decls,
+) -> Option<crate::rules::Rule> {
+    use crate::rules::rule;
+    let (kind, ty) = (tp.kind, tp.kind.int_type()?);
+    let refined = (tp.refined.as_ref()).and_then(|r| types.decl(r));
+    let tp = &tp.name;
+    match n.constant() {
+        Some(c) if kind.holds(c) => refined.and_then(|d| clause_fault(c, d)),
+        Some(_) => Some(rule!(ConstOutOfRange, arg = n, ty, tp)),
+        None if n.overflows() => Some(rule!(ConstOutOfRange, arg = n, ty, tp)),
+        None if n.mentions_param() => None,
+        None => Some(rule!(ConstDivZero, arg = n)),
+    }
+}
+
+/// The refusal of the constant `c` as a value of `d`, a refined integer
+/// type: its `where` clause is false of `c`, or consteval cannot decide it.
+fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
+    use crate::consteval::ConstVal;
+    use crate::rules::rule;
+    let pred = d.predicate.as_ref()?;
+    let cv = ConstVal::Int(i64::try_from(c).ok()?);
+    let env = HashMap::from([("value".to_string(), cv.clone())]);
+    let (name, said) = (&d.name, crate::checker::pred_summary(pred));
+    match crate::consteval::eval(pred, &env).and_then(ConstVal::as_bool) {
+        Some(true) => None,
+        Some(false) => Some(rule!(ConstFailsPredicate, cv, name, pred = said)),
+        None => Some(rule!(ConstUndecided, cv, name, pred = said)),
+    }
+}
+
+/// The first [`const_fault`] of a constant argument in `ty`: an instance's
+/// type, whose constants a substitution folded.
+pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
+    let mut fault = None;
+    walk_type(ty, &mut |t| {
+        let Type::App(head, args) = t else { return };
+        let params: &[crate::ast::TypeParam] = match head {
+            Head::Intrinsic(k) => k.params(),
+            Head::Decl(name) => match types.decl(name) {
+                Some(d) => &d.type_params,
+                None => return,
+            },
+        };
+        for (tp, a) in params.iter().zip(args) {
+            if let (None, Arg::Const(n)) = (&fault, a) {
+                fault = const_fault(n, tp, types);
+            }
+        }
+    });
+    fault
 }
 
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
@@ -1233,8 +1295,8 @@ pub fn written_params(ty: &Type) -> Option<Type> {
         Type::Param(n) => note(n, |w| Arg::Type(Type::Param(w))),
         Type::App(_, args) => {
             for a in args {
-                if let Arg::Const(Norm::Param(n)) = a {
-                    note(n, |w| Arg::Const(Norm::Param(w)));
+                if let Arg::Const(c) = a {
+                    c.each_param(&mut |n| note(n, |w| Arg::Const(Norm::param(w))));
                 }
             }
         }
@@ -2404,7 +2466,8 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                     for (p, a) in pa.iter().zip(aa) {
                         match (p, a) {
                             (Arg::Type(p), Arg::Type(a)) => solve_param(p, a, subst),
-                            (Arg::Const(Norm::Param(p)), Arg::Const(a)) if pn == an => {
+                            (Arg::Const(p), Arg::Const(a)) if pn == an => {
+                                let Some(p) = p.as_param() else { continue };
                                 subst
                                     .entry(p.clone())
                                     .or_insert_with(|| Arg::Const(a.clone()));

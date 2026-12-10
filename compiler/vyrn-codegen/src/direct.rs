@@ -61,7 +61,10 @@ fn unsupported<T>(what: &str, line: usize) -> Result<T, String> {
 /// [`Type::inline`] writes them.
 fn inline(args: &[TyArg], line: usize) -> Result<(&Type, usize), String> {
     match args {
-        [TyArg::Type(e), TyArg::Const(Norm::Lit(n))] => Ok((e, *n)),
+        [TyArg::Type(e), TyArg::Const(n)] => match n.size() {
+            Some(n) => Ok((e, n)),
+            None => internal("an intrinsic type whose length is no constant", line),
+        },
         _ => internal("an intrinsic type without its element and length", line),
     }
 }

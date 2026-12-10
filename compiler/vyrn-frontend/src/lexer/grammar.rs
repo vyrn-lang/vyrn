@@ -360,6 +360,8 @@ pub const CONTEXTUAL: &[&str] = &[
     "stderr",
     "stdout",
     "file",
+    "min",
+    "max",
     "Stream",
     "Task",
     "Array",

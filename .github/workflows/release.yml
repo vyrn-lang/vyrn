@@ -36,8 +36,11 @@ jobs:
     #
     # What this checks is the weakest thing that is still true: the tagged commit
     # has at least one COMPLETED, SUCCESSFUL run of the CI workflow. Not "the
-    # newest run", because a re-run after a flake is a legitimate green; not the
-    # combined status API, because that mixes in checks this repo does not own.
+    # newest run", because a re-run after a flake is a legitimate green.
+    #
+    # CircleCI runs four gates ci.yml does not (.circleci/config.yml) and
+    # reports them as commit statuses, so the commit's combined status must be
+    # success and must hold each of them: a missing context is not a pass.
     #
     # The escape hatch for a docs-only commit (ci.yml's `paths-ignore` means such
     # a commit has no run at all): re-run CI against it from the Actions tab —
@@ -57,6 +60,22 @@ jobs:
             echo "refusing to publish ${GITHUB_REF_NAME}: no successful CI run for $GITHUB_SHA." >&2
             echo "Run the CI workflow against this commit (Actions -> CI -> Run workflow)," >&2
             echo "or move the tag to a commit that has one." >&2
+            exit 1
+          fi
+      - name: The tagged commit must have green CircleCI statuses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          status=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status")
+          state=$(printf '%s' "$status" | jq -r .state)
+          echo "$GITHUB_SHA: combined status $state"
+          missing=
+          for job in judgments route wasmhash fixtures; do
+            printf '%s' "$status" | jq -e --arg c "ci/circleci: $job" 'any(.statuses[]; .context == $c and .state == "success")' > /dev/null || missing="$missing $job"
+          done
+          if [ "$state" != success ] || [ -n "$missing" ]; then
+            echo "refusing to publish ${GITHUB_REF_NAME}: CircleCI is not green for $GITHUB_SHA (missing or not green:${missing:- none})." >&2
             exit 1
           fi
 

@@ -754,17 +754,25 @@ impl<'a> Enc<'a> {
     }
 
     /// A type argument: a type, or a const under its own tag.
+    ///
+    /// # Panics
+    ///
+    /// On const arithmetic: only a generic signature holds it, and a generic
+    /// function has no stored row.
     fn arg(&mut self, a: &'a Arg) {
         match a {
             Arg::Type(t) => self.ty(t),
-            Arg::Const(Norm::Lit(n)) => {
-                self.u(CONST_INT);
-                self.u(*n);
-            }
-            Arg::Const(Norm::Param(p)) => {
-                self.u(CONST_PARAM);
-                self.s(p);
-            }
+            Arg::Const(n) => match (n.size(), n.as_param()) {
+                (Some(n), _) => {
+                    self.u(CONST_INT);
+                    self.u(n);
+                }
+                (_, Some(p)) => {
+                    self.u(CONST_PARAM);
+                    self.s(p);
+                }
+                _ => panic!("a stored row holds no const arithmetic: `{n}`"),
+            },
         }
     }
 
@@ -975,8 +983,8 @@ impl<'t> Dec<'t> {
 
     fn arg(&mut self) -> Option<Arg> {
         match self.u()? {
-            CONST_INT => Some(Arg::Const(Norm::Lit(self.u()?))),
-            CONST_PARAM => Some(Arg::Const(Norm::Param(self.s()?))),
+            CONST_INT => Some(Arg::Const(Norm::lit(self.u()? as i128))),
+            CONST_PARAM => Some(Arg::Const(Norm::param(self.s()?))),
             tag => self.tagged(tag).map(Arg::Type),
         }
     }

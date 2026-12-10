@@ -470,6 +470,25 @@ pub fn clauses<'f>(
     Ok(out)
 }
 
+/// The comparisons the `where` clause `e` of a refined integer type states
+/// of its `value`, over `Val::Name(Name(0))` ([`Atom::with`]): what a const
+/// parameter of that kind assumes. The error is the rule the checker
+/// refuses the clause with.
+pub fn value_atoms(
+    e: &Expr,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Vec<Atom>, crate::rules::Rule> {
+    let of = Of::Let {
+        name: "value",
+        ty: &Type::Int,
+        bounds: None,
+    };
+    let mut atoms = Vec::new();
+    conjuncts(of, e, decls, &mut atoms, &mut Rest::of(orders))?;
+    Ok(atoms)
+}
+
 /// Which fact a fact clause states of a sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Word {
