@@ -3,19 +3,14 @@
 ///
 /// Indices and lengths are byte offsets. A byte-wise scan is safe on UTF-8: a
 /// valid needle starts with an ASCII or a lead byte, so it cannot match at a
-/// continuation byte. The case and whitespace helpers are ASCII-only and pass
-/// other bytes through, so multi-byte text is never corrupted. Every
-/// `?? panic(...)` below cuts at an offset the function found by scanning
-/// `self`, at an ASCII byte or at a needle match, so it lies on a character
-/// boundary; `grep -n "?? panic"` lists these claims. `substring` can receive
-/// a bad range and says so.
+/// continuation byte. The case and whitespace methods walk scalars; `caseOf`
+/// holds the Unicode case tables. Every `?? panic(...)` below cuts at an
+/// offset the function found by scanning `self`, at an ASCII byte, a scalar's
+/// first byte or a needle match, so it lies on a character boundary;
+/// `grep -n "?? panic"` lists these claims. `substring` can receive a bad
+/// range and says so.
 import { decodeUtf8, showCps, stringFromBytes } from "std/text"
 import { panic, assertEq } from "std/assert"
-
-/// ASCII whitespace: space, tab, LF, CR.
-fn isAsciiSpace(b: UInt8) -> Bool {
-    return b == 32 || b == 9 || b == 10 || b == 13
-}
 
 /// The two ways a byte range fails to name a substring, each carrying the
 /// offset that failed.
@@ -299,83 +294,60 @@ impl String {
         return out
     }
 
-    /// Splits `self` on runs of ASCII whitespace, with no empty segments.
+    /// Splits `self` on runs of White_Space scalars, with no empty segments.
     fn splitWhitespace(self) -> Array<String> {
         let mut out: Array<String> = []
         let n = self.byteLength
         let mut i = 0
         while i < n {
-            while i < n && isAsciiSpace(self[i]) {
-                i = i + 1
-            }
-            let start = i
-            while i < n && !isAsciiSpace(self[i]) {
-                i = i + 1
+            let start = spaceRun(self, i, n, false)
+            i = start
+            while i < n && spaceRun(self, i, n, false) == i {
+                i = i + scalarAt(self, i) % 8
             }
             if i > start {
-                out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by ASCII spaces"))
+                out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by scalar starts"))
             }
         }
         return out
     }
 
-    /// `self` with leading ASCII whitespace removed.
+    /// `self` with leading White_Space scalars removed.
     fn trimStart(self) -> String {
-        let mut a = 0
-        while a < self.byteLength && isAsciiSpace(self[a]) {
-            a = a + 1
-        }
-        return self.slice(a, self.byteLength) ?? panic("trimStart: `a` walked past ASCII spaces only")
+        let a = spaceRun(self, 0, self.byteLength, false)
+        return self.slice(a, self.byteLength) ?? panic("trimStart: `a` is a scalar start")
     }
 
-    /// `self` with trailing ASCII whitespace removed.
+    /// `self` with trailing White_Space scalars removed.
     fn trimEnd(self) -> String {
-        let mut b = self.byteLength
-        while b > 0 && isAsciiSpace(self[b - 1]) {
-            b = b - 1
-        }
-        return self.slice(0, b) ?? panic("trimEnd: `b` walked back over ASCII spaces only")
+        let b = spaceRun(self, 0, self.byteLength, true)
+        return self.slice(0, b) ?? panic("trimEnd: `b` is a scalar start")
     }
 
-    /// `self` with leading and trailing ASCII whitespace removed.
+    /// `self` with leading and trailing White_Space scalars removed.
     fn trim(self) -> String {
-        let mut a = 0
-        let mut b = self.byteLength
-        while a < b && isAsciiSpace(self[a]) {
-            a = a + 1
-        }
-        while b > a && isAsciiSpace(self[b - 1]) {
-            b = b - 1
-        }
-        return self.slice(a, b) ?? panic("trim: `a` and `b` walked over ASCII spaces only")
+        let a = spaceRun(self, 0, self.byteLength, false)
+        let b = spaceRun(self, a, self.byteLength, true)
+        return self.slice(a, b) ?? panic("trim: `a` and `b` are scalar starts")
     }
 
-    /// `self` lowercased over ASCII `A`-`Z`.
+    /// `self` with every scalar replaced by its Unicode lowercase: the
+    /// unconditional mapping of SpecialCasing.txt, else the simple one of
+    /// UnicodeData.txt. No language's rule applies, so `I` becomes `i` and
+    /// `\u{130}` becomes `i` and U+0307. Of the conditional rules only
+    /// Final_Sigma applies, without its skip of case-ignorable scalars: a
+    /// capital sigma becomes final sigma when the scalar before it has case and
+    /// the scalar after it does not.
     fn toLower(self) -> String {
-        let b = bytes(self)
-        let mut out: Array<UInt8> = []
-        for c in b {
-            if c >= 65 && c <= 90 {
-                out.push(c + 32)
-            } else {
-                out.push(c)
-            }
-        }
-        return String.fromBytesOr(out, self)
+        return caseMapped(self, false)
     }
 
-    /// `self` uppercased over ASCII `a`-`z`.
+    /// `self` with every scalar replaced by its Unicode uppercase: the
+    /// unconditional mapping of SpecialCasing.txt, else the simple one of
+    /// UnicodeData.txt, so `\u{df}` becomes `SS`. No language's rule applies,
+    /// so `i` becomes `I`.
     fn toUpper(self) -> String {
-        let b = bytes(self)
-        let mut out: Array<UInt8> = []
-        for c in b {
-            if c >= 97 && c <= 122 {
-                out.push(c - 32)
-            } else {
-                out.push(c)
-            }
-        }
-        return String.fromBytesOr(out, self)
+        return caseMapped(self, true)
     }
 
     /// Every non-overlapping occurrence of `from` in `self` replaced with `to`. An empty
@@ -595,6 +567,645 @@ test "an empty needle occurs at an offset up to the length and nowhere past it" 
     assertEq(findSkipping("ab", "", 3, skipTable("", 2)) ?? 0 - 1, 0 - 1)
 }
 
+/// The scalar whose UTF-8 sequence starts at byte `i` of `s`, times 8, plus
+/// the sequence's length, 1 to 4. A byte outside `s` reads as 0.
+fn scalarAt(s: String, i: Int64) -> Int64 {
+    let n = s.byteLength
+    let b = if i >= 0 && i < n { Int64(s[i]) } else { 0 }
+    let w = if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+    let mut c = b & (if w == 1 { 127 } else if w == 2 { 31 } else if w == 3 { 15 } else { 7 })
+    let mut k = i + 1
+    while k < i + w {
+        c = c * 64 + ((if k >= 0 && k < n { Int64(s[k]) } else { 0 }) & 63)
+        k = k + 1
+    }
+    return c * 8 + w
+}
+
+/// The end of the White_Space run of `s` that starts at byte `a`, before
+/// `b`; with `back`, the start of the run that ends at byte `b`, after `a`.
+fn spaceRun(s: String, a: Int64, b: Int64, back: Bool) -> Int64 {
+    let n = s.byteLength
+    let mut i = a
+    let mut j = b
+    while i < j {
+        let mut k = if back { j - 1 } else { i }
+        while back && k > i && k < n && k >= 0 && (Int64(s[k]) & 192) == 128 {
+            k = k - 1
+        }
+        let x = scalarAt(s, k)
+        let c = x / 8
+        // PropList.txt's White_Space, unchanged since Unicode 6.3.
+        if !((c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) ||
+            c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288) {
+            break
+        }
+        if back {
+            j = k
+        } else {
+            i = k + x % 8
+        }
+    }
+    return if back { j } else { i }
+}
+
+/// The image of `c` under `toUpper` (`upper`) or `toLower`: a scalar, or,
+/// where a full record maps `c` to more than one, minus those scalars packed
+/// 21 bits each from the low end. A scalar has case where either direction
+/// moves it.
+fn caseOf(c: Int64, upper: Bool) -> Int64 {
+    // From here to "End of the case tables", scripts/ucd.py writes the tables.
+    // The Unicode Character Database 15.1.0, as Python 3.13.13's unicodedata compiles it.
+    // Run the script; do not edit.
+    //
+    // A case mapping is UnicodeData.txt's simple one, unless SpecialCasing.txt
+    // maps the scalar, with no condition, to more than one scalar. A table is a
+    // String literal, so it sits in the data segment and a lookup allocates
+    // nothing. A record is four fields and a newline, sorted by its first
+    // field. A field is the scalar 65536 plus its value, so each is four bytes
+    // of UTF-8. A full record is a scalar and the up to three scalars it maps
+    // to, the unused ones 0. A run record is the run's first scalar, its
+    // length, its stride (1 or 2) and the delta its scalars move by, plus
+    // 524288.
+    let upperFull = "\u{100DF}\u{10053}\u{10053}\u{10000}
+\u{10149}\u{102BC}\u{1004E}\u{10000}
+\u{101F0}\u{1004A}\u{1030C}\u{10000}
+\u{10390}\u{10399}\u{10308}\u{10301}
+\u{103B0}\u{103A5}\u{10308}\u{10301}
+\u{10587}\u{10535}\u{10552}\u{10000}
+\u{11E96}\u{10048}\u{10331}\u{10000}
+\u{11E97}\u{10054}\u{10308}\u{10000}
+\u{11E98}\u{10057}\u{1030A}\u{10000}
+\u{11E99}\u{10059}\u{1030A}\u{10000}
+\u{11E9A}\u{10041}\u{102BE}\u{10000}
+\u{11F50}\u{103A5}\u{10313}\u{10000}
+\u{11F52}\u{103A5}\u{10313}\u{10300}
+\u{11F54}\u{103A5}\u{10313}\u{10301}
+\u{11F56}\u{103A5}\u{10313}\u{10342}
+\u{11F80}\u{11F08}\u{10399}\u{10000}
+\u{11F81}\u{11F09}\u{10399}\u{10000}
+\u{11F82}\u{11F0A}\u{10399}\u{10000}
+\u{11F83}\u{11F0B}\u{10399}\u{10000}
+\u{11F84}\u{11F0C}\u{10399}\u{10000}
+\u{11F85}\u{11F0D}\u{10399}\u{10000}
+\u{11F86}\u{11F0E}\u{10399}\u{10000}
+\u{11F87}\u{11F0F}\u{10399}\u{10000}
+\u{11F88}\u{11F08}\u{10399}\u{10000}
+\u{11F89}\u{11F09}\u{10399}\u{10000}
+\u{11F8A}\u{11F0A}\u{10399}\u{10000}
+\u{11F8B}\u{11F0B}\u{10399}\u{10000}
+\u{11F8C}\u{11F0C}\u{10399}\u{10000}
+\u{11F8D}\u{11F0D}\u{10399}\u{10000}
+\u{11F8E}\u{11F0E}\u{10399}\u{10000}
+\u{11F8F}\u{11F0F}\u{10399}\u{10000}
+\u{11F90}\u{11F28}\u{10399}\u{10000}
+\u{11F91}\u{11F29}\u{10399}\u{10000}
+\u{11F92}\u{11F2A}\u{10399}\u{10000}
+\u{11F93}\u{11F2B}\u{10399}\u{10000}
+\u{11F94}\u{11F2C}\u{10399}\u{10000}
+\u{11F95}\u{11F2D}\u{10399}\u{10000}
+\u{11F96}\u{11F2E}\u{10399}\u{10000}
+\u{11F97}\u{11F2F}\u{10399}\u{10000}
+\u{11F98}\u{11F28}\u{10399}\u{10000}
+\u{11F99}\u{11F29}\u{10399}\u{10000}
+\u{11F9A}\u{11F2A}\u{10399}\u{10000}
+\u{11F9B}\u{11F2B}\u{10399}\u{10000}
+\u{11F9C}\u{11F2C}\u{10399}\u{10000}
+\u{11F9D}\u{11F2D}\u{10399}\u{10000}
+\u{11F9E}\u{11F2E}\u{10399}\u{10000}
+\u{11F9F}\u{11F2F}\u{10399}\u{10000}
+\u{11FA0}\u{11F68}\u{10399}\u{10000}
+\u{11FA1}\u{11F69}\u{10399}\u{10000}
+\u{11FA2}\u{11F6A}\u{10399}\u{10000}
+\u{11FA3}\u{11F6B}\u{10399}\u{10000}
+\u{11FA4}\u{11F6C}\u{10399}\u{10000}
+\u{11FA5}\u{11F6D}\u{10399}\u{10000}
+\u{11FA6}\u{11F6E}\u{10399}\u{10000}
+\u{11FA7}\u{11F6F}\u{10399}\u{10000}
+\u{11FA8}\u{11F68}\u{10399}\u{10000}
+\u{11FA9}\u{11F69}\u{10399}\u{10000}
+\u{11FAA}\u{11F6A}\u{10399}\u{10000}
+\u{11FAB}\u{11F6B}\u{10399}\u{10000}
+\u{11FAC}\u{11F6C}\u{10399}\u{10000}
+\u{11FAD}\u{11F6D}\u{10399}\u{10000}
+\u{11FAE}\u{11F6E}\u{10399}\u{10000}
+\u{11FAF}\u{11F6F}\u{10399}\u{10000}
+\u{11FB2}\u{11FBA}\u{10399}\u{10000}
+\u{11FB3}\u{10391}\u{10399}\u{10000}
+\u{11FB4}\u{10386}\u{10399}\u{10000}
+\u{11FB6}\u{10391}\u{10342}\u{10000}
+\u{11FB7}\u{10391}\u{10342}\u{10399}
+\u{11FBC}\u{10391}\u{10399}\u{10000}
+\u{11FC2}\u{11FCA}\u{10399}\u{10000}
+\u{11FC3}\u{10397}\u{10399}\u{10000}
+\u{11FC4}\u{10389}\u{10399}\u{10000}
+\u{11FC6}\u{10397}\u{10342}\u{10000}
+\u{11FC7}\u{10397}\u{10342}\u{10399}
+\u{11FCC}\u{10397}\u{10399}\u{10000}
+\u{11FD2}\u{10399}\u{10308}\u{10300}
+\u{11FD3}\u{10399}\u{10308}\u{10301}
+\u{11FD6}\u{10399}\u{10342}\u{10000}
+\u{11FD7}\u{10399}\u{10308}\u{10342}
+\u{11FE2}\u{103A5}\u{10308}\u{10300}
+\u{11FE3}\u{103A5}\u{10308}\u{10301}
+\u{11FE4}\u{103A1}\u{10313}\u{10000}
+\u{11FE6}\u{103A5}\u{10342}\u{10000}
+\u{11FE7}\u{103A5}\u{10308}\u{10342}
+\u{11FF2}\u{11FFA}\u{10399}\u{10000}
+\u{11FF3}\u{103A9}\u{10399}\u{10000}
+\u{11FF4}\u{1038F}\u{10399}\u{10000}
+\u{11FF6}\u{103A9}\u{10342}\u{10000}
+\u{11FF7}\u{103A9}\u{10342}\u{10399}
+\u{11FFC}\u{103A9}\u{10399}\u{10000}
+\u{1FB00}\u{10046}\u{10046}\u{10000}
+\u{1FB01}\u{10046}\u{10049}\u{10000}
+\u{1FB02}\u{10046}\u{1004C}\u{10000}
+\u{1FB03}\u{10046}\u{10046}\u{10049}
+\u{1FB04}\u{10046}\u{10046}\u{1004C}
+\u{1FB05}\u{10053}\u{10054}\u{10000}
+\u{1FB06}\u{10053}\u{10054}\u{10000}
+\u{1FB13}\u{10544}\u{10546}\u{10000}
+\u{1FB14}\u{10544}\u{10535}\u{10000}
+\u{1FB15}\u{10544}\u{1053B}\u{10000}
+\u{1FB16}\u{1054E}\u{10546}\u{10000}
+\u{1FB17}\u{10544}\u{1053D}\u{10000}
+"
+    let upperRuns = "\u{10061}\u{1001A}\u{10001}\u{8FFE0}
+\u{100B5}\u{10001}\u{10001}\u{902E7}
+\u{100E0}\u{10017}\u{10001}\u{8FFE0}
+\u{100F8}\u{10007}\u{10001}\u{8FFE0}
+\u{100FF}\u{10001}\u{10001}\u{90079}
+\u{10101}\u{10018}\u{10002}\u{8FFFF}
+\u{10131}\u{10001}\u{10001}\u{8FF18}
+\u{10133}\u{10003}\u{10002}\u{8FFFF}
+\u{1013A}\u{10008}\u{10002}\u{8FFFF}
+\u{1014B}\u{10017}\u{10002}\u{8FFFF}
+\u{1017A}\u{10003}\u{10002}\u{8FFFF}
+\u{1017F}\u{10001}\u{10001}\u{8FED4}
+\u{10180}\u{10001}\u{10001}\u{900C3}
+\u{10183}\u{10002}\u{10002}\u{8FFFF}
+\u{10188}\u{10001}\u{10001}\u{8FFFF}
+\u{1018C}\u{10001}\u{10001}\u{8FFFF}
+\u{10192}\u{10001}\u{10001}\u{8FFFF}
+\u{10195}\u{10001}\u{10001}\u{90061}
+\u{10199}\u{10001}\u{10001}\u{8FFFF}
+\u{1019A}\u{10001}\u{10001}\u{900A3}
+\u{1019E}\u{10001}\u{10001}\u{90082}
+\u{101A1}\u{10003}\u{10002}\u{8FFFF}
+\u{101A8}\u{10001}\u{10001}\u{8FFFF}
+\u{101AD}\u{10001}\u{10001}\u{8FFFF}
+\u{101B0}\u{10001}\u{10001}\u{8FFFF}
+\u{101B4}\u{10002}\u{10002}\u{8FFFF}
+\u{101B9}\u{10001}\u{10001}\u{8FFFF}
+\u{101BD}\u{10001}\u{10001}\u{8FFFF}
+\u{101BF}\u{10001}\u{10001}\u{90038}
+\u{101C5}\u{10001}\u{10001}\u{8FFFF}
+\u{101C6}\u{10001}\u{10001}\u{8FFFE}
+\u{101C8}\u{10001}\u{10001}\u{8FFFF}
+\u{101C9}\u{10001}\u{10001}\u{8FFFE}
+\u{101CB}\u{10001}\u{10001}\u{8FFFF}
+\u{101CC}\u{10001}\u{10001}\u{8FFFE}
+\u{101CE}\u{10008}\u{10002}\u{8FFFF}
+\u{101DD}\u{10001}\u{10001}\u{8FFB1}
+\u{101DF}\u{10009}\u{10002}\u{8FFFF}
+\u{101F2}\u{10001}\u{10001}\u{8FFFF}
+\u{101F3}\u{10001}\u{10001}\u{8FFFE}
+\u{101F5}\u{10001}\u{10001}\u{8FFFF}
+\u{101F9}\u{10014}\u{10002}\u{8FFFF}
+\u{10223}\u{10009}\u{10002}\u{8FFFF}
+\u{1023C}\u{10001}\u{10001}\u{8FFFF}
+\u{1023F}\u{10002}\u{10001}\u{92A3F}
+\u{10242}\u{10001}\u{10001}\u{8FFFF}
+\u{10247}\u{10005}\u{10002}\u{8FFFF}
+\u{10250}\u{10001}\u{10001}\u{92A1F}
+\u{10251}\u{10001}\u{10001}\u{92A1C}
+\u{10252}\u{10001}\u{10001}\u{92A1E}
+\u{10253}\u{10001}\u{10001}\u{8FF2E}
+\u{10254}\u{10001}\u{10001}\u{8FF32}
+\u{10256}\u{10002}\u{10001}\u{8FF33}
+\u{10259}\u{10001}\u{10001}\u{8FF36}
+\u{1025B}\u{10001}\u{10001}\u{8FF35}
+\u{1025C}\u{10001}\u{10001}\u{9A54F}
+\u{10260}\u{10001}\u{10001}\u{8FF33}
+\u{10261}\u{10001}\u{10001}\u{9A54B}
+\u{10263}\u{10001}\u{10001}\u{8FF31}
+\u{10265}\u{10001}\u{10001}\u{9A528}
+\u{10266}\u{10001}\u{10001}\u{9A544}
+\u{10268}\u{10001}\u{10001}\u{8FF2F}
+\u{10269}\u{10001}\u{10001}\u{8FF2D}
+\u{1026A}\u{10001}\u{10001}\u{9A544}
+\u{1026B}\u{10001}\u{10001}\u{929F7}
+\u{1026C}\u{10001}\u{10001}\u{9A541}
+\u{1026F}\u{10001}\u{10001}\u{8FF2D}
+\u{10271}\u{10001}\u{10001}\u{929FD}
+\u{10272}\u{10001}\u{10001}\u{8FF2B}
+\u{10275}\u{10001}\u{10001}\u{8FF2A}
+\u{1027D}\u{10001}\u{10001}\u{929E7}
+\u{10280}\u{10001}\u{10001}\u{8FF26}
+\u{10282}\u{10001}\u{10001}\u{9A543}
+\u{10283}\u{10001}\u{10001}\u{8FF26}
+\u{10287}\u{10001}\u{10001}\u{9A52A}
+\u{10288}\u{10001}\u{10001}\u{8FF26}
+\u{10289}\u{10001}\u{10001}\u{8FFBB}
+\u{1028A}\u{10002}\u{10001}\u{8FF27}
+\u{1028C}\u{10001}\u{10001}\u{8FFB9}
+\u{10292}\u{10001}\u{10001}\u{8FF25}
+\u{1029D}\u{10001}\u{10001}\u{9A515}
+\u{1029E}\u{10001}\u{10001}\u{9A512}
+\u{10345}\u{10001}\u{10001}\u{90054}
+\u{10371}\u{10002}\u{10002}\u{8FFFF}
+\u{10377}\u{10001}\u{10001}\u{8FFFF}
+\u{1037B}\u{10003}\u{10001}\u{90082}
+\u{103AC}\u{10001}\u{10001}\u{8FFDA}
+\u{103AD}\u{10003}\u{10001}\u{8FFDB}
+\u{103B1}\u{10011}\u{10001}\u{8FFE0}
+\u{103C2}\u{10001}\u{10001}\u{8FFE1}
+\u{103C3}\u{10009}\u{10001}\u{8FFE0}
+\u{103CC}\u{10001}\u{10001}\u{8FFC0}
+\u{103CD}\u{10002}\u{10001}\u{8FFC1}
+\u{103D0}\u{10001}\u{10001}\u{8FFC2}
+\u{103D1}\u{10001}\u{10001}\u{8FFC7}
+\u{103D5}\u{10001}\u{10001}\u{8FFD1}
+\u{103D6}\u{10001}\u{10001}\u{8FFCA}
+\u{103D7}\u{10001}\u{10001}\u{8FFF8}
+\u{103D9}\u{1000C}\u{10002}\u{8FFFF}
+\u{103F0}\u{10001}\u{10001}\u{8FFAA}
+\u{103F1}\u{10001}\u{10001}\u{8FFB0}
+\u{103F2}\u{10001}\u{10001}\u{90007}
+\u{103F3}\u{10001}\u{10001}\u{8FF8C}
+\u{103F5}\u{10001}\u{10001}\u{8FFA0}
+\u{103F8}\u{10001}\u{10001}\u{8FFFF}
+\u{103FB}\u{10001}\u{10001}\u{8FFFF}
+\u{10430}\u{10020}\u{10001}\u{8FFE0}
+\u{10450}\u{10010}\u{10001}\u{8FFB0}
+\u{10461}\u{10011}\u{10002}\u{8FFFF}
+\u{1048B}\u{1001B}\u{10002}\u{8FFFF}
+\u{104C2}\u{10007}\u{10002}\u{8FFFF}
+\u{104CF}\u{10001}\u{10001}\u{8FFF1}
+\u{104D1}\u{10030}\u{10002}\u{8FFFF}
+\u{10561}\u{10026}\u{10001}\u{8FFD0}
+\u{110D0}\u{1002B}\u{10001}\u{90BC0}
+\u{110FD}\u{10003}\u{10001}\u{90BC0}
+\u{113F8}\u{10006}\u{10001}\u{8FFF8}
+\u{11C80}\u{10001}\u{10001}\u{8E792}
+\u{11C81}\u{10001}\u{10001}\u{8E793}
+\u{11C82}\u{10001}\u{10001}\u{8E79C}
+\u{11C83}\u{10002}\u{10001}\u{8E79E}
+\u{11C85}\u{10001}\u{10001}\u{8E79D}
+\u{11C86}\u{10001}\u{10001}\u{8E7A4}
+\u{11C87}\u{10001}\u{10001}\u{8E7DB}
+\u{11C88}\u{10001}\u{10001}\u{989C2}
+\u{11D79}\u{10001}\u{10001}\u{98A04}
+\u{11D7D}\u{10001}\u{10001}\u{90EE6}
+\u{11D8E}\u{10001}\u{10001}\u{98A38}
+\u{11E01}\u{1004B}\u{10002}\u{8FFFF}
+\u{11E9B}\u{10001}\u{10001}\u{8FFC5}
+\u{11EA1}\u{10030}\u{10002}\u{8FFFF}
+\u{11F00}\u{10008}\u{10001}\u{90008}
+\u{11F10}\u{10006}\u{10001}\u{90008}
+\u{11F20}\u{10008}\u{10001}\u{90008}
+\u{11F30}\u{10008}\u{10001}\u{90008}
+\u{11F40}\u{10006}\u{10001}\u{90008}
+\u{11F51}\u{10004}\u{10002}\u{90008}
+\u{11F60}\u{10008}\u{10001}\u{90008}
+\u{11F70}\u{10002}\u{10001}\u{9004A}
+\u{11F72}\u{10004}\u{10001}\u{90056}
+\u{11F76}\u{10002}\u{10001}\u{90064}
+\u{11F78}\u{10002}\u{10001}\u{90080}
+\u{11F7A}\u{10002}\u{10001}\u{90070}
+\u{11F7C}\u{10002}\u{10001}\u{9007E}
+\u{11FB0}\u{10002}\u{10001}\u{90008}
+\u{11FBE}\u{10001}\u{10001}\u{8E3DB}
+\u{11FD0}\u{10002}\u{10001}\u{90008}
+\u{11FE0}\u{10002}\u{10001}\u{90008}
+\u{11FE5}\u{10001}\u{10001}\u{90007}
+\u{1214E}\u{10001}\u{10001}\u{8FFE4}
+\u{12170}\u{10010}\u{10001}\u{8FFF0}
+\u{12184}\u{10001}\u{10001}\u{8FFFF}
+\u{124D0}\u{1001A}\u{10001}\u{8FFE6}
+\u{12C30}\u{10030}\u{10001}\u{8FFD0}
+\u{12C61}\u{10001}\u{10001}\u{8FFFF}
+\u{12C65}\u{10001}\u{10001}\u{8D5D5}
+\u{12C66}\u{10001}\u{10001}\u{8D5D8}
+\u{12C68}\u{10003}\u{10002}\u{8FFFF}
+\u{12C73}\u{10001}\u{10001}\u{8FFFF}
+\u{12C76}\u{10001}\u{10001}\u{8FFFF}
+\u{12C81}\u{10032}\u{10002}\u{8FFFF}
+\u{12CEC}\u{10002}\u{10002}\u{8FFFF}
+\u{12CF3}\u{10001}\u{10001}\u{8FFFF}
+\u{12D00}\u{10026}\u{10001}\u{8E3A0}
+\u{12D27}\u{10001}\u{10001}\u{8E3A0}
+\u{12D2D}\u{10001}\u{10001}\u{8E3A0}
+\u{1A641}\u{10017}\u{10002}\u{8FFFF}
+\u{1A681}\u{1000E}\u{10002}\u{8FFFF}
+\u{1A723}\u{10007}\u{10002}\u{8FFFF}
+\u{1A733}\u{1001F}\u{10002}\u{8FFFF}
+\u{1A77A}\u{10002}\u{10002}\u{8FFFF}
+\u{1A77F}\u{10005}\u{10002}\u{8FFFF}
+\u{1A78C}\u{10001}\u{10001}\u{8FFFF}
+\u{1A791}\u{10002}\u{10002}\u{8FFFF}
+\u{1A794}\u{10001}\u{10001}\u{90030}
+\u{1A797}\u{1000A}\u{10002}\u{8FFFF}
+\u{1A7B5}\u{10008}\u{10002}\u{8FFFF}
+\u{1A7C8}\u{10002}\u{10002}\u{8FFFF}
+\u{1A7D1}\u{10001}\u{10001}\u{8FFFF}
+\u{1A7D7}\u{10002}\u{10002}\u{8FFFF}
+\u{1A7F6}\u{10001}\u{10001}\u{8FFFF}
+\u{1AB53}\u{10001}\u{10001}\u{8FC60}
+\u{1AB70}\u{10050}\u{10001}\u{86830}
+\u{1FF41}\u{1001A}\u{10001}\u{8FFE0}
+\u{20428}\u{10028}\u{10001}\u{8FFD8}
+\u{204D8}\u{10024}\u{10001}\u{8FFD8}
+\u{20597}\u{1000B}\u{10001}\u{8FFD9}
+\u{205A3}\u{1000F}\u{10001}\u{8FFD9}
+\u{205B3}\u{10007}\u{10001}\u{8FFD9}
+\u{205BB}\u{10002}\u{10001}\u{8FFD9}
+\u{20CC0}\u{10033}\u{10001}\u{8FFC0}
+\u{218C0}\u{10020}\u{10001}\u{8FFE0}
+\u{26E60}\u{10020}\u{10001}\u{8FFE0}
+\u{2E922}\u{10022}\u{10001}\u{8FFDE}
+"
+    let lowerFull = "\u{10130}\u{10069}\u{10307}\u{10000}
+"
+    let lowerRuns = "\u{10041}\u{1001A}\u{10001}\u{90020}
+\u{100C0}\u{10017}\u{10001}\u{90020}
+\u{100D8}\u{10007}\u{10001}\u{90020}
+\u{10100}\u{10018}\u{10002}\u{90001}
+\u{10132}\u{10003}\u{10002}\u{90001}
+\u{10139}\u{10008}\u{10002}\u{90001}
+\u{1014A}\u{10017}\u{10002}\u{90001}
+\u{10178}\u{10001}\u{10001}\u{8FF87}
+\u{10179}\u{10003}\u{10002}\u{90001}
+\u{10181}\u{10001}\u{10001}\u{900D2}
+\u{10182}\u{10002}\u{10002}\u{90001}
+\u{10186}\u{10001}\u{10001}\u{900CE}
+\u{10187}\u{10001}\u{10001}\u{90001}
+\u{10189}\u{10002}\u{10001}\u{900CD}
+\u{1018B}\u{10001}\u{10001}\u{90001}
+\u{1018E}\u{10001}\u{10001}\u{9004F}
+\u{1018F}\u{10001}\u{10001}\u{900CA}
+\u{10190}\u{10001}\u{10001}\u{900CB}
+\u{10191}\u{10001}\u{10001}\u{90001}
+\u{10193}\u{10001}\u{10001}\u{900CD}
+\u{10194}\u{10001}\u{10001}\u{900CF}
+\u{10196}\u{10001}\u{10001}\u{900D3}
+\u{10197}\u{10001}\u{10001}\u{900D1}
+\u{10198}\u{10001}\u{10001}\u{90001}
+\u{1019C}\u{10001}\u{10001}\u{900D3}
+\u{1019D}\u{10001}\u{10001}\u{900D5}
+\u{1019F}\u{10001}\u{10001}\u{900D6}
+\u{101A0}\u{10003}\u{10002}\u{90001}
+\u{101A6}\u{10001}\u{10001}\u{900DA}
+\u{101A7}\u{10001}\u{10001}\u{90001}
+\u{101A9}\u{10001}\u{10001}\u{900DA}
+\u{101AC}\u{10001}\u{10001}\u{90001}
+\u{101AE}\u{10001}\u{10001}\u{900DA}
+\u{101AF}\u{10001}\u{10001}\u{90001}
+\u{101B1}\u{10002}\u{10001}\u{900D9}
+\u{101B3}\u{10002}\u{10002}\u{90001}
+\u{101B7}\u{10001}\u{10001}\u{900DB}
+\u{101B8}\u{10001}\u{10001}\u{90001}
+\u{101BC}\u{10001}\u{10001}\u{90001}
+\u{101C4}\u{10001}\u{10001}\u{90002}
+\u{101C5}\u{10001}\u{10001}\u{90001}
+\u{101C7}\u{10001}\u{10001}\u{90002}
+\u{101C8}\u{10001}\u{10001}\u{90001}
+\u{101CA}\u{10001}\u{10001}\u{90002}
+\u{101CB}\u{10009}\u{10002}\u{90001}
+\u{101DE}\u{10009}\u{10002}\u{90001}
+\u{101F1}\u{10001}\u{10001}\u{90002}
+\u{101F2}\u{10002}\u{10002}\u{90001}
+\u{101F6}\u{10001}\u{10001}\u{8FF9F}
+\u{101F7}\u{10001}\u{10001}\u{8FFC8}
+\u{101F8}\u{10014}\u{10002}\u{90001}
+\u{10220}\u{10001}\u{10001}\u{8FF7E}
+\u{10222}\u{10009}\u{10002}\u{90001}
+\u{1023A}\u{10001}\u{10001}\u{92A2B}
+\u{1023B}\u{10001}\u{10001}\u{90001}
+\u{1023D}\u{10001}\u{10001}\u{8FF5D}
+\u{1023E}\u{10001}\u{10001}\u{92A28}
+\u{10241}\u{10001}\u{10001}\u{90001}
+\u{10243}\u{10001}\u{10001}\u{8FF3D}
+\u{10244}\u{10001}\u{10001}\u{90045}
+\u{10245}\u{10001}\u{10001}\u{90047}
+\u{10246}\u{10005}\u{10002}\u{90001}
+\u{10370}\u{10002}\u{10002}\u{90001}
+\u{10376}\u{10001}\u{10001}\u{90001}
+\u{1037F}\u{10001}\u{10001}\u{90074}
+\u{10386}\u{10001}\u{10001}\u{90026}
+\u{10388}\u{10003}\u{10001}\u{90025}
+\u{1038C}\u{10001}\u{10001}\u{90040}
+\u{1038E}\u{10002}\u{10001}\u{9003F}
+\u{10391}\u{10011}\u{10001}\u{90020}
+\u{103A3}\u{10009}\u{10001}\u{90020}
+\u{103CF}\u{10001}\u{10001}\u{90008}
+\u{103D8}\u{1000C}\u{10002}\u{90001}
+\u{103F4}\u{10001}\u{10001}\u{8FFC4}
+\u{103F7}\u{10001}\u{10001}\u{90001}
+\u{103F9}\u{10001}\u{10001}\u{8FFF9}
+\u{103FA}\u{10001}\u{10001}\u{90001}
+\u{103FD}\u{10003}\u{10001}\u{8FF7E}
+\u{10400}\u{10010}\u{10001}\u{90050}
+\u{10410}\u{10020}\u{10001}\u{90020}
+\u{10460}\u{10011}\u{10002}\u{90001}
+\u{1048A}\u{1001B}\u{10002}\u{90001}
+\u{104C0}\u{10001}\u{10001}\u{9000F}
+\u{104C1}\u{10007}\u{10002}\u{90001}
+\u{104D0}\u{10030}\u{10002}\u{90001}
+\u{10531}\u{10026}\u{10001}\u{90030}
+\u{110A0}\u{10026}\u{10001}\u{91C60}
+\u{110C7}\u{10001}\u{10001}\u{91C60}
+\u{110CD}\u{10001}\u{10001}\u{91C60}
+\u{113A0}\u{10050}\u{10001}\u{997D0}
+\u{113F0}\u{10006}\u{10001}\u{90008}
+\u{11C90}\u{1002B}\u{10001}\u{8F440}
+\u{11CBD}\u{10003}\u{10001}\u{8F440}
+\u{11E00}\u{1004B}\u{10002}\u{90001}
+\u{11E9E}\u{10001}\u{10001}\u{8E241}
+\u{11EA0}\u{10030}\u{10002}\u{90001}
+\u{11F08}\u{10008}\u{10001}\u{8FFF8}
+\u{11F18}\u{10006}\u{10001}\u{8FFF8}
+\u{11F28}\u{10008}\u{10001}\u{8FFF8}
+\u{11F38}\u{10008}\u{10001}\u{8FFF8}
+\u{11F48}\u{10006}\u{10001}\u{8FFF8}
+\u{11F59}\u{10004}\u{10002}\u{8FFF8}
+\u{11F68}\u{10008}\u{10001}\u{8FFF8}
+\u{11F88}\u{10008}\u{10001}\u{8FFF8}
+\u{11F98}\u{10008}\u{10001}\u{8FFF8}
+\u{11FA8}\u{10008}\u{10001}\u{8FFF8}
+\u{11FB8}\u{10002}\u{10001}\u{8FFF8}
+\u{11FBA}\u{10002}\u{10001}\u{8FFB6}
+\u{11FBC}\u{10001}\u{10001}\u{8FFF7}
+\u{11FC8}\u{10004}\u{10001}\u{8FFAA}
+\u{11FCC}\u{10001}\u{10001}\u{8FFF7}
+\u{11FD8}\u{10002}\u{10001}\u{8FFF8}
+\u{11FDA}\u{10002}\u{10001}\u{8FF9C}
+\u{11FE8}\u{10002}\u{10001}\u{8FFF8}
+\u{11FEA}\u{10002}\u{10001}\u{8FF90}
+\u{11FEC}\u{10001}\u{10001}\u{8FFF9}
+\u{11FF8}\u{10002}\u{10001}\u{8FF80}
+\u{11FFA}\u{10002}\u{10001}\u{8FF82}
+\u{11FFC}\u{10001}\u{10001}\u{8FFF7}
+\u{12126}\u{10001}\u{10001}\u{8E2A3}
+\u{1212A}\u{10001}\u{10001}\u{8DF41}
+\u{1212B}\u{10001}\u{10001}\u{8DFBA}
+\u{12132}\u{10001}\u{10001}\u{9001C}
+\u{12160}\u{10010}\u{10001}\u{90010}
+\u{12183}\u{10001}\u{10001}\u{90001}
+\u{124B6}\u{1001A}\u{10001}\u{9001A}
+\u{12C00}\u{10030}\u{10001}\u{90030}
+\u{12C60}\u{10001}\u{10001}\u{90001}
+\u{12C62}\u{10001}\u{10001}\u{8D609}
+\u{12C63}\u{10001}\u{10001}\u{8F11A}
+\u{12C64}\u{10001}\u{10001}\u{8D619}
+\u{12C67}\u{10003}\u{10002}\u{90001}
+\u{12C6D}\u{10001}\u{10001}\u{8D5E4}
+\u{12C6E}\u{10001}\u{10001}\u{8D603}
+\u{12C6F}\u{10001}\u{10001}\u{8D5E1}
+\u{12C70}\u{10001}\u{10001}\u{8D5E2}
+\u{12C72}\u{10001}\u{10001}\u{90001}
+\u{12C75}\u{10001}\u{10001}\u{90001}
+\u{12C7E}\u{10002}\u{10001}\u{8D5C1}
+\u{12C80}\u{10032}\u{10002}\u{90001}
+\u{12CEB}\u{10002}\u{10002}\u{90001}
+\u{12CF2}\u{10001}\u{10001}\u{90001}
+\u{1A640}\u{10017}\u{10002}\u{90001}
+\u{1A680}\u{1000E}\u{10002}\u{90001}
+\u{1A722}\u{10007}\u{10002}\u{90001}
+\u{1A732}\u{1001F}\u{10002}\u{90001}
+\u{1A779}\u{10002}\u{10002}\u{90001}
+\u{1A77D}\u{10001}\u{10001}\u{875FC}
+\u{1A77E}\u{10005}\u{10002}\u{90001}
+\u{1A78B}\u{10001}\u{10001}\u{90001}
+\u{1A78D}\u{10001}\u{10001}\u{85AD8}
+\u{1A790}\u{10002}\u{10002}\u{90001}
+\u{1A796}\u{1000A}\u{10002}\u{90001}
+\u{1A7AA}\u{10001}\u{10001}\u{85ABC}
+\u{1A7AB}\u{10001}\u{10001}\u{85AB1}
+\u{1A7AC}\u{10001}\u{10001}\u{85AB5}
+\u{1A7AD}\u{10001}\u{10001}\u{85ABF}
+\u{1A7AE}\u{10001}\u{10001}\u{85ABC}
+\u{1A7B0}\u{10001}\u{10001}\u{85AEE}
+\u{1A7B1}\u{10001}\u{10001}\u{85AD6}
+\u{1A7B2}\u{10001}\u{10001}\u{85AEB}
+\u{1A7B3}\u{10001}\u{10001}\u{903A0}
+\u{1A7B4}\u{10008}\u{10002}\u{90001}
+\u{1A7C4}\u{10001}\u{10001}\u{8FFD0}
+\u{1A7C5}\u{10001}\u{10001}\u{85ABD}
+\u{1A7C6}\u{10001}\u{10001}\u{875C8}
+\u{1A7C7}\u{10002}\u{10002}\u{90001}
+\u{1A7D0}\u{10001}\u{10001}\u{90001}
+\u{1A7D6}\u{10002}\u{10002}\u{90001}
+\u{1A7F5}\u{10001}\u{10001}\u{90001}
+\u{1FF21}\u{1001A}\u{10001}\u{90020}
+\u{20400}\u{10028}\u{10001}\u{90028}
+\u{204B0}\u{10024}\u{10001}\u{90028}
+\u{20570}\u{1000B}\u{10001}\u{90027}
+\u{2057C}\u{1000F}\u{10001}\u{90027}
+\u{2058C}\u{10007}\u{10001}\u{90027}
+\u{20594}\u{10002}\u{10001}\u{90027}
+\u{20C80}\u{10033}\u{10001}\u{90040}
+\u{218A0}\u{10020}\u{10001}\u{90020}
+\u{26E40}\u{10020}\u{10001}\u{90020}
+\u{2E900}\u{10022}\u{10001}\u{90022}
+"
+    // End of the case tables.
+    // The full records first, because they take precedence, then the runs.
+    // `scripts/ucd.py` replays this lookup over every scalar before it writes
+    // the tables.
+    let mut pass = 0
+    while pass < 2 {
+        let t = if pass == 0 { if upper { upperFull } else { lowerFull } } else if upper { upperRuns } else { lowerRuns }
+        let mut lo = 0
+        let mut hi = t.byteLength / 17
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if scalarAt(t, mid * 17) / 8 - 65536 <= c {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        let r = lo * 17 - 17
+        let off = c - (scalarAt(t, r) / 8 - 65536)
+        let f1 = scalarAt(t, r + 4) / 8 - 65536
+        let f2 = scalarAt(t, r + 8) / 8 - 65536
+        let f3 = scalarAt(t, r + 12) / 8 - 65536
+        if lo > 0 && pass == 0 && off == 0 {
+            return 0 - (f1 + f2 * 2097152 + f3 * 4398046511104)
+        }
+        if lo > 0 && pass == 1 && !(f2 == 2 && off % 2 != 0) && (if f2 == 2 { off / 2 } else { off }) < f1 {
+            return c + f3 - 524288
+        }
+        pass = pass + 1
+    }
+    return c
+}
+
+/// `s` with every scalar mapped as `toUpper` (`upper`) or `toLower` states.
+fn caseMapped(s: String, upper: Bool) -> String {
+    // The ASCII letters of the source case, `lo..=hi`: flipping bit 5 maps
+    // them. The bounds sit in locals, because a literal `UInt8` costs four
+    // instructions per byte, and the letter test comes first: knucleotide
+    // spends 0.35% less fuel than with the ASCII-only loop.
+    let lo: UInt8 = if upper { 97 } else { 65 }
+    let hi = lo + 25
+    let mut out: Array<UInt8> = []
+    let n = s.byteLength
+    let mut i = 0
+    while i < n {
+        let b = s[i]
+        if b >= lo && b <= hi {
+            out.push(b ^ 32)
+            i = i + 1
+        } else if b < 128 {
+            out.push(b)
+            i = i + 1
+        } else {
+            let x = scalarAt(s, i)
+            let c = x / 8
+            let w = x & 7
+            let mut m = caseOf(c, upper)
+            // Final_Sigma: a capital sigma after a scalar with case and
+            // before none, or one without case, lowercases to final sigma.
+            if c == 931 && !upper && i > 0 {
+                let mut p = i - 1
+                while p > 0 && p < n && (Int64(s[p]) & 192) == 128 {
+                    p = p - 1
+                }
+                let before = scalarAt(s, p) / 8
+                let after = if i + w < n { scalarAt(s, i + w) / 8 } else { 0 - 1 }
+                if (caseOf(before, true) != before || caseOf(before, false) != before) && caseOf(after, true) == after &&
+                caseOf(after, false) == after {
+                    m = 962
+                }
+            }
+            let mut d = if m < 0 { 0 - m } else { m }
+            while d > 0 {
+                let e = if m < 0 { d % 2097152 } else { d }
+                if e < 128 {
+                    out.push(UInt8(e))
+                } else if e < 2048 {
+                    out.push(UInt8(192 + e / 64))
+                    out.push(UInt8(128 + e % 64))
+                } else if e < 65536 {
+                    out.push(UInt8(224 + e / 4096))
+                    out.push(UInt8(128 + (e / 64) % 64))
+                    out.push(UInt8(128 + e % 64))
+                } else {
+                    out.push(UInt8(240 + e / 262144))
+                    out.push(UInt8(128 + (e / 4096) % 64))
+                    out.push(UInt8(128 + (e / 64) % 64))
+                    out.push(UInt8(128 + e % 64))
+                }
+                d = if m < 0 { d / 2097152 } else { 0 }
+            }
+            i = i + w
+        }
+    }
+    return String.fromBytesOr(out, s)
+}
+
 test "a fill that does not tile the width stays whole" {
     assertEq("7".padEnd(4, "ab"), "7aba")
     assertEq("7".padEnd(4, "\u{e9}"), "7\u{e9}\u{e9}")
@@ -680,4 +1291,57 @@ impl String {
     /// builtin `bytes(s)` is the call. The three-operand call copies a range
     /// and states nothing.
     intrinsic fn bytes(self) -> Array<UInt8> where value.length == self.byteLength
+}
+
+test "case mapping: empty, ASCII and Latin-1 round-trip, sharp s widens" {
+    assertEq("".toUpper(), "")
+    assertEq("".toLower(), "")
+    assertEq("Hello, World 42!".toUpper(), "HELLO, WORLD 42!")
+    assertEq("Hello, World 42!".toLower(), "hello, world 42!")
+    assertEq("\u{e9}t\u{e9} \u{c7}a \u{ff}".toUpper(), "\u{c9}T\u{c9} \u{c7}A \u{178}")
+    assertEq("\u{c9}T\u{c9} \u{c7}A \u{178}".toLower(), "\u{e9}t\u{e9} \u{e7}a \u{ff}")
+    // SpecialCasing.txt: sharp s has no one-scalar capital.
+    assertEq("stra\u{df}e".toUpper(), "STRASSE")
+    assertEq("\u{fb03}".toUpper(), "FFI")
+}
+
+test "a capital sigma lowercases to final sigma only at the end of a cased word" {
+    // ODYSSEUS in capitals: two medial sigmas, then a final one.
+    assertEq("\u{39f}\u{394}\u{3a5}\u{3a3}\u{3a3}\u{395}\u{3a5}\u{3a3}".toLower(), "\u{3bf}\u{3b4}\u{3c5}\u{3c3}\u{3c3}\u{3b5}\u{3c5}\u{3c2}")
+    assertEq("\u{3a3}".toLower(), "\u{3c3}")
+    assertEq("\u{391}\u{3a3} \u{3a3}\u{391}".toLower(), "\u{3b1}\u{3c2} \u{3c3}\u{3b1}")
+    assertEq("\u{3c2}".toUpper(), "\u{3a3}")
+}
+
+test "no language's mapping applies: Turkish dotted and dotless i" {
+    assertEq("I".toLower(), "i")
+    assertEq("i".toUpper(), "I")
+    assertEq("\u{131}".toUpper(), "I")
+    // SpecialCasing.txt's unconditional row: i and U+0307 COMBINING DOT ABOVE.
+    assertEq("\u{130}".toLower(), "i\u{307}")
+}
+
+test "astral scalars map: Deseret and Adlam" {
+    assertEq("\u{10400}\u{10427}".toLower(), "\u{10428}\u{1044f}")
+    assertEq("\u{10428}\u{1044f}".toUpper(), "\u{10400}\u{10427}")
+    assertEq("\u{1e900}".toLower(), "\u{1e922}")
+    assertEq("\u{1f600}".toUpper(), "\u{1f600}")
+}
+
+test "trim and split take every White_Space scalar and nothing else" {
+    assertEq("".trim(), "")
+    assertEq(" \t\n\r".trim(), "")
+    assertEq("\u{b}\u{c}a b\u{85}".trim(), "a b")
+    assertEq("\u{a0}\u{3000}x\u{2003}\u{2029}".trim(), "x")
+    assertEq("\u{a0}x\u{a0}".trimStart(), "x\u{a0}")
+    assertEq("\u{a0}x\u{a0}".trimEnd(), "\u{a0}x")
+    // U+200B ZERO WIDTH SPACE and U+001C are not White_Space.
+    assertEq("\u{200b}x\u{1c}".trim(), "\u{200b}x\u{1c}")
+    assertEq("\u{e9}\u{a0}".trimEnd(), "\u{e9}")
+    let parts = " a\u{3000}\u{e9}\u{2003}\u{1f600} ".splitWhitespace()
+    assertEq(parts.length, 3)
+    assertEq(parts[1], "\u{e9}")
+    assertEq(parts[2], "\u{1f600}")
+    assertEq("".splitWhitespace().length, 0)
+    assertEq("\u{a0} ".splitWhitespace().length, 0)
 }

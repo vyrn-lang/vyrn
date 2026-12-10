@@ -2394,12 +2394,12 @@ impl<'a> Build<'a> {
             "Float32" => Type::Float32,
             // One `Bool` mask type for both four-lane widths: an `I32x4` and an `F32x4`
             // comparison both yield `<4 x i32>` / `v128`.
-            "F32x4" => Type::F32x4,
-            "I32x4" => Type::I32x4,
-            "Mask32x4" => Type::Mask32x4,
+            "F32x4" => Type::F32X4,
+            "I32x4" => Type::I32X4,
+            "Mask32x4" => Type::MASK32X4,
             // The second mask: two 64-bit lanes are a different count and width.
-            "F64x2" => Type::F64x2,
-            "Mask64x2" => Type::Mask64x2,
+            "F64x2" => Type::F64X2,
+            "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
             "String" => Type::Str,
             "Unit" => Type::Unit,

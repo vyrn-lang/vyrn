@@ -366,11 +366,6 @@ impl Owned {
             | Type::IntN { .. }
             | Type::Float
             | Type::Float32
-            | Type::F32x4
-            | Type::I32x4
-            | Type::F64x2
-            | Type::Mask32x4
-            | Type::Mask64x2
             | Type::Bool
             | Type::Unit
             | Type::Union(_)
@@ -383,9 +378,7 @@ impl Owned {
             // An aggregate owns its places (a store into one is a move), so
             // releasing it releases them. `Option` and `Result` resolve to
             // enums and take this arm.
-            t @ (Type::Record(_)
-            | Type::Enum(_)
-            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)) => {
+            t @ (Type::Record(_) | Type::Enum(_) | Type::App(Head::Intrinsic(_), _)) => {
                 owns_heap(&t, &*self.types).then_some(DropKind::Deep(t))
             }
             // `resolve` answers `lazy T` as `fn() -> T`; this is its
@@ -477,7 +470,7 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             | Type::Map(..)
             | Type::Stream(_)
             | Type::Task(_) => true,
-            t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => t.children().any(deeper),
+            t @ Type::App(Head::Intrinsic(_), _) => t.children().any(deeper),
             Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().any(|f| deeper(&f.ty)),
             // A boxed payload owns its box; `layout::payload_boxed` is the
@@ -570,71 +563,82 @@ pub enum CapsOf {
 /// declarations, so one table serves every body.
 #[derive(Clone, Default)]
 pub struct ArgCaps {
-    /// By [`FnId`].
-    fns: Vec<Vec<Capability>>,
-    /// By [`MethodId`]: protocol, then member.
-    methods: Vec<Vec<Vec<Capability>>>,
-    /// By index in [`Program::intrinsics`].
-    intrinsics: Vec<Vec<Capability>>,
-    /// The first function under each name ([`ArgCaps::named`]). A protocol
+    /// Every row's capabilities, end to end.
+    caps: Vec<Capability>,
+    /// Row `r` is `caps[ends[r - 1]..ends[r]]`, row 0 from 0: each function
+    /// by [`FnId`], then each intrinsic by its index in
+    /// [`Program::intrinsics`], then each protocol member.
+    ends: Vec<u32>,
+    /// The first intrinsic's row.
+    intrinsics: usize,
+    /// Each protocol's first row.
+    protocols: Vec<u32>,
+    /// Every function's and intrinsic's name, end to end.
+    text: String,
+    /// Each name's span in `text` and its callee, sorted by name, one per
+    /// name: the first function under it, else the intrinsic. A protocol
     /// member is not here: the core names the member it resolved.
-    names: HashMap<String, CapsOf>,
+    names: Vec<(u32, u32, CapsOf)>,
 }
 
 impl ArgCaps {
     pub fn new(program: &Program) -> ArgCaps {
-        let fns: Vec<Vec<Capability>> = (program.functions.iter())
-            .map(|f| f.params.iter().map(|p| p.capability).collect())
-            .collect();
-        let methods = (program.protocols.iter())
-            .map(|p| {
-                (p.methods.iter())
-                    .map(|m| {
-                        std::iter::once(m.recv)
-                            .chain(m.param_caps.iter().copied())
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect();
-        let caps = |f: &Function| f.params.iter().map(|p| p.capability).collect();
-        let intrinsics = program.intrinsics().iter().map(caps).collect();
-        let mut names = HashMap::new();
-        for (i, f) in program.intrinsics().iter().enumerate() {
-            names.insert(f.name.clone(), CapsOf::Intrinsic(i));
+        let mut t = ArgCaps {
+            intrinsics: program.functions.len(),
+            ..ArgCaps::default()
+        };
+        let intrinsics = program.intrinsics().iter().enumerate();
+        let callees = (program.functions.iter().enumerate())
+            .map(|(i, f)| (f, CapsOf::Fn(FnId::nth(i))))
+            .chain(intrinsics.map(|(i, f)| (f, CapsOf::Intrinsic(i))));
+        for (f, of) in callees {
+            t.row(f.params.iter().map(|p| p.capability));
+            let start = t.text.len() as u32;
+            t.text.push_str(&f.name);
+            t.names.push((start, t.text.len() as u32, of));
         }
-        for (i, f) in program.functions.iter().enumerate().rev() {
-            names.insert(f.name.clone(), CapsOf::Fn(FnId::nth(i)));
+        for p in &program.protocols {
+            t.protocols.push(t.ends.len() as u32);
+            for m in &p.methods {
+                t.row(std::iter::once(m.recv).chain(m.param_caps.iter().copied()));
+            }
         }
-        ArgCaps {
-            fns,
-            methods,
-            intrinsics,
-            names,
-        }
+        let (text, mut names) = (&t.text, std::mem::take(&mut t.names));
+        let name = |&(s, e, _): &(u32, u32, CapsOf)| &text[s as usize..e as usize];
+        // Stable, so the first function under a name stays first.
+        names.sort_by(|a, b| name(a).cmp(name(b)));
+        names.dedup_by(|b, a| name(a) == name(b));
+        t.names = names;
+        t
+    }
+
+    fn row(&mut self, caps: impl Iterator<Item = Capability>) {
+        self.caps.extend(caps);
+        self.ends.push(self.caps.len() as u32);
     }
 
     /// Resolves a call site's name once: a function the program declares,
     /// else a seeded builtin.
     pub fn named(&self, name: &str) -> CapsOf {
-        match self.names.get(name) {
-            Some(c) => *c,
-            None => crate::prelude::signature(name).map_or(CapsOf::None, CapsOf::Builtin),
+        let at = |&(s, e, _): &(u32, u32, CapsOf)| &self.text[s as usize..e as usize];
+        match self.names.binary_search_by(|n| at(n).cmp(name)) {
+            Ok(i) => self.names[i].2,
+            Err(_) => crate::prelude::signature(name).map_or(CapsOf::None, CapsOf::Builtin),
         }
     }
 
     /// The capability of position `ix` of a call to `of`. `None` is
     /// [`crate::movecheck::ArgVerdict::Unknown`], which frees nothing.
     pub fn at(&self, of: CapsOf, ix: usize) -> Option<Capability> {
-        match of {
-            CapsOf::Fn(id) => self.fns[id.index()].get(ix).copied(),
-            CapsOf::Method(m) => self.methods[m.protocol as usize][m.member as usize]
-                .get(ix)
-                .copied(),
-            CapsOf::Builtin(f) => f.params.get(ix).map(|p| p.capability),
-            CapsOf::Intrinsic(i) => self.intrinsics[i].get(ix).copied(),
-            CapsOf::None => None,
-        }
+        let row = match of {
+            CapsOf::Fn(id) => id.index(),
+            CapsOf::Intrinsic(i) => self.intrinsics + i,
+            CapsOf::Method(m) => self.protocols[m.protocol as usize] as usize + m.member as usize,
+            CapsOf::Builtin(f) => return f.params.get(ix).map(|p| p.capability),
+            CapsOf::None => return None,
+        };
+        let start = row.checked_sub(1).map_or(0, |r| self.ends[r] as usize);
+        self.caps[start..self.ends[row] as usize].get(ix).copied()
     }
 }
 

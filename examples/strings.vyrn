@@ -28,7 +28,7 @@ fn main() -> Int64 {
     print("trimEnd: [\{"  hi  ".trimEnd()}]") // [  hi]
 
     print("lower: \{"Café LATTE".toLower()}") // café latte
-    print("upper: \{"Café latte".toUpper()}") // CAFé LATTE
+    print("upper: \{"Café latte".toUpper()}") // CAFÉ LATTE
 
     let s = "héllo wörld"
     let x = showIdx("indexOf llo", s.indexOf("llo")) // byte 3 (h=0, é=1..2, l=3)
