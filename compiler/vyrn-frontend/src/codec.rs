@@ -128,11 +128,13 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         // A map is a JSON object; the key type picks the spelling: `String` keys as
         // they are, `Int64` keys as decimal text. Checked programs reach no
         // other key type, but `wire` is also asked about imported and reflected types.
-        Type::Map(key, val) => match crate::types::resolve(&key, types) {
-            Type::Str => Ok(Wire::Map(*val)),
-            Type::Int => Ok(Wire::MapI(*val)),
-            _ => Err(Type::Map(key, val)),
-        },
+        ref map_ty if let Some((key, val)) = map_ty.map_of() => {
+            match crate::types::resolve(key, types) {
+                Type::Str => Ok(Wire::Map(val.clone())),
+                Type::Int => Ok(Wire::MapI(val.clone())),
+                _ => Err(r),
+            }
+        }
         Type::Record(fields) => Ok(Wire::Record(fields)),
         Type::Enum(vs) => Ok(Wire::Enum(vs)),
         // Everything else has no wire form: the vectors, `Ref`, `Task`, `Stream`,
@@ -334,7 +336,7 @@ mod tests {
             Type::Array(b(Type::Int)),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 4),
-            Type::Map(b(Type::Str), b(Type::Int)),
+            Type::map(Type::Str, Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
             Type::Logger,
@@ -428,7 +430,7 @@ mod tests {
                 Type::Array(b()),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 3),
                 Type::Lazy(b()),
-                Type::Map(Box::new(Type::Str), b()),
+                Type::map(Type::Str, t.clone()),
                 Type::Record(vec![Field {
                     name: "f".into(),
                     ty: t.clone(),
@@ -559,23 +561,17 @@ mod tests {
     #[test]
     fn map_codability_follows_the_value_type() {
         let types = HashMap::new();
-        let ok = Type::Map(Box::new(Type::Str), Box::new(Type::Int));
+        let ok = Type::map(Type::Str, Type::Int);
         assert!(encodable(&ok, &types).is_ok());
         assert!(decodable(&ok, &types).is_ok());
 
-        let nested = Type::Map(
-            Box::new(Type::Str),
-            Box::new(Type::Array(Box::new(Type::Int))),
-        );
+        let nested = Type::map(Type::Str, Type::Array(Box::new(Type::Int)));
         assert!(encodable(&nested, &types).is_ok());
         assert!(decodable(&nested, &types).is_ok());
 
         // A non-codable value type (a stored `fn`) makes the map non-codable, and
         // names the offender.
-        let bad = Type::Map(
-            Box::new(Type::Str),
-            Box::new(Type::Fn(vec![Type::Int], Box::new(Type::Unit))),
-        );
+        let bad = Type::map(Type::Str, Type::Fn(vec![Type::Int], Box::new(Type::Unit)));
         assert_eq!(encodable(&bad, &types).unwrap_err(), "fn(Int64)");
     }
 }

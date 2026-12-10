@@ -3901,7 +3901,9 @@ impl<'a> Builder<'a> {
                 let keys = elem.as_ref().and_then(|_| {
                     let decls = self.proto.types();
                     match &*vyrn_frontend::types::resolved(&ity, &decls) {
-                        Type::Map(k, v) => Some(((**k).clone(), (**v).clone())),
+                        ref map_ty if let Some((k, v)) = map_ty.map_of() => {
+                            Some((k.clone(), v.clone()))
+                        }
                         _ => None,
                     }
                 });
@@ -5074,7 +5076,9 @@ impl<'a> Builder<'a> {
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
             Type::Str => field("byteLength"),
-            t if t.is_seq() || matches!(t, Type::Map(..)) => field(prelude::LENGTH),
+            t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
+                field(prelude::LENGTH)
+            }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
                 Some((imp, size, _)) => {
                     let solved = self.impl_args(imp, &size, ity);
@@ -5494,8 +5498,10 @@ impl<'a> Builder<'a> {
         for (i, (name, ty, key, at)) in payloads.into_iter().enumerate() {
             let owned = consuming && self.owns(&ty);
             let t = vyrn_frontend::types::resolved(&ty, &decls);
-            let layout =
-                matches!(&*t, Type::Record(_) | Type::Enum(_) | Type::Map(..)) || t.is_seq();
+            let layout = matches!(
+                &*t,
+                Type::Record(_) | Type::Enum(_) | Type::App(Head::Intrinsic(Intrinsic::Map), _)
+            ) || t.is_seq();
             // A binder a desugar made is spelled nowhere: the match's line.
             let n = self.name(&name, ty, owned, if at == 0 { line } else { at });
             self.body.names[n.index()].owns_part = owned;
@@ -6597,7 +6603,10 @@ impl<'a> Builder<'a> {
             && self.ty_of(e).is_ok_and(|t| !self.owns(&t))
             && self.ty_of(&args[0]).is_ok_and(|t| {
                 let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-                matches!(&*t, Type::Str | Type::Map(..)) || t.is_seq()
+                matches!(
+                    &*t,
+                    Type::Str | Type::App(Head::Intrinsic(Intrinsic::Map), _)
+                ) || t.is_seq()
             })
     }
 
@@ -7144,7 +7153,9 @@ impl<'a> Builder<'a> {
                     .ty_of(e)
                     .map(|t| vyrn_frontend::types::resolve(&t, self.proto.types()))
                 {
-                    Ok(Type::Map(k, v)) => (Some(*k), Some(*v)),
+                    Ok(t) if t.map_of().is_some() => t
+                        .into_map()
+                        .map_or((None, None), |(k, v)| (Some(k), Some(v))),
                     _ => (None, None),
                 };
                 let mut vs = Vec::new();

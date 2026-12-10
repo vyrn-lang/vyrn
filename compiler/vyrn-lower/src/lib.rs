@@ -833,12 +833,12 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
             None => Type::Array(Box::new(UNCONSTRAINED)),
             Some(first) => Type::inline(Intrinsic::ArrayN, kid(first)?, elems.len()),
         },
-        Expr::MapLit { entries, .. } => Type::Map(
-            Box::new(Type::Str),
-            Box::new(match entries.first() {
+        Expr::MapLit { entries, .. } => Type::map(
+            Type::Str,
+            match entries.first() {
                 None => UNCONSTRAINED,
                 Some((_, v)) => kid(v)?,
-            }),
+            },
         ),
         // A sum constructor names one side, and the other is unconstrained.
         Expr::Var { name, .. } if vyrn_frontend::sums::nullary(name) => {
@@ -1342,7 +1342,7 @@ fn released<'f>(
                 }
             };
             match t {
-                Type::Map(k, v) => {
+                ref map_ty if let Some((k, v)) = map_ty.map_of() => {
                     part(k);
                     part(v);
                 }

@@ -481,7 +481,7 @@ fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
             _ => return None,
         },
         Place::Key(b, _) => match place_ty(body, tys, b)? {
-            Type::Map(_, v) => *v,
+            t if t.map_of().is_some() => t.into_map()?.1,
             _ => return None,
         },
     }))

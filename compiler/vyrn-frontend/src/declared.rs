@@ -101,7 +101,6 @@ impl Owned {
                 Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
                     ty.children().any(|t| go(o, t, up, n_up))
                 }
-                Type::Map(a, b) => go(o, a, up, n_up) || go(o, b, up, n_up),
                 Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, up, n_up)),
                 Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, up, n_up)),
                 _ => false,
@@ -182,7 +181,6 @@ impl Owned {
         match &*crate::types::resolved(ty, &*self.types) {
             Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(Linear::Stream),
             t @ (Type::Array(_) | Type::App(Head::Intrinsic(_), _)) => any(&mut t.children()),
-            Type::Map(a, b) => any(&mut [&**a, &**b].into_iter()),
             Type::Record(fs) if fields => any(&mut fs.iter().map(|f| &f.ty)),
             Type::Enum(vs) => any(&mut vs.iter().flat_map(|v| &v.payload)),
             _ => None,
@@ -254,10 +252,6 @@ impl Owned {
                 }
                 Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
                     ty.children().for_each(|t| go(o, t, seen, out))
-                }
-                Type::Map(a, b) => {
-                    go(o, a, seen, out);
-                    go(o, b, seen, out);
                 }
                 Type::Record(fs) => fs.iter().for_each(|f| go(o, &f.ty, seen, out)),
                 Type::Enum(vs) => vs
@@ -350,8 +344,8 @@ impl Owned {
                     DropKind::FreeSmallArr
                 })
             }
-            Type::Map(k, v) => {
-                let t = Type::Map(k.clone(), v.clone());
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => {
+                let t = map_ty.clone();
                 Some(if part(&k) || part(&v) {
                     DropKind::Deep(t)
                 } else {
@@ -433,7 +427,6 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
         match ty {
             Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
             Type::Lazy(t) => deeper(t),
-            Type::Map(a, b) => deeper(a).or_else(|| deeper(b)),
             Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
             Type::Enum(vs) => vs
                 .iter()
@@ -471,7 +464,7 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             Type::Str
             | Type::Array(_)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-            | Type::Map(..)
+            | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             | Type::App(Head::Intrinsic(Intrinsic::Stream), _)
             | Type::App(Head::Intrinsic(Intrinsic::Task), _) => true,
             t @ Type::App(Head::Intrinsic(_), _) => t.children().any(deeper),
@@ -680,7 +673,7 @@ mod tests {
             Some(Linear::Declared("Txn".into()))
         );
         assert_eq!(
-            owned.linear_kind(&Type::option(Type::Map(Box::new(Type::Str), Box::new(txn)))),
+            owned.linear_kind(&Type::option(Type::map(Type::Str, txn))),
             Some(Linear::Declared("Txn".into()))
         );
         assert_eq!(

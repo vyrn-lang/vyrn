@@ -2413,7 +2413,7 @@ impl<'a> Checker<'a> {
         }
         match base {
             Type::Lazy(t) => deeper(&t),
-            Type::Map(k, v) => deeper(&k).or_else(|| deeper(&v)),
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => deeper(&k).or_else(|| deeper(&v)),
             Type::Record(fs) => fs.iter().find_map(|f| deeper(&f.ty)),
             Type::Enum(vs) => vs
                 .iter()
@@ -2734,6 +2734,31 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(a, line)?;
                 }
             }
+            // A key implements `Hashable`: a built-in type where std/builtins
+            // says so, a parameter by its bound, or a heapless user type by
+            // its impl. Floats are refused by name.
+            ref map_ty if let Some((key, val)) = map_ty.map_of() => {
+                self.ensure_type_exists(key, line)?;
+                self.ensure_type_exists(val, line)?;
+                let hashable = Role::Hashable.name();
+                match crate::types::resolve(key, self) {
+                    t if crate::prelude::built_in(hashable, &t) => {}
+                    Type::Param(p) if self.param_has_bound(&p, hashable) => {}
+                    shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
+                        self.check_key_shape(key, &shape, line)?;
+                        if self
+                            .impls
+                            .method(hashable, key, Role::Hashable.member(0))
+                            .is_none()
+                        {
+                            return Err(cerr!(line, MapKeyNeedsHashable, key));
+                        }
+                    }
+                    _ => {
+                        return Err(cerr!(line, MapKeyType, key));
+                    }
+                }
+            }
             Type::App(Head::Intrinsic(k), args) => {
                 for (i, (tp, a)) in k.params().iter().zip(args).enumerate() {
                     self.check_kind(k, i, tp, a, line)?;
@@ -2793,31 +2818,6 @@ impl<'a> Checker<'a> {
             }
             // A `lazy T` stores a T, so T's rules apply through it.
             Type::Lazy(inner) => self.ensure_type_exists(inner, line)?,
-            // A key implements `Hashable`: a built-in type where std/builtins
-            // says so, a parameter by its bound, or a heapless user type by
-            // its impl. Floats are refused by name.
-            Type::Map(key, val) => {
-                self.ensure_type_exists(key, line)?;
-                self.ensure_type_exists(val, line)?;
-                let hashable = Role::Hashable.name();
-                match crate::types::resolve(key, self) {
-                    t if crate::prelude::built_in(hashable, &t) => {}
-                    Type::Param(p) if self.param_has_bound(&p, hashable) => {}
-                    shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
-                        self.check_key_shape(key, &shape, line)?;
-                        if self
-                            .impls
-                            .method(hashable, key, Role::Hashable.member(0))
-                            .is_none()
-                        {
-                            return Err(cerr!(line, MapKeyNeedsHashable, key));
-                        }
-                    }
-                    _ => {
-                        return Err(cerr!(line, MapKeyType, key));
-                    }
-                }
-            }
             // The parser tags only names declared in `<...>` as parameters.
             Type::Param(n) if self.frame.borrow().unfixed.contains(n) => {
                 return Err(cerr!(line, UnfixedNamed, name = n));
@@ -3131,7 +3131,7 @@ impl<'a> Checker<'a> {
         // elements carry their own.
         let wrapper = match &t.base {
             Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
-            Type::Map(..) => Some("Map"),
+            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Some("Map"),
             Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
             _ => None,
         };
@@ -4067,7 +4067,7 @@ impl<'a> Checker<'a> {
                     // its elements, a Map its keys in order, a String its bytes.
                     (e, t) if crate::prelude::built_in(Role::Iterate.name(), t) => match (e, t) {
                         (Some(e), _) => e.clone(),
-                        (None, Type::Map(key, _)) => (**key).clone(),
+                        (None, t) if let Some((key, _)) = t.map_of() => key.clone(),
                         _ => Type::Int,
                     },
                     _ => {
@@ -4289,7 +4289,7 @@ impl<'a> Checker<'a> {
     fn contains_heap(&self, ty: &Type) -> bool {
         self.reaches(ty, &|t| match t {
             Type::Str => Reach::Yes,
-            Type::Map(..) => Reach::Yes,
+            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Reach::Yes,
             // A function value or `lazy T` may capture heap.
             Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
             // An array or stream buffer is malloc'd, never in the arena, so
@@ -4799,14 +4799,12 @@ impl<'a> Checker<'a> {
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
                 let (key_ty, val_expected) = match &expected {
-                    Some(Type::Map(k, v)) => (Some((**k).clone()), Some((**v).clone())),
+                    Some(t) if let Some((k, v)) = t.map_of() => (Some(k.clone()), Some(v.clone())),
                     _ => (None, None),
                 };
                 if entries.is_empty() {
                     return match (&key_ty, &val_expected) {
-                        (Some(k), Some(v)) => {
-                            Ok(Type::Map(Box::new(k.clone()), Box::new(v.clone())))
-                        }
+                        (Some(k), Some(v)) => Ok(Type::map(k.clone(), v.clone())),
                         _ if written.is_some() => {
                             Err(cerr!(line, MapLiteralNotMap, ty = written.unwrap()))
                         }
@@ -4840,7 +4838,7 @@ impl<'a> Checker<'a> {
                     self.prove_coercion(v, &val_ty, *line)?;
                     self.prove_string_interpolation(v, &val_ty, scope, fn_ret, *line)?;
                 }
-                Ok(Type::Map(Box::new(key_ty), Box::new(val_ty)))
+                Ok(Type::map(key_ty, val_ty))
             }
             // A lambda here has no function type from context: a legal one is
             // taken above or by `call`'s `fn`-typed parameter.
@@ -6362,7 +6360,7 @@ impl<'a> Checker<'a> {
             let op = &name[1..];
             let mt = self.expr(&args[0], scope, None, fn_ret)?;
             let key_ty = match self.base(&mt) {
-                Type::Map(k, _) => (*k).clone(),
+                ref map_ty if let Some((k, _)) = map_ty.map_of() => k.clone(),
                 Type::Err => return Ok(Type::Err),
                 other => return Err(cerr!(line, MapOpReceiver, op, other)),
             };
@@ -7627,7 +7625,10 @@ impl<'a> Checker<'a> {
                 let resolved;
                 let shape = match pn {
                     Head::Intrinsic(
-                        Intrinsic::SmallArray | Intrinsic::Stream | Intrinsic::Task,
+                        Intrinsic::SmallArray
+                        | Intrinsic::Map
+                        | Intrinsic::Stream
+                        | Intrinsic::Task,
                     ) => {
                         resolved = crate::types::resolve(aty, self);
                         &resolved
@@ -7712,13 +7713,6 @@ impl<'a> Checker<'a> {
             {
                 self.unify_at(&crate::types::resolve(pty, self), aty, top, subst, line)
             }
-            Type::Map(pk, pv) => match crate::types::resolve(aty, self) {
-                Type::Map(ak, av) => {
-                    self.unify_at(pk, &ak, false, subst, line)?;
-                    self.unify_at(pv, &av, false, subst, line)
-                }
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
             _ => {
                 let ok = match top {
                     true => self.coercible(aty, pty),
@@ -8344,6 +8338,9 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
                 && fn_sigs_match(ar, br)
         }
         (Type::Array(x), Type::Array(y)) => fn_sigs_match(x, y),
+        _ if let (Some((x1, x2)), Some((y1, y2))) = (a.map_of(), b.map_of()) => {
+            fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2)
+        }
         _ if a.stream_of().is_some() && b.stream_of().is_some() => fn_sigs_match(
             a.stream_of().expect("a stream"),
             b.stream_of().expect("a stream"),
@@ -8351,7 +8348,6 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
         _ if a.task_of().is_some() && b.task_of().is_some() => {
             fn_sigs_match(a.task_of().expect("a task"), b.task_of().expect("a task"))
         }
-        (Type::Map(x1, x2), Type::Map(y1, y2)) => fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2),
         // Option and Result match through their payloads; a declared enum
         // compares equal.
         _ if crate::types::option_payload(a).is_some()

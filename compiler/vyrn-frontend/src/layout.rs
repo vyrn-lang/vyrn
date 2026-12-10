@@ -188,7 +188,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
             st([vec![leaf(Leaf::Ptr)], words(5)].concat())
         }
-        Type::Map(..) => header(layouts::map::PARTS, Shape::Void),
+        Type::App(Head::Intrinsic(Intrinsic::Map), _) => header(layouts::map::PARTS, Shape::Void),
         t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
             Some((Intrinsic::ArrayN, inner, n)) => {
                 Shape::Array(n, Box::new(shape_of(inner, types)))
@@ -576,12 +576,7 @@ mod tests {
             (Type::Array(Box::new(Type::Str)), 24, 8, &[0, 8, 16]),
             (Type::stream(Type::Int), 48, 8, &[0, 8, 16, 24, 32, 40]),
             // The trailing index pointer pads the size to 32, not 28.
-            (
-                Type::Map(Box::new(Type::Str), Box::new(Type::Int)),
-                32,
-                8,
-                &[0, 4, 8, 16, 24],
-            ),
+            (Type::map(Type::Str, Type::Int), 32, 8, &[0, 4, 8, 16, 24]),
             (fn0(), 16, 8, &[0, 8]),
             (rec(&[]), 0, 1, &[]),
             // Descending alignment, then name: f2, f4, f1, f0, f3, with no hole.
@@ -725,7 +720,7 @@ mod tests {
             Type::Array(b(Type::Int)),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 3),
-            Type::Map(b(Type::Str), b(Type::Int)),
+            Type::map(Type::Str, Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
             Type::Logger,
@@ -793,7 +788,7 @@ mod tests {
             for c in pairs {
                 out.extend([
                     Type::result(a.clone(), c.clone()),
-                    Type::Map(Box::new(a.clone()), Box::new(c.clone())),
+                    Type::map(a.clone(), c.clone()),
                     Type::app("P", [a.clone(), c.clone()]),
                     Type::Fn(vec![a.clone(), c.clone()], Box::new(Type::Unit)),
                     Type::Fn(vec![a.clone()], Box::new(c.clone())),
