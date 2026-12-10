@@ -175,7 +175,6 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
     let t = resolve(t, decls);
     let d = |x: &Type| Box::new(deep(x, decls, depth + 1));
     match &t {
-        Type::Array(a) => Type::Array(d(a)),
         // `resolve` answers `Enum` for `Option` and `Result`, so a payload that is
         // a name stays unresolved unless the walk descends here.
         Type::Enum(vs) => Type::Enum(
@@ -244,7 +243,6 @@ fn defaulted(a: &Type, b: &Type) -> bool {
             return true;
         }
         match (a, b) {
-            (Type::Array(x), Type::Array(y)) => walk(x, y),
             // `Option` and `Result` resolve to variant lists, so the defaulted half
             // is a payload rather than a type argument.
             (Type::Enum(v1), Type::Enum(v2)) if v1.len() == v2.len() => {

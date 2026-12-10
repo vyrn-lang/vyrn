@@ -667,7 +667,7 @@ fn convert(
             } else {
                 inner
             };
-            Ok((Type::Array(Box::new(inner)), None, refs))
+            Ok((Type::array(inner), None, refs))
         }
         "object" => {
             // An `additionalProperties` object is a `Map<String, V>`. Vyrn

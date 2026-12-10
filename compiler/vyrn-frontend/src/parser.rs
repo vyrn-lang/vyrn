@@ -2383,7 +2383,7 @@ impl<'a> Build<'a> {
                         Head::Intrinsic(Intrinsic::ArrayN),
                         vec![Arg::Type(inner), n],
                     ),
-                    None => Type::Array(Box::new(inner)),
+                    None => Type::array(inner),
                 }
             }
             // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
@@ -4444,7 +4444,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         assert!(matches!(
             p.functions[0].block().stmts[0],
             Stmt::Let {
-                ty: Some(Type::Array(_)),
+                ty: Some(Type::App(Head::Intrinsic(Intrinsic::Array), _)),
                 ..
             }
         ));
@@ -4643,7 +4643,10 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         let f = p.functions.iter().find(|f| f.name == "f").unwrap();
         assert!(
-            matches!(f.params[0].ty, Type::Array(_)),
+            matches!(
+                f.params[0].ty,
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+            ),
             "nested generic must parse as Array"
         );
         assert!(matches!(
@@ -5093,10 +5096,8 @@ test \"t\" {{ assert(c(1) == 1) }}"
         // type.
         assert!(matches!(
             &c.members[0].kind,
-            ContractMemberKind::Value {
-                ty: Type::Array(inner),
-                default: None,
-            } if **inner == Type::Param("T".to_string())
+            ContractMemberKind::Value { ty, default: None }
+                if ty.array_of() == Some(&Type::Param("T".to_string()))
         ));
         assert_eq!(c.members[0].type_params(), vec!["T".to_string()]);
         assert!(!c.members[0].optional());

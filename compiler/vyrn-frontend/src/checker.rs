@@ -2804,7 +2804,6 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Type::Array(inner) => self.ensure_type_exists(inner, line)?,
             Type::Union(ms) => {
                 for m in ms {
                     self.ensure_type_exists(m, line)?;
@@ -2949,7 +2948,7 @@ impl<'a> Checker<'a> {
             return Err(cerr_at!(line, span, QuoteGlued, t));
         }
         let elem = match &t {
-            Type::Array(e) => Some((&**e, true)),
+            t if let Some(e) = t.array_of() => Some((e, true)),
             _ => crate::types::option_payload(&t).map(|e| (e, false)),
         };
         match elem {
@@ -3132,7 +3131,8 @@ impl<'a> Checker<'a> {
         let wrapper = match &t.base {
             Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Some("Map"),
-            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
+            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
             _ => None,
         };
         if let Some(noun) = wrapper {
@@ -4748,7 +4748,7 @@ impl<'a> Checker<'a> {
                 // An empty `[]` takes its element type from the expectation.
                 if elems.is_empty() {
                     return match expected {
-                        Some(Type::Array(t)) => Ok(Type::Array(t.clone())),
+                        Some(t) if t.array_of().is_some() => Ok(t.clone()),
                         Some(t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => {
                             Ok(t.clone())
                         }
@@ -4759,7 +4759,7 @@ impl<'a> Checker<'a> {
                 // Against `Array<T>` the literal is that growable array;
                 // otherwise it is a fixed-size `Array<T, N>`.
                 let (elem_expected, growable) = match expected {
-                    Some(Type::Array(t)) => (Some((**t).clone()), true),
+                    Some(t) if t.array_of().is_some() => (t.array_of().cloned(), true),
                     Some(t) => (t.as_intrinsic().map(|(_, e, _)| e.clone()), false),
                     None => (None, false),
                 };
@@ -4785,7 +4785,7 @@ impl<'a> Checker<'a> {
                 if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
                     Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
                 } else if growable {
-                    Ok(Type::Array(Box::new(elem_ty)))
+                    Ok(Type::array(elem_ty))
                 } else {
                     Ok(Type::inline(Intrinsic::ArrayN, elem_ty, elems.len()))
                 }
@@ -5550,7 +5550,7 @@ impl<'a> Checker<'a> {
                     return Ok(Type::Err);
                 }
                 match &a {
-                    Type::Array(inner) if self.base(inner) == lane => {}
+                    t if t.array_of().is_some_and(|inner| self.base(inner) == lane) => {}
                     other => {
                         return Err(cerr!(
                             line,
@@ -6171,9 +6171,7 @@ impl<'a> Checker<'a> {
             let base = self.base(&at);
             let at_n = base.as_intrinsic();
             let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, at_n) {
-                (Type::Array(inner), _) => {
-                    ((**inner).clone(), Box::new(|e| Type::Array(Box::new(e))))
-                }
+                (t, _) if let Some(inner) = t.array_of() => (inner.clone(), Box::new(Type::array)),
                 (_, Some((k @ Intrinsic::SmallArray, inner, n))) => {
                     let n = Arg::Const(n.clone());
                     let head = Head::Intrinsic(k);
@@ -6308,7 +6306,7 @@ impl<'a> Checker<'a> {
                     _ => return Err(cerr!(line, ToArrayReceiver, other)),
                 },
             };
-            return Ok(Type::Array(Box::new(elem)));
+            return Ok(Type::array(elem));
         }
         // An interpolation's join (`parser::template`): every piece is a
         // `String`, at any count.
@@ -6510,10 +6508,10 @@ impl<'a> Checker<'a> {
             }
             let a = self.expr(&args[0], scope, None, fn_ret)?;
             match self.base(&a) {
-                Type::Array(inner) => return Ok(Type::Array(inner)),
+                t if t.array_of().is_some() => return Ok(t),
                 Type::Err => return Ok(Type::Err),
                 other => match other.as_intrinsic() {
-                    Some((Intrinsic::ArrayN, e, _)) => return Ok(Type::Array(Box::new(e.clone()))),
+                    Some((Intrinsic::ArrayN, e, _)) => return Ok(Type::array(e.clone())),
                     _ => return Err(cerr!(line, ListType, other)),
                 },
             }
@@ -7625,7 +7623,8 @@ impl<'a> Checker<'a> {
                 let resolved;
                 let shape = match pn {
                     Head::Intrinsic(
-                        Intrinsic::SmallArray
+                        Intrinsic::Array
+                        | Intrinsic::SmallArray
                         | Intrinsic::Map
                         | Intrinsic::Stream
                         | Intrinsic::Task,
@@ -7684,12 +7683,6 @@ impl<'a> Checker<'a> {
                     _ => Err(cerr!(line, Expected, pty, aty)),
                 }
             }
-            // Collections bind `T` from the element type; an alias resolves
-            // first.
-            Type::Array(inner) => match crate::types::resolve(aty, self) {
-                Type::Array(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
             // A generic function type binds through the value's signature. Two
             // concrete function types keep the assignability rule below.
             Type::Fn(pps, pr) if type_mentions_param(pty) => {
@@ -8337,7 +8330,7 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
                 && ap.iter().zip(bp).all(|(x, y)| fn_sigs_match(x, y))
                 && fn_sigs_match(ar, br)
         }
-        (Type::Array(x), Type::Array(y)) => fn_sigs_match(x, y),
+        _ if let (Some(x), Some(y)) = (a.array_of(), b.array_of()) => fn_sigs_match(x, y),
         _ if let (Some((x1, x2)), Some((y1, y2))) = (a.map_of(), b.map_of()) => {
             fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2)
         }
