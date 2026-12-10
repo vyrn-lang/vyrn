@@ -207,6 +207,15 @@ impl Impls {
             .any(|i| i.protocol == protocol && i.methods.iter().any(|m| m.name == method))
     }
 
+    /// The value the impl of `ty` binds to its associated constant `name`,
+    /// folded ([`assoc_value`]); `None` where no impl of `ty` binds it.
+    pub fn assoc_const(&self, ty: &Type, name: &str) -> Option<Result<i128, crate::rules::Rule>> {
+        let key = type_key(ty)?;
+        let mut consts = self.of_key(&key).flat_map(|i| &i.consts);
+        let (_, t, e) = consts.find(|(c, ..)| c == name)?;
+        Some(assoc_value(name, t, e))
+    }
+
     /// Whether any impl is of `protocol`.
     pub fn any_of(&self, protocol: &str) -> bool {
         self.blocks.iter().any(|b| b.protocol == protocol)
@@ -1146,6 +1155,7 @@ pub fn arg_mentions_param(a: &Arg) -> bool {
     match a {
         Arg::Type(t) => mentions_param(t),
         Arg::Const(n) => n.mentions_param(),
+        Arg::Bool(_) | Arg::Variant(..) => false,
     }
 }
 
@@ -1205,10 +1215,40 @@ pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
     match a {
         Arg::Type(t) => Arg::Type(substitute(t, subst)),
         Arg::Const(n) if !n.mentions_param() => a.clone(),
-        Arg::Const(n) => Arg::Const(n.substitute(&|p| match subst.get(p) {
-            Some(Arg::Const(b)) => Some(b.clone()),
-            _ => None,
-        })),
+        // A lone parameter takes a binding of any const kind.
+        Arg::Const(n) => match n.as_param().and_then(|p| subst.get(p)) {
+            Some(b @ (Arg::Bool(_) | Arg::Variant(..))) => b.clone(),
+            _ => Arg::Const(n.substitute(&|p| match subst.get(p) {
+                Some(Arg::Const(b)) => Some(b.clone()),
+                _ => None,
+            })),
+        },
+        Arg::Bool(_) | Arg::Variant(..) => a.clone(),
+    }
+}
+
+/// The value of the associated constant `name: ty = e` an impl binds: `e`
+/// folds to an integer of `ty`, the integer type the protocol declares.
+///
+/// # Errors
+///
+/// `AssocConstNotInteger` where `e` folds to no integer or `ty` is no
+/// integer type, `ConstOutOfRange` where the integer does not fit `ty`.
+pub fn assoc_value(name: &str, ty: &Type, e: &Expr) -> Result<i128, crate::rules::Rule> {
+    use crate::rules::rule;
+    let kind = crate::ast::Kind::of_type(ty);
+    let folded = match crate::consteval::eval(e, &HashMap::new()) {
+        Some(crate::consteval::ConstVal::Int(v)) if kind.int_type().is_some() => i128::from(v),
+        _ => return Err(rule!(AssocConstNotInteger, name, ty)),
+    };
+    match kind.holds(folded) {
+        true => Ok(folded),
+        false => Err(rule!(
+            ConstOutOfRange,
+            arg = folded.to_string(),
+            ty,
+            tp = name
+        )),
     }
 }
 
@@ -2457,11 +2497,9 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                     for (p, a) in pa.iter().zip(aa) {
                         match (p, a) {
                             (Arg::Type(p), Arg::Type(a)) => solve_param(p, a, subst),
-                            (Arg::Const(p), Arg::Const(a)) if pn == an => {
+                            (Arg::Const(p), a) if pn == an && a.ty().is_none() => {
                                 let Some(p) = p.as_param() else { continue };
-                                subst
-                                    .entry(p.clone())
-                                    .or_insert_with(|| Arg::Const(a.clone()));
+                                subst.entry(p.clone()).or_insert_with(|| a.clone());
                             }
                             _ => {}
                         }

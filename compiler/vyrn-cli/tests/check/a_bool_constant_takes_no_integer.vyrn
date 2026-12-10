@@ -1,0 +1,6 @@
+type Flag<B: Bool> = { n: Int64 }
+
+fn main() -> Int64 {
+    let f: Flag<1> = Flag { n: 5 }
+    return f.n
+}

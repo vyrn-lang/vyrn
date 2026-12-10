@@ -1,0 +1,1 @@
+a_dotted_constant_needs_a_bounded_parameter.vyrn:2:0: `Q.SIZE` in a constant is no constant parameter in scope

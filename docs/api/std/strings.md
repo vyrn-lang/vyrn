@@ -200,6 +200,53 @@ unconditional mapping of SpecialCasing.txt, else the simple one of
 UnicodeData.txt, so `\u{df}` becomes `SS`. No language's rule applies,
 so `i` becomes `I`.
 
+## String.toAsciiLower
+
+```vyrn
+fn String.toAsciiLower(self: String) -> String
+```
+
+`self` with ASCII `A`-`Z` lowercased and every other byte kept, for
+protocol text that compares ASCII case-insensitively: an HTTP token, a
+MIME type, a URL scheme. `toLower` would also map `\u{212a}` to `k`.
+
+## String.toAsciiUpper
+
+```vyrn
+fn String.toAsciiUpper(self: String) -> String
+```
+
+`self` with ASCII `a`-`z` uppercased and every other byte kept.
+
+## String.toAsciiUpperFirst
+
+```vyrn
+fn String.toAsciiUpperFirst(self: String) -> String
+```
+
+`self` with its first byte uppercased when it is ASCII `a`-`z`, for a
+name built from an identifier: `getBook` gives `GetBook`. A non-ASCII
+first letter stays as it is.
+
+## String.toAsciiLowerFirst
+
+```vyrn
+fn String.toAsciiLowerFirst(self: String) -> String
+```
+
+`self` with its first byte lowercased when it is ASCII `A`-`Z`:
+`ItemRow` gives `itemRow`. A non-ASCII first letter stays as it is.
+
+## String.trimAscii
+
+```vyrn
+fn String.trimAscii(self: String) -> String
+```
+
+`self` with leading and trailing ASCII whitespace removed: space, tab,
+LF, form feed and CR, the set of WHATWG Infra. Use it where a format
+names these bytes, as HTTP and HTML do; `trim` also takes `\u{a0}`.
+
 ## String.replace
 
 ```vyrn

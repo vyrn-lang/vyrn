@@ -1,0 +1,1 @@
+row_impl_binds_undeclared_const.vyrn:8:1: `impl Block for Aes` binds `let SIZE`, which protocol `Block` does not declare

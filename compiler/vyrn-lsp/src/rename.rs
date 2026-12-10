@@ -129,19 +129,20 @@ fn valid_identifier(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// `create` -> `Create`, as the generators' `capFirst`.
+/// `create` -> `Create`, as the generators' `toAsciiUpperFirst` in `std/strings`:
+/// a non-ASCII first letter stays as it is.
 fn cap_first(s: &str) -> String {
-    let mut cs = s.chars();
-    match cs.next() {
-        Some(c) => c.to_uppercase().collect::<String>() + cs.as_str(),
-        None => String::new(),
+    let mut out = s.to_string();
+    if let Some(first) = out.get_mut(..1) {
+        first.make_ascii_uppercase();
     }
+    out
 }
 
 /// The name a generated symbol takes once its declaration is renamed.
 ///
 /// Every generator that emits a map names a symbol either as the declaration or
-/// as a nonempty prefix plus `capFirst` of it (`pastesCreate`,
+/// as a nonempty prefix plus `cap_first` of it (`pastesCreate`,
 /// `rpcHandlePastesCreate`, `PathCreate`); the prefix is kept.
 ///
 /// `None` for any other shape, which refuses the rename.
@@ -619,6 +620,14 @@ mod tests {
         assert_eq!(
             derive_generated("PasteList", "PasteList", "Pastes").as_deref(),
             Some("Pastes")
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_first_letter_is_kept_as_the_generators_keep_it() {
+        assert_eq!(
+            derive_generated("Path\u{e4}rger", "\u{e4}rger", "add").as_deref(),
+            Some("PathAdd")
         );
     }
 

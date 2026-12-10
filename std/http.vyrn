@@ -518,8 +518,8 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
 /// Matches case-insensitively (RFC 9110 section 7.6.1); see `httpOpenSocket`.
 fn httpTokenAsOffered(value: String, token: String) -> String {
     for part in value.split(",") {
-        let t = part.trim()
-        if t.toLower() == token.toLower() {
+        let t = part.trimAscii()
+        if t.toAsciiLower() == token.toAsciiLower() {
             return t.copy()
         }
     }
@@ -729,11 +729,11 @@ fn httpHeader(req: Request, name: String) -> String {
 /// Whether an `If-None-Match` value names `tag`: `*`, or a list compared weakly
 /// (RFC 9110 section 8.8.3.2), so `W/"..."` still matches.
 fn httpAnyMatch(field: String, tag: String) -> Bool {
-    if field.trim() == "*" {
+    if field.trimAscii() == "*" {
         return true
     }
     for one in field.split(",") {
-        if httpUnweak(one.trim()) == httpUnweak(tag) {
+        if httpUnweak(one.trimAscii()) == httpUnweak(tag) {
             return true
         }
     }
@@ -1131,21 +1131,6 @@ fn httpBodyFields(body: String) -> Array<JsonField> {
     }
 }
 
-fn httpCapFirst(s: String) -> String {
-    let raw = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in raw {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// The base path from the module's stem: `"./server/api/pastes"` => `"/pastes"`.
 fn httpBasePath(module: String) -> String {
     let segs = module.split("/")
@@ -1269,7 +1254,7 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
 /// One procedure's projection: the path type that checks its placeholders, the
 /// decode-call-encode adapter, and the constructor the projection file calls.
 gen fn httpProcedure(f: FnCode, iface: ModuleInterface, base: String) -> Code {
-    let cap = httpCapFirst(f.info.name)
+    let cap = f.info.name.toAsciiUpperFirst()
     let run = name("httpRun" + cap)
     let pathType = name("Path" + cap)
     let proc = name(f.info.name)
@@ -1329,7 +1314,7 @@ gen fn httpModule(m: ModuleCode, module: String) -> Code {
     for f in m.functions {
         out = out + httpProcedure(f, m.iface, base)
         syms.push(symbol(f.info.name, f.info.origin, []))
-        syms.push(symbol("Path" + httpCapFirst(f.info.name), f.info.origin, []))
+        syms.push(symbol("Path" + f.info.name.toAsciiUpperFirst(), f.info.origin, []))
     }
     return out + symbolMapFn("http(" + module + ")", syms)
 }

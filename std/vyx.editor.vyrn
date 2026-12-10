@@ -3,7 +3,7 @@
 /// No program links this module, so a program that uses `std/vyx` pays
 /// nothing for it. A tool finds it beside `std/vyx` by its name.
 
-import { vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf, vyxParseScriptAt, vyxLowerFirst, vyxLineAt, vyxColAt } from "std/vyx"
+import { vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf, vyxParseScriptAt, vyxLineAt, vyxColAt } from "std/vyx"
 import { join } from "std/code"
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
@@ -324,7 +324,7 @@ export to "./ui.editor" gen fn vyxStemOf(path: String) -> String {
 /// to. A stem that spells no identifier names no function.
 gen fn vyxComponentView(path: String, src: String, stem: String) -> Code {
     let view = vyxScriptView(path, src)
-    let fnName = vyxLowerFirst(stem)
+    let fnName = stem.toAsciiLowerFirst()
     if vyxHasTemplate(src) == false || vyxIsIdentifier(fnName) == false {
         return view
     }

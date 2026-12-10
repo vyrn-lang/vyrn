@@ -253,58 +253,154 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 
 /// Gives a parameter bounded by a refined integer type, as `N: Positive`
 /// with `type Positive = UInt32 where value >= 1`, the kind of that type.
-/// A function's parser read each `N` as a type argument, so this writes it
-/// as the constant `N`; a declaration's parser read it as a constant. A
-/// function's parameter with another bound keeps it as a protocol; a type
-/// declaration's keeps `Kind::Type`, for the check's `KindNotInteger`.
-pub fn refine_kinds(program: &mut Program) {
-    let kinds: HashMap<String, Kind> = (program.type_decls.iter())
-        .filter(|d| d.predicate.is_some() && d.type_params.is_empty())
-        .map(|d| (d.name.clone(), Kind::of_type(&d.base)))
-        .filter(|(_, k)| *k != Kind::Type)
-        .collect();
-    if kinds.is_empty() {
-        return;
+/// A function's or an impl's parser read each `N` as a type argument, so
+/// this writes it as the constant `N`; a declaration's parser read it as a
+/// constant. A function's or an impl's parameter with another bound keeps
+/// it as a protocol; a type declaration's keeps `Kind::Type`, for the
+/// check's `KindNotInteger`.
+fn refine_kinds(program: &mut Program) {
+    for i in 0..program.type_decls.len() {
+        for j in 0..program.type_decls[i].type_params.len() {
+            let tp = &program.type_decls[i].type_params[j];
+            let k = (tp.refined.as_deref()).and_then(|b| kind_of(&program.type_decls, b));
+            if let (Kind::Type, Some(k)) = (tp.kind, k) {
+                program.type_decls[i].type_params[j].kind = k;
+            }
+        }
     }
-    for d in &mut program.type_decls {
-        refine(&mut d.type_params, &kinds, |tp| tp.refined.clone());
+    let decls = &program.type_decls;
+    for i in &mut program.impls {
+        let named = bounded(&mut i.type_params, &mut i.type_bounds, decls);
+        if !named.is_empty() {
+            crate::types::walk_type_mut(&mut i.ty, &mut |t| applied(t, &named));
+        }
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
-        let bounds = &f.type_bounds;
-        let named = refine(&mut f.type_params, &kinds, |tp| {
-            match bounds.get(&tp.name).map(Vec::as_slice) {
-                Some([one]) => Some(one.clone()),
-                _ => None,
-            }
-        });
+        let named = bounded(&mut f.type_params, &mut f.type_bounds, decls);
         if named.is_empty() {
             continue;
         }
-        f.type_bounds.retain(|n, _| !named.contains(n));
         let mut sites = Sites {
             ty: &mut |t, _| applied(t, &named),
             args: Some(&mut |args| const_args(args, &named)),
+            value: None,
         };
         sites.function(f);
     }
 }
 
-/// Gives each type parameter of `tps` whose `bound` names a refined
-/// integer type of `kinds` that type's kind, and returns their names.
-fn refine(
+/// Gives each function that writes `B.SIZE` in a type argument or a body,
+/// where a protocol bounding its parameter `B` declares `let SIZE` of an
+/// integer type, a trailing const parameter named `B.SIZE` of that kind,
+/// and writes the use as that constant. A call solves it from the impl that `B`'s
+/// solution has ([`crate::types::Impls::assoc_const`]).
+fn assoc_params(program: &mut Program) {
+    let protocols = &program.protocols;
+    if protocols.iter().all(|p| p.consts.is_empty()) {
+        return;
+    }
+    let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for f in program.functions.iter_mut().chain(fns) {
+        let type_bounds = std::mem::take(&mut f.type_bounds);
+        let kind = |dotted: &str| -> Option<Kind> {
+            let (owner, name) = dotted.split_once('.')?;
+            let bounds = type_bounds.get(owner)?;
+            let declared = (protocols.iter())
+                .filter(|p| bounds.contains(&p.name))
+                .find_map(|p| p.consts.iter().find(|(c, _)| c == name));
+            Some(Kind::of_type(&declared?.1)).filter(|k| k.int_type().is_some())
+        };
+        let added: std::cell::RefCell<Vec<TypeParam>> = Default::default();
+        let add = |n: &String| {
+            let Some(k) = kind(n) else { return false };
+            let mut added = added.borrow_mut();
+            if !added.iter().any(|tp| tp.name == *n) {
+                let tp = TypeParam {
+                    name: n.clone(),
+                    kind: k,
+                    default: None,
+                    refined: None,
+                };
+                added.push(tp);
+            }
+            true
+        };
+        let rewrite = |args: &mut [Arg]| {
+            for a in args {
+                match a {
+                    Arg::Type(Type::Named(n)) if add(n) => *a = Arg::Const(Norm::param(n.clone())),
+                    Arg::Const(n) => n.each_param(&mut |p| {
+                        add(p);
+                    }),
+                    _ => {}
+                }
+            }
+        };
+        let mut sites = Sites {
+            ty: &mut |t, _| {
+                if let Type::App(_, args) = t {
+                    rewrite(args);
+                }
+            },
+            args: None,
+            value: Some(&mut |e| {
+                let Expr::Field { expr, field, .. } = e else {
+                    return;
+                };
+                let Expr::Var { name, line, id } = &**expr else {
+                    return;
+                };
+                if !type_bounds.contains_key(name) {
+                    return;
+                }
+                let (n, line, id) = (format!("{name}.{field}"), *line, *id);
+                if add(&n) {
+                    *e = Expr::Var { name: n, line, id };
+                }
+            }),
+        };
+        sites.function(f);
+        f.type_bounds = type_bounds;
+        f.type_params.extend(added.into_inner());
+    }
+}
+
+/// The const kind the bound `name` gives a parameter: `Bool`, a refined
+/// integer type's, or a [`fieldless`] enum's.
+fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
+    if name == "Bool" {
+        return Some(Kind::Bool);
+    }
+    let d = decls
+        .iter()
+        .find(|d| d.name == name && d.type_params.is_empty())?;
+    match (&d.predicate, fieldless(d)) {
+        (_, Some(_)) => Some(Kind::Enum),
+        (Some(_), None) => Some(Kind::of_type(&d.base)).filter(|k| *k != Kind::Type),
+        (None, None) => None,
+    }
+}
+
+/// Gives each parameter of a function or an impl whose one bound in
+/// `bounds` gives a const kind ([`kind_of`]) that kind, takes the bound out
+/// of `bounds`, and returns their names.
+fn bounded(
     tps: &mut [TypeParam],
-    kinds: &HashMap<String, Kind>,
-    bound: impl Fn(&TypeParam) -> Option<String>,
+    bounds: &mut HashMap<String, Vec<String>>,
+    decls: &[TypeDecl],
 ) -> HashSet<String> {
     let mut named = HashSet::new();
     for tp in tps.iter_mut().filter(|tp| tp.kind == Kind::Type) {
-        let Some(b) = bound(tp) else { continue };
-        if let Some(k) = kinds.get(&b) {
-            (tp.kind, tp.refined) = (*k, Some(b));
+        let Some([b]) = bounds.get(&tp.name).map(Vec::as_slice) else {
+            continue;
+        };
+        if let Some(k) = kind_of(decls, b) {
+            (tp.kind, tp.refined) = (k, Some(b.clone()));
             named.insert(tp.name.clone());
         }
     }
+    bounds.retain(|n, _| !named.contains(n));
     named
 }
 
@@ -326,11 +422,147 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
     }
 }
 
+/// Runs the rewrites the checker reads the written program through, in
+/// order: kinds, module constants, defaults, then unions.
+pub fn before_check(program: &mut Program) {
+    refine_kinds(program);
+    assoc_params(program);
+    named_consts(program);
+    fill_defaults(program);
+    name_unions(program);
+}
+
+/// The variants of `d` when it is a non-generic enum whose every variant is
+/// fieldless: the constants of a kind.
+fn fieldless(d: &TypeDecl) -> Option<&[crate::ast::EnumVariant]> {
+    match &d.base {
+        Type::Enum(vs) if d.is_enum && d.type_params.is_empty() => vs
+            .iter()
+            .all(|v| v.payload.is_empty())
+            .then_some(vs.as_slice()),
+        _ => None,
+    }
+}
+
+/// Writes each module `let` that consteval folds to an integer, as `SIZE`
+/// in `SmallArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
+/// in every type argument and every constant, and each type argument that
+/// names a variant of a [`fieldless`] enum as that variant. A parameter of
+/// the same name shadows a `let`, and a `let mut` is state, never a
+/// constant.
+fn named_consts(program: &mut Program) {
+    let mut env = HashMap::new();
+    for g in program.globals.iter().filter(|g| !g.mutable) {
+        let int = g.ty.as_ref().is_none_or(|t| Kind::of_type(t) != Kind::Type);
+        if let (true, Some(v @ crate::consteval::ConstVal::Int(_))) =
+            (int, crate::consteval::eval(&g.init, &env))
+        {
+            env.insert(g.name.clone(), v);
+        }
+    }
+    for d in &program.type_decls {
+        env.remove(&d.name);
+    }
+    let lets: HashMap<String, i128> = (env.into_iter())
+        .filter_map(|(n, v)| match v {
+            crate::consteval::ConstVal::Int(v) => Some((n, v.into())),
+            _ => None,
+        })
+        .collect();
+    // Only a parameter of an enum kind takes a variant, and most programs
+    // have none, so the table is built only where one exists.
+    let fns = program.functions.iter().map(|f| &f.type_params);
+    let decls = program.type_decls.iter().map(|d| &d.type_params);
+    let impls = program.impls.iter().map(|i| &i.type_params);
+    let enum_kind = (fns.chain(decls).chain(impls))
+        .flatten()
+        .any(|tp| tp.kind == Kind::Enum);
+    let types: HashSet<&str> = match enum_kind {
+        true => program.type_decls.iter().map(|d| d.name.as_str()).collect(),
+        false => HashSet::new(),
+    };
+    let variants: HashMap<String, String> = (program.type_decls.iter())
+        .filter(|_| enum_kind)
+        .filter_map(|d| Some((d, fieldless(d)?)))
+        .flat_map(|(d, vs)| vs.iter().map(|v| (v.name.clone(), d.name.clone())))
+        .filter(|(v, _)| !types.contains(v.as_str()))
+        .collect();
+    if lets.is_empty() && variants.is_empty() {
+        return;
+    }
+    let bind = |own: &[TypeParam], p: &str| {
+        let v = lets.get(p).filter(|_| own.iter().all(|tp| tp.name != p));
+        v.map(|v| Norm::lit(*v))
+    };
+    let fold = |args: &mut [Arg], own: &[TypeParam]| {
+        for a in args {
+            match a {
+                Arg::Type(Type::Named(n)) if lets.contains_key(n.as_str()) => {
+                    *a = Arg::Const(Norm::lit(lets[n.as_str()]));
+                }
+                Arg::Type(Type::Named(n)) if variants.contains_key(n.as_str()) => {
+                    *a = Arg::Variant(variants[n.as_str()].clone(), n.clone());
+                }
+                Arg::Const(n) => *n = n.substitute(&|p| bind(own, p)),
+                _ => {}
+            }
+        }
+    };
+    let in_type = |t: &mut Type, own: &[TypeParam]| {
+        crate::types::walk_type_mut(t, &mut |t| {
+            if let Type::App(_, args) = t {
+                fold(args, own);
+            }
+        })
+    };
+    for d in &mut program.type_decls {
+        // Only a `let` needs the names that shadow it.
+        let own = match lets.is_empty() {
+            true => Vec::new(),
+            false => d.type_params.clone(),
+        };
+        in_type(&mut d.base, &own);
+        for n in d
+            .type_params
+            .iter_mut()
+            .filter_map(|tp| tp.default.as_mut())
+        {
+            *n = n.substitute(&|p| bind(&own, p));
+        }
+    }
+    for i in &mut program.impls {
+        in_type(&mut i.ty, &i.type_params);
+    }
+    let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for f in program.functions.iter_mut().chain(fns) {
+        // Only a `let` needs the names that shadow it.
+        let own = match lets.is_empty() {
+            true => Vec::new(),
+            false => f.type_params.clone(),
+        };
+        let mut sites = Sites {
+            ty: &mut |t, _| {
+                if let Type::App(_, args) = t {
+                    fold(args, &own);
+                }
+            },
+            args: Some(&mut |args| fold(args, &own)),
+            value: None,
+        };
+        sites.function(f);
+    }
+    for g in &mut program.globals {
+        if let Some(t) = &mut g.ty {
+            in_type(t, &[]);
+        }
+    }
+}
+
 /// Writes each const default a type application leaves out, so every pass
 /// after this one reads `Pool<String>` as `Pool<String, 64>`. An application
 /// short of a parameter with no default stays short, for the check's
 /// `TypeArity`.
-pub fn fill_defaults(program: &mut Program) {
+fn fill_defaults(program: &mut Program) {
     let defaulted: HashMap<String, Vec<TypeParam>> = (program.type_decls.iter())
         .filter(|d| d.type_params.iter().any(|tp| tp.default.is_some()))
         .map(|d| (d.name.clone(), d.type_params.clone()))
@@ -366,11 +598,13 @@ pub fn fill_defaults(program: &mut Program) {
 crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
 
 /// The hooks of a walk over written types: `ty` on each type and each part
-/// of it, with its line, and `args`, where set, on a call's type arguments
-/// before `ty` sees them.
+/// of it, with its line; `args`, where set, on a call's type arguments
+/// before `ty` sees them; and `value`, where set, on each expression before
+/// its parts.
 struct Sites<'f> {
     ty: &'f mut dyn FnMut(&mut Type, usize),
     args: Option<&'f mut dyn FnMut(&mut [Arg])>,
+    value: Option<&'f mut dyn FnMut(&mut Expr)>,
 }
 
 impl Sites<'_> {
@@ -415,6 +649,9 @@ impl TypeSites for Sites<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        if let Some(value) = &mut self.value {
+            value(e);
+        }
         if let Expr::Call {
             type_args, line, ..
         } = e
@@ -435,7 +672,11 @@ impl TypeSites for Sites<'_> {
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
-    let mut sites = Sites { ty: f, args: None };
+    let mut sites = Sites {
+        ty: f,
+        args: None,
+        value: None,
+    };
     let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);
     for d in &mut program.type_decls {
         walk(&mut d.base, d.line, &mut sites);
