@@ -581,7 +581,8 @@ fn push_node(
             ("named", n, ts, Vec::new())
         }
         Type::Param(n) => ("param", n, Vec::new(), Vec::new()),
-        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
+        Type::Array(_)
+        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
             ("array", "", ty.children().cloned().collect(), Vec::new())
         }
         Type::Map(k, v) => ("map", "", vec![(**k).clone(), (**v).clone()], Vec::new()),

@@ -366,11 +366,6 @@ impl Owned {
             | Type::IntN { .. }
             | Type::Float
             | Type::Float32
-            | Type::F32x4
-            | Type::I32x4
-            | Type::F64x2
-            | Type::Mask32x4
-            | Type::Mask64x2
             | Type::Bool
             | Type::Unit
             | Type::Union(_)
@@ -383,9 +378,7 @@ impl Owned {
             // An aggregate owns its places (a store into one is a move), so
             // releasing it releases them. `Option` and `Result` resolve to
             // enums and take this arm.
-            t @ (Type::Record(_)
-            | Type::Enum(_)
-            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)) => {
+            t @ (Type::Record(_) | Type::Enum(_) | Type::App(Head::Intrinsic(_), _)) => {
                 owns_heap(&t, &*self.types).then_some(DropKind::Deep(t))
             }
             // `resolve` answers `lazy T` as `fn() -> T`; this is its
@@ -477,7 +470,7 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             | Type::Map(..)
             | Type::Stream(_)
             | Type::Task(_) => true,
-            t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => t.children().any(deeper),
+            t @ Type::App(Head::Intrinsic(_), _) => t.children().any(deeper),
             Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().any(|f| deeper(&f.ty)),
             // A boxed payload owns its box; `layout::payload_boxed` is the

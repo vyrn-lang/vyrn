@@ -730,7 +730,7 @@ fn table() -> Vec<Builtin> {
     // declare it on. Narrower integers have none: they live in an `i32` that
     // `clz` would count from bit 31.
     let unary = |n| b(n).takes(&[1], takes_none);
-    let (f4, d2) = (Type::F32x4, Type::F64x2);
+    let (f4, d2) = (Type::F32X4, Type::F64X2);
     // A vector row the checker types alone, in the vector surface's words.
     let ctor = |n, lane: Type, vec: Type, k: usize| {
         let lanes: fn(&str, usize, usize) -> Rule =
@@ -974,7 +974,7 @@ fn table() -> Vec<Builtin> {
         b("@allTrue")
             .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
         ctor("F32x4", Type::Float32, f4.clone(), 4),
-        ctor("I32x4", i32_.clone(), Type::I32x4, 4),
+        ctor("I32x4", i32_.clone(), Type::I32X4, 4),
         ctor("F64x2", Float, d2.clone(), 2),
         mem("@f32x4Load", 2, 4),
         mem("@f32x4Store", 3, 4),
@@ -983,7 +983,7 @@ fn table() -> Vec<Builtin> {
         mem("@f64x2Load", 2, 2),
         mem("@f64x2Store", 3, 2),
         splat("@f32x4Splat", &Type::Float32, &f4),
-        splat("@i32x4Splat", &i32_, &Type::I32x4),
+        splat("@i32x4Splat", &i32_, &Type::I32X4),
         splat("@f64x2Splat", &Float, &d2),
         // `min` and `max` follow IEEE-754-2019 `minimum` (wasm's rule): NaN
         // propagates and `-0.0 < +0.0`. Not `minNum` (`llvm.minnum`,
@@ -1872,14 +1872,8 @@ mod tests {
     /// `owners` are the receiver types every declaration of the name is on.
     fn derived_spec(f: &Function, owners: &[Type]) -> Option<Spec> {
         let recv = f.params.first()?;
-        let lanes = |t: &Type| {
-            matches!(
-                t,
-                Type::F32x4 | Type::I32x4 | Type::F64x2 | Type::Mask32x4 | Type::Mask64x2
-            )
-        };
         Some(match (&recv.ty, recv.capability) {
-            (t, _) if lanes(t) => Spec::Lanes,
+            (t, _) if t.lanes().is_some() => Spec::Lanes,
             (Type::Logger, _) => Spec::Logs,
             (_, Capability::Consume) => Spec::Effect(f.ret.clone()),
             (t, _) if t.is_scalar() && f.params.len() == 1 && f.ret == *t => {
