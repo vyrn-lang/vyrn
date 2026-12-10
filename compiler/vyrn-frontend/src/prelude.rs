@@ -145,6 +145,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             module: None,
             doc: None,
             assoc: p.assoc.iter().map(|a| a.to_string()).collect(),
+            consts: Vec::new(),
             methods,
             line: p.line,
         }

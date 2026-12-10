@@ -872,6 +872,9 @@ pub struct ProtocolDecl {
     /// Associated types, in declaration order. A method signature names one as
     /// a [`Type::Param`] that the implementing type binds.
     pub assoc: Vec<String>,
+    /// Associated constants, `let SIZE: Int64`, in declaration order: each
+    /// impl binds every one.
+    pub consts: Vec<(String, Type)>,
     pub methods: Vec<MethodSig>,
     pub line: usize,
 }
@@ -1053,6 +1056,9 @@ pub struct ImplBlock {
     /// parser has already substituted each binding into the methods; a stored
     /// bound [`Type`] would be a second copy no loader walk rewrites.
     pub assoc: Vec<String>,
+    /// The associated constants this impl binds, `let SIZE: Int64 = 16`, in
+    /// declaration order.
+    pub consts: Vec<(String, Type, Expr)>,
     pub methods: Vec<Function>,
     /// Place projections: members whose result carries a capability, such as
     /// `fn at(read self, i: Int64) -> read T`. A projection is never called,

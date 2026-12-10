@@ -746,6 +746,33 @@ fn check_accum_inner(
                     ));
                 }
             }
+            let bound = |n: &String| imp.consts.iter().any(|(c, ..)| c == n);
+            for (name, _) in p.consts.iter().filter(|(n, _)| !bound(n)) {
+                let (protocol, ty) = (&imp.protocol, &imp.ty);
+                let at = imp.head_span();
+                out.push(cerr_at!(
+                    imp.line,
+                    at,
+                    AssocConstMissing,
+                    protocol,
+                    ty,
+                    name
+                ));
+            }
+            for (name, ..) in &imp.consts {
+                if !p.consts.iter().any(|(c, _)| c == name) {
+                    let (protocol, ty) = (&imp.protocol, &imp.ty);
+                    let at = imp.head_span();
+                    out.push(cerr_at!(
+                        imp.line,
+                        at,
+                        ImplBindsUndeclaredConst,
+                        protocol,
+                        ty,
+                        name
+                    ));
+                }
+            }
             for name in &imp.assoc {
                 if !declared.contains(name) {
                     out.push(cerr_at!(

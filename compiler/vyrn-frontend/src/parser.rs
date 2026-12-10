@@ -1220,6 +1220,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
+        let mut consts = Vec::new();
         loop {
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
@@ -1227,6 +1228,13 @@ impl<'a> Build<'a> {
             }
             if self.eat(&Tok::Type) {
                 assoc.push(self.ident());
+                self.eat_semi();
+                continue;
+            }
+            if self.eat(&Tok::Let) {
+                let n = self.ident();
+                self.eat(&Tok::Colon);
+                consts.push((n, self.type_()));
                 self.eat_semi();
                 continue;
             }
@@ -1273,6 +1281,7 @@ impl<'a> Build<'a> {
             name,
             doc: None,
             assoc,
+            consts,
             methods,
             line,
         }
@@ -1468,10 +1477,20 @@ impl<'a> Build<'a> {
         let mut methods = Vec::new();
         let mut places = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
+        let mut consts = Vec::new();
         loop {
             self.take_docs(); // Method-level docs are discarded.
             if self.eat(&Tok::RBrace) {
                 break;
+            }
+            if self.eat(&Tok::Let) {
+                let n = self.ident();
+                self.eat(&Tok::Colon);
+                let ty = self.type_();
+                self.eat(&Tok::Eq);
+                consts.push((n, ty, self.expr()));
+                self.eat_semi();
+                continue;
             }
             if self.eat(&Tok::Type) {
                 let aname = self.ident();
@@ -1501,6 +1520,7 @@ impl<'a> Build<'a> {
             type_bounds,
             ty,
             assoc,
+            consts,
             methods,
             places,
             module: None,

@@ -260,6 +260,11 @@ rules! {
     ImplMissesAssociatedType { protocol, ty, name }
         "`impl {protocol} for {ty}` does not bind the associated type `{name}`: \
         add `type {name} = ..` (protocol `{protocol}` declares it)";
+    AssocConstMissing { protocol, ty, name }
+        "`impl {protocol} for {ty}` does not bind `let {name}`";
+    ImplBindsUndeclaredConst { protocol, ty, name }
+        "`impl {protocol} for {ty}` binds `let {name}`, which protocol `{protocol}` \
+        does not declare";
     ImplBindsUndeclaredType { protocol, ty, name }
         "`impl {protocol} for {ty}` binds `type {name}`, which protocol `{protocol}` \
         does not declare";
