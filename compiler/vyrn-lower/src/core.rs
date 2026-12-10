@@ -9475,19 +9475,26 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     Some((frames.collect(), rows(*t, n)))
                 })
                 .collect();
-            let answers: Vec<_> = (served_at.iter().zip(&late))
-                .map(|(at, (_, frames))| rows(*at, frames.len()))
+            // A given body is never built again, so it needs no answer.
+            let answered = states.iter().filter(|s| s.answered().is_some());
+            let answers: Vec<_> = (served_at.iter().zip(&late).zip(answered))
+                .map(|((at, (_, frames)), s)| match s.job.given() {
+                    true => Vec::new(),
+                    false => rows(*at, frames.len()),
+                })
                 .collect();
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
-            let reached: Vec<_> = (built.chain(served))
-                .filter_map(|(s, at)| match s.job {
+            let mut reached = Vec::new();
+            for (s, at) in built.chain(served) {
+                match s.job {
                     Job::Inst(inst) if !inst.func.is_gen => {
-                        Some((inst.func.module.clone(), reach.effects[*at]))
+                        let e = reach.effects[*at];
+                        crate::effects::join_reach(&mut reached, &inst.func.module, e);
                     }
-                    _ => None,
-                })
-                .collect();
+                    _ => {}
+                }
+            }
             // Each function a clause calls whose row does more than allocate
             // and trap.
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
