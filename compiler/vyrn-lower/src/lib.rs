@@ -139,6 +139,83 @@ pub fn spell(name: &str, type_args: &[Arg]) -> String {
     format!("{name}<{}>", args.join(", "))
 }
 
+/// The const parameters of `f` that one body serves for every constant: no
+/// type of its signature or body names one, so the body reads it as a hidden
+/// `Int64` argument after the written ones. Every other const parameter
+/// sets a layout or a callee's type argument, and has an instance per
+/// constant. A function that takes a `fn` value shares none, because its
+/// specializations are keyed by the solution too.
+pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
+    // Only an integer constant travels as a hidden `Int64`; a `Bool` or a
+    // variant has an instance per constant.
+    let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
+    let sig = || (f.params.iter().map(|p| &p.ty)).chain([&f.ret]);
+    let mut shared: Vec<String> = consts
+        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)))
+        .map(|tp| tp.name.clone())
+        .collect();
+    let Some(body) = f.body.written() else {
+        return Vec::new();
+    };
+    if shared.is_empty() || sig().any(|t| matches!(t, Type::Fn(..))) {
+        return Vec::new();
+    }
+    let w = walk(recorded, program, body, HashMap::new());
+    shared.retain(|n| {
+        let named = |a: &Arg| match a {
+            Arg::Type(t) => names_const(t, n),
+            Arg::Const(c) => norm_names(c, n),
+            Arg::Bool(_) | Arg::Variant(..) => false,
+        };
+        let facts = &w.facts;
+        let mut typed = facts.types.values().chain(facts.produced.values());
+        !(typed.any(|t| names_const(t, n))
+            || facts.solved.values().flatten().any(|(_, a)| named(a)))
+    });
+    shared
+}
+
+/// Whether a constant argument in `ty` names the const parameter `n`.
+fn names_const(ty: &Type, n: &str) -> bool {
+    let mut found = false;
+    vyrn_frontend::types::walk_type(ty, &mut |t| {
+        if let Type::App(_, args) = t {
+            found |= (args.iter().filter_map(Arg::norm)).any(|c| norm_names(c, n));
+        }
+    });
+    found
+}
+
+fn norm_names(c: &vyrn_frontend::norm::Norm, n: &str) -> bool {
+    let mut found = false;
+    c.each_param(&mut |p| found |= p == n);
+    found
+}
+
+/// Opens each of `f`'s [`shared_consts`] in a call's type arguments, in
+/// `f`'s parameter order, and returns their constants in that order: the
+/// hidden arguments the call passes. Arguments with no constant open nothing.
+pub(crate) fn share(
+    recorded: &checker::Recorded,
+    program: &Program,
+    f: &Function,
+    args: &mut [Arg],
+) -> Vec<i64> {
+    let constant = |a: &Arg| a.norm().and_then(|n| i64::try_from(n.constant()?).ok());
+    if !args.iter().any(|a| constant(a).is_some()) {
+        return Vec::new();
+    }
+    let shared = shared_consts(recorded, program, f);
+    let mut hidden = Vec::new();
+    for (tp, a) in f.type_params.iter().zip(args) {
+        if let Some(c) = constant(a).filter(|_| shared.contains(&tp.name)) {
+            hidden.push(c);
+            *a = Arg::Const(vyrn_frontend::norm::Norm::param(tp.name.clone()));
+        }
+    }
+    hidden
+}
+
 impl Instance<'_> {
     pub fn spelling(&self) -> String {
         spell(&self.func.name, &self.type_args)
@@ -1007,7 +1084,8 @@ fn build<'a>(
         "<module state>",
         &gw.calls,
         &by_name,
-        program.intrinsics(),
+        program,
+        recorded,
         decls,
         &mut seen,
         &mut queue,
@@ -1043,7 +1121,8 @@ fn build<'a>(
             "<teardown>",
             &teardown_calls,
             &by_name,
-            program.intrinsics(),
+            program,
+            recorded,
             decls,
             &mut seen,
             &mut queue,
@@ -1137,7 +1216,8 @@ fn build<'a>(
             &func.name,
             &calls,
             &by_name,
-            program.intrinsics(),
+            program,
+            recorded,
             decls,
             &mut seen,
             &mut queue,
@@ -1319,7 +1399,8 @@ fn follow<'a>(
     caller: &str,
     calls: &[(String, HashMap<String, Arg>)],
     by_name: &HashMap<&str, (FnId, &'a Function)>,
-    intrinsics: &[Function],
+    program: &Program,
+    recorded: &checker::Recorded,
     decls: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
     seen: &mut Vec<(String, String)>,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Arg>)>,
@@ -1348,7 +1429,7 @@ fn follow<'a>(
             // intrinsic (`print`, `std/mem`'s `adopt`) records a solution like a user call, but
             // its row is a signature with no body to instantiate.
             if vyrn_frontend::prelude::signature(callee).is_some()
-                || intrinsics.iter().any(|f| f.name == callee)
+                || program.intrinsics().iter().any(|f| f.name == callee)
             {
                 continue;
             }
@@ -1363,9 +1444,10 @@ fn follow<'a>(
             stop(Why::UnsolvedParameter, target.line, Vec::new());
             continue;
         }
-        let next: Vec<Arg> = (target.type_params.iter())
+        let mut next: Vec<Arg> = (target.type_params.iter())
             .map(|p| solved[&p.name].clone())
             .collect();
+        share(recorded, program, target, &mut next);
         // Polymorphic recursion (`f<T>` calling `f<P<T>>`) has no fixed point;
         // without this bound the worklist never ends
         // (`examples/polyrecursion.vyrn`).
@@ -1418,8 +1500,10 @@ pub fn lint(l: &Lowered) -> Vec<String> {
                 i.func.type_params.len()
             ));
         }
-        for a in &i.type_args {
-            if vyrn_frontend::types::arg_mentions_param(a) {
+        for (tp, a) in i.func.type_params.iter().zip(&i.type_args) {
+            // A shared constant stays open: the body reads its hidden argument.
+            let open = a.norm().and_then(|n| n.as_param()) == Some(&tp.name);
+            if !open && vyrn_frontend::types::arg_mentions_param(a) {
                 bad.push(format!(
                     "{}: type argument `{a}` still names a type parameter \u{2014} an \
                      instance is concrete or it is not an instance",
