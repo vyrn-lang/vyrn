@@ -136,9 +136,7 @@ pub fn check_and_synthesize(
     Option<checker::Recorded>,
 ) {
     let check_span = prof::phase("check");
-    ctor::refine_kinds(program);
-    ctor::fill_defaults(program);
-    ctor::name_unions(program);
+    ctor::before_check(program);
     let unordered: Vec<diagnostics::Diagnostic> = (order::name(program).into_iter())
         .map(|(line, r)| diagnostics::Diagnostic::refusal(line, 0, "check", r))
         .collect();

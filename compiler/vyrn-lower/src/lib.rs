@@ -33,6 +33,7 @@ pub use pipeline::{
 
 pub use world::{analyze, FnRow, Fns, World};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
@@ -146,7 +147,9 @@ pub fn spell(name: &str, type_args: &[Arg]) -> String {
 /// constant. A function that takes a `fn` value shares none, because its
 /// specializations are keyed by the solution too.
 pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
-    let consts = (f.type_params.iter()).filter(|tp| tp.kind != vyrn_frontend::ast::Kind::Type);
+    // Only an integer constant travels as a hidden `Int64`; a `Bool` or a
+    // variant has an instance per constant.
+    let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
     let sig = || (f.params.iter().map(|p| &p.ty)).chain([&f.ret]);
     let mut shared: Vec<String> = consts
         .filter(|tp| !sig().any(|t| names_const(t, &tp.name)))
@@ -163,6 +166,7 @@ pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Functi
         let named = |a: &Arg| match a {
             Arg::Type(t) => names_const(t, n),
             Arg::Const(c) => norm_names(c, n),
+            Arg::Bool(_) | Arg::Variant(..) => false,
         };
         let facts = &w.facts;
         let mut typed = facts.types.values().chain(facts.produced.values());
@@ -213,9 +217,12 @@ pub(crate) fn share(
     hidden
 }
 
-impl Instance<'_> {
-    pub fn spelling(&self) -> String {
-        spell(&self.func.name, &self.type_args)
+impl<'a> Instance<'a> {
+    pub fn spelling(&self) -> Cow<'a, str> {
+        match self.type_args.is_empty() {
+            true => Cow::Borrowed(&self.func.name),
+            false => Cow::Owned(spell(&self.func.name, &self.type_args)),
+        }
     }
 
     /// Whether the kernel judges this body and no emitter reads it: a `gen fn`
@@ -901,16 +908,16 @@ pub(crate) fn walked<'i, 'a>(
     program: &'a Program,
     recorded: &checker::Recorded,
     inst: &'i Instance<'a>,
-) -> std::borrow::Cow<'i, Instance<'a>> {
+) -> Cow<'i, Instance<'a>> {
     if !inst.facts.exprs.is_empty() {
-        return std::borrow::Cow::Borrowed(inst);
+        return Cow::Borrowed(inst);
     }
     let Some(body) = inst.func.body.written() else {
-        return std::borrow::Cow::Borrowed(inst);
+        return Cow::Borrowed(inst);
     };
     let subst = inst.subst.clone().into_iter().collect();
     let facts = walk(recorded, program, body, subst).facts;
-    std::borrow::Cow::Owned(Instance {
+    Cow::Owned(Instance {
         facts,
         ..inst.clone()
     })
@@ -1363,7 +1370,7 @@ pub(crate) fn dispatches_new(
     releases: &[Release],
     proto: &vyrn_frontend::declared::Owned,
     by_name: &HashMap<&str, (FnId, &Function)>,
-    had: &std::collections::HashSet<String>,
+    had: &std::collections::HashSet<Cow<str>>,
 ) -> bool {
     dispatched(releases, proto, by_name)
         .iter()
@@ -1372,7 +1379,7 @@ pub(crate) fn dispatches_new(
             let args: Option<Vec<Arg>> = (params.iter())
                 .map(|p| solved.get(&p.name).cloned())
                 .collect();
-            args.is_none_or(|args| !had.contains(&spell(name, &args)))
+            args.is_none_or(|args| !had.contains(spell(name, &args).as_str()))
         })
 }
 
@@ -1406,9 +1413,8 @@ fn follow<'a>(
     // A call to a `Fallible` impl's `success` also calls its `isSuccess`,
     // which the worklist follows first.
     let twinned = (calls.iter()).flat_map(|(c, s)| {
-        let twin = fallible_twin(c).map(|t| (std::borrow::Cow::Owned(t), s));
-        twin.into_iter()
-            .chain([(std::borrow::Cow::Borrowed(c.as_str()), s)])
+        let twin = fallible_twin(c).map(|t| (Cow::Owned(t), s));
+        twin.into_iter().chain([(Cow::Borrowed(c.as_str()), s)])
     });
     for (callee, solved) in twinned {
         let callee: &str = &callee;
@@ -1476,7 +1482,7 @@ fn follow<'a>(
 /// would be a second derivation.
 pub fn lint(l: &Lowered) -> Vec<String> {
     let mut bad = Vec::new();
-    let mut prev: Option<(String, String, String)> = None;
+    let mut prev: Option<(String, String, Cow<str>)> = None;
     for i in &l.instances {
         let key = (i.module().to_string(), i.func.name.clone(), i.spelling());
         if let Some(p) = &prev {
@@ -1556,7 +1562,11 @@ mod tests {
                    print(b)\n    return a\n}\n";
         let p = program(src);
         let l = lower(&p);
-        let spelled: Vec<String> = l.instances.iter().map(|i| i.spelling()).collect();
+        let spelled: Vec<String> = l
+            .instances
+            .iter()
+            .map(|i| i.spelling().into_owned())
+            .collect();
         assert_eq!(spelled, vec!["id<Int64>", "id<String>", "main"]);
         assert!(lint(&l).is_empty(), "{:?}", lint(&l));
 

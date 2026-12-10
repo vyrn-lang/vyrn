@@ -197,9 +197,9 @@ TypeBinder = '<' list TParam sep ',' until '>' Close
 TParam = TName (':' (IntType ('=' Const)? / Ident ('+' Ident)*))?
 IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
 // A type declaration's parameter: a type, or a constant of an integer type
-// or of a refined integer type.
+// or of a refined integer type; a constant may have a default.
 DeclBinder = '<' list DParam sep ',' until '>' Close
-DParam = TName (':' (IntType ('=' Const)? / Ident))?
+DParam = TName (':' (IntType / Ident) ('=' Const)?)?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'
@@ -272,9 +272,9 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
 nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
-// A declaration's type argument: a type, or a constant, which the checker
+// A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('+' / '-' / '*' / '/' / '%')) Const / Type
+TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident

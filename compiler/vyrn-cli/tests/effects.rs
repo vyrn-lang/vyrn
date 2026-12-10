@@ -377,7 +377,7 @@ fn run_corpus() {
             rows.push(Row {
                 file: file.clone(),
                 module: module_key,
-                name: inst.spelling(),
+                name: inst.spelling().into_owned(),
                 line: inst.func.line,
                 effects: e,
                 floor,

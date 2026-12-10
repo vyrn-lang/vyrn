@@ -1945,6 +1945,14 @@ impl Frame {
     }
 }
 
+/// The kind of `tp` as a sentence names it: an enum kind names its enum.
+fn kind_text(tp: &TypeParam) -> String {
+    match (tp.kind, &tp.refined) {
+        (Kind::Enum, Some(e)) => format!("a variant of `{e}`"),
+        (k, _) => k.to_string(),
+    }
+}
+
 /// The const parameters of `type_params`.
 fn consts_of(type_params: &[TypeParam]) -> Vec<TypeParam> {
     let consts = type_params.iter().filter(|tp| tp.kind != Kind::Type);
@@ -2116,7 +2124,7 @@ impl<'a> Checker<'a> {
             .map(|(tp, (p, f))| {
                 let fresh = match tp.kind {
                     Kind::Type => Arg::Type(Type::Param(f.clone())),
-                    Kind::Const { .. } => Arg::Const(Norm::param(f.clone())),
+                    _ => Arg::Const(Norm::param(f.clone())),
                 };
                 (p.clone(), fresh)
             })
@@ -2497,6 +2505,7 @@ impl<'a> Checker<'a> {
         match arg {
             Arg::Type(ty) => !self.open_params(ty).is_empty(),
             Arg::Const(n) => self.open_const(n),
+            Arg::Bool(_) | Arg::Variant(..) => false,
         }
     }
 
@@ -2973,28 +2982,38 @@ impl<'a> Checker<'a> {
         a: &Arg,
         line: usize,
     ) -> Result<(), Diagnostic> {
-        let want = tp.kind;
-        let got = match a {
-            Arg::Type(_) => Kind::Type,
+        let refuse = |got: String| {
+            let want = kind_text(tp);
+            Err(cerr!(line, KindMismatch, name, i = i + 1, got, want))
+        };
+        let same = |k: Kind, refined: Option<&str>| {
+            k == tp.kind && (k != Kind::Enum || refined == tp.refined.as_deref())
+        };
+        match a {
+            Arg::Type(_) if tp.kind == Kind::Type => Ok(()),
+            Arg::Bool(_) if tp.kind == Kind::Bool => Ok(()),
+            Arg::Variant(e, _) if same(Kind::Enum, Some(e)) => Ok(()),
+            Arg::Type(_) => refuse(Kind::Type.to_string()),
+            Arg::Bool(_) => refuse(Kind::Bool.to_string()),
+            Arg::Variant(e, _) => refuse(format!("a variant of `{e}`")),
             Arg::Const(n) => match n.as_param() {
                 // A renamed-apart parameter of a callee is solved, not scoped.
-                Some(p) => match self.const_kind(p) {
-                    Some(k) => k,
-                    None => return Ok(()),
-                },
-                None if want == Kind::Type => {
-                    let got = "a constant";
-                    return Err(cerr!(line, KindMismatch, name, i = i + 1, got, want));
+                Some(p) => {
+                    let got = {
+                        let frame = self.frame.borrow();
+                        let c = frame.consts.iter().find(|c| c.name == *p);
+                        c.filter(|c| !same(c.kind, c.refined.as_deref()))
+                            .map(kind_text)
+                    };
+                    got.map_or(Ok(()), refuse)
                 }
+                None if tp.kind == Kind::Type => refuse("a constant".to_string()),
+                None if tp.kind.int_type().is_none() => refuse("an integer constant".to_string()),
                 None => match self.check_const(n, tp, line)? {
-                    Some(k) => k,
-                    None => return Ok(()),
+                    Some(k) => refuse(k.to_string()),
+                    None => Ok(()),
                 },
             },
-        };
-        match got == want {
-            true => Ok(()),
-            false => Err(cerr!(line, KindMismatch, name, i = i + 1, got, want)),
         }
     }
 
@@ -4475,10 +4494,14 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(b.ty);
                 }
-                // A const parameter is an `Int64` value; each instance reads
-                // its constant.
-                if self.const_kind(name).is_some() {
-                    return Ok(Type::Int);
+                // An integer const parameter is an `Int64` value and a `Bool`
+                // one a `Bool`; each instance reads its constant.
+                if let Some(kind) = self.const_kind(name) {
+                    return match kind {
+                        Kind::Bool => Ok(Type::Bool),
+                        Kind::Enum => Err(cerr!(line, ConstVariantValue, name)),
+                        _ => Ok(Type::Int),
+                    };
                 }
                 if let Some(info) = self.resolve_variant(name) {
                     if !info.payload.is_empty() {
@@ -7641,12 +7664,14 @@ impl<'a> Checker<'a> {
                                 (Arg::Type(p), Arg::Type(a)) => {
                                     self.unify_at(p, a, false, subst, line)?
                                 }
-                                (Arg::Const(p), Arg::Const(a))
-                                    if p.as_param().is_some() && self.open_const(p) =>
+                                (Arg::Const(p), a)
+                                    if !matches!(a, Arg::Type(_))
+                                        && p.as_param().is_some()
+                                        && self.open_const(p) =>
                                 {
                                     let Some(n) = p.as_param() else { continue };
                                     match subst.get(n) {
-                                        Some(Arg::Const(b)) if b == a => {}
+                                        Some(b) if b == a => {}
                                         Some(b) => {
                                             let t = crate::ast::written_param(n);
                                             return Err(cerr!(
@@ -7658,7 +7683,7 @@ impl<'a> Checker<'a> {
                                             ));
                                         }
                                         None => {
-                                            subst.insert(n.clone(), Arg::Const(a.clone()));
+                                            subst.insert(n.clone(), a.clone());
                                         }
                                     }
                                 }
@@ -7800,7 +7825,8 @@ impl<'a> Checker<'a> {
                 return Some(b.clone());
             }
         }
-        if scope.globals {
+        // A const parameter shadows module state of its name.
+        if scope.globals && self.const_kind(name).is_none() {
             return self.resolve_global(name);
         }
         None

@@ -1,0 +1,27 @@
+// A module `let` that folds to an integer is a constant argument.
+let SIZE: UInt32 = 4
+let ROOM = SIZE * 2
+
+type Ring<T, N: UInt32 = SIZE> = { items: SmallArray<T, N>, head: Int64 }
+
+fn make<N: UInt32>() -> SmallArray<Int64, N> {
+    return []
+}
+
+fn width<K: UInt32>(xs: SmallArray<Int64, K>) -> Int64 {
+    return K
+}
+
+// A parameter of the same name shadows the constant.
+fn count<SIZE: UInt32>(xs: SmallArray<Int64, SIZE>) -> Int64 {
+    return xs.length
+}
+
+fn main() -> Int64 {
+    let xs: SmallArray<Int64, ROOM + 1> = make<ROOM + 1>()
+    let r: Ring<Int64> = Ring { items: make<SIZE>(), head: 0 }
+    let n = width(xs) + width(r.items) + count(xs)
+    drop xs
+    drop r
+    return n
+}

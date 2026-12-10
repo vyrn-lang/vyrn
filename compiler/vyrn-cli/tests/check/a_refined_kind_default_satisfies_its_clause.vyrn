@@ -1,0 +1,8 @@
+// A refined kind's default is held to the kind's clause.
+type Positive = UInt32 where value >= 1
+
+type Pool<T, N: Positive = 0> = { slots: SmallArray<T, N>, free: Int64 }
+
+fn main() -> Int64 {
+    return 0
+}
