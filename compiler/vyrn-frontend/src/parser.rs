@@ -1507,7 +1507,9 @@ impl<'a> Build<'a> {
                 return;
             }
             let key = match &ty {
-                Type::App(Head::Intrinsic(k), _) => k.key().to_string(),
+                Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+                    k.key().to_string()
+                }
                 t => crate::types::home_key(t).map_or_else(|| t.to_string(), |k| k.into_owned()),
             };
             let head = Some(((line, col), (self.line(), self.col())));
@@ -2405,8 +2407,8 @@ impl<'a> Build<'a> {
             "Unit" => Type::Unit,
             "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
-            "Stream" => Type::Stream(Box::new(one(self))),
-            "Task" => Type::Task(Box::new(one(self))),
+            "Stream" => Type::stream(one(self)),
+            "Task" => Type::task(one(self)),
             "Array" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
@@ -2437,7 +2439,7 @@ impl<'a> Build<'a> {
             // rule, because a validated string type resolves to `String` only there.
             "Map" => {
                 let (key, val) = two(self);
-                Type::Map(Box::new(key), Box::new(val))
+                Type::map(key, val)
             }
             // Compile-time transformers.
             "Omit" | "Pick" => {

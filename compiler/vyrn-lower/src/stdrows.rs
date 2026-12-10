@@ -851,17 +851,23 @@ impl<'a> Enc<'a> {
                 self.u(n);
                 self.ty(b);
             }
-            Type::Array(b) | Type::Stream(b) | Type::Task(b) | Type::Lazy(b) | Type::Elem(b) => {
+            t @ Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
+                self.u(TASK);
+                self.ty(t.task_of().expect("a task's result type"));
+            }
+            t @ Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
+                self.u(STREAM);
+                self.ty(t.stream_of().expect("a stream's element type"));
+            }
+            Type::Array(b) | Type::Lazy(b) | Type::Elem(b) => {
                 self.u(match t {
                     Type::Array(_) => ARRAY,
-                    Type::Stream(_) => STREAM,
-                    Type::Task(_) => TASK,
                     Type::Lazy(_) => LAZY,
                     _ => ELEM,
                 });
                 self.ty(b);
             }
-            Type::Map(k, v) => {
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => {
                 self.u(MAP);
                 self.ty(k);
                 self.ty(v);
@@ -1041,11 +1047,11 @@ impl<'t> Dec<'t> {
                 Type::inline(Intrinsic::SmallArray, self.ty()?, n)
             }
             ARRAY => Type::Array(self.boxed()?),
-            STREAM => Type::Stream(self.boxed()?),
-            TASK => Type::Task(self.boxed()?),
+            STREAM => Type::stream(self.ty()?),
+            TASK => Type::task(self.ty()?),
             LAZY => Type::Lazy(self.boxed()?),
             ELEM => Type::Elem(self.boxed()?),
-            MAP => Type::Map(self.boxed()?, self.boxed()?),
+            MAP => Type::map(self.ty()?, self.ty()?),
             _ => return None,
         })
     }

@@ -473,7 +473,7 @@ fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
         },
         Place::Elem(b, _) => match place_ty(body, tys, b)? {
             t if t.is_seq() => t.elem()?.clone(),
-            Type::Stream(e) => *e,
+            t if t.stream_of().is_some() => t.stream_of()?.clone(),
             Type::Str => Type::IntN {
                 bits: 8,
                 signed: false,
@@ -481,7 +481,7 @@ fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
             _ => return None,
         },
         Place::Key(b, _) => match place_ty(body, tys, b)? {
-            Type::Map(_, v) => *v,
+            t if t.map_of().is_some() => t.into_map()?.1,
             _ => return None,
         },
     }))

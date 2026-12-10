@@ -120,7 +120,7 @@ fn step_ty(
             t => t.elem().cloned(),
         },
         Step::Key => match resolve(base?) {
-            Type::Map(_, v) => Some(*v),
+            t if t.map_of().is_some() => t.into_map().map(|(_, v)| v),
             _ => None,
         },
     }
