@@ -619,7 +619,7 @@ fn label<T: Pretty>(x: T) -> String {
 ```
 
 - Dispatch is static: the compiler picks the implementation per concrete type. There is no table lookup at run time.
-- An impl must provide every method with the protocol's signature and receiver capability. A missing method, an extra method or a mismatched receiver is refused. A helper that is not a protocol member goes in an `impl T` block.
+- An impl must provide every method with the protocol's signature. It may demand less of an argument than the protocol does, never more: `read self` where the protocol says `consume self` is accepted, because a generic body is judged per instance. A projection and `Owned.release` match their capabilities exactly. A missing method, an extra method or a stronger demand is refused. A helper that is not a protocol member goes in an `impl T` block.
 - Dispatch keys on the type constructor, so a protocol has at most one impl per constructor: `impl Show for Option<Int64>` beside `impl<T> Show for Option<T>` is refused.
 - A record dispatches by its static type, so a value assigned into a slot of another record type with the same shape uses that type's impl.
 - A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.

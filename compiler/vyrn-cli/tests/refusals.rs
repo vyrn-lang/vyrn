@@ -804,6 +804,12 @@ fn census() -> Vec<Row> {
             "this group of stores into `c` ends after line 7 with `c.a` longer than `c.b`, which breaks the `where` rule of `Cols`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r125_an_impl_that_demands_more_than_its_protocol.vyrn",
+            "an impl may demand less of an argument than its protocol, never more",
+            "`impl Sink for Bag` demands more of an argument than `Sink.put` does: an impl may read where the protocol consumes, never the reverse",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

@@ -386,6 +386,7 @@ compiler/vyrn-cli/tests/check/an_extern_string_parameter_may_not_be_consume_1.vy
 compiler/vyrn-cli/tests/check/an_extern_string_parameter_may_not_be_consume_2.vyrn	0	cbf29ce484222325	20	20	d0c370779220e785
 compiler/vyrn-cli/tests/check/an_impl_block_away_from_its_type_is_refused.vyrn	0	cbf29ce484222325	20	19	6015060e5168ea1c
 compiler/vyrn-cli/tests/check/an_impl_block_reaches_its_functions_by_type_and_by_value.vyrn	0	cbf29ce484222325	20	17	ca4afb5450409aac
+compiler/vyrn-cli/tests/check/an_impl_may_demand_less_than_its_protocol.vyrn	0	cbf29ce484222325	20	17	923e5ddcc17faa53
 compiler/vyrn-cli/tests/check/an_impl_of_an_undeclared_protocol_is_refused.vyrn	0	cbf29ce484222325	20	20	add7e8a3bf66b11a
 compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_1.vyrn	0	cbf29ce484222325	20	20	bbae61cb7f893592
 compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_2.vyrn	0	cbf29ce484222325	20	20	bbae61cb7f893592
@@ -955,6 +956,7 @@ compiler/vyrn-cli/tests/refusals/r11_consume_a_read_parameter.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/refusals/r122_a_break_inside_a_statement_that_opens_a_group.vyrn	0	cbf29ce484222325	20	18	0f1345c5270284eb
 compiler/vyrn-cli/tests/refusals/r123_a_store_in_a_loop_condition.vyrn	0	cbf29ce484222325	20	18	97448ee1949bac42
 compiler/vyrn-cli/tests/refusals/r124_a_branch_that_leaves_a_group_false.vyrn	0	cbf29ce484222325	20	19	4daab9354a268dea
+compiler/vyrn-cli/tests/refusals/r125_an_impl_that_demands_more_than_its_protocol.vyrn	0	cbf29ce484222325	20	20	74f5e628e132bb23
 compiler/vyrn-cli/tests/refusals/r12_module_state_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	29eaf6b0bc0ce79c
 compiler/vyrn-cli/tests/refusals/r13_read_parameter_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	7370406c98a20107
 compiler/vyrn-cli/tests/refusals/r14_projection_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	8654dedbb63c123c

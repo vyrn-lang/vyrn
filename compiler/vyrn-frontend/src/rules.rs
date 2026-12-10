@@ -277,6 +277,9 @@ rules! {
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
+    ImplDemandsMore { head, protocol, member }
+        "`{head}` demands more of an argument than `{protocol}.{member}` does: \
+        an impl may read where the protocol consumes, never the reverse";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \

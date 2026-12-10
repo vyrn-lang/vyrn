@@ -786,9 +786,18 @@ fn check_accum_inner(
                     let got = f.params.iter().skip(1);
                     got.len() == sig.params.len()
                         && (sig.ret == f.ret || opaque(&sig.ret))
-                        && recv_of(f) == sig.recv
-                        && std::iter::zip(got, std::iter::zip(&sig.params, &sig.param_caps))
-                            .all(|(g, (w, c))| g.capability == *c && (*w == g.ty || opaque(w)))
+                        && std::iter::zip(got, &sig.params).all(|(g, w)| *w == g.ty || opaque(w))
+                };
+                // A generic body is judged per instance, so an impl may demand
+                // less than its protocol. A projection's receiver capability is
+                // its result's, and the drop's call of `release` hands `self`
+                // over, so those two match exactly.
+                let exact = sig.result_cap.is_some() || imp.protocol == Role::Owned.name();
+                let demands_more = |f: &crate::ast::Function| {
+                    let got = std::iter::once(recv_of(f))
+                        .chain(f.params.iter().skip(1).map(|p| p.capability));
+                    let want = std::iter::once(sig.recv).chain(sig.param_caps.iter().copied());
+                    std::iter::zip(got, want).any(|(g, w)| if exact { g != w } else { g > w })
                 };
                 // How a disagreeing member reads, and the declaration as this
                 // impl binds it: a position naming an associated type reads
@@ -828,7 +837,7 @@ fn check_accum_inner(
                         ));
                         continue;
                     };
-                    if !agrees(f) {
+                    if !agrees(f) || demands_more(f) {
                         let (got, want) = rendered(f);
                         out.push(cerr_at!(
                             f.line,
@@ -853,7 +862,7 @@ fn check_accum_inner(
                     ));
                     continue;
                 };
-                if !agrees(f) {
+                if !agrees(f) || (exact && demands_more(f)) {
                     let (got, want) = rendered(f);
                     out.push(cerr_at!(
                         f.line,
@@ -863,6 +872,15 @@ fn check_accum_inner(
                         protocol = imp.protocol,
                         want,
                         got
+                    ));
+                } else if demands_more(f) {
+                    out.push(cerr_at!(
+                        f.line,
+                        f.name_span(),
+                        ImplDemandsMore,
+                        head = render_impl_head(imp),
+                        protocol = imp.protocol,
+                        member = f.name
                     ));
                 }
             }
@@ -9021,11 +9039,11 @@ mod tests {
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }
 
-    /// The receiver's capability is part of the signature: inside
-    /// `fn f<T: Bump>(x: T)` no impl is visible, so an impl's `modify self`
-    /// against the protocol's `self` would mutate unseen.
+    /// An impl demands at most the receiver capability its protocol declares:
+    /// inside `fn f<T: Bump>(x: T)` no impl is visible, so an impl's `modify
+    /// self` against the protocol's `self` would mutate unseen.
     #[test]
-    fn an_impl_matches_the_receiver_capability_its_protocol_declared() {
+    fn an_impl_demands_at_most_the_receiver_capability_its_protocol_declared() {
         let src = |proto: &str, imp: &str| {
             format!(
                 "type C = {{ n: Int64 }}\n\
@@ -9035,12 +9053,9 @@ mod tests {
             )
         };
         assert!(check_src(&src("modify", "modify")).is_ok());
+        assert!(check_src(&src("consume", "modify")).is_ok());
         let e = check_src(&src("", "modify")).unwrap_err();
-        assert!(
-            e.contains("it declares `fn bump(self) -> Unit`")
-                && e.contains("provides `fn bump(modify self) -> Unit`"),
-            "{e}"
-        );
+        assert!(e.contains("`impl Bump for C` demands more"), "{e}");
         // A `modify` receiver demands a `mut` binding, as a `modify` parameter
         // does.
         let imm = check_src(

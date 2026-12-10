@@ -883,8 +883,8 @@ pub struct MethodSig {
     pub name: String,
     /// Read by `vyrn doc` and LSP hover.
     pub doc: Option<String>,
-    /// An impl must match it. A caller reads only this when the receiver is a
-    /// bounded type parameter.
+    /// An impl demands at most it. A caller reads only this when the receiver
+    /// is a bounded type parameter.
     pub recv: Capability,
     pub params: Vec<Type>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
@@ -1284,8 +1284,9 @@ impl Function {
     }
 }
 
-/// What a function does with a parameter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a function does with a parameter, ordered by what it demands of
+/// the caller: `Read < Modify < Consume`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
     /// The default. The value stays usable by the caller.
     Read,
