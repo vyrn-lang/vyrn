@@ -169,9 +169,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::Float32 => leaf(Leaf::F32),
         // `I32x4` and `Mask32x4` share one representation, so an `I32x4`
         // comparison yields a `Mask32x4` with no conversion.
-        Type::F32x4 | Type::I32x4 | Type::Mask32x4 | Type::F64x2 | Type::Mask64x2 => {
-            leaf(Leaf::V128)
-        }
+        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => leaf(Leaf::V128),
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
         Type::Str | Type::Logger | Type::Task(_) => leaf(Leaf::Ptr),
@@ -195,7 +193,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
                 layouts::small_array::PARTS,
                 Shape::Array(n, Box::new(shape_of(inner, types))),
             ),
-            None => Shape::Void,
+            _ => Shape::Void,
         },
         Type::Record(fields) => st(in_layout_order(fields, types)
             .into_iter()
@@ -307,7 +305,7 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             };
             return bound(&decl.base, types, &env, d);
         }
-        Type::App(Head::Intrinsic(_), _) => {
+        Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
             let (_, inner, n) = ty.as_inline()?;
             (n as u64)
                 .saturating_mul(bound(inner, types, env, d)?)
@@ -564,7 +562,7 @@ mod tests {
             (Type::Float, 8, 8, &[]),
             (Type::Float32, 4, 4, &[]),
             (Type::Str, 4, 4, &[]),
-            (Type::F32x4, 16, 16, &[]),
+            (Type::F32X4, 16, 16, &[]),
             (Type::Unit, 0, 1, &[]),
             // The built-in sums: an `i64` tag plus one slot per payload word.
             (Type::option(Type::Int), 16, 8, &[0, 8]),
@@ -595,8 +593,8 @@ mod tests {
                 &[0, 8, 16, 20, 21],
             ),
             // The vector goes first; the byte after it pads the size to 32.
-            (rec(&[u8t.clone(), Type::F64x2]), 32, 16, &[0, 16]),
-            (Type::inline(Intrinsic::ArrayN, Type::I32x4, 3), 48, 16, &[]),
+            (rec(&[u8t.clone(), Type::F64X2]), 32, 16, &[0, 16]),
+            (Type::inline(Intrinsic::ArrayN, Type::I32X4, 3), 48, 16, &[]),
             (Type::inline(Intrinsic::ArrayN, Type::Int, 4), 32, 8, &[]),
             (Type::inline(Intrinsic::ArrayN, u8t.clone(), 3), 3, 1, &[]),
             (
@@ -707,11 +705,11 @@ mod tests {
             },
             Type::Float,
             Type::Float32,
-            Type::F32x4,
-            Type::I32x4,
-            Type::F64x2,
-            Type::Mask32x4,
-            Type::Mask64x2,
+            Type::F32X4,
+            Type::I32X4,
+            Type::F64X2,
+            Type::MASK32X4,
+            Type::MASK64X2,
             Type::Bool,
             Type::Str,
             Type::Unit,

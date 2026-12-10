@@ -9,7 +9,7 @@ trim: [hi]
 trimStart: [hi  ]
 trimEnd: [  hi]
 lower: café latte
-upper: CAFé LATTE
+upper: CAFÉ LATTE
 indexOf llo: 3
 indexOf zzz: none
 lastIndexOf l: 4

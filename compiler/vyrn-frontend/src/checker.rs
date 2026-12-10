@@ -4556,7 +4556,10 @@ impl<'a> Checker<'a> {
                     // an `I32x4` it wraps, as the scalar does.
                     UnOp::Neg
                         if t.is_numeric()
-                            || matches!(t, Type::F32x4 | Type::I32x4 | Type::F64x2) =>
+                            || matches!(
+                                t.intrinsic(),
+                                Some(Intrinsic::F32x4 | Intrinsic::I32x4 | Intrinsic::F64x2)
+                            ) =>
                     {
                         Ok(t)
                     }
@@ -4565,7 +4568,10 @@ impl<'a> Checker<'a> {
                     // a mask lane-wise. `!` stays the Bool operator.
                     UnOp::BitNot
                         if t.is_integral()
-                            || matches!(t, Type::Mask32x4 | Type::Mask64x2 | Type::I32x4) =>
+                            || matches!(
+                                t.intrinsic(),
+                                Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2 | Intrinsic::I32x4)
+                            ) =>
                     {
                         Ok(t)
                     }
@@ -5326,25 +5332,29 @@ impl<'a> Checker<'a> {
             Add if l == Type::Str && r == Type::Str => Ok(Type::Str),
             // Lane-wise vector arithmetic. Not in `numeric`, which
             // also gates comparison: a vector comparison yields a mask.
-            Add | Sub | Mul | Div if l == Type::F32x4 && r == Type::F32x4 => Ok(l),
-            Add | Sub | Mul | Div if l == Type::F64x2 && r == Type::F64x2 => Ok(l),
+            Add | Sub | Mul | Div if l == Type::F32X4 && r == Type::F32X4 => Ok(l),
+            Add | Sub | Mul | Div if l == Type::F64X2 && r == Type::F64X2 => Ok(l),
             // No SIMD integer divide exists in wasm or the hardware targeted.
-            Add | Sub | Mul if l == Type::I32x4 && r == Type::I32x4 => Ok(l),
-            Div if l == Type::I32x4 && r == Type::I32x4 => Err(cerr!(line, SimdIntDivide)),
+            Add | Sub | Mul if l == Type::I32X4 && r == Type::I32X4 => Ok(l),
+            Div if l == Type::I32X4 && r == Type::I32X4 => Err(cerr!(line, SimdIntDivide)),
             // Lane-wise comparison yields a mask, never a `Bool`. `I32x4`
             // shares `Mask32x4`: same lane count and width. Signed, because the
             // lane type is `Int32`.
             Lt | LtEq | Gt | GtEq | Eq | NotEq
-                if l == r && matches!(l, Type::F32x4 | Type::I32x4) =>
+                if l == r && matches!(l.intrinsic(), Some(Intrinsic::F32x4 | Intrinsic::I32x4)) =>
             {
-                Ok(Type::Mask32x4)
+                Ok(Type::MASK32X4)
             }
-            Lt | LtEq | Gt | GtEq | Eq | NotEq if l == r && l == Type::F64x2 => Ok(Type::Mask64x2),
+            Lt | LtEq | Gt | GtEq | Eq | NotEq if l == r && l == Type::F64X2 => Ok(Type::MASK64X2),
             // Masks and `I32x4` combine with `&`, `|` and `^`, not `&&` and
             // `||`, which short-circuit. No vector `<<` or `>>`: wasm masks the
             // count, LLVM poisons past the width, and the scalar traps.
             BitAnd | BitOr | BitXor
-                if l == r && matches!(l, Type::Mask32x4 | Type::Mask64x2 | Type::I32x4) =>
+                if l == r
+                    && matches!(
+                        l.intrinsic(),
+                        Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2 | Intrinsic::I32x4)
+                    ) =>
             {
                 Ok(l)
             }
@@ -5539,7 +5549,10 @@ impl<'a> Checker<'a> {
                 if matches!(m, Type::Err) {
                     return Ok(Type::Err);
                 }
-                if !matches!(m, Type::Mask32x4 | Type::Mask64x2) {
+                if !matches!(
+                    m.intrinsic(),
+                    Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2)
+                ) {
                     return Err(cerr!(line, MaskReceiver, what, m));
                 }
                 Ok(Type::Bool)
@@ -5550,9 +5563,9 @@ impl<'a> Checker<'a> {
             | "@f64x2Store" => {
                 let what = crate::prelude::simd_words(name).0;
                 let (vec, lane) = match what.as_str() {
-                    "I32x4" => (Type::I32x4, INT32),
-                    "F64x2" => (Type::F64x2, Type::Float),
-                    _ => (Type::F32x4, Type::Float32),
+                    "I32x4" => (Type::I32X4, INT32),
+                    "F64x2" => (Type::F64X2, Type::Float),
+                    _ => (Type::F32X4, Type::Float32),
                 };
                 let store = name.ends_with("Store");
                 // `store` writes through a binding; into a temporary it would
@@ -7634,8 +7647,9 @@ impl<'a> Checker<'a> {
                 _ => Err(cerr!(line, ArgExpected, pty, aty)),
             },
             // A const parameter binds from the argument's constant; two
-            // constants must be equal.
-            Type::App(pn, pargs) => {
+            // constants must be equal. A SIMD type binds nothing, so it takes
+            // the leaf rule below.
+            Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
                     Head::Intrinsic(Intrinsic::SmallArray) => {

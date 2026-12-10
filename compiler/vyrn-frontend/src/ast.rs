@@ -1399,24 +1399,6 @@ pub enum Type {
     Float,
     /// Rounds to single precision at each step.
     Float32,
-    /// Four `Float32` lanes as one value, with nothing to drop. Each
-    /// lane-wise operation is an independent IEEE-754 operation, so no
-    /// reassociation happens.
-    F32x4,
-    /// Four signed `Int32` lanes; arithmetic wraps at 32 bits. It has no `/`, no
-    /// `sqrt` and no rounding, and it has `& | ^ ~` directly. Unsigned lanes
-    /// would need a second type, because the choice belongs to the operand.
-    I32x4,
-    /// Two `Float64` lanes, with every [`Type::F32x4`] operation.
-    F64x2,
-    /// Four `Bool` lanes: a lane-wise comparison of two [`Type::F32x4`]s or
-    /// [`Type::I32x4`]s. A type of its own, although its bits are an `I32x4` of
-    /// all-ones or all-zeros, so no program can hand `select` other lane values.
-    Mask32x4,
-    /// Two `Bool` lanes: a comparison of two [`Type::F64x2`]s. A mask is
-    /// characterized by lane count and width, and Vyrn has no const generics for
-    /// a `Mask<N>`.
-    Mask64x2,
     Bool,
     Str,
     Unit,
@@ -1499,8 +1481,9 @@ pub enum Head {
     Intrinsic(Intrinsic),
 }
 
-/// A constructor the compiler supplies, applied as `Name<T, N>`: the element
-/// type, then the const length.
+/// A constructor the compiler supplies: an inline array, applied as
+/// `Name<T, N>` (the element type, then the const length), or a SIMD type,
+/// which takes no argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
@@ -1509,6 +1492,24 @@ pub enum Intrinsic {
     /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
     /// `cap == N` means inline, `cap > N` spilled.
     SmallArray,
+    /// Four `Float32` lanes as one value, with nothing to drop. Each
+    /// lane-wise operation is an independent IEEE-754 operation, so no
+    /// reassociation happens.
+    F32x4,
+    /// Four signed `Int32` lanes; arithmetic wraps at 32 bits. It has no `/`, no
+    /// `sqrt` and no rounding, and it has `& | ^ ~` directly. Unsigned lanes
+    /// would need a second type, because the choice belongs to the operand.
+    I32x4,
+    /// Two `Float64` lanes, with every [`Intrinsic::F32x4`] operation.
+    F64x2,
+    /// Four `Bool` lanes: a lane-wise comparison of two [`Intrinsic::F32x4`]s or
+    /// [`Intrinsic::I32x4`]s. A type of its own, although its bits are an `I32x4` of
+    /// all-ones or all-zeros, so no program can hand `select` other lane values.
+    Mask32x4,
+    /// Two `Bool` lanes: a comparison of two [`Intrinsic::F64x2`]s. A mask is
+    /// characterized by lane count and width, and Vyrn has no const generics for
+    /// a `Mask<N>`.
+    Mask64x2,
 }
 
 /// An argument of a [`Type::App`]: a type, an integer constant such as the
@@ -1695,9 +1696,12 @@ impl TypeParam {
 }
 
 impl Intrinsic {
-    /// The parameters the constructor takes: the element type, then the
-    /// length, a `UInt32` constant.
-    pub fn params(self) -> &'static [TypeParam; 2] {
+    /// The parameters the constructor takes: an inline array's element type,
+    /// then its length, a `UInt32` constant; none for a SIMD type.
+    pub fn params(self) -> &'static [TypeParam] {
+        if self.lanes().is_some() {
+            return &[];
+        }
         static PARAMS: std::sync::OnceLock<[TypeParam; 2]> = std::sync::OnceLock::new();
         PARAMS.get_or_init(|| {
             let n = Kind::Const {
@@ -1723,19 +1727,56 @@ impl Intrinsic {
     pub fn key(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "ArrayN",
-            Intrinsic::SmallArray => "SmallArray",
+            k => k.name(),
         }
+    }
+}
+
+impl Intrinsic {
+    /// The constructor as Vyrn source spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Intrinsic::ArrayN => "Array",
+            Intrinsic::SmallArray => "SmallArray",
+            Intrinsic::F32x4 => "F32x4",
+            Intrinsic::I32x4 => "I32x4",
+            Intrinsic::F64x2 => "F64x2",
+            Intrinsic::Mask32x4 => "Mask32x4",
+            Intrinsic::Mask64x2 => "Mask64x2",
+        }
+    }
+
+    /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
+    pub fn lanes(self) -> Option<(u8, Type)> {
+        let int32 = Type::IntN {
+            bits: 32,
+            signed: true,
+        };
+        Some(match self {
+            Intrinsic::F32x4 => (4, Type::Float32),
+            Intrinsic::I32x4 => (4, int32),
+            Intrinsic::F64x2 => (2, Type::Float),
+            Intrinsic::Mask32x4 => (4, Type::Bool),
+            Intrinsic::Mask64x2 => (2, Type::Bool),
+            Intrinsic::ArrayN | Intrinsic::SmallArray => return None,
+        })
     }
 }
 
 impl std::fmt::Display for Intrinsic {
     /// Writes the constructor as Vyrn source spells it.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Intrinsic::ArrayN => "Array",
-            Intrinsic::SmallArray => "SmallArray",
-        })
+        f.write_str(self.name())
     }
+}
+
+/// The SIMD types: each constructor applied to no argument.
+impl Type {
+    pub const F32X4: Type = Type::App(Head::Intrinsic(Intrinsic::F32x4), Vec::new());
+    pub const I32X4: Type = Type::App(Head::Intrinsic(Intrinsic::I32x4), Vec::new());
+    pub const F64X2: Type = Type::App(Head::Intrinsic(Intrinsic::F64x2), Vec::new());
+    pub const MASK32X4: Type = Type::App(Head::Intrinsic(Intrinsic::Mask32x4), Vec::new());
+    pub const MASK64X2: Type = Type::App(Head::Intrinsic(Intrinsic::Mask64x2), Vec::new());
 }
 
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
@@ -1771,11 +1812,6 @@ macro_rules! children {
             | Type::IntN { .. }
             | Type::Float
             | Type::Float32
-            | Type::F32x4
-            | Type::I32x4
-            | Type::F64x2
-            | Type::Mask32x4
-            | Type::Mask64x2
             | Type::Bool
             | Type::Str
             | Type::Unit
@@ -1889,18 +1925,15 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        let int32 = Type::IntN {
-            bits: 32,
-            signed: true,
-        };
-        Some(match self {
-            Type::F32x4 => (4, Type::Float32),
-            Type::I32x4 => (4, int32),
-            Type::F64x2 => (2, Type::Float),
-            Type::Mask32x4 => (4, Type::Bool),
-            Type::Mask64x2 => (2, Type::Bool),
-            _ => return None,
-        })
+        self.intrinsic()?.lanes()
+    }
+
+    /// Returns the constructor of a type the compiler supplies.
+    pub fn intrinsic(&self) -> Option<Intrinsic> {
+        match self {
+            Type::App(Head::Intrinsic(k), _) => Some(*k),
+            _ => None,
+        }
     }
 
     /// Every variant's name, as data for coverage tests.
@@ -1910,10 +1943,9 @@ impl Type {
     /// has no case (PR #173). `vyrn-codegen` asserts every variant has a layout,
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
-        "Int", "IntN", "Float", "Float32", "F32x4", "I32x4", "F64x2", "Mask32x4", "Mask64x2",
-        "Bool", "Str", "Unit", "Named", "Union", "Record", "Omit", "Pick", "Merge", "Partial",
-        "Enum", "Param", "App", "Order", "Elem", "Array", "Map", "Stream", "Task", "Logger", "Fn",
-        "Lazy", "Never", "Err",
+        "Int", "IntN", "Float", "Float32", "Bool", "Str", "Unit", "Named", "Union", "Record",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Array",
+        "Map", "Stream", "Task", "Logger", "Fn", "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -1924,11 +1956,6 @@ impl Type {
             Type::IntN { .. } => "IntN",
             Type::Float => "Float",
             Type::Float32 => "Float32",
-            Type::F32x4 => "F32x4",
-            Type::I32x4 => "I32x4",
-            Type::F64x2 => "F64x2",
-            Type::Mask32x4 => "Mask32x4",
-            Type::Mask64x2 => "Mask64x2",
             Type::Bool => "Bool",
             Type::Str => "Str",
             Type::Unit => "Unit",
@@ -1990,11 +2017,6 @@ impl<'a> std::fmt::Display for Said<'a> {
             }
             Type::Float => write!(f, "Float64"),
             Type::Float32 => write!(f, "Float32"),
-            Type::F32x4 => write!(f, "F32x4"),
-            Type::I32x4 => write!(f, "I32x4"),
-            Type::Mask32x4 => write!(f, "Mask32x4"),
-            Type::F64x2 => write!(f, "F64x2"),
-            Type::Mask64x2 => write!(f, "Mask64x2"),
             Type::Bool => write!(f, "Bool"),
             Type::Str => write!(f, "String"),
             Type::Unit => write!(f, "Unit"),
@@ -2040,6 +2062,9 @@ impl<'a> std::fmt::Display for Said<'a> {
                 match head {
                     Head::Decl(n) => f.write_str(&name(n))?,
                     Head::Intrinsic(k) => write!(f, "{k}")?,
+                }
+                if args.is_empty() {
+                    return Ok(());
                 }
                 f.write_str("<")?;
                 for (i, a) in args.iter().enumerate() {

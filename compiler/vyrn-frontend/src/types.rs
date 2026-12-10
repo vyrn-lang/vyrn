@@ -111,18 +111,15 @@ pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
 /// The [`home_key`] of a built-in type, without allocating.
 pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
-        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => "Array",
+        Type::Array(_)
+        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => "Array",
         Type::Map(..) => "Map",
         Type::Str => "String",
         Type::Bool => "Bool",
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::F32x4 => "F32x4",
-        Type::I32x4 => "I32x4",
-        Type::F64x2 => "F64x2",
-        Type::Mask32x4 => "Mask32x4",
-        Type::Mask64x2 => "Mask64x2",
+        Type::App(Head::Intrinsic(k), _) => k.name(),
         Type::Logger => "Logger",
         Type::Stream(_) => "Stream",
         Type::IntN { bits, signed } => match (bits, signed) {
@@ -2573,11 +2570,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
         | Type::IntN { .. }
         | Type::Float
         | Type::Float32
-        | Type::F32x4
-        | Type::I32x4
-        | Type::F64x2
-        | Type::Mask32x4
-        | Type::Mask64x2
         | Type::Bool
         | Type::Str
         | Type::Unit
