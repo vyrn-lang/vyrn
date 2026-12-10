@@ -31,22 +31,6 @@ export contract Api {
     fn *(..) -> R
 }
 
-/// Uppercases the first ASCII byte: `getUser` gives `vyrnRpcDoneGetUser` and `rpcPendingGetUser`.
-fn capFirst(s: String) -> String {
-    let raw = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in raw {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// Whether `spelling` names one of the contract's exported types.
 fn isNamedType(spelling: String, iface: ModuleInterface) -> Bool {
     for t in iface.types {
@@ -308,7 +292,7 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
     let mut arms = vyrn""
     let mut i = 0
     for f in m.functions {
-        let cap = capFirst(f.info.name)
+        let cap = f.info.name.toAsciiUpperFirst()
         out = out + rpcHandlerFn(f, cap, vyrn"\{name(f.info.name)}")
         let lead = if i > 0 { "," } else { "" }
         entries = entries + rpcSchemaEntry(lead + "{\"name\":\"" + f.info.name + "\",\"request\":", f, m.iface)
@@ -448,7 +432,7 @@ gen fn rpcClientModule(m: ModuleCode) -> Code {
     }
     out = out + rpcClientPrelude(vyrn"extern fn vyrnRpcCall(name: String, body: String) -> Int64")
     for f in m.functions {
-        out = out + rpcClientFns(f, capFirst(f.info.name), f.info.name, None)
+        out = out + rpcClientFns(f, f.info.name.toAsciiUpperFirst(), f.info.name, None)
     }
     return out
 }
@@ -741,10 +725,10 @@ fn rpcQualified(rel: String, name: String) -> String {
         if out == "" {
             out = seg
         } else {
-            out = out + capFirst(seg)
+            out = out + seg.toAsciiUpperFirst()
         }
     }
-    return out + capFirst(name)
+    return out + name.toAsciiUpperFirst()
 }
 
 /// The first two procedures whose flat names collide, reported naming both, or `None`.
@@ -917,7 +901,7 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
         let ns = name(rpcNs(mi))
         for f in mc.functions {
             let qual = rpcQualified(m.rel, f.info.name)
-            let cap = capFirst(qual)
+            let cap = qual.toAsciiUpperFirst()
             let path = rpcPathFor(cfg, m.rel, f.info.name)
             out = out + rpcHandlerFn(f, cap, vyrn"\{ns}.\{name(f.info.name)}")
             syms.push(rpcProcSymbol("rpcHandle" + cap, f.info, cfg, m.rel))
@@ -963,7 +947,7 @@ gen fn rpcDirClient(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
         let mc = moduleCode(m.modPath)
         for f in mc.functions {
             let qual = rpcQualified(m.rel, f.info.name)
-            out = out + rpcClientFns(f, capFirst(qual), qual, Some(rpcPathFor(cfg, m.rel, f.info.name)))
+            out = out + rpcClientFns(f, qual.toAsciiUpperFirst(), qual, Some(rpcPathFor(cfg, m.rel, f.info.name)))
             syms.push(rpcProcSymbol(qual, f.info, cfg, m.rel))
         }
     }

@@ -757,6 +757,19 @@ pub fn reaches(
     out
 }
 
+/// Joins `e` into the set of `module` in `reached`, which holds one set per
+/// module ([`crate::World::reached`]).
+pub(crate) fn join_reach(
+    reached: &mut Vec<(Option<String>, Effects)>,
+    module: &Option<String>,
+    e: Effects,
+) {
+    match reached.iter_mut().find(|(m, _)| m == module) {
+        Some((_, set)) => *set = set.join(e),
+        None => reached.push((module.clone(), e)),
+    }
+}
+
 /// Judges `program` as the placer left it and returns each instance's set, as
 /// [`crate::World::reached`] does. The placer judged before it placed, so a
 /// release that only a placed row names (`World::late`) is in no judged set;
@@ -792,9 +805,11 @@ fn placed_reach(
         &[],
         &[],
         |_, reach, _, top, _| {
-            (insts.iter().zip(top))
-                .map(|(i, at)| (i.func.module.clone(), reach.effects[*at]))
-                .collect()
+            let mut reached = Vec::new();
+            for (i, at) in insts.iter().zip(top) {
+                join_reach(&mut reached, &i.func.module, reach.effects[*at]);
+            }
+            reached
         },
     )
     .0
