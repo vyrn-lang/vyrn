@@ -8725,7 +8725,7 @@ impl<'p> Fn_<'_, 'p> {
         if !self.holds_task(ty) {
             return Ok(());
         }
-        if let Type::Task(_) = self.cx.resolve(ty) {
+        if self.cx.resolve(ty).task_of().is_some() {
             b.ins(&Instruction::LocalGet(a)).ins(&self.cx.load(ty, 0));
             return self.hold_handle(b, line);
         }
@@ -12974,7 +12974,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let got = self.core_arg(m, b, callee, args, 0, None, line)?;
-        let Type::Task(t) = self.cx.resolve(&got) else {
+        let got_ty = self.cx.resolve(&got);
+        let Some(t) = got_ty.task_of() else {
             return unsupported(&format!("`{callee}` of `{got}`"), line);
         };
         let blk = b.local(ValType::I32);
@@ -13049,7 +13050,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         Ok(match callee {
             "task$taskFree" => Type::Unit,
-            _ => *t,
+            _ => t.clone(),
         })
     }
 

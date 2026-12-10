@@ -2792,7 +2792,7 @@ impl<'a> Checker<'a> {
                     Err(Bases(a, ab, b, bb)) => return Err(cerr!(line, UnionBases, a, ab, b, bb)),
                 }
             }
-            Type::Stream(inner) | Type::Task(inner) => self.ensure_type_exists(inner, line)?,
+            Type::Stream(inner) => self.ensure_type_exists(inner, line)?,
             // A `lazy T` stores a T, so T's rules apply through it.
             Type::Lazy(inner) => self.ensure_type_exists(inner, line)?,
             // A key implements `Hashable`: a built-in type where std/builtins
@@ -4623,13 +4623,10 @@ impl<'a> Checker<'a> {
                 // `fork f(..)` is the task of the call, so the call answers inside it.
                 let inner;
                 let expected = match (mark, expected) {
-                    (Mark::Fork, Some(e)) => match self.base(e) {
-                        Type::Task(t) => {
-                            inner = *t;
-                            Some(&inner)
-                        }
-                        _ => None,
-                    },
+                    (Mark::Fork, Some(e)) => {
+                        inner = self.base(e).task_of().cloned();
+                        inner.as_ref()
+                    }
                     (Mark::Fork, None) => None,
                     _ => expected,
                 };
@@ -4641,7 +4638,7 @@ impl<'a> Checker<'a> {
                         .map_err(|d| spelled_at(d, *line, id.col(), name))?;
                 }
                 let t = match mark {
-                    Mark::Fork => Type::Task(Box::new(t)),
+                    Mark::Fork => Type::task(t),
                     _ => t,
                 };
                 // `schemaOf<T>()` lowers through the literal it stands for, so
@@ -7629,7 +7626,7 @@ impl<'a> Checker<'a> {
             Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
-                    Head::Intrinsic(Intrinsic::SmallArray) => {
+                    Head::Intrinsic(Intrinsic::SmallArray | Intrinsic::Task) => {
                         resolved = crate::types::resolve(aty, self);
                         &resolved
                     }
@@ -7692,10 +7689,6 @@ impl<'a> Checker<'a> {
             },
             Type::Stream(inner) => match crate::types::resolve(aty, self) {
                 Type::Stream(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
-            Type::Task(inner) => match crate::types::resolve(aty, self) {
-                Type::Task(a) => self.unify_at(inner, &a, false, subst, line),
                 _ => Err(cerr!(line, Expected, pty, aty)),
             },
             // A generic function type binds through the value's signature. Two
@@ -8352,9 +8345,12 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
                 && ap.iter().zip(bp).all(|(x, y)| fn_sigs_match(x, y))
                 && fn_sigs_match(ar, br)
         }
-        (Type::Array(x), Type::Array(y))
-        | (Type::Stream(x), Type::Stream(y))
-        | (Type::Task(x), Type::Task(y)) => fn_sigs_match(x, y),
+        (Type::Array(x), Type::Array(y)) | (Type::Stream(x), Type::Stream(y)) => {
+            fn_sigs_match(x, y)
+        }
+        _ if a.task_of().is_some() && b.task_of().is_some() => {
+            fn_sigs_match(a.task_of().expect("a task"), b.task_of().expect("a task"))
+        }
         (Type::Map(x1, x2), Type::Map(y1, y2)) => fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2),
         // Option and Result match through their payloads; a declared enum
         // compares equal.
