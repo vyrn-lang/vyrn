@@ -2371,7 +2371,7 @@ impl<'a> Checker<'a> {
         if let Some(owned) = self.declared_owned_in(t, &mut owned_seen) {
             return Err(cerr!(line, CopyOwned, owned = &owned));
         }
-        if matches!(self.base(t), Type::Stream(_)) {
+        if self.base(t).stream_of().is_some() {
             return Err(cerr!(line, CopyStream));
         }
         if let Some(name) = crate::declared::self_referring(t, self) {
@@ -2408,12 +2408,12 @@ impl<'a> Checker<'a> {
             return Some(ty.clone());
         }
         let mut deeper = |t: &Type| self.declared_owned_in(t, seen);
-        if let Some(t) = base.elem() {
+        if let Some(t) = base.elem().or(base.stream_of()) {
             return deeper(t);
         }
         match base {
-            Type::Lazy(t) | Type::Stream(t) => deeper(&t),
-            Type::Map(k, v) => deeper(&k).or_else(|| deeper(&v)),
+            Type::Lazy(t) => deeper(&t),
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => deeper(&k).or_else(|| deeper(&v)),
             Type::Record(fs) => fs.iter().find_map(|f| deeper(&f.ty)),
             Type::Enum(vs) => vs
                 .iter()
@@ -2436,7 +2436,7 @@ impl<'a> Checker<'a> {
     /// type arguments.
     fn contains_stream(&self, ty: &Type) -> bool {
         self.reaches(ty, &|t| match t {
-            Type::Stream(_) => Reach::Yes,
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::Yes,
             // A `fn` type stores no stream: its parameters and return are
             // legal stream positions (`std/http`'s `Feed`).
             Type::Fn(_, _) => Reach::No,
@@ -2480,7 +2480,7 @@ impl<'a> Checker<'a> {
             Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
             // A `Stream<T>`'s element is not looked at, unlike the other
             // walks. Looking would refuse programs that check today.
-            Type::Stream(_) => Reach::No,
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::No,
             _ => Reach::Parts,
         })
     }
@@ -2672,8 +2672,7 @@ impl<'a> Checker<'a> {
     fn ensure_type_exists(&self, ty: &Type, line: usize) -> Result<(), Diagnostic> {
         // A stream's lifetime is a scope: legal only at the root of
         // a binding, parameter or return type, where movecheck can see it.
-        if !matches!(*crate::types::resolved(ty, self), Type::Stream(_)) && self.contains_stream(ty)
-        {
+        if crate::types::resolved(ty, self).stream_of().is_none() && self.contains_stream(ty) {
             return Err(cerr!(line, TypeHoldsStream, ty));
         }
         match ty {
@@ -2735,6 +2734,31 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(a, line)?;
                 }
             }
+            // A key implements `Hashable`: a built-in type where std/builtins
+            // says so, a parameter by its bound, or a heapless user type by
+            // its impl. Floats are refused by name.
+            ref map_ty if let Some((key, val)) = map_ty.map_of() => {
+                self.ensure_type_exists(key, line)?;
+                self.ensure_type_exists(val, line)?;
+                let hashable = Role::Hashable.name();
+                match crate::types::resolve(key, self) {
+                    t if crate::prelude::built_in(hashable, &t) => {}
+                    Type::Param(p) if self.param_has_bound(&p, hashable) => {}
+                    shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
+                        self.check_key_shape(key, &shape, line)?;
+                        if self
+                            .impls
+                            .method(hashable, key, Role::Hashable.member(0))
+                            .is_none()
+                        {
+                            return Err(cerr!(line, MapKeyNeedsHashable, key));
+                        }
+                    }
+                    _ => {
+                        return Err(cerr!(line, MapKeyType, key));
+                    }
+                }
+            }
             Type::App(Head::Intrinsic(k), args) => {
                 for (i, (tp, a)) in k.params().iter().zip(args).enumerate() {
                     self.check_kind(k, i, tp, a, line)?;
@@ -2792,34 +2816,8 @@ impl<'a> Checker<'a> {
                     Err(Bases(a, ab, b, bb)) => return Err(cerr!(line, UnionBases, a, ab, b, bb)),
                 }
             }
-            Type::Stream(inner) | Type::Task(inner) => self.ensure_type_exists(inner, line)?,
             // A `lazy T` stores a T, so T's rules apply through it.
             Type::Lazy(inner) => self.ensure_type_exists(inner, line)?,
-            // A key implements `Hashable`: a built-in type where std/builtins
-            // says so, a parameter by its bound, or a heapless user type by
-            // its impl. Floats are refused by name.
-            Type::Map(key, val) => {
-                self.ensure_type_exists(key, line)?;
-                self.ensure_type_exists(val, line)?;
-                let hashable = Role::Hashable.name();
-                match crate::types::resolve(key, self) {
-                    t if crate::prelude::built_in(hashable, &t) => {}
-                    Type::Param(p) if self.param_has_bound(&p, hashable) => {}
-                    shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
-                        self.check_key_shape(key, &shape, line)?;
-                        if self
-                            .impls
-                            .method(hashable, key, Role::Hashable.member(0))
-                            .is_none()
-                        {
-                            return Err(cerr!(line, MapKeyNeedsHashable, key));
-                        }
-                    }
-                    _ => {
-                        return Err(cerr!(line, MapKeyType, key));
-                    }
-                }
-            }
             // The parser tags only names declared in `<...>` as parameters.
             Type::Param(n) if self.frame.borrow().unfixed.contains(n) => {
                 return Err(cerr!(line, UnfixedNamed, name = n));
@@ -3133,7 +3131,7 @@ impl<'a> Checker<'a> {
         // elements carry their own.
         let wrapper = match &t.base {
             Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
-            Type::Map(..) => Some("Map"),
+            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Some("Map"),
             Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
             _ => None,
         };
@@ -3442,7 +3440,7 @@ impl<'a> Checker<'a> {
                 if self.base(&vty) == Type::Unit {
                     return Err(cerr!(g.line, GlobalUnit, name = DeclName(&g.name)));
                 }
-                if matches!(self.base(&vty), Type::Stream(_)) {
+                if self.base(&vty).stream_of().is_some() {
                     return Err(cerr!(g.line, GlobalStream, name = DeclName(&g.name)));
                 }
                 let held = g.ty.as_ref().unwrap_or(&vty);
@@ -4062,12 +4060,14 @@ impl<'a> Checker<'a> {
                 let base = self.base(&ity);
                 let elem = match (base.elem(), &base) {
                     // The loop consumes a stream; movecheck checks that.
-                    (None, Type::Stream(inner)) => (**inner).clone(),
+                    (None, t) if t.stream_of().is_some() => {
+                        t.stream_of().expect("a stream").clone()
+                    }
                     // Where std/builtins implements `Iterate`: an array yields
                     // its elements, a Map its keys in order, a String its bytes.
                     (e, t) if crate::prelude::built_in(Role::Iterate.name(), t) => match (e, t) {
                         (Some(e), _) => e.clone(),
-                        (None, Type::Map(key, _)) => (**key).clone(),
+                        (None, t) if let Some((key, _)) = t.map_of() => key.clone(),
                         _ => Type::Int,
                     },
                     _ => {
@@ -4289,7 +4289,7 @@ impl<'a> Checker<'a> {
     fn contains_heap(&self, ty: &Type) -> bool {
         self.reaches(ty, &|t| match t {
             Type::Str => Reach::Yes,
-            Type::Map(..) => Reach::Yes,
+            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Reach::Yes,
             // A function value or `lazy T` may capture heap.
             Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
             // An array or stream buffer is malloc'd, never in the arena, so
@@ -4623,13 +4623,10 @@ impl<'a> Checker<'a> {
                 // `fork f(..)` is the task of the call, so the call answers inside it.
                 let inner;
                 let expected = match (mark, expected) {
-                    (Mark::Fork, Some(e)) => match self.base(e) {
-                        Type::Task(t) => {
-                            inner = *t;
-                            Some(&inner)
-                        }
-                        _ => None,
-                    },
+                    (Mark::Fork, Some(e)) => {
+                        inner = self.base(e).task_of().cloned();
+                        inner.as_ref()
+                    }
                     (Mark::Fork, None) => None,
                     _ => expected,
                 };
@@ -4641,7 +4638,7 @@ impl<'a> Checker<'a> {
                         .map_err(|d| spelled_at(d, *line, id.col(), name))?;
                 }
                 let t = match mark {
-                    Mark::Fork => Type::Task(Box::new(t)),
+                    Mark::Fork => Type::task(t),
                     _ => t,
                 };
                 // `schemaOf<T>()` lowers through the literal it stands for, so
@@ -4802,14 +4799,12 @@ impl<'a> Checker<'a> {
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
                 let (key_ty, val_expected) = match &expected {
-                    Some(Type::Map(k, v)) => (Some((**k).clone()), Some((**v).clone())),
+                    Some(t) if let Some((k, v)) = t.map_of() => (Some(k.clone()), Some(v.clone())),
                     _ => (None, None),
                 };
                 if entries.is_empty() {
                     return match (&key_ty, &val_expected) {
-                        (Some(k), Some(v)) => {
-                            Ok(Type::Map(Box::new(k.clone()), Box::new(v.clone())))
-                        }
+                        (Some(k), Some(v)) => Ok(Type::map(k.clone(), v.clone())),
                         _ if written.is_some() => {
                             Err(cerr!(line, MapLiteralNotMap, ty = written.unwrap()))
                         }
@@ -4843,7 +4838,7 @@ impl<'a> Checker<'a> {
                     self.prove_coercion(v, &val_ty, *line)?;
                     self.prove_string_interpolation(v, &val_ty, scope, fn_ret, *line)?;
                 }
-                Ok(Type::Map(Box::new(key_ty), Box::new(val_ty)))
+                Ok(Type::map(key_ty, val_ty))
             }
             // A lambda here has no function type from context: a legal one is
             // taken above or by `call`'s `fn`-typed parameter.
@@ -6265,7 +6260,7 @@ impl<'a> Checker<'a> {
                 return Err(cerr!(line, StreamElementContext, name, want));
             };
             let ok = match name {
-                "unboxStream" => matches!(self.base(exp), Type::Stream(_)),
+                "unboxStream" => self.base(exp).stream_of().is_some(),
                 _ => crate::types::option_payload(&self.base(exp)).is_some(),
             };
             if !ok {
@@ -6365,7 +6360,7 @@ impl<'a> Checker<'a> {
             let op = &name[1..];
             let mt = self.expr(&args[0], scope, None, fn_ret)?;
             let key_ty = match self.base(&mt) {
-                Type::Map(k, _) => (*k).clone(),
+                ref map_ty if let Some((k, _)) = map_ty.map_of() => k.clone(),
                 Type::Err => return Ok(Type::Err),
                 other => return Err(cerr!(line, MapOpReceiver, op, other)),
             };
@@ -7629,7 +7624,12 @@ impl<'a> Checker<'a> {
             Type::App(pn, pargs) if !pargs.is_empty() => {
                 let resolved;
                 let shape = match pn {
-                    Head::Intrinsic(Intrinsic::SmallArray) => {
+                    Head::Intrinsic(
+                        Intrinsic::SmallArray
+                        | Intrinsic::Map
+                        | Intrinsic::Stream
+                        | Intrinsic::Task,
+                    ) => {
                         resolved = crate::types::resolve(aty, self);
                         &resolved
                     }
@@ -7690,14 +7690,6 @@ impl<'a> Checker<'a> {
                 Type::Array(a) => self.unify_at(inner, &a, false, subst, line),
                 _ => Err(cerr!(line, Expected, pty, aty)),
             },
-            Type::Stream(inner) => match crate::types::resolve(aty, self) {
-                Type::Stream(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
-            Type::Task(inner) => match crate::types::resolve(aty, self) {
-                Type::Task(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
             // A generic function type binds through the value's signature. Two
             // concrete function types keep the assignability rule below.
             Type::Fn(pps, pr) if type_mentions_param(pty) => {
@@ -7721,13 +7713,6 @@ impl<'a> Checker<'a> {
             {
                 self.unify_at(&crate::types::resolve(pty, self), aty, top, subst, line)
             }
-            Type::Map(pk, pv) => match crate::types::resolve(aty, self) {
-                Type::Map(ak, av) => {
-                    self.unify_at(pk, &ak, false, subst, line)?;
-                    self.unify_at(pv, &av, false, subst, line)
-                }
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
             _ => {
                 let ok = match top {
                     true => self.coercible(aty, pty),
@@ -8352,10 +8337,17 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
                 && ap.iter().zip(bp).all(|(x, y)| fn_sigs_match(x, y))
                 && fn_sigs_match(ar, br)
         }
-        (Type::Array(x), Type::Array(y))
-        | (Type::Stream(x), Type::Stream(y))
-        | (Type::Task(x), Type::Task(y)) => fn_sigs_match(x, y),
-        (Type::Map(x1, x2), Type::Map(y1, y2)) => fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2),
+        (Type::Array(x), Type::Array(y)) => fn_sigs_match(x, y),
+        _ if let (Some((x1, x2)), Some((y1, y2))) = (a.map_of(), b.map_of()) => {
+            fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2)
+        }
+        _ if a.stream_of().is_some() && b.stream_of().is_some() => fn_sigs_match(
+            a.stream_of().expect("a stream"),
+            b.stream_of().expect("a stream"),
+        ),
+        _ if a.task_of().is_some() && b.task_of().is_some() => {
+            fn_sigs_match(a.task_of().expect("a task"), b.task_of().expect("a task"))
+        }
         // Option and Result match through their payloads; a declared enum
         // compares equal.
         _ if crate::types::option_payload(a).is_some()

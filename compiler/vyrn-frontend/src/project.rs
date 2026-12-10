@@ -1100,7 +1100,7 @@ mod tests {
         for ty in [
             Type::Array(Box::new(Type::Int)),
             Type::Str,
-            Type::Map(Box::new(Type::Str), Box::new(Type::Int)),
+            Type::map(Type::Str, Type::Int),
         ] {
             for method in ["at", "atSet"] {
                 assert!(

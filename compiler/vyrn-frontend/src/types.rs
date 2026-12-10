@@ -113,15 +113,15 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
         Type::Array(_)
         | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => "Array",
-        Type::Map(..) => "Map",
+        Type::App(Head::Intrinsic(Intrinsic::Map), _) => "Map",
         Type::Str => "String",
         Type::Bool => "Bool",
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(k), _) => k.name(),
+        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
         Type::Logger => "Logger",
-        Type::Stream(_) => "Stream",
+        Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::IntN { bits, signed } => match (bits, signed) {
             (8, true) => "Int8",
             (16, true) => "Int16",
@@ -1187,12 +1187,6 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
         ),
         Type::Partial(b) => Type::Partial(Box::new(substitute(b, subst))),
         Type::Array(inner) => Type::Array(Box::new(substitute(inner, subst))),
-        Type::Map(k, v) => Type::Map(
-            Box::new(substitute(k, subst)),
-            Box::new(substitute(v, subst)),
-        ),
-        Type::Stream(inner) => Type::Stream(Box::new(substitute(inner, subst))),
-        Type::Task(inner) => Type::Task(Box::new(substitute(inner, subst))),
         Type::Fn(params, ret) => Type::Fn(
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
@@ -1397,7 +1391,7 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
 /// arguments. A `fn` type holds none.
 pub fn contains_task(ty: &Type, types: &dyn Decls) -> bool {
     reaches(ty, types, &|t| match t {
-        Type::Task(_) => Reach::Yes,
+        Type::App(Head::Intrinsic(Intrinsic::Task), _) => Reach::Yes,
         Type::Fn(_, _) => Reach::No,
         _ => Reach::Parts,
     })
@@ -1590,7 +1584,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
                 | Type::Float32
                 | Type::Bool
                 | Type::Str
-                | Type::Map(..)
+                | Type::App(Head::Intrinsic(Intrinsic::Map), _)
                 | Type::Array(_)
                 | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)
                 // A named function type is its structural form.
@@ -1636,7 +1630,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
         return assignable_d(a, b, false, depth + 1, types)
             && assignable_d(e1, e2, false, depth + 1, types);
     }
-    if let (Type::Map(ka, va), Type::Map(kb, vb)) = (from, to) {
+    if let (Some((ka, va)), Some((kb, vb))) = (from.map_of(), to.map_of()) {
         return assignable_d(ka, kb, false, depth + 1, types)
             && assignable_d(va, vb, false, depth + 1, types);
     }
@@ -1702,7 +1696,7 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
     match resolve(t, types) {
         Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(&r))),
         Type::Array(i) => Type::Array(Box::new(norm(&i))),
-        Type::Map(k, v) => Type::Map(Box::new(norm(&k)), Box::new(norm(&v))),
+        ref map_ty if let Some((k, v)) = map_ty.map_of() => Type::map(norm(&k), norm(&v)),
         // Every sum, `Option` and `Result` included. Payloads normalize too, or
         // a sum registers under a spelling the dispatcher does not look up.
         Type::Enum(vs) => Type::Enum(
@@ -1996,7 +1990,7 @@ mod struct_key_tests {
         ("{ a: String }", "71a7ba0548c213ff"),
         ("enum { A }", "4312633fc2f748cb"),
         ("Result<Int64, String>", "56958aa3efc9473c"),
-        ("Map<String, Int64>", "4986ea0126622a62"),
+        ("Map<String, Int64>", "9ae9f9b00afc4d03"),
         ("Box<Int64>", "9d9e621b715fb71e"),
     ];
 
@@ -2056,7 +2050,7 @@ mod struct_key_tests {
                 }]),
             ),
             ("Result<Int64, String>", Type::result(Type::Int, Type::Str)),
-            ("Map<String, Int64>", Type::Map(b(Type::Str), b(Type::Int))),
+            ("Map<String, Int64>", Type::map(Type::Str, Type::Int)),
             ("Box<Int64>", Type::app("Box", [Type::Int])),
         ]
     }
@@ -2147,7 +2141,7 @@ mod struct_key_tests {
                     Type::inline(Intrinsic::ArrayN, t.clone(), 4),
                     Type::inline(Intrinsic::ArrayN, t.clone(), 8),
                     Type::inline(Intrinsic::SmallArray, t.clone(), 4),
-                    Type::Stream(b()),
+                    Type::stream(t.clone()),
                     Type::Lazy(b()),
                     Type::app("P", [t.clone()]),
                     Type::app("Q", [t.clone()]),
@@ -2164,7 +2158,7 @@ mod struct_key_tests {
                 for c in &pairs {
                     seeds.extend([
                         Type::result(a.clone(), c.clone()),
-                        Type::Map(Box::new(a.clone()), Box::new(c.clone())),
+                        Type::map(a.clone(), c.clone()),
                         Type::app("P", [a.clone(), c.clone()]),
                         Type::Fn(vec![a.clone(), c.clone()], Box::new(Type::Unit)),
                     ]);
@@ -2483,22 +2477,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                 }
             }
         },
-        Type::Stream(p) => {
-            if let Type::Stream(a) = aty {
-                solve_param(p, a, subst);
-            }
-        }
-        Type::Task(p) => {
-            if let Type::Task(a) = aty {
-                solve_param(p, a, subst);
-            }
-        }
-        Type::Map(pk, pv) => {
-            if let Type::Map(ak, av) = aty {
-                solve_param(pk, ak, subst);
-                solve_param(pv, av, subst);
-            }
-        }
         Type::Fn(pp, pr) => {
             if let Type::Fn(ap, ar) = aty {
                 if pp.len() == ap.len() {

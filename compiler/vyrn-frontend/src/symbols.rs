@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, MethodSig, ProtocolDecl,
-    Speech, Spellings, Stmt, Type, TypeDecl,
+    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, Intrinsic, MethodSig,
+    ProtocolDecl, Speech, Spellings, Stmt, Type, TypeDecl,
 };
 use crate::checker;
 use crate::diagnostics::Diagnostic;
@@ -1628,7 +1628,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
         });
     }
     // `map.length`: the entry-count field.
-    if matches!(ty, Type::Map(..)) {
+    if matches!(ty, Type::App(Head::Intrinsic(Intrinsic::Map), _)) {
         out.push(Completion {
             label: "length".to_string(),
             kind: SymbolKind::Field,
@@ -2969,8 +2969,8 @@ fn type_structure(analysis: &Analysis, name: &str) -> Option<String> {
 fn structural_name(ty: &Type) -> Option<&str> {
     match ty {
         Type::Named(n) => Some(n.as_str()),
+        ref map_ty if let Some((_, v)) = map_ty.map_of() => structural_name(v),
         Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.elem().and_then(structural_name),
-        Type::Map(_, v) => structural_name(v),
         _ => None,
     }
 }
