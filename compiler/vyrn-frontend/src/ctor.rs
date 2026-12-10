@@ -326,7 +326,7 @@ fn assoc_params(program: &mut Program) {
             }
             true
         };
-        let mut rewrite = |args: &mut [Arg]| {
+        let rewrite = |args: &mut [Arg]| {
             for a in args {
                 match a {
                     Arg::Type(Type::Named(n)) if add(n) => *a = Arg::Const(Norm::param(n.clone())),
