@@ -158,22 +158,6 @@ export to "./vyx.editor" fn vyxIsIdent(b: UInt8) -> Bool {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-/// Lowercases the first ASCII byte of `s` (`ItemRow` -> `itemRow`).
-export to "./vyx.editor" fn vyxLowerFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'A' && b <= 'Z' {
-            out.push(b + 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// `arr` with `s` appended; the input is unchanged. Unused.
 fn vyxAppend(arr: Array<String>, s: String) -> Array<String> {
     let mut out = arr.copy()
@@ -1311,7 +1295,7 @@ gen fn vyxCompileComponent(compName: String, source: String, dir: String) -> Vyx
 /// and `skip` a block the script leaves out (a layout's `head`), "" for none.
 gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String, skip: String) -> VyxComp {
     let ba = bytes(source)
-    let fnName = vyxLowerFirst(compName)
+    let fnName = compName.toAsciiLowerFirst()
     if vyxIsIdentifier(fnName) == false {
         // `My-Widget.vyx` or `404.vyx` would emit an invalid fn name, a lexer
         // error far from the cause.
@@ -2908,23 +2892,7 @@ export to "./ui", "./ui.editor" gen fn vyxPageShape(source: String) -> VyxPageSh
 /// module has its own `head` and `data`, so the author's accessors are renamed
 /// and the generated wrappers call them.
 fn vyxAccessorName(name: String) -> String {
-    return "uiPg" + vyxUpperFirst(name)
-}
-
-/// `s` with an upper-case first byte (`data` => `Data`).
-fn vyxUpperFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
+    return "uiPg" + name.toAsciiUpperFirst()
 }
 
 /// The `p.<name>` argument list forwarding a `Params` value into the page view.

@@ -1,0 +1,22 @@
+// `B.SIZE` enters constant arithmetic as `N` does: 16 * 2 + 1 is 33.
+protocol Block {
+    let SIZE: UInt32
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+}
+
+fn pad<B: Block>(b: B) -> SmallArray<Int64, B.SIZE * 2 + 1> {
+    let xs: SmallArray<Int64, B.SIZE * 2 + 1> = []
+    return xs
+}
+
+fn main() -> Int64 {
+    let xs: SmallArray<Int64, 33> = pad(Aes { key: 1 })
+    let n = xs.length
+    drop xs
+    return n
+}

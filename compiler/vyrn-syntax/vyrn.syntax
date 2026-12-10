@@ -235,7 +235,10 @@ Protocol = 'protocol' pname:DeclName '{' (Alone / many PAssoc until (doc* !'type
 PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
 PItem = doc* ( &'}'
              / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
+             / PLet
              / PMethod )
+// An associated constant: each impl binds it with a value.
+PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' DeclName '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type)? ('where' Expr)? ';'?
 Recv = SelfCap?
 SelfCap = &(CapWord 'self') CapWord
@@ -256,7 +259,8 @@ Impl = 'impl' TypeBinder? ( &(ident 'for') proto:Ident 'for' ty:Type '{' -method
 OwnBody = '{' (Alone / many OItem until '}') '}'
 IBind = IHead '=' Type
 IHead = 'type' Ident
-IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / IMethod )
+IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / IMethod )
+ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Block
 ISig = 'fn' Ident '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type ('where' Expr)?)?
 // A type's own function: a method takes `self` first, a static takes none.
@@ -274,10 +278,10 @@ Inter = TypeAtom ('&' TypeAtom)*
 nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / Type
+TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
-CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident
+CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = Primitive
