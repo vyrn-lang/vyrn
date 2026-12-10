@@ -149,7 +149,7 @@ Splits `self` into lines on `\n`, stripping a trailing `\r` from each, as
 fn String.splitWhitespace(self: String) -> Array<String>
 ```
 
-Splits `self` on runs of ASCII whitespace, with no empty segments.
+Splits `self` on runs of White_Space scalars, with no empty segments.
 
 ## String.trimStart
 
@@ -157,7 +157,7 @@ Splits `self` on runs of ASCII whitespace, with no empty segments.
 fn String.trimStart(self: String) -> String
 ```
 
-`self` with leading ASCII whitespace removed.
+`self` with leading White_Space scalars removed.
 
 ## String.trimEnd
 
@@ -165,7 +165,7 @@ fn String.trimStart(self: String) -> String
 fn String.trimEnd(self: String) -> String
 ```
 
-`self` with trailing ASCII whitespace removed.
+`self` with trailing White_Space scalars removed.
 
 ## String.trim
 
@@ -173,7 +173,7 @@ fn String.trimEnd(self: String) -> String
 fn String.trim(self: String) -> String
 ```
 
-`self` with leading and trailing ASCII whitespace removed.
+`self` with leading and trailing White_Space scalars removed.
 
 ## String.toLower
 
@@ -181,7 +181,13 @@ fn String.trim(self: String) -> String
 fn String.toLower(self: String) -> String
 ```
 
-`self` lowercased over ASCII `A`-`Z`.
+`self` with every scalar replaced by its Unicode lowercase: the
+unconditional mapping of SpecialCasing.txt, else the simple one of
+UnicodeData.txt. No language's rule applies, so `I` becomes `i` and
+`\u{130}` becomes `i` and U+0307. Of the conditional rules only
+Final_Sigma applies, without its skip of case-ignorable scalars: a
+capital sigma becomes final sigma when the scalar before it has case and
+the scalar after it does not.
 
 ## String.toUpper
 
@@ -189,7 +195,10 @@ fn String.toLower(self: String) -> String
 fn String.toUpper(self: String) -> String
 ```
 
-`self` uppercased over ASCII `a`-`z`.
+`self` with every scalar replaced by its Unicode uppercase: the
+unconditional mapping of SpecialCasing.txt, else the simple one of
+UnicodeData.txt, so `\u{df}` becomes `SS`. No language's rule applies,
+so `i` becomes `I`.
 
 ## String.replace
 

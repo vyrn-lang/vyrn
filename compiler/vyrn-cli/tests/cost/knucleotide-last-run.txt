@@ -4,7 +4,7 @@ fn namedFragments() -> Array<String>
 fn thirdSequence() -> Array<UInt8>
    34  loop 1   allocates `Option<String>`  last run: 171 blocks, 13,680 bytes
    38  loop 1   allocates `Array<UInt8>`  last run: 84 blocks, 5,336 bytes
-       loop 1   allocates in `String.toUpper(..)` from std/strings  last run: 587 blocks, 22,696 bytes
+       loop 1   allocates in `String.toUpper(..)` from std/strings  last run: 503 blocks, 17,360 bytes
    39  loop 2   `push(..)` may allocate when it outgrows its capacity  last run: 12 blocks, 16,384 bytes
 fn countKmers(seq: Array<UInt8>, k: Int64) -> Map<Int64, Int64>
    50           allocates `Map<Int64, Int64>`  last run: 0 blocks, 0 bytes
