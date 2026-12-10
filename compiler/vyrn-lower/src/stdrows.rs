@@ -840,11 +840,14 @@ impl<'a> Enc<'a> {
                 self.u(n);
                 self.ty(b);
             }
-            Type::Array(b) | Type::Stream(b) | Type::Task(b) | Type::Lazy(b) | Type::Elem(b) => {
+            t @ Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
+                self.u(TASK);
+                self.ty(t.task_of().expect("a task's result type"));
+            }
+            Type::Array(b) | Type::Stream(b) | Type::Lazy(b) | Type::Elem(b) => {
                 self.u(match t {
                     Type::Array(_) => ARRAY,
                     Type::Stream(_) => STREAM,
-                    Type::Task(_) => TASK,
                     Type::Lazy(_) => LAZY,
                     _ => ELEM,
                 });
@@ -1029,7 +1032,7 @@ impl<'t> Dec<'t> {
             }
             ARRAY => Type::Array(self.boxed()?),
             STREAM => Type::Stream(self.boxed()?),
-            TASK => Type::Task(self.boxed()?),
+            TASK => Type::task(self.ty()?),
             LAZY => Type::Lazy(self.boxed()?),
             ELEM => Type::Elem(self.boxed()?),
             MAP => Type::Map(self.boxed()?, self.boxed()?),

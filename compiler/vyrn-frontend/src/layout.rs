@@ -172,7 +172,9 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => leaf(Leaf::V128),
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
-        Type::Str | Type::Logger | Type::Task(_) => leaf(Leaf::Ptr),
+        Type::Str | Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
+            leaf(Leaf::Ptr)
+        }
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
         Type::Array(_) => header(layouts::array::PARTS, Shape::Void),
@@ -728,7 +730,7 @@ mod tests {
             Type::inline(Intrinsic::SmallArray, Type::Int, 3),
             Type::Map(b(Type::Str), b(Type::Int)),
             Type::Stream(b(Type::Int)),
-            Type::Task(b(Type::Int)),
+            Type::task(Type::Int),
             Type::Logger,
             Type::Fn(vec![Type::Int], b(Type::Unit)),
             Type::Lazy(b(Type::Int)),

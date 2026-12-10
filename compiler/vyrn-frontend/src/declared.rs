@@ -361,7 +361,9 @@ impl Owned {
             // The stream lowering pushes its own release; answering here too
             // would release it twice.
             Type::Stream(_) => None,
-            t @ Type::Task(_) => builtin_release(&t).map(|f| DropKind::Release(f, ty.clone())),
+            t @ Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
+                builtin_release(&t).map(|f| DropKind::Release(f, ty.clone()))
+            }
             Type::Int
             | Type::IntN { .. }
             | Type::Float
@@ -405,7 +407,9 @@ impl Owned {
 /// `impl Owned` is released by its `release`. A task's handle is released by
 /// `std/task`'s `release`, which gives up the result and leaves the task running.
 pub fn builtin_release(ty: &Type) -> Option<String> {
-    matches!(ty, Type::Task(_)).then(|| format!("{}release", crate::loader::TASK_PREFIX))
+    ty.task_of()
+        .is_some()
+        .then(|| format!("{}release", crate::loader::TASK_PREFIX))
 }
 
 /// Returns the name of a type `ty` reaches from itself, if any. A structural
@@ -428,7 +432,7 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
         let mut deeper = |t: &Type| go(t, types, seen);
         match ty {
             Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
-            Type::Lazy(t) | Type::Stream(t) | Type::Task(t) => deeper(t),
+            Type::Lazy(t) | Type::Stream(t) => deeper(t),
             Type::Map(a, b) => deeper(a).or_else(|| deeper(b)),
             Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
             Type::Enum(vs) => vs
@@ -469,7 +473,7 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::Map(..)
             | Type::Stream(_)
-            | Type::Task(_) => true,
+            | Type::App(Head::Intrinsic(Intrinsic::Task), _) => true,
             t @ Type::App(Head::Intrinsic(_), _) => t.children().any(deeper),
             Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().any(|f| deeper(&f.ty)),

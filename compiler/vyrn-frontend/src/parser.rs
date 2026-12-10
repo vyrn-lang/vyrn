@@ -1493,7 +1493,9 @@ impl<'a> Build<'a> {
                 return;
             }
             let key = match &ty {
-                Type::App(Head::Intrinsic(k), _) => k.key().to_string(),
+                Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+                    k.key().to_string()
+                }
                 t => crate::types::home_key(t).map_or_else(|| t.to_string(), |k| k.into_owned()),
             };
             let head = Some(((line, col), (self.line(), self.col())));
@@ -2370,7 +2372,7 @@ impl<'a> Build<'a> {
             "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
             "Stream" => Type::Stream(Box::new(one(self))),
-            "Task" => Type::Task(Box::new(one(self))),
+            "Task" => Type::task(one(self)),
             "Array" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();

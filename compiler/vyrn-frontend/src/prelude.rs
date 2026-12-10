@@ -1556,7 +1556,9 @@ impl Method {
 /// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::App(Head::Intrinsic(k), _) => Some(k.key()),
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+            Some(k.key())
+        }
         t => crate::types::built_in_key(t),
     }
 }

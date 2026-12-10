@@ -119,7 +119,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(k), _) => k.name(),
+        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
         Type::Logger => "Logger",
         Type::Stream(_) => "Stream",
         Type::IntN { bits, signed } => match (bits, signed) {
@@ -1192,7 +1192,6 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
             Box::new(substitute(v, subst)),
         ),
         Type::Stream(inner) => Type::Stream(Box::new(substitute(inner, subst))),
-        Type::Task(inner) => Type::Task(Box::new(substitute(inner, subst))),
         Type::Fn(params, ret) => Type::Fn(
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
@@ -1397,7 +1396,7 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
 /// arguments. A `fn` type holds none.
 pub fn contains_task(ty: &Type, types: &dyn Decls) -> bool {
     reaches(ty, types, &|t| match t {
-        Type::Task(_) => Reach::Yes,
+        Type::App(Head::Intrinsic(Intrinsic::Task), _) => Reach::Yes,
         Type::Fn(_, _) => Reach::No,
         _ => Reach::Parts,
     })
@@ -2485,11 +2484,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
         },
         Type::Stream(p) => {
             if let Type::Stream(a) = aty {
-                solve_param(p, a, subst);
-            }
-        }
-        Type::Task(p) => {
-            if let Type::Task(a) = aty {
                 solve_param(p, a, subst);
             }
         }
