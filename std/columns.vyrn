@@ -35,7 +35,13 @@ export gen fn columns(t: TypeCode, iface: ModuleInterface) -> Code {
 gen fn columnsOf(t: TypeCode) -> Code {
     let row = name(t.info.name)
     let cols = name(t.info.name + "Columns")
-    let lower = t.info.name.substring(0, 1).toLower() + t.info.name.substring(1, t.info.name.byteLength)
+    // The first character, not the first byte: a name may start with a non-ASCII letter.
+    let n = t.info.name
+    let mut k = 1
+    while k < n.byteLength && (Int64(n[k]) & 192) == 128 {
+        k = k + 1
+    }
+    let lower = n.substring(0, k).toLower() + n.substring(k, n.byteLength)
     let make = name(lower + "Columns")
     let push = name("push" + t.info.name)
     let at = name(lower + "At")

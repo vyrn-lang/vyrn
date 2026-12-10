@@ -254,17 +254,14 @@ fn cliCapFirst(s: String) -> String {
     return String.fromBytesOr(out, s)
 }
 
-/// The first byte of a field name, lowercased, as a short-flag letter.
+/// The first character of a field name, ASCII-lowercased, as a short-flag letter.
 fn cliInitial(name: String) -> String {
     let ba = bytes(name)
-    if ba.length == 0 {
-        return ""
-    }
     let mut one: Array<UInt8> = []
-    if ba[0] >= 'A' && ba[0] <= 'Z' {
-        one.push(ba[0] + 32)
-    } else {
-        one.push(ba[0])
+    let mut i = 0
+    while i < ba.length && (i == 0 || (Int64(ba[i]) & 192) == 128) {
+        one.push(if ba[i] >= 'A' && ba[i] <= 'Z' { ba[i] + 32 } else { ba[i] })
+        i = i + 1
     }
     return String.fromBytesOr(one, "")
 }
@@ -787,6 +784,8 @@ test "kebab and the short letter come from the field name" {
     assertEq(cliKebab("port"), "port")
     assertEq(cliInitial("dryRun"), "d")
     assertEq(cliInitial("Port"), "p")
+    assertEq(cliInitial("\u{c4}rger"), "\u{c4}")
+    assertEq(cliInitial(""), "")
 }
 
 test "a bound is worded once and read twice" {

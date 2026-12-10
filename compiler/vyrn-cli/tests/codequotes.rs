@@ -752,3 +752,29 @@ import { readFile } from "std/fs"
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// `@columns` lowers a record name's first character, not its first byte.
+#[test]
+fn columns_lowers_a_non_ascii_first_letter_whole() {
+    let dir = scratch("columns");
+    let app = "import { columns } from \"std/columns\"\n\
+               import { assertEq } from \"std/assert\"\n\
+               @columns\n\
+               type \u{c4}rger = { x: Int64 }\n\
+               test \"a row reads back\" {\n\
+               let mut c = \u{e4}rgerColumns(1)\n\
+               push\u{c4}rger(c, \u{c4}rger { x: 3 })\n\
+               assertEq(\u{e4}rgerAt(c, 0).x, 3)\n\
+               }\n";
+    write(&dir.join("app.vyrn"), app);
+    let out = vyrn()
+        .arg("test")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
