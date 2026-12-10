@@ -1967,13 +1967,10 @@ impl Type {
     /// [`Type::map_of`], taking the types out.
     pub fn into_map(self) -> Option<(Type, Type)> {
         match self {
-            Type::App(Head::Intrinsic(Intrinsic::Map), args) => {
-                let mut args = args.into_iter().filter_map(|a| match a {
-                    Arg::Type(t) => Some(t),
-                    Arg::Const(_) => None,
-                });
-                Some((args.next()?, args.next()?))
-            }
+            Type::App(Head::Intrinsic(Intrinsic::Map), args) => match <[Arg; 2]>::try_from(args) {
+                Ok([Arg::Type(k), Arg::Type(v)]) => Some((k, v)),
+                _ => None,
+            },
             _ => None,
         }
     }
