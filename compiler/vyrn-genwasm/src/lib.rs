@@ -21,9 +21,9 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use vyrn_frontend::ast::{Block, Expr, Function, Id, Param, Program, Stmt, Type};
 use vyrn_frontend::consteval::ConstVal;
-use vyrn_frontend::gen::GenRead;
 #[cfg(feature = "host")]
-use vyrn_frontend::gen::{compiler_identity, GenEngine};
+use vyrn_frontend::gen::GenEngine;
+use vyrn_frontend::gen::GenRead;
 use vyrn_frontend::gen::{
     Author, GenError, GenInputs, GenOutput, Island, Kind, Pos, Rope, Span, Spliced, Written,
 };
@@ -1793,19 +1793,18 @@ fn cstr(data: &[u8], at: i32) -> wasmtime::Result<String> {
 /// every generator in the module for every call.
 ///
 /// With a fingerprint (content hashes of the closure's sources, which the
-/// loader computes anyway) the key is cheap, carries the compiler's identity,
-/// and may persist to disk. Without one (a generated module in the closure) the
-/// key hashes the program's `Debug` and stays in memory: a cheap key that
-/// missed an edit would run a stale artifact.
+/// loader computes anyway) the key is cheap and may persist to disk, under the
+/// build's own directory ([`artifact_dir`]), which names the compiler. Without
+/// one (a generated module in the closure) the key hashes the program's
+/// `Debug` and stays in memory: a cheap key that missed an edit would run a
+/// stale artifact.
 #[cfg(feature = "host")]
 fn artifact_key(program: &Program, fingerprint: Option<&str>) -> String {
     use std::fmt::Write as _;
 
     // The `gen1` tag keeps artifacts of other key schemes out of this namespace.
     if let Some(fp) = fingerprint {
-        return vyrn_frontend::hash::sha256_hex(
-            format!("gen1\u{0}{}\u{0}{fp}", compiler_identity()).as_bytes(),
-        );
+        return vyrn_frontend::hash::sha256_hex(format!("gen1\u{0}{fp}").as_bytes());
     }
 
     struct Sink(u64);
