@@ -701,11 +701,10 @@ impl Builtin {
     /// Types a call's operands and result from the row. `refuse` is the
     /// refusal of an operand at another type than its parameter's, from the
     /// row's name, the operand's index, the parameter and the type found;
-    /// `None` refuses as a call to a declared function does. A row with no
-    /// spec gets [`Spec::Typed`] of them.
+    /// `None` refuses as a call to a declared function does. A row whose
+    /// spec no builder or declaration states gets [`Spec::Typed`] of them.
     fn typed(self, params: Vec<Type>, ret: Type, wrong_type: Option<RefuseType>) -> Self {
         let stops = params.len();
-        let held = Spec::Typed(params.clone(), ret.clone());
         let typed = Typed {
             params,
             ret,
@@ -714,7 +713,6 @@ impl Builtin {
             stops,
         };
         Builtin {
-            spec: self.spec.or(Some(held)),
             typed: Some(typed),
             ..self
         }
@@ -1337,10 +1335,15 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_CODE).spec(Spec::Host),
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
-    // A declared method's row states what its first declaration does.
+    // A row's spec has one home: its builder, its first declaration in
+    // METHODS, or else the operand types `typed` states.
     for (i, row) in rows.iter_mut().enumerate() {
         if let Some(m) = METHODS.iter().find(|m| m.row == i) {
+            assert!(row.spec.is_none(), "{} states its spec twice", row.name);
             row.spec = Some((m.spec)());
+        }
+        if row.spec.is_none() {
+            row.spec = (row.typed.as_ref()).map(|t| Spec::Typed(t.params.clone(), t.ret.clone()));
         }
     }
     rows
