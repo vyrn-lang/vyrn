@@ -7926,12 +7926,11 @@ fn parse_reached(
                 .filter(|_| runtime_module(&m.key, opts).is_none());
             let kept = spelled.filter(|_| std_given(opts));
             if let Some(g) = gift.or(kept) {
-                let list = if giving { &mut given } else { &mut stored };
-                list.push((mi, ri, g));
-                let names: Vec<&str> = list[list.len() - 1].2.iter().collect();
-                for n in names {
+                for n in g.iter() {
                     reach(n, &mut waiting, &mut work);
                 }
+                let list = if giving { &mut given } else { &mut stored };
+                list.push((mi, ri, g));
                 continue;
             }
             let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
