@@ -872,9 +872,7 @@ fn table() -> Vec<Builtin> {
                 arr(t()),
                 &[],
             )),
-        b("@toArray")
-            .takes(&[1], takes_none)
-            .spec(Spec::Builds(arr(t()))),
+        b("@toArray").takes(&[1], takes_none),
         b("@has"),
         // Shrinks the map in place, as `@pop` does an array.
         b("@remove")
