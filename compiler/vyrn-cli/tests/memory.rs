@@ -2040,6 +2040,25 @@ fn payload_run(stem: &str, body: &str) -> (Option<i32>, String) {
     audited_run(stem, &format!("{PAYLOAD_DECLS}\n{body}"))
 }
 
+/// One shared body reads each caller's constant from its hidden argument.
+#[test]
+fn a_shared_body_reads_each_callers_constant() {
+    let src = r#"fn scaled<N: UInt32>(x: Int64) -> Int64 {
+    let mut s = 0
+    let mut i = 0
+    while i < N {
+        s = s + x
+        i = i + 1
+    }
+    return s
+}
+fn main() -> Int64 {
+    return scaled<3>(5) + scaled<4>(10)
+}
+"#;
+    assert_eq!(audited_run("sharedconst", src), (Some(55), String::new()));
+}
+
 /// Runs the program `src` under the free audit, and returns the exit code and
 /// output.
 fn audited_run(stem: &str, src: &str) -> (Option<i32>, String) {

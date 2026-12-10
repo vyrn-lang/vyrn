@@ -7050,6 +7050,7 @@ impl<'a> Builder<'a> {
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 if let Rhs::Call {
                     kind: Callee::Fn(_),
+                    args: passed,
                     solved,
                     targets,
                     ..
@@ -7057,6 +7058,16 @@ impl<'a> Builder<'a> {
                 {
                     if let Some(s) = self.solved.get(&e.id()) {
                         *solved = s.clone();
+                    }
+                    let consts = solved.iter().any(|(_, a)| a.norm().is_some());
+                    let fns = &self.program.functions;
+                    let callee = consts
+                        .then(|| fns.iter().find(|f| f.name == *name))
+                        .flatten();
+                    if let Some(f) = callee {
+                        let hidden = crate::share(&self.own.record, self.program, f, solved);
+                        let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
+                        passed.extend(hidden.into_iter().map(lit));
                     }
                     let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
