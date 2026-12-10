@@ -397,7 +397,7 @@ impl Shape {
             Type::Array(_) => Shape::Array,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
             Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
-            Type::Map(..) => Shape::Map,
+            Type::App(Head::Intrinsic(Intrinsic::Map), _) => Shape::Map,
             Type::Str => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
             Type::Record(_) => Shape::Record,
@@ -715,7 +715,7 @@ fn table() -> Vec<Builtin> {
     let k = || Type::Param("K".to_string());
     let arr = |e: Type| Type::Array(Box::new(e));
     let opt = |e: Type| Type::option(e);
-    let stm = |e: Type| Type::Stream(Box::new(e));
+    let stm = Type::stream;
     let u8_ = || Type::IntN {
         bits: 8,
         signed: false,
@@ -883,7 +883,7 @@ fn table() -> Vec<Builtin> {
                     (
                         "m",
                         Modify,
-                        Type::Map(Box::new(k()), Box::new(Type::Param("V".to_string()))),
+                        Type::map(k(), Type::Param("V".to_string())),
                     ),
                     ("k", Read, k()),
                 ],
@@ -900,7 +900,7 @@ fn table() -> Vec<Builtin> {
                 &[(
                     "m",
                     Read,
-                    Type::Map(Box::new(k()), Box::new(Type::Param("V".to_string()))),
+                    Type::map(k(), Type::Param("V".to_string())),
                 )],
                 arr(k()),
                 &[],
@@ -939,11 +939,11 @@ fn table() -> Vec<Builtin> {
                 "@tally",
                 &["K"],
                 &[
-                    ("m", Read, Type::Map(Box::new(k()), Box::new(Int))),
+                    ("m", Read, Type::map(k(), Int)),
                     ("k", Read, k()),
                     ("n", Read, Int),
                 ],
-                Type::Map(Box::new(k()), Box::new(Int)),
+                Type::map(k(), Int),
                 &[],
             )),
         // A hit compares the bytes in place; a miss builds the String key once
@@ -953,11 +953,11 @@ fn table() -> Vec<Builtin> {
                 "@tallyBytes",
                 &[],
                 &[
-                    ("m", Read, Type::Map(Box::new(Str), Box::new(Int))),
+                    ("m", Read, Type::map(Str, Int)),
                     ("w", Read, arr(u8_())),
                     ("n", Read, Int),
                 ],
-                Type::Map(Box::new(Str), Box::new(Int)),
+                Type::map(Str, Int),
                 &[],
             )),
         // Value methods, not `F32x4.lane(v, k)`: a value-receiver method name is
@@ -1556,7 +1556,9 @@ impl Method {
 /// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::App(Head::Intrinsic(k), _) => Some(k.key()),
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+            Some(k.key())
+        }
         t => crate::types::built_in_key(t),
     }
 }
@@ -1736,7 +1738,9 @@ pub fn rebuilds(name: &str) -> bool {
     f.params.first().is_some_and(|p| p.ty == f.ret)
         && matches!(
             f.ret,
-            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Map(..)
+            Type::Array(_)
+                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                | Type::App(Head::Intrinsic(Intrinsic::Map), _)
         )
 }
 
@@ -1900,11 +1904,9 @@ mod tests {
             }
             Type::Param(p) => format!("Type::Param({p:?}.into())"),
             Type::Array(e) => format!("Type::Array(Box::new({}))", type_code(e)),
-            Type::Map(k, v) => format!(
-                "Type::Map(Box::new({}), Box::new({}))",
-                type_code(k),
-                type_code(v)
-            ),
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => {
+                format!("Type::map({}, {})", type_code(k), type_code(v))
+            }
             Type::App(Head::Decl(n), args) => {
                 let args: Vec<String> = (args.iter())
                     .map(|a| type_code(a.ty().expect("a type argument the table can spell")))

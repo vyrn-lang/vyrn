@@ -101,7 +101,6 @@ impl Owned {
                 Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
                     ty.children().any(|t| go(o, t, up, n_up))
                 }
-                Type::Map(a, b) => go(o, a, up, n_up) || go(o, b, up, n_up),
                 Type::Record(fs) => fs.iter().any(|f| go(o, &f.ty, up, n_up)),
                 Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload)).any(|t| go(o, t, up, n_up)),
                 _ => false,
@@ -180,9 +179,8 @@ impl Owned {
             None
         };
         match &*crate::types::resolved(ty, &*self.types) {
-            Type::Stream(_) => Some(Linear::Stream),
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(Linear::Stream),
             t @ (Type::Array(_) | Type::App(Head::Intrinsic(_), _)) => any(&mut t.children()),
-            Type::Map(a, b) => any(&mut [&**a, &**b].into_iter()),
             Type::Record(fs) if fields => any(&mut fs.iter().map(|f| &f.ty)),
             Type::Enum(vs) => any(&mut vs.iter().flat_map(|v| &v.payload)),
             _ => None,
@@ -249,15 +247,11 @@ impl Owned {
                 return;
             }
             match ty {
-                Type::Fn(..) | Type::Lazy(_) | Type::Stream(_) => {
+                Type::Fn(..) | Type::Lazy(_) | Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
                     out.extend(o.impls.values().cloned())
                 }
                 Type::Array(_) | Type::App(Head::Intrinsic(_), _) => {
                     ty.children().for_each(|t| go(o, t, seen, out))
-                }
-                Type::Map(a, b) => {
-                    go(o, a, seen, out);
-                    go(o, b, seen, out);
                 }
                 Type::Record(fs) => fs.iter().for_each(|f| go(o, &f.ty, seen, out)),
                 Type::Enum(vs) => vs
@@ -350,8 +344,8 @@ impl Owned {
                     DropKind::FreeSmallArr
                 })
             }
-            Type::Map(k, v) => {
-                let t = Type::Map(k.clone(), v.clone());
+            ref map_ty if let Some((k, v)) = map_ty.map_of() => {
+                let t = map_ty.clone();
                 Some(if part(&k) || part(&v) {
                     DropKind::Deep(t)
                 } else {
@@ -360,8 +354,10 @@ impl Owned {
             }
             // The stream lowering pushes its own release; answering here too
             // would release it twice.
-            Type::Stream(_) => None,
-            t @ Type::Task(_) => builtin_release(&t).map(|f| DropKind::Release(f, ty.clone())),
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => None,
+            t @ Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
+                builtin_release(&t).map(|f| DropKind::Release(f, ty.clone()))
+            }
             Type::Int
             | Type::IntN { .. }
             | Type::Float
@@ -405,7 +401,9 @@ impl Owned {
 /// `impl Owned` is released by its `release`. A task's handle is released by
 /// `std/task`'s `release`, which gives up the result and leaves the task running.
 pub fn builtin_release(ty: &Type) -> Option<String> {
-    matches!(ty, Type::Task(_)).then(|| format!("{}release", crate::loader::TASK_PREFIX))
+    ty.task_of()
+        .is_some()
+        .then(|| format!("{}release", crate::loader::TASK_PREFIX))
 }
 
 /// Returns the name of a type `ty` reaches from itself, if any. A structural
@@ -428,8 +426,7 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
         let mut deeper = |t: &Type| go(t, types, seen);
         match ty {
             Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.children().find_map(deeper),
-            Type::Lazy(t) | Type::Stream(t) | Type::Task(t) => deeper(t),
-            Type::Map(a, b) => deeper(a).or_else(|| deeper(b)),
+            Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().find_map(|f| go(&f.ty, types, seen)),
             Type::Enum(vs) => vs
                 .iter()
@@ -467,9 +464,9 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             Type::Str
             | Type::Array(_)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-            | Type::Map(..)
-            | Type::Stream(_)
-            | Type::Task(_) => true,
+            | Type::App(Head::Intrinsic(Intrinsic::Map), _)
+            | Type::App(Head::Intrinsic(Intrinsic::Stream), _)
+            | Type::App(Head::Intrinsic(Intrinsic::Task), _) => true,
             t @ Type::App(Head::Intrinsic(_), _) => t.children().any(deeper),
             Type::Lazy(t) => deeper(t),
             Type::Record(fs) => fs.iter().any(|f| deeper(&f.ty)),
@@ -676,7 +673,7 @@ mod tests {
             Some(Linear::Declared("Txn".into()))
         );
         assert_eq!(
-            owned.linear_kind(&Type::option(Type::Map(Box::new(Type::Str), Box::new(txn)))),
+            owned.linear_kind(&Type::option(Type::map(Type::Str, txn))),
             Some(Linear::Declared("Txn".into()))
         );
         assert_eq!(
@@ -689,7 +686,7 @@ mod tests {
         );
         // The seeded row needs no declarations.
         assert_eq!(
-            Owned::default().linear_kind(&Type::Stream(Box::new(Type::Int))),
+            Owned::default().linear_kind(&Type::stream(Type::Int)),
             Some(Linear::Stream)
         );
     }

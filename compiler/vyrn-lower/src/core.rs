@@ -3912,7 +3912,9 @@ impl<'a> Builder<'a> {
                 let keys = elem.as_ref().and_then(|_| {
                     let decls = self.proto.types();
                     match &*vyrn_frontend::types::resolved(&ity, &decls) {
-                        Type::Map(k, v) => Some(((**k).clone(), (**v).clone())),
+                        ref map_ty if let Some((k, v)) = map_ty.map_of() => {
+                            Some((k.clone(), v.clone()))
+                        }
                         _ => None,
                     }
                 });
@@ -3939,10 +3941,9 @@ impl<'a> Builder<'a> {
                 let it = match iter {
                     Expr::Var { name, .. } if self.lookup(name).is_some() => {
                         let n = self.lookup(name).unwrap();
-                        let pulled = matches!(
-                            &*vyrn_frontend::types::resolved(&ity, &self.proto.types()),
-                            Type::Stream(_)
-                        );
+                        let pulled = vyrn_frontend::types::resolved(&ity, &self.proto.types())
+                            .stream_of()
+                            .is_some();
                         if *consuming {
                             let t = self.temp(ity.clone(), *line);
                             out.push(St::Let(t, Rhs::Val(Val::Name(n))));
@@ -4029,10 +4030,9 @@ impl<'a> Builder<'a> {
                     }
                     None => it,
                 };
-                let streaming = matches!(
-                    &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
-                    Type::Stream(_)
-                );
+                let streaming = vyrn_frontend::types::resolved(&ity, self.proto.types())
+                    .stream_of()
+                    .is_some();
                 if streaming {
                     self.frame.stream_loops.push(it);
                     // The loop takes a stream it is handed unnamed.
@@ -5087,7 +5087,9 @@ impl<'a> Builder<'a> {
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
             Type::Str => field("byteLength"),
-            t if t.is_seq() || matches!(t, Type::Map(..)) => field(prelude::LENGTH),
+            t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
+                field(prelude::LENGTH)
+            }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
                 Some((imp, size, _)) => {
                     let solved = self.impl_args(imp, &size, ity);
@@ -5195,9 +5197,8 @@ impl<'a> Builder<'a> {
     fn elem_ty(&self, ty: &Type, line: usize) -> Result<Type, Gap> {
         let decls = self.proto.types();
         let t = vyrn_frontend::types::resolved(ty, &decls);
-        match (t.elem(), &*t) {
+        match (t.elem().or(t.stream_of()), &*t) {
             (Some(e), _) => Ok(e.clone()),
-            (None, Type::Stream(e)) => Ok((**e).clone()),
             // A `for` over a String yields each byte as an `Int64`, the
             // checker's type; `s[i]` is a `UInt8` and never reaches here.
             (None, Type::Str) => Ok(Type::Int),
@@ -5508,8 +5509,10 @@ impl<'a> Builder<'a> {
         for (i, (name, ty, key, at)) in payloads.into_iter().enumerate() {
             let owned = consuming && self.owns(&ty);
             let t = vyrn_frontend::types::resolved(&ty, &decls);
-            let layout =
-                matches!(&*t, Type::Record(_) | Type::Enum(_) | Type::Map(..)) || t.is_seq();
+            let layout = matches!(
+                &*t,
+                Type::Record(_) | Type::Enum(_) | Type::App(Head::Intrinsic(Intrinsic::Map), _)
+            ) || t.is_seq();
             // A binder a desugar made is spelled nowhere: the match's line.
             let n = self.name(&name, ty, owned, if at == 0 { line } else { at });
             self.body.names[n.index()].owns_part = owned;
@@ -5737,10 +5740,7 @@ impl<'a> Builder<'a> {
         let views = mc::lends_result(callee, &self.own.place_names);
         let view_copies = views && {
             let t = vyrn_frontend::types::resolved(&ty, &decls);
-            let et = match &*t {
-                Type::Stream(et) => Some(&**et),
-                t => t.elem(),
-            };
+            let et = t.stream_of().or(t.elem());
             et.is_some_and(|et| !self.proto.owns_heap(et))
         };
         let s = mc::ArgTemp {
@@ -6614,7 +6614,10 @@ impl<'a> Builder<'a> {
             && self.ty_of(e).is_ok_and(|t| !self.owns(&t))
             && self.ty_of(&args[0]).is_ok_and(|t| {
                 let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-                matches!(&*t, Type::Str | Type::Map(..)) || t.is_seq()
+                matches!(
+                    &*t,
+                    Type::Str | Type::App(Head::Intrinsic(Intrinsic::Map), _)
+                ) || t.is_seq()
             })
     }
 
@@ -7161,7 +7164,9 @@ impl<'a> Builder<'a> {
                     .ty_of(e)
                     .map(|t| vyrn_frontend::types::resolve(&t, self.proto.types()))
                 {
-                    Ok(Type::Map(k, v)) => (Some(*k), Some(*v)),
+                    Ok(t) if t.map_of().is_some() => t
+                        .into_map()
+                        .map_or((None, None), |(k, v)| (Some(k), Some(v))),
                     _ => (None, None),
                 };
                 let mut vs = Vec::new();

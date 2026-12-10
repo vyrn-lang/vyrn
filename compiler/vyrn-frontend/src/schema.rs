@@ -702,7 +702,7 @@ fn convert(
                 } else {
                     inner
                 };
-                return Ok((Type::Map(Box::new(Type::Str), Box::new(inner)), None, refs));
+                return Ok((Type::map(Type::Str, inner), None, refs));
             }
             let props = match schema.get("properties") {
                 Some(Json::Obj(props)) => props.clone(),
@@ -1272,10 +1272,7 @@ mod tests {
         };
         // The field's synthetic type resolves to a Map with a String key.
         let fty = crate::types::resolve(&fields[0].ty, &reimported);
-        assert!(
-            matches!(&fty, Type::Map(k, v) if **k == Type::Str && **v == Type::Int),
-            "{fty:?}"
-        );
+        assert!(fty.map_of() == Some((&Type::Str, &Type::Int)), "{fty:?}");
     }
 
     #[test]
