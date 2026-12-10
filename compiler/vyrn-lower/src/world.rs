@@ -197,7 +197,7 @@ impl Fns {
             None => {
                 let args = inst.func.type_params.iter().map(|tp| tp.name.clone());
                 let named = args.zip(inst.type_args.iter().cloned()).collect();
-                self.push(inst.spelling(), Some((inst.func_id, named)))
+                self.push(inst.spelling().into_owned(), Some((inst.func_id, named)))
             }
         }
     }

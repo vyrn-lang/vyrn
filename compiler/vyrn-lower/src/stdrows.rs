@@ -25,6 +25,7 @@
 //! is the one constructor of the table the placer and the worklist read, so
 //! every given function of the program has a row there.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -155,19 +156,26 @@ impl Given {
         record
     }
 
-    /// The row the placer serves the given function `func`, with the memo key
-    /// it is served under. A written one with a row, an impl method, is served
-    /// only to a host that emits nothing, because an emitter walks the body
-    /// the placer states.
+    /// The row the placer serves the given function `func`, borrowed, or
+    /// with the memo key it is served under where `keyed`, for the memo to
+    /// keep. A written one with a row, an impl method, is served only to a
+    /// host that emits nothing, because an emitter walks the body the placer
+    /// states.
     pub(crate) fn serve(
         &self,
         program: &Program,
         func: &Function,
-    ) -> Option<(JudgmentKey, Judgment)> {
+        keyed: bool,
+    ) -> Option<(Option<JudgmentKey>, Cow<'_, Judgment>)> {
         if func.body.written().is_some() && vyrn_frontend::movecheck::emitting() {
             return None;
         }
         let j = &self.rows.get(&func.name)?.judgment;
+        let m = func.module.as_ref()?;
+        if !keyed {
+            return Some((None, Cow::Borrowed(j)));
+        }
+        let hash = program.module_hashes.get(m).cloned().unwrap_or_default();
         let judgment = Judgment {
             verdict: j.verdict.clone(),
             frames: j.frames.clone(),
@@ -175,9 +183,8 @@ impl Given {
             summary: j.summary.clone(),
             calls: Vec::new(),
         };
-        let m = func.module.clone()?;
-        let hash = program.module_hashes.get(&m).cloned().unwrap_or_default();
-        Some(((m, hash, func.name.clone()), judgment))
+        let key = (m.clone(), hash, func.name.clone());
+        Some((Some(key), Cow::Owned(judgment)))
     }
 
     /// The calls the worklist follows out of the given function `f`.
