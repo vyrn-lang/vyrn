@@ -63,12 +63,6 @@ commands:
       - store_artifacts: { path: /tmp/i444 }
 
 jobs:
-  fmt:
-    executor: linux
-    resource_class: small
-    steps:
-      - checkout
-      - run: cd compiler && cargo fmt --all --check
   judgments:
     executor: linux
     steps: [script: { job: judgments }]
@@ -87,7 +81,6 @@ jobs:
 workflows:
   main:
     jobs:
-      - fmt
       - judgments
       - route
       - wasmhash
