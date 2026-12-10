@@ -3370,14 +3370,14 @@ impl<'a> Checker<'a> {
         (frame.bounds.get(t)).is_some_and(|bs| bs.iter().any(|b| crate::prelude::grants(b, bound)))
     }
 
-    /// Whether a concrete type satisfies a built-in bound.
+    /// Whether a type satisfies a bound.
     fn type_satisfies(&self, ty: &Type, bound: &str) -> bool {
         let base = self.base(ty);
         let order = self.orders.known(bound) == Some(crate::order::Known::Order);
         match &base {
-            // `print` and `@str` take a parameter with a `Show` bound: the impl
-            // is selected per specialization.
-            Type::Param(p) if order || bound == Role::Show.name() => self.param_has_bound(p, bound),
+            // A parameter satisfies the bounds it carries: the impl is
+            // selected per specialization.
+            Type::Param(p) => self.param_has_bound(p, bound),
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
@@ -6997,8 +6997,18 @@ impl<'a> Checker<'a> {
                 let solved =
                     (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
                 let Some(Arg::Type(t)) = solved else { continue };
-                if let Some(Ok(v)) = self.impls.assoc_const(t, name) {
-                    let v = Arg::Const(Norm::lit(v));
+                let passed = match t {
+                    Type::Param(c) => Some(format!("{c}.{name}"))
+                        .filter(|n| self.frame.borrow().consts.iter().any(|tp| tp.name == *n))
+                        .map(Norm::param),
+                    _ => self
+                        .impls
+                        .assoc_const(t, name)
+                        .and_then(Result::ok)
+                        .map(Norm::lit),
+                };
+                if let Some(v) = passed {
+                    let v = Arg::Const(v);
                     moved |= subst.get(f).is_some_and(|a| *a != v);
                     subst.insert(f.clone(), v);
                 }

@@ -290,11 +290,14 @@ fn refine_kinds(program: &mut Program) {
     }
 }
 
-/// Gives each function that writes `B.SIZE` in a type argument or a body,
-/// where a protocol bounding its parameter `B` declares `let SIZE` of an
-/// integer type, a trailing const parameter named `B.SIZE` of that kind,
-/// and writes the use as that constant. A call solves it from the impl that `B`'s
-/// solution has ([`crate::types::Impls::assoc_const`]).
+/// Gives each function whose parameter `B` is bounded by a protocol that
+/// declares `let SIZE` of an integer type a trailing const parameter named
+/// `B.SIZE` of that kind, and writes each use of `B.SIZE` in a type argument
+/// or a body as that constant. A call solves it from the impl that `B`'s
+/// solution has ([`crate::types::Impls::assoc_const`]), or, where the
+/// solution is the caller's parameter `C`, as the caller's `C.SIZE`. Every
+/// such function carries the parameter, written or not, so a caller always
+/// has the constant to pass on.
 fn assoc_params(program: &mut Program) {
     let protocols = &program.protocols;
     if protocols.iter().all(|p| p.consts.is_empty()) {
@@ -361,6 +364,16 @@ fn assoc_params(program: &mut Program) {
             }),
         };
         sites.function(f);
+        for owner in f.type_params.iter().map(|tp| &tp.name) {
+            for p in protocols
+                .iter()
+                .filter(|p| type_bounds.get(owner).is_some_and(|b| b.contains(&p.name)))
+            {
+                for (c, _) in &p.consts {
+                    add(&format!("{owner}.{c}"));
+                }
+            }
+        }
         f.type_bounds = type_bounds;
         f.type_params.extend(added.into_inner());
     }
