@@ -7,6 +7,7 @@
 //! `logging` block outside the root, two impls of one `(protocol, type)`, and an
 //! impl of `MustUse`, `Owned` or `Copy` outside its type's module.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -8418,7 +8419,7 @@ fn clash_diagnostics(
 /// function's params.
 /// Each name `f`'s body references, with its line and the noun a refusal
 /// calls it by.
-fn fn_body_ref_names(f: &Function) -> Vec<(String, usize, &'static str)> {
+fn fn_body_ref_names(f: &Function) -> Vec<(Cow<'_, str>, usize, &'static str)> {
     let mut v = RefNames {
         out: Vec::new(),
         ns: &HashSet::new(),
@@ -8452,19 +8453,19 @@ fn is_sum_arm(name: &str) -> bool {
 }
 
 /// The reference collector at each site of [`body_scope_descent`].
-struct RefNames<'a> {
-    out: Vec<(String, usize, &'static str)>,
+struct RefNames<'a, 'b> {
+    out: Vec<(Cow<'a, str>, usize, &'static str)>,
     /// The module's namespace bindings, so method sugar `ns.f(x)` is recorded
     /// qualified and a flat call of the same spelling bare.
-    ns: &'a HashSet<String>,
+    ns: &'b HashSet<String>,
     /// Each argument-bearing call callee with its occurrence count, for
     /// [`program_ref_kinds`]. `f(x)` may be method sugar for `x.f()`, so it
     /// alone cannot prove a flat use of `f`.
-    amb: Option<&'a mut HashMap<String, usize>>,
+    amb: Option<&'b mut HashMap<String, usize>>,
 }
 
-impl BodyVisit<'_> for RefNames<'_> {
-    fn stmt(&mut self, s: &Stmt, _locals: &HashSet<String>) {
+impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
+    fn stmt(&mut self, s: &'a Stmt, _locals: &HashSet<String>) {
         // A `let x: T` annotation is a reference: a value local never shadows a
         // type.
         if let Stmt::Let {
@@ -8472,12 +8473,12 @@ impl BodyVisit<'_> for RefNames<'_> {
         } = s
         {
             for n in type_names(t) {
-                self.out.push((n, *line, "type"));
+                self.out.push((n.into(), *line, "type"));
             }
         }
     }
 
-    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
         match e {
             // Method sugar `ns.f(x)` parses as callee `f` with the namespace as
             // first argument. When the receiver names one of the module's
@@ -8492,7 +8493,7 @@ impl BodyVisit<'_> for RefNames<'_> {
                 id: _,
             } => {
                 if let CallForm::Protocol(p) = form {
-                    self.out.push((p.clone(), *line, "protocol"));
+                    self.out.push((p.into(), *line, "protocol"));
                 }
                 let mut sugar = false;
                 if let Some(Expr::Var { name: recv, .. }) = args.first() {
@@ -8500,7 +8501,8 @@ impl BodyVisit<'_> for RefNames<'_> {
                 }
                 if sugar {
                     if let Some(Expr::Var { name: recv, .. }) = args.first() {
-                        self.out.push((format!("{recv}.{name}"), *line, "function"));
+                        self.out
+                            .push((format!("{recv}.{name}").into(), *line, "function"));
                     }
                 } else if !locals.contains(name) {
                     let noun = if *form == CallForm::Method {
@@ -8508,7 +8510,7 @@ impl BodyVisit<'_> for RefNames<'_> {
                     } else {
                         "function"
                     };
-                    self.out.push((name.clone(), *line, noun));
+                    self.out.push((name.into(), *line, noun));
                     // `f(x)` is also how method sugar `x.f()` arrives. For
                     // `program_ref_kinds`, count it, so a name seen only here is
                     // told apart from one also used as a variable, a type or a
@@ -8520,12 +8522,12 @@ impl BodyVisit<'_> for RefNames<'_> {
             }
             Expr::StructLit { name, line, .. } | Expr::TryConstruct { name, line, .. } => {
                 if !locals.contains(name) {
-                    self.out.push((name.clone(), *line, "type"));
+                    self.out.push((name.into(), *line, "type"));
                 }
             }
             Expr::Var { name, line, id: _ } => {
                 if !locals.contains(name) {
-                    self.out.push((name.clone(), *line, "name"));
+                    self.out.push((name.into(), *line, "name"));
                 }
             }
             Expr::Binary {
@@ -8534,20 +8536,20 @@ impl BodyVisit<'_> for RefNames<'_> {
                 line,
                 ..
             } if backtracking(rhs) => {
-                let island = crate::gen::REGEX_ISLAND.to_string();
-                self.out.push((island, *line, "operator"));
+                self.out
+                    .push((crate::gen::REGEX_ISLAND.into(), *line, "operator"));
             }
             _ => {}
         }
         true
     }
 
-    fn arm_pattern(&mut self, p: &Pattern, line: usize, locals: &HashSet<String>) {
+    fn arm_pattern(&mut self, p: &'a Pattern, line: usize, locals: &HashSet<String>) {
         // The variant constructor is a reference; its binds are new locals. The
         // four built-in sum names have no declaration.
         if let Pattern::Variant(v, ..) = p {
             if !locals.contains(v) && !is_sum_arm(v) {
-                self.out.push((v.clone(), line, "variant"));
+                self.out.push((v.into(), line, "variant"));
             }
         }
     }
@@ -8918,8 +8920,8 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             };
             body_block(b, &mut locals, &mut v);
             for (n, ..) in v.out {
-                *totals.entry(n.clone()).or_default() += 1;
-                out.insert(n);
+                *totals.entry(n.to_string()).or_default() += 1;
+                out.insert(n.into_owned());
             }
         };
     let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
