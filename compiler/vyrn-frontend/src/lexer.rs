@@ -58,10 +58,7 @@ fn known() -> &'static std::collections::HashSet<&'static str> {
         let mut s = std::collections::HashSet::with_capacity(1024);
         s.extend(grammar::CONTEXTUAL);
         s.extend(crate::checker::RESERVED);
-        for b in p::builtins() {
-            s.insert(b.name.trim_start_matches('@'));
-            s.extend(b.method);
-        }
+        s.extend((p::builtins().iter()).map(|b| b.name.trim_start_matches('@')));
         s.extend(p::METHODS.iter().map(|m| m.name));
         for pr in p::PROTOCOLS.iter() {
             s.insert(pr.name);

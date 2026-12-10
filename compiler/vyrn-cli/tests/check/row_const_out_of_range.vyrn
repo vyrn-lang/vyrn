@@ -1,0 +1,3 @@
+fn f<N: UInt8>(x: Int64) -> Int64 { return x }
+
+fn main() -> Int64 { return f<300>(2) }

@@ -12,6 +12,12 @@ arrays	Array.reserve	-> value.length == self.length	-> prefix(value, self.length
 arrays	Array.clear	-> value.length == 0
 arrays	Array.copyFrom	-> value.length == ys.length	-> prefix(value, ys.length) == ys
 arrays	Array.append	-> value.length == self.length + ys.length	-> prefix(value, self.length) == self	-> suffix(value, self.length) == ys
+arrays	SmallArray.push	-> value.length == self.length + 1	-> prefix(value, self.length) == self	-> value[self.length] == v
+arrays	SmallArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> isSome(value) ==> (self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length])	-> isNone(value) ==> (self.length == 0)
+arrays	SmallArray.swapRemove	-> self.length == old(self.length) - 1	-> self == prefix(update(old(self), i, old(self)[self.length]), self.length)	-> value == old(self)[i]
+arrays	SmallArray.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
+arrays	SmallArray.toArray
+arrays	ArrayN.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
 assert	panic
 assert	assert
 assert	assertEq

@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::ast::Type;
+use crate::ast::Arg;
 use crate::loader::{DiskResolver, ModuleResolver};
 
 /// What one host keeps between its analyses.
@@ -35,7 +35,7 @@ pub struct Session {
 /// the calls one walk found and the lowering that last read or wrote them.
 pub type Walks = (
     u64,
-    HashMap<(u64, Vec<Type>), (Vec<(String, HashMap<String, Type>)>, u64)>,
+    HashMap<(u64, Vec<Arg>), (Vec<(String, HashMap<String, Arg>)>, u64)>,
 );
 
 /// The disk as a session last saw it under `roots`: each answer stands until

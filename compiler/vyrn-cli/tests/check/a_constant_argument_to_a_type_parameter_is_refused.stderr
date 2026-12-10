@@ -1,0 +1,1 @@
+a_constant_argument_to_a_type_parameter_is_refused.vyrn:3:29: argument 1 of `f` is a constant, and the parameter is a type

@@ -207,7 +207,7 @@ pub struct Judgment {
     /// Each call its walk found, release dispatches included, with the
     /// callee's solved type parameters: what the lowering's worklist follows
     /// out of a given body in place of walking it.
-    pub calls: Vec<(String, Vec<(String, crate::ast::Type)>)>,
+    pub calls: Vec<(String, Vec<(String, crate::ast::Arg)>)>,
 }
 
 thread_local! {

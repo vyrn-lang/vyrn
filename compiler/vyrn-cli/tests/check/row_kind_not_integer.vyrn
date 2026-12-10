@@ -1,0 +1,5 @@
+type Pool<T, N: String> = { slots: SmallArray<T, N> }
+
+fn main() -> Int64 {
+    return 0
+}

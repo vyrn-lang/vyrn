@@ -10,7 +10,10 @@
 //! `value`, `@list` and `pullAt` allocate but have no contract, because their
 //! result type is one no signature spells.
 
-use crate::ast::{Capability, Expr, Function, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl};
+use crate::ast::{
+    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type,
+    TypeDecl, TypeParam,
+};
 use crate::core::check::Flow;
 use crate::effects::Effect;
 use crate::project::ELEM;
@@ -180,38 +183,6 @@ pub enum LayoutPart {
     Inline,
 }
 
-/// The offset and size in bytes of the header field `path`, `"Type.field"` as
-/// [`layouts::NAMED`] names it, from the address a value of the type holds;
-/// `None` for a name the table does not hold. Each part sits at its size's
-/// alignment, in declared order, as the emitter lays a record out; an `Inline`
-/// part holds no bytes. A `String` holds the address past its header, so its
-/// offsets are negative.
-pub fn header_part(path: &str) -> Option<(i64, u32)> {
-    let (ty, field) = path.split_once('.')?;
-    let &(_, names, parts) = layouts::NAMED.iter().find(|(t, ..)| *t == ty)?;
-    let i = names.iter().position(|n| *n == field)?;
-    let (mut end, mut max, mut at) = (0u32, 1, (0, 0));
-    for (j, p) in parts.iter().enumerate() {
-        let (size, align) = match p {
-            LayoutPart::Ptr | LayoutPart::U32 => (4, 4),
-            LayoutPart::I64 => (8, 8),
-            LayoutPart::Inline => (0, 1),
-        };
-        end = end.next_multiple_of(align);
-        if j == i {
-            at = (end, size);
-        }
-        end += size;
-        max = max.max(align);
-    }
-    let past = if ty == "String" {
-        end.next_multiple_of(max)
-    } else {
-        0
-    };
-    Some((i64::from(at.0) - i64::from(past), at.1))
-}
-
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
 /// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
@@ -349,7 +320,7 @@ fn row(
     place: &[&str],
 ) -> Function {
     Function {
-        type_params: type_params.iter().map(|s| s.to_string()).collect(),
+        type_params: type_params.iter().map(|s| TypeParam::ty(*s)).collect(),
         ..Function::synth(
             name,
             params
@@ -424,8 +395,8 @@ impl Shape {
     pub fn of(ty: &Type) -> Option<Shape> {
         Some(match ty {
             Type::Array(_) => Shape::Array,
-            Type::ArrayN(..) => Shape::ArrayN,
-            Type::SmallArray(..) => Shape::SmallArray,
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
             Type::Map(..) => Shape::Map,
             Type::Str => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
@@ -505,9 +476,6 @@ pub struct Builtin {
     /// The contract a call is checked against, as a user declaration would
     /// be. Its name is the call's, except `at`, which the call `@at` reaches.
     pub sig: Option<Function>,
-    /// The `x.m(..)` spelling the parser rewrites to [`Builtin::name`] when
-    /// nothing in the module answers to it.
-    pub method: Option<&'static str>,
     /// The receivers completion offers the method on.
     pub on: &'static [Shape],
     /// What the core states about a call's operands and result.
@@ -646,13 +614,6 @@ impl Builtin {
     fn sig(self, f: Function) -> Self {
         Builtin {
             sig: Some(f),
-            ..self
-        }
-    }
-    fn method(self, m: &'static str, on: &'static [Shape]) -> Self {
-        Builtin {
-            method: Some(m),
-            on,
             ..self
         }
     }
@@ -834,9 +795,7 @@ fn table() -> Vec<Builtin> {
                 &[("self", Read, arr(t())), ("v", Consume, t())],
                 arr(t()),
                 &[],
-            ))
-            .method("push", &[SmallArray])
-            .hover("smallArray.push(value) -> SmallArray<T, N> \u{2014} append; a statement writes the result back through the receiver"),
+            )),
         // The builtin containers' `place at` / `place atSet`. The body names no
         // type, so one pair serves every container and each backend types
         // [`ELEM`] itself; the `Unit` types are inert. `xs[i]` is `@at` too, and
@@ -860,9 +819,7 @@ fn table() -> Vec<Builtin> {
         )),
         // `modify`: both write the array back, so the binding must be `mut`.
         b("@pop").takes(&[1], takes_none)
-            .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[]))
-            .method("pop", &[SmallArray])
-            .hover("smallArray.pop() -> Option<T> \u{2014} remove and return the last element (None if empty)"),
+            .sig(row("@pop", &["T"], &[("self", Modify, arr(t()))], opt(t()), &[])),
         b("@swapRemove")
             .takes(&[2], |_, _, got| rule!(SwapRemoveArity, got = got.saturating_sub(1)))
             .sig(row(
@@ -872,8 +829,6 @@ fn table() -> Vec<Builtin> {
                 t(),
                 &[],
             ))
-            .method("swapRemove", &[SmallArray])
-            .hover("smallArray.swapRemove(index) -> T \u{2014} O(1) unordered remove: move the last element into the slot")
             .indexes(Indexes::Element),
         b("@replace")
             .takes(&[3], |n, _, got| takes_two(n, 0, got.saturating_sub(1)))
@@ -884,8 +839,6 @@ fn table() -> Vec<Builtin> {
                 t(),
                 &[],
             ))
-            .method("replace", &[ArrayN, SmallArray])
-            .hover("array.replace(index, value) -> T \u{2014} store value at index and return the element it held")
             .indexes(Indexes::Element),
         // Rebuilds like `push`: the result carries the possibly reallocated
         // buffer and the statement form writes it back. A named array type
@@ -921,9 +874,7 @@ fn table() -> Vec<Builtin> {
             )),
         b("@toArray")
             .takes(&[1], takes_none)
-            .method("toArray", &[SmallArray])
-            .spec(Spec::Builds(arr(t())))
-            .hover("smallArray.toArray() -> Array<T> \u{2014} copy a SmallArray's elements out to a growable Array"),
+            .spec(Spec::Builds(arr(t()))),
         b("@has"),
         // Shrinks the map in place, as `@pop` does an array.
         b("@remove")
@@ -1205,7 +1156,7 @@ fn table() -> Vec<Builtin> {
                 "fromJson",
                 &["T"],
                 &[("s", Read, Str)],
-                Type::App("Validation".to_string(), vec![t()]),
+                Type::app("Validation", [t()]),
                 &[],
             ),
             "T",
@@ -1602,12 +1553,12 @@ impl Method {
     }
 }
 
-/// The key of the receiver type `ty` in [`METHODS`]: its home's type key, but
-/// `None` for an `Array<T, N>` or a `SmallArray`, which share the home of
-/// `Array` and none of its declared methods.
+/// The key of the receiver type `ty` in [`METHODS`]: its home's type key, or
+/// for an `Array<T, N>` or a `SmallArray`, which share the home of `Array`,
+/// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::ArrayN(..) | Type::SmallArray(..) => None,
+        Type::App(Head::Intrinsic(k), _) => Some(k.key()),
         t => crate::types::built_in_key(t),
     }
 }
@@ -1619,10 +1570,7 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
         .find(|m| m.name == name)
         .map(Method::internal);
     let member = ROLE_ROWS.iter().find(|(role, _)| role.member(0) == name);
-    (declared.or_else(|| member.map(|(_, row)| *row))).or_else(|| {
-        let mut rows = builtins().iter();
-        rows.find(|b| b.method == Some(name)).map(|b| b.name)
-    })
+    declared.or_else(|| member.map(|(_, row)| *row))
 }
 
 /// Returns the surface spelling of an internal method-builtin name (`@push` to
@@ -1634,9 +1582,7 @@ pub fn method_surface(internal: &str) -> &str {
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
     let member = ROLE_ROWS.iter().find(|(_, row)| *row == internal);
-    (declared.or_else(|| member.map(|(role, _)| role.member(0))))
-        .or_else(|| builtin(internal).and_then(|b| b.method))
-        .unwrap_or(internal)
+    (declared.or_else(|| member.map(|(role, _)| role.member(0)))).unwrap_or(internal)
 }
 
 /// The row that answers a prelude protocol's member for a type with no impl
@@ -1790,7 +1736,10 @@ pub fn rebuilds(name: &str) -> bool {
         return false;
     };
     f.params.first().is_some_and(|p| p.ty == f.ret)
-        && matches!(f.ret, Type::Array(_) | Type::SmallArray(..) | Type::Map(..))
+        && matches!(
+            f.ret,
+            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Map(..)
+        )
 }
 
 /// Whether `value(arg)` boxes a copy of `arg` rather than `arg` itself: a
@@ -1847,6 +1796,11 @@ mod tests {
                 "Array.clear",
                 "Array.copyFrom",
                 "Array.append",
+                "SmallArray.push",
+                "SmallArray.pop",
+                "SmallArray.swapRemove",
+                "SmallArray.replace",
+                "ArrayN.replace",
                 "String.bytes"
             ]
         );
@@ -1864,6 +1818,7 @@ mod tests {
             })
             .collect();
         let mut fresh = String::from(HEADER);
+        let mut written: Vec<(&str, String)> = Vec::new();
         for f in clauses().cloned().chain(members) {
             let f = &f;
             let row = declared_row(&f.name).expect("a builtin's row");
@@ -1896,11 +1851,19 @@ mod tests {
                 "`{}` states nothing the prover reads",
                 f.name
             );
-            fresh += &format!(
+            // One row has one entry: every owner's clause states the same.
+            let line = format!(
                 "    ({row:?}, &[{}], &[{}]),\n",
                 cases.join(", "),
                 flows.join(", ")
             );
+            match written.iter().find(|(r, _)| *r == row) {
+                Some((_, first)) => assert_eq!(*first, line, "`{}` states another row", f.name),
+                None => {
+                    fresh += &line;
+                    written.push((row, line));
+                }
+            }
         }
         fresh += "];\n";
         pin_table("src/prelude/resizes.rs", &fresh);
@@ -1950,9 +1913,11 @@ mod tests {
                 type_code(k),
                 type_code(v)
             ),
-            Type::App(n, args) => {
-                let args: Vec<String> = args.iter().map(type_code).collect();
-                format!("Type::App({n:?}.into(), vec![{}])", args.join(", "))
+            Type::App(Head::Decl(n), args) => {
+                let args: Vec<String> = (args.iter())
+                    .map(|a| type_code(a.ty().expect("a type argument the table can spell")))
+                    .collect();
+                format!("Type::app({n:?}, [{}])", args.join(", "))
             }
             other => panic!("a type the table cannot spell: {other:?}"),
         }
@@ -2153,22 +2118,6 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
             keyed.join(", ")
         );
         pin_table("src/prelude/built_in.rs", &fresh);
-    }
-
-    /// A header part no layout states is a call the emitter refuses where a program
-    /// reaches it; every part `std/runtime` names is a field.
-    #[test]
-    fn every_runtime_field_name_has_an_offset() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/runtime.vyrn");
-        let src = std::fs::read_to_string(path).expect("std/runtime");
-        let fields: Vec<&str> = (src.split("At(").skip(1))
-            .filter_map(|s| s.split_once(", \"")?.1.split_once('"').map(|(f, _)| f))
-            .collect();
-        assert!(fields.len() > 80, "{} literals", fields.len());
-        for f in fields {
-            assert!(header_part(f).is_some(), "`{f}` names no header field");
-        }
-        assert_eq!(header_part("String.len"), Some((-8, 4)));
     }
 
     /// [`layouts`] is the fields of each `intrinsic type` of std that states
