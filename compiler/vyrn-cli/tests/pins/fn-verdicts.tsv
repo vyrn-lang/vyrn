@@ -534,6 +534,9 @@ examples/indexbuffer.vyrn	addTriangle	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	weight	yes	no, `m` is Mesh, not an integer, Bool or a read array of one
 examples/indexbuffer.vyrn	weightBare	yes	yes, emulated Int64
 examples/indexbuffer.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/inlineconcat.vyrn	three	yes	no, the value of line 12 is Array<Int64, 3>, not an integer, Bool or a read array of one
+examples/inlineconcat.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/inlineconcat.vyrn	twice	yes	no, its effect set is alloc
 examples/inlinewhere.vyrn	mk	no, it keeps a where rule check	no, its effect set is alloc
 examples/inlinewhere.vyrn	main	no, it calls `mk`, which is not trap-free	no, its effect set is alloc, write-output
 examples/inlinewhere.vyrn	where$pUser	yes	no, `name` is User.name, not an integer, Bool or a read array of one
