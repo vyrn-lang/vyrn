@@ -13249,7 +13249,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             // Built in a slot of the call's own, which [`agg_landed`] copies into the
             // destination.
-            Some(Spec::Builds(_)) => {
+            Some(Spec::Builds) => {
                 let range = match (callee, args) {
                     ("bytes" | "stringOf", [(s, _), (from, _), (to, _)]) => {
                         let c = core_check(
@@ -16177,7 +16177,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         && (match core_builtin(self.cx, callee, *kind) {
                             // The result type is the row's, which a stream
                             // reader's operands do not carry.
-                            Some(Spec::Builds(_)) => ret.is_some(),
+                            Some(Spec::Builds) => ret.is_some(),
                             // `taskTake` of a layout copies it into the destination.
                             Some(Spec::Tasks) => ret
                                 .as_ref()
@@ -16486,7 +16486,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // ([`Fn_::core_rebuilt`]), a built aggregate as an aggregate call
             // ([`Fn_::core_agg_call`]), and a routed builtin as the declared
             // call [`Fn_::core_sig`] answers for; none alone.
-            Some(Spec::Rebuilds | Spec::Builds(_) | Spec::Routes(_) | Spec::Pulls) | None => false,
+            Some(Spec::Rebuilds | Spec::Builds | Spec::Routes(_) | Spec::Pulls) | None => false,
         }
     }
 

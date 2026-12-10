@@ -11,8 +11,8 @@
 //! result type is one no signature spells.
 
 use crate::ast::{
-    Arg, Capability, Expr, Function, Head, Intrinsic, Norm, Param, Program, ProtocolDecl, Stmt,
-    Type, TypeDecl, TypeParam,
+    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type,
+    TypeDecl, TypeParam,
 };
 use crate::core::check::Flow;
 use crate::effects::Effect;
@@ -876,7 +876,7 @@ fn table() -> Vec<Builtin> {
             )),
         b("@toArray")
             .takes(&[1], takes_none)
-            .spec(Spec::Builds(arr(t()))),
+            .spec(Spec::Builds),
         b("@has"),
         // Shrinks the map in place, as `@pop` does an array.
         b("@remove")
@@ -1037,7 +1037,7 @@ fn table() -> Vec<Builtin> {
                 opt(Str),
                 &[],
             ))
-            .spec(Spec::Builds(opt(Str)))
+            .spec(Spec::Builds)
             .indexes(Indexes::Bytes)
             .home("std/strings")
             .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strings` may call it, and `s.slice(start, end)` is the one to call"),
@@ -1066,7 +1066,7 @@ fn table() -> Vec<Builtin> {
                 stm(t()),
                 &[],
             ))
-            .spec(Spec::Builds(stm(t())))
+            .spec(Spec::Builds)
             .hover("fromArray(array) -> Stream<T> \u{2014} move an array's elements into a linear stream"),
         // The pull producer: the stream carries a cursor (`slot`, `gen`) into a
         // slab in `std/stream`, and every `next` hands it to `step`. The runtime
@@ -1085,7 +1085,7 @@ fn table() -> Vec<Builtin> {
                 stm(t()),
                 &[],
             ))
-            .spec(Spec::Builds(stm(t())))
+            .spec(Spec::Builds)
             .hover("fromStep(slot, generation, step) -> Stream<T> \u{2014} a stream that pulls from `step: fn(Int64, Int64, Bool) -> Option<T>` over a cursor its caller minted; `std/stream`'s `unfold` is the one to call"),
         // The box's address is an `Int64` and says nothing of `T`, so a call
         // anywhere but `std/stream` could read the stream at any type.
@@ -1119,12 +1119,12 @@ fn table() -> Vec<Builtin> {
         // stream type carries the disposal obligation.
         b("unboxStream").takes(&[1], takes_one)
             .sig(row("unboxStream", &["T"], &[("a", Read, Int)], stm(t()), &[]))
-            .spec(Spec::Builds(stm(t())))
+            .spec(Spec::Builds)
             .home("std/stream")
             .hover("unboxStream(address) -> Stream<T> \u{2014} take a boxed stream back out at the annotated type; only `std/stream` may call it"),
         b("pullAt")
             .takes(&[1], takes_one)
-            .spec(Spec::Builds(opt(t())))
+            .spec(Spec::Builds)
             .home("std/stream")
             .hover("pullAt(address) -> Option<T> \u{2014} one element from the stream in that box, at the annotated type; only `std/stream` may call it"),
         b("@pull").spec(Spec::Pulls),
@@ -1374,7 +1374,7 @@ pub fn resizes(
         .sig
         .as_ref()
         .is_some_and(|f| f.params.len() != args.len());
-    if arity || (named && matches!(row.spec, Some(Spec::Builds(_)))) {
+    if arity || (named && matches!(row.spec, Some(Spec::Builds))) {
         return None;
     }
     let mut rows = resizes::RESIZES.iter();
@@ -1446,12 +1446,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
             op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
             op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
-            // A `Result`, because the bytes may not be UTF-8. Spelling it `String`
-            // released the aggregate as a String buffer and crashed native code.
-            op("text$stringFromBytes", Spec::Builds(Type::result(Str, Str))),
+            op("text$stringFromBytes", Spec::Builds),
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
-            op("concat", Spec::Builds(concat_ret())),
+            op("concat", Spec::Builds),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
             op("hostFetch", Spec::HostWait(Str)),
@@ -1489,16 +1487,6 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             ),
         ]
     })
-}
-
-/// `Array<T, N + M>`, the result `std/inline` declares for `concat`.
-fn concat_ret() -> Type {
-    let n = Norm::param("N").add(&Norm::param("M"));
-    let t = Type::Param("T".into());
-    Type::App(
-        Head::Intrinsic(Intrinsic::ArrayN),
-        vec![Arg::Type(t), Arg::Const(n)],
-    )
 }
 
 /// The row of [`intrinsic_ops`] for the intrinsic `name`, by its linked name.
@@ -1674,8 +1662,8 @@ pub enum Spec {
     /// the map holds an entry for the key.
     Finds,
     /// Operands at their names' types, and a result the call builds in its
-    /// own storage, at the stated type with parameters the operands solve.
-    Builds(Type),
+    /// own storage, at the type its declaration states.
+    Builds,
     /// One operand at its name's type, and a result at the stated type. The
     /// call releases it (`close`), boxes it and answers the box's address
     /// (`boxStream`), or hands it to the serving host (`serveStream`). A
@@ -1900,7 +1888,7 @@ mod tests {
             (_, Capability::Modify) => Spec::Removes,
             (t, _) if f.ret == *t => Spec::Rebuilds,
             (_, _) if f.ret.is_scalar() => Spec::Finds,
-            (_, _) => Spec::Builds(f.ret.clone()),
+            (_, _) => Spec::Builds,
         })
     }
 
@@ -1942,7 +1930,7 @@ mod tests {
             Spec::Rebuilds => "Spec::Rebuilds".into(),
             Spec::Finds => "Spec::Finds".into(),
             Spec::Effect(t) => format!("Spec::Effect({})", type_code(t)),
-            Spec::Builds(t) => format!("Spec::Builds({})", type_code(t)),
+            Spec::Builds => "Spec::Builds".into(),
             Spec::Unary(ts) => {
                 let ts: Vec<String> = ts.iter().map(type_code).collect();
                 format!("Spec::Unary(vec![{}])", ts.join(", "))
