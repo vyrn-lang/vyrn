@@ -759,8 +759,22 @@ fn check_accum_inner(
                     name
                 ));
             }
-            for (name, ..) in &imp.consts {
-                if !p.consts.iter().any(|(c, _)| c == name) {
+            for (name, ty, e) in &imp.consts {
+                let declared = p.consts.iter().find(|(c, _)| c == name);
+                if let Some((_, want)) = declared.filter(|(_, want)| want != ty) {
+                    let protocol = &imp.protocol;
+                    out.push(cerr!(
+                        imp.line,
+                        AssocConstType,
+                        protocol,
+                        name,
+                        want,
+                        got = ty
+                    ));
+                } else if let Err(r) = crate::types::assoc_value(name, ty, e) {
+                    out.push(cerr!(imp.line; r));
+                }
+                if declared.is_none() {
                     let (protocol, ty) = (&imp.protocol, &imp.ty);
                     let at = imp.head_span();
                     out.push(cerr_at!(

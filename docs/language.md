@@ -628,7 +628,7 @@ fn label<T: Pretty>(x: T) -> String {
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
-- A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
+- A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
 - A protocol member in a program may not carry a `where` clause: an impl is checked against the member's signature only. Only the prelude's `Copy` states one.
 

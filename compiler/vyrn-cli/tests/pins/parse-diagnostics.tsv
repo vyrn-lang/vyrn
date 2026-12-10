@@ -325,6 +325,7 @@ compiler/vyrn-cli/tests/check/a_write_drops_an_opaque_predicate.vyrn	0	cbf29ce48
 compiler/vyrn-cli/tests/check/a_write_in_a_loop_breaks_an_opaque_invariant.vyrn	0	cbf29ce484222325	20	17	eb66035f41d19b6d
 compiler/vyrn-cli/tests/check/accepts_array_operations.vyrn	0	cbf29ce484222325	20	17	24b0b4569615c298
 compiler/vyrn-cli/tests/check/accepts_associated_constant_members.vyrn	0	cbf29ce484222325	20	17	84d0a0791056ad45
+compiler/vyrn-cli/tests/check/accepts_associated_constant_values.vyrn	0	cbf29ce484222325	20	18	ed41b424a5d8328d
 compiler/vyrn-cli/tests/check/accepts_bool_and_enum_const_kinds.vyrn	0	cbf29ce484222325	20	17	20bd6453a83c5bc5
 compiler/vyrn-cli/tests/check/accepts_const_arithmetic.vyrn	0	cbf29ce484222325	20	17	d11414eb7b855c92
 compiler/vyrn-cli/tests/check/accepts_const_param_shadows_module_let.vyrn	0	cbf29ce484222325	20	18	de6665e9ca965925
@@ -778,6 +779,9 @@ compiler/vyrn-cli/tests/check/result_is_codable_and_named_aliases_work.vyrn	0	cb
 compiler/vyrn-cli/tests/check/row_annotation_anonymous.vyrn	1	3c5e75594739b265	20	20	eb3969963831a459
 compiler/vyrn-cli/tests/check/row_annotation_target.vyrn	1	234e061517d4207d	20	20	5187b4deb0b6b4cf
 compiler/vyrn-cli/tests/check/row_assoc_const_missing.vyrn	0	cbf29ce484222325	20	19	065659b9e0283179
+compiler/vyrn-cli/tests/check/row_assoc_const_not_integer.vyrn	0	cbf29ce484222325	20	17	f40c59bc8fc975e9
+compiler/vyrn-cli/tests/check/row_assoc_const_out_of_range.vyrn	0	cbf29ce484222325	20	18	6e852b87ee526d59
+compiler/vyrn-cli/tests/check/row_assoc_const_type.vyrn	0	cbf29ce484222325	20	17	f40c59bc8fc975e9
 compiler/vyrn-cli/tests/check/row_assoc_type_after_methods.vyrn	1	654da9159e5a6501	20	20	7267450c96cda5d3
 compiler/vyrn-cli/tests/check/row_assoc_type_rhs.vyrn	1	f85609beda3a73f4	20	20	5af85c43a9bc618a
 compiler/vyrn-cli/tests/check/row_byte_hex_digits.vyrn	1	1886e5f81cb532e1	0	0	cbf29ce484222325

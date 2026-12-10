@@ -1227,6 +1227,31 @@ pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
     }
 }
 
+/// The value of the associated constant `name: ty = e` an impl binds: `e`
+/// folds to an integer of `ty`, the integer type the protocol declares.
+///
+/// # Errors
+///
+/// `AssocConstNotInteger` where `e` folds to no integer or `ty` is no
+/// integer type, `ConstOutOfRange` where the integer does not fit `ty`.
+pub fn assoc_value(name: &str, ty: &Type, e: &Expr) -> Result<i128, crate::rules::Rule> {
+    use crate::rules::rule;
+    let kind = crate::ast::Kind::of_type(ty);
+    let folded = match crate::consteval::eval(e, &HashMap::new()) {
+        Some(crate::consteval::ConstVal::Int(v)) if kind.int_type().is_some() => i128::from(v),
+        _ => return Err(rule!(AssocConstNotInteger, name, ty)),
+    };
+    match kind.holds(folded) {
+        true => Ok(folded),
+        false => Err(rule!(
+            ConstOutOfRange,
+            arg = folded.to_string(),
+            ty,
+            tp = name
+        )),
+    }
+}
+
 /// The refusal of the closed constant `n` as an argument of `tp`: outside
 /// the range of its kind, failing the `where` clause of its refined kind,
 /// past `i128`, or dividing by zero. `None` where it fits, or where it
