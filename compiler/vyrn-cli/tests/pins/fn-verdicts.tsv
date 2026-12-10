@@ -1530,7 +1530,7 @@ site/app/bench.vyrn	historyFile	yes	no, the result is String, not an integer, Bo
 site/app/bench.vyrn	after	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	upTo	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	objectAt	no, it calls `after`, which is not trap-free	no, its effect set is alloc, trap
-site/app/bench.vyrn	scalarAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	scalarAt__from0	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	textAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	unescaped	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	hexAt	no, it keeps an index check	no, its effect set is alloc
@@ -3035,7 +3035,6 @@ std/stream.vyrn	takeCursor	no, it calls `panic`	no, its effect set is module-sta
 std/stream.vyrn	cursorGet	no, it calls `panic`	no, its effect set is module-state, trap
 std/stream.vyrn	cursorSet	no, it calls `panic`	no, its effect set is module-state, trap
 std/stream.vyrn	srcOf	no, it calls `panic`	no, its effect set is module-state, trap
-std/strings.vyrn	isAsciiSpace	yes	yes, packed UInt8
 std/strings.vyrn	String.toHex	yes	no, its effect set is alloc
 std/strings.vyrn	String.startsWith	yes	no, `self` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	String.endsWith	yes	no, `self` is String, not an integer, Bool or a read array of one
@@ -3065,6 +3064,10 @@ std/strings.vyrn	skipTable	yes	no, its effect set is alloc
 std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	scalarAt	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	spaceRun	yes	no, `s` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	caseOf	yes	no, `upperFull` is String, not an integer, Bool or a read array of one
+std/strings.vyrn	caseMapped	yes	no, its effect set is alloc
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free
