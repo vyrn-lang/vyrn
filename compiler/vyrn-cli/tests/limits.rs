@@ -185,6 +185,8 @@ fn wide_frames_run_a_thousand_deep() {
 
 /// Two shapes, because two bounds catch them: a spine grows deep, a record grows
 /// wide and doubles per level. `check` must predict what the build refuses.
+/// The record starts from an empty one, so every frame stays empty: from an
+/// `Int64` the frame limit answers first (`InlineTooLarge`).
 ///
 /// `.copy()` where a `read` parameter reaches a literal is the borrow rule, not
 /// a concession to the limit: `mk` would otherwise give one buffer two owners.
@@ -194,11 +196,11 @@ fn polymorphic_recursion_is_refused_by_check_and_by_the_backends() {
         "fn f<T>(x: T, n: Int64) -> Int64 {\n    if n <= 0 {\n        return 0\n    }\n    \
                  let xs: Array<T> = [x.copy()]\n    return f(xs, n - 1)\n}\n\n\
                  fn main() -> Int64 {\n    print(\"\\{f(1, 3)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
-    let record = "type P<T> = { a: T, b: T }\n\n\
+    let record = "type E = {}\ntype P<T> = { a: T, b: T }\n\n\
                   fn mk<T>(x: T) -> P<T> {\n    return P { a: x.copy(), b: x.copy() }\n}\n\n\
                   fn f<T>(x: T, n: Int64) -> Int64 {\n    if n <= 0 {\n        return 0\n    }\n    \
                   return f(mk(x), n - 1)\n}\n\n\
-                  fn main() -> Int64 {\n    print(\"\\{f(1, 3)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
+                  fn main() -> Int64 {\n    print(\"\\{f(E {}, 3)}\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
     for (what, src, why) in [
         ("spine", spine, "nests 65 levels deep, past the limit of 64"),
         (
@@ -406,21 +408,16 @@ fn a_shape_past_the_address_space_is_a_diagnostic_not_a_wrapped_number() {
 
 /// The control: a compiler that refused every fixed array would pass the test
 /// above. Both shapes are too big for a frame but not to describe, so the frame
-/// limit must answer. The local `ys` holds the copy in the frame; the
-/// parameter alone is the caller's storage.
+/// limit must answer, from the checker (`InlineTooLarge`). The local `ys`
+/// holds the copy in the frame; the parameter alone is the caller's storage.
 #[test]
 fn a_shape_under_the_bound_is_still_measured() {
     let dir = common::scratch("limits");
-    for (name, n, bytes) in [
+    for (name, n, exact) in [
         // 8 MB, reported to the byte.
-        (
-            "undersize",
-            1_000_000usize,
-            Some("`sum` needs 8000000 bytes"),
-        ),
-        // 4 GB minus 8, the largest `[N x i64]`. The frame counter clamps rather
-        // than wraps, so the figure is the clamp; only which limit answers matters.
-        ("justunder", 536_870_911, None),
+        ("undersize", 1_000_000usize, "`sum` needs 8000000 bytes"),
+        // 4 GB minus 8, the largest `[N x i64]`.
+        ("justunder", 536_870_911, "`sum` needs 4294967288 bytes"),
     ] {
         let src = format!(
             "fn sum(xs: consume Array<Int64, {n}>) -> Int64 {{\n    let mut ys = xs\n    return ys[0]\n}}\n\n\
@@ -435,9 +432,7 @@ fn a_shape_under_the_bound_is_still_measured() {
             !got.contains("one shape may occupy"),
             "{name}: the layout engine can describe this and must not refuse it, got:\n{got}"
         );
-        if let Some(exact) = bytes {
-            assert!(got.contains(exact), "{name}: expected {exact}, got:\n{got}");
-        }
+        assert!(got.contains(exact), "{name}: expected {exact}, got:\n{got}");
     }
 }
 

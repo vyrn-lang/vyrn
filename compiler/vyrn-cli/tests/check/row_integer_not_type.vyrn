@@ -1,0 +1,1 @@
+fn main() -> Int64 { let x: Array<3> = [] return x.length }

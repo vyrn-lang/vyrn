@@ -16,14 +16,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::effects::Waiting;
+use vyrn_frontend::ast::Arg as TyArg;
 use vyrn_frontend::ast::{
-    ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Id, LambdaBody,
-    Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program, SourceBody, Speech, Step, Stmt,
-    Type, TypeDecl, UnOp,
+    ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
+    Intrinsic, Kind, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
+    SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
+use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
@@ -73,7 +75,7 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
 }
 
 /// The base and offset of a `std/mem` `fieldAt(base, "T.f")` whose field
-/// [`prelude::header_part`] states. The core builder lowers it to `base`
+/// [`layout::header_part`] states. The core builder lowers it to `base`
 /// plus the offset, so its row holds no name; a name no layout states stays a
 /// call the emitter refuses.
 fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
@@ -82,11 +84,11 @@ fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
     else {
         return None;
     };
-    Some((base, prelude::header_part(field)?.0))
+    Some((base, layout::header_part(field)?.0))
 }
 
 /// A `std/mem` header load `load32At(base, "T.f")` or store
-/// `store64At(base, "T.f", v)` whose part [`prelude::header_part`] states with
+/// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
 /// part's offset and the stored value. The core builder lowers it to that load
 /// or store at base plus the offset, so its row holds no name; any other part
@@ -103,7 +105,7 @@ fn part_at<'e>(
             ("store64At", [b, Expr::Str(p, _), v]) => ("store", 64, b, p, Some(v)),
             _ => return None,
         };
-    let (off, size) = prelude::header_part(part)?;
+    let (off, size) = layout::header_part(part)?;
     (size * 8 == width).then_some((verb, width, base, off, v))
 }
 
@@ -670,15 +672,10 @@ enum Source<'s, 'a> {
     },
 }
 
-impl Source<'_, '_> {
-    /// Whether [`last_owner`] seeds a second build. A root takes nothing.
-    fn two_pass(&self) -> bool {
-        matches!(self, Source::Instance(_) | Source::Block(_))
-    }
-}
-
 /// Builds the body of `source`. The first build records candidates and takes
-/// nothing; where [`last_owner`] names any, a second build takes them.
+/// nothing; where [`last_owner`] names any, a second build takes them. A root
+/// takes nothing, and the backend measures its frame, so only a function
+/// instance or a block is seeded and measured here.
 fn build_from<'a>(
     program: &'a Program,
     own: &'a Ownership,
@@ -691,15 +688,60 @@ fn build_from<'a>(
     let b1 = vyrn_frontend::prof::phase("placer: build: first");
     let first = seeded(program, own, proto, fns, names, source, &none)?;
     drop(b1);
-    if !source.two_pass() {
-        return Ok(first);
-    }
+    let fname = match source {
+        Source::Instance(inst) => &inst.func.name,
+        Source::Block(ob) => ob.name.split('@').next().unwrap_or_default(),
+        Source::Globals(_) | Source::Expr { .. } => return Ok(first),
+    };
+    // Only a constant argument folds a type the checker never saw.
+    let folded =
+        matches!(source, Source::Instance(inst) if inst.subst.values().any(|a| a.norm().is_some()));
+    frame_holds(&first, proto.types(), fname, folded)?;
     let seed = last_owner(&first);
     if seed.is_empty() {
         return Ok(first);
     }
     let _b2 = vyrn_frontend::prof::phase("placer: build: seeded");
     seeded(program, own, proto, fns, names, source, &seed)
+}
+
+/// Refuses the first local of `body` whose type holds a constant its
+/// parameter refuses, which only an instance that `folded` constants builds,
+/// or whose own layout is
+/// past [`vyrn_frontend::trap::FRAME_LIMIT`]: no frame of `fname` can hold
+/// it. A parameter is its caller's storage, so the caller's local is refused.
+/// The backend still refuses a frame whose locals pass the limit only
+/// together, because it alone decides which slots share bytes.
+fn frame_holds(
+    body: &Body,
+    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    fname: &str,
+    folded: bool,
+) -> Result<(), Gap> {
+    let max = vyrn_frontend::trap::FRAME_LIMIT;
+    let locals = (body.names.iter().enumerate())
+        .filter(|(i, _)| !body.params.iter().any(|p| p.index() == *i));
+    for (_, n) in locals {
+        let fault = folded.then(|| vyrn_frontend::types::type_const_fault(&n.ty, types));
+        if let Some(r) = fault.flatten() {
+            return refuse(r, Vec::new(), n.line);
+        }
+        if layout::frame_bound(&n.ty, types).is_some_and(|b| b <= u64::from(max)) {
+            continue;
+        }
+        let bytes = match layout::shape_of(&n.ty, types).layout() {
+            Ok(l) if l.size <= max => continue,
+            Ok(l) => l.size.to_string(),
+            Err(_) => format!("more than {}", u32::MAX),
+        };
+        let (name, ty) = (fname, &n.ty);
+        return refuse(
+            rule!(InlineTooLarge, name, bytes, ty, max),
+            Vec::new(),
+            n.line,
+        );
+    }
+    Ok(())
 }
 
 /// Whether the program reads the pattern of `=~` as an island, which needs the
@@ -771,8 +813,8 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 if len > limit {
                     return Some(rule!(ArrayLiteralTooLong, len, limit).render());
                 }
-                match resolved(e)? {
-                    Type::SmallArray(_, n) if len > n => {
+                match resolved(e)?.as_inline() {
+                    Some((Intrinsic::SmallArray, _, n)) if len > n => {
                         Some(rule!(SmallArrayOverflow, len, n).render())
                     }
                     _ => None,
@@ -1006,7 +1048,10 @@ fn unbound(
                 e => e,
             };
             solved.iter().find_map(|(tp, t)| {
-                let w = written.iter().find(|(p, _)| p == tp).map_or(t, |(_, w)| w);
+                let TyArg::Type(t) = t else { return None };
+                let w = (written.iter().find(|(p, _)| p == tp))
+                    .and_then(|(_, w)| w.ty())
+                    .unwrap_or(t);
                 if [t, w]
                     .iter()
                     .any(|t| *types::resolved(t, decls) == Type::Err)
@@ -1100,7 +1145,7 @@ fn fn_slot(
     name: &str,
     args: &[Expr],
     line: usize,
-    solved: &[(String, Type)],
+    solved: &[(String, TyArg)],
     types: &HashMap<NodeId, Type>,
     decls: &HashMap<String, TypeDecl>,
     bound: &dyn Fn(&str) -> bool,
@@ -1110,7 +1155,7 @@ fn fn_slot(
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
     let (_, f) = fns.declared(program, name)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
-    let subst: HashMap<String, Type> = solved.iter().cloned().collect();
+    let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
     slots.find_map(|(i, (p, arg))| {
         let slot = substitute(&p.ty, &subst);
@@ -1266,7 +1311,7 @@ fn seeded<'a>(
             // `map<Int64, Int64>`'s `f` is `fn(Int64) -> Int64`, the shape
             // stored sources are keyed by. Every other type comes substituted
             // in the rows.
-            let subst: HashMap<String, Type> = inst.subst.clone().into_iter().collect();
+            let subst: HashMap<String, TyArg> = inst.subst.clone().into_iter().collect();
             b.frame.ret = Some(vyrn_frontend::types::substitute(&f.ret, &subst));
             // A declared release (`impl Owned for T { fn release(consume self) }`)
             // frees `self`'s parts, and nothing releases `self` again: the
@@ -1295,6 +1340,25 @@ fn seeded<'a>(
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
+            // A const parameter an instance leaves open is an `Int64` the
+            // caller does not pass: a parameter after the written ones, so a
+            // generic body is judged over every constant.
+            // A refined kind's clause holds of the constant.
+            let mut refined = Vec::new();
+            for tp in (f.type_params.iter()).filter(|tp| tp.kind != Kind::Type) {
+                if !b.consts.contains_key(&tp.name) {
+                    let n = b.name(&tp.name, Type::Int, false, f.line);
+                    b.frame.scope.push((tp.name.clone(), n));
+                    b.body.params.push(n);
+                    let types = b.proto.types();
+                    let pred = (tp.refined.as_ref()).and_then(|r| types.get(r)?.predicate.as_ref());
+                    let atoms = pred.and_then(|e| {
+                        vyrn_frontend::core::check::value_atoms(e, types, &program.orders).ok()
+                    });
+                    let at = |k: usize| (k == 0).then_some(Val::Name(n));
+                    refined.extend(atoms.iter().flatten().filter_map(|a| a.with(&at)));
+                }
+            }
             // Every call row checks the clauses, so every entry has them. A
             // clause the checker refused states nothing.
             let params = &b.body.params;
@@ -1304,6 +1368,7 @@ fn seeded<'a>(
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
+                .chain(refined)
                 .collect();
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
@@ -1471,8 +1536,10 @@ struct Builder<'a> {
     /// The producer type of every typed expression, before the destination's
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
     produced: &'a HashMap<NodeId, Type>,
-    solved: &'a HashMap<NodeId, Vec<(String, Type)>>,
+    solved: &'a HashMap<NodeId, Vec<(String, TyArg)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
+    /// The instance's const parameters, by name, each read as its constant.
+    consts: HashMap<String, i64>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1641,6 +1708,12 @@ impl<'a> Builder<'a> {
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
             judged(facts, own, &sp, islanded(program)),
         );
+        let consts = match source {
+            Source::Instance(inst) => (inst.subst.iter())
+                .filter_map(|(p, a)| Some((p.clone(), a.norm()?.constant()?.try_into().ok()?)))
+                .collect(),
+            _ => HashMap::new(),
+        };
         Builder {
             program,
             own,
@@ -1652,6 +1725,7 @@ impl<'a> Builder<'a> {
             produced: &all.produced,
             solved: &all.solved,
             placed,
+            consts,
             body: Body {
                 id,
                 name,
@@ -3924,7 +3998,10 @@ impl<'a> Builder<'a> {
                                 write_back: false,
                                 kind: Callee::Builtin,
                                 ret: Some(ity.clone()),
-                                solved: vec![("K".to_string(), k), ("V".to_string(), v)],
+                                solved: vec![
+                                    ("K".to_string(), TyArg::Type(k)),
+                                    ("V".to_string(), TyArg::Type(v)),
+                                ],
                                 targets: Vec::new(),
                                 awaits: None,
                             },
@@ -4762,8 +4839,21 @@ impl<'a> Builder<'a> {
         self.read_val(cond, out)
     }
 
+    /// The constant a read of a const parameter no binding shadows is.
+    fn const_of(&self, e: &Expr) -> Option<Lit> {
+        let Expr::Var { name, .. } = e else {
+            return None;
+        };
+        let c = self
+            .consts
+            .get(name)
+            .filter(|_| self.lookup(name).is_none())?;
+        Some(Lit::Int(*c))
+    }
+
     fn answers(&self, name: &str) -> bool {
         self.lookup(name).is_some()
+            || self.consts.contains_key(name)
             || !self.closed && self.program.globals.iter().any(|g| g.name == name)
     }
 
@@ -4814,8 +4904,10 @@ impl<'a> Builder<'a> {
         let resolved = vyrn_frontend::types::resolve(&ty, self.proto.types());
         let t = self.body.speech().ty(&resolved).to_string();
         let refusal = match resolved {
-            Type::Array(_) | Type::SmallArray(..) | Type::Err => return None,
-            Type::ArrayN(..) => rule!(ShrinkFixedArray, op, t),
+            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Err => {
+                return None
+            }
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => rule!(ShrinkFixedArray, op, t),
             _ => rule!(ShrinkNeedsArray, op, t),
         };
         Some(Said::of(line, recv, refusal.render()))
@@ -4907,7 +4999,7 @@ impl<'a> Builder<'a> {
             }
             let indexed = matches!(
                 &*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Array(_) | Type::SmallArray(..) | Type::Str
+                Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Str
             );
             if !indexed
                 || !heap
@@ -5042,12 +5134,12 @@ impl<'a> Builder<'a> {
         imp: &vyrn_frontend::ast::ImplBlock,
         f: &str,
         recv: &Type,
-    ) -> Option<Vec<(String, Type)>> {
+    ) -> Option<Vec<(String, TyArg)>> {
         let (_, g) = self.declared(f)?;
         let mut subst = HashMap::new();
         vyrn_frontend::types::solve_param(&imp.ty, recv, &mut subst);
         (g.type_params.iter())
-            .map(|p| Some((p.clone(), subst.get(p)?.clone())))
+            .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
     }
 
@@ -5402,8 +5494,7 @@ impl<'a> Builder<'a> {
                 Type::Record(_)
                     | Type::Enum(_)
                     | Type::Array(_)
-                    | Type::ArrayN(..)
-                    | Type::SmallArray(..)
+                    | Type::App(Head::Intrinsic(_), _)
                     | Type::Map(..)
             );
             // A binder a desugar made is spelled nowhere: the match's line.
@@ -5631,13 +5722,14 @@ impl<'a> Builder<'a> {
         // A view LENDS, unless the element it hands out is a heap-free copy.
         let decls = self.proto.types();
         let views = mc::lends_result(callee, &self.own.place_names);
-        let view_copies = views
-            && matches!(&*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Array(ref et)
-                    | Type::ArrayN(ref et, _)
-                    | Type::SmallArray(ref et, _)
-                    | Type::Stream(ref et) if !self.proto.owns_heap(et)
-            );
+        let view_copies = views && {
+            let t = vyrn_frontend::types::resolved(&ty, &decls);
+            let et = match &*t {
+                Type::Stream(et) => Some(&**et),
+                t => t.elem(),
+            };
+            et.is_some_and(|et| !self.proto.owns_heap(et))
+        };
         let s = mc::ArgTemp {
             callee: callee.to_string(),
             ix,
@@ -5910,7 +6002,10 @@ impl<'a> Builder<'a> {
         // The rebind flag covers this expression only: in
         // `n = n + size(if c { names } else { .. })` the join still owns.
         let rebinding = std::mem::take(&mut self.frame.rebinding);
-        if let Some(l) = lit_of(e).or_else(|| self.schema(e)) {
+        if let Some(l) = lit_of(e)
+            .or_else(|| self.schema(e))
+            .or_else(|| self.const_of(e))
+        {
             return Ok(Val::Lit(l));
         }
         match e {
@@ -6418,7 +6513,8 @@ impl<'a> Builder<'a> {
         else {
             return None;
         };
-        let [Type::Named(t) | Type::App(t, _)] = type_args.as_slice() else {
+        let [TyArg::Type(Type::Named(t) | Type::App(Head::Decl(t), _))] = type_args.as_slice()
+        else {
             return None;
         };
         let types = self.proto.types();
@@ -6505,11 +6601,7 @@ impl<'a> Builder<'a> {
             && self.ty_of(&args[0]).is_ok_and(|t| {
                 matches!(
                     &*vyrn_frontend::types::resolved(&t, self.proto.types()),
-                    Type::Array(_)
-                        | Type::ArrayN(..)
-                        | Type::SmallArray(..)
-                        | Type::Str
-                        | Type::Map(..)
+                    Type::Array(_) | Type::App(Head::Intrinsic(_), _) | Type::Str | Type::Map(..)
                 )
             })
     }
@@ -6966,7 +7058,7 @@ impl<'a> Builder<'a> {
                     if let Some(s) = self.solved.get(&e.id()) {
                         *solved = s.clone();
                     }
-                    let subst: HashMap<String, Type> = solved.iter().cloned().collect();
+                    let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
                         if let Target::Lambda(_, _, slot) = t {
                             *slot = vyrn_frontend::types::substitute(slot, &subst);
@@ -7577,7 +7669,7 @@ impl<'a> Builder<'a> {
                 .into_iter()
                 .flatten())
             .find_map(|(p, t)| match t {
-                Type::Order(o) if p == "O" => Some((**o).clone()),
+                TyArg::Type(Type::Order(o)) if p == "O" => Some((**o).clone()),
                 _ => None,
             });
             // A generic body's call keeps its row; each instance's compares.
@@ -8004,13 +8096,13 @@ impl<'a> Builder<'a> {
         name: &str,
         recv: &Expr,
         via: Option<&str>,
-    ) -> Option<(String, Vec<(String, Type)>)> {
+    ) -> Option<(String, Vec<(String, TyArg)>)> {
         let rty = self.ty_of(recv).ok()?;
         let key = vyrn_frontend::types::type_key(&rty)?;
         let bound = (self.protocol_member(name, recv, via))
             .map(|(id, _)| self.program.protocols[id.protocol as usize].name.as_str())
             .or(via);
-        let fs: std::collections::BTreeMap<String, Vec<(String, Type)>> = (self.program.impls)
+        let fs: std::collections::BTreeMap<String, Vec<(String, TyArg)>> = (self.program.impls)
             .of_key(&key)
             .filter(|i| i.methods.iter().any(|m| m.name == name))
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
@@ -8046,7 +8138,7 @@ impl<'a> Builder<'a> {
 
     /// The `impl Copy` function `x.copy()` calls on `recv`'s type, and its
     /// type arguments.
-    fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, Type)>)> {
+    fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, TyArg)>)> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
         let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
@@ -8251,16 +8343,17 @@ fn node_ty(own: &Ownership, node: NodeId) -> Option<Type> {
 /// The type arguments the checker solved at the call `node`, as the body
 /// writes them: before an instance's substitution, each parameter by its
 /// written name.
-fn node_solved(own: &Ownership, node: NodeId) -> Option<Vec<(String, Type)>> {
+fn node_solved(own: &Ownership, node: NodeId) -> Option<Vec<(String, TyArg)>> {
     use vyrn_frontend::{ast::written_param, types::written_params};
     let (_, s) = own.record.node_substs.get(&node)?;
     Some(
         (s.iter())
             .map(|(p, t)| {
-                (
-                    written_param(p).to_string(),
-                    written_params(t).unwrap_or_else(|| t.clone()),
-                )
+                let t = match t {
+                    TyArg::Type(t) => TyArg::Type(written_params(t).unwrap_or_else(|| t.clone())),
+                    c => c.clone(),
+                };
+                (written_param(p).to_string(), t)
             })
             .collect(),
     )
@@ -9868,7 +9961,7 @@ impl Job<'_, '_> {
         move || match self {
             Job::Inst(inst) => (inst.calls.iter())
                 .map(|(c, s)| {
-                    let mut s: Vec<(String, Type)> = s.clone().into_iter().collect();
+                    let mut s: Vec<(String, TyArg)> = s.clone().into_iter().collect();
                     s.sort_by(|a, b| a.0.cmp(&b.0));
                     (c.clone(), s)
                 })
@@ -9911,7 +10004,7 @@ impl Job<'_, '_> {
 
     /// The body `body` of this job, as the fact judgment reads it; `none`
     /// is the empty substitution.
-    fn built<'b>(&'b self, body: &'b Body, none: &'b BTreeMap<String, Type>) -> Built<'b> {
+    fn built<'b>(&'b self, body: &'b Body, none: &'b BTreeMap<String, TyArg>) -> Built<'b> {
         match self {
             Job::Inst(inst) => Built {
                 decl: Some(inst.func_id),
@@ -10049,7 +10142,7 @@ fn remember(
 }
 
 /// A [`Judgment::calls`] list.
-type Calls = Vec<(String, Vec<(String, Type)>)>;
+type Calls = Vec<(String, Vec<(String, TyArg)>)>;
 
 /// The memory report for one frame, read by the editor's memory hints: one row per source `let`, in line order. Every word
 /// comes off the core: the type table says how the type is released, the

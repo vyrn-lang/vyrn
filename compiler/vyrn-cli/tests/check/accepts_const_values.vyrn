@@ -1,0 +1,21 @@
+fn capacity<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64 {
+    let k = N
+    let mut s = 0
+    let mut i = 0
+    while i < N {
+        s = s + i
+        i = i + 1
+    }
+    let ys: Array<Int64> = [1, 2]
+    return k * 100 + s + ys.fold(0, (acc, x) -> acc + x * N)
+}
+
+fn shadowed<N: UInt32>() -> Int64 {
+    let N = 5
+    return N
+}
+
+fn main() -> Int64 {
+    let a: SmallArray<Int64, 8> = []
+    return capacity(a) + shadowed<2>()
+}

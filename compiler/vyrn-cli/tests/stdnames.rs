@@ -443,7 +443,7 @@ fn digit_between(line: &str, head: &str, tail: &str) -> usize {
 /// home the families shrink into.
 #[test]
 fn the_layout_census_only_shrinks() {
-    const LIB: &str = "compiler/vyrn-codegen/src/lib.rs";
+    const LAYOUT: &str = "compiler/vyrn-frontend/src/layout.rs";
     const DIRECT: &str = "compiler/vyrn-codegen/src/direct.rs";
     let count = |rel: &str, hit: &dyn Fn(&str, &str) -> usize| -> usize {
         fn_lines(rel).iter().map(|(f, l)| hit(f, l)).sum()
@@ -452,21 +452,12 @@ fn the_layout_census_only_shrinks() {
     let starts =
         |l: &str, pats: &[&str]| usize::from(pats.iter().any(|p| l.trim_start().starts_with(p)));
     let arms = [
-        "Str",
-        "Array",
-        "Stream",
-        "Map",
-        "ArrayN",
-        "SmallArray",
-        "Record",
-        "Enum",
-        "Fn",
-        "Named",
+        "Str", "Array", "Stream", "Map", "Record", "Enum", "Fn", "Named",
     ];
     let mut rows: Vec<(&str, usize)> = vec![
         (
             "R1 shape arms",
-            count(LIB, &|f, l| {
+            count(LAYOUT, &|f, l| {
                 let t = l.trim_start();
                 let head = t
                     .strip_prefix("Type::")
@@ -481,11 +472,11 @@ fn the_layout_census_only_shrinks() {
         ),
         (
             "R1 layout rules",
-            count(LIB, &|_, l| {
+            count(LAYOUT, &|_, l| {
                 starts(
                     l,
                     &[
-                        "pub(crate) fn in_layout_order",
+                        "pub fn in_layout_order",
                         "fn variant_slots_of",
                         "fn enum_slots_of",
                     ],
@@ -494,7 +485,7 @@ fn the_layout_census_only_shrinks() {
         ),
         (
             "R1 sum payload rule",
-            count("compiler/vyrn-frontend/src/types.rs", &|_, l| {
+            count(LAYOUT, &|_, l| {
                 starts(l, &["pub fn payload_words", "pub fn payload_boxed"])
             }),
         ),
@@ -511,7 +502,7 @@ fn the_layout_census_only_shrinks() {
             count(DIRECT, &|_, l| {
                 let t = l.trim_start();
                 usize::from(
-                    (t.starts_with("Type::Array(") || t.starts_with("Type::SmallArray("))
+                    (t.starts_with("Type::Array(") || t.starts_with("Type::App(Head::Intrinsic("))
                         && (digit_between(t, "=> ", ",") + digit_between(t, ", ", "),")) > 0,
                 )
             }),

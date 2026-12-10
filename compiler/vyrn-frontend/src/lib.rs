@@ -21,11 +21,13 @@ pub mod fmt;
 pub mod gen;
 pub mod hash;
 pub mod laws;
+pub mod layout;
 pub mod lexer;
 pub mod loader;
 pub mod manifest;
 pub mod migrate;
 pub mod movecheck;
+pub mod norm;
 pub mod order;
 pub mod origin;
 pub mod own;
@@ -134,6 +136,8 @@ pub fn check_and_synthesize(
     Option<checker::Recorded>,
 ) {
     let check_span = prof::phase("check");
+    ctor::refine_kinds(program);
+    ctor::fill_defaults(program);
     ctor::name_unions(program);
     let unordered: Vec<diagnostics::Diagnostic> = (order::name(program).into_iter())
         .map(|(line, r)| diagnostics::Diagnostic::refusal(line, 0, "check", r))

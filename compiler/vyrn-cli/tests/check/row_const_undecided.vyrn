@@ -1,0 +1,13 @@
+fn odd(n: UInt32) -> Bool {
+    return n % 2 == 1
+}
+
+type Odd = UInt32 where odd(value)
+
+fn half<N: Odd>() -> Int64 {
+    return N / 2
+}
+
+fn main() -> Int64 {
+    return half<3>()
+}

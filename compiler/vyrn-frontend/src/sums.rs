@@ -8,7 +8,7 @@
 //! declaration. The compiler reads [`table::SUMS`], which a test writes from
 //! the two files, because parsing them would cost every compile.
 
-use crate::ast::{EnumVariant, Expr, Type, TypeDecl};
+use crate::ast::{EnumVariant, Expr, Type, TypeDecl, TypeParam};
 use std::sync::OnceLock;
 
 mod table;
@@ -94,7 +94,7 @@ impl Sum {
     pub fn declares(&self, t: &TypeDecl) -> bool {
         t.is_enum
             && t.name == self.name
-            && t.type_params.iter().eq(self.params.iter())
+            && (t.type_params.iter().cloned()).eq(self.params.iter().map(|p| TypeParam::ty(*p)))
             && t.base == self.of(self.params.iter().map(|p| Type::Param(p.to_string())))
     }
 
@@ -208,7 +208,7 @@ mod tests {
             };
             assert_eq!(vs.len(), 2, "{home} declares two variants");
             let slot = |t: &Type| match t {
-                Type::Param(p) => d.type_params.iter().position(|q| q == p),
+                Type::Param(p) => d.type_params.iter().position(|q| q.name == *p),
                 _ => None,
             };
             let variants: Vec<String> = (vs.iter())
@@ -227,7 +227,7 @@ mod tests {
             fresh += &format!(
                 "    Sum {{ home: {home:?}, name: {:?}, params: &{:?}, variants: [{}] }},\n",
                 d.name,
-                d.type_params,
+                d.type_params.iter().map(|p| &p.name).collect::<Vec<_>>(),
                 variants.join(", ")
             );
         }

@@ -1,0 +1,7 @@
+fn f<N: UInt32 = 1, M: UInt32>() -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}
