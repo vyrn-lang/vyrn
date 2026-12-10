@@ -608,16 +608,18 @@ fn once_each(sources: &mut Vec<StoredSource>) {
     sources.retain(|_| keep.next().unwrap_or(false));
 }
 
+const N_LEAVES: usize = 13;
+
 /// The types an entry codes as their tag alone, the tag being the index.
-const LEAVES: [Type; 13] = [
+const LEAVES: [Type; N_LEAVES] = [
     Type::Int,
     Type::Float,
     Type::Float32,
-    Type::F32x4,
-    Type::I32x4,
-    Type::F64x2,
-    Type::Mask32x4,
-    Type::Mask64x2,
+    Type::F32X4,
+    Type::I32X4,
+    Type::F64X2,
+    Type::MASK32X4,
+    Type::MASK64X2,
     Type::Bool,
     Type::Str,
     Type::Unit,
@@ -626,7 +628,7 @@ const LEAVES: [Type; 13] = [
 ];
 
 /// The tags of the other types an entry holds, after [`LEAVES`].
-const INT_N: usize = LEAVES.len();
+const INT_N: usize = N_LEAVES;
 const CONST_INT: usize = INT_N + 1;
 const NAMED: usize = INT_N + 2;
 const PARAM: usize = INT_N + 3;
@@ -827,13 +829,14 @@ impl<'a> Enc<'a> {
                     e.tys(&v.payload);
                 });
             }
-            Type::App(Head::Intrinsic(_), _) => {
-                let (k, b, n) = t
+            Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+                let (_, b, n) = t
                     .as_inline()
                     .expect("an intrinsic of an element and a length");
-                self.u(match k {
-                    Intrinsic::ArrayN => ARRAY_N,
-                    Intrinsic::SmallArray => SMALL,
+                self.u(if *k == Intrinsic::ArrayN {
+                    ARRAY_N
+                } else {
+                    SMALL
                 });
                 self.u(n);
                 self.ty(b);

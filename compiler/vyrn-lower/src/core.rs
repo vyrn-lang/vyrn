@@ -5489,14 +5489,9 @@ impl<'a> Builder<'a> {
         let mut binds = Vec::new();
         for (i, (name, ty, key, at)) in payloads.into_iter().enumerate() {
             let owned = consuming && self.owns(&ty);
-            let layout = matches!(
-                &*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Record(_)
-                    | Type::Enum(_)
-                    | Type::Array(_)
-                    | Type::App(Head::Intrinsic(_), _)
-                    | Type::Map(..)
-            );
+            let t = vyrn_frontend::types::resolved(&ty, &decls);
+            let layout =
+                matches!(&*t, Type::Record(_) | Type::Enum(_) | Type::Map(..)) || t.is_seq();
             // A binder a desugar made is spelled nowhere: the match's line.
             let n = self.name(&name, ty, owned, if at == 0 { line } else { at });
             self.body.names[n.index()].owns_part = owned;
@@ -6599,10 +6594,8 @@ impl<'a> Builder<'a> {
             && args.len() == 2
             && self.ty_of(e).is_ok_and(|t| !self.owns(&t))
             && self.ty_of(&args[0]).is_ok_and(|t| {
-                matches!(
-                    &*vyrn_frontend::types::resolved(&t, self.proto.types()),
-                    Type::Array(_) | Type::App(Head::Intrinsic(_), _) | Type::Str | Type::Map(..)
-                )
+                let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+                matches!(&*t, Type::Str | Type::Map(..)) || t.is_seq()
             })
     }
 
