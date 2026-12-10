@@ -210,6 +210,15 @@ impl Impls {
             .any(|i| i.protocol == protocol && i.methods.iter().any(|m| m.name == method))
     }
 
+    /// The value the impl of `ty` binds to its associated constant `name`,
+    /// folded ([`assoc_value`]); `None` where no impl of `ty` binds it.
+    pub fn assoc_const(&self, ty: &Type, name: &str) -> Option<Result<i128, crate::rules::Rule>> {
+        let key = type_key(ty)?;
+        let mut consts = self.of_key(&key).flat_map(|i| &i.consts);
+        let (_, t, e) = consts.find(|(c, ..)| c == name)?;
+        Some(assoc_value(name, t, e))
+    }
+
     /// Whether any impl is of `protocol`.
     pub fn any_of(&self, protocol: &str) -> bool {
         self.blocks.iter().any(|b| b.protocol == protocol)

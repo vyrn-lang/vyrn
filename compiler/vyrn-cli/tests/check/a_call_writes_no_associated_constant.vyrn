@@ -1,0 +1,19 @@
+// A call writes no argument for `B.SIZE`: the impl binds it.
+protocol Block {
+    let SIZE: UInt32
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+}
+
+fn pad<B: Block>() -> SmallArray<UInt8, B.SIZE> {
+    return []
+}
+
+fn main() -> Int64 {
+    let xs = pad<Aes, 3>()
+    return xs.length
+}

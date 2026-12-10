@@ -1,0 +1,23 @@
+// The impl's constant fixes the result; the annotation proposes none.
+protocol Block {
+    let SIZE: UInt32
+    fn name(self) -> String
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+    fn name(self) -> String {
+        return "aes"
+    }
+}
+fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE> {
+    return []
+}
+fn main() -> Int64 {
+    let xs: SmallArray<UInt8, 8> = pad(Aes { key: 1 })
+    let n = xs.length
+    drop xs
+    return n
+}

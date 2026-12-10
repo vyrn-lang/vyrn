@@ -1679,6 +1679,12 @@ impl std::fmt::Display for TypeParam {
 }
 
 impl TypeParam {
+    /// Returns how many of `tps` a call may write: an associated
+    /// constant's parameter, `B.SIZE`, takes its value from `B`'s impl.
+    pub fn written(tps: &[TypeParam]) -> usize {
+        tps.iter().filter(|tp| !tp.name.contains('.')).count()
+    }
+
     /// A type parameter named `name`.
     pub fn ty(name: impl Into<String>) -> TypeParam {
         TypeParam {

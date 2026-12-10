@@ -33,6 +33,8 @@ compiler/vyrn-cli/tests/check/a_both_without_await_is_refused.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/check/a_bounded_receiver_cannot_dispatch_a_projection.vyrn	0	cbf29ce484222325	20	17	6c588546e0dfa718
 compiler/vyrn-cli/tests/check/a_braced_enum_takes_a_trailing_comma.vyrn	0	cbf29ce484222325	20	15	df0f6fef82169420
 compiler/vyrn-cli/tests/check/a_call_names_the_impl_or_the_protocol.vyrn	0	cbf29ce484222325	20	16	b047104e148f2ebe
+compiler/vyrn-cli/tests/check/a_call_without_the_impl_is_refused_by_the_bound.vyrn	0	cbf29ce484222325	20	19	d87622cc63cfd507
+compiler/vyrn-cli/tests/check/a_call_writes_no_associated_constant.vyrn	0	cbf29ce484222325	20	15	722d45203bbcf348
 compiler/vyrn-cli/tests/check/a_clause_calls_only_a_bool_function.vyrn	0	cbf29ce484222325	20	17	19b19a018a58869f
 compiler/vyrn-cli/tests/check/a_clause_may_call_before.vyrn	0	cbf29ce484222325	20	18	fbc3ffbcfa4ec7e8
 compiler/vyrn-cli/tests/check/a_clause_names_a_fields_length_but_no_deeper_part.vyrn	0	cbf29ce484222325	20	17	bcbb14e3a422151c
@@ -324,6 +326,7 @@ compiler/vyrn-cli/tests/check/a_where_predicate_cannot_wait.vyrn	0	cbf29ce484222
 compiler/vyrn-cli/tests/check/a_write_drops_an_opaque_predicate.vyrn	0	cbf29ce484222325	20	19	c7647e5475acc851
 compiler/vyrn-cli/tests/check/a_write_in_a_loop_breaks_an_opaque_invariant.vyrn	0	cbf29ce484222325	20	17	eb66035f41d19b6d
 compiler/vyrn-cli/tests/check/accepts_array_operations.vyrn	0	cbf29ce484222325	20	17	24b0b4569615c298
+compiler/vyrn-cli/tests/check/accepts_associated_constant_in_a_type.vyrn	0	cbf29ce484222325	20	19	996260532eafdee8
 compiler/vyrn-cli/tests/check/accepts_associated_constant_members.vyrn	0	cbf29ce484222325	20	17	84d0a0791056ad45
 compiler/vyrn-cli/tests/check/accepts_associated_constant_values.vyrn	0	cbf29ce484222325	20	18	ed41b424a5d8328d
 compiler/vyrn-cli/tests/check/accepts_bool_and_enum_const_kinds.vyrn	0	cbf29ce484222325	20	17	20bd6453a83c5bc5
@@ -367,6 +370,9 @@ compiler/vyrn-cli/tests/check/an_annotation_writes_with_its_declarations_visibil
 compiler/vyrn-cli/tests/check/an_array_alias_cannot_have_a_where_clause.vyrn	0	cbf29ce484222325	20	19	882592b8bcedfff5
 compiler/vyrn-cli/tests/check/an_array_keeps_length.vyrn	0	cbf29ce484222325	20	18	2ffdb6a606403614
 compiler/vyrn-cli/tests/check/an_array_sorted_by_another_order_cannot_be_searched.vyrn	0	cbf29ce484222325	20	18	e186a538872ee20d
+compiler/vyrn-cli/tests/check/an_associated_constant_builds_a_checked_instance.vyrn	0	cbf29ce484222325	20	19	996260532eafdee8
+compiler/vyrn-cli/tests/check/an_associated_constant_fixes_the_result.vyrn	0	cbf29ce484222325	20	18	bb4b7dda4196ccd4
+compiler/vyrn-cli/tests/check/an_associated_constant_holds_an_argument.vyrn	0	cbf29ce484222325	20	20	3bdeb2f100a10f0b
 compiler/vyrn-cli/tests/check/an_associated_type_no_member_names_is_bound_by_the_impl.vyrn	0	cbf29ce484222325	20	19	6391bef9c18692cc
 compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_through_a_bound_1.vyrn	0	cbf29ce484222325	20	20	8838749ff1a278e9
 compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_through_a_bound_2.vyrn	0	cbf29ce484222325	20	16	94b65c8ce928d352

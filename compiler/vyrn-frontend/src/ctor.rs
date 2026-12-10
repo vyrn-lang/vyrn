@@ -289,6 +289,60 @@ fn refine_kinds(program: &mut Program) {
     }
 }
 
+/// Gives each function that writes `B.SIZE` as a type argument, where a
+/// protocol bounding its parameter `B` declares `let SIZE` of an integer
+/// type, a trailing const parameter named `B.SIZE` of that kind, and writes
+/// the argument as that constant. A call solves it from the impl that `B`'s
+/// solution has ([`crate::types::Impls::assoc_const`]).
+fn assoc_params(program: &mut Program) {
+    let protocols = &program.protocols;
+    if protocols.iter().all(|p| p.consts.is_empty()) {
+        return;
+    }
+    let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for f in program.functions.iter_mut().chain(fns) {
+        let type_bounds = std::mem::take(&mut f.type_bounds);
+        let kind = |dotted: &str| -> Option<Kind> {
+            let (owner, name) = dotted.split_once('.')?;
+            let bounds = type_bounds.get(owner)?;
+            let declared = (protocols.iter())
+                .filter(|p| bounds.contains(&p.name))
+                .find_map(|p| p.consts.iter().find(|(c, _)| c == name));
+            Some(Kind::of_type(&declared?.1)).filter(|k| k.int_type().is_some())
+        };
+        let mut added: Vec<TypeParam> = Vec::new();
+        let mut rewrite = |args: &mut [Arg]| {
+            for a in args {
+                let Arg::Type(Type::Named(n)) = a else {
+                    continue;
+                };
+                let Some(k) = kind(n) else { continue };
+                if !added.iter().any(|tp| tp.name == *n) {
+                    let tp = TypeParam {
+                        name: n.clone(),
+                        kind: k,
+                        default: None,
+                        refined: None,
+                    };
+                    added.push(tp);
+                }
+                *a = Arg::Const(Norm::param(n.clone()));
+            }
+        };
+        let mut sites = Sites {
+            ty: &mut |t, _| {
+                if let Type::App(_, args) = t {
+                    rewrite(args);
+                }
+            },
+            args: None,
+        };
+        sites.function(f);
+        f.type_bounds = type_bounds;
+        f.type_params.extend(added);
+    }
+}
+
 /// The const kind the bound `name` gives a parameter: `Bool`, a refined
 /// integer type's, or a [`fieldless`] enum's.
 fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
@@ -349,6 +403,7 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 /// order: kinds, module constants, defaults, then unions.
 pub fn before_check(program: &mut Program) {
     refine_kinds(program);
+    assoc_params(program);
     named_consts(program);
     fill_defaults(program);
     name_unions(program);
