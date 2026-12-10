@@ -1143,6 +1143,7 @@ compiler/vyrn-cli/tests/shapes/a-part-built-at-its-offset-where-its-own-row-stan
 compiler/vyrn-cli/tests/shapes/a-payload-binder-that-is-a-layout.vyrn	0	cbf29ce484222325	20	20	caa32ad76b68f215
 compiler/vyrn-cli/tests/shapes/a-payload-handed-on-from-a-scrutinee-the-frame-keeps.vyrn	0	cbf29ce484222325	20	17	c0520402cf0a6b78
 compiler/vyrn-cli/tests/shapes/a-pop-and-a-swapremove-the-rows-carry.vyrn	0	cbf29ce484222325	20	18	28502ff442c51225
+compiler/vyrn-cli/tests/shapes/a-push-in-a-braceless-match-arm.vyrn	0	cbf29ce484222325	20	18	7349f7ed7a2b7acb
 compiler/vyrn-cli/tests/shapes/a-push-whose-result-is-returned-not-stored-back.vyrn	0	cbf29ce484222325	20	16	c5973c274f668e9c
 compiler/vyrn-cli/tests/shapes/a-read-parameter-copied-then-modified.vyrn	0	cbf29ce484222325	20	13	77a28d0c37fbfa98
 compiler/vyrn-cli/tests/shapes/a-record-copied-the-copy-mutated-both-released.vyrn	0	cbf29ce484222325	20	16	f3d683a31858ab58
@@ -1691,7 +1692,7 @@ std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
 std/stream.vyrn	0	cbf29ce484222325	20	14	116c5504132bbb9a
-std/strings.vyrn	0	cbf29ce484222325	20	17	fdb39ddc6efc3f3c
+std/strings.vyrn	0	cbf29ce484222325	20	19	c5c7fb533307d26b
 std/sum.vyrn	0	cbf29ce484222325	20	18	af9a92c52f7a4cc4
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	377c7e2f4d10e538
 std/syntax.vyrn	0	cbf29ce484222325	20	15	774c67bd2ad6df9f

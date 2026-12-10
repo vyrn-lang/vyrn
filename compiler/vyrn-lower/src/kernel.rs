@@ -886,8 +886,11 @@ impl<'b> Kernel<'b> {
             0 => self.takes.get(),
             _ => Taker::Stores,
         };
-        let spelled = self.body.ends.get(&(self.stmt, n)).copied();
-        st.set_taker(n, Some((self.here, by.clone(), takes, spelled)));
+        let key = (self.stmt, n);
+        let named = self.body.ends.get(&key).copied();
+        let spelled = named.or_else(|| self.body.consumed.get(&key).copied());
+        let copy = named.map(Spelled::copy);
+        st.set_taker(n, Some((self.here, by.clone(), takes, spelled, copy)));
         // The report's copy, one per binding across paths. A placed release
         // or scope end takes nothing, and a rebind clears the row, so the row
         // is the last take not followed by a rebind.
@@ -1624,10 +1627,9 @@ impl<'b> Kernel<'b> {
         // Where this statement's spelling of `n` is the take's, the use is a
         // later spelling, which [`Body::ends`] does not hold.
         let taken = st.taker(n).and_then(|t| t.3.as_ref());
-        let spelled = self
-            .body
-            .ends
-            .get(&(self.stmt, n))
+        let key = (self.stmt, n);
+        let spelled = (self.body.ends.get(&key))
+            .or_else(|| self.body.consumed.get(&key))
             .filter(|s| Some(*s) != taken);
         let used = |rule| Self::placed(self.refuse(here, rule), spelled);
         match st.taker(n) {
@@ -1635,7 +1637,7 @@ impl<'b> Kernel<'b> {
             // menu; every other taker does, a builtin sink included. A linear
             // value is worded as `consume` even under a builtin (`close(s)`)
             // ([`NameInfo::linear`]).
-            Some((l, by, t, _))
+            Some((l, by, t, ..))
                 if *t == Taker::Declared
                     || *by == By::Drop
                     || self.body.names[n.index()].linear.is_some() =>
@@ -1648,9 +1650,9 @@ impl<'b> Kernel<'b> {
                 };
                 used(r)
             }
-            Some((l, by, _, at)) if *by != By::Nothing => {
+            Some((l, by, _, at, copy)) if *by != By::Nothing => {
                 let r = self.refuse(*l, rule!(Moved, s, by, here, what));
-                Self::placed(Self::fixed(r, at.map(Spelled::copy)), at.as_ref())
+                Self::placed(Self::fixed(r, *copy), at.as_ref())
             }
             _ => used(rule!(Released, s, what)),
         }
@@ -3093,7 +3095,7 @@ impl<'b> Kernel<'b> {
         }
         if took {
             return match a.taker(n) {
-                Some((l, by, _, at)) if *by != By::Nothing => {
+                Some((l, by, _, at, _)) if *by != By::Nothing => {
                     let r = self.refuse(*l, rule!(LoopMoved, s = self.src(n), by));
                     Err(Self::placed(r, at.as_ref()))
                 }

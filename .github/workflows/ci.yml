@@ -8,9 +8,13 @@
 # quick tier is Linux only and holds what failed most on that day's pull
 # requests: `test` and `checks` on ubuntu-latest, `base`, `corpus`,
 # `check-allocs` and `gen-engine`. The full tier (`test-full`, `checks-full`,
-# `wasmhash`, `fixtures`, `route`, `judgments`) needs it, and on a pull
-# request or a dispatch it is skipped when a quick job fails. On a push to
-# main it runs whatever the quick tier says, so main reports every platform.
+# `wasmhash` and `fixtures` off Linux x86) needs it, and on a pull request or
+# a dispatch it is skipped when a quick job fails. On a push to main it runs
+# whatever the quick tier says, so main reports every platform.
+#
+# CIRCLECI, since 2026-12-10, runs the heavy Linux x86 jobs on every pushed
+# branch, main included: `judgments`, `route`, `wasmhash` and `fixtures`
+# (.circleci/config.yml). Each job's steps live once, in scripts/ci/.
 # The wall clock is the quick tier's slowest job plus the full tier's. The
 # columns below are per platform and still hold; a matrix leg is a job.
 #
@@ -107,13 +111,9 @@
 # balance a two-way split is supposed to find and the reason a third job would
 # only have added a checkout.
 #
-# THERE IS NO SINGLE POLE any more — except that the exit-residue ratchet (in
-# the route job) compiles the corpus a second and a third time and roughly
-# doubles that job, which makes `route` the pole of the full tier at about 17
-# minutes. It is a whole-corpus gate that has caught real leaks and it runs in
-# parallel with the rest of that tier, and nothing waits on it. The Windows
-# test leg sits at ~310-320 s. Cutting further therefore means the two
-# harnesses themselves — a change to them, not to this file.
+# THERE IS NO SINGLE POLE any more. The Windows test leg sits at ~310-320 s.
+# Cutting further therefore means the two harnesses themselves — a change to
+# them, not to this file.
 
 name: CI
 
@@ -240,13 +240,13 @@ jobs:
         # `cargo-nextest` is a pinned tool like wasmtime: a row in
         # `toolpin.rs`, a version in `vyrn.json`, four hash-locked lines in
         # `vyrn.lock`, and `~/.vyrn/tools/<sha256>/` to unpack into. Same key
-        # shape as the route job's, with two differences that matter:
+        # shape as the bench job's, with two differences that matter:
         #
         #   * `${{ matrix.os }}` is in the key, because this is a four-platform
-        #     job; the route job is ubuntu-only and needs no such word.
+        #     job; the bench job is ubuntu-only and needs no such word.
         #   * a DISTINCT prefix from `vyrn-tools-`, because the two jobs put
         #     different subsets of the same directory in the cache. Sharing one
-        #     key would let this job's nextest-only save answer the route job's
+        #     key would let this job's nextest-only save answer the bench job's
         #     restore as a hit — and its populate step is `if: cache-hit !=
         #     'true'`, so wasmtime would silently never arrive.
         # actions/cache@v6.1.0
@@ -258,84 +258,9 @@ jobs:
           # hit the resolver then treats as absent. The bump makes those
           # caches miss once, so the populate step lays certified copies.
           key: vyrn-nextest-v2-${{ matrix.os }}-${{ hashFiles('vyrn.lock') }}
-      - name: Formatting gate
-        # First, because it is seconds and its fix is mechanical — a reader gets
-        # the verdict before the build spends five minutes.
-        #
-        # Three manifests, not one: `vyrn-lsp` and `vyrn-genwasm` are excluded
-        # from the workspace (see compiler/Cargo.toml), so `cargo fmt` at the
-        # root never reaches them. An excluded crate is exactly the kind that
-        # drifts unwatched.
-        #
-        # rustfmt's defaults, with no rustfmt.toml: every crate is edition 2021,
-        # so style_edition is 2021 and the defaults are frozen by rustfmt's own
-        # stability promise. Nothing here needs configuring.
-        working-directory: compiler
-        run: |
-          cargo fmt --check
-          cargo fmt --check --manifest-path vyrn-lsp/Cargo.toml
-          cargo fmt --check --manifest-path vyrn-genwasm/Cargo.toml
-      - name: Build vyrn, and put the pinned test runner on PATH
-        # Two things this job needed anyway, in one step. `vyrn-cli` is built by
-        # the test compile regardless — the suites spawn the binary — so hoisting
-        # it here costs nothing and gives the two steps below something to call
-        # that is not `cargo run`.
-        #
-        # The runner's directory comes from the resolver's own last line
-        # (`<spec> -> <dir>`), not from a `find` over `~/.vyrn/tools`: a stale
-        # directory from an earlier pinned version would answer a `find` just as
-        # happily as the current one, and CI would run a version nothing pins.
-        # `--locked` fetches only what `vyrn.lock` pins FOR THIS PLATFORM (so no
-        # wasmtime and no 150 MB sysroot arrive here), verifies every byte
-        # against the recorded sha256, refuses a mismatch, and never writes the
-        # lock — a cache miss cannot silently re-pin anything.
-        run: |
-          set -eu
-          cargo build --quiet --manifest-path compiler/Cargo.toml -p vyrn-cli
-          line=$(compiler/target/debug/vyrn update --locked cargo-nextest | tail -1)
-          # Forward slashes so the one Windows leg's path works both as a bash
-          # test below and as a PATH entry.
-          dir=$(printf '%s' "${line#*-> }" | tr '\\' '/')
-          [ -x "$dir/cargo-nextest" ] || [ -x "$dir/cargo-nextest.exe" ] || {
-            echo "the pin resolved to a directory with no cargo-nextest in it: $line" >&2
-            exit 1
-          }
-          echo "$dir" >> "$GITHUB_PATH"
-      - name: The native route's two tools, for programs outside this checkout
-        # A test that builds natively does it in a scratch project, and a scratch
-        # project pins nothing, so the pin in this checkout's `vyrn.lock` cannot
-        # answer there (a project that never pinned behaves as it always
-        # did). The environment variable is the first of the three steps
-        # every consumer takes, so the two paths are exported once, read off
-        # the compiler's own resolution of the pin rather than spelled here.
-        run: |
-          set -eu
-          compiler/target/debug/vyrn update --locked wabt >/dev/null
-          compiler/target/debug/vyrn update --locked simde >/dev/null
-          wasm2c=$(compiler/target/debug/vyrn deps | awk '$1 == "wasm2c" { print $2 }')
-          simde=$(compiler/target/debug/vyrn deps | awk '$1 == "simde" { print $2 }')
-          [ -n "$wasm2c" ] && [ -n "$simde" ] || { echo "the pins did not resolve: wasm2c='$wasm2c' simde='$simde'" >&2; exit 1; }
-          echo "VYRN_WASM2C=$wasm2c" >> "$GITHUB_ENV"
-          echo "VYRN_SIMDE=$simde" >> "$GITHUB_ENV"
-      - name: Workspace tests
-        working-directory: compiler
-        # `cargo nextest run`, not `cargo test`: cargo runs the workspace's 65
-        # test binaries one after another, and nextest runs every test in its own
-        # process with all of them in flight. Measured warm on one machine over
-        # this workspace: 155 s under `cargo test`, 53 s under nextest, same 1753
-        # passed and 69 skipped.
-        #
-        # It is the WORKSPACE step only. The LSP crate's two binaries were
-        # measured too — 11 s either way, because two binaries have nothing to
-        # interleave — so that step stays on `cargo test` rather than gaining a
-        # tool for no reason.
-        #
-        # `--no-fail-fast` keeps what `cargo test` gave: nextest stops the whole
-        # run at the first failure by default, and this job exists to learn WHICH
-        # tests are broken (`fail-fast: false` on the matrix, for the same
-        # reason). `--status-level fail` is the `--quiet` it replaces — the
-        # failures and the summary, not 1753 lines of PASS.
-        run: cargo nextest run --no-fail-fast --status-level fail
+      - name: Formatting gate and workspace tests
+        # scripts/ci/test.sh, which CircleCI's macOS job runs too.
+        run: sh scripts/ci/test.sh
 
   test-full:
     name: tests (workspace) — ${{ matrix.os }}
@@ -545,254 +470,6 @@ jobs:
     defaults: *bash
     steps: *checks-steps
 
-  judgments:
-    name: the judgments over the corpus (kernel, effects, typed, core tables)
-    # These four suites build the named core for every instance of every corpus
-    # program and walk it: about eleven minutes together. They used to run
-    # inside `tests (workspace)`, where they tripled that job — 8 minutes to 27
-    # on the Windows leg — for no gain, because CI wall time is the slowest job
-    # and not the sum. They are `#[ignore]`d for the same reason the route
-    # harness is, and they gate here instead, in parallel (each carries its
-    # own RATCHET).
-    # The test sweep runs here too: it checks every program a test writes with
-    # the kernel and without it, and it is ignored for the same reason.
-    # Full tier: about twenty minutes on 2026-12-09.
-    needs: *quick
-    if: *after-quick
-    runs-on: ubuntu-latest
-    steps:
-      # actions/checkout@v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
-      - name: The linear judgment over the corpus
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test kernel -- --ignored --nocapture
-      - name: The plan's tables against the core's
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test coretables -- --ignored --nocapture
-      - name: The effect judgment beside the audience and the floor
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test effects -- --ignored --nocapture
-      - name: Typed by construction over the corpus
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test typed -- --ignored --nocapture
-      - name: No program a test writes is refused by the kernel alone
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test testsweep -- --ignored --nocapture
-      - name: The placer's output on one thread, many and a shuffled order
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test parallel -- --ignored --nocapture
-      - name: The printed check verdicts are the emitted ones
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test verdicts -- --ignored --nocapture
-      - name: Each function's trap-free and kernel verdicts over the corpus
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test fnverdicts -- --ignored --nocapture
-      - name: Each given std verdict is the built one over the corpus
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test given -- --ignored --nocapture
-      - name: The relation identity census over the corpus
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test canon -- --ignored --nocapture
-      - name: The hand lexer and parser against vyrn.syntax over the corpus
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test syntaxgate -- --ignored --nocapture
-      - name: Disabling each refusal guard moves some root's verdict
-        working-directory: compiler
-        # Last: its feature build replaces the binary the steps above test.
-        run: cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
-
-  route:
-    name: the native route (wasm2c == wasm)
-    # x86-64 only, on purpose, and here is the case for the ARM leg that is NOT
-    # here so the next reader does not have to rebuild it.
-    #
-    # There is one native route — the module `--target wasm` writes, through
-    # wasm2c and clang — so this job compares that binary with the same
-    # module under the `wasmtime` CLI (`tests/route.rs`). It needs wabt, and
-    # `vyrn.lock` pins one wabt asset per platform: the Windows one hashed from
-    # its bytes, the three others by the sha256 the release publishes beside
-    # each asset, which `vyrn update --locked` checks against what it downloads
-    # `VYRN_REQUIRE_TOOLS=1` is what makes a missing tool fail
-    # here instead of skipping the corpus quietly.
-    #
-    # What an `ubuntu-24.04-arm` copy of this job would NOT add: a second layout
-    # ABI. The module targets wasm32 whatever the host, and the layout engine is
-    # the one emitter's; the SIMD types are the same story.
-    #
-    # What it WOULD add: the route's own column on aarch64 — the same module
-    # through wasm2c and a different clang to a different machine code, compared
-    # byte for byte against the engine. That is a genuine second target for
-    # everything the C compiler decides.
-    #
-    # What it would cost, measured against run 31724777591 (warm caches): this
-    # job takes about 8 minutes and runs in parallel with the others, so the
-    # added WALL time is zero and the added runner minutes are free — the repo
-    # is public. The one-time work is a second cache slot and one more wabt row
-    # in the lock. clang is preinstalled on the ARM image.
-    #
-    # A cheap, real addition — deliberately left as its own change, because a
-    # matrix leg nobody has watched go green is a claim, not a gate.
-    needs: *quick
-    if: *after-quick
-    runs-on: ubuntu-latest
-    steps:
-      # actions/checkout@v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
-          # Separate cache from the test job — different build graph (only
-          # vyrn-cli's route test) and keeps both under the size cap.
-          prefix-key: route
-      - name: Pinned tool cache
-        id: wasm-tools
-        # The ONLY job that needs these now. It was shared with gen-engine,
-        # which exported WASI_SYSROOT/WASI_BUILTINS that nothing in its build
-        # read: the shim lives in the direct backend.
-        #
-        # Every piece is live HERE, and each for a different step: the route
-        # harness needs wasmtime for the column it compares against and wabt and
-        # simde for the route itself, and the codegen integration tests below
-        # need wasmtime.
-        #
-        # Which versions those are is `vyrn.json`'s answer and which
-        # BYTES are `vyrn.lock`'s, so the key is the lock's hash — a version bump
-        # invalidates this cache by editing the file that names the version. The
-        # hand-written key this replaces spelled two versions in YAML and could
-        # not go stale against a pin it never read. `~/.vyrn/tools/<sha256>/` is
-        # what the resolver looks in, so a hit needs no fetch and no unpack.
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.vyrn/tools
-          # `-v2-` for the same marker reason as the nextest cache above.
-          key: vyrn-tools-v2-${{ hashFiles('vyrn.lock') }}
-      - name: Build vyrn
-        working-directory: compiler
-        run: cargo build --quiet -p vyrn-cli
-      - name: Populate ~/.vyrn/tools from vyrn.lock
-        if: steps.wasm-tools.outputs.cache-hit != 'true'
-        # The three `curl`s this replaces named their URLs and their versions in
-        # shell, and checked nothing that arrived. `--locked` fetches only what
-        # the lock already pins for this platform, verifies every byte against
-        # the recorded sha256, refuses a mismatch, and never writes the lock —
-        # so a CI cache miss cannot silently re-pin anything.
-        run: compiler/target/debug/vyrn update --locked
-      - name: Run the route harness
-        working-directory: compiler
-        # Every corpus program built with `vyrn build` — the module through
-        # wasm2c and clang — and compared byte for byte on stdout, stderr and
-        # exit code against the same module under the `wasmtime` CLI. This is
-        # what the parity harness was, with the textual route it compared
-        # against replaced by the engine.
-        #
-        # Nothing is exported. Each of wasmtime, wabt and simde resolves through
-        # the same three steps every other consumer takes — the environment
-        # variable, the pin, the `tools/` walk — and the pin is what answers
-        # here. clang stays discovered.
-        run: cargo test --quiet --release -p vyrn-cli --test route -- --ignored --nocapture
-      - name: The exit-residue ratchet
-        working-directory: compiler
-        # Every corpus program compiled with `VYRN_LEAK_CHECK=1` in the
-        # compiler's environment, which selects `std/runtime`'s accounting
-        # allocator, and run once — under `vyrn run` and under the route's own
-        # executable, which are two engines over one module. The verdicts are
-        # compared against `tests/pins/residue-baseline.tsv`: a double free
-        # fails outright, a clean row that leaks or stops exiting 0 fails, a
-        # leak row may only shrink.
-        #
-        # It is here rather than in the test job for the reason the route
-        # harness is: the route leg needs clang, wabt and simde, and this is
-        # the job that has them. The leg SKIPS where they are missing and the
-        # engine leg still measures the same module, so the ratchet is not
-        # hostage to a platform nobody has pinned wabt for.
-        run: cargo test --quiet --release -p vyrn-cli --test residue -- --ignored --nocapture
-      - name: The ownership shape sweep
-        working-directory: compiler
-        # Every ownership shape of a store, a read and a removal, filtered by
-        # `vyrn check` and run under `VYRN_LEAK_CHECK=1` on `vyrn run` and on
-        # the route's own executable, each against the digest the generator
-        # computed, and every fn-value shape of a value handed along up to
-        # three hops. Failures are held to `tests/pins/shapesweep-known.tsv`
-        # and `fnsweep-known.tsv`: a new one fails here, and a row that no
-        # longer fails is reported.
-        #
-        # It is here and not in the ignored-suites job for the residue
-        # ratchet's reason: the route leg needs clang, wabt and simde. The leg
-        # SKIPS where they are missing.
-        run: cargo test --quiet --release -p vyrn-cli --test shapesweep -- --ignored --nocapture
-      - name: Keep fnvalarg's route build and any refused module when the job fails (#444)
-        # fnvalarg flakes on Linux only; the residue scratch survives a failure.
-        if: failure()
-        run: |
-          mkdir -p "$RUNNER_TEMP/i444" && cp /tmp/vyrn-residue-*/fnvalarg* "$RUNNER_TEMP/i444/" || true
-          cd examples && "$RUNNER_TEMP/i444/fnvalarg.exe" > /dev/null 2> "$RUNNER_TEMP/i444/fnvalarg.stderr" || true
-          cp /tmp/vyrn-invalid-*.wasm "$RUNNER_TEMP/i444/" 2> /dev/null || true
-      - name: Upload fnvalarg's route build (#444)
-        if: failure()
-        # actions/upload-artifact@v7.0.1
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: fnvalarg-route
-          path: ${{ runner.temp }}/i444
-          if-no-files-found: ignore
-      - name: The codegen integration tests that need a toolchain
-        working-directory: compiler
-        # `wasm_runs`' five tests need wasmtime. They are `#[ignore]`d, so the
-        # four-platform test job counts them `ignored` instead of green, and
-        # they run here, beside the pinned wasmtime.
-        # `VYRN_REQUIRE_TOOLS=1` from `env:` above is what makes a missing tool a
-        # panic rather than a skip, so a broken cache fails this step. It answers
-        # a different question from the pin (may a check skip?) and survives it:
-        # a pinned tool that cannot be resolved is already loud, but a tool
-        # nothing pins is still a quiet `None`.
-        run: cargo test --quiet -p vyrn-codegen -- --ignored --nocapture
-      - name: Universal-pages integration
-        # Ignored-tier like the route harness: spawning the bin server generates the whole
-        # app cold (minutes in a debug build) — too slow for the test job.
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test universal_pages -- --ignored
-      - name: The native route's two tools, for programs outside this checkout
-        # A test that builds natively does it in a scratch project, and a scratch
-        # project pins nothing, so the pin in this checkout's `vyrn.lock` cannot
-        # answer there (a project that never pinned behaves as it always
-        # did). The environment variable is the first of the three steps
-        # every consumer takes, so the two paths are exported once, read off
-        # the compiler's own resolution of the pin rather than spelled here.
-        run: |
-          set -eu
-          wasm2c=$(compiler/target/debug/vyrn deps | awk '$1 == "wasm2c" { print $2 }')
-          simde=$(compiler/target/debug/vyrn deps | awk '$1 == "simde" { print $2 }')
-          [ -n "$wasm2c" ] && [ -n "$simde" ] || { echo "the pins did not resolve: wasm2c='$wasm2c' simde='$simde'" >&2; exit 1; }
-          echo "VYRN_WASM2C=$wasm2c" >> "$GITHUB_ENV"
-          echo "VYRN_SIMDE=$simde" >> "$GITHUB_ENV"
-      - name: The native bench harness
-        # Ignored-tier because it compiles the route, which this job has the
-        # tools for and the test job does not.
-        #
-        # `bench --check`, the face the blocking gate runs, never loads the
-        # harness at all — it runs each body against the program as written. So nothing in CI exercised the merge that pulls
-        # `std/bench` in, and a defect lived there: a root program declaring a
-        # name that a module the harness injects uses privately either failed to
-        # compile, naming a type it had never imported, or compiled and called
-        # the wrong body. A program with its own `twoDecimals` printed
-        # `min XX µs` and exited 0.
-        #
-        # The `benchmarks` job below DOES run the native path, over the whole
-        # corpus. It saw none of this, because no example under `examples/`
-        # picks a colliding name — a corpus of the project's own files cannot
-        # catch a defect triggered by the name a user chooses. These tests pick
-        # the names on purpose, and read them off `std/`.
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test benching -- --ignored
-
   wasmhash:
     name: wasm bytes identical across the matrix — ${{ matrix.os }}
     # The same source must produce the same wasm on every host.
@@ -807,6 +484,7 @@ jobs:
     # emits the module itself. The debug `vyrn` is the one the test spawns; the
     # manifest was written by a release build, so a leg that differs also
     # catches a compiler whose output depends on its optimization level.
+    # Linux x86 runs on CircleCI.
     needs: *quick
     if: *after-quick
     runs-on: ${{ matrix.os }}
@@ -814,8 +492,6 @@ jobs:
       fail-fast: false
       matrix:
         os: *others
-        include:
-          - os: ubuntu-latest
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -826,10 +502,7 @@ jobs:
         with:
           workspaces: compiler
       - name: Every example's wasm hashes to the recorded manifest
-        working-directory: compiler
-        env:
-          VYRN_WASM_MANIFEST: check
-        run: cargo test --quiet -p vyrn-cli --test wasmhash -- --ignored
+        run: sh scripts/ci/wasmhash.sh
 
   fixtures:
     name: compiled run prints the recorded output — ${{ matrix.os }}
@@ -838,7 +511,7 @@ jobs:
     # the CLI embeds — and compares stdout, stderr and the exit code byte for
     # byte against `examples/expected/`, which the same route records
     # (`VYRN_FIXTURES=write`) and a human reviews in the diff. With `wasmhash`
-    # (the same bytes everywhere) it says on four platforms what the route job
+    # (the same bytes everywhere) it says on four platforms what the route
     # says on one; what the route says and these two cannot is that a SECOND
     # backend, written from the same frontend, agrees. It is not a required
     # check, and a red leg names the example and the first line that differs.
@@ -846,6 +519,7 @@ jobs:
     # Its own job for the reason `wasmhash` is one: no clang, no sysroot, no
     # external wasmtime, and the whole matrix, since the host it runs under is
     # hand-written and each platform's file and stream calls are its own.
+    # Linux x86 runs on CircleCI.
     needs: *quick
     if: *after-quick
     runs-on: ${{ matrix.os }}
@@ -853,8 +527,6 @@ jobs:
       fail-fast: false
       matrix:
         os: *others
-        include:
-          - os: ubuntu-latest
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -865,16 +537,7 @@ jobs:
         with:
           workspaces: compiler
       - name: Every example prints what was recorded, as compiled wasm
-        working-directory: compiler
-        run: cargo test --quiet -p vyrn-cli --test fixtures -- --ignored --nocapture
-      - name: Keep fnvalarg's audited wasm, its stderr and any refused module when the job fails (#444)
-        # fnvalarg flakes on Linux only; this leg has no wasm2c, so no C output.
-        if: failure()
-        run: |
-          mkdir -p "$RUNNER_TEMP/i444" && cd examples
-          VYRN_LEAK_CHECK=1 ../compiler/target/debug/vyrn build fnvalarg.vyrn --target wasm -o "$RUNNER_TEMP/i444/fnvalarg.wasm" || true
-          ../compiler/target/debug/vyrn run fnvalarg.vyrn > /dev/null 2> "$RUNNER_TEMP/i444/fnvalarg.stderr" || true
-          cp /tmp/vyrn-invalid-*.wasm "$TEMP"/vyrn-invalid-*.wasm "$RUNNER_TEMP/i444/" 2> /dev/null || true
+        run: sh scripts/ci/fixtures.sh
       - name: Upload fnvalarg's wasm (#444)
         if: failure()
         # actions/upload-artifact@v7.0.1
@@ -888,8 +551,7 @@ jobs:
     name: generation is deterministic over the corpus
     # Its own job rather than a step in `test`: it is the only thing in CI that
     # builds wasmtime + cranelift, which is minutes of compile the other jobs
-    # must not wait on or share a cache with. Parallel to `route`, and for the
-    # same reason — both are the expensive tier that proves an invariant.
+    # must not wait on or share a cache with.
     runs-on: ubuntu-latest
     steps:
       # actions/checkout@v7.0.1
@@ -900,7 +562,7 @@ jobs:
         with:
           workspaces: compiler
           # Distinct build graph (vyrn-genwasm and its wasmtime tree) — its own
-          # slot, like the route job's.
+          # slot.
           prefix-key: genwasm
       # No wasm toolchain here, deliberately. This job used to restore the same
       # tool cache as the route job and export WASI_SYSROOT/WASI_BUILTINS into
@@ -957,18 +619,16 @@ jobs:
           prefix-key: bench
       - name: Build vyrn
         working-directory: compiler
-        # clang is preinstalled on ubuntu-latest (the route job relies on it
-        # too); `vyrn bench` finds it on PATH. It also needs wabt and simde now
-        # that `vyrn bench` times the route's binary, and reaches them through
-        # the same pin — so this job is red until wabt's linux row is recorded,
-        # the way the route job is.
+        # clang is preinstalled on ubuntu-latest; `vyrn bench` finds it on
+        # PATH. It also needs wabt and simde, because `vyrn bench` times the
+        # route's binary, and reaches them through the pin.
         run: cargo build --quiet -p vyrn-cli
       - name: Pinned tool cache
         id: wasm-tools
-        # Restore only: the route job saves this key, so two jobs never race to
-        # create one entry.
-        # actions/cache/restore@v6.1.0
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        # The one GitHub job that saves this key, so two jobs never race to
+        # create one entry; `pins` restores it.
+        # actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.vyrn/tools
           key: vyrn-tools-v2-${{ hashFiles('vyrn.lock') }}
@@ -1284,7 +944,7 @@ jobs:
             compiler/vyrn-lsp
           prefix-key: pins
       - name: Pinned tool cache
-        # Restore only, as in `bench`: the route job saves this key. The
+        # Restore only: the bench job saves this key. The
         # shape sweep's route leg needs wabt and simde; under
         # VYRN_REQUIRE_TOOLS a missing one fails instead of deleting known rows.
         # actions/cache/restore@v6.1.0

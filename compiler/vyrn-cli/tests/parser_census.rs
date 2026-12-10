@@ -67,6 +67,8 @@ fn parser_sections() -> Vec<Section> {
         sec("fn is_separator", Recovery),
         sec("fn skeleton_refusal", Recovery),
         sec("fn store_target", Grammar),
+        sec("fn write_back", Desugar),
+        sec("fn await_marks", Grammar),
         sec("fn build(", Shared),
         sec("fn take_docs", Grammar),
         sec("fn else_tail", Desugar),

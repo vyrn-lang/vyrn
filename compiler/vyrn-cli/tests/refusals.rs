@@ -809,7 +809,8 @@ fn census() -> Vec<Row> {
 
 /// A refusal sits where the source spells what it refuses: a must-use
 /// temporary at the call that made it, a variant at its pattern, an
-/// interpolated value at its hole, a name a loop binds again at the store.
+/// interpolated value at its hole, a name a loop binds again at the store,
+/// a name a loop takes with `consume` at the name.
 #[test]
 fn a_refusal_sits_where_its_subject_is_spelled() {
     for (file, at) in [
@@ -830,6 +831,10 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         (
             "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
             "13:9",
+        ),
+        (
+            "r118_a_value_consumed_on_one_path_inside_a_loop.vyrn",
+            "15:33",
         ),
     ] {
         let (_, text) = refusal(file, false);

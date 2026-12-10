@@ -45,6 +45,19 @@ fn every_instance_of_a_generic_calls_under_the_generic() {
     assert_eq!(w.callers(w.fn_id("id").unwrap()), ids(&w, &["main"]));
 }
 
+/// A const parameter no type names is a hidden argument of one body.
+#[test]
+fn a_value_only_constant_shares_one_body() {
+    let (w, _) = world(
+        "
+fn scaled<N: UInt32>(x: Int64) -> Int64 { return x * N }
+fn main() -> Int64 { return scaled<3>(5) + scaled<4>(100) }
+",
+    );
+    let bodies = ["scaled<N>", "scaled<3>", "scaled<4>"].map(|k| w.body_of(k).is_some());
+    assert_eq!(bodies, [true, false, false]);
+}
+
 #[test]
 fn a_lambda_calls_under_the_function_that_holds_it() {
     let (w, _) = world(

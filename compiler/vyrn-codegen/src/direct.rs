@@ -16817,14 +16817,36 @@ fn instance_shell(f: &Function, subst: &HashMap<String, TyArg>) -> Function {
             clause: p.clause.clone(),
         });
     }
+    // A shared constant is a hidden `Int64` after the written parameters,
+    // as the core body binds it (`vyrn_lower::shared_consts`).
+    for tp in f.type_params.iter().filter(|tp| open_const(tp, subst)) {
+        sf.params.push(Param {
+            id: Id::NEW,
+            name: tp.name.clone(),
+            capability: Capability::Read,
+            ty: Type::Int,
+            line: f.line,
+            col: 0,
+            clause: None,
+        });
+    }
     sf.ret = ftypes::substitute(&f.ret, subst);
     sf
 }
 
+/// Whether `subst` leaves the const parameter `tp` open, as a shared one is.
+fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, TyArg>) -> bool {
+    subst
+        .get(&tp.name)
+        .and_then(TyArg::norm)
+        .and_then(|n| n.as_param())
+        == Some(&tp.name)
+}
+
 /// The instance of `f` a call row names by the checker's solution (the row's
 /// `solved`): the type arguments in `f`'s own order, and the substitution.
-/// `None` where a type parameter is unsolved or still names a parameter; the
-/// walk solves nothing itself.
+/// `None` where a type parameter is unsolved or names a parameter, except a
+/// shared constant left open; the walk solves nothing itself.
 fn solved_instance(
     f: &Function,
     solved: &[(String, TyArg)],
@@ -16833,7 +16855,9 @@ fn solved_instance(
     let targs: Vec<TyArg> = (f.type_params.iter())
         .map(|p| subst.get(&p.name).cloned())
         .collect::<Option<_>>()?;
-    (!targs.iter().any(vyrn_frontend::types::arg_mentions_param)).then_some((targs, subst))
+    let closed = (f.type_params.iter().zip(&targs))
+        .all(|(tp, a)| open_const(tp, &subst) || !vyrn_frontend::types::arg_mentions_param(a));
+    closed.then_some((targs, subst))
 }
 
 /// The signature of `f`'s specialization per `targets`, and what each `fn` parameter is bound
