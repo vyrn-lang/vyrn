@@ -565,7 +565,6 @@ vyx.editor	vyrnSourceVyx
 vyx.editor	vyrnDefinitionVyx
 vyx	vyxSlice
 vyx	vyxIsIdent
-vyx	vyxLowerFirst
 vyx	vyxLineAt
 vyx	vyxColAt
 vyx	vyxCharStart

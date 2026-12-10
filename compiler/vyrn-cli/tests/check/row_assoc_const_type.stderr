@@ -1,0 +1,1 @@
+row_assoc_const_type.vyrn:9:0: `let SIZE` has type `Int64`, and protocol `Block` declares `UInt8`

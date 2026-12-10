@@ -303,21 +303,6 @@ gen fn uiSliceStr(ba: Array<UInt8>, s: Int64, e: Int64) -> String {
     return String.fromBytesOr(out, "")
 }
 
-gen fn uiUpperFirst(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
-    let mut i = 0
-    for b in ba {
-        if i == 0 && b >= 'a' && b <= 'z' {
-            out.push(b - 32)
-        } else {
-            out.push(b)
-        }
-        i = i + 1
-    }
-    return String.fromBytesOr(out, s)
-}
-
 /// A copy-append: siblings in `uiScanAll`'s recursion share the prefix, so an
 /// in-place `push` would corrupt it.
 gen fn uiAppendStr(arr: Array<String>, s: String) -> Array<String> {
@@ -494,7 +479,7 @@ gen fn uiStaticHelperName(segs: Array<String>) -> String {
         if i == 0 {
             out = out + uiSegIdent(s)
         } else {
-            out = out + uiUpperFirst(uiSegIdent(s))
+            out = out + uiSegIdent(s).toAsciiUpperFirst()
         }
         i = i + 1
     }
@@ -506,7 +491,7 @@ gen fn uiDynHelperName(segs: Array<String>) -> String {
     let mut out = "href"
     for s in segs {
         if uiIsDynSeg(s) == false {
-            out = out + uiUpperFirst(uiSegIdent(s))
+            out = out + uiSegIdent(s).toAsciiUpperFirst()
         }
     }
     return out
