@@ -241,6 +241,7 @@ compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/check/a_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	19	dddd28a40e28f789
 compiler/vyrn-cli/tests/check/a_record_type_name_is_not_a_value.vyrn	0	cbf29ce484222325	20	18	a3fb02b99d4a74a1
 compiler/vyrn-cli/tests/check/a_recursive_private_helper_keeps_its_summary.vyrn	0	cbf29ce484222325	20	19	8d81cc48127b4ccb
+compiler/vyrn-cli/tests/check/a_refined_kind_default_satisfies_its_clause.vyrn	0	cbf29ce484222325	20	19	dcec9c5c98f882ec
 compiler/vyrn-cli/tests/check/a_refinement_alias_needs_a_scalar_base.vyrn	0	cbf29ce484222325	20	19	f6d61477d03069e9
 compiler/vyrn-cli/tests/check/a_refinement_no_string_satisfies_is_refused.vyrn	0	cbf29ce484222325	20	19	45bce9bb2016c804
 compiler/vyrn-cli/tests/check/a_refinement_over_a_backreference_is_checked_at_run_time.vyrn	0	cbf29ce484222325	20	20	44a8aa9ebe0d180b
@@ -337,6 +338,7 @@ compiler/vyrn-cli/tests/check/accepts_option_and_match.vyrn	0	cbf29ce484222325	2
 compiler/vyrn-cli/tests/check/accepts_predicated_named_record_itself.vyrn	0	cbf29ce484222325	20	19	24966a364c814e40
 compiler/vyrn-cli/tests/check/accepts_refined_const_kinds.vyrn	0	cbf29ce484222325	20	19	00a002113c772064
 compiler/vyrn-cli/tests/check/accepts_refined_const_kinds_in_impls.vyrn	0	cbf29ce484222325	20	17	279a8b16d28b48bb
+compiler/vyrn-cli/tests/check/accepts_refined_kind_default.vyrn	0	cbf29ce484222325	20	19	a65a43cd6fa2ce07
 compiler/vyrn-cli/tests/check/accepts_region_with_nonheap_result.vyrn	0	cbf29ce484222325	20	14	286132f92bdb81da
 compiler/vyrn-cli/tests/check/accepts_result_and_question_mark.vyrn	0	cbf29ce484222325	20	19	f7b36fb276e616c7
 compiler/vyrn-cli/tests/check/accepts_strings.vyrn	0	cbf29ce484222325	20	12	0631c0c821b46cfc
