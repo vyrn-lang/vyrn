@@ -459,8 +459,8 @@ impl Cert {
     }
 }
 
-/// std/logic's certificate check, re-checked by the logic kernel once per
-/// process, and what it answered for each question. One lock holds both, so
+/// std/logic's certificate check, loaded from the image a test wrote from
+/// the checked export, and what it answered for each question. One lock holds both, so
 /// each distinct question is evaluated once whatever the threads' order.
 static CERT: std::sync::OnceLock<
     std::sync::Mutex<(crate::model::Logic, HashMap<Box<[i128]>, bool>)>,
@@ -504,10 +504,9 @@ fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
         dense(key, goal);
         let cert = CERT.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("logic: load");
-            let logic = crate::model::Logic::load(
-                &include_bytes!("../../vyrn-logic/logic/cert.ndjson")[..],
-            )
-            .expect("the logic kernel accepts Vyrn.Cert.check");
+            let image = include_bytes!("../../vyrn-logic/logic/cert.image");
+            let logic = crate::model::Logic::from_image(image)
+                .expect("cert.image is an image vyrn_logic::image wrote");
             std::sync::Mutex::new((logic, HashMap::new()))
         });
         let mut cert = cert
