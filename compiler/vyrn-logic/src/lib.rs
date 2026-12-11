@@ -1,0 +1,459 @@
+//! The logic kernel: checks declarations of Lean 4's type theory.
+//!
+//! The theory is the one Lean 4's kernel implements: universes `Sort u` with
+//! an impredicative `Prop`, dependent functions, `let`, constants with
+//! universe parameters, inductive families (mutual and nested) with the
+//! recursors the kernel derives, structure projections and structure eta,
+//! quotients, definitional proof irrelevance, and natural-number and string
+//! literals. The axioms are `propext`, `Quot.sound` and `Classical.choice`;
+//! `Env::add` refuses any other.
+//!
+//! # Data model
+//!
+//! - `Store` (module `expr`) interns every `Name`, `Level` and `Expr`; ids
+//!   are indices in insertion order, and equal ids mean equal terms up to
+//!   binder names. Bound variables are de Bruijn indices. The checker opens a
+//!   binder by instantiating it with a fresh `FVar`, a local of its context
+//!   (locally nameless), and closes it with `abstract_fvars`.
+//! - `Decl` is what a caller submits. An inductive block carries its types
+//!   and constructors only: recursors are derived, never supplied.
+//! - `Env` holds the store and every accepted constant (`Const`), in the
+//!   order added.
+//!
+//! # Invariants
+//!
+//! - A constant in `Env` was checked: its type is a type, its value has its
+//!   type, its universe parameters are distinct and the only ones it uses.
+//! - A stored type or value is closed: no loose bound variable, no `FVar`.
+//! - Nothing is ordered by a hash map: maps only intern and cache.
+//!
+//! # Entry points
+//!
+//! `Env::add` checks a declaration and adds it, or adds nothing.
+//!
+//! # Trusted beyond the rules
+//!
+//! The literal extensions trust that the constants named `Nat.add`, `Nat.sub`,
+//! `Nat.mul`, `Nat.div`, `Nat.mod`, `Nat.gcd`, `Nat.beq`, `Nat.ble`,
+//! `Nat.land`, `Nat.lor`, `Nat.xor`, `Nat.shiftLeft`, `Nat.shiftRight`,
+//! `Nat.pow` and `Nat.log2` compute what their names say, as Lean's kernel
+//! does; Lean's `Init` defines them so.
+
+mod expr;
+mod inductive;
+mod level;
+mod tc;
+
+pub use expr::{Expr, ExprId, Level, LevelId, LevelsId, Name, NamePart, Store};
+
+use expr::FxSet;
+use std::fmt;
+use tc::Tc;
+
+/// The order in which lazy delta reduction unfolds a definition: the greater
+/// height unfolds first, `Opaque` last.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hint {
+    Opaque,
+    Abbrev,
+    Regular(u32),
+}
+
+/// A declaration submitted to `Env::add`.
+pub enum Decl {
+    Axiom {
+        name: Name,
+        params: Vec<Name>,
+        ty: ExprId,
+    },
+    Def {
+        name: Name,
+        params: Vec<Name>,
+        ty: ExprId,
+        value: ExprId,
+        hint: Hint,
+    },
+    Theorem {
+        name: Name,
+        params: Vec<Name>,
+        ty: ExprId,
+        value: ExprId,
+    },
+    /// A definition that never unfolds.
+    Opaque {
+        name: Name,
+        params: Vec<Name>,
+        ty: ExprId,
+        value: ExprId,
+    },
+    /// `Quot`, `Quot.mk`, `Quot.lift` and `Quot.ind`; needs `Eq`.
+    Quot,
+    Inductive(Inductive),
+}
+
+/// A block of mutual inductive types sharing universe parameters and the
+/// first `num_params` binders of every type.
+pub struct Inductive {
+    pub params: Vec<Name>,
+    pub num_params: u32,
+    pub types: Vec<IndType>,
+}
+
+pub struct IndType {
+    pub name: Name,
+    pub ty: ExprId,
+    pub ctors: Vec<(Name, ExprId)>,
+}
+
+/// An accepted constant.
+pub struct Const {
+    pub name: Name,
+    pub params: Box<[Name]>,
+    pub ty: ExprId,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum QuotKind {
+    Type,
+    Mk,
+    Lift,
+    Ind,
+}
+
+pub enum Kind {
+    Axiom,
+    /// `height` orders lazy unfolding; a theorem unfolds with height 0.
+    Def {
+        value: ExprId,
+        height: u32,
+    },
+    Theorem {
+        value: ExprId,
+    },
+    Opaque {
+        value: ExprId,
+    },
+    Quot(QuotKind),
+    Inductive {
+        num_params: u32,
+        num_indices: u32,
+        all: Box<[Name]>,
+        ctors: Box<[Name]>,
+        is_rec: bool,
+    },
+    Ctor {
+        induct: Name,
+        cidx: u32,
+        num_params: u32,
+        num_fields: u32,
+    },
+    Rec(Rec),
+}
+
+pub struct Rec {
+    pub all: Box<[Name]>,
+    /// The inductive type of the major premise.
+    pub major: Name,
+    pub num_params: u32,
+    pub num_indices: u32,
+    pub num_motives: u32,
+    pub num_minors: u32,
+    pub rules: Box<[Rule]>,
+    /// Whether a major premise reduces as its one field-less constructor
+    /// whatever its form (`Eq`).
+    pub k: bool,
+}
+
+/// `rhs` is closed over the parameters, motives, minor premises and fields.
+pub struct Rule {
+    pub ctor: Name,
+    pub num_fields: u32,
+    pub rhs: ExprId,
+}
+
+/// Why `Env::add` refused a declaration. Terms are printed with de Bruijn
+/// indices (`#0`) and locals (`x3`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum KernelError {
+    Unknown(String),
+    AlreadyDeclared(String),
+    DuplicateLevel(String),
+    UnknownLevel(String),
+    LevelCount(String),
+    /// A stored term has a loose bound variable or a free variable.
+    NotClosed(String),
+    NotAType(String),
+    NotAFunction(String),
+    Mismatch {
+        expected: String,
+        found: String,
+    },
+    TheoremNotProp(String),
+    Axiom(String),
+    BadProj(String),
+    NotPositive {
+        ctor: String,
+        arg: u32,
+    },
+    Universe {
+        ctor: String,
+        arg: u32,
+    },
+    Inductive {
+        name: String,
+        reason: &'static str,
+    },
+    Quot(&'static str),
+}
+
+impl fmt::Display for KernelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use KernelError::*;
+        match self {
+            Unknown(n) => write!(f, "unknown constant `{n}`"),
+            AlreadyDeclared(n) => write!(f, "`{n}` is already declared"),
+            DuplicateLevel(n) => write!(f, "universe parameter `{n}` is declared twice"),
+            UnknownLevel(n) => write!(f, "universe parameter `{n}` is not declared"),
+            LevelCount(n) => write!(f, "`{n}` is given the wrong number of universe levels"),
+            NotClosed(n) => write!(f, "the type or value of `{n}` has a free or loose variable"),
+            NotAType(e) => write!(f, "`{e}` is not a type"),
+            NotAFunction(e) => write!(f, "`{e}` is not a function"),
+            Mismatch { expected, found } => {
+                write!(f, "expected type `{expected}`, found `{found}`")
+            }
+            TheoremNotProp(n) => write!(f, "the type of theorem `{n}` is not a proposition"),
+            Axiom(n) => write!(
+                f,
+                "`{n}` is not one of the axioms propext, Quot.sound, Classical.choice"
+            ),
+            BadProj(e) => write!(f, "invalid projection `{e}`"),
+            NotPositive { ctor, arg } => {
+                write!(f, "argument {arg} of `{ctor}` has a non-positive occurrence of the types being declared")
+            }
+            Universe { ctor, arg } => {
+                write!(
+                    f,
+                    "argument {arg} of `{ctor}` lives in a universe above its inductive type's"
+                )
+            }
+            Inductive { name, reason } => write!(f, "inductive `{name}`: {reason}"),
+            Quot(reason) => write!(f, "quotient: {reason}"),
+        }
+    }
+}
+
+pub type Res<T> = Result<T, KernelError>;
+
+/// The names the kernel's rules refer to.
+pub(crate) struct Known {
+    pub nat: Name,
+    pub nat_zero: Name,
+    pub nat_succ: Name,
+    /// `Nat.add` through `Nat.pow`, in the order `tc::nat_binop` reads them.
+    pub nat_ops: [Name; 14],
+    pub nat_log2: Name,
+    pub bool_true: Name,
+    pub bool_false: Name,
+    pub string: Name,
+    pub string_of_list: Name,
+    pub char: Name,
+    pub char_of_nat: Name,
+    pub list_nil: Name,
+    pub list_cons: Name,
+    pub eq: Name,
+    pub out_param: Name,
+    pub semi_out_param: Name,
+    pub opt_param: Name,
+    pub auto_param: Name,
+    pub quot: [Name; 4],
+    pub axioms: [Name; 3],
+}
+
+/// The accepted constants and the store their terms live in.
+pub struct Env {
+    pub store: Store,
+    index: Vec<u32>,
+    consts: Vec<Const>,
+    pub(crate) k: Known,
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        let mut s = Store::default();
+        let ops = [
+            "add",
+            "sub",
+            "mul",
+            "div",
+            "mod",
+            "gcd",
+            "beq",
+            "ble",
+            "land",
+            "lor",
+            "xor",
+            "shiftLeft",
+            "shiftRight",
+            "pow",
+        ];
+        let k = Known {
+            nat: s.name("Nat"),
+            nat_zero: s.name("Nat.zero"),
+            nat_succ: s.name("Nat.succ"),
+            nat_ops: ops.map(|o| s.name(&format!("Nat.{o}"))),
+            nat_log2: s.name("Nat.log2"),
+            bool_true: s.name("Bool.true"),
+            bool_false: s.name("Bool.false"),
+            string: s.name("String"),
+            string_of_list: s.name("String.ofList"),
+            char: s.name("Char"),
+            char_of_nat: s.name("Char.ofNat"),
+            list_nil: s.name("List.nil"),
+            list_cons: s.name("List.cons"),
+            eq: s.name("Eq"),
+            out_param: s.name("outParam"),
+            semi_out_param: s.name("semiOutParam"),
+            opt_param: s.name("optParam"),
+            auto_param: s.name("autoParam"),
+            quot: ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"].map(|q| s.name(q)),
+            axioms: ["propext", "Quot.sound", "Classical.choice"].map(|a| s.name(a)),
+        };
+        Env {
+            store: s,
+            index: Vec::new(),
+            consts: Vec::new(),
+            k,
+        }
+    }
+}
+
+impl Env {
+    pub fn get(&self, n: Name) -> Option<&Const> {
+        match self.index.get(n.0 as usize) {
+            Some(&i) if i > 0 => Some(&self.consts[i as usize - 1]),
+            _ => None,
+        }
+    }
+    /// Every accepted constant, in the order added.
+    pub fn consts(&self) -> &[Const] {
+        &self.consts
+    }
+    pub(crate) fn get_mut(&mut self, n: Name) -> Option<&mut Const> {
+        match self.index.get(n.0 as usize) {
+            Some(&i) if i > 0 => Some(&mut self.consts[i as usize - 1]),
+            _ => None,
+        }
+    }
+    /// Removes and returns the constants added after the first `len`.
+    pub(crate) fn truncate_consts(&mut self, len: usize) -> Vec<Const> {
+        let gone: Vec<Const> = self.consts.drain(len..).collect();
+        for c in &gone {
+            self.index[c.name.0 as usize] = 0;
+        }
+        gone
+    }
+    /// `e` with the universe parameters of constant `n` replaced by `levels`.
+    pub(crate) fn inst_const(&mut self, n: Name, e: ExprId, levels: &[LevelId]) -> ExprId {
+        let i = self.index[n.0 as usize] as usize - 1;
+        self.store.inst_params(e, &self.consts[i].params, levels)
+    }
+    pub(crate) fn insert(&mut self, c: Const) {
+        let at = c.name.0 as usize;
+        if self.index.len() <= at {
+            self.index.resize(at + 1, 0);
+        }
+        self.consts.push(c);
+        self.index[at] = self.consts.len() as u32;
+    }
+
+    pub(crate) fn fresh(&self, n: Name) -> Res<()> {
+        match self.get(n) {
+            Some(_) => Err(KernelError::AlreadyDeclared(self.store.show_name(n))),
+            None => Ok(()),
+        }
+    }
+    pub(crate) fn distinct(&self, params: &[Name]) -> Res<()> {
+        let mut seen = FxSet::default();
+        match params.iter().find(|p| !seen.insert(**p)) {
+            Some(&p) => Err(KernelError::DuplicateLevel(self.store.show_name(p))),
+            None => Ok(()),
+        }
+    }
+    pub(crate) fn closed(&self, n: Name, e: ExprId) -> Res<()> {
+        match self.store.bvars(e) > 0 || self.store.has_fvar(e) {
+            true => Err(KernelError::NotClosed(self.store.show_name(n))),
+            false => Ok(()),
+        }
+    }
+
+    /// Checks `d` and adds the constants it declares, or adds nothing.
+    pub fn add(&mut self, d: Decl) -> Res<()> {
+        let (name, params, ty, kind, value) = match d {
+            Decl::Quot => return inductive::add_quot(self),
+            Decl::Inductive(ind) => return inductive::add(self, ind),
+            Decl::Axiom { name, params, ty } => {
+                if !self.k.axioms.contains(&name) {
+                    return Err(KernelError::Axiom(self.store.show_name(name)));
+                }
+                (name, params, ty, Kind::Axiom, None)
+            }
+            Decl::Def {
+                name,
+                params,
+                ty,
+                value,
+                hint,
+            } => {
+                let height = match hint {
+                    Hint::Opaque => 0,
+                    Hint::Regular(h) => h.saturating_add(1),
+                    Hint::Abbrev => u32::MAX,
+                };
+                (name, params, ty, Kind::Def { value, height }, Some(value))
+            }
+            Decl::Theorem {
+                name,
+                params,
+                ty,
+                value,
+            } => (name, params, ty, Kind::Theorem { value }, Some(value)),
+            Decl::Opaque {
+                name,
+                params,
+                ty,
+                value,
+            } => (name, params, ty, Kind::Opaque { value }, Some(value)),
+        };
+        self.fresh(name)?;
+        self.distinct(&params)?;
+        self.closed(name, ty)?;
+        if let Some(v) = value {
+            self.closed(name, v)?;
+        }
+        let mark = self.store.mark();
+        let checked = (|| {
+            let mut tc = Tc::new(self, params.clone());
+            let level = tc.check_type(ty)?;
+            if matches!(kind, Kind::Theorem { .. }) && !tc.env.store.level_is_zero(level) {
+                return Err(KernelError::TheoremNotProp(tc.env.store.show_name(name)));
+            }
+            if let Some(v) = value {
+                let found = tc.infer(v, false)?;
+                if !tc.is_def_eq(found, ty)? {
+                    return Err(tc.mismatch(ty, found));
+                }
+            }
+            Ok(())
+        })();
+        self.store.release(mark);
+        checked?;
+        self.insert(Const {
+            name,
+            params: params.into(),
+            ty,
+            kind,
+        });
+        Ok(())
+    }
+}

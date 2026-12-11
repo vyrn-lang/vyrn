@@ -1,0 +1,395 @@
+//! One fact per test: each rule of the logic kernel, accepted and refused.
+//! Terms are built by hand with de Bruijn indices; `#0` is the nearest binder.
+
+use vyrn_logic::{Decl, Env, ExprId, Hint, IndType, Inductive, KernelError, Level, LevelId, Name};
+
+struct T {
+    env: Env,
+    bvars: Vec<ExprId>,
+}
+
+impl T {
+    fn new() -> T {
+        T::with(Env::default())
+    }
+    fn with(mut env: Env) -> T {
+        let bvars = (0..8).map(|i| env.store.bvar(i)).collect();
+        T { env, bvars }
+    }
+    fn n(&mut self, s: &str) -> Name {
+        self.env.store.name(s)
+    }
+    fn c(&mut self, s: &str, ls: &[LevelId]) -> ExprId {
+        let n = self.n(s);
+        self.env.store.cnst(n, ls)
+    }
+    fn sort(&mut self, k: u32) -> ExprId {
+        let mut l = self.env.store.zero();
+        for _ in 0..k {
+            l = self.env.store.succ(l);
+        }
+        self.env.store.sort(l)
+    }
+    fn b(&self, i: usize) -> ExprId {
+        self.bvars[i]
+    }
+    fn app(&mut self, f: ExprId, args: &[ExprId]) -> ExprId {
+        self.env.store.apps(f, args)
+    }
+    fn pi(&mut self, d: ExprId, b: ExprId) -> ExprId {
+        self.env.store.pi(d, b)
+    }
+    fn lam(&mut self, d: ExprId, b: ExprId) -> ExprId {
+        self.env.store.lam(d, b)
+    }
+    fn u(&mut self) -> (Name, LevelId) {
+        let u = self.n("u");
+        (u, self.env.store.param(u))
+    }
+
+    /// `Nat` with `zero` and `succ`, and `Eq.{u} {a : Sort u} (x : a) : a -> Prop` with `refl`.
+    fn nat_eq(&mut self) {
+        let ty = self.sort(1);
+        let nat = self.c("Nat", &[]);
+        let succ = self.pi(nat, nat);
+        let d = Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType {
+                name: self.n("Nat"),
+                ty,
+                ctors: vec![(self.n("Nat.zero"), nat), (self.n("Nat.succ"), succ)],
+            }],
+        };
+        self.env.add(Decl::Inductive(d)).unwrap();
+        let (u, lu) = self.u();
+        let sort_u = self.env.store.sort(lu);
+        let prop = self.sort(0);
+        let eq_ty = {
+            let inner = self.pi(self.b(1), prop);
+            let mid = self.pi(self.b(0), inner);
+            self.pi(sort_u, mid)
+        };
+        let eq = self.c("Eq", &[lu]);
+        let refl_body = {
+            let (a, x) = (self.b(1), self.b(0));
+            self.app(eq, &[a, x, x])
+        };
+        let refl_ty = {
+            let mid = self.pi(self.b(0), refl_body);
+            self.pi(sort_u, mid)
+        };
+        let d = Inductive {
+            params: vec![u],
+            num_params: 2,
+            types: vec![IndType {
+                name: self.n("Eq"),
+                ty: eq_ty,
+                ctors: vec![(self.n("Eq.refl"), refl_ty)],
+            }],
+        };
+        self.env.add(Decl::Inductive(d)).unwrap();
+    }
+
+    /// `add m n` by recursion on `n`, through `Nat.rec`.
+    fn add(&mut self) {
+        let nat = self.c("Nat", &[]);
+        let one = self.env.store.succ(self.env.store.zero());
+        let rec = self.c("Nat.rec", &[one]);
+        let succ = self.c("Nat.succ", &[]);
+        let motive = self.lam(nat, nat);
+        let step = {
+            let ih = self.b(0);
+            let s = self.app(succ, &[ih]);
+            let inner = self.lam(nat, s);
+            self.lam(nat, inner)
+        };
+        let body = {
+            let (m, n) = (self.b(1), self.b(0));
+            self.app(rec, &[motive, m, step, n])
+        };
+        let value = {
+            let inner = self.lam(nat, body);
+            self.lam(nat, inner)
+        };
+        let ty = {
+            let inner = self.pi(nat, nat);
+            self.pi(nat, inner)
+        };
+        let name = self.n("add");
+        self.env
+            .add(Decl::Def {
+                name,
+                params: vec![],
+                ty,
+                value,
+                hint: Hint::Regular(1),
+            })
+            .unwrap();
+    }
+
+    fn num(&mut self, k: u32) -> ExprId {
+        let mut e = self.c("Nat.zero", &[]);
+        let succ = self.c("Nat.succ", &[]);
+        for _ in 0..k {
+            e = self.app(succ, &[e]);
+        }
+        e
+    }
+
+    /// `theorem name : Eq Nat lhs rhs := Eq.refl Nat rhs`.
+    fn by_rfl(&mut self, name: &str, lhs: ExprId, rhs: ExprId) -> Result<(), KernelError> {
+        let one = self.env.store.succ(self.env.store.zero());
+        let nat = self.c("Nat", &[]);
+        let eq = self.c("Eq", &[one]);
+        let refl = self.c("Eq.refl", &[one]);
+        let ty = self.app(eq, &[nat, lhs, rhs]);
+        let value = self.app(refl, &[nat, rhs]);
+        let name = self.n(name);
+        self.env.add(Decl::Theorem {
+            name,
+            params: vec![],
+            ty,
+            value,
+        })
+    }
+}
+
+#[test]
+fn nat_rec_has_lean_type() {
+    let mut t = T::new();
+    t.nat_eq();
+    let (_, lu) = t.u();
+    let nat = t.c("Nat", &[]);
+    let zero = t.c("Nat.zero", &[]);
+    let succ = t.c("Nat.succ", &[]);
+    let sort_u = t.env.store.sort(lu);
+    let motive_ty = t.pi(nat, sort_u);
+    let m_zero = t.app(t.b(0), &[zero]);
+    let m_succ = {
+        let goal = {
+            let n = t.b(1);
+            let sn = t.app(succ, &[n]);
+            t.app(t.b(3), &[sn])
+        };
+        let ih_ty = t.app(t.b(2), &[t.b(0)]);
+        let inner = t.pi(ih_ty, goal);
+        t.pi(nat, inner)
+    };
+    let result = t.app(t.b(3), &[t.b(0)]);
+    let expected = {
+        let r = t.pi(nat, result);
+        let r = t.pi(m_succ, r);
+        let r = t.pi(m_zero, r);
+        t.pi(motive_ty, r)
+    };
+    let rec = t.n("Nat.rec");
+    assert_eq!(t.env.get(rec).unwrap().ty, expected);
+}
+
+#[test]
+fn rfl_proves_a_computation() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add();
+    let add = t.c("add", &[]);
+    let (two, four) = (t.num(2), t.num(4));
+    let lhs = t.app(add, &[two, two]);
+    assert_eq!(t.by_rfl("two_add_two", lhs, four), Ok(()));
+}
+
+#[test]
+fn rfl_refuses_a_false_equation() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add();
+    let add = t.c("add", &[]);
+    let (two, three) = (t.num(2), t.num(3));
+    let lhs = t.app(add, &[two, two]);
+    assert!(matches!(
+        t.by_rfl("bad", lhs, three),
+        Err(KernelError::Mismatch { .. })
+    ));
+}
+
+#[test]
+fn a_negative_occurrence_is_refused() {
+    let mut t = T::new();
+    t.nat_eq();
+    let bad = t.c("Bad", &[]);
+    let nat = t.c("Nat", &[]);
+    let arrow = t.pi(bad, nat);
+    let mk = t.pi(arrow, bad);
+    let ty = t.sort(1);
+    let d = Inductive {
+        params: vec![],
+        num_params: 0,
+        types: vec![IndType {
+            name: t.n("Bad"),
+            ty,
+            ctors: vec![(t.n("Bad.mk"), mk)],
+        }],
+    };
+    let r = t.env.add(Decl::Inductive(d));
+    assert_eq!(
+        r,
+        Err(KernelError::NotPositive {
+            ctor: "Bad.mk".into(),
+            arg: 1
+        })
+    );
+    let bad = t.n("Bad");
+    assert!(t.env.get(bad).is_none(), "a refused block adds nothing");
+}
+
+#[test]
+fn a_field_above_its_universe_is_refused() {
+    let mut t = T::new();
+    let ty = t.sort(1);
+    let big = t.c("Big", &[]);
+    let mk = t.pi(ty, big);
+    let d = Inductive {
+        params: vec![],
+        num_params: 0,
+        types: vec![IndType {
+            name: t.n("Big"),
+            ty,
+            ctors: vec![(t.n("Big.mk"), mk)],
+        }],
+    };
+    assert_eq!(
+        t.env.add(Decl::Inductive(d)),
+        Err(KernelError::Universe {
+            ctor: "Big.mk".into(),
+            arg: 1
+        })
+    );
+}
+
+#[test]
+fn type_in_type_is_refused() {
+    let mut t = T::new();
+    let ty = t.sort(1);
+    let name = t.n("typeInType");
+    let r = t.env.add(Decl::Def {
+        name,
+        params: vec![],
+        ty,
+        value: ty,
+        hint: Hint::Abbrev,
+    });
+    assert!(matches!(r, Err(KernelError::Mismatch { .. })));
+}
+
+#[test]
+fn an_undeclared_universe_parameter_is_refused() {
+    let mut t = T::new();
+    let (_, lu) = t.u();
+    let ty = t.env.store.sort(lu);
+    let ty2 = t.env.store.succ(lu);
+    let ty2 = t.env.store.sort(ty2);
+    let name = t.n("s");
+    let r = t.env.add(Decl::Def {
+        name,
+        params: vec![],
+        ty: ty2,
+        value: ty,
+        hint: Hint::Abbrev,
+    });
+    assert_eq!(r, Err(KernelError::UnknownLevel("u".into())));
+}
+
+#[test]
+fn proofs_of_one_proposition_are_equal() {
+    let mut t = T::new();
+    t.nat_eq();
+    let prop = t.sort(0);
+    let two = t.c("Two", &[]);
+    let d = Inductive {
+        params: vec![],
+        num_params: 0,
+        types: vec![IndType {
+            name: t.n("Two"),
+            ty: prop,
+            ctors: vec![(t.n("Two.a"), two), (t.n("Two.b"), two)],
+        }],
+    };
+    t.env.add(Decl::Inductive(d)).unwrap();
+    let zero = t.env.store.zero();
+    let eq = t.c("Eq", &[zero]);
+    let refl = t.c("Eq.refl", &[zero]);
+    let (a, b) = (t.c("Two.a", &[]), t.c("Two.b", &[]));
+    let ty = t.app(eq, &[two, a, b]);
+    let value = t.app(refl, &[two, a]);
+    let name = t.n("irrelevant");
+    assert_eq!(
+        t.env.add(Decl::Theorem {
+            name,
+            params: vec![],
+            ty,
+            value
+        }),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_theorem_states_a_proposition() {
+    let mut t = T::new();
+    t.nat_eq();
+    let nat = t.c("Nat", &[]);
+    let zero = t.c("Nat.zero", &[]);
+    let name = t.n("notProp");
+    let r = t.env.add(Decl::Theorem {
+        name,
+        params: vec![],
+        ty: nat,
+        value: zero,
+    });
+    assert_eq!(r, Err(KernelError::TheoremNotProp("notProp".into())));
+}
+
+#[test]
+fn only_the_three_axioms_are_accepted() {
+    let mut t = T::new();
+    let prop = t.sort(0);
+    let pi = t.pi(prop, t.b(0));
+    let name = t.n("False.elim'");
+    assert_eq!(
+        t.env.add(Decl::Axiom {
+            name,
+            params: vec![],
+            ty: pi
+        }),
+        Err(KernelError::Axiom("False.elim'".into()))
+    );
+}
+
+#[test]
+fn quot_needs_eq() {
+    let mut t = T::new();
+    assert_eq!(
+        t.env.add(Decl::Quot),
+        Err(KernelError::Quot("`Eq` is not declared"))
+    );
+    t.nat_eq();
+    assert_eq!(t.env.add(Decl::Quot), Ok(()));
+}
+
+#[test]
+fn level_order_reads_imax() {
+    let mut t = T::new();
+    let (_, u) = t.u();
+    let v = t.n("v");
+    let v = t.env.store.param(v);
+    let s = &mut t.env.store;
+    let zero = s.zero();
+    let imax_u0 = s.level(Level::IMax(u, zero));
+    let imax_uv = s.level(Level::IMax(u, v));
+    let max_uv = s.level(Level::Max(u, v));
+    let su = s.succ(u);
+    assert!(s.level_eq(imax_u0, zero));
+    assert!(s.level_leq(imax_uv, max_uv));
+    assert!(!s.level_leq(max_uv, imax_uv));
+    assert!(!s.level_leq(su, u));
+}
