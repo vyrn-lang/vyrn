@@ -12,6 +12,120 @@ pub const PANIC_AT: &str = "@panicAt";
 /// caller's line ([`Function::caller_line`]): `assert(c, callerLine)`.
 pub const CALLER_LINE: &str = "callerLine";
 
+/// A name the tree and the stored rows hold. A clone shares the text, so it
+/// never allocates, and a name moves between threads.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Name(std::sync::Arc<str>);
+
+impl Name {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Name {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Name {
+        Name(s.into())
+    }
+}
+
+impl From<String> for Name {
+    fn from(s: String) -> Name {
+        Name(s.into())
+    }
+}
+
+impl From<&String> for Name {
+    fn from(s: &String) -> Name {
+        Name(s.as_str().into())
+    }
+}
+
+impl From<std::sync::Arc<str>> for Name {
+    fn from(s: std::sync::Arc<str>) -> Name {
+        Name(s)
+    }
+}
+
+impl From<Name> for String {
+    fn from(n: Name) -> String {
+        n.0.to_string()
+    }
+}
+
+impl From<&Name> for String {
+    fn from(n: &Name) -> String {
+        n.0.to_string()
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for Name {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for Name {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<Name> for str {
+    fn eq(&self, other: &Name) -> bool {
+        *self == *other.0
+    }
+}
+
+impl PartialEq<Name> for &str {
+    fn eq(&self, other: &Name) -> bool {
+        **self == *other.0
+    }
+}
+
+impl PartialEq<Name> for String {
+    fn eq(&self, other: &Name) -> bool {
+        **self == *other.0
+    }
+}
+
 /// Returns whether a call name is a `panic`, stamped or not.
 ///
 /// Both spellings stay live: the single-file `analyze` path the LSP uses never
@@ -163,7 +277,7 @@ pub enum Key {
 /// root. Every table a lookup records is module-scoped, so no block path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ScopeId {
-    pub module: Option<String>,
+    pub module: Option<Name>,
 }
 
 /// Names one protocol member: `Program::protocols[protocol].methods[member]`.
@@ -432,7 +546,7 @@ pub struct Program {
     /// program instead lets one module's `fn name` disable the builtin in every
     /// module (`examples/shadowbuiltin.vyrn`). `None` is the root module, as on
     /// [`Function::module`].
-    pub surface_shadows: std::collections::HashSet<(Option<String>, String)>,
+    pub surface_shadows: std::collections::HashSet<(Option<Name>, String)>,
     /// The logging threshold ordinal; a log call below it is dropped at compile
     /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
     pub log_level: usize,
@@ -466,7 +580,7 @@ pub struct Program {
     pub orders: crate::order::Names,
     /// The modules the manifest's `proved` key names, by module key (`None`
     /// for the root). Every check of a body in one must be proved.
-    pub proved: std::collections::BTreeSet<Option<String>>,
+    pub proved: std::collections::BTreeSet<Option<Name>>,
     /// The session of the host that analyses this program. The loader stamps
     /// the load's; a parsed program has none.
     pub session: crate::session::SessionRef,
@@ -676,7 +790,7 @@ pub struct GlobalDecl {
     pub doc: Option<String>,
     /// `None` for the root module. Globals are root-only; the field keeps
     /// diagnostics uniform.
-    pub module: Option<String>,
+    pub module: Option<Name>,
     pub line: usize,
 }
 
@@ -767,7 +881,7 @@ pub struct TypeDecl {
     /// As [`Function::export_to`].
     pub export_to: Vec<String>,
     /// `None` for the root module. Set by the loader.
-    pub module: Option<String>,
+    pub module: Option<Name>,
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
     pub base: Type,
@@ -871,7 +985,7 @@ pub struct ProtocolDecl {
     /// As [`Function::export_to`].
     pub export_to: Vec<String>,
     /// `None` for the root module. Set by the loader.
-    pub module: Option<String>,
+    pub module: Option<Name>,
     pub doc: Option<String>,
     /// Associated types, in declaration order. A method signature names one as
     /// a [`Type::Param`] that the implementing type binds.
@@ -921,7 +1035,7 @@ pub struct ContractDecl {
     /// As [`Function::export_to`].
     pub export_to: Vec<String>,
     /// `None` for the root module. Set by the loader.
-    pub module: Option<String>,
+    pub module: Option<Name>,
     pub doc: Option<String>,
     pub members: Vec<ContractMember>,
     pub line: usize,
@@ -1073,7 +1187,7 @@ pub struct ImplBlock {
     /// stored: the parser makes it equal `params[0].capability`.
     pub places: Vec<Function>,
     /// `None` for the root module.
-    pub module: Option<String>,
+    pub module: Option<Name>,
     pub line: usize,
     /// 1-based column of the `impl` keyword, in Unicode scalar values; `0` for a
     /// synthesized block. See [`crate::diagnostics`] for the convention.
@@ -1105,14 +1219,14 @@ impl ImplBlock {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
-    pub name: String,
+    pub name: Name,
     pub exported: bool,
     /// The module specifiers of `export to "a", "b"`, as written: only those
     /// modules may import the declaration. Empty when every module may, and
     /// always empty when not `exported`.
     pub export_to: Vec<String>,
     /// `None` for the root module. Set by the loader.
-    pub module: Option<String>,
+    pub module: Option<Name>,
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
     /// Bounds per type parameter: `<T: Ord>` gives `{ "T": ["Ord"] }`.
@@ -1258,7 +1372,7 @@ impl Function {
     /// Returns a function no source spells: line 0, column 0, in the root
     /// module, with no doc, type parameters or flags. A caller sets the rest
     /// with struct update.
-    pub fn synth(name: impl Into<String>, params: Vec<Param>, ret: Type, stmts: Vec<Stmt>) -> Self {
+    pub fn synth(name: impl Into<Name>, params: Vec<Param>, ret: Type, stmts: Vec<Stmt>) -> Self {
         Function {
             name: name.into(),
             exported: false,
@@ -1378,7 +1492,7 @@ impl std::fmt::Display for Binder {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
-    pub name: String,
+    pub name: Name,
     pub capability: Capability,
     pub ty: Type,
     /// 1-based line of the parameter's name, since a signature spans lines. `0`
@@ -1581,8 +1695,9 @@ pub struct TypeParam {
     pub name: String,
     pub kind: Kind,
     /// A const parameter's constant where no argument or expected type
-    /// fixes it. It may name the parameters before it.
-    pub default: Option<Norm>,
+    /// fixes it: an integer, which may name the parameters before it, a
+    /// `Bool` or a variant.
+    pub default: Option<Arg>,
     /// The refined integer type that is a const parameter's kind, as
     /// `Positive` in `N: Positive`: every constant satisfies its predicate.
     /// The parser names it with `Kind::Type`; `ctor::refine_kinds` gives
@@ -2237,7 +2352,7 @@ pub struct Spellings {
 
 impl Spellings {
     /// How a sentence in module `from` spells a declaration.
-    pub fn speech<'a>(&'a self, from: &'a Option<String>) -> Speech<'a> {
+    pub fn speech<'a>(&'a self, from: Option<&'a str>) -> Speech<'a> {
         Speech {
             table: self,
             from,
@@ -2318,7 +2433,7 @@ impl Spellings {
 /// module imports it by (`Cfg from "./lib/cfg"`), else its module key.
 pub struct Speech<'a> {
     table: &'a Spellings,
-    from: &'a Option<String>,
+    from: Option<&'a str>,
     qualified: Vec<String>,
 }
 
@@ -2343,9 +2458,9 @@ impl<'a> Speech<'a> {
     /// The declaration `linked` as this sentence spells it.
     pub fn name(&self, linked: &str) -> String {
         let written = self.table.written(linked);
-        let from = self.from.as_ref().unwrap_or(&self.table.root);
+        let from = self.from.unwrap_or(&self.table.root);
         match self.table.decls.get(linked) {
-            Some((_, m)) if m != from && self.qualified.iter().any(|q| q == linked) => {
+            Some((_, m)) if m.as_str() != from && self.qualified.iter().any(|q| q == linked) => {
                 format!("{written} from \"{}\"", self.table.import_path(from, m))
             }
             _ => written.to_string(),
@@ -2984,7 +3099,7 @@ impl Block {
 impl Param {
     /// Returns a `read` parameter no source token spells: line 0, column 0, no
     /// id yet. A caller sets another capability with struct update.
-    pub fn synth(name: impl Into<String>, ty: Type) -> Self {
+    pub fn synth(name: impl Into<Name>, ty: Type) -> Self {
         Param {
             id: Id::NEW,
             name: name.into(),
@@ -3052,8 +3167,8 @@ impl Program {
     /// in id order: a function's or projection's own, `test@i`, `bench@i`,
     /// `global@i` and `type@i`.
     pub fn source_names(&self) -> Vec<String> {
-        let own = self.functions.iter().map(|f| f.name.clone());
-        let places = crate::project::all(self).map(|(_, f)| f.name.clone());
+        let own = self.functions.iter().map(|f| f.name.to_string());
+        let places = crate::project::all(self).map(|(_, f)| f.name.to_string());
         let nth = |kind: &'static str, n: usize| (0..n).map(move |i| format!("{kind}@{i}"));
         (own.chain(places))
             .chain(nth("test", self.tests.len()))
@@ -3690,7 +3805,7 @@ pub fn names_any(b: &Block, params: &[Param], names: &std::collections::HashSet<
     let mut v = Names(names, false);
     ast_block(
         b,
-        &mut params.iter().map(|p| p.name.clone()).collect(),
+        &mut params.iter().map(|p| p.name.to_string()).collect(),
         &mut v,
     );
     v.1

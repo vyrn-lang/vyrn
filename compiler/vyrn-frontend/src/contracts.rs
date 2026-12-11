@@ -682,11 +682,11 @@ pub fn contract_fixes(view: &ContractView, module_source: &str) -> Vec<ContractF
             continue;
         };
         let (col, end_col) = cols
-            .get(&(f.line, f.name.clone()))
+            .get(&(f.line, f.name.to_string()))
             .copied()
             .unwrap_or((0, 0));
         out.push(ContractFix {
-            from: f.name.clone(),
+            from: f.name.to_string(),
             to: near,
             line: f.line,
             col,

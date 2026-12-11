@@ -1763,7 +1763,7 @@ impl<'a> Judge<'a> {
     /// call of it learns an opaque atom.
     fn answers(&self, g: usize) -> bool {
         let f = &self.facts.program.functions[g];
-        self.facts.named.contains(&f.name)
+        self.facts.named.iter().any(|n| *n == f.name)
             && matches!(f.ret, Type::Bool)
             && f.params.iter().all(|p| p.capability == Capability::Read)
     }
@@ -1794,7 +1794,7 @@ impl<'a> Judge<'a> {
         let Some(types) = types else { return };
         let o = Opaque {
             neg: false,
-            head: Head::Call(f.name.clone(), types),
+            head: Head::Call(f.name.to_string(), types),
             args,
         };
         let o = self.typed(&o, &[]);

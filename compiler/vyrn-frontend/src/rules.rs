@@ -46,7 +46,7 @@ macro_rules! rules {
             /// Renders the sentence by linked names, then one fix line per way
             /// out.
             pub fn render(&self) -> String {
-                self.render_in(&Spellings::default().speech(&None))
+                self.render_in(&Spellings::default().speech(None))
             }
 
             /// Renders the sentence as `speech` spells it, then one fix line
@@ -133,7 +133,8 @@ text_holes!(
     crate::consteval::ConstVal,
     crate::artifacts::Target,
     crate::ast::Intrinsic,
-    crate::ast::Kind
+    crate::ast::Kind,
+    crate::ast::Name
 );
 
 impl<T: IntoHole + ?Sized> IntoHole for &T {
@@ -396,8 +397,6 @@ rules! {
     ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
     KindNotInteger { tp, kind }
         "`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause";
-    ConstVariantValue { name }
-        "`{name}` is a variant constant, and a body reads only an integer or `Bool` constant";
     ConstUnequal { want, got }
         "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
     ConstOnlyUnderArithmetic { tp, name }

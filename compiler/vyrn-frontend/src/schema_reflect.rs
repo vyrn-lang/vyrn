@@ -46,14 +46,14 @@ use crate::sums::none;
 /// 0, as in [`crate::symbols::Symbol`].
 #[derive(Default)]
 pub struct Origins {
-    files: HashMap<Option<String>, String>,
-    cols: HashMap<Option<String>, HashMap<(usize, String), usize>>,
+    files: HashMap<Option<Name>, String>,
+    cols: HashMap<Option<Name>, HashMap<(usize, String), usize>>,
 }
 
 impl Origins {
     /// Indexes `sources`: module key (`None` for the root), file name and source
     /// text.
-    pub fn new<'a>(sources: impl IntoIterator<Item = (Option<String>, &'a str, &'a str)>) -> Self {
+    pub fn new<'a>(sources: impl IntoIterator<Item = (Option<Name>, &'a str, &'a str)>) -> Self {
         let mut out = Origins::default();
         for (key, file, src) in sources {
             out.files.insert(key.clone(), file.to_string());
@@ -71,7 +71,7 @@ impl Origins {
     }
 
     /// Returns the `Origin` literal for `name`, declared on `line` of `module`.
-    fn lit(&self, module: &Option<String>, name: &str, line: usize) -> Expr {
+    fn lit(&self, module: &Option<Name>, name: &str, line: usize) -> Expr {
         let col = self
             .cols
             .get(module)
@@ -83,12 +83,12 @@ impl Origins {
 
     /// Returns the `Origin` literal for `name`, written at `line` and `col` of
     /// `module`.
-    fn at(&self, module: &Option<String>, name: &str, line: usize, col: usize) -> Expr {
+    fn at(&self, module: &Option<Name>, name: &str, line: usize, col: usize) -> Expr {
         let file = self
             .files
             .get(module)
             .cloned()
-            .or_else(|| module.clone())
+            .or_else(|| module.as_ref().map(Name::to_string))
             .unwrap_or_default();
         struct_lit(
             "Origin",
@@ -164,7 +164,7 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
 /// `Code`.
 pub fn module_lit(
     program: &Program,
-    specifiers: &HashMap<Option<String>, String>,
+    specifiers: &HashMap<Option<Name>, String>,
     origins: &Origins,
     kind: Reflect,
 ) -> Expr {
@@ -336,7 +336,7 @@ pub fn contract_info_lit(c: &ContractDecl) -> Expr {
         "ContractInfo",
         vec![
             ("name", Expr::str(c.name.clone())),
-            ("module", Expr::str(c.module.clone().unwrap_or_default())),
+            ("module", Expr::str(c.module.as_deref().unwrap_or_default())),
             ("doc", opt_str(c.doc.as_deref())),
             ("open", Expr::Bool(c.open_rule().is_some(), Id::NEW)),
             ("members", array_lit(members)),
@@ -435,11 +435,11 @@ fn annotation_lit(
     a: &Annotation,
     decl: Option<&TypeDecl>,
     name: &str,
-    specifiers: &HashMap<Option<String>, String>,
+    specifiers: &HashMap<Option<Name>, String>,
     origins: &Origins,
 ) -> Expr {
     let home = match &a.generator {
-        Some(g) => Some(Some(g.module.clone())),
+        Some(g) => Some(Some(g.module.as_str().into())),
         None => decl.map(|d| d.module.clone()),
     };
     let module = home.and_then(|m| specifiers.get(&m)).cloned();
@@ -484,7 +484,7 @@ fn annotation_lit(
 pub fn annotated_lit(
     t: &TypeDecl,
     types: &HashMap<String, TypeDecl>,
-    specifiers: &HashMap<Option<String>, String>,
+    specifiers: &HashMap<Option<Name>, String>,
     origins: &Origins,
 ) -> (Expr, Expr) {
     let info = |d: &TypeDecl| {
@@ -1355,7 +1355,7 @@ mod tests {
         let resolver = crate::loader::MapResolver(map.clone());
         let program = crate::loader::load(&map[root], root, &Default::default(), &resolver, None)
             .expect("link");
-        let mut specs: HashMap<Option<String>, String> = HashMap::new();
+        let mut specs: HashMap<Option<Name>, String> = HashMap::new();
         specs.insert(None, format!("./{root}"));
         for t in &program.type_decls {
             if let Some(k) = &t.module {
@@ -1364,12 +1364,12 @@ mod tests {
                     .or_insert_with(|| format!("./{}", k.strip_suffix(".vyrn").unwrap_or(k)));
             }
         }
-        let mut srcs: Vec<(Option<String>, &str, &str)> = Vec::new();
+        let mut srcs: Vec<(Option<Name>, &str, &str)> = Vec::new();
         for (k, v) in files {
             let key = if *k == root {
                 None
             } else {
-                Some(k.to_string())
+                Some(Name::from(*k))
             };
             srcs.push((key, k, v));
         }

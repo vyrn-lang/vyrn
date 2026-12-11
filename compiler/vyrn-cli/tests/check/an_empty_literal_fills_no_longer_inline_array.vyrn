@@ -1,0 +1,5 @@
+// `[]` is an `Array<T, 0>`, so it fills no `Array<T, 3>`.
+fn main() -> Int64 {
+    let a: Array<Int64, 3> = []
+    return a.length
+}

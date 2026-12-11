@@ -7,7 +7,7 @@
 //! ownership passes and the lowering key side tables by node.
 
 use crate::ast::{
-    At, Block, Expr, Function, Id, ImplBlock, NodeId, Numbering, Program, Step, Stmt, Type,
+    At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt, Type,
     TypeDecl,
 };
 use crate::types::Impls;
@@ -579,11 +579,11 @@ fn substituted(
         // A use under a lambda or a loop runs once per call or turn, so only an
         // eager use outside both counts as exactly once.
         if uses == 1 && count_uses(&body, &p.name, false) == 1 && !is_under_loop(&body, &p.name) {
-            map.insert(p.name.clone(), a.clone());
+            map.insert(p.name.to_string(), a.clone());
         } else {
             let tmp = format!("@p{tag}.{}", p.name);
             prologue.push(Stmt::let_(tmp.clone(), a.clone(), line));
-            map.insert(p.name.clone(), Expr::var(tmp, line));
+            map.insert(p.name.to_string(), Expr::var(tmp, line));
         }
     }
     subst_block(&mut body, &map);
@@ -984,7 +984,7 @@ pub fn place_names(program: &Program) -> HashSet<String> {
     let fns: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
     (all(program).map(|(_, f)| &f.name))
         .filter(|n| !fns.contains(n.as_str()))
-        .cloned()
+        .map(Name::to_string)
         .collect()
 }
 

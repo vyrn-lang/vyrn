@@ -1,0 +1,21 @@
+// A Bool or variant parameter of a type may take a default, which trails.
+type Endian = enum { Little, Big }
+
+type Flag<T, B: Bool = false> = { n: T }
+
+type Codec<T, E: Endian = Big> = { n: T }
+
+fn on<B: Bool>(f: Flag<Int64, B>) -> Int64 {
+    if B {
+        return f.n
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let f: Flag<Int64> = Flag { n: 1 }
+    let g: Flag<Int64, true> = Flag { n: 2 }
+    let c: Codec<Int64> = Codec { n: 3 }
+    let d: Codec<Int64, Big> = c
+    return on(f) * 100 + on(g) * 10 + d.n
+}
