@@ -1372,16 +1372,16 @@ fn seeded<'a>(
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
             let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
                 .unwrap_or_default();
-            let promises: Vec<(Name, Promise)> = (atoms.iter())
+            let promises: Vec<(Name, Promise)> = (atoms.into_iter())
                 .map(|(k, atoms)| {
                     let promise = Promise {
-                        line: f.params[*k].line,
-                        atoms: atoms.iter().filter_map(|a| a.with(&param)).collect(),
+                        line: f.params[k].line,
+                        atoms: atoms.into_iter().filter_map(|a| a.with(&param)).collect(),
                         facts: Vec::new(),
                         opaque: Vec::new(),
-                        says: vyrn_frontend::trap::clause(&f.name, &f.params[*k].name).into(),
+                        says: vyrn_frontend::trap::clause(&f.name, &f.params[k].name).into(),
                     };
-                    (params[*k], promise)
+                    (params[k], promise)
                 })
                 .collect();
             // A record whose rule no build checks holds it wherever a body
@@ -1400,7 +1400,7 @@ fn seeded<'a>(
                 atoms.into_iter().flatten().filter_map(move |a| a.with(&at))
             }));
             b.body.assumes = assumed;
-            b.body.promises.extend(promises);
+            b.body.promises = promises;
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
             if f.ret_clause.is_some() {
