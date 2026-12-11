@@ -3145,7 +3145,13 @@ fn lower_body(
             (has(Extern) || stores, has(Extern) || has(ModuleState))
         }
     };
-    let mut copy_out: Vec<(u32, Place, Repr, Type)> = Vec::new();
+    // The fourth part: the caller's value is released before the copy-out stores over it.
+    let deep_in = |t: &Type| {
+        touches
+            && cx.resolve(t) != Type::Str
+            && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
+    };
+    let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
     // A waiting frame takes its parameters in on its first call only; a later one restores them.
     if resume.is_some() {
         let frame = params.len() as u32 - 1;
@@ -3179,12 +3185,19 @@ fn lower_body(
                     let own = b.local(*v);
                     b.ins(&Instruction::LocalGet(local));
                     b.ins(&cx.load(&p.ty, 0));
+                    // A word that owns heap names the caller's block, which a growth
+                    // frees; a callee that reads module state reads the caller's value
+                    // whole, so it gets a copy of its own.
+                    if deep_in(&p.ty) {
+                        cx_fn.copy_stack(m, &mut b, &p.ty, f.line)?;
+                    }
                     b.ins(&Instruction::LocalSet(own));
                     Place::Local(own)
                 }
                 Repr::Unit => return unsupported("a `modify` parameter of Unit", f.line),
             };
-            copy_out.push((local, place, r.clone(), p.ty.clone()));
+            let deep = matches!(r, Repr::Scalar(_)) && deep_in(&p.ty);
+            copy_out.push((local, place, r.clone(), p.ty.clone(), deep));
             place
         } else {
             match &r {
@@ -3285,7 +3298,19 @@ fn lower_body(
 
     // The `modify` copy-out, once, at the one exit. Stack-neutral, so a scalar result on the
     // stack survives it.
-    for (arg, place, r, ty) in &copy_out {
+    for (arg, place, r, ty, deep) in &copy_out {
+        let rel = if *deep {
+            cx_fn.rel_for(ty, f.line)?
+        } else {
+            None
+        };
+        if let Some(rel) = rel {
+            let old = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(*arg));
+            b.ins(&cx.load(ty, 0));
+            b.ins(&Instruction::LocalSet(old));
+            cx_fn.emit_rel(m, &mut b, Place::Local(old), &rel, f.line)?;
+        }
         match (place, r) {
             (Place::Local(own), _) => {
                 b.ins(&Instruction::LocalGet(*arg));
@@ -4679,6 +4704,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(p))
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
+            }
+            // An `Array` is the word's low half, released where it lies.
+            Word::Ext(ValType::I32) => {
+                let p = self.addr_local(b, Place::Local(a), off);
+                self.rel_at(m, b, p, pty, line)
             }
             _ => Ok(()),
         }
@@ -8948,6 +8978,12 @@ impl<'p> Fn_<'_, 'p> {
                                 b.ins(&Instruction::LocalSet(p));
                                 self.hold_at(m, b, p, pty, line)?;
                             }
+                            Word::Ext(ValType::I32)
+                                if self.cx.resolved(pty).array_of().is_some() =>
+                            {
+                                let p = self.addr_local(b, Place::Local(a), off);
+                                self.hold_at(m, b, p, pty, line)?;
+                            }
                             Word::Ext(ValType::I32) => {
                                 load_wrapped(b, a, off);
                                 self.hold_handle(b, line)?;
@@ -9203,6 +9239,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I64ExtendI32U);
                 b.ins(&Instruction::I64Store(at(off)));
                 Ok(())
+            }
+            // An `Array` is the word's low half, copied where it lies.
+            Word::Ext(ValType::I32) => {
+                let p = self.addr_local(b, Place::Local(a), off);
+                self.copy_at(m, b, p, pty, line)
             }
             _ => Ok(()),
         }

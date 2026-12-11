@@ -76,20 +76,20 @@ fn a_field_write_into_a_heapless_element_is_one_store_and_no_copy() {
         0,
         "the element was copied out or back around one field store:\n{body}"
     );
-    // `y` is at offset 8, which the store carries instead of an `i32.add`.
+    // `y` is at offset 8 of an element 16 bytes past the block, which the store carries.
     assert!(
-        body.contains("f64.store offset=8"),
+        body.contains("f64.store offset=24"),
         "the field store does not fold its offset:\n{body}"
     );
 }
 
-/// How many header reads `body` holds: an `i32.load` of the header's pointer
-/// from an address in a local.
-fn word_loads(body: &str) -> usize {
+/// How many header reads `body` holds: an `i64.load` of an array's length
+/// from the block address in a local.
+fn len_loads(body: &str) -> usize {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
     lines
         .windows(2)
-        .filter(|w| w[0].starts_with("local.get") && w[1].starts_with("i32.load"))
+        .filter(|w| w[0].starts_with("local.get") && w[1] == "i64.load")
         .count()
 }
 
@@ -113,7 +113,7 @@ fn a_loop_that_only_reads_an_array_loads_its_header_once() {
         MARK,
     );
     assert_eq!(
-        word_loads(&body),
+        len_loads(&body),
         1,
         "the header is reloaded inside the loop:\n{body}"
     );
@@ -148,7 +148,7 @@ import { print } from \"std/io\"\n",
         MARK,
     );
     assert_eq!(
-        word_loads(&body),
+        len_loads(&body),
         1,
         "the reads reload the header inside the loop:
 {body}"
@@ -176,7 +176,7 @@ fn a_loop_that_grows_the_array_it_indexes_reloads_the_header() {
         MARK,
     );
     assert!(
-        word_loads(&body) >= 2,
+        len_loads(&body) >= 2,
         "a loop that pushes into the array must reload its header at each \
          access:\n{body}"
     );
@@ -208,15 +208,17 @@ fn a_field_write_into_an_element_that_holds_heap_is_one_store() {
     );
 }
 
-/// The bytes `body`'s prologue claims from the shadow stack: the `i32.const`
-/// between `global.get 0` and `i32.sub`. Zero for a body with no frame.
+/// The bytes `body`'s prologue claims from the shadow stack for its slots: the
+/// `i32.const` between `global.get 0` and `i32.sub`, less the zero page every
+/// slot starts past (`vyrn_codegen::wasm::ZERO_PAGE`). Zero for a body with no
+/// frame.
 fn frame_of(body: &str) -> u32 {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
     lines
         .windows(3)
         .find(|w| w[0] == "global.get 0" && w[2] == "i32.sub")
         .and_then(|w| w[1].strip_prefix("i32.const "))
-        .map(|n| n.parse().expect("a frame size"))
+        .map(|n| n.parse::<u32>().expect("a frame size") - vyrn_codegen::wasm::ZERO_PAGE)
         .unwrap_or(0)
 }
 

@@ -1517,9 +1517,10 @@ mod tests {
             // params 0, the frame base 1, the pre-declared local 2, then ours.
             assert_eq!(b.local(ValType::I64), 3);
             assert_eq!(b.local(ValType::I32), 4);
-            assert_eq!(b.alloc(4, 4), 0);
-            assert_eq!(b.alloc(8, 8), 8);
-            assert_eq!(b.alloc(1, 1), 16);
+            // Slots start past the zero page.
+            assert_eq!(b.alloc(4, 4), ZERO_PAGE);
+            assert_eq!(b.alloc(8, 8), ZERO_PAGE + 8);
+            assert_eq!(b.alloc(1, 1), ZERO_PAGE + 16);
         });
     }
 

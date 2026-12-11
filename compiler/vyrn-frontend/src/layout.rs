@@ -544,7 +544,7 @@ mod tests {
         let fields: Vec<&str> = (src.split("At(").skip(1))
             .filter_map(|s| s.split_once(", \"")?.1.split_once('"').map(|(f, _)| f))
             .collect();
-        assert!(fields.len() > 80, "{} literals", fields.len());
+        assert!(fields.len() > 60, "{} literals", fields.len());
         for f in fields {
             assert!(header_part(f).is_some(), "`{f}` names no header field");
         }
@@ -585,8 +585,8 @@ mod tests {
             (Type::option(Type::Int), 16, 8, &[0, 8]),
             (Type::result(Type::Int, Type::Str), 16, 8, &[0, 8]),
             (Type::option(fn0()), 24, 8, &[0, 8, 16]),
-            // A 4-byte hole after the data pointer.
-            (Type::array(Type::Str), 24, 8, &[0, 8, 16]),
+            // One word: the address of its block.
+            (Type::array(Type::Str), 4, 4, &[]),
             (Type::stream(Type::Int), 48, 8, &[0, 8, 16, 24, 32, 40]),
             // The trailing index pointer pads the size to 32, not 28.
             (Type::map(Type::Str, Type::Int), 32, 8, &[0, 4, 8, 16, 24]),
