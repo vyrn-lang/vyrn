@@ -100,5 +100,14 @@ exclude = [
 # regardless of which linker runs.
 debug = "line-tables-only"
 
+# The compiler asks the logic kernel to evaluate a term for each new
+# certificate the prover writes, about 1 ms each in a release build; a debug
+# build compiles the kernel and its big integers optimized.
+[profile.dev.package.vyrn-logic]
+opt-level = 3
+
+[profile.dev.package.num-bigint]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
