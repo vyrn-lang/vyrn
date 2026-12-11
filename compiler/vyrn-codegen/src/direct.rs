@@ -4170,17 +4170,18 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             // The walk needs an address; an aggregate in a local is its address, and a
-            // scalar in one is spilled to a slot.
+            // scalar in one is spilled to 8 static bytes of this site's own. The walk reads
+            // the word before it calls anything, so a recursion through the site is safe. A
+            // frame slot taken here overlapped a live `blackBox` map in langbench's lookup miss.
             Rel::Deep(ty, holes) => {
                 let a = match (p, self.cx.repr(ty, line)?) {
                     (Place::Local(l), Repr::Scalar(_)) => {
-                        let off = b.alloc(8, 8);
-                        b.slot(off);
-                        b.ins(&Instruction::LocalGet(l));
-                        b.ins(&self.cx.store(ty, 0));
+                        let spill = m.reserve(8, 8);
+                        b.hole(spill.0)
+                            .ins(&Instruction::LocalGet(l))
+                            .ins(&self.cx.store(ty, 0));
                         let a = b.local(ValType::I32);
-                        b.slot(off);
-                        b.ins(&Instruction::LocalSet(a));
+                        b.hole(spill.0).ins(&Instruction::LocalSet(a));
                         a
                     }
                     _ => self.addr_local(b, p, 0),
@@ -11970,7 +11971,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         match self.core_place(*x) {
                             // An `Array`'s rebuild leaves the block that holds it: the
                             // write-back of the in-out receiver.
-                            Some((place, _)) if self.cx.resolve(&ty).array_of().is_some() => {
+                            Some((place, _)) if self.cx.resolved(&ty).array_of().is_some() => {
                                 self.put_place(b, place, &ty, line)?;
                             }
                             _ => {
@@ -15152,9 +15153,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         // An `Array` is a word its parent reads from a local, like any scalar part.
         // A literal a `@list` row takes is made at the array type.
+        let made = (self.core_lists().iter())
+            .find(|(l, _)| l == t)
+            .map_or(*t, |&(_, a)| a);
         if self
             .cx
-            .resolve(&self.core_made_ty(*t))
+            .resolved(&body.names[made.index()].ty)
             .array_of()
             .is_some()
         {
@@ -15583,7 +15587,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
-        if self.cx.resolve(ty).array_of().is_some() {
+        if self.cx.resolved(ty).array_of().is_some() {
             return self.core_val(m, b, &Val::Name(n), ty, line);
         }
         self.core_addr_of(b, n, line)
