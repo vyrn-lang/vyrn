@@ -8,9 +8,11 @@
 //! names a protocol, each function's line starts `    fn ` or
 //! `    intrinsic fn `, and its `}` stands alone on a line. A protocol's
 //! member is a home function of `std/arrays` alone: `xs.map(f)` links it,
-//! and it holds the impls of every container a literal builds. A `Stream`
-//! comes from `std/stream`, which its builder already linked; listing its
-//! members would link that module, and its state, on every `.map`.
+//! and it holds the impls of every container a literal builds. Another
+//! home's protocol member (`Stream`'s `map`) is a row of
+//! `prelude::TYPE_HOME_BUILT_FNS`: it links its home only in a program that
+//! also calls a builtin building the type (`fromArray`), so no other `.map`
+//! program carries that module's state.
 //! An intrinsic is no home function: no program links it.
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
@@ -26,6 +28,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let mut rows = Vec::new();
     let mut fns = Vec::new();
+    let mut built = Vec::new();
     let mut sources = Vec::new();
     for entry in std::fs::read_dir(&std_dir).expect("the std tree beside the compiler") {
         let path = entry.expect("a std entry").path();
@@ -76,11 +79,17 @@ fn main() {
         }
         if !homes.is_empty() {
             // A protocol member that `std/arrays` writes for a type of
-            // another home links no other module.
-            let own = own
-                .into_iter()
-                .filter(|(ty, protocol, _)| !protocol || stem == "arrays" && homes.contains(ty));
-            fns.extend(own.map(|(ty, _, name)| format!("    (\"{ty}\", \"{name}\"),\n")));
+            // another home links no other module. Another home's protocol
+            // member links it only where a builtin builds its type.
+            for (ty, protocol, name) in own {
+                let row = format!("    (\"{ty}\", \"{name}\"),\n");
+                match (protocol, homes.contains(&ty)) {
+                    (false, _) => fns.push(row),
+                    (true, true) if stem == "arrays" => fns.push(row),
+                    (true, true) => built.push(row),
+                    (true, false) => {}
+                }
+            }
             if intrinsic {
                 sources.push(path.display().to_string());
             }
@@ -95,6 +104,8 @@ fn main() {
     };
     write("type_homes.rs", &rows);
     write("type_home_fns.rs", &fns);
+    built.sort();
+    write("type_home_built_fns.rs", &built);
     sources.sort();
     let sources: Vec<String> = (sources.iter())
         .map(|path| {

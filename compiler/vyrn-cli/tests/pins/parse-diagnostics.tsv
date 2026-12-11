@@ -187,7 +187,7 @@ compiler/vyrn-cli/tests/check/a_module_exporting_an_enum_and_a_record.vyrn	0	cbf
 compiler/vyrn-cli/tests/check/a_module_exporting_pick.vyrn	0	cbf29ce484222325	20	17	0846a18bac8bf08c
 compiler/vyrn-cli/tests/check/a_module_state_initializer_cannot_wait.vyrn	0	cbf29ce484222325	20	17	b364954eaba7c2c5
 compiler/vyrn-cli/tests/check/a_module_that_declares_a_point.vyrn	0	cbf29ce484222325	20	18	08f5837383777c32
-compiler/vyrn-cli/tests/check/a_module_that_doubles_a_stream.vyrn	0	cbf29ce484222325	20	18	e3a4e0b496df74da
+compiler/vyrn-cli/tests/check/a_module_that_doubles_a_stream.vyrn	0	cbf29ce484222325	20	18	85096aea02cf7de8
 compiler/vyrn-cli/tests/check/a_module_that_doubles_an_array.vyrn	0	cbf29ce484222325	20	16	97e5a578951c54fe
 compiler/vyrn-cli/tests/check/a_module_that_only_exports_a_contract_is_a_library.vyrn	0	cbf29ce484222325	20	19	a11f467f003da61d
 compiler/vyrn-cli/tests/check/a_module_that_refuses_its_own_global.vyrn	0	cbf29ce484222325	20	19	ef6734ee4ba1c1db
@@ -1215,7 +1215,7 @@ compiler/vyrn-cli/tests/shapes/a-store-reads-its-index-before-its-value.vyrn	0	c
 compiler/vyrn-cli/tests/shapes/a-store-through-a-user-container-below-the-root.vyrn	0	cbf29ce484222325	20	18	fd4de80d570708a4
 compiler/vyrn-cli/tests/shapes/a-stored-function-value-passed-to-a-higher-order-function.vyrn	0	cbf29ce484222325	20	19	2a30d92b262a992e
 compiler/vyrn-cli/tests/shapes/a-stored-lambda-that-returns-an-option-of-a-named-record.vyrn	0	cbf29ce484222325	20	19	bf0f514042042ddb
-compiler/vyrn-cli/tests/shapes/a-stream-a-producer-builds-in-a-slot-of-its-own.vyrn	0	cbf29ce484222325	20	17	31d99a739526002f
+compiler/vyrn-cli/tests/shapes/a-stream-a-producer-builds-in-a-slot-of-its-own.vyrn	0	cbf29ce484222325	20	19	b5b45b46995c2134
 compiler/vyrn-cli/tests/shapes/a-stream-boxed-answers-its-address.vyrn	0	cbf29ce484222325	20	16	0881459c89768847
 compiler/vyrn-cli/tests/shapes/a-stream-handed-to-a-function-that-returns-it.vyrn	0	cbf29ce484222325	20	18	40107091899d7835
 compiler/vyrn-cli/tests/shapes/a-string-accumulator-seeded-stored-into-and-borrowed.vyrn	0	cbf29ce484222325	20	17	044ba6ef94315351

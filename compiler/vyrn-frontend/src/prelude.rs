@@ -407,6 +407,12 @@ pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/typ
 /// key, name)`, sorted: a dot call that spells the name links the home.
 pub static TYPE_HOME_FNS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_home_fns.rs"));
 
+/// Each member of a protocol impl a [`TYPE_HOMES`] module other than
+/// `std/arrays` writes for its own type, as `(type key, name)`, sorted: a dot
+/// call that spells the name links the home where a builtin builds the type.
+pub static TYPE_HOME_BUILT_FNS: &[(&str, &str)] =
+    include!(concat!(env!("OUT_DIR"), "/type_home_built_fns.rs"));
+
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
         .insert(tp.to_string(), vec![bound.to_string()]);
@@ -2068,7 +2074,7 @@ mod tests {
             .map(|(t, spec)| (t.to_string(), spec.to_string()))
             .collect();
         assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
-        let mut fresh = Vec::new();
+        let (mut fresh, mut built) = (Vec::new(), Vec::new());
         for (stem, program) in std_modules() {
             if TYPE_HOMES
                 .iter()
@@ -2080,18 +2086,35 @@ mod tests {
                 fresh.extend(owned.map(|(t, f)| (t.to_string(), f.to_string())));
                 for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
                     let key = crate::types::type_key(&imp.ty).expect("an impl head has a key");
-                    let home = |(t, s): &&(&str, &str)| *t == key && *s == "std/arrays";
-                    if stem == "arrays" && TYPE_HOMES.iter().any(|h| home(&h)) {
-                        fresh.extend(imp.methods.iter().map(|m| (key.clone(), m.name.clone())));
+                    let spec = format!("std/{stem}");
+                    if !TYPE_HOMES.iter().any(|(t, s)| *t == key && *s == spec) {
+                        continue;
+                    }
+                    let rows = imp.methods.iter().map(|m| (key.clone(), m.name.clone()));
+                    match stem.as_str() {
+                        "arrays" => fresh.extend(rows),
+                        _ => built.extend(rows),
                     }
                 }
             }
         }
         fresh.sort();
-        let built: Vec<(String, String)> = (TYPE_HOME_FNS.iter())
-            .map(|(t, f)| (t.to_string(), f.to_string()))
-            .collect();
-        assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
+        built.sort();
+        let rows = |t: &[(&str, &str)]| -> Vec<(String, String)> {
+            t.iter()
+                .map(|(t, f)| (t.to_string(), f.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            rows(TYPE_HOME_FNS),
+            fresh,
+            "touch vyrn-frontend/build.rs to rerun it"
+        );
+        assert_eq!(
+            rows(TYPE_HOME_BUILT_FNS),
+            built,
+            "touch vyrn-frontend/build.rs to rerun it"
+        );
     }
 
     /// [`BUILT_IN`] is each impl of std whose members are intrinsic: a

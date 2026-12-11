@@ -656,7 +656,7 @@ fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
 - `F<_>: Mappable + Zip` names every protocol a body needs; one protocol does not imply another.
 - The prelude declares six constructor protocols, so every `xs.map(f)` resolves without an import: `Mappable` (`map`), `Filterable` (`filter`), `Foldable` (`fold`), `Zip` (`wrap`, `zipWith`), `Chain` (`andThen`) and `Traverse` (`traverse<G<_>: Zip, A, B>`, which maps into `G` and turns the result inside out). std implements them for `Array`, `SmallArray`, `Map`, `Stream`, `Option`, `Result` and `Validation` (`docs/std.md` lists which). `Validation` is `Zip` and not `Chain`, so `fields.traverse(parseField)` into it gathers every `Issue`.
 - An array literal is the growable array where it stands as a receiver or against an unsolved constructor: `[1, 2].map(f)` and `double([1, 2])` bind `Array<_>`. A bound inline array implements none of these protocols, as it has no `Array` method.
-- A stream maps through `std/stream`, which a program links by importing from it: the stream builtins `fromArray` and `fromStep` link no module.
+- `s.map(f)` on a stream links `std/stream` in a program that calls `fromArray` or `fromStep`; a module that only receives a stream imports from `std/stream`.
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 

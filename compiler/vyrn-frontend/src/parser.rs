@@ -133,11 +133,15 @@ impl Skimmed {
     }
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
-    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it
-    /// spells after a `.`, as a dot call or a `T.f` call does.
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
+    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it spells after a `.`, as a
+    /// dot call or a `T.f` call does.
     pub fn idents(&self) -> HashSet<String> {
         let tokens = (self.bodies.iter()).flat_map(|(_, _, range, _)| &self.tokens[range.clone()]);
-        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
+        let homes = crate::prelude::TYPE_HOME_FNS
+            .iter()
+            .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
+        let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
         let mut dot = false;
         let mut out = HashSet::new();
         let mut buf = String::new();

@@ -1,5 +1,6 @@
 // Maps a stream through its `Mappable` impl; a sibling module maps an array.
-// The import links `std/stream`, which holds that impl.
+// The module builds no stream, so the import links `std/stream`, which
+// holds that impl.
 import { take } from "std/stream"
 
 fn twice(x: Int64) -> Int64 {

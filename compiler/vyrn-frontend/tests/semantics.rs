@@ -1078,8 +1078,7 @@ fn releasing_a_chain_closes_one_stream_per_link() {
     // traps and a missed one leaves the count short: 10 000 cycles, four closes each,
     // and `closed` counts the producer's own closing call.
     let src = format!(
-        "import {{ take }} from \"std/stream\" \
-             let mut cur = 0 \
+        "let mut cur = 0 \
              let mut closed = 0 \
              fn tick(sl: Int64, gn: Int64, cl: Bool) -> Option<Int64> {{ \
              if cl {{ closed = closed + 1 return None }} \

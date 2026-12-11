@@ -7629,9 +7629,41 @@ fn link(
 
 /// The [`crate::prelude::TYPE_HOMES`] type names `modules` write as the head of a
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
-/// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]).
+/// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A home's
+/// protocol member ([`crate::prelude::TYPE_HOME_BUILT_FNS`]) links it only
+/// where some module also calls a builtin that builds its type.
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
+    // The homes some builtin call builds a value of, and those whose
+    // protocol member a dot call spells.
+    let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
+    let mut note = |name: &str, dot: bool| {
+        let (set, t) = match dot {
+            true => {
+                let rows = crate::prelude::TYPE_HOME_BUILT_FNS.iter();
+                let Some((t, _)) = rows.into_iter().find(|(_, f)| *f == name) else {
+                    return;
+                };
+                (&mut dotted_impl, *t)
+            }
+            false => {
+                // Only a container a builtin builds has a home of this kind.
+                let Some(Type::App(Head::Intrinsic(k), _)) =
+                    crate::prelude::signature(name).map(|f| &f.ret)
+                else {
+                    return;
+                };
+                let k = k.name();
+                let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) else {
+                    return;
+                };
+                (&mut built, *t)
+            }
+        };
+        if !set.contains(&t) {
+            set.push(t);
+        }
+    };
     for m in modules {
         let p = &m.program;
         let bodies = (p.functions.iter())
@@ -7644,6 +7676,14 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             .chain(p.tests.iter().chain(&p.benches).map(|t| &t.body));
         for b in bodies {
             crate::ast::each_expr(b, &mut |e| {
+                if let Expr::Call {
+                    form: CallForm::Plain,
+                    name,
+                    ..
+                } = e
+                {
+                    note(name, false);
+                }
                 let Expr::Call {
                     form: CallForm::Method | CallForm::Protocol(_),
                     name,
@@ -7654,6 +7694,7 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                     return true;
                 };
                 let name = crate::prelude::method_surface(name);
+                note(name, true);
                 let head = match args.first() {
                     Some(Expr::Var { name, .. }) => Some(name.as_str()),
                     _ => None,
@@ -7679,6 +7720,12 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         }
         // A cut body is not parsed yet: a home's function it spells after a
         // `.` may be a dot call of it.
+        for n in m.cut.iter().flat_map(|c| &c.mentions) {
+            match n.strip_prefix('.') {
+                Some(f) => note(f, true),
+                None => note(n, false),
+            }
+        }
         let dotted =
             (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.strip_prefix('.')));
         for f in dotted {
@@ -7687,6 +7734,11 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                     heads.push(*t);
                 }
             }
+        }
+    }
+    for t in dotted_impl.into_iter().filter(|t| built.contains(t)) {
+        if !heads.contains(&t) {
+            heads.push(t);
         }
     }
     heads
