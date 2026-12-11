@@ -1,0 +1,1 @@
+self_outside_a_protocol_is_no_type_1.vyrn:1:0: `Self` names the implementing type only in a protocol's members

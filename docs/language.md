@@ -632,9 +632,10 @@ fn label<T: Pretty>(x: T) -> String {
 - A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
 - A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`.
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
+- A bare `Self` in a protocol member is the implementing type, and each impl writes its own type there: `protocol Make { fn make(n: Int64) -> Self }`. A member with no receiver is static: `Box.make(3)` calls the one `impl Make for Box` declares, as `T.f(..)` calls a function of `impl T`. `Self` anywhere else is refused.
 - A protocol member in a program may not carry a `where` clause: an impl is checked against the member's signature only. Only the prelude's `Copy` states one.
 
-A constructor protocol abstracts over a type constructor with one hole. A protocol is a constructor protocol where a member writes `Self<..>` or takes no receiver. Each member then types its receiver `self: Self<A>` or has none, and a member that does neither is refused. A member may bind its own type parameters, `fn map<A, B>`, which stay in scope until it closes.
+A constructor protocol abstracts over a type constructor with one hole. A protocol is a constructor protocol where a member writes `Self<..>`. Each member then types its receiver `self: Self<A>` or has none, and a member that does neither is refused. A member may bind its own type parameters, `fn map<A, B>`, which stay in scope until it closes.
 
 ```vyrn
 protocol Mappable { fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B> }

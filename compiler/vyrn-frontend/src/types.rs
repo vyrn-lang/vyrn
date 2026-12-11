@@ -1086,6 +1086,17 @@ pub fn walk_type_mut(ty: &mut Type, f: &mut impl FnMut(&mut Type)) {
     }
 }
 
+/// `ty` with each bare `Self` replaced by `by`: in a protocol member, `Self`
+/// is the implementing type.
+pub fn with_self(mut ty: Type, by: &Type) -> Type {
+    walk_type_mut(&mut ty, &mut |x| {
+        if matches!(x, Type::Named(n) if n == crate::ast::SELF) {
+            *x = by.clone();
+        }
+    });
+    ty
+}
+
 /// How deeply `ty` nests: `Int64` is 1, `Array<Int64>` is 2.
 pub fn type_depth(ty: &Type) -> usize {
     1 + ty.children().map(type_depth).max().unwrap_or(0)

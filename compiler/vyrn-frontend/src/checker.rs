@@ -851,11 +851,7 @@ fn check_accum_inner(
             // A position naming an associated type is not compared: the impl's
             // methods hold the substituted binding, and `ImplBlock::assoc`
             // keeps only the names, so nothing here can prove them equal.
-            // Nor is a position naming `Self`: the protocol is already refused,
-            // and every impl would repeat it.
-            let opaque = |t: &Type| {
-                mentions_param(t, |n| p.assoc.iter().any(|a| a == n)) || type_mentions_self(t)
-            };
+            let opaque = |t: &Type| mentions_param(t, |n| p.assoc.iter().any(|a| a == n));
             let refused_ctor = p.is_ctor() && ctor.is_none();
             for sig in p.methods.iter().filter(|_| !refused_ctor) {
                 let want = || {
@@ -877,7 +873,9 @@ fn check_accum_inner(
                     if let Some(c) = &ctor {
                         subst.insert(SELF.to_string(), Bound::Ctor(c.clone()));
                     }
-                    let sub = |t: &Type| crate::types::substitute(t, &subst);
+                    let sub = |t: &Type| {
+                        crate::types::with_self(crate::types::substitute(t, &subst), &imp.ty)
+                    };
                     let recv = (sig.recv.as_ref()).map(|r| (r.cap, r.ty.as_ref().map(sub)));
                     let params: Vec<Type> = sig.params.iter().map(sub).collect();
                     (
@@ -3046,6 +3044,15 @@ impl<'a> Checker<'a> {
                 errs.push(e);
             }
             for t in m.types() {
+                // A bare `Self` is the implementing type, which exists.
+                let replaced;
+                let t = match mentions_named(t, SELF) {
+                    true => {
+                        replaced = crate::types::with_self(t.clone(), &Type::Unit);
+                        &replaced
+                    }
+                    false => t,
+                };
                 if let Err(e) = self.ensure_type_exists(t, m.line) {
                     errs.push(e);
                 }
@@ -6262,7 +6269,9 @@ impl<'a> Checker<'a> {
                 // applies the receiver's constructor parameter.
                 let selfed: HashMap<String, Bound> =
                     HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(t.clone())))]);
-                let sub = |ty: &Type| crate::types::substitute(ty, &selfed);
+                let sub = |ty: &Type| {
+                    crate::types::with_self(crate::types::substitute(ty, &selfed), &recv)
+                };
                 let recv_ty = (sig.recv.as_ref()).and_then(|r| r.ty.as_ref());
                 let mut params = vec![recv_ty.map_or_else(|| recv.clone(), sub)];
                 params.extend(sig.params.iter().map(sub));
@@ -8373,23 +8382,20 @@ pub fn pred_summary(expr: &Expr) -> String {
     }
 }
 
-/// Whether `ty` names `Self`, which is no type in Vyrn. The protocol's line
-/// reports it, so an impl compared against it is not blamed.
+/// Whether `ty` names the declaration `name`, without allocating.
+fn mentions_named(ty: &Type, name: &str) -> bool {
+    let mut found = false;
+    walk_type(ty, &mut |t| {
+        found |= matches!(t, Type::Named(n) if n == name)
+    });
+    found
+}
+
 /// Whether `ty` names a type parameter `is` accepts, without allocating.
 fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
     let mut found = false;
     walk_type(ty, &mut |t| {
         if matches!(t, Type::Param(n) if is(n)) {
-            found = true;
-        }
-    });
-    found
-}
-
-fn type_mentions_self(ty: &Type) -> bool {
-    let mut found = false;
-    walk_type(ty, &mut |t| {
-        if matches!(t, Type::Named(n) if n == "Self") {
             found = true;
         }
     });

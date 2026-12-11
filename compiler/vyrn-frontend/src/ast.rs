@@ -956,7 +956,7 @@ impl MethodSig {
     }
 
     /// Whether the member makes its protocol a constructor protocol: it
-    /// writes `Self<..>` or has no receiver.
+    /// writes `Self<..>`. A bare `Self` is the implementing type.
     pub fn of_ctor(&self) -> bool {
         let writes_self = |t: &Type| {
             let mut found = false;
@@ -965,7 +965,7 @@ impl MethodSig {
             });
             found
         };
-        self.recv.is_none() || self.types().any(writes_self)
+        self.types().any(writes_self)
     }
 }
 

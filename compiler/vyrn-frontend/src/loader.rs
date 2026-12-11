@@ -6249,14 +6249,24 @@ fn resolve_aliases(
         .iter()
         .map(|m| type_heads_of(m, modules, homes))
         .collect();
-    // The functions of each module's `impl T { .. }` blocks, as `T.f`.
-    let module_owned: HashMap<String, HashSet<String>> = (modules.iter())
+    // The functions of each module's `impl T { .. }` blocks and the static
+    // members of its protocol impls, as `T.f`, each to its declared name
+    // where that differs.
+    let module_owned: HashMap<String, HashMap<String, Option<String>>> = (modules.iter())
         .filter_map(|m| {
-            let owned = m.program.functions.iter().map(|f| &f.name);
-            let owned: HashSet<String> = owned
+            let owned = (m.program.functions.iter().map(|f| &f.name))
                 .filter(|n| crate::ast::owner_of(n).is_some())
-                .cloned()
-                .collect();
+                .map(|n| (n.clone(), None));
+            let statics = (m.program.impls.iter()).flat_map(|i| {
+                let key = crate::types::type_key(&i.ty).unwrap_or_default();
+                (i.methods.iter())
+                    .filter(|f| f.params.first().is_none_or(|p| p.name != "self"))
+                    .map(move |f| {
+                        let flat = crate::types::impl_method_name(&i.protocol, &key, &f.name);
+                        (crate::ast::owned_name(&key, &f.name), Some(flat))
+                    })
+            });
+            let owned: HashMap<String, Option<String>> = owned.chain(statics).collect();
             (!owned.is_empty()).then(|| (m.key.clone(), owned))
         })
         .collect();
@@ -6515,8 +6525,10 @@ struct NsResolver<'a> {
     foreign_renames: &'a Renames,
     /// Exported decl names (originals) per module: the namespace-reachable surface.
     module_exports: &'a HashMap<String, HashSet<String>>,
-    /// The functions of each module's `impl T { .. }` blocks, as `T.f`.
-    module_owned: &'a HashMap<String, HashSet<String>>,
+    /// The functions of each module's `impl T { .. }` blocks and the static
+    /// members of its protocol impls, as `T.f`, each to its declared name
+    /// where that differs.
+    module_owned: &'a HashMap<String, HashMap<String, Option<String>>>,
     /// Variant names of each exported enum per module, to tell variant
     /// construction from a type-name argument.
     module_variants: &'a HashMap<String, HashMap<String, HashSet<String>>>,
@@ -6721,9 +6733,10 @@ impl BodyVisitMut for NsResolver<'_> {
                     if let (CallForm::Method, Some(home)) = (&form, home) {
                         let member = crate::prelude::method_surface(name);
                         let owned = crate::ast::owned_name(head, member);
-                        let linked = resolved_name(self.foreign_renames, home, &owned);
                         let owns = self.module_owned.get(home);
-                        if owns.is_some_and(|s| s.contains(&owned) || s.contains(&linked)) {
+                        let declared = owns.and_then(|s| s.get(&owned)?.as_ref()).unwrap_or(&owned);
+                        let linked = resolved_name(self.foreign_renames, home, declared);
+                        if owns.is_some_and(|s| s.contains_key(&owned) || s.contains_key(&linked)) {
                             *name = linked;
                             self.type_calls.insert(name.clone());
                             args.remove(0);
