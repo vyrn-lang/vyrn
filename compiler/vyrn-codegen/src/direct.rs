@@ -7636,7 +7636,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let line = c.site.line;
         // A proof row runs nowhere: a program that keeps one is refused.
-        if matches!(c.rule, Raises::Invariant { .. } | Raises::Measure { .. }) {
+        if c.rule.proof() {
             return Ok(());
         }
         let Some(row) = self.row(m, b, c.clone()) else {
@@ -7823,7 +7823,9 @@ impl<'p> Fn_<'_, 'p> {
                 | Raises::Result
                 | Raises::Let
                 | Raises::Invariant { .. }
-                | Raises::Measure { .. } => {
+                | Raises::Measure { .. }
+                | Raises::Depends { .. }
+                | Raises::Fields { .. } => {
                     b.ins(&Instruction::Unreachable);
                 }
             },
@@ -14868,7 +14870,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             (Ctor::Array, t) if let Some(inner) = t.array_of() => Some(vec![inner.clone(); n]),
             (Ctor::Array, t @ Type::App(Head::Intrinsic(_), _)) => match t.as_inline()? {
-                (Intrinsic::ArrayN, inner, k) if k == n && n > 0 => Some(vec![inner.clone(); n]),
+                (Intrinsic::ArrayN, inner, k) if k == n => Some(vec![inner.clone(); n]),
                 (Intrinsic::SmallArray, inner, k) if n <= k => Some(vec![inner.clone(); n]),
                 _ => None,
             },

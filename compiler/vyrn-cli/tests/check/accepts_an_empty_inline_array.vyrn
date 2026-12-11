@@ -1,0 +1,13 @@
+// `[]` against `Array<T, 0>` is that empty inline array.
+fn total<N: UInt32>(xs: Array<Int64, N>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s = s + x
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let a: Array<Int64, 0> = []
+    return a.length + total(a)
+}

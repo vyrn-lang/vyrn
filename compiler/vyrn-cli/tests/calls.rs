@@ -58,6 +58,20 @@ fn main() -> Int64 { return scaled<3>(5) + scaled<4>(100) }
     assert_eq!(bodies, [true, false, false]);
 }
 
+/// A caller that passes its own constant bare to a shared one shares too.
+#[test]
+fn a_constant_passed_on_to_a_shared_one_shares_one_body() {
+    let (w, _) = world(
+        "
+fn scaled<N: UInt32>(x: Int64) -> Int64 { return x * N }
+fn twice<N: UInt32>(x: Int64) -> Int64 { return scaled<N>(x) + scaled<N>(1) }
+fn main() -> Int64 { return twice<3>(5) + twice<4>(100) }
+",
+    );
+    let bodies = ["twice<N>", "twice<3>", "twice<4>"].map(|k| w.body_of(k).is_some());
+    assert_eq!(bodies, [true, false, false]);
+}
+
 #[test]
 fn a_lambda_calls_under_the_function_that_holds_it() {
     let (w, _) = world(

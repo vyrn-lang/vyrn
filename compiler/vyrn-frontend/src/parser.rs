@@ -1825,6 +1825,7 @@ impl<'a> Build<'a> {
                     .find(|f| f.name == fname)
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
+                    proved: false,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -1843,6 +1844,7 @@ impl<'a> Build<'a> {
         decls.insert(
             0,
             TypeDecl {
+                proved: false,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -1988,7 +1990,14 @@ impl<'a> Build<'a> {
                         }
                     }
                     if self.eat(&Tok::Eq) {
-                        default = Some(self.const_sum());
+                        default = Some(match self.peek() {
+                            Tok::True | Tok::False => {
+                                let b = matches!(self.peek(), Tok::True);
+                                self.at += 1;
+                                Arg::Bool(b)
+                            }
+                            _ => Arg::Const(self.const_sum()),
+                        });
                     }
                 }
                 type_params.push(TypeParam {

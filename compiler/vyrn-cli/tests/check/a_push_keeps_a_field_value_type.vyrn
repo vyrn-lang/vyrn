@@ -1,0 +1,8 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+type Cursor = { xs: Array<Int64>, at: Index<xs> }
+
+fn main() -> Int64 {
+    let mut c = Cursor { xs: [1, 2, 3], at: 2 }
+    c.xs.push(4)
+    return c.at
+}

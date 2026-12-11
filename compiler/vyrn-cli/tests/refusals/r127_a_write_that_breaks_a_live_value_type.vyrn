@@ -1,0 +1,9 @@
+// A write of the name a live value type reads re-proves it, or is refused.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [1, 2, 3]
+    let i: Index<xs> = 2
+    xs.pop()
+    return xs[i]
+}

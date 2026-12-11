@@ -899,6 +899,10 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    /// Whether a value type over a sibling field put its rule into
+    /// `predicate` (`ctor::erase_values`): no build checks the rule, so a
+    /// value the prover cannot show holds it is refused.
+    pub proved: bool,
     pub line: usize,
 }
 
@@ -1691,8 +1695,9 @@ pub struct TypeParam {
     pub name: String,
     pub kind: Kind,
     /// A const parameter's constant where no argument or expected type
-    /// fixes it. It may name the parameters before it.
-    pub default: Option<Norm>,
+    /// fixes it: an integer, which may name the parameters before it, a
+    /// `Bool` or a variant.
+    pub default: Option<Arg>,
     /// The refined integer type that is a const parameter's kind, as
     /// `Positive` in `N: Positive`: every constant satisfies its predicate.
     /// The parser names it with `Kind::Type`; `ctor::refine_kinds` gives

@@ -1,0 +1,11 @@
+// A literal whose field the prover cannot show below the length: no build checks it.
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+type Cursor = { xs: Array<Int64>, at: Index<xs> }
+
+fn make(k: Int64) -> Cursor {
+    return Cursor { xs: [1, 2, 3], at: k }
+}
+
+fn main() -> Int64 {
+    return make(2).at
+}

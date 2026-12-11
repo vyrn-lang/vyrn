@@ -1,0 +1,9 @@
+// A `consume` parameter can end in the body, so a clause over it would not
+// hold for the whole call.
+fn take(b: consume Array<Int64>, i: Int64 where value < b.length) -> Int64 {
+    return b[i]
+}
+fn main() -> Int64 {
+    let b: Array<Int64> = [1, 2]
+    return take(b, 0)
+}
