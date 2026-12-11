@@ -50,6 +50,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-play` | the playground: the front end and the emitter compiled to `wasm32-unknown-unknown` | `vyrn-frontend`, `vyrn-codegen`, `vyrn-lower`, `vyrn-genwasm` without `host` |
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
+| `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -477,7 +478,7 @@ judges ownership. It checks terms of Lean 4's type theory: universes,
 dependent functions, `let`, inductive families (mutual and nested) with the
 recursors it derives, projections and structure eta, quotients, proof
 irrelevance, and `Nat` and `String` literals with Lean's arithmetic on
-literals. No other crate depends on it.
+literals.
 
 Its trusted base is the crate: the term store (`expr.rs`), the level order
 (`level.rs`), inference and definitional equality (`tc.rs`), and inductive
@@ -499,10 +500,29 @@ evaluates a closed term.
 and statements, their run in a state-and-failure monad with fuel (`Run`,
 `Outcome`, `Run.loop`), `Triple`, the reflected certificate check
 `Cert.check` with `check_sound`, and the toy verifier `Toy.check` with
-`toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
-theorem) and `cert.ndjson` (what a certificate check evaluates). The test
+`toy_sound`, and std/logic's `Nat` (`enum Nat { Zero, Succ(Nat) }`) with
+`add`, `mul` and `ofNat` written with its recursor and `ring_eq`. Lean
+elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
+`cert.ndjson` (what a certificate check evaluates) and `prove.ndjson` (what
+the tactics name). The test
 `std_logic_rechecks` re-checks both through the logic kernel, so their
 proofs are trusted only as far as the kernel is.
+
+`vyrn-prove` builds proof terms and trusts none of them: `prove` runs a
+tactic script over a statement and answers a term, which `Env::add` then
+checks as a theorem. A goal is a hole with hypotheses and a target; a
+tactic fills one hole with a builder over the holes it opens, and the script
+works on the first open hole, as a Lean tactic block does. The tactics are
+`intro`, `exact`, `apply` (first-order matching), `induction` and `cases`
+(the recursor with a motive), `rw` (`Eq.mpr` over `congrArg`), `simp` (the
+unfolding of a structural definition where its recursion reduces, folded
+back to the definition, and rewriting with equations), `ring` and `rfl`.
+`ring` reads each side of an equation over `T` as a `Nat.Internal.SOM.Expr`
+from `T.add`, `T.mul` and `T.ofNat` and closes it with `T.ring_eq`, so the
+kernel evaluates the `==` of the two normal forms; a constructor that is
+definitionally `x + 1` or `0` reads as that. The test `b1.rs` proves the
+design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
+`Zero` case open.
 
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is

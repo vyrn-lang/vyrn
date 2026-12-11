@@ -30,7 +30,9 @@
 //! # Entry points
 //!
 //! `Env::add` checks a declaration and adds it. `export::check` reads Lean's
-//! NDJSON export format and adds each declaration it holds.
+//! NDJSON export format and adds each declaration it holds. `Env::session`
+//! answers types and reductions of open terms to an untrusted client, the
+//! tactics of `vyrn-prove`, and adds nothing.
 //!
 //! # Trusted beyond the rules
 //!
@@ -410,6 +412,11 @@ impl Env {
         Tc::new(self, Vec::new()).whnf(e)
     }
 
+    /// A checker with a local context over this environment.
+    pub fn session(&mut self) -> Session<'_> {
+        Session(Tc::new(self, Vec::new()))
+    }
+
     /// Checks `d` and adds the constants it declares, or adds nothing.
     pub fn add(&mut self, d: Decl) -> Res<()> {
         let (name, params, ty, kind, value) = match d {
@@ -478,5 +485,49 @@ impl Env {
             kind,
         });
         Ok(())
+    }
+}
+
+/// A checker with a growing local context, for a client that builds terms
+/// and asks about them. Its answers cache on term ids, so a client must not
+/// release a store mark while the session lives.
+pub struct Session<'a>(Tc<'a>);
+
+impl Session<'_> {
+    pub fn env(&self) -> &Env {
+        self.0.env
+    }
+    pub fn store(&mut self) -> &mut Store {
+        &mut self.0.env.store
+    }
+    /// A fresh local of type `ty`.
+    pub fn local(&mut self, ty: ExprId) -> ExprId {
+        self.0.local(ty)
+    }
+    /// The type of the local `f`.
+    ///
+    /// # Panics
+    ///
+    /// If `f` is no local of this session.
+    pub fn local_type(&self, f: ExprId) -> ExprId {
+        self.0.local_type(f)
+    }
+    /// `forall fvars, body`, or `fun` where `pi` is false.
+    pub fn bind(&mut self, pi: bool, fvars: &[ExprId], body: ExprId) -> ExprId {
+        self.0.bind(pi, fvars, body)
+    }
+    /// The type of `e`, checking every application in it.
+    pub fn infer(&mut self, e: ExprId) -> Res<ExprId> {
+        self.0.infer(e, false)
+    }
+    pub fn whnf(&mut self, e: ExprId) -> Res<ExprId> {
+        self.0.whnf(e)
+    }
+    /// The weak head normal form of `e` without unfolding a definition.
+    pub fn whnf_core(&mut self, e: ExprId) -> Res<ExprId> {
+        self.0.whnf_core(e, false)
+    }
+    pub fn is_def_eq(&mut self, a: ExprId, b: ExprId) -> Res<bool> {
+        self.0.is_def_eq(a, b)
     }
 }

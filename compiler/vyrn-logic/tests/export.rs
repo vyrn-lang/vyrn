@@ -71,8 +71,9 @@ fn init_rechecks() {
 
 /// The std/logic exports and the declarations each closes over. `logic.ndjson`
 /// holds every theorem the compiler applies; `cert.ndjson` holds only what a
-/// certificate check evaluates, which the compiler loads at run time.
-const LOGIC: [(&str, &[&str]); 2] = [
+/// certificate check evaluates, which the compiler loads at run time;
+/// `prove.ndjson` holds what the tactics of `vyrn-prove` name.
+const LOGIC: [(&str, &[&str]); 3] = [
     (
         "logic.ndjson",
         &[
@@ -85,6 +86,15 @@ const LOGIC: [(&str, &[&str]); 2] = [
         ],
     ),
     ("cert.ndjson", &["Vyrn.Cert.check"]),
+    (
+        "prove.ndjson",
+        &[
+            "std.logic.Nat.ring_eq",
+            "std.logic.Nat.ofNat",
+            "Eq.mpr",
+            "congrArg",
+        ],
+    ),
 ];
 
 fn logic_dir() -> PathBuf {

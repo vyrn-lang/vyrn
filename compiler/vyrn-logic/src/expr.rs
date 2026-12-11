@@ -191,6 +191,9 @@ impl Store {
             .split('.')
             .fold(Name::ANON, |n, c| self.name_str(n, c))
     }
+    pub fn name_part(&self, n: Name) -> &NamePart {
+        &self.names.items[n.0 as usize]
+    }
     pub fn show_name(&self, n: Name) -> String {
         match &self.names.items[n.0 as usize] {
             NamePart::Anon => "[anonymous]".into(),
@@ -406,7 +409,7 @@ impl Store {
     }
 
     /// Rebuilds `e` bottom-up; `f` answers a node at a binder depth first.
-    fn replace<F>(&mut self, e: ExprId, f: &mut F) -> ExprId
+    pub fn replace<F>(&mut self, e: ExprId, f: &mut F) -> ExprId
     where
         F: FnMut(&mut Store, ExprId, u32) -> Option<ExprId>,
     {

@@ -1251,6 +1251,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vyrn-prove"
+version = "0.0.0"
+dependencies = [
+ "vyrn-logic",
+]
+
+[[package]]
 name = "vyrn-syntax"
 version = "0.0.0"
 
