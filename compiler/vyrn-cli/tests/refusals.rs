@@ -900,6 +900,18 @@ fn census() -> Vec<Row> {
             "refinement predicate for `Listed` may call only a `-> Bool` function of its own module, passing its binds",
             Kernel::Elsewhere,
         ),
+        row(
+            "r201_a_map_key_used_after_remove.vyrn",
+            "a remove drops what `has` said of the map",
+            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
+        row(
+            "r202_a_map_key_parameter_after_remove.vyrn",
+            "a remove through a modify parameter drops its keys",
+            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
     ]
 }
 

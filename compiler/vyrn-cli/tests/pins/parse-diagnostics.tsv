@@ -278,6 +278,7 @@ compiler/vyrn-cli/tests/check/a_refutable_let_needs_a_named_scrutinee.vyrn	1	90a
 compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn	1	9b6ddd8367340f92	20	20	aea6190ca251ede1
 compiler/vyrn-cli/tests/check/a_refutable_let_that_binds_nothing_is_refused.vyrn	1	c3836f12984e0423	20	20	65634858c2c70e41
 compiler/vyrn-cli/tests/check/a_removal_through_a_place_is_legal_in_any_position.vyrn	0	cbf29ce484222325	20	17	8d011be26871d987
+compiler/vyrn-cli/tests/check/a_remove_after_the_last_use_of_a_map_key_is_accepted.vyrn	0	cbf29ce484222325	20	18	cc1899af4e5d7115
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_1.vyrn	0	cbf29ce484222325	20	14	1f05907f0b40d32b
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_3.vyrn	0	cbf29ce484222325	20	14	23ca679c51a6fa1c
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_4.vyrn	0	cbf29ce484222325	20	17	9864f6ebcbeae51c
@@ -1034,6 +1035,8 @@ compiler/vyrn-cli/tests/refusals/r198_a_map_key_of_another_map.vyrn	0	cbf29ce484
 compiler/vyrn-cli/tests/refusals/r199_a_let_map_key_of_another_type.vyrn	0	cbf29ce484222325	20	17	9f3c749bf01f7b85
 compiler/vyrn-cli/tests/refusals/r19_read_parameter_wrapped_in_the_result.vyrn	0	cbf29ce484222325	20	17	aec419e6deb088a0
 compiler/vyrn-cli/tests/refusals/r200_a_rule_calls_a_builtin_that_is_no_read.vyrn	0	cbf29ce484222325	20	18	58469039d3abed4d
+compiler/vyrn-cli/tests/refusals/r201_a_map_key_used_after_remove.vyrn	0	cbf29ce484222325	20	14	37b3ed2cf5fa860a
+compiler/vyrn-cli/tests/refusals/r202_a_map_key_parameter_after_remove.vyrn	0	cbf29ce484222325	20	18	91ab5e16b067108b
 compiler/vyrn-cli/tests/refusals/r20_drop_after_consume.vyrn	0	cbf29ce484222325	20	17	b5303ff556258e80
 compiler/vyrn-cli/tests/refusals/r21_drop_a_borrow.vyrn	0	cbf29ce484222325	20	19	160d23ed2085a460
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	932a49b017517472
