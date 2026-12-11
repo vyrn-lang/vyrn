@@ -305,7 +305,7 @@ pub struct Lowered<'a> {
     pub recorded: std::sync::Arc<checker::Recorded>,
     /// [`Program::source_names`]: the World's function table starts with
     /// these rows.
-    pub source: Vec<String>,
+    pub source: Vec<vyrn_frontend::ast::Name>,
 }
 
 #[derive(Debug, Clone)]

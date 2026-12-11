@@ -74,7 +74,7 @@ fn main() -> Int64 { return apply(x -> b(x), 1) }
 fn state_path(src: &str) -> Option<(Vec<String>, Option<String>)> {
     let (w, _) = world(src);
     let (path, global) = w.state_path(w.fn_id("handle").unwrap())?;
-    let names = path.iter().map(|f| w.fn_rows()[f.index()].name.clone());
+    let names = path.iter().map(|f| w.fn_rows()[f.index()].name.to_string());
     Some((names.collect(), global.map(str::to_string)))
 }
 
