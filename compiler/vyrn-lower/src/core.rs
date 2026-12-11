@@ -1366,22 +1366,53 @@ fn seeded<'a>(
             }
             // Every call row checks a clause, so it holds at entry as a promise
             // of its parameter. A clause the checker refused states nothing.
+            use vyrn_frontend::core::check as fc;
             let params = &b.body.params;
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
-            let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
-                .unwrap_or_default();
-            let promises: Vec<(Name, Promise)> = (atoms.into_iter())
-                .map(|(k, atoms)| {
-                    let promise = Promise {
-                        line: f.params[k].line,
-                        atoms: atoms.into_iter().filter_map(|a| a.with(&param)).collect(),
-                        facts: Vec::new(),
-                        opaque: Vec::new(),
-                        says: vyrn_frontend::trap::clause(&f.name, &f.params[k].name).into(),
-                    };
-                    (params[k], promise)
-                })
-                .collect();
+            let (types, orders) = (b.proto.types(), &program.orders);
+            let clauses = || f.params.iter().filter_map(|p| p.clause.as_ref());
+            let mut atoms = (fc::clauses(f, types, orders)
+                .unwrap_or_default()
+                .into_iter())
+            .peekable();
+            let facts = match orders.is_empty() || clauses().next().is_none() {
+                true => Vec::new(),
+                false => fc::requirements(f, types, orders).unwrap_or_default(),
+            };
+            let opaque = match clauses().any(|e| fc::opaque_in(e, orders)) {
+                true => fc::opaques(f, types, orders).unwrap_or_default(),
+                false => Vec::new(),
+            };
+            let mut promises = Vec::new();
+            for (k, p) in f.params.iter().enumerate() {
+                let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
+                    Some((_, atoms)) => atoms.into_iter().filter_map(|a| a.with(&param)).collect(),
+                    None => Vec::new(),
+                };
+                let facts: Vec<_> = (facts.iter().filter(|r| r.param == k))
+                    .map(|r| r.fact.clone())
+                    .collect();
+                let opaque: Vec<_> = (opaque.iter().filter(|(j, _)| *j == Some(k)))
+                    .filter_map(|(_, s)| {
+                        Some(fc::Stated {
+                            atom: s.atom.with(&param)?,
+                            ..s.clone()
+                        })
+                    })
+                    .collect();
+                if atoms.is_empty() && facts.is_empty() && opaque.is_empty() {
+                    continue;
+                }
+                let says = vyrn_frontend::trap::clause(&f.name, &p.name).into();
+                let promise = Promise {
+                    line: p.line,
+                    atoms,
+                    facts,
+                    opaque,
+                    says,
+                };
+                promises.push((params[k], promise));
+            }
             // A record whose rule no build checks holds it wherever a body
             // receives one: each literal proved it.
             assumed.extend((params.iter()).flat_map(|n| {
