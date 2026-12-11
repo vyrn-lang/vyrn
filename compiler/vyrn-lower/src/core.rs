@@ -666,7 +666,7 @@ enum Source<'s, 'a> {
     /// `facts` holds every root's; a refusal belongs to the root it is in.
     Expr {
         facts: &'s NodeTypes<'a>,
-        file: Option<String>,
+        file: Option<vyrn_frontend::ast::Name>,
         binds: Option<&'s [(String, Type)]>,
         e: &'a Expr,
     },
@@ -1336,7 +1336,7 @@ fn seeded<'a>(
                 b.body.names[n.index()].borrow_kind = param_borrow(p.capability, &p.name, false);
                 b.body.names[n.index()].mutable = p.capability == Capability::Modify;
                 b.body.names[n.index()].binder = Spelled::binder(p.line, p.col, &p.name);
-                b.frame.scope.push((p.name.clone(), n));
+                b.frame.scope.push((p.name.to_string(), n));
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
@@ -1709,7 +1709,7 @@ impl<'a> Builder<'a> {
         {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
-        let sp = program.spellings.speech(&file);
+        let sp = program.spellings.speech(file.as_deref());
         let none = HashMap::new();
         let (refused, mistyped) = (
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
@@ -8212,7 +8212,7 @@ impl<'a> Builder<'a> {
                 out.push(None);
                 continue;
             }
-            let value = Target::Value(p.name.clone());
+            let value = Target::Value(p.name.to_string());
             let t = match a {
                 // At a `consume` position the literal falls to the last arm:
                 // a value the kernel judges ([`NameInfo::closure_reads`]).
@@ -9106,7 +9106,7 @@ fn typed(
     own: &Ownership,
     r: &mut Refused,
     top: &Body,
-    file: &Option<String>,
+    file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
@@ -9185,7 +9185,9 @@ fn typed(
         .into_iter()
         .chain(groups)
     {
-        let said = |d: &Diagnostic| (&d.file, d.line, &d.message) == (file, u.line, &u.text);
+        let said = |d: &Diagnostic| {
+            (d.file.as_deref(), d.line, &d.message) == (file.as_deref(), u.line, &u.text)
+        };
         let again = |f: &Said| (f.line, &f.text) == (u.line, &u.text);
         if !out.iter().any(said) && !found.iter().any(again) {
             found.push(u);
@@ -9307,7 +9309,7 @@ fn rule_check(to: String, n: Name, line: usize) -> St {
 /// refusal, in the checker's sentence. A gap without one is a defect in the
 /// builder: the checker typed the body, so every judgment over the core
 /// would otherwise pass over it in silence.
-fn refuse_gap(g: Gap, file: &Option<String>, body: &str, r: &mut Refused) {
+fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &mut Refused) {
     let Some(d) = g.rule else {
         let (what, detail) = (g.what, g.detail);
         let rule = match detail.is_empty() {
@@ -9443,7 +9445,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // Each module-state initializer, for the judgments alone: no call enters
     // one. An initializer the checker did not type has no core; the checker's
     // refusal is its sentence.
-    let mut inits: Vec<(FnId, &Option<String>, &str, Result<Body, Gap>)> = Vec::new();
+    let mut inits: Vec<(
+        FnId,
+        &Option<vyrn_frontend::ast::Name>,
+        &str,
+        Result<Body, Gap>,
+    )> = Vec::new();
     for (i, g) in (0..).zip(&program.globals) {
         if node_ty(own, g.init.id()).is_none() {
             continue;
@@ -9519,8 +9526,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 };
                 let e = judged.effects[*at];
                 let name = &inst.func.name;
-                if named.contains(name) && !crate::fact_flow::pure(e) {
-                    impure.push((name.clone(), e));
+                if named.iter().any(|n| n == name) && !crate::fact_flow::pure(e) {
+                    impure.push((name.to_string(), e));
                 }
             }
             let allocs = |at: usize| judged.effects[at].has(vyrn_frontend::effects::Effect::Alloc);
@@ -9546,7 +9553,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .map(|((_, to), _)| to.as_str())
                 .chain(program.homes.values().map(String::as_str))
                 .collect();
-            let lazy = |m: &Option<String>| m.as_deref().is_some_and(|k| std.contains(k));
+            let lazy = |m: &Option<vyrn_frontend::ast::Name>| {
+                m.as_deref().is_some_and(|k| std.contains(k))
+            };
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);
             let mut foreign: Vec<bool> = refs.iter().map(|b| lazy(&b.file)).collect();
             foreign.resize(judged.frames.len(), false);
@@ -9555,25 +9564,27 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             }
             // The waiting rules over every frame, built, served or alone. The
             // memo keeps none of their refusals, because they read the judgment.
-            let mut rules = |i: usize, at: Waiting, file: &Option<String>, body: &str| {
-                for (line, rule) in judged.wait_rules(i, at, &foreign) {
-                    let mut d = Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
-                    // A callee of `std/task` is linked as `task$sleep`.
-                    d.speak(&program.spellings);
-                    // The instances of a generic function share their lines.
-                    let same = |r: &Refusal| {
-                        let o = &r.diagnostic;
-                        (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
-                    };
-                    if !waiting.iter().any(same) {
-                        let body = body.to_string();
-                        waiting.push(Refusal {
-                            diagnostic: d,
-                            body,
-                        });
+            let mut rules =
+                |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
+                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        let mut d =
+                            Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
+                        // A callee of `std/task` is linked as `task$sleep`.
+                        d.speak(&program.spellings);
+                        // The instances of a generic function share their lines.
+                        let same = |r: &Refusal| {
+                            let o = &r.diagnostic;
+                            (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+                        };
+                        if !waiting.iter().any(same) {
+                            let body = body.to_string();
+                            waiting.push(Refusal {
+                                diagnostic: d,
+                                body,
+                            });
+                        }
                     }
-                }
-            };
+                };
             for (i, b) in refs.iter().enumerate() {
                 rules(i, Waiting::Body, &b.file, &b.name);
             }
@@ -10009,7 +10020,7 @@ impl Job<'_, '_> {
                 .map(|(c, s)| {
                     let mut s: Vec<(String, TyArg)> = s.clone().into_iter().collect();
                     s.sort_by(|a, b| a.0.cmp(&b.0));
-                    (c.clone(), s)
+                    (c.as_str().into(), s)
                 })
                 .collect(),
             Job::Outside(_) => Vec::new(),
@@ -10032,7 +10043,7 @@ impl Job<'_, '_> {
         }
     }
 
-    fn module(&self) -> &Option<String> {
+    fn module(&self) -> &Option<vyrn_frontend::ast::Name> {
         match self {
             Job::Inst(inst) => &inst.func.module,
             Job::Outside(_) => &None,
@@ -10190,7 +10201,7 @@ fn remember(
 }
 
 /// A [`Judgment::calls`] list.
-type Calls = Vec<(String, Vec<(String, TyArg)>)>;
+type Calls = Vec<(vyrn_frontend::ast::Name, Vec<(String, TyArg)>)>;
 
 /// The memory report for one frame, read by the editor's memory hints: one row per source `let`, in line order. Every word
 /// comes off the core: the type table says how the type is released, the

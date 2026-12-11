@@ -172,7 +172,7 @@ pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String,
                     .filter_map(|w| crate::effects::Effect::of_word(w))
                     .find_map(Capability::of),
             };
-            Some((f.name.clone(), cap?))
+            Some((f.name.to_string(), cap?))
         })
         .collect()
 }

@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use vyrn_frontend::ast::{Arg, Body, Function, Head, Intrinsic, Norm, Program, Type};
+use vyrn_frontend::ast::{Arg, Body, Function, Head, Intrinsic, Name, Norm, Program, Type};
 use vyrn_frontend::checker::{Fenced, Recorded, StoredLambda, StoredSource};
 use vyrn_frontend::core::check::{Fact, Word};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -50,7 +50,7 @@ const TAG: &str = "stdrows5";
 pub struct Given {
     /// By linked name: the row of each function of the program whose module's
     /// entry holds one, the given functions and a std module's impl methods.
-    rows: HashMap<String, Stored>,
+    rows: HashMap<Name, Stored>,
     /// The function values the given bodies store and pass.
     pub(crate) sources: Vec<StoredSource>,
 }
@@ -94,7 +94,7 @@ impl Given {
         let linked: HashMap<(&str, &str), &str> = (program.spellings.decls.iter())
             .map(|(l, (w, m))| ((w.as_str(), m.as_str()), l.as_str()))
             .collect();
-        let mut entries: BTreeMap<&str, (Arc<Entry>, HashMap<String, String>)> = BTreeMap::new();
+        let mut entries: BTreeMap<&str, (Arc<Entry>, HashMap<String, Name>)> = BTreeMap::new();
         for f in &given {
             let m = f.module.as_deref().expect("a given function is imported");
             let owner = loader::generated_importer(m).unwrap_or(m);
@@ -103,10 +103,10 @@ impl Given {
                     Some(e) => e,
                     None => entry(owner, program, opts, resolver, engine)?,
                 };
-                let names: HashMap<String, String> = (e.homes())
+                let names: HashMap<String, Name> = (e.homes())
                     .filter_map(|(own, w, m)| {
                         let to = *linked.get(&(w, m)).unwrap_or(&w);
-                        (to != own).then(|| (own.to_string(), to.to_string()))
+                        (to != own).then(|| (own.to_string(), to.into()))
                     })
                     .collect();
                 for s in &e.sources {
@@ -170,12 +170,16 @@ impl Given {
         if func.body.written().is_some() && vyrn_frontend::movecheck::emitting() {
             return None;
         }
-        let j = &self.rows.get(&func.name)?.judgment;
+        let j = &self.rows.get(func.name.as_str())?.judgment;
         let m = func.module.as_ref()?;
         if !keyed {
             return Some((None, Cow::Borrowed(j)));
         }
-        let hash = program.module_hashes.get(m).cloned().unwrap_or_default();
+        let hash = program
+            .module_hashes
+            .get(m.as_str())
+            .cloned()
+            .unwrap_or_default();
         let judgment = Judgment {
             verdict: j.verdict.clone(),
             frames: j.frames.clone(),
@@ -183,7 +187,7 @@ impl Given {
             summary: j.summary.clone(),
             calls: Vec::new(),
         };
-        let key = (m.clone(), hash, func.name.clone());
+        let key = (m.to_string(), hash, func.name.to_string());
         Some((Some(key), Cow::Owned(judgment)))
     }
 
@@ -194,18 +198,45 @@ impl Given {
     /// Where `f` has no row: [`Given::read`] gives every given function one,
     /// and only the placer's lowering walks a given body.
     pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Arg>)> {
-        let s = self.rows.get(&f.name);
+        let s = self.rows.get(f.name.as_str());
         let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
         (s.judgment.calls.iter())
-            .map(|(c, subst)| (c.clone(), subst.iter().cloned().collect()))
+            .map(|(c, subst)| (c.to_string(), subst.iter().cloned().collect()))
             .collect()
     }
 }
 
 /// Renames `n` to the name `names` gives it, if any.
-fn rename(names: &HashMap<String, String>, n: &mut String) {
-    if let Some(to) = names.get(n.as_str()) {
-        n.clone_from(to);
+fn rename(names: &HashMap<String, Name>, n: &mut dyn Spelt) {
+    if let Some(to) = names.get(n.text()) {
+        n.set(to);
+    }
+}
+
+/// A name a stored row holds, which [`each_name`] reads and renames.
+trait Spelt {
+    fn text(&self) -> &str;
+    fn set(&mut self, to: &Name);
+}
+
+impl Spelt for String {
+    fn text(&self) -> &str {
+        self
+    }
+
+    fn set(&mut self, to: &Name) {
+        self.clear();
+        self.push_str(to);
+    }
+}
+
+impl Spelt for Name {
+    fn text(&self) -> &str {
+        self
+    }
+
+    fn set(&mut self, to: &Name) {
+        self.clone_from(to);
     }
 }
 
@@ -295,7 +326,7 @@ struct Stored {
 /// Calls `f` with every name `s` holds: the judgment's frames, answers,
 /// summary and calls, and the fence's calls. [`Entry::written`] records each
 /// one's declaration, and [`Given::read`] renames each through it.
-fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut String)) {
+fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
     let j = &mut s.judgment;
     for w in &mut j.frames {
         frame_name(&mut w.name, f);
@@ -315,7 +346,9 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut String)) {
     }
     for (c, gs) in j.state.iter_mut().flatten() {
         f(c);
-        gs.iter_mut().for_each(&mut *f);
+        for g in gs {
+            f(g);
+        }
     }
     for fact in &mut j.summary {
         type_names(&mut fact.order, f);
@@ -324,13 +357,17 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut String)) {
         f(c);
         (subst.iter_mut().filter_map(|(_, a)| a.ty_mut())).for_each(|t| type_names(t, f));
     }
-    s.fenced.calls.iter_mut().for_each(f);
+    for c in &mut s.fenced.calls {
+        f(c);
+    }
 }
 
 /// Calls `f` with every name a function value source holds.
-fn source_names(s: &mut StoredSource, f: &mut impl FnMut(&mut String)) {
+fn source_names(s: &mut StoredSource, f: &mut impl FnMut(&mut dyn Spelt)) {
     type_names(&mut s.sig, f);
-    s.named.iter_mut().for_each(&mut *f);
+    if let Some(n) = &mut s.named {
+        f(n);
+    }
     if let Some(l) = &mut s.lambda {
         f(&mut l.defined_in);
     }
@@ -338,19 +375,19 @@ fn source_names(s: &mut StoredSource, f: &mut impl FnMut(&mut String)) {
 
 /// Calls `f` with the function a frame's name names: the whole name, or the
 /// part before a lambda frame's `@lambda:`.
-fn frame_name(name: &mut String, f: &mut impl FnMut(&mut String)) {
+fn frame_name(name: &mut Name, f: &mut impl FnMut(&mut dyn Spelt)) {
     match name.split_once("@lambda:") {
         Some((owner, at)) => {
             let (mut owner, at) = (owner.to_string(), at.to_string());
             f(&mut owner);
-            *name = format!("{owner}@lambda:{at}");
+            *name = format!("{owner}@lambda:{at}").into();
         }
         None => f(name),
     }
 }
 
 /// Calls `f` with every type name in `t`.
-fn type_names(t: &mut Type, f: &mut impl FnMut(&mut String)) {
+fn type_names(t: &mut Type, f: &mut impl FnMut(&mut dyn Spelt)) {
     if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
         f(n);
     }
@@ -383,8 +420,8 @@ struct Entry {
     generated: Vec<(String, String)>,
     /// The entry's text after its tag line.
     text: String,
-    /// Each name the entry holds, by index: its bytes in `text`.
-    names: Vec<Range<usize>>,
+    /// Each name the entry holds, by index.
+    names: Vec<Slot>,
     /// Each home ([`Written::homes`]): the name, the written name and the
     /// module key, as indices into `names`.
     homes: Vec<[usize; 3]>,
@@ -470,8 +507,9 @@ impl Entry {
                 ));
             }
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
-            let key = (k.to_string(), hash.to_string(), f.name.clone());
-            let (Some(judgment), Some(fenced)) = (judged.remove(&key), fenced.get(&f.name)) else {
+            let key = (k.to_string(), hash.to_string(), f.name.to_string());
+            let (Some(judgment), Some(fenced)) = (judged.remove(&key), fenced.get(f.name.as_str()))
+            else {
                 continue;
             };
             let written = program.spellings.written(&f.name).to_string();
@@ -491,18 +529,27 @@ impl Entry {
             if let Some(d) = program.spellings.decls.get(n) {
                 return Some(d.clone());
             }
-            let module = (program.functions.iter().map(|f| (&f.name, &f.module)))
-                .chain(program.type_decls.iter().map(|t| (&t.name, &t.module)))
-                .chain(program.globals.iter().map(|g| (&g.name, &g.module)))
-                .find(|(name, _)| *name == n)?
-                .1;
+            let module = (program
+                .functions
+                .iter()
+                .map(|f| (f.name.as_str(), &f.module)))
+            .chain(
+                program
+                    .type_decls
+                    .iter()
+                    .map(|t| (t.name.as_str(), &t.module)),
+            )
+            .chain(program.globals.iter().map(|g| (g.name.as_str(), &g.module)))
+            .find(|(name, _)| *name == n)?
+            .1;
             Some((n.to_string(), module.as_deref().unwrap_or(root).to_string()))
         };
         let mut homes = BTreeMap::new();
-        let mut note = |n: &mut String| {
-            if !homes.contains_key(n.as_str()) {
+        let mut note = |n: &mut dyn Spelt| {
+            let n = n.text();
+            if !homes.contains_key(n) {
                 if let Some(d) = decl(n) {
-                    homes.insert(n.clone(), d);
+                    homes.insert(n.to_string(), d);
                 }
             }
         };
@@ -554,7 +601,12 @@ impl Entry {
             at: cur.at,
             names: &[],
         };
-        let names: Vec<_> = d.list(Dec::bytes)?;
+        let names: Vec<_> = d.list(|d| {
+            Some(Slot {
+                at: d.bytes()?,
+                shared: std::sync::OnceLock::new(),
+            })
+        })?;
         let mut d = Dec { names: &names, ..d };
         let generated = d.list(|d| Some((d.s()?, d.s()?)))?;
         let homes = d.list(|d| Some([d.id()?, d.id()?, d.id()?]))?;
@@ -562,7 +614,7 @@ impl Entry {
         let sources = d.list(Dec::source)?;
         let end = d.at;
         let key = |(m, n, _): &(usize, usize, Range<usize>)| {
-            (&text[names[*m].clone()], &text[names[*n].clone()])
+            (&text[names[*m].at.clone()], &text[names[*n].at.clone()])
         };
         let sorted = rows.windows(2).all(|w| key(&w[0]) < key(&w[1]));
         (sorted && end == text.len()).then_some(Entry {
@@ -578,7 +630,7 @@ impl Entry {
 
     /// The name at index `i`, which [`Entry::parse`] checked is one.
     fn name(&self, i: usize) -> &str {
-        &self.text[self.names[i].clone()]
+        &self.text[self.names[i].at.clone()]
     }
 
     /// Each home: a name the rows hold, and the written name and module key
@@ -936,7 +988,14 @@ impl<'a> Enc<'a> {
 struct Dec<'t> {
     text: &'t str,
     at: usize,
-    names: &'t [Range<usize>],
+    names: &'t [Slot],
+}
+
+/// A name an [`Entry`] holds: its bytes in the entry's text, and the one
+/// [`Name`] every row of the entry that decodes it shares.
+struct Slot {
+    at: Range<usize>,
+    shared: std::sync::OnceLock<Name>,
 }
 
 impl<'t> Dec<'t> {
@@ -987,7 +1046,14 @@ impl<'t> Dec<'t> {
 
     fn s(&mut self) -> Option<String> {
         let r = self.names.get(self.u()?)?;
-        Some(self.text.get(r.clone())?.to_string())
+        Some(self.text.get(r.at.clone())?.to_string())
+    }
+
+    /// [`Dec::s`] as the entry's one copy of the name.
+    fn name(&mut self) -> Option<Name> {
+        let slot = self.names.get(self.u()?)?;
+        let text = self.text.get(slot.at.clone())?;
+        Some(slot.shared.get_or_init(|| text.into()).clone())
     }
 
     /// What [`Enc`] wrote as a list of none or one.
@@ -1068,7 +1134,7 @@ impl<'t> Dec<'t> {
     }
 
     fn call(&mut self) -> Option<Call> {
-        let callee = self.s()?;
+        let callee = self.name()?;
         let line = self.u()?;
         let (mark, passes, born) = mark_of(self.u()?);
         Some(Call {
@@ -1082,7 +1148,7 @@ impl<'t> Dec<'t> {
     }
 
     fn frame(&mut self) -> Option<(Walked, Vec<(String, Vec<String>)>)> {
-        let name = self.s()?;
+        let name = self.name()?;
         let mask = self.u()?;
         let own = (Effect::ALL.into_iter())
             .filter(|e| mask >> *e as usize & 1 == 1)
@@ -1113,7 +1179,7 @@ impl<'t> Dec<'t> {
                 order: d.ty()?,
             })
         })?;
-        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
+        let calls = self.list(|d| Some((d.name()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
         let judgment = Judgment {
             verdict: Vec::new(),
             frames,
@@ -1123,7 +1189,7 @@ impl<'t> Dec<'t> {
         };
         let fenced = Fenced {
             impure: self.opt(Dec::s)?,
-            calls: self.list(Dec::s)?,
+            calls: self.list(Dec::name)?,
         };
         Some(Stored { judgment, fenced })
     }
@@ -1183,7 +1249,7 @@ mod tests {
         let w = own(&k).expect("the module writes its rows");
         let frames = &w.rows[&k][name].judgment.frames;
         (frames.iter().flat_map(|f| &f.calls))
-            .map(|c| c.callee.clone())
+            .map(|c| c.callee.to_string())
             .collect()
     }
 
