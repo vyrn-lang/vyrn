@@ -818,17 +818,17 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r127_a_value_type_on_a_let.vyrn",
-            "a value type is the whole type of a parameter or a result",
-            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter or a \
-             result",
+            "r127_a_write_that_breaks_a_live_value_type.vyrn",
+            "a write re-proves every live value type that reads the name",
+            "`xs` may break the promise of `i` on line 6, which is read later; prove it or end \
+             `i` first: it needs `xs.length >= 3`, and the compiler cannot show that here",
             Kernel::Elsewhere,
         ),
         row(
             "r128_a_value_type_inside_another_type.vyrn",
             "a value type stands at the top of its site",
-            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter or a \
-             result",
+            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter, a \
+             result or a `let`",
             Kernel::Elsewhere,
         ),
         row(

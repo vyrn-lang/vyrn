@@ -286,6 +286,7 @@ fn refine_kinds(program: &mut Program) {
             ty: &mut |t, _| applied(t, &named),
             args: Some(&mut |args| const_args(args, &named)),
             value: None,
+            lets: None,
         };
         sites.function(f);
     }
@@ -345,6 +346,7 @@ fn assoc_params(program: &mut Program) {
                 }
             },
             args: None,
+            lets: None,
             value: Some(&mut |e| {
                 let Expr::Field { expr, field, .. } = e else {
                     return;
@@ -451,7 +453,9 @@ pub fn valued(d: &TypeDecl) -> bool {
 /// call checks and the body assumes as if written there
 /// ([`crate::core::check::clauses`]); so a call substitutes its argument for
 /// the name, and an argument that is no name leaves only the base. A value
-/// type anywhere else is refused. No pass after this one sees a value type.
+/// type on a `let` joins its clause, a promise every write of the names it
+/// reads keeps. A value type anywhere else is refused. No pass after this
+/// one sees a value type.
 fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     if !program.type_decls.iter().any(valued) {
         return Vec::new();
@@ -471,45 +475,21 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
         for k in (0..f.params.len()).map(Some).chain([None]) {
-            let (ty, line) = match k {
-                Some(k) => (&f.params[k].ty, f.params[k].line),
-                None => (&f.ret, f.line),
-            };
-            let Type::App(Head::Decl(name), args) = ty else {
-                continue;
-            };
-            let Some(d) = decls.get(name).filter(|d| valued(d)) else {
-                continue;
-            };
-            let (base, rule) = match value_site(f, k, d, args, &decls) {
-                Ok(erased) => erased,
-                Err(r) => {
-                    refused.push((line, r));
-                    (erased_base(d, args), None)
-                }
-            };
-            let (ty, clause) = match k {
+            let before = f.params[..k.unwrap_or(f.params.len())].to_vec();
+            let (ty, clause, line) = match k {
                 Some(k) => {
                     let p = &mut f.params[k];
-                    (&mut p.ty, &mut p.clause)
+                    (&mut p.ty, &mut p.clause, p.line)
                 }
-                None => (&mut f.ret, &mut f.ret_clause),
+                None => (&mut f.ret, &mut f.ret_clause, f.line),
             };
-            *ty = base;
-            if let Some(rule) = rule {
-                *clause = Some(match clause.take() {
-                    Some(c) => Expr::Binary {
-                        op: BinOp::And,
-                        lhs: Box::new(rule),
-                        rhs: Box::new(c),
-                        line,
-                        id: Id::NEW,
-                    },
-                    None => rule,
-                });
-            }
+            erase_site(ty, clause, line, Some(&before), &decls, &mut refused);
         }
     }
+    let mut lets = |ty: &mut Type, clause: &mut Option<Expr>, line: usize| {
+        erase_site(ty, clause, line, None, &decls, &mut refused);
+    };
+    written_types(program, &mut |_, _| {}, Some(&mut lets));
     each_written_type(program, &mut |t, line| {
         let Type::App(Head::Decl(name), args) = &*t else {
             return;
@@ -548,16 +528,58 @@ fn erased_base(d: &TypeDecl, args: &[Arg]) -> Type {
     crate::types::substitute(&d.base, &subst)
 }
 
-/// The base and the rule of `d` applied to `args` at the top of `f`'s
-/// parameter `k`, or of its result where `k` is `None`. A value argument
-/// is a `read` parameter written before the site, or a field path or
-/// `.length` of one, of the parameter's kind; the rule reads it in place
-/// of the value parameter. The error is the rule the site is refused by.
+/// Erases the value type `ty` on `line`, if it is one, to its base, and
+/// joins its rule to `clause` ([`value_site`]), or pushes the rule it is
+/// refused by to `refused` and leaves the base alone.
+fn erase_site(
+    ty: &mut Type,
+    clause: &mut Option<Expr>,
+    line: usize,
+    roots: Option<&[crate::ast::Param]>,
+    decls: &HashMap<String, TypeDecl>,
+    refused: &mut Vec<(usize, Rule)>,
+) {
+    let Type::App(Head::Decl(name), args) = &*ty else {
+        return;
+    };
+    let Some(d) = decls.get(name).filter(|d| valued(d)) else {
+        return;
+    };
+    let (base, rule) = match value_site(d, args, line, roots, decls) {
+        Ok(erased) => erased,
+        Err(r) => {
+            refused.push((line, r));
+            (erased_base(d, args), None)
+        }
+    };
+    *ty = base;
+    if let Some(rule) = rule {
+        *clause = Some(match clause.take() {
+            Some(c) => Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(rule),
+                rhs: Box::new(c),
+                line,
+                id: Id::NEW,
+            },
+            None => rule,
+        });
+    }
+}
+
+/// The base and the rule of `d` applied to `args` on `line`. A value
+/// argument is a name, a field path of one, or its `.length`; the rule
+/// reads it in place of the value parameter. At a parameter or a result,
+/// whose earlier parameters are `roots` (all of them for a result), the
+/// name is a `read` one of them, of the parameter's kind. At a `let`
+/// (`roots` is `None`) it is a local name before it, which the promise's
+/// clause resolves ([`crate::core::check::Promise`]). The error is the rule
+/// the site is refused by.
 fn value_site(
-    f: &Function,
-    k: Option<usize>,
     d: &TypeDecl,
     args: &[Arg],
+    line: usize,
+    roots: Option<&[crate::ast::Param]>,
     decls: &dyn Decls,
 ) -> Result<(Type, Option<Expr>), Rule> {
     let ty = Type::App(Head::Decl(d.name.clone()), args.to_vec());
@@ -569,8 +591,6 @@ fn value_site(
     let subst: HashMap<String, Arg> = (d.type_params.iter().zip(args))
         .map(|(tp, a)| (tp.name.clone(), a.clone()))
         .collect();
-    let line = k.map_or(f.line, |k| f.params[k].line);
-    let before = &f.params[..k.unwrap_or(f.params.len())];
     let mut places = HashMap::new();
     for (i, (tp, a)) in d.type_params.iter().zip(args).enumerate() {
         let Kind::Value(kind) = &tp.kind else {
@@ -579,6 +599,13 @@ fn value_site(
         let path = match a {
             Arg::Type(Type::Named(n)) => n.split('.').collect::<Vec<_>>(),
             _ => return Err(rule!(ValueArgNotName, name, arg = a)),
+        };
+        let place = (path[1..].iter()).fold(Expr::var(path[0], line), |e, seg| {
+            Expr::field(e, *seg, line)
+        });
+        places.insert(tp.name.as_str(), place);
+        let Some(before) = roots else {
+            continue;
         };
         let root = (before.iter()).find(|p| p.name == path[0]);
         let Some(p) = root.filter(|p| p.capability == crate::ast::Capability::Read) else {
@@ -601,10 +628,6 @@ fn value_site(
                 return Err(rule!(KindMismatch, name, i, got, want));
             }
         }
-        let place = (path[1..].iter()).fold(Expr::var(path[0], line), |e, seg| {
-            Expr::field(e, *seg, line)
-        });
-        places.insert(tp.name.as_str(), place);
     }
     let rule = d.predicate.clone().map(|mut e| {
         crate::project::walk_bare(&mut e, &mut |e| {
@@ -735,6 +758,7 @@ fn named_consts(program: &mut Program) {
             },
             args: Some(&mut |args| fold(args, &own)),
             value: None,
+            lets: None,
         };
         sites.function(f);
     }
@@ -792,6 +816,9 @@ struct Sites<'f> {
     ty: &'f mut dyn FnMut(&mut Type, usize),
     args: Option<&'f mut dyn FnMut(&mut [Arg])>,
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
+    /// Each annotated `let`'s type and clause, with its line, before `ty`
+    /// walks the type.
+    lets: Option<&'f mut dyn FnMut(&mut Type, &mut Option<Expr>, usize)>,
 }
 
 impl Sites<'_> {
@@ -828,6 +855,9 @@ impl TypeSites for Sites<'_> {
             ..
         } = s
         {
+            if let Some(lets) = &mut self.lets {
+                lets(t, clause, *line);
+            }
             self.walk(t, *line);
             if let Some(c) = clause {
                 sites_expr(c, &mut HashSet::new(), self);
@@ -859,10 +889,21 @@ impl TypeSites for Sites<'_> {
 /// declaration's base, a signature, an annotation, and a call's type
 /// arguments in a body or a clause.
 pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Type, usize)) {
+    written_types(program, f, None);
+}
+
+/// [`each_written_type`], which also calls `lets` on each annotated `let`
+/// ([`Sites::lets`]).
+fn written_types<'f>(
+    program: &mut Program,
+    f: &'f mut dyn FnMut(&mut Type, usize),
+    lets: Option<&'f mut dyn FnMut(&mut Type, &mut Option<Expr>, usize)>,
+) {
     let mut sites = Sites {
         ty: f,
         args: None,
         value: None,
+        lets,
     };
     let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);
     for d in &mut program.type_decls {

@@ -5316,8 +5316,7 @@ impl<'a> Walk<'a> {
                     }
                 }
                 // No build runs a proof row, so a kept one states nothing.
-                let proof = matches!(c.rule, Raises::Invariant { .. } | Raises::Measure { .. });
-                if let (Guard::Clause { atoms, .. }, false) = (&c.guard, proof) {
+                if let (Guard::Clause { atoms, .. }, false) = (&c.guard, c.rule.proof()) {
                     let src = self.src(Premise::Passed);
                     atoms.iter().for_each(|a| self.holds(&mut st, a, src));
                 }

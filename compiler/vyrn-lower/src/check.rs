@@ -14,22 +14,23 @@
 //! the call reads after it ([`Guard::Clause`]). A function's result clause
 //! is a clause check before each `return`, and at the end of a body that
 //! falls off it ([`Body::ensures`]). A `let`'s clause is a clause check after
-//! each row that writes its binding ([`Body::promises`]). A loop's invariant
-//! is a proof row before the loop and at each end of a turn, which no build
-//! runs ([`Raises::Invariant`]).
+//! each row that writes its binding ([`Body::promises`]), and a proof row
+//! after each row that writes another name it reads while the binding is
+//! live ([`Raises::Depends`]). A loop's invariant is a proof row before the
+//! loop and at each end of a turn. No build runs a proof row.
 //!
 //! One runtime check is one row. A store that puts a taken element back into
 //! the place it was taken from (`a[i].push(v)`: `take a[i]`, the call, the
 //! store) follows the take's row and states none of its own.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Capability, Function, Type, TypeDecl};
 use vyrn_frontend::prelude::Indexes;
 use vyrn_frontend::trap::Rule;
 
 use vyrn_frontend::core::check::{scalar_arg, Check, Guard, Invariant, Raises, Site, Verdict, Why};
-use vyrn_frontend::core::{Arg, Body, Callee, Name, Op, Place, Rhs, Span, St, Val};
+use vyrn_frontend::core::{Arg, Body, Callee, Name, Op, Place, Rhs, Span, St, Use, Val};
 
 /// What a build does with its check rows, from the environment variable
 /// `VYRN_CHECKS`, which this function alone reads.
@@ -71,7 +72,12 @@ pub struct Types<'a> {
 pub fn state(body: &mut Body, tys: &Types<'_>) {
     let mut stmts = std::mem::take(&mut body.stmts);
     let mut lines = BTreeMap::new();
-    list(body, tys, &mut stmts, &mut lines);
+    let none = BTreeSet::new();
+    let exits = Exits {
+        broken: &none,
+        continued: &none,
+    };
+    list(body, tys, &mut stmts, &mut lines, &none, &exits);
     if let Some(e) = body
         .ensures
         .as_ref()
@@ -92,10 +98,30 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
     }
 }
 
-fn list(body: &Body, tys: &Types<'_>, ss: &mut Vec<St>, lines: &mut BTreeMap<usize, u32>) {
+/// Inserts the check rows of the list `ss`, past whose end the names
+/// `after` are live, inside the loop whose exits are `exits`.
+fn list(
+    body: &Body,
+    tys: &Types<'_>,
+    ss: &mut Vec<St>,
+    lines: &mut BTreeMap<usize, u32>,
+    after: &Names,
+    exits: &Exits<'_>,
+) {
     let mut out = Vec::with_capacity(ss.len());
     let mut taken: Vec<Place> = Vec::new();
-    for mut s in std::mem::take(ss) {
+    // Only a promise over another name reads liveness, and most bodies have
+    // none, so they build no set.
+    let depends = body.promises.iter().any(|(n, p)| p.reaches(*n));
+    let mut afters = Vec::new();
+    if depends {
+        afters = vec![after.clone(); ss.len()];
+        for k in (1..ss.len()).rev() {
+            afters[k - 1] = live_in(&ss[k], &afters[k], exits);
+        }
+    }
+    for (k, mut s) in std::mem::take(ss).into_iter().enumerate() {
+        let after = afters.get(k).cloned().unwrap_or_default();
         let mut guards = Vec::new();
         let mut clauses = Vec::new();
         let mut ruled = None;
@@ -138,11 +164,19 @@ fn list(body: &Body, tys: &Types<'_>, ss: &mut Vec<St>, lines: &mut BTreeMap<usi
         for (rule, guard) in guards {
             out.push(St::Check(row(lines, line, span, rule, guard)));
         }
-        let kept = promised(body, &s);
+        let kept = promised(body, &s, &after);
+        let head = match &s {
+            St::Loop { body: b, .. } if depends => looped(b, &after),
+            _ => Names::new(),
+        };
+        let inner = Exits {
+            broken: &after,
+            continued: &head,
+        };
         match &mut s {
             St::If { then, els, .. } => {
-                list(body, tys, then, lines);
-                list(body, tys, els, lines);
+                list(body, tys, then, lines, &after, exits);
+                list(body, tys, els, lines, &after, exits);
             }
             St::Loop {
                 body: b,
@@ -156,7 +190,7 @@ fn list(body: &Body, tys: &Types<'_>, ss: &mut Vec<St>, lines: &mut BTreeMap<usi
                     };
                     out.extend(proofs(lines, inv, inv.line, entry));
                 }
-                list(body, tys, b, lines);
+                list(body, tys, b, lines, &head, &inner);
                 let start = Raises::Measure {
                     line: inv.line,
                     start: true,
@@ -173,25 +207,94 @@ fn list(body: &Body, tys: &Types<'_>, ss: &mut Vec<St>, lines: &mut BTreeMap<usi
                     b.extend(proofs(lines, inv, inv.end, rule));
                 }
             }
-            St::Loop { body: b, .. } | St::Block { body: b, .. } => list(body, tys, b, lines),
+            St::Loop { body: b, .. } => list(body, tys, b, lines, &head, &inner),
+            St::Block { body: b, .. } => list(body, tys, b, lines, &after, exits),
             St::Switch { arms, .. } => {
                 for a in arms {
-                    list(body, tys, &mut a.body, lines);
+                    list(body, tys, &mut a.body, lines, &after, exits);
                 }
             }
             _ => {}
         }
         out.push(s);
-        for guard in kept {
-            out.push(St::Check(row(lines, line, span, Raises::Let, guard)));
+        for (rule, guard) in kept {
+            out.push(St::Check(row(lines, line, span, rule, guard)));
         }
     }
     *ss = out;
 }
 
+/// A set of live names.
+type Names = BTreeSet<Name>;
+
+/// What the innermost loop leaves live where a `break` leaves it and where
+/// a `continue` reaches its head; both empty outside a loop.
+struct Exits<'a> {
+    broken: &'a Names,
+    continued: &'a Names,
+}
+
+/// The names live before `s`, where `after` is live after it: read on some
+/// path from there before a row binds them again. A release is no read.
+fn live_in(s: &St, after: &Names, exits: &Exits<'_>) -> Names {
+    let mut live = match s {
+        St::If { then, els, .. } => {
+            let mut l = live_list(then, after, exits);
+            l.extend(live_list(els, after, exits));
+            l
+        }
+        St::Block { body, .. } => live_list(body, after, exits),
+        St::Switch { arms, .. } => (arms.iter())
+            .flat_map(|a| {
+                let mut l = live_list(&a.body, after, exits);
+                a.binds.iter().for_each(|b| _ = l.remove(b));
+                l
+            })
+            .collect(),
+        St::Loop { body, .. } => looped(body, after),
+        St::Break { .. } => exits.broken.clone(),
+        St::Continue { .. } => exits.continued.clone(),
+        St::Return { .. } | St::Trap => Names::new(),
+        _ => after.clone(),
+    };
+    s.operands(&mut |v, u| match (v, u) {
+        (Val::Name(n), Use::Bind) => _ = live.remove(n),
+        (_, Use::Release) => {}
+        (Val::Name(n), _) => _ = live.insert(*n),
+        _ => {}
+    });
+    live
+}
+
+/// The names live before the list `ss`, where `after` is live after it.
+fn live_list(ss: &[St], after: &Names, exits: &Exits<'_>) -> Names {
+    (ss.iter().rev()).fold(after.clone(), |l, s| live_in(s, &l, exits))
+}
+
+/// The names live at the head of the loop whose body is `b` and after which
+/// `after` is live. Each turn adds names and none leaves, so the walk ends
+/// within as many turns as the body has names.
+fn looped(b: &[St], after: &Names) -> Names {
+    let mut head = Names::new();
+    loop {
+        let exits = Exits {
+            broken: after,
+            continued: &head,
+        };
+        let mut next = live_list(b, &head, &exits);
+        next.extend(head.iter().copied());
+        if next == head {
+            return head;
+        }
+        head = next;
+    }
+}
+
 /// The check of each promise with comparisons whose binding the row `s`
-/// writes: binds, stores into, or hands a call to modify.
-fn promised(body: &Body, s: &St) -> Vec<Guard> {
+/// writes (binds, stores into, or hands a call to modify), and the proof of
+/// each one whose other name `s` writes while its binding is in `live`, live
+/// after `s`.
+fn promised(body: &Body, s: &St, live: &Names) -> Vec<(Raises, Guard)> {
     if body.promises.iter().all(|(_, p)| p.atoms.is_empty()) {
         return Vec::new();
     }
@@ -208,16 +311,32 @@ fn promised(body: &Body, s: &St) -> Vec<Guard> {
         St::Store { place, .. } => place.root().into_iter().collect(),
         _ => Vec::new(),
     };
-    (body.promises.iter())
-        .filter(|(n, p)| !p.atoms.is_empty() && wrote.contains(n))
-        .map(|(n, p)| Guard::Clause {
-            atoms: (p.atoms.iter())
-                .filter_map(|a| a.with(&|_| Some(Val::Name(*n))))
-                .collect(),
+    let mut out = Vec::new();
+    for (n, p) in body.promises.iter().filter(|(_, p)| !p.atoms.is_empty()) {
+        let guard = || Guard::Clause {
+            atoms: p.atoms.clone(),
             or: Vec::new(),
             says: p.says.clone(),
-        })
-        .collect()
+        };
+        if wrote.contains(n) {
+            out.push((Raises::Let, guard()));
+            continue;
+        }
+        let read = |m: &&Name| p.atoms.iter().any(|a| a.reads(**m));
+        if let Some(&write) = wrote.iter().find(read).filter(|_| live.contains(n)) {
+            let binding = *n;
+            let line = p.line;
+            out.push((
+                Raises::Depends {
+                    line,
+                    binding,
+                    write,
+                },
+                guard(),
+            ));
+        }
+    }
+    out
 }
 
 /// The proof row of kind `rule` of the loop clause `inv` on `line`: of its

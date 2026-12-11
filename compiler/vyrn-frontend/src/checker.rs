@@ -3918,14 +3918,19 @@ impl<'a> Checker<'a> {
                 value,
                 line,
                 col,
+                clause,
                 ..
             } => {
                 if let Some(declared) = ty {
                     self.ensure_type_exists(declared, *line)?;
                 }
+                let names = clause
+                    .as_ref()
+                    .map_or(Vec::new(), |c| Self::local_names(c, scope));
                 let frame = self.frame.borrow();
+                let bounds = Some(&frame.bounds);
                 let promise =
-                    crate::core::check::Promise::of(stmt, Some(&frame.bounds), self, self.orders)
+                    crate::core::check::Promise::of(stmt, bounds, &names, self, self.orders)
                         .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
                 drop(frame);
                 if let Some(p) = promise {
@@ -7884,29 +7889,39 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         line: usize,
     ) -> Result<Vec<(String, Type)>, Diagnostic> {
-        let mut spelled = Vec::new();
+        let mut bound = std::collections::HashSet::new();
+        crate::ast::each_binding(body, &mut |n| _ = bound.insert(n.to_string()));
+        let mut unbound = None;
         crate::ast::each_expr_in(e, &mut |x| {
             if let Expr::Var { name, .. } = x {
-                spelled.push(name.clone());
+                let local = scope.iter().any(|f| f.get(name).is_some());
+                if !local && bound.contains(name) {
+                    unbound.get_or_insert_with(|| name.clone());
+                }
             }
             true
         });
-        let mut bound = std::collections::HashSet::new();
-        crate::ast::each_binding(body, &mut |n| _ = bound.insert(n.to_string()));
-        let mut names: Vec<(String, Type)> = Vec::new();
-        for name in spelled {
-            let local = scope.iter().rev().find_map(|f| f.get(&name));
-            match local {
-                Some(b) if names.iter().all(|(n, _)| *n != name) => {
-                    names.push((name, b.ty.clone()));
-                }
-                None if bound.contains(&name) => {
-                    return Err(cerr!(line, InvariantBinds, line, name));
-                }
-                _ => {}
-            }
+        match unbound {
+            Some(name) => Err(cerr!(line, InvariantBinds, line, name)),
+            None => Ok(Self::local_names(e, scope)),
         }
-        Ok(names)
+    }
+
+    /// The local names in `scope` that `e` reads, each once, in the order
+    /// `e` first reads them, with their types: what a `let` clause or an
+    /// invariant may name besides `value`.
+    fn local_names(e: &Expr, scope: &Scope) -> Vec<(String, Type)> {
+        let mut names: Vec<(String, Type)> = Vec::new();
+        crate::ast::each_expr_in(e, &mut |x| {
+            if let Expr::Var { name, .. } = x {
+                let local = scope.iter().rev().find_map(|f| f.get(name));
+                if let Some(b) = local.filter(|_| names.iter().all(|(n, _)| n != name)) {
+                    names.push((name.clone(), b.ty.clone()));
+                }
+            }
+            true
+        });
+        names
     }
 
     /// The innermost frame's binding of `name`, else module state when the
