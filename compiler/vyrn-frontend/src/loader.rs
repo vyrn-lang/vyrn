@@ -2556,7 +2556,34 @@ struct Parsed {
     /// The identifiers of the cut bodies, and `.f` for each language type's
     /// function they spell after a `.` ([`crate::parser::Skimmed::idents`]);
     /// empty for every other parse.
-    mentions: HashSet<String>,
+    mentions: Mentions,
+}
+
+/// [`Parsed::mentions`]: the names, sorted, each followed by a newline, as
+/// one text an [`Interface`] entry reads whole.
+#[derive(Clone, Default)]
+struct Mentions(String);
+
+impl Mentions {
+    fn of(names: HashSet<String>) -> Mentions {
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.sort();
+        Mentions(
+            names
+                .into_iter()
+                .flat_map(|n| [n, "\n".to_string()])
+                .collect(),
+        )
+    }
+
+    fn iter(&self) -> std::str::Lines<'_> {
+        self.0.lines()
+    }
+
+    /// A scan: only a generator import's names ask.
+    fn contains(&self, name: &str) -> bool {
+        self.iter().any(|l| l == name)
+    }
 }
 
 /// The top-level functions with a body that an imported std module's parse
@@ -3186,7 +3213,7 @@ fn module_parse(
             let rt: Vec<bool> = (program.functions.iter())
                 .map(|f| s.tokens(f).is_some_and(mentions_runtime))
                 .collect();
-            let mentions = s.idents();
+            let mentions = Mentions::of(s.idents());
             let bodies = Bodies::of(&program, s, text).map_err(|d| in_key(vec![d]))?;
             for (f, _) in (program.functions.iter_mut()).zip(rt).filter(|(_, rt)| *rt) {
                 if let Some(r) = bodies.row(f) {
@@ -3195,7 +3222,7 @@ fn module_parse(
             }
             (Some(bodies), mentions)
         }
-        None => (None, HashSet::new()),
+        None => (None, Mentions::default()),
     };
     let parsed = Parsed {
         refs: Rc::new(program_ref_names(&program)),
@@ -3430,7 +3457,7 @@ fn interface_parse(
 /// bodies would add to [`Parsed::refs`] and [`Parsed::mentions`].
 struct Interface {
     refs: HashSet<String>,
-    mentions: HashSet<String>,
+    mentions: Mentions,
     /// The method-form names the module answers to ([`Bodies::answers`]),
     /// which its text, cut of its functions, may not declare.
     answers: HashSet<String>,
@@ -3541,7 +3568,7 @@ impl Interface {
     /// imports, each after its length in bytes, then the cut text.
     fn render(&self, key: &str) -> String {
         let mut body = String::new();
-        for names in [&self.refs, &self.mentions, &self.answers, &self.stateful] {
+        let set = |body: &mut String, names: &HashSet<String>| {
             let mut names: Vec<&String> = names.iter().collect();
             names.sort();
             body.push_str(&format!("{}\n", names.len()));
@@ -3549,7 +3576,12 @@ impl Interface {
                 body.push_str(n);
                 body.push('\n');
             }
-        }
+        };
+        set(&mut body, &self.refs);
+        body.push_str(&format!("{}\n", self.mentions.iter().count()));
+        body.push_str(&self.mentions.0);
+        set(&mut body, &self.answers);
+        set(&mut body, &self.stateful);
         for table in [&*self.spells, &self.rows, &self.imports] {
             body.push_str(&format!("{}\n", table.len()));
             body.push_str(table);
@@ -3568,18 +3600,30 @@ impl Interface {
             return None;
         }
         let mut rest = body;
-        let mut names = || -> Option<HashSet<String>> {
+        let mentions = |rest: &mut &str| -> Option<Mentions> {
             let (n, tail) = rest.split_once('\n')?;
-            rest = tail;
+            let n: usize = n.parse().ok()?;
+            let len = (tail.split_inclusive('\n').take(n))
+                .map(str::len)
+                .sum::<usize>();
+            let text = tail.get(..len).filter(|t| t.lines().count() == n)?;
+            *rest = &tail[len..];
+            Some(Mentions(text.to_string()))
+        };
+        let names = |rest: &mut &str| -> Option<HashSet<String>> {
+            let (n, tail) = rest.split_once('\n')?;
+            *rest = tail;
             (0..n.parse::<usize>().ok()?)
                 .map(|_| {
                     let (name, tail) = rest.split_once('\n')?;
-                    rest = tail;
+                    *rest = tail;
                     Some(name.to_string())
                 })
                 .collect()
         };
-        let (refs, mentions, answers, stateful) = (names()?, names()?, names()?, names()?);
+        let refs = names(&mut rest)?;
+        let mentions = mentions(&mut rest)?;
+        let (answers, stateful) = (names(&mut rest)?, names(&mut rest)?);
         let mut table = || -> Option<&str> {
             let (n, tail) = rest.split_once('\n')?;
             let n: usize = n.parse().ok()?;
