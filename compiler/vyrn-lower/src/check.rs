@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Capability, Function, Type, TypeDecl};
-use vyrn_frontend::prelude::Indexes;
+use vyrn_frontend::prelude::{self, Indexes, Role};
 use vyrn_frontend::trap::Rule;
 
 use vyrn_frontend::core::check::{scalar_arg, Check, Guard, Invariant, Raises, Site, Verdict, Why};
@@ -662,11 +662,10 @@ fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
         Place::Elem(b, _) => match place_ty(body, tys, b)? {
             t if t.is_seq() => t.elem()?.clone(),
             t if t.stream_of().is_some() => t.stream_of()?.clone(),
-            Type::Str => Type::IntN {
-                bits: 8,
-                signed: false,
+            t => match prelude::keyed(Role::Index, &t)? {
+                (key, item) if !key.names_entry() => item.of(&t),
+                _ => return None,
             },
-            _ => return None,
         },
         Place::Key(b, _) => match place_ty(body, tys, b)? {
             t if t.map_of().is_some() => t.into_map()?.1,
