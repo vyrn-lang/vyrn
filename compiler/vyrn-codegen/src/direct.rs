@@ -2377,7 +2377,9 @@ impl<'a> Cx<'a> {
         match &*ty {
             // Unreachable for a well-typed program, because [`Cx::sub`] runs first. Kept as a
             // refusal because `shape_of` gives `Void` for a parameter, and `Void` is no diagnostic.
-            Type::Param(p) => return Some(format!("the unsolved type parameter `{p}`")),
+            Type::Param(p) | Type::App(Head::Param(p), _) => {
+                return Some(format!("the unsolved type parameter `{p}`"));
+            }
             Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n) {
                 Some(_) => {}
                 // `Code` and `Token` are builtins `resolve` knows without a decl.

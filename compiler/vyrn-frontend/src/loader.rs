@@ -8854,11 +8854,8 @@ fn rewrite_module_refs(
         body_expr_mut(&mut g.init, &HashSet::new(), rn);
     }
     for pr in &mut p.protocols {
-        for m in &mut pr.methods {
-            for t in &mut m.params {
-                rewrite_type(t, map);
-            }
-            rewrite_type(&mut m.ret, map);
+        for t in pr.methods.iter_mut().flat_map(MethodSig::types_mut) {
+            rewrite_type(t, map);
         }
     }
     // A contract member's types name declarations too.

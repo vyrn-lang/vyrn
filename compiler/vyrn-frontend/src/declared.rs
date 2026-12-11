@@ -117,18 +117,19 @@ impl Owned {
         }
     }
 
-    /// `ty` with every type parameter read as `String` when `params_own` is set.
+    /// `ty` with every type parameter, and every application of a
+    /// constructor parameter, read as `String` when `params_own` is set.
     fn standing<'t>(&self, ty: &'t Type) -> std::borrow::Cow<'t, Type> {
         if !self.params_own || !crate::types::mentions_param(ty) {
             return std::borrow::Cow::Borrowed(ty);
         }
-        let mut subst = HashMap::new();
-        crate::types::walk_type(ty, &mut |t| {
-            if let Type::Param(p) = t {
-                subst.insert(p.clone(), Bound::Type(Type::Str));
+        let mut owned = ty.clone();
+        crate::types::walk_type_mut(&mut owned, &mut |t| {
+            if matches!(t, Type::Param(_) | Type::App(Head::Param(_), _)) {
+                *t = Type::Str;
             }
         });
-        std::borrow::Cow::Owned(crate::types::substitute(ty, &subst))
+        std::borrow::Cow::Owned(owned)
     }
 
     /// Returns the row that gives `ty` a must-use obligation, if any: a linear
@@ -325,7 +326,10 @@ impl Owned {
             // instance before walking.
             t if t.array_of().is_some() => {
                 let e = t.array_of().expect("an array");
-                let param = matches!(&*crate::types::resolved(e, &*self.types), Type::Param(_));
+                let param = matches!(
+                    &*crate::types::resolved(e, &*self.types),
+                    Type::Param(_) | Type::App(Head::Param(_), _)
+                );
                 Some(if part(e) || param {
                     DropKind::Deep(t)
                 } else {
@@ -595,7 +599,7 @@ impl ArgCaps {
         for p in &program.protocols {
             t.protocols.push(t.ends.len() as u32);
             for m in &p.methods {
-                t.row(std::iter::once(m.recv).chain(m.param_caps.iter().copied()));
+                t.row(m.caps().into_iter());
             }
         }
         let (text, mut names) = (&t.text, std::mem::take(&mut t.names));

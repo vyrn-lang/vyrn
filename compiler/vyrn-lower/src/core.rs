@@ -1125,7 +1125,12 @@ fn misfit(
     if let Some((a, b)) = both.find(|(a, b)| !interchangeable(b, a, decls)) {
         return Some(Misfit::Param(a.clone(), b.clone()));
     }
-    let got = ret.filter(|_| !matches!(*sret, Type::Unit | Type::Param(_)))?;
+    let got = ret.filter(|_| {
+        !matches!(
+            *sret,
+            Type::Unit | Type::Param(_) | Type::App(Head::Param(_), _)
+        )
+    })?;
     let fits = match params {
         None => coercible(got, &sret, decls),
         Some(_) => interchangeable(got, &sret, decls),
@@ -1346,8 +1351,9 @@ fn seeded<'a>(
             // A refined kind's clause holds of the constant. A body never
             // reads a variant constant, so it takes no parameter.
             let mut refined = Vec::new();
-            let read =
-                |tp: &&vyrn_frontend::ast::TypeParam| !matches!(tp.kind, Kind::Type | Kind::Enum);
+            let read = |tp: &&vyrn_frontend::ast::TypeParam| {
+                !matches!(tp.kind, Kind::Type | Kind::Enum | Kind::Ctor)
+            };
             for tp in f.type_params.iter().filter(read) {
                 if !b.consts.contains_key(&tp.name) {
                     let ty = match tp.kind {
@@ -1547,6 +1553,9 @@ struct Builder<'a> {
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Lit>,
+    /// The instance's constructor parameters, by name, each with the
+    /// constructor it is: `F.wrap(x)` calls that constructor's impl member.
+    ctors: HashMap<String, vyrn_frontend::types::Ctor>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1725,6 +1734,15 @@ impl<'a> Builder<'a> {
                 .collect(),
             _ => HashMap::new(),
         };
+        let ctors = match source {
+            Source::Instance(inst) => (inst.subst.iter())
+                .filter_map(|(p, a)| match a {
+                    Bound::Ctor(c) => Some((p.clone(), c.clone())),
+                    _ => None,
+                })
+                .collect(),
+            _ => HashMap::new(),
+        };
         Builder {
             program,
             own,
@@ -1737,6 +1755,7 @@ impl<'a> Builder<'a> {
             solved: &all.solved,
             placed,
             consts,
+            ctors,
             body: Body {
                 id,
                 name,
@@ -2193,10 +2212,21 @@ impl<'a> Builder<'a> {
         recv: &Expr,
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
-        let Type::Param(t) = node_ty(self.own, recv.id())? else {
+        let (Type::Param(t) | Type::App(Head::Param(t), _)) = node_ty(self.own, recv.id())? else {
             return None;
         };
-        let bound = self.bounds?.get(&t)?;
+        self.bounded_member(name, &t, via)
+    }
+
+    /// The member `name` of a bound of the type or constructor parameter
+    /// `t`, only of `via` where the call names it.
+    fn bounded_member(
+        &self,
+        name: &str,
+        t: &str,
+        via: Option<&str>,
+    ) -> Option<(MethodId, &'a MethodSig)> {
+        let bound = self.bounds?.get(t)?;
         (self.program.protocols.iter().enumerate()).find_map(|(i, p)| {
             let j = (bound.contains(&p.name) && via.is_none_or(|v| v == p.name))
                 .then(|| p.methods.iter().position(|m| m.name == name))??;
@@ -5093,8 +5123,8 @@ impl<'a> Builder<'a> {
                 field(prelude::LENGTH)
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
-                Some((imp, size, _)) => {
-                    let solved = self.impl_args(imp, &size, ity);
+                Some((_, size, _)) => {
+                    let solved = self.impl_args(&size, vec![Some(Cow::Borrowed(ity))], None);
                     Rhs::Call {
                         kind: (self.fn_id(&size).filter(|_| solved.is_some()))
                             .map_or(Callee::Method, Callee::Fn),
@@ -5153,13 +5183,12 @@ impl<'a> Builder<'a> {
     /// unsolved.
     fn impl_args(
         &self,
-        imp: &vyrn_frontend::ast::ImplBlock,
         f: &str,
-        recv: &Type,
+        args: Vec<Option<Cow<'_, Type>>>,
+        ret: Option<&Type>,
     ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
-        let mut subst = HashMap::new();
-        vyrn_frontend::types::solve_param(&imp.ty, recv, &mut subst);
+        let subst = crate::member_args(g, args, ret);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -5813,7 +5842,7 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
         [x, y]: [Val; 2],
     ) -> Result<Rhs, Gap> {
-        let Some((f, solved)) = self.dispatched(name, recv, via) else {
+        let Some((f, solved)) = self.dispatched(name, std::slice::from_ref(recv), via, None) else {
             return gap_d("a comparison no impl member answers", name, recv.line());
         };
         let Some(id) = self.fn_id(&f) else {
@@ -7068,13 +7097,16 @@ impl<'a> Builder<'a> {
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 if let Rhs::Call {
                     kind: Callee::Fn(_),
+                    callee,
                     args: passed,
                     solved,
                     targets,
                     ..
                 } = &mut r
                 {
-                    if let Some(s) = self.solved.get(&e.id()) {
+                    // A dispatched call solved its impl member's own parameters;
+                    // the checker's are the protocol member's.
+                    if let Some(s) = self.solved.get(&e.id()).filter(|_| callee == name) {
                         *solved = s.clone();
                     }
                     let consts = solved.iter().any(|(_, a)| a.norm().is_some());
@@ -7481,7 +7513,7 @@ impl<'a> Builder<'a> {
             vyrn_frontend::types::impl_method_name(fallible.name(), &key, fallible.member(m))
         };
         let (success, is_success_name) = (method(1), method(0));
-        let (Some(imp), Some(is_success), Some(success_id)) = (
+        let (Some(_), Some(is_success), Some(success_id)) = (
             self.program.impls.get(fallible.name(), &key),
             self.fn_id(&is_success_name),
             self.fn_id(&success),
@@ -7495,7 +7527,7 @@ impl<'a> Builder<'a> {
             held,
             Rhs::Call {
                 solved: self
-                    .impl_args(imp, &is_success_name, &ity)
+                    .impl_args(&is_success_name, vec![Some(Cow::Borrowed(&ity))], None)
                     .unwrap_or_default(),
                 callee: is_success_name,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -7524,7 +7556,8 @@ impl<'a> Builder<'a> {
         ok.push(St::Let(
             t,
             Rhs::Call {
-                solved: self.impl_args(imp, &success, &ity).unwrap_or_default(),
+                solved: (self.impl_args(&success, vec![Some(Cow::Borrowed(&ity))], None))
+                    .unwrap_or_default(),
                 callee: success,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
                 write_back: false,
@@ -7747,6 +7780,17 @@ impl<'a> Builder<'a> {
                 });
             }
         }
+        // `F.wrap(x)` calls the impl member in an instance, and the bound's
+        // member in the generic body.
+        let stat = match dest {
+            Some(Expr::Call {
+                form: CallForm::Static(f),
+                ..
+            }) => Some(f.as_str()),
+            _ => None,
+        };
+        let named = stat.and_then(|f| self.static_member(f, name));
+        let name = named.as_deref().unwrap_or(name);
         let decls = self.proto.types();
         let via = match dest {
             Some(Expr::Call {
@@ -7759,7 +7803,7 @@ impl<'a> Builder<'a> {
         // two protocols may declare one method name with different ones.
         let method = (self.program.impls.iter())
             .any(|i| i.methods.iter().any(|m| m.name == name))
-            .then(|| self.dispatched(name, args.first()?, via))
+            .then(|| self.dispatched(name, args, via, ret.as_ref()))
             .flatten()
             .and_then(|(f, solved)| Some((self.fn_id(&f)?, f, solved)));
         // A seeded row whose result is its receiver's own type hands the
@@ -7837,17 +7881,16 @@ impl<'a> Builder<'a> {
         } else if let Some(p) = self.placed(name, args.first()) {
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
-        } else if let Some((id, sig)) =
-            (args.first()).and_then(|r| self.protocol_member(name, r, via))
-        {
+        } else if let Some((id, sig)) = match stat {
+            Some(f) => self.bounded_member(name, f, None),
+            None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
+        } {
             // A protocol member no impl answers, called on a bounded type
             // parameter in a generic read as written: its signature is what
             // a caller reads (`MethodSig::recv`).
             kind = Callee::Method;
             member = Some(id);
-            std::iter::once(sig.recv)
-                .chain(sig.param_caps.iter().copied())
-                .collect()
+            sig.caps()
         } else if vyrn_frontend::sums::of_variant(name).is_some() || self.is_variant(name) {
             kind = Callee::Ctor;
             vec![Capability::Consume; args.len()]
@@ -7955,15 +7998,21 @@ impl<'a> Builder<'a> {
         if drains {
             self.frame.drain += 1;
         }
-        let bound = match kind {
-            Callee::Fn(_) => self.targets_of(name, args),
+        // A method's targets are those of the impl member it dispatches to.
+        let callee_fn = match (kind, &method) {
+            (Callee::Fn(id), _) | (Callee::Method, &Some((id, ..))) => Some(id),
+            _ => None,
+        };
+        let bound = match (kind, &method) {
+            (Callee::Fn(_), _) => self.targets_of(name, args),
+            (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
             _ => Vec::new(),
         };
-        let param_tys: Vec<Type> = match (kind, dest) {
-            (Callee::Fn(id), _) => (self.program.functions[id.index()].params.iter())
+        let param_tys: Vec<Type> = match (callee_fn, dest) {
+            (Some(id), _) => (self.program.functions[id.index()].params.iter())
                 .map(|p| p.ty.clone())
                 .collect(),
-            (Callee::Ctor, Some(dest)) => {
+            (None, Some(dest)) if kind == Callee::Ctor => {
                 let dest = self.ty_of(dest).ok();
                 let decls = self.proto.types();
                 let variants = dest
@@ -8096,6 +8145,11 @@ impl<'a> Builder<'a> {
         };
         let (callee, kind, solved) = match dispatched {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
+            None if named.is_some() => {
+                let tys = args.iter().map(|a| self.ty_of(a).ok()).collect();
+                let solved = self.impl_args(name, tys, ret.as_ref()).unwrap_or_default();
+                (name.to_string(), kind, solved)
+            }
             None => (name.to_string(), kind, Vec::new()),
         };
         Ok(Rhs::Call {
@@ -8137,9 +8191,11 @@ impl<'a> Builder<'a> {
     fn dispatched(
         &self,
         name: &str,
-        recv: &Expr,
+        args: &[Expr],
         via: Option<&str>,
+        ret: Option<&Type>,
     ) -> Option<(String, Vec<(String, Bound)>)> {
+        let recv = args.first()?;
         let rty = self.ty_of(recv).ok()?;
         let key = vyrn_frontend::types::type_key(&rty)?;
         let bound = (self.protocol_member(name, recv, via))
@@ -8151,7 +8207,8 @@ impl<'a> Builder<'a> {
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
             .filter_map(|i| {
                 let f = vyrn_frontend::types::impl_method_name(&i.protocol, &key, name);
-                Some((f.clone(), self.impl_args(i, &f, &rty)?))
+                let tys = args.iter().map(|a| self.ty_of(a).ok()).collect();
+                Some((f.clone(), self.impl_args(&f, tys, ret)?))
             })
             .collect();
         let mut fs = fs.into_iter();
@@ -8185,9 +8242,14 @@ impl<'a> Builder<'a> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
         let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
-        let imp = impls.get(Role::Copy.name(), &vyrn_frontend::types::type_key(&rty)?)?;
-        let solved = self.impl_args(imp, &f, &rty)?;
+        let solved = self.impl_args(&f, vec![Some(rty)], None)?;
         Some((f, solved))
+    }
+
+    /// The impl member `f.name(..)` calls in this instance: the static
+    /// member `name` of the impl of the constructor `f` is bound to.
+    fn static_member(&self, f: &str, name: &str) -> Option<String> {
+        self.program.impls.static_member(self.ctors.get(f)?, name)
     }
 
     /// Whether the program declares `f` as a non-generic function.

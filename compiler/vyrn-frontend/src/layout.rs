@@ -406,6 +406,7 @@ pub fn payload_boxed(ty: &Type, types: &dyn Decls) -> bool {
             | Type::Unit
             | Type::Never
             | Type::Param(_)
+            | Type::App(Head::Param(_), _)
     )
 }
 

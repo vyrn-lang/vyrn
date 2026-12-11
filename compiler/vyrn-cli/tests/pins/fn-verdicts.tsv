@@ -250,6 +250,14 @@ examples/csrcount.vyrn	main	no, it calls `build`, which is not trap-free	no, its
 examples/csrpush.vyrn	build	yes	no, its effect set is alloc
 examples/csrpush.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrpush.vyrn	main	no, it calls `bfs`, which is not trap-free	no, its effect set is alloc, write-output
+examples/ctorprotocols.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/ctorprotocols.vyrn	Mappable$Option$map	no, it calls a function value	no, it is not trap-free
+examples/ctorprotocols.vyrn	Mappable$Result$map	no, it calls a function value	no, its effect set is alloc
+examples/ctorprotocols.vyrn	Mappable$Tree$map	no, it calls a function value	no, its effect set is alloc
+examples/ctorprotocols.vyrn	Pointed$Option$wrap	yes	no, the value of line 42 is Option<Int64>, not an integer, Bool or a read array of one
+examples/ctorprotocols.vyrn	Pointed$Tree$wrap	yes	no, its effect set is alloc
+examples/ctorprotocols.vyrn	double	no, it calls `Mappable$Option$map`, which is not trap-free	no, it is not trap-free
+examples/ctorprotocols.vyrn	doubledOne	no, it calls `double`, which is not trap-free	no, its effect set is alloc
 examples/derive.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/domdemo.vyrn	labelFor	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/domdemo.vyrn	counterView	yes	no, its effect set is alloc, module-state

@@ -401,7 +401,9 @@ fn lower_typed(
                 };
                 let Some(recv) = args.first() else { return };
                 hit |= match record.node_types.get(&recv.id()) {
-                    Some(ast::Type::Param(_)) => refused_method(out, name, None),
+                    Some(ast::Type::Param(_) | ast::Type::App(ast::Head::Param(_), _)) => {
+                        refused_method(out, name, None)
+                    }
                     Some(t) => {
                         types::type_key(t).is_some_and(|k| refused_method(out, name, Some(&k)))
                     }

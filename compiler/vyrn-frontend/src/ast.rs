@@ -886,9 +886,11 @@ pub struct MethodSig {
     pub name: String,
     /// Read by `vyrn doc` and LSP hover.
     pub doc: Option<String>,
-    /// An impl demands at most it. A caller reads only this when the receiver
-    /// is a bounded type parameter.
-    pub recv: Capability,
+    /// The receiver, `None` for a static member, which `F.wrap(x)` calls.
+    pub recv: Option<Receiver>,
+    /// The member's own type parameters, `map<A, B>`, and their bounds.
+    pub type_params: Vec<TypeParam>,
+    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub params: Vec<Type>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
@@ -902,6 +904,73 @@ pub struct MethodSig {
     /// ([`crate::prelude::flows`]); the checker refuses one in a program.
     pub clause: Option<Expr>,
     pub line: usize,
+}
+
+/// A protocol member's `self`. An impl demands at most its capability, and a
+/// caller reads only it when the receiver is a bounded type parameter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Receiver {
+    pub cap: Capability,
+    /// `self: Self<A>` in a constructor protocol; `None` for a bare `self`,
+    /// which is the impl's head.
+    pub ty: Option<Type>,
+}
+
+/// The constructor a constructor protocol's member names as `Self<..>`:
+/// `Self<A>` is `Type::App(Head::Param(SELF), [A])`.
+pub const SELF: &str = "Self";
+
+impl MethodSig {
+    /// The capability a call demands of each argument, the receiver's first.
+    pub fn caps(&self) -> Vec<Capability> {
+        (self.recv.iter().map(|r| r.cap))
+            .chain(self.param_caps.iter().copied())
+            .collect()
+    }
+
+    /// The receiver's capability; `read` for a static member, which has none.
+    pub fn recv_cap(&self) -> Capability {
+        self.recv.as_ref().map_or(Capability::Read, |r| r.cap)
+    }
+
+    /// Every type the signature spells: the receiver's, each parameter's and
+    /// the result's.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let recv = self.recv.as_mut().and_then(|r| r.ty.as_mut());
+        recv.into_iter()
+            .chain(self.params.iter_mut())
+            .chain(std::iter::once(&mut self.ret))
+    }
+
+    /// [`MethodSig::types_mut`], to read.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        let recv = self.recv.as_ref().and_then(|r| r.ty.as_ref());
+        recv.into_iter()
+            .chain(self.params.iter())
+            .chain(std::iter::once(&self.ret))
+    }
+
+    /// Whether the member makes its protocol a constructor protocol: it
+    /// writes `Self<..>` or has no receiver.
+    pub fn of_ctor(&self) -> bool {
+        let writes_self = |t: &Type| {
+            let mut found = false;
+            crate::types::walk_type(t, &mut |x| {
+                found |= matches!(x, Type::App(Head::Param(n), _) if n == SELF);
+            });
+            found
+        };
+        self.recv.is_none() || self.types().any(writes_self)
+    }
+}
+
+impl ProtocolDecl {
+    /// Whether an impl of this protocol names a constructor with one hole,
+    /// `impl Mappable for Option<_>`: some member writes `Self<..>` or is
+    /// static.
+    pub fn is_ctor(&self) -> bool {
+        self.methods.iter().any(MethodSig::of_ctor)
+    }
 }
 
 /// A module contract: the exports a module may have, with their types and
@@ -1225,7 +1294,7 @@ impl Function {
         let mut named = false;
         for t in self.params.iter().map(|q| &q.ty).chain([&self.ret]) {
             crate::types::walk_type(t, &mut |x| {
-                named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
+                named |= matches!(x, Type::Param(n) | Type::Named(n) | Type::App(Head::Param(n), _) if n == p);
             });
         }
         self.type_params.iter().any(|q| q.name == p) && !named
@@ -2543,6 +2612,9 @@ pub enum CallForm {
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
     Protocol(String),
+    /// `F.name(args)`: the static member `name` of the constructor
+    /// parameter `F`'s bound. `args` are the written arguments.
+    Static(String),
 }
 
 /// What the word before a call says of it: nothing, `await f(..)`, which waits
@@ -2557,7 +2629,7 @@ pub enum Mark {
 impl CallForm {
     /// Whether `args[0]` is a written receiver.
     pub fn has_receiver(&self) -> bool {
-        !matches!(self, CallForm::Plain)
+        matches!(self, CallForm::Method | CallForm::Protocol(_))
     }
 }
 

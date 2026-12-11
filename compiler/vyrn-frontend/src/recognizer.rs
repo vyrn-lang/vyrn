@@ -331,6 +331,9 @@ struct Recognizer<'t> {
     /// The capability and the name of the method running.
     receiver: Capability,
     method: &'t str,
+    /// The lengths of `scope` and `params` as the member running began: its
+    /// binder's names leave scope as it closes.
+    opened: (usize, usize),
     /// Whether the method running declared a capability result.
     projection: bool,
     /// The contract running and its members so far.
@@ -379,6 +382,7 @@ impl<'t> Recognizer<'t> {
             kept_splits: Vec::new(),
             receiver: Capability::Read,
             method: "",
+            opened: (0, 0),
             projection: false,
             contract: "",
             members: Vec::new(),
@@ -616,13 +620,16 @@ impl<'t> Recognizer<'t> {
             }
             Hook::IBind => self.bind(name(start.at + 1)),
             Hook::TypeName => {
-                self.flags.scoped = self.scope.contains(&name(start.at));
-                if self.flags.scoped && self.looking == 0 {
+                if self.scope.contains(&name(start.at)) && self.looking == 0 {
                     self.events[open] = Event::Bound(start.at);
                 }
             }
+            Hook::PName | Hook::MName => {
+                self.method = name(start.at);
+                self.opened = (self.scope.len(), self.params);
+            }
+            Hook::PMethod => self.close_member(),
             Hook::Recv => {
-                self.method = name(start.at.saturating_sub(2));
                 self.receiver = match self.cur == start {
                     true => Capability::Read,
                     false => Capability::from_word(name(start.at)).unwrap_or(Capability::Read),
@@ -642,6 +649,7 @@ impl<'t> Recognizer<'t> {
             Hook::IMethod => {
                 self.flags.methods |= !self.projection;
                 self.projection = false;
+                self.close_member();
             }
             Hook::StmtExpr => {
                 self.flags.place = false;
@@ -756,6 +764,13 @@ impl<'t> Recognizer<'t> {
             | Hook::Field => {}
         }
         Ok(())
+    }
+
+    /// Takes the names the closing member's binder bound out of scope.
+    fn close_member(&mut self) {
+        let (scope, params) = self.opened;
+        self.scope.truncate(scope);
+        self.params = params;
     }
 
     /// Adds `name` to the names a type reads as bound. A word that holds a hole binds

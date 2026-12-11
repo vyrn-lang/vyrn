@@ -810,6 +810,42 @@ fn census() -> Vec<Row> {
             "`impl Sink for Bag` demands more of an argument than `Sink.put` does: an impl may read where the protocol consumes, never the reverse",
             Kernel::Elsewhere,
         ),
+        row(
+            "r126_a_constructor_parameter_with_no_bound.vyrn",
+            "a constructor parameter needs a constructor protocol bound",
+            "`F<_>` needs a constructor protocol bound: the bound's impl names the hole",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r127_a_constructor_parameter_without_its_argument.vyrn",
+            "a constructor parameter takes exactly one type argument",
+            "`F` is a constructor parameter and takes exactly one type argument",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r128_a_constructor_impl_head_with_no_hole.vyrn",
+            "a constructor impl names its head with a hole",
+            "`impl Mappable for Tree` names no hole: write `Tree<_>`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r129_a_constructor_impl_head_with_no_hole_among_its_arguments.vyrn",
+            "a constructor impl head has exactly one hole",
+            "`impl Mappable for Tree<Int64>` needs exactly one `_`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r130_a_constructor_protocol_member_with_an_untyped_receiver.vyrn",
+            "every member of a constructor protocol types its receiver or has none",
+            "`size` in constructor protocol `Mixed` must take `self: Self<..>` or no receiver",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r131_a_constructor_argument_that_applies_no_constructor.vyrn",
+            "a constructor parameter is inferred from an applied constructor",
+            "cannot infer `F`: `Pt` is a record shape, not an application of a constructor; annotate it",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

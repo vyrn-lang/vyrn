@@ -695,10 +695,12 @@ pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Ty
         }
         sites_expr(&mut g.init, &mut HashSet::new(), &mut sites);
     }
-    for m in program.protocols.iter_mut().flat_map(|p| &mut p.methods) {
-        for t in m.params.iter_mut().chain(std::iter::once(&mut m.ret)) {
-            walk(t, 0, &mut sites);
-        }
+    for t in (program.protocols.iter_mut()).flat_map(|p| {
+        p.methods
+            .iter_mut()
+            .flat_map(crate::ast::MethodSig::types_mut)
+    }) {
+        walk(t, 0, &mut sites);
     }
     for m in program.contracts.iter_mut().flat_map(|c| &mut c.members) {
         match &mut m.kind {

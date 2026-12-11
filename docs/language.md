@@ -633,6 +633,27 @@ fn label<T: Pretty>(x: T) -> String {
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
 - A protocol member in a program may not carry a `where` clause: an impl is checked against the member's signature only. Only the prelude's `Copy` states one.
 
+A constructor protocol abstracts over a type constructor with one hole. A protocol is a constructor protocol where a member writes `Self<..>` or takes no receiver. Each member then types its receiver `self: Self<A>` or has none, and a member that does neither is refused. A member may bind its own type parameters, `fn map<A, B>`, which stay in scope until it closes.
+
+```vyrn
+protocol Mappable { fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B> }
+protocol Pointed { fn wrap<A>(x: consume A) -> Self<A> }
+impl Mappable for Option<_> {
+    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
+        return match self { None => None, Some(x) => Some(f(x)) }
+    }
+}
+impl<E> Mappable for Result<_, E> { .. }
+fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> { return xs.map(x -> x * 2) }
+fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
+```
+
+- An impl head names its constructor with exactly one `_`: `Option<_>`, `Result<_, E>`. A bare `impl Mappable for Tree` is refused with the fix `Tree<_>`, and a head with no hole or two is refused.
+- A constructor parameter is written `F<_>` and needs a constructor protocol bound. `F<A>` applies it to exactly one type; `F` alone or `F<A, B>` is refused.
+- A call infers `F` from an argument's type: `double(Some(4))` binds `F` to `Option<_>`, by the hole the type's impl names. An argument that applies no constructor, such as a record shape, is refused; annotate it.
+- `F.wrap(x)` calls a static member of `F`'s bound. Each instance calls the impl member of its constructor, as `xs.map(..)` does.
+- `F<_>: Mappable + Zip` names every protocol a body needs; one protocol does not imply another.
+
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
 An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A program declares none for a built-in type. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Copy` for `String`, `Array<T>` and `Map`, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, and `Length` for the arrays and `Map`. `impl P for T` lives in the package that declares `P` or the one that declares `T`; std is one package. So a program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Wrap a foreign type in a record to implement a foreign protocol for it. Only std declares an `intrinsic fn` member.

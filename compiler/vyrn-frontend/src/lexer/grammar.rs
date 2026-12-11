@@ -338,6 +338,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "to",
     "as",
     "from",
+    "_",
     "Int64",
     "Int8",
     "Int16",

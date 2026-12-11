@@ -37,8 +37,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
-    Arg, Bound, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program, SourceBody, Stmt,
-    Type,
+    Arg, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program, SourceBody,
+    Stmt, Type,
 };
 use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
@@ -578,6 +578,58 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.calls.push((f, solved));
     }
 
+    /// Follows the generic impl member the method call `e` runs on its
+    /// receiver's type, where a bound dispatched it: the checker recorded
+    /// the protocol member, which has no body.
+    fn dispatched(&mut self, e: &Expr, name: &str, args: &[Expr], form: &CallForm) {
+        let via = match form {
+            CallForm::Method => None,
+            CallForm::Protocol(p) => Some(p.as_str()),
+            CallForm::Static(f) => return self.static_call(e, f, name, args),
+            CallForm::Plain => return,
+        };
+        let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
+            return;
+        };
+        let Some(key) = vyrn_frontend::types::type_key(&recv) else {
+            return;
+        };
+        let mut hits = (self.impls.of_key(&key)).filter(|i| {
+            via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
+        });
+        let (Some(imp), None) = (hits.next(), hits.next()) else {
+            return;
+        };
+        let f = vyrn_frontend::types::impl_method_name(&imp.protocol, &key, name);
+        let Some(target) = self.functions.iter().find(|g| g.name == f) else {
+            return;
+        };
+        if target.type_params.is_empty() {
+            return;
+        }
+        let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let solved = member_args(target, tys.collect::<Vec<_>>(), self.recorded(e).as_ref());
+        self.calls.push((f, solved));
+    }
+
+    /// Follows the impl member the static call `f.name(args)` of `e` runs
+    /// under this walk's constructor for `f`.
+    fn static_call(&mut self, e: &Expr, f: &str, name: &str, args: &[Expr]) {
+        let param = Bound::Ctor(vyrn_frontend::types::Ctor::param(f.to_string()));
+        let Bound::Ctor(c) = apply_arg(&param, &self.chain) else {
+            return;
+        };
+        let Some(callee) = self.impls.static_member(&c, name) else {
+            return;
+        };
+        let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
+            return;
+        };
+        let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let solved = member_args(target, tys.collect::<Vec<_>>(), self.recorded(e).as_ref());
+        self.calls.push((callee, solved));
+    }
+
     /// The `atSet` expansions a removal's receiver lowers through, outermost first.
     fn modify_place(&mut self, recv: &Expr, line: usize) {
         let ty = |e: &Expr| self.recorded(e);
@@ -759,7 +811,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.member_instance(role, &ty);
             }
         }
-        if let Expr::Call { name, args, .. } = e {
+        if let Expr::Call {
+            name, args, form, ..
+        } = e
+        {
+            self.dispatched(e, name, args, form);
             // A named projection is the same site as `x[i]` under
             // its own method name.
             if name == vyrn_frontend::project::AT {
@@ -1397,6 +1453,27 @@ fn fallible_twin(callee: &str) -> Option<String> {
     ))
 }
 
+/// The type arguments of `target`, an impl member, at a call whose
+/// arguments, the receiver first, have the types `args` and whose result
+/// has the type `ret`.
+pub(crate) fn member_args<'t>(
+    target: &Function,
+    args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
+    ret: Option<&Type>,
+) -> HashMap<String, Bound> {
+    use vyrn_frontend::types::solve_param;
+    let mut solved = HashMap::new();
+    for (p, a) in target.params.iter().zip(args) {
+        if let Some(a) = a {
+            solve_param(&p.ty, &a, &mut solved);
+        }
+    }
+    if let Some(r) = ret {
+        solve_param(&target.ret, r, &mut solved);
+    }
+    solved
+}
+
 /// Turns the generic calls one body made into instantiations on the worklist,
 /// for every root.
 #[allow(clippy::too_many_arguments)]
@@ -1432,8 +1509,11 @@ fn follow<'a>(
             // A generic seeded builtin (`@join`, `close`, `fromArray`) or
             // intrinsic (`print`, `std/mem`'s `adopt`) records a solution like a user call, but
             // its row is a signature with no body to instantiate.
+            // A protocol member a bound dispatches has no body either: the walk
+            // follows the impl member it runs ([`Walk::dispatched`]).
             if vyrn_frontend::prelude::signature(callee).is_some()
                 || program.intrinsics().iter().any(|f| f.name == callee)
+                || (program.protocols.iter()).any(|p| p.methods.iter().any(|m| m.name == callee))
             {
                 continue;
             }

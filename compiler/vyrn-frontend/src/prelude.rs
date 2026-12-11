@@ -129,7 +129,12 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             .map(|m| crate::ast::MethodSig {
                 name: m.name.to_string(),
                 doc: None,
-                recv: m.recv,
+                recv: Some(crate::ast::Receiver {
+                    cap: m.recv,
+                    ty: None,
+                }),
+                type_params: Vec::new(),
+                type_bounds: Default::default(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
                 ret: m.ret.ty(),
@@ -2313,6 +2318,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 p.line
             );
             for m in &p.methods {
+                // A row has no column for a member's binder or a static member.
+                assert!(
+                    m.recv.is_some() && m.type_params.is_empty(),
+                    "the prelude's `{}` is a constructor protocol member",
+                    m.name
+                );
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
                     .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
                     .collect();
@@ -2322,7 +2333,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 rows += &format!(
                     "        Member {{ name: {:?}, recv: Capability::{:?}, params: &[{}], ret: {}, result_cap: {result_cap}, line: {} }},\n",
                     m.name,
-                    m.recv,
+                    m.recv_cap(),
                     params.join(", "),
                     ty(&m.ret),
                     m.line

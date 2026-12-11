@@ -397,6 +397,15 @@ rules! {
         "`Self` is not a type in Vyrn: a protocol that must name the \
         implementing type declares an associated type instead: `protocol P {{ type \
         Out  fn m(self) -> Out }}`, and each impl binds it with `type Out = ..`";
+    CtorUnbounded { tp } "`{tp}<_>` needs a constructor protocol bound: the bound's impl names the hole";
+    CtorNoHead { ty, tp }
+        "cannot infer `{tp}`: `{ty}` is a record shape, not an application of a \
+        constructor; annotate it";
+    CtorArity { tp } "`{tp}` is a constructor parameter and takes exactly one type argument";
+    CtorBareImpl { protocol, ty } "`impl {protocol} for {ty}` names no hole: write `{ty}<_>`";
+    CtorImplHoles { protocol, ty } "`impl {protocol} for {ty}` needs exactly one `_`";
+    CtorMixedProtocol { protocol, name }
+        "`{name}` in constructor protocol `{protocol}` must take `self: Self<..>` or no receiver";
     UnknownType { n } "unknown type `{n}`";
     UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";

@@ -224,15 +224,27 @@ impl Impls {
     /// Returns the first impl of `ty` that declares the projection `name`, and
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.
+    /// The linked name of the static member `name`, one with no `self`, of
+    /// the impl of the constructor `c`'s head.
+    pub fn static_member(&self, c: &Ctor, name: &str) -> Option<String> {
+        let key = type_key(&Type::App(c.head.clone(), Vec::new()))?;
+        let fixed = |m: &crate::ast::Function| m.params.first().is_none_or(|p| p.name != "self");
+        let mut imps = self.of_key(&key);
+        let imp = imps.find(|i| i.methods.iter().any(|m| m.name == name && fixed(m)))?;
+        Some(impl_method_name(&imp.protocol, &key, name))
+    }
+
     /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather
     /// than to a function of that name: an impl of `ty` has the method, or `ty`
-    /// is a type parameter, whose bound answers, or an error.
+    /// is a type or constructor parameter, whose bound answers, or an error.
     pub fn answers_dot(&self, ty: &Type, name: &str) -> bool {
-        matches!(ty, Type::Param(_) | Type::Err)
-            || type_key(ty).is_some_and(|k| {
-                self.of_key(&k)
-                    .any(|i| i.methods.iter().any(|m| m.name == name))
-            })
+        matches!(
+            ty,
+            Type::Param(_) | Type::App(Head::Param(_), _) | Type::Err
+        ) || type_key(ty).is_some_and(|k| {
+            self.of_key(&k)
+                .any(|i| i.methods.iter().any(|m| m.name == name))
+        })
     }
 
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
@@ -1280,6 +1292,38 @@ impl Ctor {
     }
 }
 
+impl Ctor {
+    /// The constructor an impl head names with its one hole at the top,
+    /// `Result<_, E>`; `None` for a head with no hole there.
+    pub fn of_head(ty: &Type) -> Option<Ctor> {
+        let (head, args) = applied(ty)?;
+        let at = args
+            .iter()
+            .position(|a| matches!(a, Arg::Type(Type::Named(h)) if h == HOLE))?;
+        Some(Ctor::split(head, args, at).0)
+    }
+
+    /// The constructor `head` makes with its argument `at` left open, and
+    /// that argument.
+    pub fn split(head: Head, mut args: Vec<Arg>, at: usize) -> (Ctor, Arg) {
+        let after = args.split_off(at + 1);
+        let hole = args.pop().expect("the hole is one of the arguments");
+        (
+            Ctor {
+                head,
+                before: args,
+                after,
+            },
+            hole,
+        )
+    }
+
+    /// The argument index of the hole: how many arguments come before it.
+    pub fn hole(&self) -> usize {
+        self.before.len()
+    }
+}
+
 impl std::fmt::Display for Ctor {
     /// Writes the constructor with its hole: `Result<_, E>`, or `F`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1538,6 +1582,48 @@ impl<T: Decls + ?Sized> Decls for &T {
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
     }
+}
+
+/// The constructor `ty` applies and its arguments, as written: an
+/// application's own, or a sum's (`Option<T>` is an enum). `None` for any
+/// other type.
+pub fn applied(ty: &Type) -> Option<(Head, Vec<Arg>)> {
+    match ty {
+        Type::App(h, args) => Some((h.clone(), args.clone())),
+        Type::Enum(vs) => {
+            let s = crate::sums::of_variants(vs)?;
+            let args = s.args(vs).map(|t| Arg::Type(t.clone()));
+            Some((Head::Decl(s.name.to_string()), args.collect()))
+        }
+        _ => None,
+    }
+}
+
+/// The constructor a value of `ty` carries and its arguments: [`applied`]
+/// after a name resolves to its declaration's base. `None` for a record
+/// shape, a scalar, a parameter or a function type.
+pub fn head_of(ty: &Type, types: &dyn Decls) -> Option<(Head, Vec<Arg>)> {
+    let mut ty = ty;
+    for _ in 0..MAX_DEPTH {
+        match ty {
+            Type::Named(n) => ty = &types.decl(n)?.base,
+            _ => return applied(ty),
+        }
+    }
+    None
+}
+
+/// The hole an impl head writes for its constructor's open argument:
+/// `impl Mappable for Result<_, E>`.
+pub const HOLE: &str = "_";
+
+/// How many holes `ty` writes, at any depth.
+pub fn holes(ty: &Type) -> usize {
+    let mut n = 0;
+    walk_type(ty, &mut |t| {
+        n += usize::from(matches!(t, Type::Named(h) if h == HOLE))
+    });
+    n
 }
 
 /// The node record type `ty` is in the coercion graph [`Decls::coerced`]
