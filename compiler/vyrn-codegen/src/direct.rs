@@ -15151,9 +15151,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return None;
         }
         // An `Array` is a word its parent reads from a local, like any scalar part.
+        // A literal a `@list` row takes is made at the array type.
         if self
             .cx
-            .resolve(&body.names[t.index()].ty)
+            .resolve(&self.core_made_ty(*t))
             .array_of()
             .is_some()
         {

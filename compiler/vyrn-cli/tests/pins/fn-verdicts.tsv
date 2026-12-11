@@ -2960,14 +2960,15 @@ std/runtime.vyrn	runtime$mapReindex	no, it calls `fill`	no, its effect set is tr
 std/runtime.vyrn	runtime$mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$mapRemoveAt	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	runtime$mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrData	yes	yes, native
+std/runtime.vyrn	runtime$arrBlock	no, it calls `store64`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$arrPush	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrGrow	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$saPush	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrReserve	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrAppend	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrCopyFrom	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$arrClear	no, it calls `copy`	no, its effect set is trap
-std/runtime.vyrn	runtime$bytesOf	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrReserve	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrAppend	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrCopyFrom	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$arrClear	no, it calls `store64`	no, its effect set is trap
+std/runtime.vyrn	runtime$bytesOf	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$strOf	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$drain	no, it calls `store32`	no, its effect set is trap
 std/runtime.vyrn	runtime$writeAll	no, it calls `load32`	no, its effect set is trap
@@ -2990,13 +2991,13 @@ std/runtime.vyrn	runtime$genErr	no, it calls `load32`	no, its effect set is allo
 std/runtime.vyrn	runtime$readFileFrom	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$readFileAt	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$readFileGenAt	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$bytesBox	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$bytesOk	no, it calls `store64`	no, its effect set is trap
 std/runtime.vyrn	runtime$readFileBytesAt	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$readFileBytesGenAt	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$writeBytesAt	no, it calls `fdClose`	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$writeFileBytesV	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	runtime$writeFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$writeFileV	no, it calls `strLen`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	runtime$writeStdoutV	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	runtime$writeStdoutV	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	runtime$renameAt	no, it calls `fdPrestatGet`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$fsyncAt	no, it calls `fdSync`	no, its effect set is alloc, trap
 std/runtime.vyrn	runtime$readdirBlob	no, it calls `fdReaddir`	no, its effect set is alloc, trap
