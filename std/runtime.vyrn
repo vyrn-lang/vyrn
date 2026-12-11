@@ -835,16 +835,18 @@ export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
     let len = Int32(load64At(hdr, "Map.len"))
     let ks = mapKeyStride(kind, klen)
     let h = arrBlock(Int64(len), ks)
-    copy(arrData(h), Int32(load32At(hdr, "Map.keys")), len * ks)
+    copy(h + 16, Int32(load32At(hdr, "Map.keys")), len * ks)
     store64At(h, "Array.len", UInt64(len))
     return h
 }
 
 // Arrays. An `Array<T>` is the address of a block: the `Array.len` and
-// `Array.cap` header of `std/arrays`, then the elements from `arrData`.
-// Address 0 is the empty array, whose header the zero page holds; nothing
-// writes it, so a function stores a length only into a block it holds. The
-// emitter passes the element stride (size rounded to alignment); `malloc`
+// `Array.cap` header of `std/arrays`, then the elements 16 bytes in. Each
+// use writes the 16, and `argsAt` and `splitNames` call `malloc`, not
+// `arrBlock`: a helper call costs every `check` whose program reaches it
+// about 17 allocations, which `check-allocs` fails. Address 0 is the
+// empty array, whose header the zero page holds; nothing writes it, so a
+// function stores a length only into a block it holds. The emitter passes the element stride (size rounded to alignment); `malloc`
 // blocks are eight-aligned and no element aligns coarser. `append` and
 // `copyFrom` take only heapless elements, so one `copy` moves any number.
 //
@@ -857,11 +859,6 @@ export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
 // exactly the need. Products are 64-bit and `malloc` judges them, so doubling
 // a 2 GiB buffer traps `out of memory`. `a[i]`'s bounds check stays at its
 // site.
-
-/// The address of element 0 of the block `h`: past its 16-byte header.
-fn arrData(h: Int32) -> Int32 {
-    return h + 16
-}
 
 /// A fresh block with room for `cap` elements of `stride` bytes and `len` 0.
 fn arrBlock(cap: Int64, stride: Int32) -> Int32 {
@@ -887,7 +884,7 @@ export fn arrPush(h: Int32, stride: Int32) -> Int32 {
         cap = len * 2
     }
     let grown = arrBlock(Int64(cap), stride)
-    copy(arrData(grown), arrData(h), Int32(len) * stride)
+    copy(grown + 16, h + 16, Int32(len) * stride)
     store64At(grown, "Array.len", len + 1)
     return grown
 }
@@ -933,7 +930,7 @@ export fn arrReserve(h: Int32, stride: Int32, n: Int64) -> Int32 {
         panic("out of memory")
     }
     let grown = arrBlock(need, stride)
-    copy(arrData(grown), arrData(h), Int32(len) * stride)
+    copy(grown + 16, h + 16, Int32(len) * stride)
     store64At(grown, "Array.len", UInt64(len))
     free(h)
     return grown
@@ -957,10 +954,10 @@ export fn arrAppend(h: Int32, stride: Int32, x: Int32) -> Int32 {
             nc = need
         }
         r = arrBlock(nc, stride)
-        copy(arrData(r), arrData(h), Int32(len) * stride)
+        copy(r + 16, h + 16, Int32(len) * stride)
         free(h)
     }
-    copy(arrData(r) + Int32(len) * stride, arrData(x), Int32(xlen) * stride)
+    copy(r + 16 + Int32(len) * stride, x + 16, Int32(xlen) * stride)
     store64At(r, "Array.len", UInt64(need))
     return r
 }
@@ -975,7 +972,7 @@ export fn arrCopyFrom(h: Int32, stride: Int32, x: Int32) -> Int32 {
         r = arrBlock(xlen, stride)
     }
     if x != r {
-        copy(arrData(r), arrData(x), Int32(xlen) * stride)
+        copy(r + 16, x + 16, Int32(xlen) * stride)
     }
     // A `cap` of 0 is the empty array's header, which nothing writes.
     if r != 0 {
@@ -997,7 +994,7 @@ export fn arrClear(h: Int32) {
 export fn bytesOf(s: Int32, from: Int64, to: Int64) -> Int32 {
     let n = to - from
     let h = arrBlock(n, 1)
-    copy(arrData(h), s + Int32(from), Int32(n))
+    copy(h + 16, s + Int32(from), Int32(n))
     store64At(h, "Array.len", UInt64(n))
     return h
 }
@@ -1212,8 +1209,8 @@ fn argsAt() -> Int32 {
     store32(sc + 4, 0)
     argsSizesGet(sc, sc + 4)
     let cnt = Int32(load32(sc))
-    let blk = arrBlock(Int64(cnt) + 2, 4)
-    let ptrs = arrData(blk)
+    let blk = malloc(Int64((cnt << 2) + 24))
+    let ptrs = blk + 16
     let blob = malloc(Int64(Int32(load32(sc + 4)) + 1))
     argsGet(ptrs, blob)
     let mut i: Int32 = 1
@@ -1231,6 +1228,7 @@ fn argsAt() -> Int32 {
         n = cnt - 1
     }
     store64At(blk, "Array.len", UInt64(Int64(n)))
+    store64At(blk, "Array.cap", UInt64(Int64(n)))
     return blk
 }
 
@@ -1537,7 +1535,7 @@ fn writeBytesAt(path: Int32, p: Int32, n: Int32) -> Result<Int64, Int64> {
 /// `writeFileBytes`: the array's elements and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), arrData(h), Int32(load64At(h, "Array.len"))))
+    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len"))))
 }
 
 /// `write_file`: a String never holds a NUL, so `strLen` is its whole length.
@@ -1549,7 +1547,7 @@ export fn writeFileV(path: String, s: String) -> Result<Bool, String> {
 /// Its status is dropped, as `print` drops it.
 export fn writeStdoutV(b: Array<UInt8>) {
     let h = addr(b)
-    writeAll(1, arrData(h), Int32(load64At(h, "Array.len")))
+    writeAll(1, h + 16, Int32(load64At(h, "Array.len")))
 }
 
 /// `rename_file`: the atomic overwrite, as a `Result<Bool, String>`.
@@ -1710,8 +1708,8 @@ fn splitNames(buf: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
     if room == 0 {
         room = 1
     }
-    let blk = arrBlock(Int64(room), 4)
-    let names = arrData(blk)
+    let blk = malloc(16 + Int64(room) * 4)
+    let names = blk + 16
     let mut start = buf
     let mut k: Int32 = 0
     i = 0
@@ -1745,6 +1743,7 @@ fn splitNames(buf: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
     }
     free(buf)
     store64At(blk, "Array.len", UInt64(UInt32(n)))
+    store64At(blk, "Array.cap", UInt64(UInt32(n)))
     return Ok(Int64(UInt32(blk)))
 }
 
