@@ -6345,7 +6345,10 @@ impl<'a> Checker<'a> {
                     line,
                 );
             }
-            _ => return Err(cerr!(line, NotImplemented, recv, proto, name)),
+            _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
+                Err(cerr!(line, LanguageMember, recv, proto, name))
+            }
+            _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
     }
 

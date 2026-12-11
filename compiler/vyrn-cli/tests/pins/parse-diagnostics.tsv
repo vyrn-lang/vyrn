@@ -998,6 +998,7 @@ compiler/vyrn-cli/tests/refusals/r13_read_parameter_to_a_consume_parameter.vyrn	
 compiler/vyrn-cli/tests/refusals/r14_projection_to_a_consume_parameter.vyrn	0	cbf29ce484222325	20	16	8654dedbb63c123c
 compiler/vyrn-cli/tests/refusals/r15_return_module_state.vyrn	0	cbf29ce484222325	20	19	f803c58ad26149df
 compiler/vyrn-cli/tests/refusals/r16_return_a_field_of_a_read_parameter.vyrn	0	cbf29ce484222325	20	19	da839f5d1582545c
+compiler/vyrn-cli/tests/refusals/r171_a_built_in_protocol_member_called_by_name.vyrn	0	cbf29ce484222325	20	19	02064402f1022bc9
 compiler/vyrn-cli/tests/refusals/r17_export_returns_a_borrow.vyrn	0	cbf29ce484222325	20	18	070d2865d70419c7
 compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn	0	cbf29ce484222325	20	17	5a4fe42622585545
 compiler/vyrn-cli/tests/refusals/r19_read_parameter_wrapped_in_the_result.vyrn	0	cbf29ce484222325	20	17	aec419e6deb088a0

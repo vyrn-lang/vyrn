@@ -886,6 +886,12 @@ fn census() -> Vec<Row> {
             "cannot infer `F`: `Pt` is a record shape, not an application of a constructor; annotate it",
             Kernel::Elsewhere,
         ),
+        row(
+            "r171_a_built_in_protocol_member_called_by_name.vyrn",
+            "a member a built-in type implements as a language operation has no call",
+            "String implements `Concat` as an operation of the language, so `concat` is reached through its operator or form, never called by name",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -3700,7 +3706,7 @@ fn a_built_in_key_has_no_hash_member() {
                fn main() -> Int64 {\n    let s = \"a\"\n    let h = s.hash()\n    return 0\n}\n";
     assert_eq!(
         refused_src("built-in-hash-member", src),
-        "main.vyrn:5:15: String does not implement protocol `Hashable` (needed for `.hash(..)`)\n"
+        "main.vyrn:5:15: String implements `Hashable` as an operation of the language, so `hash` is reached through its operator or form, never called by name\n"
     );
 }
 
