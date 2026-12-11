@@ -395,9 +395,7 @@ rules! {
         store it";
     GenOnlyType { name } "the `{name}` type is only available during generation";
     SelfNotType {}
-        "`Self` is not a type in Vyrn: a protocol that must name the \
-        implementing type declares an associated type instead: `protocol P {{ type \
-        Out  fn m(self) -> Out }}`, and each impl binds it with `type Out = ..`";
+        "`Self` names the implementing type only in a protocol's members";
     CtorUnbounded { tp } "`{tp}<_>` needs a constructor protocol bound: the bound's impl names the hole";
     CtorNoHead { ty, tp }
         "cannot infer `{tp}`: `{ty}` is a record shape, not an application of a \
@@ -754,6 +752,9 @@ rules! {
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
+    LanguageMember { recv, proto, name }
+        "{recv} implements `{proto}` as an operation of the language, so \
+        `{name}` is reached through its operator or form, never called by name";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \

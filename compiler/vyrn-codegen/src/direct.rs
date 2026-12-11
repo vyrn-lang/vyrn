@@ -44,7 +44,7 @@ use vyrn_frontend::types::INT32;
 use vyrn_lower::core::Spec;
 
 use vyrn_frontend::prelude::layouts::{array, map, small_array, string};
-use vyrn_frontend::prelude::LayoutPart;
+use vyrn_frontend::prelude::{self, LayoutPart};
 
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
@@ -6751,7 +6751,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(None);
         }
         match (field, self.cx.resolve(base)) {
-            ("byteLength", Type::Str) => {
+            (prelude::BYTE_LENGTH, Type::Str) => {
                 str_len(b);
                 b.ins(&Instruction::I64ExtendI32U);
             }
@@ -7733,7 +7733,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         match (&o.of, o.part.as_deref()) {
             (v, None) => self.core_val(m, b, v, ty, line),
-            (Val::Lit(Lit::Str(s)), Some("byteLength")) => {
+            (Val::Lit(Lit::Str(s)), Some(prelude::BYTE_LENGTH)) => {
                 b.ins(&Instruction::I64Const(s.len() as i64));
                 Ok(())
             }
@@ -11105,7 +11105,7 @@ const OFLAGS_CREAT_TRUNC: i32 = 1 | 8;
 fn length_ty(field: &str, base: &Type) -> Option<Type> {
     matches!(
         (field, base),
-        ("byteLength", Type::Str)
+        (prelude::BYTE_LENGTH, Type::Str)
             | (
                 "length",
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
@@ -13579,7 +13579,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
             }
             if let Some(walk) =
-                core_header(&self.core_w, base).filter(|_| f == "length" || f == "byteLength")
+                core_header(&self.core_w, base).filter(|_| vyrn_frontend::prelude::is_length(f))
             {
                 b.ins(&Instruction::LocalGet(walk.len));
                 return Ok(Type::Int);

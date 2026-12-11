@@ -268,7 +268,8 @@ type CodeRun = {
 // how `?` reads it (`Fallible`), how `x.copy()` copies it (`Copy`), what
 // `x[k]` reads (`Index`) and stores through (`IndexStore`), what `for`
 // visits (`Iterate`), what `x.length` reads (`Length`), what `==`
-// (`Eq`) and `<` (`Ord`) call on a user type, and that `+` applies (`Num`). An impl of one
+// (`Eq`), `<` (`Ord`) and `+` (`Concat`) call on a user type, and that the
+// arithmetic operators apply (`Num`). An impl of one
 // is checked as any impl is, against the declaration here or the program's
 // own of that name. The compiler reads each by its place in this section
 // (`prelude::Role`), so the order is fixed.
@@ -350,3 +351,17 @@ protocol Ord {
 }
 
 protocol Num {}
+
+protocol Concat {
+    type Other
+    fn concat(self, other: Other) -> Other
+}
+
+protocol FromString {
+    fn fromString(s: String) -> Self
+}
+
+protocol Bytes {
+    fn bytes(self) -> Array<UInt8> where value.length == self.byteLength
+    fn byteLength(self) -> Int64
+}

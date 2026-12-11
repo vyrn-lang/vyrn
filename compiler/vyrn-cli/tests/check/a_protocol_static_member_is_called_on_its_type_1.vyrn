@@ -1,0 +1,25 @@
+protocol Make {
+    fn make(n: Int64) -> Self
+    fn twice(self) -> Self
+}
+
+type Box = { n: Int64 }
+
+impl Make for Box {
+    fn make(n: Int64) -> Box {
+        return Box { n: n }
+    }
+    fn twice(self) -> Box {
+        return Box { n: self.n * 2 }
+    }
+}
+
+fn grow<T: Make>(x: T) -> T {
+    return x.twice()
+}
+
+fn main() -> Int64 {
+    let b = Box.make(3)
+    let n = grow(b).n
+    return n - 6
+}
