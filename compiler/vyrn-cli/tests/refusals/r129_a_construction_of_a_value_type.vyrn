@@ -1,0 +1,7 @@
+// A value type's rule needs the value it names, which a construction lacks.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn main() -> Int64 {
+    let i = Index(0)
+    return 0
+}
