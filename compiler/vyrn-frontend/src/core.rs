@@ -125,8 +125,8 @@ pub struct NameInfo {
     /// The loop that walks this borrow, if one does. A `modify` argument over
     /// the container ends it whatever the container holds (`vyrn_lower::kernel`).
     pub walked: Option<Walk>,
-    /// The row that makes the type linear (a `Stream`, `impl MustUse`, or a
-    /// container of one), or `None`. Its disposing builtin (`close`, `@join`,
+    /// The `impl MustUse` row that makes the type linear, its own or a held
+    /// type's, or `None`. Its disposing builtin (`close`, `@join`,
     /// `boxStream`) takes no move, so a use after it is worded as a `consume`
     /// parameter's, not as a move into a sink.
     pub linear: Option<crate::own::Linear>,
@@ -173,9 +173,9 @@ impl NameInfo {
             Some(BorrowKind::Param { cap: "modify", of, .. }) if *of == self.source)
     }
 
-    /// Whether a `.copy()` of this name's value exists: a stream has none.
+    /// Whether a `.copy()` of this name's value exists ([`crate::own::Linear::copies`]).
     pub fn copies(&self) -> bool {
-        !matches!(self.linear, Some(crate::own::Linear::Stream))
+        self.linear.as_ref().is_none_or(|l| l.copies)
     }
 
     /// Whether the naming pass minted this name for a temporary (`@tN`).

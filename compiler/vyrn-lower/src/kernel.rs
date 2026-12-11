@@ -54,7 +54,7 @@ use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::diagnostics::Fix;
 use vyrn_frontend::guard;
 use vyrn_frontend::movecheck::Refusal;
-use vyrn_frontend::own::{Exit, Linear, StateCallees};
+use vyrn_frontend::own::{Exit, StateCallees};
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 
@@ -832,11 +832,8 @@ impl<'b> Kernel<'b> {
     /// [`Rule::DisposedTwice`].
     fn obligation(&self, n: Name, twice: bool) -> Refusal {
         let i = &self.body.names[n.index()];
-        let declared = match &i.linear {
-            Some(Linear::Declared(by)) => Some(by.as_str()),
-            _ => None,
-        };
-        let ([ty], [by]) = self.body.speech().say([&i.ty], [declared.unwrap_or("")]);
+        let declared = i.linear.as_ref().map_or("", |l| l.by.as_ref());
+        let ([ty], [by]) = self.body.speech().say([&i.ty], [declared]);
         let a = match ty.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) {
             true => "an",
             false => "a",
@@ -850,11 +847,11 @@ impl<'b> Kernel<'b> {
         }
         let note = match declared {
             _ if i.is_temp() => rule!(OwedTemporary, ty),
-            None if s == "_" => rule!(OwedUnnamed, ty, release = "close(t)"),
-            Some(_) if s == "_" => rule!(OwedUnnamed, ty, release = "drop t"),
-            Some(d) if *d == i.ty.to_string() => rule!(OwedDeclared, ty, s),
-            Some(_) => rule!(OwedHeld, by, ty, s),
-            None => rule!(OwedStream, s),
+            _ if s == "_" => rule!(OwedUnnamed, ty, release = "drop t"),
+            d if vyrn_frontend::types::home_key(&i.ty).as_deref() == Some(d) => {
+                rule!(OwedDeclared, ty, s)
+            }
+            _ => rule!(OwedHeld, by, ty, s),
         };
         let rule = match twice {
             true => rule!(DisposedTwice, s, a, ty),
