@@ -2306,9 +2306,9 @@ fn read(
         let t = &fs.iter().find(|x| x.name == name).ok_or_else(form)?.ty;
         Ok(crate::types::resolve(t, decls))
     };
-    let measured = |t: &Type, part: &str| match (t, part) {
-        (Type::Str, crate::prelude::BYTE_LENGTH) => true,
-        (t, p) => p == length && crate::types::length_part(t, decls) == Some(length),
+    let measured = |t: &Type, part: &str| match crate::prelude::measured_by(part) {
+        Some(crate::prelude::Role::Length) => crate::types::length_part(t, decls) == Some(length),
+        r => r.is_some_and(|r| crate::prelude::built_in(r.name(), t)),
     };
     let ty = match part.as_deref() {
         None => integer(base)?,

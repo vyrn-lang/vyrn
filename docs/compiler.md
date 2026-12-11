@@ -42,7 +42,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | Crate | Owns | Depends on |
 |---|---|---|
 | `vyrn-frontend` | lexer, parser, AST, loader, checker, the ownership vocabulary, the core's data types (`core`), the editor queries, the formatter, the manifest and lock reader | nothing |
-| `vyrn-lower` | the lowered form, the builder of the named core, the placer, the three judgments | `vyrn-frontend` |
+| `vyrn-lower` | the lowered form, the builder of the named core, the placer, the three judgments, the model of the toy fragment | `vyrn-frontend`, `vyrn-logic` |
 | `vyrn-codegen` | the wasm emitter, layout, the module encoder, the toolchain finder, the WASI host in C for the native route | `vyrn-frontend`, `vyrn-lower`, `wasm-encoder`, `wasmprinter` |
 | `vyrn-cli` | the `vyrn` driver and the in-process WASI host | all of the above, `vyrn-genwasm`, `wasmtime` |
 | `vyrn-genwasm` | runs a `gen fn` as compiled wasm inside a load; without its `host` feature, builds the module a host runs (`run_pure`) | `vyrn-frontend`, `vyrn-codegen`, `wasmtime` (feature `host`) |
@@ -497,6 +497,51 @@ siblings compute what their names say, as Lean's kernel does.
 Lean 4.36.0) and adds each declaration; it compares each recursor the file
 carries with the one the kernel derived, and never takes one from the file.
 The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
+`Env::check` checks a term against a type and adds nothing; `Env::whnf`
+evaluates a closed term.
+
+`vyrn-logic/logic/Logic.lean` is std/logic until Vyrn has theorem syntax:
+`Int64` over `Int` with wrapping operations, the toy fragment's expressions
+and statements, their run in a state-and-failure monad with fuel (`Run`,
+`Outcome`, `Run.loop`), `Triple`, the reflected certificate check
+`Cert.check` with `check_sound`, and the toy verifier `Toy.check` with
+`toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
+theorem) and `cert.ndjson` (what a certificate check evaluates). The test
+`std_logic_rechecks` re-checks both through the logic kernel, so their
+proofs are trusted only as far as the kernel is. The compiler embeds neither
+file: the test `cert_image_is_the_checked_export` checks `cert.ndjson` and
+writes what its constants reach as `cert.image` (`vyrn_logic::image`), a
+pin that `VYRN_PIN=write` rewrites and a stale copy fails. The compiler
+loads that image without checking it, so trust moves to the test, as Lean
+trusts an `.olean` it checked. `Env::check` still checks every term the
+prover builds.
+
+`vyrn_lower::model` is the model: `model::stmt` writes a core body of the
+toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
+`Stmt.run` in std/logic. The fragment is every body whose names are `Int64`
+or `Bool` (a `Bool` is an `Int64` holding 0 or 1), with lets, stores,
+integer and Boolean operators, `if`, loops, `break`, `continue`, `return`,
+traps and clause checks. A clause atom becomes the facts `0 <= l` that make
+it hold, with each product and partial sum of a side within `Int64`, as the
+emitted check requires. `model::Logic` holds the logic kernel with an export
+of std/logic loaded and evaluates terms in it.
+
+`facts::Cert::verify` asks the logic kernel whether a `Cert::Sum` closes its
+goal: it reflects the uses and the goal, each term numbered by its order, and
+evaluates `Vyrn.Cert.check`, which `Vyrn.check_sound` proves sound. The
+kernel loads `cert.image` on a process's first question, under one lock
+with the answers, so a process that asks none pays nothing. The premises
+of a certificate, `Cert::Dead` and the division step of
+`Cert::Scaled` stay in Rust: `State::norm` rewrites the divided goal, and
+std/logic does not model the state.
+
+The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/modelgate.rs`)
+runs each toy-fragment function of the corpus on sampled arguments twice: its
+model, evaluated by the kernel, and its wasm. A difference in value, or a trap
+on one side only, fails it. The test `count_up_is_proved_and_its_wrong_body_is_refuted`
+proves `countUp` with the toy verifier `Toy.check` and the theorem
+`toy_sound`, and refutes the body that adds 3 with `Toy.refute` on a run that
+traps.
 
 ## The emitter
 

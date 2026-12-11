@@ -5,20 +5,27 @@
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::process::Command;
-use vyrn_logic::{export, Env};
+use vyrn_logic::{export, image, Env};
+
+fn lean_prefix() -> PathBuf {
+    let prefix = Command::new("lean")
+        .arg("--print-prefix")
+        .output()
+        .expect("lean on PATH");
+    PathBuf::from(
+        String::from_utf8(prefix.stdout)
+            .expect("a UTF-8 prefix")
+            .trim(),
+    )
+}
 
 fn export_file() -> PathBuf {
     if let Some(p) = std::env::var_os("VYRN_LEAN_EXPORT") {
         return p.into();
     }
-    let prefix = Command::new("lean")
-        .arg("--print-prefix")
-        .output()
-        .expect("lean on PATH");
-    let prefix = String::from_utf8(prefix.stdout).expect("a UTF-8 prefix");
     let out = std::env::temp_dir().join("vyrn-logic-init.ndjson");
     let file = std::fs::File::create(&out).expect("a writable temporary directory");
-    let status = Command::new(PathBuf::from(prefix.trim()).join("bin").join("leanexport"))
+    let status = Command::new(lean_prefix().join("bin").join("leanexport"))
         .arg("Init")
         .stdout(file)
         .status()
@@ -60,4 +67,102 @@ fn init_rechecks() {
         ["sorryAx"],
         "only the axiom outside the three is refused"
     );
+}
+
+/// The std/logic exports and the declarations each closes over. `logic.ndjson`
+/// holds every theorem the compiler applies; `cert.ndjson` holds only what a
+/// certificate check evaluates, which the compiler loads at run time.
+const LOGIC: [(&str, &[&str]); 2] = [
+    (
+        "logic.ndjson",
+        &[
+            "Vyrn.toy_sound",
+            "Vyrn.check_sound",
+            "Vyrn.Triple.refute",
+            "Vyrn.Toy.refute",
+            "Vyrn.exec",
+            "Vyrn.Env.zero",
+        ],
+    ),
+    ("cert.ndjson", &["Vyrn.Cert.check"]),
+];
+
+fn logic_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("logic")
+}
+
+#[test]
+fn std_logic_rechecks() {
+    for (file, _) in LOGIC {
+        let mut env = Env::default();
+        let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
+        let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
+        let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(refused, Vec::<&str>::new(), "{file}");
+    }
+}
+
+/// The checked `cert.ndjson`, as the image the compiler embeds. With
+/// `VYRN_PIN=write` it rewrites `cert.image`; otherwise a stale image fails.
+#[test]
+fn cert_image_is_the_checked_export() {
+    let mut env = Env::default();
+    let input = std::fs::File::open(logic_dir().join("cert.ndjson")).expect("the export file");
+    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
+    assert!(report.refused.is_empty(), "cert.ndjson checks");
+    let made = image::write(&env);
+    let path = logic_dir().join("cert.image");
+    if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
+        std::fs::write(&path, &made).expect("a writable logic directory");
+    }
+    let kept = std::fs::read(&path).expect("the committed image");
+    assert!(made == kept, "cert.image is stale: run with VYRN_PIN=write");
+}
+
+/// Loading an image and writing it again gives the same bytes.
+#[test]
+fn an_image_loads_to_itself() {
+    let kept = std::fs::read(logic_dir().join("cert.image")).expect("the committed image");
+    let env = image::load(&kept).expect("the committed image loads");
+    assert!(image::write(&env) == kept);
+}
+
+/// Elaborates `Logic.lean` with `lean` and exports it again: the committed
+/// exports are what `leanexport` writes today.
+#[test]
+#[ignore]
+fn std_logic_is_the_export_of_its_source() {
+    let bin = lean_prefix().join("bin");
+    let out = std::env::temp_dir().join("vyrn-logic-olean");
+    std::fs::create_dir_all(&out).expect("a writable temporary directory");
+    let status = Command::new(bin.join("lean"))
+        .current_dir(logic_dir())
+        .arg("-o")
+        .arg(out.join("Logic.olean"))
+        .arg("Logic.lean")
+        .status()
+        .expect("lean");
+    assert!(status.success(), "Logic.lean elaborates");
+    let lib = Command::new(bin.join("lean"))
+        .arg("--print-libdir")
+        .output()
+        .expect("lean");
+    let lib = String::from_utf8(lib.stdout).expect("a UTF-8 path");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let path = format!("{}{sep}{}", out.display(), lib.trim());
+    for (file, roots) in LOGIC {
+        let made = Command::new(bin.join("leanexport"))
+            .env("LEAN_PATH", &path)
+            .arg("Logic")
+            .arg("--")
+            .args(roots)
+            .output()
+            .expect("leanexport");
+        assert!(made.status.success(), "leanexport {file}");
+        let kept = std::fs::read(logic_dir().join(file)).expect("the committed export");
+        assert!(
+            made.stdout == kept,
+            "{file} differs from the export of Logic.lean"
+        );
+    }
 }
