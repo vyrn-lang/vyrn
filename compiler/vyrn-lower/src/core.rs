@@ -10020,7 +10020,7 @@ impl Job<'_, '_> {
                 .map(|(c, s)| {
                     let mut s: Vec<(String, TyArg)> = s.clone().into_iter().collect();
                     s.sort_by(|a, b| a.0.cmp(&b.0));
-                    (c.clone(), s)
+                    (c.as_str().into(), s)
                 })
                 .collect(),
             Job::Outside(_) => Vec::new(),
@@ -10201,7 +10201,7 @@ fn remember(
 }
 
 /// A [`Judgment::calls`] list.
-type Calls = Vec<(String, Vec<(String, TyArg)>)>;
+type Calls = Vec<(vyrn_frontend::ast::Name, Vec<(String, TyArg)>)>;
 
 /// The memory report for one frame, read by the editor's memory hints: one row per source `let`, in line order. Every word
 /// comes off the core: the type table says how the type is released, the

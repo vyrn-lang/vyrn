@@ -82,12 +82,12 @@ pub struct Judged<'a> {
     pub effects: Vec<Effects>,
     /// `(body index, callee name, call line)` for every call nobody could
     /// attribute.
-    pub unknown: Vec<(usize, String, usize)>,
+    pub unknown: Vec<(usize, vyrn_frontend::ast::Name, usize)>,
     /// The same, for every [`Callee::Empty`] call.
-    pub empty: Vec<(usize, String, usize)>,
+    pub empty: Vec<(usize, vyrn_frontend::ast::Name, usize)>,
     /// `(body index, callee name)` for every call through a function value
     /// that `through` answered with bodies.
-    pub through: Vec<(usize, String)>,
+    pub through: Vec<(usize, vyrn_frontend::ast::Name)>,
     /// Per body, what the judgment read of it.
     pub frames: &'a [&'a Walked],
     /// Per body, each call's index into `callees`.
@@ -132,7 +132,10 @@ impl Judged<'_> {
                 _ => self.globals.iter().copied().collect(),
             };
             if !gs.is_empty() && !out.iter().any(|(m, _)| *m == c.callee) {
-                out.push((c.callee.clone(), gs.into_iter().map(String::from).collect()));
+                out.push((
+                    c.callee.to_string(),
+                    gs.into_iter().map(String::from).collect(),
+                ));
             }
         }
         out
@@ -546,7 +549,7 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
         decls,
         global: None,
         out: Walked {
-            name: b.name.clone(),
+            name: b.name.as_str().into(),
             own: Effects::PURE,
             writes: Default::default(),
             calls: Vec::new(),
@@ -680,7 +683,7 @@ impl<'a> Walk<'a> {
         mark: Mark,
     ) {
         self.out.calls.push(Call {
-            callee: callee.to_string(),
+            callee: callee.into(),
             through: value.map(|n| self.body.names[n.index()].ty.clone()),
             line,
             born,
@@ -857,13 +860,15 @@ pub fn survey<'p>(
     let outside: Vec<&Body> = outside.iter().collect();
     let mut fns = crate::Fns::lowered(lowered);
     let places = crate::core::build_places(program, lowered, own, &mut fns);
-    let said = |refs: &[&Body], calls: &[(usize, String, usize)]| -> Vec<(String, String, usize)> {
+    let said = |refs: &[&Body],
+                calls: &[(usize, vyrn_frontend::ast::Name, usize)]|
+     -> Vec<(String, String, usize)> {
         (calls.iter())
             .map(|(i, c, l)| {
                 let body = refs
                     .get(*i)
                     .map_or("a body no call enters", |b| b.name.as_str());
-                (body.to_string(), c.clone(), *l)
+                (body.to_string(), c.to_string(), *l)
             })
             .collect()
     };

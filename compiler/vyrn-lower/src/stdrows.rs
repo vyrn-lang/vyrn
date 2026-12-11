@@ -201,7 +201,7 @@ impl Given {
         let s = self.rows.get(f.name.as_str());
         let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
         (s.judgment.calls.iter())
-            .map(|(c, subst)| (c.clone(), subst.iter().cloned().collect()))
+            .map(|(c, subst)| (c.to_string(), subst.iter().cloned().collect()))
             .collect()
     }
 }
@@ -375,12 +375,12 @@ fn source_names(s: &mut StoredSource, f: &mut impl FnMut(&mut dyn Spelt)) {
 
 /// Calls `f` with the function a frame's name names: the whole name, or the
 /// part before a lambda frame's `@lambda:`.
-fn frame_name(name: &mut String, f: &mut impl FnMut(&mut dyn Spelt)) {
+fn frame_name(name: &mut Name, f: &mut impl FnMut(&mut dyn Spelt)) {
     match name.split_once("@lambda:") {
         Some((owner, at)) => {
             let (mut owner, at) = (owner.to_string(), at.to_string());
             f(&mut owner);
-            *name = format!("{owner}@lambda:{at}");
+            *name = format!("{owner}@lambda:{at}").into();
         }
         None => f(name),
     }
@@ -1134,7 +1134,7 @@ impl<'t> Dec<'t> {
     }
 
     fn call(&mut self) -> Option<Call> {
-        let callee = self.s()?;
+        let callee = self.name()?;
         let line = self.u()?;
         let (mark, passes, born) = mark_of(self.u()?);
         Some(Call {
@@ -1148,7 +1148,7 @@ impl<'t> Dec<'t> {
     }
 
     fn frame(&mut self) -> Option<(Walked, Vec<(String, Vec<String>)>)> {
-        let name = self.s()?;
+        let name = self.name()?;
         let mask = self.u()?;
         let own = (Effect::ALL.into_iter())
             .filter(|e| mask >> *e as usize & 1 == 1)
@@ -1179,7 +1179,7 @@ impl<'t> Dec<'t> {
                 order: d.ty()?,
             })
         })?;
-        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
+        let calls = self.list(|d| Some((d.name()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
         let judgment = Judgment {
             verdict: Vec::new(),
             frames,
@@ -1249,7 +1249,7 @@ mod tests {
         let w = own(&k).expect("the module writes its rows");
         let frames = &w.rows[&k][name].judgment.frames;
         (frames.iter().flat_map(|f| &f.calls))
-            .map(|c| c.callee.clone())
+            .map(|c| c.callee.to_string())
             .collect()
     }
 
