@@ -6541,6 +6541,11 @@ fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
     let resolved = client.read_response(&serde_json::json!(95));
     let tip = resolved["result"]["tooltip"]["value"].as_str().unwrap();
     assert!(tip.starts_with("```\n   73  division check: "), "{tip}");
+    let title = match tip.matches("\n   73  ").count() {
+        1 => " proved, 1 conjunct**".to_string(),
+        n => format!(" proved, {n} conjuncts**"),
+    };
+    assert!(tip.contains(&title), "{tip}");
 }
 
 /// Each expression a fact is about has its own hint after it, whose hover holds the facts that
@@ -6560,7 +6565,7 @@ fn each_costly_expression_has_its_own_hint() {
     );
     assert!(line[0]
         .2
-        .starts_with("**\u{21d2} check proved 2**\n\n- 2\u{d7} division check proved"));
+        .starts_with("**\u{21d2} 2 checks proved**\n\n- 2\u{d7} division check proved"));
     let grow = &line[3].2;
     assert!(
         grow.starts_with("**\u{2197} may grow 1**\n\n- `push(..)`"),
