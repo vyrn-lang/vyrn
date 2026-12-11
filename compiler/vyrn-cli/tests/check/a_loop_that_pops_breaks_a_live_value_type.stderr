@@ -1,0 +1,1 @@
+a_loop_that_pops_breaks_a_live_value_type.vyrn:10:0: `xs` may break the promise of `i` on line 5, which is read later; prove it or end `i` first: it needs `xs` non-empty, and the compiler cannot show that here

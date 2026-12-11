@@ -1825,6 +1825,7 @@ impl<'a> Build<'a> {
                     .find(|f| f.name == fname)
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
+                    proved: false,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -1843,6 +1844,7 @@ impl<'a> Build<'a> {
         decls.insert(
             0,
             TypeDecl {
+                proved: false,
                 name,
                 exported: false,
                 export_to: Vec::new(),

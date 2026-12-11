@@ -37,7 +37,7 @@ use crate::fact_flow::Built;
 use crate::kernel::{MissingKind, Root};
 use crate::world::{Fns, Stated};
 use crate::{Instance, NodeTypes, OutsideBody, World};
-use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
+use vyrn_frontend::core::check::{Atom, Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
     Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, Rhs, Said,
@@ -1370,11 +1370,50 @@ fn seeded<'a>(
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
             let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
                 .unwrap_or_default();
+            // A clause over a `modify` parameter holds where the call starts,
+            // and the body keeps it as a promise of its own parameter.
+            let modified = |a: &Atom| {
+                let modify = |j: &usize| f.params[*j].capability == Capability::Modify;
+                (0..f.params.len())
+                    .filter(modify)
+                    .any(|j| a.reads(Name(j as u32)))
+            };
+            let kept: Vec<(Name, Promise)> = (atoms.iter())
+                .filter(|(_, atoms)| atoms.iter().any(modified))
+                .map(|(k, atoms)| {
+                    let promise = Promise {
+                        line: f.params[*k].line,
+                        atoms: atoms.iter().filter_map(|a| a.with(&param)).collect(),
+                        facts: Vec::new(),
+                        opaque: Vec::new(),
+                        says: vyrn_frontend::trap::clause(&f.name, &f.params[*k].name).into(),
+                    };
+                    (params[*k], promise)
+                })
+                .collect();
+            // A record whose rule no build checks holds it wherever a body
+            // receives one: each literal proved it.
+            let ruled = (params.iter()).flat_map(|n| {
+                let ty = &b.body.names[n.index()].ty;
+                let d = match ty {
+                    Type::Named(t) => b.proto.types().get(t).filter(|d| d.proved),
+                    _ => None,
+                };
+                let atoms = d.and_then(|d| {
+                    vyrn_frontend::core::check::record_atoms(d, b.proto.types(), &program.orders)
+                        .ok()
+                });
+                let at = |_: usize| Some(Val::Name(*n));
+                atoms.into_iter().flatten().filter_map(move |a| a.with(&at))
+            });
+            let ruled: Vec<Atom> = ruled.collect();
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
                 .chain(refined)
+                .chain(ruled)
                 .collect();
+            b.body.promises.extend(kept);
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
             if f.ret_clause.is_some() {
@@ -2663,22 +2702,26 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The invariant `e` of the `while` on `line` with body `body`, over the
-    /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
-        let mut spelled = Vec::new();
+    /// The names in scope that the clause `e` reads, each once, in the order
+    /// `e` first reads them.
+    fn clause_names(&self, e: &Expr) -> Vec<(String, Name)> {
+        let mut names: Vec<(String, Name)> = Vec::new();
         vyrn_frontend::ast::each_expr_in(e, &mut |x| {
             if let Expr::Var { name, .. } = x {
-                spelled.extend(self.lookup(name).map(|n| (name.clone(), n)));
+                let n = self
+                    .lookup(name)
+                    .filter(|_| names.iter().all(|(m, _)| m != name));
+                names.extend(n.map(|n| (name.clone(), n)));
             }
             true
         });
-        let mut names: Vec<(String, Name)> = Vec::new();
-        for (s, n) in spelled {
-            if names.iter().all(|(m, _)| *m != s) {
-                names.push((s, n));
-            }
-        }
+        names
+    }
+
+    /// The invariant `e` of the `while` on `line` with body `body`, over the
+    /// names in scope at the loop's head; `None` where the checker refused it.
+    fn invariant(&self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+        let names = self.clause_names(e);
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
@@ -3610,6 +3653,8 @@ impl<'a> Builder<'a> {
                 clause,
                 ..
             } => {
+                // The names the clause reads, before the binding shadows one.
+                let names = clause.as_ref().map_or(Vec::new(), |c| self.clause_names(c));
                 self.bind_let(
                     Some(s),
                     name,
@@ -3621,8 +3666,16 @@ impl<'a> Builder<'a> {
                 )?;
                 // A clause the checker refused states nothing.
                 if let (Some(_), Some(n)) = (clause, self.lookup(name)) {
+                    let typed: Vec<(String, Type)> = (names.iter())
+                        .map(|(s, m)| (s.clone(), self.body.names[m.index()].ty.clone()))
+                        .collect();
                     let (decls, orders) = (self.proto.types(), &self.program.orders);
-                    if let Ok(Some(p)) = Promise::of(s, self.bounds, decls, orders) {
+                    let at = |j: usize| match j {
+                        0 => Some(Val::Name(n)),
+                        j => names.get(j - 1).map(|(_, m)| Val::Name(*m)),
+                    };
+                    let promise = Promise::of(s, self.bounds, &typed, decls, orders);
+                    if let Some(p) = promise.ok().flatten().and_then(|p| p.with(&at)) {
                         self.body.promises.push((n, p));
                     }
                 }
@@ -9101,21 +9154,32 @@ pub fn refuses() -> bool {
     !std::env::var("VYRN_NO_KERNEL").is_ok_and(|v| v == "1")
 }
 
-/// Whether a loop of `b` or of a lambda in it states a clause. It allocates
-/// nothing: it runs for every body the typed judgment judges.
-fn loop_clause(b: &Body) -> bool {
-    fn any(ss: &[St]) -> bool {
-        (ss.iter()).any(|s| {
-            matches!(
-                s,
-                St::Loop {
-                    invariant: Some(_),
-                    ..
-                }
-            ) || s.lists().any(|l| any(l))
-        })
-    }
-    any(&b.stmts) || b.lambdas.iter().any(loop_clause)
+/// Whether `b` or a lambda in it states a proof row: a loop's clause, a
+/// promise over another name than its binding ([`Raises::Depends`]), or the
+/// rule of a record type `proved` answers for ([`Raises::Fields`]). It
+/// allocates nothing: it runs for every body the typed judgment judges.
+fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
+    let any = |ss: &[St]| {
+        fn any(ss: &[St], b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
+            (ss.iter()).any(|s| {
+                let ruled = match s {
+                    St::Let(_, rhs) | St::Do { rhs, .. } => rhs.checks_rule(&b.names),
+                    _ => None,
+                };
+                matches!(
+                    s,
+                    St::Loop {
+                        invariant: Some(_),
+                        ..
+                    }
+                ) || ruled.is_some_and(|r| proved(&b.names[r.index()].ty))
+                    || s.lists().any(|l| any(l, b, proved))
+            })
+        }
+        any(ss, b, proved)
+    };
+    let other = |(n, p): &(Name, Promise)| p.reaches(*n);
+    any(&b.stmts) || b.promises.iter().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
 }
 
 /// Judges one built body with the typed judgment and answers whether it
@@ -9153,7 +9217,9 @@ fn typed(
     // states, so a body with a group or a loop invariant, or of a module the
     // manifest proves, states its own copy and decides it by the demanded walk.
     let proved = program.proved.contains(file);
-    let clause = loop_clause(top);
+    let types = own.proto.types();
+    let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
+    let clause = proves(top, &ruled);
     let mut unshown = Vec::new();
     if ended || proved || clause {
         let mut body = stated(program, own, top);
@@ -9169,8 +9235,7 @@ fn typed(
         for f in body.frames() {
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
-                let proof = matches!(c.rule, Raises::Invariant { .. } | Raises::Measure { .. });
-                if c.verdict == Verdict::Proved || !(proved || proof) {
+                if c.verdict == Verdict::Proved || !(proved || c.rule.proof()) {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -9190,6 +9255,19 @@ fn typed(
                     }
                     Raises::Measure { line, start: false } => {
                         rule!(MeasureFall, line, m = inv(), at = c.site.line, why)
+                    }
+                    Raises::Depends {
+                        line,
+                        binding,
+                        write,
+                    } => {
+                        let (binding, write) =
+                            (f.spoken(binding).into_owned(), f.spoken(write).into_owned());
+                        rule!(ValueWriteBreaks, write, binding, line, why)
+                    }
+                    Raises::Fields { record } => {
+                        let ty = &f.names[record.index()].ty;
+                        rule!(ValueFieldUnproved, ty, why)
                     }
                     _ => rule!(ProvedKept, what = crate::insight::guarded(&c.guard), why),
                 };

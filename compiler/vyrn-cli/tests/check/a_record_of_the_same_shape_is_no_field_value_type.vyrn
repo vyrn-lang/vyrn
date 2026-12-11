@@ -1,0 +1,13 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+type Cursor = { xs: Array<Int64>, at: Index<xs> }
+
+type Raw = { xs: Array<Int64>, at: Int64 }
+
+fn read(c: Cursor) -> Int64 {
+    return c.at
+}
+
+fn main() -> Int64 {
+    let r = Raw { xs: [7, 8], at: 9 }
+    return read(r)
+}

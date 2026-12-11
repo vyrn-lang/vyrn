@@ -1644,13 +1644,9 @@ impl<'a> Judge<'a> {
     /// on its own.
     fn keeps(&mut self, st: &mut State, n: Name, line: usize) {
         let body = self.body;
-        let value = |j: usize| (j == 0).then_some(Val::Name(n));
         for (_, p) in body.promises.iter().filter(|(m, _)| *m == n) {
             for s in &p.opaque {
-                let Some(o) = s.atom.with(&value) else {
-                    continue;
-                };
-                let o = self.typed(&o, &[]);
+                let o = self.typed(&s.atom, &[]);
                 if !st.shows(&o) {
                     let name = body.spoken(n);
                     let need = format!("the promise of `{name}` on line {}", p.line);

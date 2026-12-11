@@ -1,0 +1,12 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+
+fn shrink(xs: modify Array<Int64>) -> Unit {
+    xs.pop()
+}
+
+fn main() -> Int64 {
+    let mut b: Array<Int64> = [1, 2, 3]
+    let i: Index<b> = 2
+    shrink(b)
+    return b[i]
+}

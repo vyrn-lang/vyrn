@@ -899,6 +899,10 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    /// Whether a value type over a sibling field put its rule into
+    /// `predicate` (`ctor::erase_values`): no build checks the rule, so a
+    /// value the prover cannot show holds it is refused.
+    pub proved: bool,
     pub line: usize,
 }
 
