@@ -177,7 +177,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         }
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
-        Type::Array(_) => header(layouts::array::PARTS, Shape::Void),
+        ref arr_ty if let Some(_) = arr_ty.array_of() => header(layouts::array::PARTS, Shape::Void),
         // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
         // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
         // read position. Otherwise it is a step: `tag`/`pay` are a `fn` value,
@@ -484,14 +484,14 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
     if matches!(*rf, Type::Fn(..)) && matches!(*rt, Type::Fn(..)) {
         return Rung::FnRetag;
     }
-    match (rf.as_inline(), rt.as_inline(), &*rt) {
+    match (rf.as_inline(), rt.as_inline(), rt.array_of()) {
         (Some((Intrinsic::ArrayN, fi, fnn)), Some((Intrinsic::ArrayN, ti, tn)), _)
             if fi != ti && fnn == tn =>
         {
             return Rung::Elementwise
         }
-        (Some((Intrinsic::ArrayN, fi, _)), _, Type::Array(ti))
-            if fi == &**ti || shape_of(fi, types) == shape_of(ti, types) =>
+        (Some((Intrinsic::ArrayN, fi, _)), _, Some(ti))
+            if fi == ti || shape_of(fi, types) == shape_of(ti, types) =>
         {
             return Rung::Heapify
         }
@@ -573,7 +573,7 @@ mod tests {
             (Type::result(Type::Int, Type::Str), 16, 8, &[0, 8]),
             (Type::option(fn0()), 24, 8, &[0, 8, 16]),
             // A 4-byte hole after the data pointer.
-            (Type::Array(Box::new(Type::Str)), 24, 8, &[0, 8, 16]),
+            (Type::array(Type::Str), 24, 8, &[0, 8, 16]),
             (Type::stream(Type::Int), 48, 8, &[0, 8, 16, 24, 32, 40]),
             // The trailing index pointer pads the size to 32, not 28.
             (Type::map(Type::Str, Type::Int), 32, 8, &[0, 4, 8, 16, 24]),
@@ -717,7 +717,7 @@ mod tests {
             Type::Enum(Vec::new()),
             Type::Param("T".into()),
             Type::app("Box", [Type::Int]),
-            Type::Array(b(Type::Int)),
+            Type::array(Type::Int),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 3),
             Type::map(Type::Str, Type::Int),
@@ -771,7 +771,7 @@ mod tests {
             let b = || Box::new(t.clone());
             out.extend([
                 Type::option(t.clone()),
-                Type::Array(b()),
+                Type::array(t.clone()),
                 Type::stream(t.clone()),
                 Type::Lazy(b()),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 4),

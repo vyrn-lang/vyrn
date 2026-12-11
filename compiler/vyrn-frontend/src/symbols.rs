@@ -2968,7 +2968,7 @@ fn structural_name(ty: &Type) -> Option<&str> {
     match ty {
         Type::Named(n) => Some(n.as_str()),
         ref map_ty if let Some((_, v)) = map_ty.map_of() => structural_name(v),
-        Type::Array(_) | Type::App(Head::Intrinsic(_), _) => ty.elem().and_then(structural_name),
+        Type::App(Head::Intrinsic(_), _) => ty.elem().and_then(structural_name),
         _ => None,
     }
 }
@@ -3142,7 +3142,7 @@ fn infer_literal_type(e: &Expr) -> Option<Type> {
         Expr::ArrayLit { elems, .. } => elems
             .first()
             .and_then(infer_literal_type)
-            .map(|t| Type::Array(Box::new(t))),
+            .map(|t| Type::array(t)),
         _ => None,
     }
 }

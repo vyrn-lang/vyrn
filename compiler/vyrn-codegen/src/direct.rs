@@ -2388,7 +2388,7 @@ impl<'a> Cx<'a> {
         }
         match self.resolve(&ty) {
             Type::Record(fs) => fs.iter().find_map(|f| self.ty_gap(&f.ty, depth + 1)),
-            Type::Array(i) => self.ty_gap(&i, depth + 1),
+            ref arr_ty if let Some(i) = arr_ty.array_of() => self.ty_gap(&i, depth + 1),
             t @ Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => {
                 t.children().find_map(|i| self.ty_gap(i, depth + 1))
             }
@@ -4436,7 +4436,8 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             // The elements first, then their buffer, which the walk still reads.
-            Type::Array(inner) if self.deep_row(&self.cx.resolve(ty)) => {
+            ref arr_ty if arr_ty.array_of().is_some() && self.deep_row(&self.cx.resolve(ty)) => {
+                let inner = arr_ty.array_of().expect("an array");
                 let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
@@ -4497,7 +4498,7 @@ impl<'p> Fn_<'_, 'p> {
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
-            Type::Array(_)
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::App(Head::Intrinsic(Intrinsic::Map), _) => {
                 let offs = match self.rel_for(ty, line)? {
@@ -4811,10 +4812,10 @@ impl<'p> Fn_<'_, 'p> {
             return internal("`stringFromBytes` returning a non-aggregate", line);
         };
         // Typed by position, so a literal like `['h', 'i']` or `[]` is bytes.
-        let bytes = Type::Array(Box::new(Type::IntN {
+        let bytes = Type::array(Type::IntN {
             bits: 8,
             signed: false,
-        }));
+        });
         self.core_arg(m, b, "stringFromBytes", args, 0, Some(&bytes), line)?;
         let src = self.scratch(b, ValType::I32, 0);
         let al = self.cx.layout(&bytes, line)?;
@@ -4869,10 +4870,10 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let ty = Type::Array(Box::new(Type::IntN {
+        let ty = Type::array(Type::IntN {
             bits: 8,
             signed: false,
-        }));
+        });
         let l = self.cx.layout(&ty, line)?;
         let off = b.alloc(l.size, l.align);
         b.slot(off);
@@ -6750,7 +6751,7 @@ impl<'p> Fn_<'_, 'p> {
                 str_len(b);
                 b.ins(&Instruction::I64ExtendI32U);
             }
-            ("length", Type::Array(_)) => {
+            ("length", Type::App(Head::Intrinsic(Intrinsic::Array), _)) => {
                 let l = self.cx.layout(base, line)?;
                 b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
             }
@@ -6820,9 +6821,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         let arr = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(arr));
-        let al = self
-            .cx
-            .layout(&Type::Array(Box::new(inner.clone())), line)?;
+        let al = self.cx.layout(&Type::array(inner.clone()), line)?;
         let sl = self.stream_layout(line)?;
         let off = b.alloc(sl.size, sl.align);
         b.ins(&Instruction::LocalGet(b.base()));
@@ -7373,7 +7372,8 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(addr));
         let len = b.local(ValType::I64);
         Ok(match self.cx.resolve(ty) {
-            Type::Array(inner) => {
+            t if t.array_of().is_some() => {
+                let inner = t.into_array().expect("an array");
                 let l = self.cx.layout(ty, line)?;
                 let data = b.local(ValType::I32);
                 b.ins(&Instruction::LocalGet(addr));
@@ -7387,7 +7387,7 @@ impl<'p> Fn_<'_, 'p> {
                     data,
                     len,
                     stride,
-                    elem: *inner,
+                    elem: inner,
                     byte: false,
                 }
             }
@@ -8009,7 +8009,7 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
         used: bool,
     ) -> Result<Type, String> {
-        let ty = Type::Array(Box::new(inner.clone()));
+        let ty = Type::array(inner.clone());
         let l = self.cx.layout(&ty, line)?;
         let n = elems.len();
         let buf = match taken {
@@ -8092,14 +8092,14 @@ impl<'p> Fn_<'_, 'p> {
         verb: &str,
         line: usize,
     ) -> Result<(Type, Arc<Layout>, i32, u32), String> {
-        let Type::Array(elem) = self.cx.resolve(aty) else {
+        let Some(elem) = self.cx.resolve(aty).into_array() else {
             return unsupported(&format!("`{verb}` on `{aty}`"), line);
         };
         let l = self.cx.layout(aty, line)?;
         let stride = self.stride(&elem, line)? as i32;
         let src = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(src));
-        Ok((*elem, l, stride, src))
+        Ok((elem, l, stride, src))
     }
 
     /// Emits a `std/runtime` array operation on the receiver address on the stack, and
@@ -8226,7 +8226,7 @@ impl<'p> Fn_<'_, 'p> {
             self.push_elem(m, b, data, last, stride, &elem, stale, operand()?, line)?;
         }
         b.ins(&Instruction::LocalGet(src));
-        Ok(Type::Array(Box::new(elem)))
+        Ok(Type::array(elem))
     }
 
     /// Releases (`rel`) or copies each element of the `Array<elem>` whose header is at the
@@ -8329,7 +8329,7 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let (elem, len_at) = match self.cx.resolve(aty) {
-            Type::Array(elem) => (*elem, array::LEN),
+            t if t.array_of().is_some() => (t.into_array().expect("an array"), array::LEN),
             Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) => {
                 (inline(&args, line)?.0.clone(), small_array::LEN)
             }
@@ -8394,7 +8394,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         // An `Array` keeps its pointer first, a `SmallArray` its length.
         let len_at = match self.cx.resolve(aty) {
-            Type::Array(_) => array::LEN,
+            ref arr_ty if let Some(_) = arr_ty.array_of() => array::LEN,
             Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => small_array::LEN,
             _ => return unsupported(&format!("`swapRemove` on `{aty}`"), line),
         };
@@ -8783,7 +8783,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let t = self.cx.resolve(ty);
         match &t {
-            Type::Array(inner) => {
+            ref arr_ty if let Some(inner) = arr_ty.array_of() => {
                 let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(inner, line)?;
                 let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
@@ -8896,7 +8896,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I32Store(word()));
                 Ok(())
             }
-            Type::Array(inner) => {
+            ref arr_ty if let Some(inner) = arr_ty.array_of() => {
                 let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let (n, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
@@ -9573,10 +9573,10 @@ impl<'p> Fn_<'_, 'p> {
             return unsupported(&format!("`tallyBytes` on `{mty}`"), line);
         };
         let l = self.cx.layout(mty, line)?;
-        let bytes = Type::Array(Box::new(Type::IntN {
+        let bytes = Type::array(Type::IntN {
             bits: 8,
             signed: false,
-        }));
+        });
         let wsrc = b.local(ValType::I32);
         self.core_val(m, b, window, &bytes, line)?;
         b.ins(&Instruction::LocalSet(wsrc));
@@ -10380,7 +10380,7 @@ impl<'p> Fn_<'_, 'p> {
         };
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
-        let aty = Type::Array(Box::new(key_t));
+        let aty = Type::array(key_t);
         let al = self.cx.layout(&aty, line)?;
         let (len, buf) = (b.local(ValType::I32), b.local(ValType::I32));
         load_wrapped(b, hdr, l.fields[map::LEN]);
@@ -10614,7 +10614,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         let (_, w) = self.sa_open(b, hdr, aty, line)?;
         let (len, base, stride, inner) = (w.len, w.data, w.stride, &w.elem);
-        let want = Type::Array(Box::new(inner.clone()));
+        let want = Type::array(inner.clone());
         let al = self.cx.layout(&want, line)?;
         let buf = b.local(ValType::I32);
         b.ins(&Instruction::LocalGet(len));
@@ -11102,7 +11102,7 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
         ("byteLength", Type::Str)
             | (
                 "length",
-                Type::Array(_)
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(
                         Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray),
                         _
@@ -13292,7 +13292,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     ("fromArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);
-                        let Type::Array(inner) = self.cx.resolve(&aty) else {
+                        let Some(inner) = self.cx.resolve(&aty).into_array() else {
                             return unsupported(&format!("`fromArray` of `{aty}`"), line);
                         };
                         self.core_val(m, b, v, &aty, line)?;
@@ -13774,7 +13774,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             && info.borrow
             && matches!(
                 *self.cx.resolved(&info.ty),
-                Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Str
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                    | Type::Str
             )
     }
 
@@ -14568,7 +14570,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.record_into(m, b, dest, &decl, &l, &order, parts, line)?;
             }
             Rhs::Make(Ctor::Array, vs) => match self.cx.resolve(ty) {
-                Type::Array(inner) => {
+                ref arr_ty if let Some(inner) = arr_ty.array_of() => {
                     let parts = vs;
                     self.array_lit_heap(m, b, dest, &inner, parts, taken, line, true)?;
                 }
@@ -14757,7 +14759,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (self.lets_of(*l).iter()).any(|(_, r)| matches!(r, Rhs::Make(Ctor::Array, _)))
                     && matches!(
                         (self.cx.resolve(&body.names[l.index()].ty).as_inline(), self.cx.resolve(&body.names[a.index()].ty)),
-                        (Some((Intrinsic::ArrayN, e, _)), Type::Array(g)) if *e == *g
+                        (Some((Intrinsic::ArrayN, e, _)), g) if g.array_of() == Some(e)
                     )
             })
             .collect()
@@ -14863,7 +14865,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .map(|nm| decl.iter().find(|f| f.name == *nm).map(|f| f.ty.clone()))
                     .collect()
             }
-            (Ctor::Array, Type::Array(inner)) => Some(vec![(**inner).clone(); n]),
+            (Ctor::Array, t) if let Some(inner) = t.array_of() => Some(vec![inner.clone(); n]),
             (Ctor::Array, t @ Type::App(Head::Intrinsic(_), _)) => match t.as_inline()? {
                 (Intrinsic::ArrayN, inner, k) if k == n && n > 0 => Some(vec![inner.clone(); n]),
                 (Intrinsic::SmallArray, inner, k) if n <= k => Some(vec![inner.clone(); n]),
@@ -15037,10 +15039,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let off = self.stride(inner, 0).ok()? * at as u32;
                 (inner.clone(), off, PartIn::Parent)
             }
-            (Ctor::Array, Type::Array(inner)) => {
+            (Ctor::Array, t) if t.array_of().is_some() => {
+                let inner = t.into_array().expect("an array");
                 let off = self.stride(&inner, 0).ok()? * at as u32;
                 let bytes = self.extent(&inner, ps.len(), 0).ok()?;
-                (*inner, off, PartIn::Buffer(bytes))
+                (inner, off, PartIn::Buffer(bytes))
             }
             (Ctor::Array, Type::App(Head::Intrinsic(Intrinsic::SmallArray), args)) => {
                 let (inner, n) = inline(&args, 0).ok()?;
@@ -16247,7 +16250,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 if (body.names[x.index()].grows
                     || matches!(
                         (callee.as_str(), &*self.cx.resolved(&body.names[x.index()].ty)),
-                        (_, Type::Array(_))
+                        (_, Type::App(Head::Intrinsic(Intrinsic::Array), _))
                             | ("@push", Type::App(Head::Intrinsic(Intrinsic::SmallArray), _))
                             | ("@tally" | "@tallyBytes", Type::App(Head::Intrinsic(Intrinsic::Map), _))
                     ))
@@ -16293,7 +16296,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let agg = match (callee, &*self.cx.resolved(&ty)) {
             ("@remove", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => false,
-            ("@pop", Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => true,
+            (
+                "@pop",
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _),
+            ) => true,
             ("@swapRemove" | "@replace", t) if t.is_seq() => {
                 matches!(self.cx.repr(t.elem()?, 0), Ok(Repr::Agg(_)))
             }
@@ -16798,7 +16805,10 @@ fn core_written(names: &[NameInfo], s: &St, out: &mut Vec<(Name, Option<Capabili
                 vyrn_lower::kernel::root_of(place)
                     .filter(|(n, path)| {
                         !(vyrn_lower::kernel::in_element(path)
-                            && matches!(names[n.index()].ty, Type::Array(_)))
+                            && matches!(
+                                names[n.index()].ty,
+                                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                            ))
                     })
                     .map(|(n, _)| (n, None)),
             ),

@@ -111,7 +111,7 @@ pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
 /// The [`home_key`] of a built-in type, without allocating.
 pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
-        Type::Array(_)
+        Type::App(Head::Intrinsic(Intrinsic::Array), _)
         | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => "Array",
         Type::App(Head::Intrinsic(Intrinsic::Map), _) => "Map",
         Type::Str => "String",
@@ -1196,7 +1196,6 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
             Box::new(substitute(b, subst)),
         ),
         Type::Partial(b) => Type::Partial(Box::new(substitute(b, subst))),
-        Type::Array(inner) => Type::Array(Box::new(substitute(inner, subst))),
         Type::Fn(params, ret) => Type::Fn(
             params.iter().map(|p| substitute(p, subst)).collect(),
             Box::new(substitute(ret, subst)),
@@ -1625,7 +1624,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
                 | Type::Bool
                 | Type::Str
                 | Type::App(Head::Intrinsic(Intrinsic::Map), _)
-                | Type::Array(_)
+                | Type::App(Head::Intrinsic(Intrinsic::Array), _)
                 | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)
                 // A named function type is its structural form.
                 | Type::Fn(..)
@@ -1674,7 +1673,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
         return assignable_d(ka, kb, false, depth + 1, types)
             && assignable_d(va, vb, false, depth + 1, types);
     }
-    if let (Type::Array(a), Type::Array(b)) = (from, to) {
+    if let (Some(a), Some(b)) = (from.array_of(), to.array_of()) {
         return assignable_d(a, b, false, depth + 1, types);
     }
     // Invariant in the capacity `N`.
@@ -1735,7 +1734,7 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
     let norm = |x: &Type| normalize_fn_sig(x, types);
     match resolve(t, types) {
         Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(&r))),
-        Type::Array(i) => Type::Array(Box::new(norm(&i))),
+        ref arr_ty if let Some(i) = arr_ty.array_of() => Type::array(norm(&i)),
         ref map_ty if let Some((k, v)) = map_ty.map_of() => Type::map(norm(&k), norm(&v)),
         // Every sum, `Option` and `Result` included. Payloads normalize too, or
         // a sum registers under a spelling the dispatcher does not look up.
@@ -1803,7 +1802,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 field("rule", Type::Str),
                 field("start", Type::Int),
                 field("stop", Type::Int),
-                field("kids", Type::Array(Box::new(Type::Int))),
+                field("kids", Type::array(Type::Int)),
             ]))
         }
         // One annotation of a reflected type (`TypeInfo.annotations`). `name` is
@@ -1821,7 +1820,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 field("name", Type::Str),
                 field("module", Type::Str),
                 field("member", Type::Str),
-                field("fields", Type::Array(Box::new(named("AnnotationField")))),
+                field("fields", Type::array(named("AnnotationField"))),
                 field("origin", named("Origin")),
             ]))
         }
@@ -2023,7 +2022,7 @@ mod struct_key_tests {
         ("Bool", "49f411f0a1a7f719"),
         ("R", "6dc9d47663615470"),
         ("Option<Int64>", "6f617664e3df370a"),
-        ("Array<Int64>", "d9c366f005660b4f"),
+        ("Array<Int64>", "74306b48682b96d5"),
         ("Array<Int64, 4>", "875dace550d855df"),
         ("{ a: Int64 }", "9410e46ed45e2516"),
         ("{ b: Int64 }", "b1e8f1e6073bf44e"),
@@ -2035,7 +2034,6 @@ mod struct_key_tests {
     ];
 
     fn pinned_types() -> Vec<(&'static str, Type)> {
-        let b = |t: Type| Box::new(t);
         vec![
             ("Int64", Type::Int),
             (
@@ -2056,7 +2054,7 @@ mod struct_key_tests {
             ("Bool", Type::Bool),
             ("R", Type::Named("R".into())),
             ("Option<Int64>", Type::option(Type::Int)),
-            ("Array<Int64>", Type::Array(b(Type::Int))),
+            ("Array<Int64>", Type::array(Type::Int)),
             (
                 "Array<Int64, 4>",
                 Type::inline(Intrinsic::ArrayN, Type::Int, 4),
@@ -2177,7 +2175,7 @@ mod struct_key_tests {
                 let b = || Box::new(t.clone());
                 seeds.extend([
                     Type::option(t.clone()),
-                    Type::Array(b()),
+                    Type::array(t.clone()),
                     Type::inline(Intrinsic::ArrayN, t.clone(), 4),
                     Type::inline(Intrinsic::ArrayN, t.clone(), 8),
                     Type::inline(Intrinsic::SmallArray, t.clone(), 4),
@@ -2489,6 +2487,15 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
         // An array literal is a fixed `[N x T]` until `coerce` reshapes it,
         // after this solve, so a growable or small parameter binds its
         // element from one, and its length only from its own head.
+        // An `Array<T>` parameter also binds `T` from an `Array<T, N>`.
+        ref arr_ty if let Some(p) = arr_ty.array_of() => {
+            if let Some(a) = aty.array_of().or(aty
+                .as_intrinsic()
+                .and_then(|(k, a, _)| (k == Intrinsic::ArrayN).then_some(a)))
+            {
+                solve_param(p, a, subst);
+            }
+        }
         Type::App(pn, pa) => {
             if let Type::App(an, aa) = aty {
                 let small = *pn == Head::Intrinsic(Intrinsic::SmallArray)
@@ -2507,14 +2514,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                 }
             }
         }
-        Type::Array(p) => match aty {
-            Type::Array(a) => solve_param(p, a, subst),
-            a => {
-                if let Some((Intrinsic::ArrayN, a, _)) = a.as_intrinsic() {
-                    solve_param(p, a, subst);
-                }
-            }
-        },
         Type::Fn(pp, pr) => {
             if let Type::Fn(ap, ar) = aty {
                 if pp.len() == ap.len() {
