@@ -5,8 +5,8 @@ fannkuch	5155377
 binarytrees	27624778
 fasta	1786896
 revcomp	1572543
-knucleotide	16471563
+knucleotide	16471559
 pidigits	382536
 mandelbrot	49549374
-regexredux	31310318
-jsondecode	83440483
+regexredux	31308526
+jsondecode	83362539
