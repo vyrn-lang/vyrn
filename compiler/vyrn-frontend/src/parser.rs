@@ -355,8 +355,6 @@ fn finish(
                 if !seen.insert(f.name.to_string()) {
                     continue;
                 }
-                f.type_params = imp.type_params.clone();
-                f.type_bounds = imp.type_bounds.clone();
                 flat.push(f);
             }
         }
@@ -818,10 +816,12 @@ struct Build<'a> {
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
-    /// The const parameters in scope, which a type argument reads as a
-    /// constant ([`Build::type_arg`]). A declaration pushes its binder's and
-    /// truncates them as it closes.
-    consts: Vec<String>,
+    /// The const and constructor parameters in scope, each with whether it
+    /// is a constructor. A type argument reads a const one as a constant
+    /// ([`Build::type_arg`]); `F.wrap(x)` calls a constructor one's static
+    /// member. A declaration pushes its binder's and truncates them as it
+    /// closes.
+    consts: Vec<(String, bool)>,
 }
 
 /// What [`Build::peek`] returns where the next event holds no token.
@@ -1324,16 +1324,27 @@ impl<'a> Build<'a> {
             let mline = self.line();
             self.at += 1;
             let mname = self.ident();
+            let (type_params, type_bounds) = self.type_param_binder(false);
+            let mark = self.scope(&type_params);
             self.eat(&Tok::LParen);
-            let recv = self.capability();
-            self.eat(&Tok::Vself);
+            let recv = self.at_self().then(|| {
+                let cap = self.capability();
+                self.eat(&Tok::Vself);
+                let ty = self.eat(&Tok::Colon).then(|| self.type_());
+                crate::ast::Receiver { cap, ty }
+            });
             let mut params = Vec::new();
             let mut param_caps = Vec::new();
-            while self.eat(&Tok::Comma) {
+            let mut more = match recv {
+                Some(_) => self.eat(&Tok::Comma),
+                None => !matches!(self.peek(), Tok::RParen),
+            };
+            while more {
                 self.at += 1; // The parameter's name is not kept.
                 self.eat(&Tok::Colon);
                 param_caps.push(self.capability());
                 params.push(self.type_());
+                more = self.eat(&Tok::Comma);
             }
             self.eat(&Tok::RParen);
             let mut result_cap = None;
@@ -1345,17 +1356,31 @@ impl<'a> Build<'a> {
             };
             let clause = self.eat(&Tok::Where).then(|| self.expr());
             self.eat_semi();
-            methods.push(MethodSig {
+            self.consts.truncate(mark);
+            let mut sig = MethodSig {
                 name: mname,
                 doc,
                 recv,
+                type_params,
+                type_bounds,
                 params,
                 param_caps,
                 ret,
                 result_cap,
                 clause,
                 line: mline,
-            });
+            };
+            // `Self<A>` applies the constructor an impl names.
+            for t in sig.types_mut() {
+                crate::types::walk_type_mut(t, &mut |t| {
+                    if let Type::App(h @ Head::Decl(_), _) = t {
+                        if *h == Head::Decl(crate::ast::SELF.to_string()) {
+                            *h = Head::Param(crate::ast::SELF.to_string());
+                        }
+                    }
+                });
+            }
+            methods.push(sig);
         }
         ProtocolDecl {
             exported: false,
@@ -1595,8 +1620,11 @@ impl<'a> Build<'a> {
             if let Some(b) = bodies.get_mut(skimmed) {
                 b.3 = head;
             }
-            m.type_params = type_params.clone();
-            m.type_bounds = type_bounds.clone();
+            let own = std::mem::replace(&mut m.type_params, type_params.clone());
+            m.type_params.extend(own);
+            for (p, bs) in &type_bounds {
+                m.type_bounds.insert(p.clone(), bs.clone());
+            }
             // A capability result makes a member a projection: it goes in
             // [`ImplBlock::places`], never into the flattened methods.
             if place_cap.is_some() {
@@ -1618,6 +1646,13 @@ impl<'a> Build<'a> {
             line,
             col,
         });
+    }
+
+    /// Whether a member's parameters start with `self`, after a capability
+    /// or none.
+    fn at_self(&self) -> bool {
+        let cap = |t: &Tok| matches!(t, Tok::Ident(w) if Capability::from_word(w).is_some());
+        matches!(self.peek(), Tok::Vself) || (cap(self.peek()) && *self.peek_next() == Tok::Vself)
     }
 
     /// The word a rule consumed before a type or `self`: `read self`, `consume T`;
@@ -1660,20 +1695,31 @@ impl<'a> Build<'a> {
         self.at += 1;
         let col = self.col();
         let name = self.name();
+        let (type_params, type_bounds) = self.type_param_binder(false);
+        let mark = self.scope(&type_params);
         self.eat(&Tok::LParen);
-        let capability = self.capability();
-        let (self_line, self_col) = self.binder_pos();
-        self.eat(&Tok::Vself);
-        let mut params = vec![Param {
-            id: Id::started((self_line, self_col)),
-            name: crate::lexer::shared("self"),
-            capability,
-            ty: self_ty.clone(),
-            line: self_line,
-            col: self_col,
-            clause: None,
-        }];
-        while self.eat(&Tok::Comma) {
+        let mut params = Vec::new();
+        let mut more = !matches!(self.peek(), Tok::RParen);
+        if self.at_self() {
+            let capability = self.capability();
+            let (self_line, self_col) = self.binder_pos();
+            self.eat(&Tok::Vself);
+            let ty = match self.eat(&Tok::Colon) {
+                true => self.type_(),
+                false => self_ty.clone(),
+            };
+            params.push(Param {
+                id: Id::started((self_line, self_col)),
+                name: crate::lexer::shared("self"),
+                capability,
+                ty,
+                line: self_line,
+                col: self_col,
+                clause: None,
+            });
+            more = self.eat(&Tok::Comma);
+        }
+        while more {
             let (line, col) = self.binder_pos();
             let pname = self.name();
             self.eat(&Tok::Colon);
@@ -1688,6 +1734,7 @@ impl<'a> Build<'a> {
                 col,
                 clause: None,
             });
+            more = self.eat(&Tok::Comma);
         }
         self.eat(&Tok::RParen);
         let (ret, result_cap, ret_clause) = if self.eat(&Tok::Arrow) {
@@ -1707,6 +1754,7 @@ impl<'a> Build<'a> {
             }
             false => self.skimmable_block((line, col), start, skips, bodies),
         };
+        self.consts.truncate(mark);
         (
             Function {
                 exported: false,
@@ -1714,8 +1762,8 @@ impl<'a> Build<'a> {
                 module: None,
                 name,
                 doc: None,
-                type_params: Vec::new(),
-                type_bounds: Default::default(),
+                type_params,
+                type_bounds,
                 params,
                 ret,
                 ret_clause,
@@ -1841,6 +1889,7 @@ impl<'a> Build<'a> {
                     .find(|f| f.name == fname)
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
+                    proved: false,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -1859,6 +1908,7 @@ impl<'a> Build<'a> {
         decls.insert(
             0,
             TypeDecl {
+                proved: false,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -1985,6 +2035,12 @@ impl<'a> Build<'a> {
             while !self.eat_close() {
                 let name = self.ident();
                 let (mut kind, mut default) = (crate::ast::Kind::Type, None);
+                // `F<_>`: a constructor, its one hole written.
+                if self.eat(&Tok::Lt) {
+                    self.at += 1;
+                    self.eat_close();
+                    kind = crate::ast::Kind::Ctor;
+                }
                 if self.eat(&Tok::Colon) {
                     let mut bounds = Vec::new();
                     match decl {
@@ -1998,8 +2054,10 @@ impl<'a> Build<'a> {
                         bounds.push(self.ident());
                     }
                     if let Some(b) = bounds.first() {
-                        kind = crate::ast::Kind::of_bound(b);
                         if kind == crate::ast::Kind::Type {
+                            kind = crate::ast::Kind::of_bound(b);
+                        }
+                        if matches!(kind, crate::ast::Kind::Type | crate::ast::Kind::Ctor) {
                             type_bounds.insert(name.clone(), bounds);
                         }
                     }
@@ -2026,13 +2084,15 @@ impl<'a> Build<'a> {
         (type_params, type_bounds)
     }
 
-    /// Puts the const parameters of `type_params` in scope, and returns the
+    /// Puts the const and constructor parameters of `type_params` in scope, and returns the
     /// mark a declaration truncates [`Build::consts`] to as it closes.
     fn scope(&mut self, type_params: &[TypeParam]) -> usize {
         let mark = self.consts.len();
-        let consts =
-            (type_params.iter()).filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some());
-        self.consts.extend(consts.map(|tp| tp.name.clone()));
+        let ctor = |tp: &TypeParam| tp.kind == crate::ast::Kind::Ctor;
+        let consts = (type_params.iter())
+            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || ctor(tp));
+        self.consts
+            .extend(consts.map(|tp| (tp.name.clone(), ctor(tp))));
         mark
     }
 
@@ -2060,7 +2120,7 @@ impl<'a> Build<'a> {
                 Arg::Const(self.const_sum())
             }
             Tok::Ident(n)
-                if self.consts.iter().any(|c| *c == **n)
+                if self.consts.iter().any(|(c, ctor)| *c == **n && !ctor)
                     && matches!(self.event(), Event::Bound(_)) =>
             {
                 Arg::Const(Norm::param(self.ident()))
@@ -2377,6 +2437,16 @@ impl<'a> Build<'a> {
         // A name the recognizer found bound: an associated type, or a parameter.
         if let Event::Bound(_) = self.event() {
             let name = self.ident();
+            // `F<A>` applies the constructor parameter `F`; the checker holds
+            // a parameter of another kind to no arguments.
+            if self.eat(&Tok::Lt) {
+                let mut args = Vec::new();
+                while !self.eat_close() {
+                    args.push(self.type_arg());
+                    self.eat(&Tok::Comma);
+                }
+                return Type::App(Head::Param(name), args);
+            }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
                 None => Type::Param(name),
@@ -3090,14 +3160,24 @@ impl<'a> Build<'a> {
                     }
                     _ => name,
                 };
+                // `F.wrap(x)` calls the static member of a constructor parameter's bound.
+                let form = match args.first() {
+                    Some(Expr::Var { name: f, .. })
+                        if self.consts.iter().any(|(c, ctor)| c == f && *ctor) =>
+                    {
+                        let Expr::Var { name: f, .. } = args.remove(0) else {
+                            unreachable!("matched as a variable above")
+                        };
+                        CallForm::Static(f)
+                    }
+                    _ if args.len() > n => CallForm::Method,
+                    _ => CallForm::Plain,
+                };
                 // Method form takes no explicit type arguments: the receiver is the first one
                 // and it is always concrete.
                 Expr::Call {
                     id,
-                    form: match args.len() > n {
-                        true => CallForm::Method,
-                        false => CallForm::Plain,
-                    },
+                    form,
                     mark: Mark::Plain,
                     name,
                     args,

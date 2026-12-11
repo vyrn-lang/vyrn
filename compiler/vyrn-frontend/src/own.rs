@@ -171,7 +171,11 @@ pub struct Ownership {
 /// Per frame ([`crate::core::Body::id`]), each callee name that may store
 /// into module state, with the globals it may store into. The kernel ends a
 /// borrow of one of them at the call.
-pub type StateCallees = HashMap<FnId, Vec<(String, Vec<String>)>>;
+pub type StateCallees = HashMap<FnId, StateRow>;
+
+/// One frame's callees that may store into module state, each with the
+/// globals it may store into.
+pub type StateRow = Vec<(crate::ast::Name, Vec<String>)>;
 
 /// One edge release: the name, the edge, and the holes the release walks
 /// around, spelled relative to the name (`Elem.1`).

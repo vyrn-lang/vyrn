@@ -41,6 +41,7 @@ const NODES: &[&str] = &[
 /// reads them (`reader` in `vyrn-frontend`), and a file's run records nothing.
 const HOOKS: &[&str] = &[
     "TName",
+    "CtorHole",
     "TypeName",
     "IHead",
     "IBind",
@@ -48,6 +49,9 @@ const HOOKS: &[&str] = &[
     "RCap",
     "IMethod",
     "IProto",
+    "PName",
+    "MName",
+    "PMethod",
     "StmtExpr",
     "PlainStmt",
     "AwaitTail",

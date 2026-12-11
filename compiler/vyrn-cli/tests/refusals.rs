@@ -398,9 +398,9 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r54_a_clause_names_a_modify_parameter.vyrn",
-            "a parameter's clause reads only `read` parameters",
-            "the `where` clause of parameter `i` reads `b`, a `modify` parameter the body may change",
+            "r54_a_clause_names_a_consume_parameter.vyrn",
+            "a parameter's clause reads no `consume` parameter",
+            "the `where` clause of parameter `i` reads `b`, a `consume` parameter the body may change",
             Kernel::Elsewhere,
         ),
         row(
@@ -811,30 +811,30 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r126_a_value_type_over_a_modify_parameter.vyrn",
-            "a value type names a `read` parameter written before it",
-            "`Index<xs>` names `xs`, and a value type names only a `read` parameter written \
-             before it",
+            "r126_a_result_value_type_over_a_modify_parameter.vyrn",
+            "a result's value type names a `read` parameter",
+            "`Index<xs>` names `xs`; a parameter's value type names a `read` or `modify` \
+             parameter before it, and a result's a `read` one",
             Kernel::Elsewhere,
         ),
         row(
-            "r127_a_value_type_on_a_let.vyrn",
-            "a value type is the whole type of a parameter or a result",
-            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter or a \
-             result",
+            "r127_a_write_that_breaks_a_live_value_type.vyrn",
+            "a write re-proves every live value type that reads the name",
+            "`xs` may break the promise of `i` on line 6, which is read later; prove it or end \
+             `i` first: it needs `xs.length >= 3`, and the compiler cannot show that here",
             Kernel::Elsewhere,
         ),
         row(
             "r128_a_value_type_inside_another_type.vyrn",
             "a value type stands at the top of its site",
-            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter or a \
-             result",
+            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter, a \
+             result or a `let`",
             Kernel::Elsewhere,
         ),
         row(
             "r129_a_construction_of_a_value_type.vyrn",
             "a value type has no constructor",
-            "`Index` depends on a value and has no constructor: write it as a parameter's type",
+            "`Index` depends on a value and has no constructor: a `let` of the type checks a value",
             Kernel::Elsewhere,
         ),
         row(
@@ -856,6 +856,67 @@ fn census() -> Vec<Row> {
             "`s` is used here but was already consumed by `append(..)` on line 7\n  (a `consume` \
              parameter takes ownership; the value can't be used afterward)",
             Kernel::Its,
+        ),
+        row(
+            "r133_an_impl_that_demands_more_than_its_protocol.vyrn",
+            "an impl may demand less of an argument than its protocol, never more",
+            "`impl Sink for Bag` demands more of an argument than `Sink.put` does: an impl may read where the protocol consumes, never the reverse",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r134_a_constructor_parameter_with_no_bound.vyrn",
+            "a constructor parameter needs a constructor protocol bound",
+            "`F<_>` needs a constructor protocol bound: the bound's impl names the hole",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r135_a_constructor_parameter_without_its_argument.vyrn",
+            "a constructor parameter takes exactly one type argument",
+            "`F` is a constructor parameter and takes exactly one type argument",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r136_a_constructor_impl_head_with_no_hole.vyrn",
+            "a constructor impl names its head with a hole",
+            "`impl Mappable for Tree` names no hole: write `Tree<_>`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r137_a_constructor_impl_head_with_no_hole_among_its_arguments.vyrn",
+            "a constructor impl head has exactly one hole",
+            "`impl Mappable for Tree<Int64>` needs exactly one `_`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r138_a_constructor_protocol_member_with_an_untyped_receiver.vyrn",
+            "every member of a constructor protocol types its receiver or has none",
+            "`size` in constructor protocol `Mixed` must take `self: Self<..>` or no receiver",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r139_a_constructor_argument_that_applies_no_constructor.vyrn",
+            "a constructor parameter is inferred from an applied constructor",
+            "cannot infer `F`: `Pt` is a record shape, not an application of a constructor; annotate it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r140_a_static_call_two_protocols_supply.vyrn",
+            "a static call names one impl of its type",
+            "`Tree.wrap(..)` is ambiguous: protocols `Pointed` and `Boxed` both give `Tree` a static `wrap`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r151_a_record_field_value_type_not_proved.vyrn",
+            "a record's field value type is proved, never checked",
+            "`Cursor`'s rule states a field's value type, which no build checks: it needs `k >= \
+             0`, and the compiler cannot show that here",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r152_a_field_value_type_names_no_field.vyrn",
+            "a field's value type names another field",
+            "`Index<ys>` names `ys`, and a field's value type names another field of its record",
+            Kernel::Elsewhere,
         ),
     ]
 }

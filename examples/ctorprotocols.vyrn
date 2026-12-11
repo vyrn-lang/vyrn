@@ -1,0 +1,83 @@
+// Constructor protocols: one generic body over a user container, Option
+// and Result, each call dispatched to its impl by the constructor.
+import { print } from "std/io"
+
+protocol Mappable {
+    fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B>
+}
+
+protocol Pointed {
+    fn wrap<A>(x: consume A) -> Self<A>
+}
+
+type Tree<T> = { items: Array<T> }
+
+impl Mappable for Tree<_> {
+    fn map<X, Y>(consume self: Tree<X>, f: fn(X) -> Y) -> Tree<Y> {
+        let mut out: Array<Y> = []
+        for x in self.items {
+            out.push(f(x))
+        }
+        return Tree { items: out }
+    }
+}
+
+impl Pointed for Tree<_> {
+    fn wrap<A>(x: consume A) -> Tree<A> {
+        return Tree { items: [x] }
+    }
+}
+
+impl Mappable for Option<_> {
+    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
+        return match self {
+            None => None,
+            Some(x) => Some(f(x)),
+        }
+    }
+}
+
+impl Pointed for Option<_> {
+    fn wrap<A>(x: consume A) -> Option<A> {
+        return Some(x)
+    }
+}
+
+impl<E> Mappable for Result<_, E> {
+    fn map<A, B>(consume self: Result<A, E>, f: fn(A) -> B) -> Result<B, E> {
+        return match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
+    return xs.map(x -> x * 2)
+}
+
+fn doubledOne<F<_>: Mappable + Pointed>(x: Int64) -> F<Int64> {
+    return double(F.wrap(x))
+}
+
+fn main() -> Int64 {
+    let t = double(Tree { items: [1, 2, 3] })
+    print(t.items[2])
+    match double(Some(4)) {
+        Some(v) => print(v),
+        None => print(0),
+    }
+    let r: Result<Int64, String> = Ok(5)
+    match double(r) {
+        Ok(v) => print(v),
+        Err(e) => print(e),
+    }
+    let one: Tree<Int64> = doubledOne(21)
+    print(one.items[0])
+    let o: Option<Int64> = doubledOne(8)
+    match o {
+        Some(v) => print(v),
+        None => print(0),
+    }
+    return 0
+}

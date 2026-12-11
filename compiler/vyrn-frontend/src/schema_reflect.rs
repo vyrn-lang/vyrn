@@ -998,6 +998,7 @@ pub(crate) fn field_text<'a>(
 ) -> String {
     match synthetic_decl(&f.ty, decl) {
         Some(TypeDecl {
+            proved: false,
             base,
             predicate: Some(p),
             ..

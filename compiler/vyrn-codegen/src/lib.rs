@@ -52,7 +52,7 @@ pub(crate) fn extern_abi(ty: &Type) -> Option<wasm::ValType> {
 /// Off (the default) it costs one thread-local read per hook; on, it grows one row
 /// per decision, so only gates turn it on.
 pub mod observe {
-    use vyrn_frontend::ast::{Arg, Type};
+    use vyrn_frontend::ast::{Bound, Type};
 
     /// One body the emitter emitted: a function and its type arguments, for the
     /// gate that compares them with `vyrn-lower`'s instances. A lifted lambda is
@@ -60,7 +60,7 @@ pub mod observe {
     #[derive(Debug, Clone)]
     pub struct Inst {
         pub name: String,
-        pub args: Vec<Arg>,
+        pub args: Vec<Bound>,
     }
 
     thread_local! {
@@ -151,7 +151,7 @@ pub mod observe {
         TYPINGS.with(|r| std::mem::take(&mut *r.borrow_mut()))
     }
 
-    pub(crate) fn note_inst(name: &str, args: &[Arg]) {
+    pub(crate) fn note_inst(name: &str, args: &[Bound]) {
         if !on() {
             return;
         }
@@ -411,11 +411,16 @@ pub fn check_instantiations(world: &vyrn_lower::World) -> Result<(), String> {
         (
             u.line,
             u.callee.clone(),
-            u.args.iter().map(Arg::to_string).collect::<Vec<_>>(),
+            u.args.iter().map(Bound::to_string).collect::<Vec<_>>(),
         )
     };
     past.min_by_key(at).map_or(Ok(()), |u| {
-        check_inst_depth(&u.callee, u.args.iter().filter_map(Arg::ty), u.line, decls)
+        check_inst_depth(
+            &u.callee,
+            u.args.iter().filter_map(Bound::ty),
+            u.line,
+            decls,
+        )
     })
 }
 
@@ -495,8 +500,8 @@ pub(crate) fn solve_type_args(
     type_params: &[TypeParam],
     declared: &[Type],
     actual: &[Type],
-) -> (HashMap<String, Arg>, Vec<Option<Arg>>) {
-    let mut subst: HashMap<String, Arg> = HashMap::new();
+) -> (HashMap<String, Bound>, Vec<Option<Bound>>) {
+    let mut subst: HashMap<String, Bound> = HashMap::new();
     for (d, a) in declared.iter().zip(actual) {
         solve_param(d, a, &mut subst);
     }
@@ -548,7 +553,7 @@ mod tests {
         let solved = |p: Type, a: Type| {
             let mut s = HashMap::new();
             solve_param(&p, &a, &mut s);
-            s.get("T").and_then(Arg::ty).cloned()
+            s.get("T").and_then(Bound::ty).cloned()
         };
 
         // A record matches by field NAME, and a wider argument is still a match.

@@ -1,0 +1,9 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    let mut i: Index<xs> = 2
+    let ys = xs
+    i = 1
+    return ys[i]
+}

@@ -323,6 +323,9 @@ struct Recognizer<'t> {
     /// The names a type reads as bound here: the type parameters and the associated
     /// types of the declaration running, which a hole inherits.
     scope: Vec<&'t str>,
+    /// The names of `scope` that are constructor parameters, `F` of `F<_>`:
+    /// the only bound names that take type arguments.
+    ctors: Vec<&'t str>,
     /// How many of `scope` are type parameters: the rest are associated types.
     params: usize,
     /// The tokens an `@e` split: they stay split when the `@e` fails, as the first
@@ -331,6 +334,9 @@ struct Recognizer<'t> {
     /// The capability and the name of the method running.
     receiver: Capability,
     method: &'t str,
+    /// The lengths of `scope` and `params` as the member running began: its
+    /// binder's names leave scope as it closes.
+    opened: (usize, usize),
     /// Whether the method running declared a capability result.
     projection: bool,
     /// Whether the impl running is read whole: it binds an associated type,
@@ -379,10 +385,12 @@ impl<'t> Recognizer<'t> {
             skips: Vec::new(),
             answered: Vec::new(),
             scope: scope.to_vec(),
+            ctors: Vec::new(),
             params: scope.len(),
             kept_splits: Vec::new(),
             receiver: Capability::Read,
             method: "",
+            opened: (0, 0),
             projection: false,
             whole: false,
             contract: "",
@@ -625,14 +633,20 @@ impl<'t> Recognizer<'t> {
                 self.bind(name(start.at + 1));
             }
             Hook::IProto => self.whole |= crate::prelude::plays_role(name(start.at)),
+            Hook::CtorHole => self.ctors.extend(self.scope.last()),
             Hook::TypeName => {
-                self.flags.scoped = self.scope.contains(&name(start.at));
-                if self.flags.scoped && self.looking == 0 {
+                let bound = self.scope.contains(&name(start.at));
+                self.flags.scoped = bound && !self.ctors.contains(&name(start.at));
+                if bound && self.looking == 0 {
                     self.events[open] = Event::Bound(start.at);
                 }
             }
+            Hook::PName | Hook::MName => {
+                self.method = name(start.at);
+                self.opened = (self.scope.len(), self.params);
+            }
+            Hook::PMethod => self.close_member(),
             Hook::Recv => {
-                self.method = name(start.at.saturating_sub(2));
                 self.receiver = match self.cur == start {
                     true => Capability::Read,
                     false => Capability::from_word(name(start.at)).unwrap_or(Capability::Read),
@@ -652,6 +666,7 @@ impl<'t> Recognizer<'t> {
             Hook::IMethod => {
                 self.flags.methods |= !self.projection;
                 self.projection = false;
+                self.close_member();
             }
             Hook::StmtExpr => {
                 self.flags.place = false;
@@ -766,6 +781,14 @@ impl<'t> Recognizer<'t> {
             | Hook::Field => {}
         }
         Ok(())
+    }
+
+    /// Takes the names the closing member's binder bound out of scope.
+    fn close_member(&mut self) {
+        let (scope, params) = self.opened;
+        self.scope.truncate(scope);
+        self.ctors.retain(|c| self.scope.contains(c));
+        self.params = params;
     }
 
     /// Adds `name` to the names a type reads as bound. A word that holds a hole binds
@@ -986,6 +1009,7 @@ impl<'t> Recognizer<'t> {
             }
             if decl.is_some() {
                 self.scope.clear();
+                self.ctors.clear();
                 self.params = 0;
                 self.projection = false;
                 self.whole = false;

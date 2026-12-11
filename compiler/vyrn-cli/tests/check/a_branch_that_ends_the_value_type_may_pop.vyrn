@@ -1,0 +1,11 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [1, 2, 3]
+    let i: Index<xs> = 2
+    if xs[0] == 1 {
+        xs.pop()
+        return 0
+    }
+    return xs[i]
+}

@@ -101,10 +101,10 @@ pub struct World {
 #[derive(Debug)]
 pub struct FnRow {
     /// The name the function is emitted and looked up under ([`crate::spell`]).
-    pub name: String,
+    pub name: vyrn_frontend::ast::Name,
     /// An instance of a generic: the generic's row and the type arguments,
     /// by parameter name in its order, as a call row's `solved` names them.
-    pub generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Arg)>)>,
+    pub generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Bound)>)>,
 }
 
 /// The function rows in [`FnId`] order: [`crate::Lowered::source`], then
@@ -117,7 +117,7 @@ pub struct Fns {
     rows: Vec<FnRow>,
     /// The first row under each name. A non-generic instance and its frame
     /// are the function's own row.
-    ids: HashMap<String, FnId>,
+    ids: HashMap<vyrn_frontend::ast::Name, FnId>,
     /// The projections' rows ([`crate::Lowered::places`]). Two impls may
     /// declare a projection of one name, so a projection's body carries its
     /// row and no reader asks for one by name.
@@ -171,7 +171,7 @@ impl Fns {
         &self,
         program: &Program,
         id: FnId,
-    ) -> Option<(FnId, &[(String, vyrn_frontend::ast::Arg)])> {
+    ) -> Option<(FnId, &[(String, vyrn_frontend::ast::Bound)])> {
         let declared = program.functions.len();
         if id.index() < declared {
             return Some((id, &[]));
@@ -186,7 +186,7 @@ impl Fns {
     pub(crate) fn add(&mut self, name: &str) -> FnId {
         match self.id(name) {
             Some(id) => id,
-            None => self.push(name.to_string(), None),
+            None => self.push(name.into(), None),
         }
     }
 
@@ -197,7 +197,7 @@ impl Fns {
             None => {
                 let args = inst.func.type_params.iter().map(|tp| tp.name.clone());
                 let named = args.zip(inst.type_args.iter().cloned()).collect();
-                self.push(inst.spelling().into_owned(), Some((inst.func_id, named)))
+                self.push(inst.spelling().as_ref().into(), Some((inst.func_id, named)))
             }
         }
     }
@@ -234,8 +234,8 @@ impl Fns {
 
     fn push(
         &mut self,
-        name: String,
-        generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Arg)>)>,
+        name: vyrn_frontend::ast::Name,
+        generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Bound)>)>,
     ) -> FnId {
         let id = FnId::nth(self.rows.len());
         self.ids.entry(name.clone()).or_insert(id);
@@ -610,8 +610,10 @@ impl World {
                 .filter(|(f, _)| !generic.contains(f) && runs(f))
                 .filter_map(|(f, s)| Some((*f, &s.as_ref()?.body)));
             let records = known.then_some(&self.records);
-            let mut instances: HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Arg)>, FnId)>> =
-                HashMap::new();
+            let mut instances: HashMap<
+                FnId,
+                Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>,
+            > = HashMap::new();
             for (i, r) in self.fns.rows.iter().enumerate() {
                 if let Some((g, args)) = &r.generic {
                     instances

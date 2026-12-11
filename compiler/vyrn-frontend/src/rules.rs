@@ -170,6 +170,15 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bound {
+    fn hole(&self) -> Hole {
+        match self {
+            crate::ast::Bound::Type(t) => Hole::Type(t.clone()),
+            b => Hole::Text(b.to_string()),
+        }
+    }
+}
+
 impl IntoHole for crate::ast::Norm {
     fn hole(&self) -> Hole {
         Hole::Text(self.to_string())
@@ -287,6 +296,9 @@ rules! {
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
+    ImplDemandsMore { head, protocol, member }
+        "`{head}` demands more of an argument than `{protocol}.{member}` does: \
+        an impl may read where the protocol consumes, never the reverse";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -386,6 +398,17 @@ rules! {
         "`Self` is not a type in Vyrn: a protocol that must name the \
         implementing type declares an associated type instead: `protocol P {{ type \
         Out  fn m(self) -> Out }}`, and each impl binds it with `type Out = ..`";
+    CtorUnbounded { tp } "`{tp}<_>` needs a constructor protocol bound: the bound's impl names the hole";
+    CtorNoHead { ty, tp }
+        "cannot infer `{tp}`: `{ty}` is a record shape, not an application of a \
+        constructor; annotate it";
+    CtorArity { tp } "`{tp}` is a constructor parameter and takes exactly one type argument";
+    CtorBareImpl { protocol, ty } "`impl {protocol} for {ty}` names no hole: write `{ty}<_>`";
+    CtorImplHoles { protocol, ty } "`impl {protocol} for {ty}` needs exactly one `_`";
+    CtorMixedProtocol { protocol, name }
+        "`{name}` in constructor protocol `{protocol}` must take `self: Self<..>` or no receiver";
+    StaticAmbiguous { ty, name, first, second }
+        "`{ty}.{name}(..)` is ambiguous: protocols `{first}` and `{second}` both give `{ty}` a static `{name}`";
     UnknownType { n } "unknown type `{n}`";
     UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";
@@ -405,11 +428,16 @@ rules! {
     ValueArgNotName { name, arg }
         "`{name}` depends on the value of a name, and `{arg}` is not a name; bind it first";
     ValueArgNotRead { name, ty }
-        "`{ty}` names `{name}`, and a value type names only a `read` parameter written before it";
+        "`{ty}` names `{name}`; a parameter's value type names a `read` or `modify` parameter \
+        before it, and a result's a `read` one";
+    ValueFieldUnproved { ty, why }
+        "`{ty}`'s rule states a field's value type, which no build checks: {why}";
+    ValueArgNotField { name, ty }
+        "`{ty}` names `{name}`, and a field's value type names another field of its record";
     ValueTypePlace { name, ty }
-        "`{name}` depends on a value, so `{ty}` is the whole type of a parameter or a result";
+        "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
     ValueConstruct { name }
-        "`{name}` depends on a value and has no constructor: write it as a parameter's type";
+        "`{name}` depends on a value and has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
@@ -846,8 +874,8 @@ rules! {
         literals, of one integer type, or sums and literal multiples of them over \
         `Int64`, and state facts of `value`, joined by `&&`";
     LetClauseName { binding, name }
-        "the `where` clause of `{binding}` names `{name}`: a `let` clause states a rule \
-        of `value` alone";
+        "the `where` clause of `{binding}` names `{name}`, which is no local name in scope: \
+        a `let` clause states a rule of `value` and the names before it";
     PromiseMissing { name, word, order }
         "`{name}` promises `{word}<{order}>(value)`, and nothing shows the value it is \
         given here holds it";
@@ -883,6 +911,9 @@ rules! {
         in scope";
     InvariantBinds { line, name }
         "the invariant of the loop on line {line} names `{name}`, which the loop binds";
+    ValueWriteBreaks { write, binding, line, why }
+        "`{write}` may break the promise of `{binding}` on line {line}, which is read \
+        later; prove it or end `{binding}` first: {why}";
     InvariantEntry { line, inv, why }
         "the invariant of the loop on line {line}, `{inv}`, does not hold where the \
         loop starts: {why}";
