@@ -124,7 +124,7 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         Type::Float32 => Ok(Wire::Float32),
         Type::Bool => Ok(Wire::Bool),
         Type::Str => Ok(Wire::Str),
-        Type::Array(inner) => Ok(Wire::Array(*inner)),
+        t if t.array_of().is_some() => Ok(Wire::Array(t.into_array().expect("an array"))),
         // A map is a JSON object; the key type picks the spelling: `String` keys as
         // they are, `Int64` keys as decimal text. Checked programs reach no
         // other key type, but `wire` is also asked about imported and reflected types.
@@ -333,7 +333,7 @@ mod tests {
             }]),
             Type::Param("T".into()),
             Type::app("Box", [Type::Int]),
-            Type::Array(b(Type::Int)),
+            Type::array(Type::Int),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 4),
             Type::map(Type::Str, Type::Int),
@@ -427,7 +427,7 @@ mod tests {
             let b = || Box::new(t.clone());
             all.extend([
                 Type::option(t.clone()),
-                Type::Array(b()),
+                Type::array(t.clone()),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 3),
                 Type::Lazy(b()),
                 Type::map(Type::Str, t.clone()),
@@ -539,7 +539,7 @@ mod tests {
                 type_params: Vec::new(),
                 base: Type::Record(vec![Field {
                     name: "next".into(),
-                    ty: Type::Array(Box::new(Type::Named("L".into()))),
+                    ty: Type::array(Type::Named("L".into())),
                 }]),
                 is_enum: false,
                 predicate: None,
@@ -565,7 +565,7 @@ mod tests {
         assert!(encodable(&ok, &types).is_ok());
         assert!(decodable(&ok, &types).is_ok());
 
-        let nested = Type::map(Type::Str, Type::Array(Box::new(Type::Int)));
+        let nested = Type::map(Type::Str, Type::array(Type::Int));
         assert!(encodable(&nested, &types).is_ok());
         assert!(decodable(&nested, &types).is_ok());
 

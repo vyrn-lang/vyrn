@@ -581,7 +581,7 @@ fn push_node(
             ("named", n, ts, Vec::new())
         }
         Type::Param(n) => ("param", n, Vec::new(), Vec::new()),
-        Type::Array(_)
+        Type::App(Head::Intrinsic(Intrinsic::Array), _)
         | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
             ("array", "", ty.children().cloned().collect(), Vec::new())
         }
@@ -741,9 +741,8 @@ fn unspellable_lazy(ty: &Type) -> bool {
     match ty {
         Type::Lazy(_) => true,
         Type::Record(fs) => fs.iter().any(|f| unspellable_lazy(&f.ty)),
-        Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => {
-            ty.children().any(unspellable_lazy)
-        }
+        Type::App(Head::Intrinsic(Intrinsic::Array), _)
+        | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => ty.children().any(unspellable_lazy),
         ref map_ty if let Some((a, b)) = map_ty.map_of() => {
             unspellable_lazy(a) || unspellable_lazy(b)
         }

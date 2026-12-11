@@ -4007,7 +4007,7 @@ impl<'a> Builder<'a> {
                 }
                 let it = match keys {
                     Some((k, v)) => {
-                        ity = Type::Array(Box::new(k.clone()));
+                        ity = Type::array(k.clone());
                         let snapshot = self.temp(ity.clone(), *line);
                         out.push(St::Let(
                             snapshot,
@@ -4130,7 +4130,7 @@ impl<'a> Builder<'a> {
                 if owned
                     && matches!(
                         &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
-                        Type::Array(_)
+                        Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     )
                 {
                     self.body.loop_buffers.push(sid);
@@ -4922,9 +4922,9 @@ impl<'a> Builder<'a> {
         let resolved = vyrn_frontend::types::resolve(&ty, self.proto.types());
         let t = self.body.speech().ty(&resolved).to_string();
         let refusal = match resolved {
-            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Err => {
-                return None
-            }
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
+            | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+            | Type::Err => return None,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => rule!(ShrinkFixedArray, op, t),
             _ => rule!(ShrinkNeedsArray, op, t),
         };
@@ -5017,7 +5017,9 @@ impl<'a> Builder<'a> {
             }
             let indexed = matches!(
                 &*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Str
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                    | Type::Str
             );
             if !indexed
                 || !heap
