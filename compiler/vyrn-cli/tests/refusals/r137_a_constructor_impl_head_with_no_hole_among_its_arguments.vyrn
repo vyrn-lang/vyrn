@@ -1,0 +1,15 @@
+protocol Mappable {
+    fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B>
+}
+
+type Tree<T> = { items: Array<T> }
+
+impl Mappable for Tree<Int64> {
+    fn map<A, B>(consume self: Tree<A>, f: fn(A) -> B) -> Tree<B> {
+        return Tree { items: [] }
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -858,6 +858,54 @@ fn census() -> Vec<Row> {
             Kernel::Its,
         ),
         row(
+            "r133_an_impl_that_demands_more_than_its_protocol.vyrn",
+            "an impl may demand less of an argument than its protocol, never more",
+            "`impl Sink for Bag` demands more of an argument than `Sink.put` does: an impl may read where the protocol consumes, never the reverse",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r134_a_constructor_parameter_with_no_bound.vyrn",
+            "a constructor parameter needs a constructor protocol bound",
+            "`F<_>` needs a constructor protocol bound: the bound's impl names the hole",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r135_a_constructor_parameter_without_its_argument.vyrn",
+            "a constructor parameter takes exactly one type argument",
+            "`F` is a constructor parameter and takes exactly one type argument",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r136_a_constructor_impl_head_with_no_hole.vyrn",
+            "a constructor impl names its head with a hole",
+            "`impl Mappable for Tree` names no hole: write `Tree<_>`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r137_a_constructor_impl_head_with_no_hole_among_its_arguments.vyrn",
+            "a constructor impl head has exactly one hole",
+            "`impl Mappable for Tree<Int64>` needs exactly one `_`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r138_a_constructor_protocol_member_with_an_untyped_receiver.vyrn",
+            "every member of a constructor protocol types its receiver or has none",
+            "`size` in constructor protocol `Mixed` must take `self: Self<..>` or no receiver",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r139_a_constructor_argument_that_applies_no_constructor.vyrn",
+            "a constructor parameter is inferred from an applied constructor",
+            "cannot infer `F`: `Pt` is a record shape, not an application of a constructor; annotate it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r140_a_static_call_two_protocols_supply.vyrn",
+            "a static call names one impl of its type",
+            "`Tree.wrap(..)` is ambiguous: protocols `Pointed` and `Boxed` both give `Tree` a static `wrap`",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r151_a_record_field_value_type_not_proved.vyrn",
             "a record's field value type is proved, never checked",
             "`Cursor`'s rule states a field's value type, which no build checks: it needs `k >= \

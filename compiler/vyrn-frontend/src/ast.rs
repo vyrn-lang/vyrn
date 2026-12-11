@@ -1004,9 +1004,11 @@ pub struct MethodSig {
     pub name: String,
     /// Read by `vyrn doc` and LSP hover.
     pub doc: Option<String>,
-    /// An impl must match it. A caller reads only this when the receiver is a
-    /// bounded type parameter.
-    pub recv: Capability,
+    /// The receiver, `None` for a static member, which `F.wrap(x)` calls.
+    pub recv: Option<Receiver>,
+    /// The member's own type parameters, `map<A, B>`, and their bounds.
+    pub type_params: Vec<TypeParam>,
+    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub params: Vec<Type>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
@@ -1020,6 +1022,73 @@ pub struct MethodSig {
     /// ([`crate::prelude::flows`]); the checker refuses one in a program.
     pub clause: Option<Expr>,
     pub line: usize,
+}
+
+/// A protocol member's `self`. An impl demands at most its capability, and a
+/// caller reads only it when the receiver is a bounded type parameter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Receiver {
+    pub cap: Capability,
+    /// `self: Self<A>` in a constructor protocol; `None` for a bare `self`,
+    /// which is the impl's head.
+    pub ty: Option<Type>,
+}
+
+/// The constructor a constructor protocol's member names as `Self<..>`:
+/// `Self<A>` is `Type::App(Head::Param(SELF), [A])`.
+pub const SELF: &str = "Self";
+
+impl MethodSig {
+    /// The capability a call demands of each argument, the receiver's first.
+    pub fn caps(&self) -> Vec<Capability> {
+        (self.recv.iter().map(|r| r.cap))
+            .chain(self.param_caps.iter().copied())
+            .collect()
+    }
+
+    /// The receiver's capability; `read` for a static member, which has none.
+    pub fn recv_cap(&self) -> Capability {
+        self.recv.as_ref().map_or(Capability::Read, |r| r.cap)
+    }
+
+    /// Every type the signature spells: the receiver's, each parameter's and
+    /// the result's.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let recv = self.recv.as_mut().and_then(|r| r.ty.as_mut());
+        recv.into_iter()
+            .chain(self.params.iter_mut())
+            .chain(std::iter::once(&mut self.ret))
+    }
+
+    /// [`MethodSig::types_mut`], to read.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        let recv = self.recv.as_ref().and_then(|r| r.ty.as_ref());
+        recv.into_iter()
+            .chain(self.params.iter())
+            .chain(std::iter::once(&self.ret))
+    }
+
+    /// Whether the member makes its protocol a constructor protocol: it
+    /// writes `Self<..>` or has no receiver.
+    pub fn of_ctor(&self) -> bool {
+        let writes_self = |t: &Type| {
+            let mut found = false;
+            crate::types::walk_type(t, &mut |x| {
+                found |= matches!(x, Type::App(Head::Param(n), _) if n == SELF);
+            });
+            found
+        };
+        self.recv.is_none() || self.types().any(writes_self)
+    }
+}
+
+impl ProtocolDecl {
+    /// Whether an impl of this protocol names a constructor with one hole,
+    /// `impl Mappable for Option<_>`: some member writes `Self<..>` or is
+    /// static.
+    pub fn is_ctor(&self) -> bool {
+        self.methods.iter().any(MethodSig::of_ctor)
+    }
 }
 
 /// A module contract: the exports a module may have, with their types and
@@ -1343,7 +1412,7 @@ impl Function {
         let mut named = false;
         for t in self.params.iter().map(|q| &q.ty).chain([&self.ret]) {
             crate::types::walk_type(t, &mut |x| {
-                named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
+                named |= matches!(x, Type::Param(n) | Type::Named(n) | Type::App(Head::Param(n), _) if n == p);
             });
         }
         self.type_params.iter().any(|q| q.name == p) && !named
@@ -1408,8 +1477,9 @@ impl Function {
     }
 }
 
-/// What a function does with a parameter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a function does with a parameter, ordered by what it demands of
+/// the caller: `Read < Modify < Consume`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
     /// The default. The value stays usable by the caller.
     Read,
@@ -1581,12 +1651,14 @@ pub enum Type {
     Err,
 }
 
-/// What a [`Type::App`] applies: a generic declaration by its linked name, or
-/// a constructor the compiler supplies.
+/// What a [`Type::App`] applies: a generic declaration by its linked name, a
+/// constructor the compiler supplies, or a constructor parameter (`F` of
+/// `F<_>`), which a substitution replaces by a [`crate::types::Ctor`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Head {
     Decl(String),
     Intrinsic(Intrinsic),
+    Param(String),
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
@@ -1650,6 +1722,7 @@ pub enum Arg {
 }
 
 pub use crate::norm::Norm;
+pub use crate::types::{Bound, Ctor};
 
 impl std::fmt::Display for Arg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1719,6 +1792,8 @@ pub enum Kind {
     Bool,
     /// A fieldless enum's variants, the enum named by [`TypeParam::refined`].
     Enum,
+    /// A constructor with one hole, `F` of `F<_>`: it takes one type.
+    Ctor,
     /// A run-time value of this type, named by a lowerCamelCase binder of a
     /// type declaration: `xs` in `type Index<xs: Array<T>>`. Its argument is
     /// a name, and `ctor::erase_values` erases every use before the check, so
@@ -1752,7 +1827,7 @@ impl Kind {
     /// Whether `n` is a constant of this kind.
     pub fn holds(&self, n: i128) -> bool {
         match *self {
-            Kind::Type | Kind::Bool | Kind::Enum | Kind::Value(_) => false,
+            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor | Kind::Value(_) => false,
             Kind::Const {
                 bits,
                 signed: false,
@@ -1768,7 +1843,7 @@ impl Kind {
     /// The integer type of a const kind's constants.
     pub fn int_type(&self) -> Option<Type> {
         match *self {
-            Kind::Type | Kind::Bool | Kind::Enum | Kind::Value(_) => None,
+            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor | Kind::Value(_) => None,
             Kind::Const {
                 bits: 64,
                 signed: true,
@@ -1784,6 +1859,7 @@ impl std::fmt::Display for Kind {
         match (self, self.int_type()) {
             (Kind::Bool, _) => f.write_str("a `Bool` constant"),
             (Kind::Enum, _) => f.write_str("a variant"),
+            (Kind::Ctor, _) => f.write_str("a constructor"),
             (Kind::Value(ty), _) => write!(f, "a value of `{ty}`"),
             (_, None) => f.write_str("a type"),
             (_, Some(ty)) => write!(f, "a `{ty}` constant"),
@@ -1792,13 +1868,14 @@ impl std::fmt::Display for Kind {
 }
 
 impl std::fmt::Display for TypeParam {
-    /// Writes the parameter as its binder spells it: `T`, `N: UInt32`,
-    /// `N: UInt32 = 64` or `N: Positive`.
+    /// Writes the parameter as its binder spells it: `T`, `F<_>`,
+    /// `N: UInt32`, `N: UInt32 = 64` or `N: Positive`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Kind::Value(ty) = &self.kind {
             return write!(f, "{}: {ty}", self.name);
         }
         match (self.kind.int_type(), &self.default, &self.refined) {
+            _ if self.kind == Kind::Ctor => write!(f, "{}<_>", self.name),
             (_, None, Some(r)) => write!(f, "{}: {r}", self.name),
             (_, Some(d), Some(r)) => write!(f, "{}: {r} = {d}", self.name),
             (None, ..) => f.write_str(&self.name),
@@ -1825,14 +1902,17 @@ impl TypeParam {
         }
     }
 
-    /// The argument that names this parameter: `T` or the constant `N`.
-    pub fn arg(&self) -> Arg {
+    /// The binding that names this parameter: `T`, the constant `N`, or the
+    /// constructor `F`.
+    pub fn bound(&self) -> crate::types::Bound {
+        use crate::types::{Bound, Ctor};
         match self.kind {
-            Kind::Type => Arg::Type(Type::Param(self.name.clone())),
-            Kind::Value(_) => Arg::Type(Type::Named(self.name.clone())),
+            Kind::Type => Bound::Type(Type::Param(self.name.clone())),
+            Kind::Value(_) => Bound::Type(Type::Named(self.name.clone())),
             Kind::Const { .. } | Kind::Bool | Kind::Enum => {
-                Arg::Const(Norm::param(self.name.clone()))
+                Bound::Const(Norm::param(self.name.clone()))
             }
+            Kind::Ctor => Bound::Ctor(Ctor::param(self.name.clone())),
         }
     }
 }
@@ -2299,6 +2379,7 @@ impl<'a> std::fmt::Display for Said<'a> {
                 match head {
                     Head::Decl(n) => f.write_str(&name(n))?,
                     Head::Intrinsic(k) => write!(f, "{k}")?,
+                    Head::Param(n) => f.write_str(written_param(n))?,
                 }
                 if args.is_empty() {
                     return Ok(());
@@ -2661,6 +2742,9 @@ pub enum CallForm {
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
     Protocol(String),
+    /// `F.name(args)`: the static member `name` of the constructor
+    /// parameter `F`'s bound. `args` are the written arguments.
+    Static(String),
 }
 
 /// What the word before a call says of it: nothing, `await f(..)`, which waits
@@ -2675,7 +2759,7 @@ pub enum Mark {
 impl CallForm {
     /// Whether `args[0]` is a written receiver.
     pub fn has_receiver(&self) -> bool {
-        !matches!(self, CallForm::Plain)
+        matches!(self, CallForm::Method | CallForm::Protocol(_))
     }
 }
 

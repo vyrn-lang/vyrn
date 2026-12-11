@@ -1,0 +1,19 @@
+import { print } from "std/io"
+
+protocol Pointed {
+    fn wrap<A>(x: consume A) -> Self<A>
+}
+
+type Tree<T> = { items: Array<T> }
+
+impl Pointed for Tree<_> {
+    fn wrap<A>(x: consume A) -> Tree<A> {
+        return Tree { items: [x] }
+    }
+}
+
+fn main() -> Int64 {
+    let t: Tree<Int64> = Tree.wrap(7)
+    print(t.items[0])
+    return 0
+}

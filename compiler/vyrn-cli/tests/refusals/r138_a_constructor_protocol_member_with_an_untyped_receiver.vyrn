@@ -1,0 +1,8 @@
+protocol Mixed {
+    fn first<A>(self: Self<A>) -> Int64
+    fn size(self) -> Int64
+}
+
+fn main() -> Int64 {
+    return 0
+}
