@@ -1,0 +1,8 @@
+// A value type on a `let` waits for re-proof at writes.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2]
+    let i: Index<xs> = 1
+    return i
+}

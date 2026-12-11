@@ -1988,7 +1988,7 @@ impl Frame {
 
 /// The kind of `tp` as a sentence names it: an enum kind names its enum.
 fn kind_text(tp: &TypeParam) -> String {
-    match (tp.kind, &tp.refined) {
+    match (&tp.kind, &tp.refined) {
         (Kind::Enum, Some(e)) => format!("a variant of `{e}`"),
         (k, _) => k.to_string(),
     }
@@ -1996,7 +1996,7 @@ fn kind_text(tp: &TypeParam) -> String {
 
 /// The const parameters of `type_params`.
 fn consts_of(type_params: &[TypeParam]) -> Vec<TypeParam> {
-    let consts = type_params.iter().filter(|tp| tp.kind != Kind::Type);
+    let consts = (type_params.iter()).filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Value(_)));
     consts.cloned().collect()
 }
 
@@ -2854,7 +2854,6 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Type::Array(inner) => self.ensure_type_exists(inner, line)?,
             Type::Union(ms) => {
                 for m in ms {
                     self.ensure_type_exists(m, line)?;
@@ -2999,7 +2998,7 @@ impl<'a> Checker<'a> {
             return Err(cerr_at!(line, span, QuoteGlued, t));
         }
         let elem = match &t {
-            Type::Array(e) => Some((&**e, true)),
+            t if let Some(e) = t.array_of() => Some((e, true)),
             _ => crate::types::option_payload(&t).map(|e| (e, false)),
         };
         match elem {
@@ -3028,13 +3027,13 @@ impl<'a> Checker<'a> {
             let want = kind_text(tp);
             Err(cerr!(line, KindMismatch, name, i = i + 1, got, want))
         };
-        let same = |k: Kind, refined: Option<&str>| {
-            k == tp.kind && (k != Kind::Enum || refined == tp.refined.as_deref())
+        let same = |k: &Kind, refined: Option<&str>| {
+            *k == tp.kind && (*k != Kind::Enum || refined == tp.refined.as_deref())
         };
         match a {
             Arg::Type(_) if tp.kind == Kind::Type => Ok(()),
             Arg::Bool(_) if tp.kind == Kind::Bool => Ok(()),
-            Arg::Variant(e, _) if same(Kind::Enum, Some(e)) => Ok(()),
+            Arg::Variant(e, _) if same(&Kind::Enum, Some(e)) => Ok(()),
             Arg::Type(_) => refuse(Kind::Type.to_string()),
             Arg::Bool(_) => refuse(Kind::Bool.to_string()),
             Arg::Variant(e, _) => refuse(format!("a variant of `{e}`")),
@@ -3044,7 +3043,7 @@ impl<'a> Checker<'a> {
                     let got = {
                         let frame = self.frame.borrow();
                         let c = frame.consts.iter().find(|c| c.name == *p);
-                        c.filter(|c| !same(c.kind, c.refined.as_deref()))
+                        c.filter(|c| !same(&c.kind, c.refined.as_deref()))
                             .map(kind_text)
                     };
                     got.map_or(Ok(()), refuse)
@@ -3068,7 +3067,7 @@ impl<'a> Checker<'a> {
         tp: &TypeParam,
         line: usize,
     ) -> Result<Option<Kind>, Diagnostic> {
-        let want = tp.kind;
+        let want = &tp.kind;
         if let Some(r) = crate::types::const_fault(n, tp, self) {
             return Err(cerr!(line; r));
         }
@@ -3077,7 +3076,9 @@ impl<'a> Checker<'a> {
             None => {
                 let (mut other, mut stray) = (None, None);
                 n.each_param(&mut |p| match self.const_kind(p) {
-                    Some(k) if k != want => other = other.or(Some(k)),
+                    Some(k) if k != *want => {
+                        other.get_or_insert(k);
+                    }
                     Some(_) => {}
                     // A renamed-apart parameter of a callee is solved, not scoped.
                     None if crate::ast::written_param(p) != p => {}
@@ -3100,7 +3101,7 @@ impl<'a> Checker<'a> {
             .consts
             .iter()
             .find(|tp| tp.name == name)
-            .map(|tp| tp.kind)
+            .map(|tp| tp.kind.clone())
     }
 
     /// Refuses a parameter without a default after one with a default, and
@@ -3116,7 +3117,7 @@ impl<'a> Checker<'a> {
     ) -> Result<(), Diagnostic> {
         let mut defaulted = false;
         for (i, tp) in tps.iter().enumerate() {
-            if let (Kind::Type, Some(kind)) = (tp.kind, &tp.refined) {
+            if let (Kind::Type, Some(kind)) = (&tp.kind, &tp.refined) {
                 return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
             }
             match &tp.default {
@@ -3151,6 +3152,13 @@ impl<'a> Checker<'a> {
     fn check_type_decl_body(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
+        }
+        // A value type's rule reads `value` and each value parameter; its
+        // uses are clauses of the sites that name it (`ctor::erase_values`).
+        if crate::ctor::valued(t) {
+            self.ensure_type_exists(&t.base, t.line)?;
+            let binds = crate::types::predicate_binds(t).into_iter();
+            return self.check_predicate(t, "refinement", binds.map(|(n, ty, _)| (n, ty)));
         }
         // A record's `where` clause names its fields: a cross-field invariant
         // checked at construction.
@@ -3203,7 +3211,8 @@ impl<'a> Checker<'a> {
         let wrapper = match &t.base {
             Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name),
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Some("Map"),
-            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
+            | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
             _ => None,
         };
         if let Some(noun) = wrapper {
@@ -4800,8 +4809,13 @@ impl<'a> Checker<'a> {
                     _ => self.judged(),
                 }
             }
-            Expr::TryConstruct { name, args, .. } => {
+            Expr::TryConstruct {
+                name, args, line, ..
+            } => {
                 let base = match self.decl(name) {
+                    Some(d) if crate::ctor::valued(d) => {
+                        return Err(cerr!(*line, ValueConstruct, name = DeclName(&d.name)));
+                    }
                     Some(d)
                         if d.members.is_empty()
                             && matches!(d.base, Type::Int | Type::Bool | Type::Str) =>
@@ -4828,7 +4842,7 @@ impl<'a> Checker<'a> {
                 // against `Array<T, N>` it is an `Array<T, 0>`.
                 if elems.is_empty() {
                     return match expected {
-                        Some(Type::Array(t)) => Ok(Type::Array(t.clone())),
+                        Some(t) if t.array_of().is_some() => Ok(t.clone()),
                         Some(t) => match t.as_intrinsic() {
                             Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
                             Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
@@ -4840,7 +4854,7 @@ impl<'a> Checker<'a> {
                 // Against `Array<T>` the literal is that growable array;
                 // otherwise it is a fixed-size `Array<T, N>`.
                 let (elem_expected, growable) = match expected {
-                    Some(Type::Array(t)) => (Some((**t).clone()), true),
+                    Some(t) if t.array_of().is_some() => (t.array_of().cloned(), true),
                     Some(t) => (t.as_intrinsic().map(|(_, e, _)| e.clone()), false),
                     None => (None, false),
                 };
@@ -4866,7 +4880,7 @@ impl<'a> Checker<'a> {
                 if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
                     Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
                 } else if growable {
-                    Ok(Type::Array(Box::new(elem_ty)))
+                    Ok(Type::array(elem_ty))
                 } else {
                     Ok(Type::inline(Intrinsic::ArrayN, elem_ty, elems.len()))
                 }
@@ -5631,7 +5645,7 @@ impl<'a> Checker<'a> {
                     return Ok(Type::Err);
                 }
                 match &a {
-                    Type::Array(inner) if self.base(inner) == lane => {}
+                    t if t.array_of().is_some_and(|inner| self.base(inner) == lane) => {}
                     other => {
                         return Err(cerr!(
                             line,
@@ -6252,9 +6266,7 @@ impl<'a> Checker<'a> {
             let base = self.base(&at);
             let at_n = base.as_intrinsic();
             let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, at_n) {
-                (Type::Array(inner), _) => {
-                    ((**inner).clone(), Box::new(|e| Type::Array(Box::new(e))))
-                }
+                (t, _) if let Some(inner) = t.array_of() => (inner.clone(), Box::new(Type::array)),
                 (_, Some((k @ Intrinsic::SmallArray, inner, n))) => {
                     let n = Arg::Const(n.clone());
                     let head = Head::Intrinsic(k);
@@ -6389,7 +6401,7 @@ impl<'a> Checker<'a> {
                     _ => return Err(cerr!(line, ToArrayReceiver, other)),
                 },
             };
-            return Ok(Type::Array(Box::new(elem)));
+            return Ok(Type::array(elem));
         }
         // An interpolation's join (`parser::template`): every piece is a
         // `String`, at any count.
@@ -6591,10 +6603,10 @@ impl<'a> Checker<'a> {
             }
             let a = self.expr(&args[0], scope, None, fn_ret)?;
             match self.base(&a) {
-                Type::Array(inner) => return Ok(Type::Array(inner)),
+                t if t.array_of().is_some() => return Ok(t),
                 Type::Err => return Ok(Type::Err),
                 other => match other.as_intrinsic() {
-                    Some((Intrinsic::ArrayN, e, _)) => return Ok(Type::Array(Box::new(e.clone()))),
+                    Some((Intrinsic::ArrayN, e, _)) => return Ok(Type::array(e.clone())),
                     _ => return Err(cerr!(line, ListType, other)),
                 },
             }
@@ -7743,7 +7755,8 @@ impl<'a> Checker<'a> {
                 let resolved;
                 let shape = match pn {
                     Head::Intrinsic(
-                        Intrinsic::SmallArray
+                        Intrinsic::Array
+                        | Intrinsic::SmallArray
                         | Intrinsic::Map
                         | Intrinsic::Stream
                         | Intrinsic::Task,
@@ -7804,12 +7817,6 @@ impl<'a> Checker<'a> {
                     _ => Err(cerr!(line, Expected, pty, aty)),
                 }
             }
-            // Collections bind `T` from the element type; an alias resolves
-            // first.
-            Type::Array(inner) => match crate::types::resolve(aty, self) {
-                Type::Array(a) => self.unify_at(inner, &a, false, subst, line),
-                _ => Err(cerr!(line, Expected, pty, aty)),
-            },
             // A generic function type binds through the value's signature. Two
             // concrete function types keep the assignability rule below.
             Type::Fn(pps, pr) if type_mentions_param(pty) => {
@@ -7858,6 +7865,9 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        if crate::ctor::valued(decl) {
+            return Err(cerr!(line, ValueConstruct, name = DeclName(&decl.name)));
+        }
         if args.len() != 1 {
             return self.judged();
         }
@@ -8458,7 +8468,7 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
                 && ap.iter().zip(bp).all(|(x, y)| fn_sigs_match(x, y))
                 && fn_sigs_match(ar, br)
         }
-        (Type::Array(x), Type::Array(y)) => fn_sigs_match(x, y),
+        _ if let (Some(x), Some(y)) = (a.array_of(), b.array_of()) => fn_sigs_match(x, y),
         _ if let (Some((x1, x2)), Some((y1, y2))) = (a.map_of(), b.map_of()) => {
             fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2)
         }

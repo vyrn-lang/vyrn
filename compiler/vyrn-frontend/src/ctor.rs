@@ -25,6 +25,7 @@ use crate::ast::{
     Arg, BinOp, Block, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering, Param,
     Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
+use crate::rules::{rule, Rule};
 use crate::types::Decls;
 
 /// The reserved prefix of both generated names. `$` is no identifier
@@ -263,7 +264,7 @@ fn refine_kinds(program: &mut Program) {
         for j in 0..program.type_decls[i].type_params.len() {
             let tp = &program.type_decls[i].type_params[j];
             let k = (tp.refined.as_deref()).and_then(|b| kind_of(&program.type_decls, b));
-            if let (Kind::Type, Some(k)) = (tp.kind, k) {
+            if let (Kind::Type, Some(k)) = (&tp.kind, k) {
                 program.type_decls[i].type_params[j].kind = k;
             }
         }
@@ -436,13 +437,199 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 }
 
 /// Runs the rewrites the checker reads the written program through, in
-/// order: kinds, module constants, defaults, then unions.
-pub fn before_check(program: &mut Program) {
+/// order: kinds, module constants, defaults, value types, then unions.
+/// Returns the value types it refuses, by line, which the check reports
+/// before its own.
+pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
     refine_kinds(program);
     assoc_params(program);
     named_consts(program);
     fill_defaults(program);
+    let refused = erase_values(program);
     name_unions(program);
+    let refusal = |(line, r)| crate::diagnostics::Diagnostic::refusal(line, 0, "check", r);
+    refused.into_iter().map(refusal).collect()
+}
+
+/// Whether `d` takes a value parameter: whether its applications are value
+/// types.
+pub fn valued(d: &TypeDecl) -> bool {
+    (d.type_params.iter()).any(|tp| matches!(tp.kind, Kind::Value(_)))
+}
+
+/// Erases every value type, an application of a declaration with a value
+/// parameter such as `Index<xs>`, to the declaration's base. At the top of
+/// a parameter's or the result's type, the declaration's rule, each value
+/// parameter replaced by its argument's name, joins that clause, which every
+/// call checks and the body assumes as if written there
+/// ([`crate::core::check::clauses`]); so a call substitutes its argument for
+/// the name, and an argument that is no name leaves only the base. A value
+/// type anywhere else is refused. No pass after this one sees a value type.
+fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
+    if !program.type_decls.iter().any(valued) {
+        return Vec::new();
+    }
+    let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
+    for tp in program
+        .type_decls
+        .iter_mut()
+        .flat_map(|d| &mut d.type_params)
+    {
+        if let Kind::Value(ty) = &mut tp.kind {
+            free_params(ty, &declared);
+        }
+    }
+    let decls = crate::types::decl_map(program);
+    let mut refused = Vec::new();
+    let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    for f in program.functions.iter_mut().chain(fns) {
+        for k in (0..f.params.len()).map(Some).chain([None]) {
+            let (ty, line) = match k {
+                Some(k) => (&f.params[k].ty, f.params[k].line),
+                None => (&f.ret, f.line),
+            };
+            let Type::App(Head::Decl(name), args) = ty else {
+                continue;
+            };
+            let Some(d) = decls.get(name).filter(|d| valued(d)) else {
+                continue;
+            };
+            let (base, rule) = match value_site(f, k, d, args, &decls) {
+                Ok(erased) => erased,
+                Err(r) => {
+                    refused.push((line, r));
+                    (erased_base(d, args), None)
+                }
+            };
+            let (ty, clause) = match k {
+                Some(k) => {
+                    let p = &mut f.params[k];
+                    (&mut p.ty, &mut p.clause)
+                }
+                None => (&mut f.ret, &mut f.ret_clause),
+            };
+            *ty = base;
+            if let Some(rule) = rule {
+                *clause = Some(match clause.take() {
+                    Some(c) => Expr::Binary {
+                        op: BinOp::And,
+                        lhs: Box::new(rule),
+                        rhs: Box::new(c),
+                        line,
+                        id: Id::NEW,
+                    },
+                    None => rule,
+                });
+            }
+        }
+    }
+    each_written_type(program, &mut |t, line| {
+        let Type::App(Head::Decl(name), args) = &*t else {
+            return;
+        };
+        if let Some(d) = decls.get(name).filter(|d| valued(d)) {
+            let base = erased_base(d, args);
+            let name = crate::rules::DeclName(&d.name);
+            refused.push((line, rule!(ValueTypePlace, name, ty = &*t)));
+            *t = base;
+        }
+    });
+    refused.sort_by_key(|(line, _)| *line);
+    refused
+}
+
+/// Writes each name of a value parameter's type that no declaration
+/// declares, below the type's head, as a type parameter: `T` in
+/// `xs: Array<T>`, which the argument's type fixes.
+fn free_params(ty: &mut Type, declared: &HashSet<String>) {
+    if matches!(ty, Type::Named(_)) {
+        return;
+    }
+    crate::types::walk_type_mut(ty, &mut |t| match t {
+        Type::Named(n) if !declared.contains(n.as_str()) => *t = Type::Param(std::mem::take(n)),
+        _ => {}
+    });
+}
+
+/// The base of `d` applied to `args`: its type and constant parameters
+/// replaced, its value parameters dropped.
+fn erased_base(d: &TypeDecl, args: &[Arg]) -> Type {
+    let subst: HashMap<String, Arg> = (d.type_params.iter().zip(args))
+        .filter(|(tp, _)| !matches!(tp.kind, Kind::Value(_)))
+        .map(|(tp, a)| (tp.name.clone(), a.clone()))
+        .collect();
+    crate::types::substitute(&d.base, &subst)
+}
+
+/// The base and the rule of `d` applied to `args` at the top of `f`'s
+/// parameter `k`, or of its result where `k` is `None`. A value argument
+/// is a `read` parameter written before the site, or a field path or
+/// `.length` of one, of the parameter's kind; the rule reads it in place
+/// of the value parameter. The error is the rule the site is refused by.
+fn value_site(
+    f: &Function,
+    k: Option<usize>,
+    d: &TypeDecl,
+    args: &[Arg],
+    decls: &dyn Decls,
+) -> Result<(Type, Option<Expr>), Rule> {
+    let ty = Type::App(Head::Decl(d.name.clone()), args.to_vec());
+    let name = crate::rules::DeclName(&d.name);
+    if args.len() != d.type_params.len() {
+        let (want, got) = (d.type_params.len(), args.len());
+        return Err(rule!(TypeArity, name, want, got));
+    }
+    let subst: HashMap<String, Arg> = (d.type_params.iter().zip(args))
+        .map(|(tp, a)| (tp.name.clone(), a.clone()))
+        .collect();
+    let line = k.map_or(f.line, |k| f.params[k].line);
+    let before = &f.params[..k.unwrap_or(f.params.len())];
+    let mut places = HashMap::new();
+    for (i, (tp, a)) in d.type_params.iter().zip(args).enumerate() {
+        let Kind::Value(kind) = &tp.kind else {
+            continue;
+        };
+        let path = match a {
+            Arg::Type(Type::Named(n)) => n.split('.').collect::<Vec<_>>(),
+            _ => return Err(rule!(ValueArgNotName, name, arg = a)),
+        };
+        let root = (before.iter()).find(|p| p.name == path[0]);
+        let Some(p) = root.filter(|p| p.capability == crate::ast::Capability::Read) else {
+            return Err(rule!(ValueArgNotRead, name = path[0], ty));
+        };
+        let part = |t: Option<Type>, seg: &&str| {
+            let fields = crate::types::record_fields(t.as_ref()?, decls);
+            match fields {
+                Some(fs) => fs.iter().find(|f| f.name == *seg).map(|f| f.ty.clone()),
+                None => (*seg == "length").then_some(Type::Int),
+            }
+        };
+        // A part the type does not have is the clause's to refuse.
+        if let Some(aty) = path[1..].iter().fold(Some(p.ty.clone()), part) {
+            let kind = crate::types::substitute(kind, &subst);
+            let mut free = HashMap::new();
+            crate::types::solve_param(&kind, &aty, &mut free);
+            if !crate::types::assignable(&aty, &crate::types::substitute(&kind, &free), decls) {
+                let (i, got, want) = (i + 1, format!("a value of `{aty}`"), &tp.kind);
+                return Err(rule!(KindMismatch, name, i, got, want));
+            }
+        }
+        let place = (path[1..].iter()).fold(Expr::var(path[0], line), |e, seg| {
+            Expr::field(e, *seg, line)
+        });
+        places.insert(tp.name.as_str(), place);
+    }
+    let rule = d.predicate.clone().map(|mut e| {
+        crate::project::walk_bare(&mut e, &mut |e| {
+            if let Expr::Var { name, .. } = e {
+                if let Some(place) = places.get(name.as_str()) {
+                    *e = place.clone();
+                }
+            }
+        });
+        e
+    });
+    Ok((erased_base(d, args), rule))
 }
 
 /// The variants of `d` when it is a non-generic enum whose every variant is

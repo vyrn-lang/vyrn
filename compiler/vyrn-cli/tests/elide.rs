@@ -124,6 +124,39 @@ fn past(b: Array<Int64>) -> Int64 {
     );
 }
 
+/// A value type is its base with its rule as the clause of its site, the
+/// argument name in place of the value parameter: the body assumes it, a
+/// caller assumes a result's of its own names, and a call that cannot show
+/// a parameter's keeps the check and traps.
+#[test]
+fn a_value_type_is_its_rule_as_the_clause_of_its_site() {
+    let src = "type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+fn at(xs: Array<Int64>, i: Index<xs>) -> Int64 {
+    return xs[i]
+}
+fn last(xs: Array<Int64>) -> Index<xs> {
+    return xs.length - 1
+}
+fn top(b: Array<Int64>) -> Int64 {
+    return at(b, last(b))
+}
+fn past(b: Array<Int64>) -> Int64 {
+    return at(b, b.length)
+}
+";
+    assert_eq!(verdicts(src, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "top"), ["proved where-arg"]);
+    let calls = "    print(top(xs).toString())\n    print(past(xs).toString())";
+    let (err, rows) = oracle(src, calls, "past");
+    assert_eq!(
+        (err.as_str(), rows),
+        (
+            "error: validation failed for parameter `i` of `at`\n",
+            vec!["12 0 where-arg kept 1".to_string()]
+        )
+    );
+}
+
 /// A result clause is a check before each return: proved where the body's
 /// facts show it, kept and trapping where they do not.
 #[test]

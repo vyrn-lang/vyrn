@@ -49,7 +49,7 @@ examples/bin/client/boot.vyrn	setDraftLang	yes	no, its effect set is alloc, modu
 examples/bin/client/boot.vyrn	submitCreate	no, it calls `pastesCreate`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/bin/client/boot.vyrn	takeNav	yes	no, its effect set is alloc, module-state
 examples/bin/client/boot.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/bin/client/boot.vyrn	vyrnPatch	no, it calls `derive$json$jsonEncoders$t086736aeab103791`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/bin/client/boot.vyrn	vyrnPatch	no, it calls `derive$json$jsonEncoders$t4b54191ea05c176d`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/client/boot.vyrn	vyrnRenderPage	no, it calls `renderPage`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/client/boot.vyrn	vyrnResolvePage	no, it calls `resolvePage`, which is not trap-free	no, its effect set is alloc, trap
 examples/bin/client/boot.vyrn	main	yes	yes, emulated Int64
@@ -269,7 +269,7 @@ examples/domdemo.vyrn	onTick	yes	no, its effect set is module-state
 examples/domdemo.vyrn	toggleTimer	yes	no, its effect set is module-state
 examples/domdemo.vyrn	rotate	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/domdemo.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/domdemo.vyrn	vyrnSubs	no, it calls `derive$json$jsonEncoders$t48e810dd4472dc6d`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/domdemo.vyrn	vyrnSubs	no, it calls `derive$json$jsonEncoders$tf1dc4bb48ad62c4c`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/domdemo.vyrn	main	no, it calls `rotate`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/dot_call_through_a_local_fn_value.vyrn	inc	yes	yes, emulated Int64
 examples/dot_call_through_a_local_fn_value.vyrn	count	yes	yes, emulated Int64
@@ -534,6 +534,9 @@ examples/indexbuffer.vyrn	addTriangle	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	weight	yes	no, `m` is Mesh, not an integer, Bool or a read array of one
 examples/indexbuffer.vyrn	weightBare	yes	yes, emulated Int64
 examples/indexbuffer.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/inlineconcat.vyrn	three	yes	no, the value of line 12 is Array<Int64, 3>, not an integer, Bool or a read array of one
+examples/inlineconcat.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/inlineconcat.vyrn	twice	yes	no, its effect set is alloc
 examples/inlinewhere.vyrn	mk	no, it keeps a where rule check	no, its effect set is alloc
 examples/inlinewhere.vyrn	main	no, it calls `mk`, which is not trap-free	no, its effect set is alloc, write-output
 examples/inlinewhere.vyrn	where$pUser	yes	no, `name` is User.name, not an integer, Bool or a read array of one
@@ -877,7 +880,7 @@ examples/part_of_a_temporary.vyrn	two	yes	no, its effect set is alloc, write-out
 examples/part_of_a_temporary.vyrn	sum	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/patchdemo.vyrn	row	yes	no, its effect set is alloc
-examples/patchdemo.vyrn	show	no, it calls `derive$json$jsonEncoders$t086736aeab103791`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/patchdemo.vyrn	show	no, it calls `derive$json$jsonEncoders$t4b54191ea05c176d`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/patchdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/payloadkey.vyrn		does not check	does not check
 examples/permute.vyrn	iota	yes	no, its effect set is alloc
@@ -1117,7 +1120,7 @@ examples/shelf/client/boot.vyrn	setFilter	yes	no, its effect set is alloc, modul
 examples/shelf/client/boot.vyrn	clearFilter	yes	no, its effect set is module-state
 examples/shelf/client/boot.vyrn	toggleLang	yes	no, its effect set is module-state
 examples/shelf/client/boot.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/shelf/client/boot.vyrn	vyrnPatch	no, it calls `derive$json$jsonEncoders$t086736aeab103791`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/shelf/client/boot.vyrn	vyrnPatch	no, it calls `derive$json$jsonEncoders$t4b54191ea05c176d`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/shelf/client/boot.vyrn	main	yes	yes, emulated Int64
 examples/shelf/server.vyrn	runMiddleware	no, it calls a function value	no, its effect set is alloc, write-output, module-state
 examples/shelf/server.vyrn	handle	no, it calls `runMiddleware`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap

@@ -136,10 +136,11 @@ pub fn check_and_synthesize(
     Option<checker::Recorded>,
 ) {
     let check_span = prof::phase("check");
-    ctor::before_check(program);
-    let unordered: Vec<diagnostics::Diagnostic> = (order::name(program).into_iter())
-        .map(|(line, r)| diagnostics::Diagnostic::refusal(line, 0, "check", r))
-        .collect();
+    let mut unordered = ctor::before_check(program);
+    unordered.extend(
+        (order::name(program).into_iter())
+            .map(|(line, r)| diagnostics::Diagnostic::refusal(line, 0, "check", r)),
+    );
     let ((mut diags, derived, mut refused), binders, record) =
         checker::check_accum_with_sites(program);
     if let Some((_, opts, resolver)) = linker {

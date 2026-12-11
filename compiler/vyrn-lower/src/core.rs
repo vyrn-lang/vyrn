@@ -1347,7 +1347,7 @@ fn seeded<'a>(
             let mut refined = Vec::new();
             for tp in f.type_params.iter().filter(|tp| tp.kind != Kind::Type) {
                 if !b.consts.contains_key(&tp.name) {
-                    let ty = match (tp.kind, &tp.refined) {
+                    let ty = match (&tp.kind, &tp.refined) {
                         (Kind::Bool, _) => Type::Bool,
                         (Kind::Enum, Some(e)) => Type::Named(e.clone()),
                         _ => Type::Int,
@@ -4007,7 +4007,7 @@ impl<'a> Builder<'a> {
                 }
                 let it = match keys {
                     Some((k, v)) => {
-                        ity = Type::Array(Box::new(k.clone()));
+                        ity = Type::array(k.clone());
                         let snapshot = self.temp(ity.clone(), *line);
                         out.push(St::Let(
                             snapshot,
@@ -4130,7 +4130,7 @@ impl<'a> Builder<'a> {
                 if owned
                     && matches!(
                         &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
-                        Type::Array(_)
+                        Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     )
                 {
                     self.body.loop_buffers.push(sid);
@@ -4926,9 +4926,9 @@ impl<'a> Builder<'a> {
         let resolved = vyrn_frontend::types::resolve(&ty, self.proto.types());
         let t = self.body.speech().ty(&resolved).to_string();
         let refusal = match resolved {
-            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Err => {
-                return None
-            }
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
+            | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+            | Type::Err => return None,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => rule!(ShrinkFixedArray, op, t),
             _ => rule!(ShrinkNeedsArray, op, t),
         };
@@ -5021,7 +5021,9 @@ impl<'a> Builder<'a> {
             }
             let indexed = matches!(
                 &*vyrn_frontend::types::resolved(&ty, &decls),
-                Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) | Type::Str
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                    | Type::Str
             );
             if !indexed
                 || !heap
@@ -9824,13 +9826,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     for (i, d) in (0..).zip(&program.type_decls) {
         let Some(p) = &d.predicate else { continue };
-        let binds: Vec<(String, Type)> = match &d.base {
-            Type::Record(fields) => fields
-                .iter()
-                .map(|f| (f.name.clone(), f.ty.clone()))
-                .collect(),
-            base => vec![("value".to_string(), base.clone())],
-        };
+        let binds: Vec<(String, Type)> = (vyrn_frontend::types::predicate_binds(d).into_iter())
+            .map(|(n, ty, _)| (n, ty))
+            .collect();
         let source = Source::Expr {
             facts: &lowered.predicates,
             file: d.module.clone(),

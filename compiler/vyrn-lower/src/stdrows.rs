@@ -866,12 +866,16 @@ impl<'a> Enc<'a> {
                 self.u(STREAM);
                 self.ty(t.stream_of().expect("a stream's element type"));
             }
-            Type::Array(b) | Type::Lazy(b) | Type::Elem(b) => {
-                self.u(match t {
-                    Type::Array(_) => ARRAY,
-                    Type::Lazy(_) => LAZY,
-                    _ => ELEM,
+            Type::Lazy(b) | Type::Elem(b) => {
+                self.u(if matches!(t, Type::Lazy(_)) {
+                    LAZY
+                } else {
+                    ELEM
                 });
+                self.ty(b);
+            }
+            ref arr_ty if let Some(b) = arr_ty.array_of() => {
+                self.u(ARRAY);
                 self.ty(b);
             }
             ref map_ty if let Some((k, v)) = map_ty.map_of() => {
@@ -1053,7 +1057,7 @@ impl<'t> Dec<'t> {
                 let n = self.u()?;
                 Type::inline(Intrinsic::SmallArray, self.ty()?, n)
             }
-            ARRAY => Type::Array(self.boxed()?),
+            ARRAY => Type::array(self.ty()?),
             STREAM => Type::stream(self.ty()?),
             TASK => Type::task(self.ty()?),
             LAZY => Type::Lazy(self.boxed()?),

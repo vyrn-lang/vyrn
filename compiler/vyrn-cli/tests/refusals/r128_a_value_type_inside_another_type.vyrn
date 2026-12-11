@@ -1,0 +1,10 @@
+// A value type inside an `Option` has no clause to carry its rule.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn first(xs: Array<Int64>) -> Option<Index<xs>> {
+    return None
+}
+
+fn main() -> Int64 {
+    return 0
+}

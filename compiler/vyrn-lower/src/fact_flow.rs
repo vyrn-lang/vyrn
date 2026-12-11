@@ -254,7 +254,7 @@ impl<'a> Facts<'a> {
             !f.exported
                 && !f.is_extern
                 && (self.clauses.get(&d.index())).is_none_or(|c| c.guarantees.is_empty())
-                && matches!(vyrn_frontend::types::resolve(&f.ret, decls), Type::Array(_))
+                && (vyrn_frontend::types::resolve(&f.ret, decls).array_of()).is_some()
         };
         let walked: Vec<&Built> = built.iter().filter(summarized).collect();
         if walked.is_empty() && served.is_empty() {
