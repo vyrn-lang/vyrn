@@ -228,10 +228,15 @@ impl Impls {
     /// the impl of the constructor `c`'s head.
     pub fn static_member(&self, c: &Ctor, name: &str) -> Option<String> {
         let key = type_key(&Type::App(c.head.clone(), Vec::new()))?;
-        let fixed = |m: &crate::ast::Function| m.params.first().is_none_or(|p| p.name != "self");
-        let mut imps = self.of_key(&key);
-        let imp = imps.find(|i| i.methods.iter().any(|m| m.name == name && fixed(m)))?;
+        let imp = self.statics(&key, name).next()?;
         Some(impl_method_name(&imp.protocol, &key, name))
+    }
+
+    /// The impls of the type keyed `key` with a static member `name`, one
+    /// with no `self`.
+    pub fn statics<'s>(&'s self, key: &str, name: &'s str) -> impl Iterator<Item = &'s ImplBlock> {
+        let fixed = |m: &crate::ast::Function| m.params.first().is_none_or(|p| p.name != "self");
+        (self.of_key(key)).filter(move |i| i.methods.iter().any(|m| m.name == name && fixed(m)))
     }
 
     /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather

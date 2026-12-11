@@ -886,6 +886,12 @@ fn census() -> Vec<Row> {
             "cannot infer `F`: `Pt` is a record shape, not an application of a constructor; annotate it",
             Kernel::Elsewhere,
         ),
+        row(
+            "r140_a_static_call_two_protocols_supply.vyrn",
+            "a static call names one impl of its type",
+            "`Tree.wrap(..)` is ambiguous: protocols `Pointed` and `Boxed` both give `Tree` a static `wrap`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

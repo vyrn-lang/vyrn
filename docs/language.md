@@ -653,6 +653,8 @@ fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
 - A constructor parameter is written `F<_>` and needs a constructor protocol bound. `F<A>` applies it to exactly one type; `F` alone or `F<A, B>` is refused.
 - A call infers `F` from an argument's type: `double(Some(4))` binds `F` to `Option<_>`, by the hole the type's impl names. An argument that applies no constructor, such as a record shape, is refused; annotate it.
 - `F.wrap(x)` calls a static member of `F`'s bound. Each instance calls the impl member of its constructor, as `xs.map(..)` does.
+- `Tree.wrap(x)` calls the static member of the one impl of `Tree` that supplies it. Where two protocols implemented for `Tree` both supply one, the call is refused as ambiguous.
+- An argument's hole is the one the impl of `F`'s bound writes: with `impl Mappable for Pair<_, R>` and `impl MapRight for Pair<L, _>`, `Mappable` maps the left side and `MapRight` the right.
 - `F<_>: Mappable + Zip` names every protocol a body needs; one protocol does not imply another.
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.

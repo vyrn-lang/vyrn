@@ -5925,6 +5925,14 @@ impl<'a> Checker<'a> {
             );
         }
         if let CallForm::Static(f) = form {
+            if !self.is_ctor(f) {
+                let callee = self.type_static(f, name, line)?;
+                if let Some(r) = &mut self.acc.borrow_mut().record {
+                    r.owned.insert(node, callee.clone());
+                }
+                let call = (args, false);
+                return self.call_declared(&callee, call, written, line, scope, expected, fn_ret);
+            }
             return self.static_call(f, name, args, scope, expected, fn_ret, line);
         }
         let dot = form.has_receiver();
@@ -6079,6 +6087,26 @@ impl<'a> Checker<'a> {
                     let here = self.frame.borrow();
                     (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
                 })
+    }
+
+    /// The impl member `ty.name(..)` calls: the static member `name` of the
+    /// one impl of `ty` that supplies it. Refused where none does, or two.
+    fn type_static(&self, ty: &str, name: &str, line: usize) -> Result<String, Diagnostic> {
+        let named = Type::Named(ty.to_string());
+        let key = crate::types::type_key(&named).unwrap_or_default();
+        let mut hits = self.impls.statics(&key, name);
+        match (hits.next(), hits.next()) {
+            (Some(i), None) => Ok(crate::types::impl_method_name(&i.protocol, &key, name)),
+            (Some(a), Some(b)) => {
+                let (first, second) = (&a.protocol, &b.protocol);
+                Err(cerr!(line, StaticAmbiguous, ty, name, first, second))
+            }
+            (None, _) => {
+                let module = (self.home_of(&named).and_then(|(_, m)| m.map(str::to_string)))
+                    .unwrap_or_else(|| self.spellings.root.clone());
+                Err(cerr!(line, TypeLacksFunction, ty, name, module))
+            }
+        }
     }
 
     /// Types `f.name(args)`, a call of the static member `name` of the

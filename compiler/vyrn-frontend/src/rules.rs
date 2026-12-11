@@ -406,6 +406,8 @@ rules! {
     CtorImplHoles { protocol, ty } "`impl {protocol} for {ty}` needs exactly one `_`";
     CtorMixedProtocol { protocol, name }
         "`{name}` in constructor protocol `{protocol}` must take `self: Self<..>` or no receiver";
+    StaticAmbiguous { ty, name, first, second }
+        "`{ty}.{name}(..)` is ambiguous: protocols `{first}` and `{second}` both give `{ty}` a static `{name}`";
     UnknownType { n } "unknown type `{n}`";
     UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";
