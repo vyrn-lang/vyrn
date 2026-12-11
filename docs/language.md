@@ -179,7 +179,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
 - `xs.reserve(n)` makes room for `n` more elements. `xs.append(ys)` consumes `ys` and moves its elements onto `xs`, so `ys` is dead afterwards; `xs.append(ys.copy())` keeps it, and `xs.append(xs)` is refused. `xs.copyFrom(ys)` releases the elements of `xs` and fills its buffer with copies of the elements of `ys`, so an element type `ys.copy()` refuses is refused. `xs.clear()` releases every element and keeps the buffer. Each works for every element type. `small.toArray()` copies a `SmallArray` out.
 - `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
-- `push` on a fixed `Array<T, N>` is refused, because its length is part of its type.
+- `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
 A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
 

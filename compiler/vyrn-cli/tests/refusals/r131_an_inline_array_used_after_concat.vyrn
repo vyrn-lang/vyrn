@@ -1,0 +1,10 @@
+// `concat` consumes both operands: their elements move into the result.
+import { concat } from "std/inline"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let a = ["a"]
+    let b = concat(a, ["b"])
+    print(a[0])
+    return b.length
+}

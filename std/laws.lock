@@ -138,6 +138,8 @@ icons	iconProvider
 icons	iconAttrs
 imports	procImports
 imports	importBlock
+inline	concat
+inline	append
 int32	Int32.clz
 int32	Int32.ctz
 int32	Int32.popcount
