@@ -520,6 +520,14 @@ it hold, with each product and partial sum of a side within `Int64`, as the
 emitted check requires. `model::Logic` holds the logic kernel with an export
 of std/logic loaded and evaluates terms in it.
 
+`facts::Cert::verify` asks the logic kernel whether a `Cert::Sum` closes its
+goal: it reflects the uses and the goal, each term numbered by its order, and
+evaluates `Vyrn.Cert.check`, which `Vyrn.check_sound` proves sound. The
+kernel re-checks `cert.ndjson` once per process, and each thread keeps its
+answers. The premises of a certificate, `Cert::Dead` and the division step of
+`Cert::Scaled` stay in Rust: `State::norm` rewrites the divided goal, and
+std/logic does not model the state.
+
 The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/modelgate.rs`)
 runs each toy-fragment function of the corpus on sampled arguments twice: its
 model, evaluated by the kernel, and its wasm. A difference in value, or a trap

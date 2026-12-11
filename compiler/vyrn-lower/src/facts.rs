@@ -432,7 +432,8 @@ pub enum Cert {
 impl Cert {
     /// Whether the certificate proves `goal` in `st`: each use is a
     /// premise of `st` taken at least once, and `goal - sum(k * use)` is a
-    /// constant `>= 0`, computed in `i128`.
+    /// constant `>= 0`, which the logic kernel decides as `Vyrn.Cert.check`
+    /// (`model`); `Vyrn.check_sound` proves that a sum it accepts holds.
     pub fn verify(&self, st: &State, goal: &Lin) -> bool {
         match self {
             Cert::Dead => st.dead,
@@ -440,22 +441,7 @@ impl Cert {
                 let Some(goal) = st.norm(goal) else {
                     return false;
                 };
-                if !uses.iter().all(|(k, u)| *k >= 1 && st.premise(u)) {
-                    return false;
-                }
-                let mut sum: BTreeMap<Term, i128> = BTreeMap::new();
-                let mut c = i128::from(goal.c);
-                for (t, k) in &goal.terms {
-                    *sum.entry(*t).or_insert(0) += i128::from(*k);
-                }
-                for (m, u) in uses {
-                    let m = i128::from(*m);
-                    c -= m * i128::from(u.c);
-                    for (t, k) in &u.terms {
-                        *sum.entry(*t).or_insert(0) -= m * i128::from(*k);
-                    }
-                }
-                sum.values().all(|k| *k == 0) && c >= 0
+                uses.iter().all(|(k, u)| *k >= 1 && st.premise(u)) && sum_checks(uses, &goal)
             }
             Cert::Scaled { by, inner } => {
                 let Some(goal) = st.norm(goal) else {
@@ -471,6 +457,75 @@ impl Cert {
             }
         }
     }
+}
+
+/// std/logic's certificate check, re-checked by the logic kernel once per
+/// process.
+static CHECKED: std::sync::OnceLock<crate::model::Logic> = std::sync::OnceLock::new();
+
+thread_local! {
+    /// What the kernel answered for each certificate and goal this thread
+    /// asked about.
+    static DECIDED: RefCell<HashMap<(Vec<(i64, crate::model::Lin)>, crate::model::Lin), bool>> =
+        RefCell::new(HashMap::new());
+    /// Each thread's copy of [`CHECKED`], which its queries build terms in.
+    static CERT: RefCell<crate::model::Logic> = RefCell::new(
+        CHECKED
+            .get_or_init(|| {
+                crate::model::Logic::load(&include_bytes!("../../vyrn-logic/logic/cert.ndjson")[..])
+                    .expect("the logic kernel accepts Vyrn.Cert.check")
+            })
+            .clone(),
+    );
+}
+
+/// Whether `Vyrn.Cert.check (Cert.sum uses) goal` evaluates to `true`, each
+/// term numbered by its order. A thread asks the kernel once per question,
+/// because an evaluation takes about 1 ms and the prover repeats questions.
+fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
+    let mut slots: Vec<Term> = (uses.iter().map(|u| &u.1))
+        .chain([goal])
+        .flat_map(|l| l.terms.iter().map(|t| t.0))
+        .collect();
+    slots.sort();
+    slots.dedup();
+    let dense = |l: &Lin| {
+        let mut ts = vec![0; slots.len()];
+        for (t, k) in &l.terms {
+            ts[slots.binary_search(t).expect("every term has a slot")] = i128::from(*k);
+        }
+        crate::model::Lin {
+            c: i128::from(l.c),
+            ts,
+        }
+    };
+    let key: (Vec<(i64, crate::model::Lin)>, crate::model::Lin) = (
+        uses.iter().map(|(k, u)| (*k, dense(u))).collect(),
+        dense(goal),
+    );
+    if let Some(hit) = DECIDED.with_borrow(|d| d.get(&key).copied()) {
+        return hit;
+    }
+    let holds = CERT.with_borrow_mut(|lg| {
+        lg.scoped(|lg| {
+            let int = lg.k("Int", 0);
+            let lin = lg.k("Vyrn.Lin", 0);
+            let pair = lg.app("Prod", 2, &[int, lin]);
+            let uses: Vec<_> = (key.0.iter())
+                .map(|(k, u)| {
+                    let (k, u) = (lg.int(i128::from(*k)), lg.lin(u));
+                    lg.app("Prod.mk", 2, &[int, lin, k, u])
+                })
+                .collect();
+            let uses = lg.list(pair, &uses);
+            let cert = lg.app("Vyrn.Cert.sum", 0, &[uses]);
+            let goal = lg.lin(&key.1);
+            let check = lg.app("Vyrn.Cert.check", 0, &[cert, goal]);
+            lg.holds(check)
+        })
+    });
+    DECIDED.with_borrow_mut(|d| d.insert(key, holds));
+    holds
 }
 
 /// The largest length of any array or String (obligation O9).
@@ -1813,6 +1868,19 @@ mod tests {
         let cert = st.ge0(&goal).expect("i <= len(a) <= LEN_MAX");
         assert!(cert.verify(&st, &goal));
         assert!(st.ge0(&goal.plus(-1).unwrap()).is_none());
+    }
+
+    #[test]
+    fn the_logic_kernel_refuses_a_sum_that_leaves_a_term_or_a_negative_constant() {
+        let mut st = State::default();
+        st.assume(&v(0), T);
+        let cert = Cert::Sum {
+            uses: vec![(1, v(0))],
+            slack: 0,
+        };
+        assert!(cert.verify(&st, &v(0).plus(5).unwrap()));
+        assert!(!cert.verify(&st, &v(0).plus(-1).unwrap()));
+        assert!(!cert.verify(&st, &v(0).scale(2).unwrap()));
     }
 
     #[test]
