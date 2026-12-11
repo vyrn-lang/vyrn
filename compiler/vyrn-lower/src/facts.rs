@@ -503,6 +503,7 @@ fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
         }
         dense(key, goal);
         let cert = CERT.get_or_init(|| {
+            let _p = vyrn_frontend::prof::phase("logic: load");
             let logic = crate::model::Logic::load(
                 &include_bytes!("../../vyrn-logic/logic/cert.ndjson")[..],
             )
@@ -516,6 +517,7 @@ fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
         if let Some(hit) = decided.get(&key[..]) {
             return *hit;
         }
+        let _p = vyrn_frontend::prof::phase("logic: ask");
         let lin = |row: &[i128]| crate::model::Lin {
             c: row[0],
             ts: row[1..].to_vec(),
