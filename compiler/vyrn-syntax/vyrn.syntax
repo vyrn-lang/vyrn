@@ -200,7 +200,7 @@ IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' /
 // of a refined integer type, or a value of a type, which a lowerCamelCase
 // name declares; a constant may have a default.
 DeclBinder = '<' list DParam sep ',' until '>' Close
-DParam = TName (':' Type ('=' Const)?)?
+DParam = TName (':' Type ('=' ('true' / 'false' / Const))?)?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'

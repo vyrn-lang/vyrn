@@ -1990,7 +1990,14 @@ impl<'a> Build<'a> {
                         }
                     }
                     if self.eat(&Tok::Eq) {
-                        default = Some(self.const_sum());
+                        default = Some(match self.peek() {
+                            Tok::True | Tok::False => {
+                                let b = matches!(self.peek(), Tok::True);
+                                self.at += 1;
+                                Arg::Bool(b)
+                            }
+                            _ => Arg::Const(self.const_sum()),
+                        });
                     }
                 }
                 type_params.push(TypeParam {

@@ -397,8 +397,6 @@ rules! {
     ConstNotParam { name } "`{name}` in a constant is no constant parameter in scope";
     KindNotInteger { tp, kind }
         "`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause";
-    ConstVariantValue { name }
-        "`{name}` is a variant constant, and a body reads only an integer or `Bool` constant";
     ConstUnequal { want, got }
         "`{got}` is not `{want}`: their normal forms differ, and a type does not read facts";
     ConstOnlyUnderArithmetic { tp, name }

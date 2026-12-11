@@ -3105,19 +3105,30 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses a parameter without a default after one with a default, and
-    /// a default outside its parameter's range. The const parameters are in
-    /// scope. A default over a parameter of another kind is held to the
-    /// range where an instance names it.
-    fn check_type_params(&self, tps: &[TypeParam], line: usize) -> Result<(), Diagnostic> {
+    /// a default outside its parameter's range or of another kind, as the
+    /// argument `i` of `name` would be. The const parameters are in scope. An
+    /// integer default over a parameter of another integer kind is held to
+    /// the range where an instance names it.
+    fn check_type_params(
+        &self,
+        name: &str,
+        tps: &[TypeParam],
+        line: usize,
+    ) -> Result<(), Diagnostic> {
         let mut defaulted = false;
-        for tp in tps {
+        for (i, tp) in tps.iter().enumerate() {
             if let (Kind::Type, Some(kind)) = (&tp.kind, &tp.refined) {
                 return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
             }
             match &tp.default {
                 Some(d) => {
                     defaulted = true;
-                    self.check_const(d, tp, line)?;
+                    match d {
+                        Arg::Const(n) if tp.kind.int_type().is_some() => {
+                            self.check_const(n, tp, line)?;
+                        }
+                        d => self.check_kind(&DeclName(name), i, tp, d, line)?,
+                    }
                 }
                 None if defaulted => return Err(cerr!(line, DefaultNotTrailing, tp = &tp.name)),
                 None => {}
@@ -3132,7 +3143,7 @@ impl<'a> Checker<'a> {
             &mut self.frame.borrow_mut().consts,
             consts_of(&t.type_params),
         );
-        let r = (self.check_type_params(&t.type_params, t.line))
+        let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         self.frame.borrow_mut().consts = outer;
         r
@@ -3379,14 +3390,14 @@ impl<'a> Checker<'a> {
         (frame.bounds.get(t)).is_some_and(|bs| bs.iter().any(|b| crate::prelude::grants(b, bound)))
     }
 
-    /// Whether a concrete type satisfies a built-in bound.
+    /// Whether a type satisfies a bound.
     fn type_satisfies(&self, ty: &Type, bound: &str) -> bool {
         let base = self.base(ty);
         let order = self.orders.known(bound) == Some(crate::order::Known::Order);
         match &base {
-            // `print` and `@str` take a parameter with a `Show` bound: the impl
-            // is selected per specialization.
-            Type::Param(p) if order || bound == Role::Show.name() => self.param_has_bound(p, bound),
+            // A parameter satisfies the bounds it carries: the impl is
+            // selected per specialization.
+            Type::Param(p) => self.param_has_bound(p, bound),
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
@@ -3580,7 +3591,7 @@ impl<'a> Checker<'a> {
         // `Code` type in a `gen fn` signature.
         self.enter(Frame::of(f, self.host));
         let r = (|| -> Result<(), Diagnostic> {
-            self.check_type_params(&f.type_params, f.line)?;
+            self.check_type_params(&f.name, &f.type_params, f.line)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
@@ -4549,14 +4560,18 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(b.ty);
                 }
-                // An integer const parameter is an `Int64` value and a `Bool`
-                // one a `Bool`; each instance reads its constant.
-                if let Some(kind) = self.const_kind(name) {
-                    return match kind {
-                        Kind::Bool => Ok(Type::Bool),
-                        Kind::Enum => Err(cerr!(line, ConstVariantValue, name)),
-                        _ => Ok(Type::Int),
-                    };
+                // An integer const parameter is an `Int64` value, a `Bool` one
+                // a `Bool` and a variant one its enum; each instance reads its
+                // constant.
+                let tp = (self.frame.borrow().consts.iter())
+                    .find(|tp| tp.name == *name)
+                    .cloned();
+                if let Some(tp) = tp {
+                    return Ok(match (tp.kind, tp.refined) {
+                        (Kind::Bool, _) => Type::Bool,
+                        (Kind::Enum, Some(e)) => Type::Named(e),
+                        _ => Type::Int,
+                    });
                 }
                 if let Some(info) = self.resolve_variant(name) {
                     if !info.payload.is_empty() {
@@ -4828,14 +4843,16 @@ impl<'a> Checker<'a> {
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
                 let expected = expected.as_ref();
-                // An empty `[]` takes its element type from the expectation.
+                // An empty `[]` takes its element type from the expectation;
+                // against `Array<T, N>` it is an `Array<T, 0>`.
                 if elems.is_empty() {
                     return match expected {
                         Some(t) if t.array_of().is_some() => Ok(t.clone()),
-                        Some(t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => {
-                            Ok(t.clone())
-                        }
-                        Some(_) => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
+                        Some(t) => match t.as_intrinsic() {
+                            Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
+                            Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
+                            None => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
+                        },
                         None => Err(cerr!(line, InferEmptyArray)),
                     };
                 }
@@ -7000,7 +7017,7 @@ impl<'a> Checker<'a> {
             // A const parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
                 if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(&Arg::Const(d.clone()), &ren);
+                    let d = crate::types::substitute_arg(d, &ren);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst));
                 }
             }
@@ -7014,8 +7031,18 @@ impl<'a> Checker<'a> {
                 let solved =
                     (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
                 let Some(Arg::Type(t)) = solved else { continue };
-                if let Some(Ok(v)) = self.impls.assoc_const(t, name) {
-                    let v = Arg::Const(Norm::lit(v));
+                let passed = match t {
+                    Type::Param(c) => Some(format!("{c}.{name}"))
+                        .filter(|n| self.frame.borrow().consts.iter().any(|tp| tp.name == *n))
+                        .map(Norm::param),
+                    _ => self
+                        .impls
+                        .assoc_const(t, name)
+                        .and_then(Result::ok)
+                        .map(Norm::lit),
+                };
+                if let Some(v) = passed {
+                    let v = Arg::Const(v);
                     moved |= subst.get(f).is_some_and(|a| *a != v);
                     subst.insert(f.clone(), v);
                 }

@@ -1,0 +1,18 @@
+// A body reads a variant parameter as its instance's variant.
+type Endian = enum { Little, Big }
+
+fn code(e: Endian) -> Int64 {
+    return match e {
+        Little => 1,
+        Big => 2,
+    }
+}
+
+fn order<E: Endian>(n: Int64) -> Int64 {
+    let e: Endian = E
+    return code(e) * n
+}
+
+fn main() -> Int64 {
+    return order<Big>(10) + order<Little>(1)
+}
