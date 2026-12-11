@@ -563,8 +563,10 @@ fn analyze_inner(
                     (judged.diagnostics, judged.binders)
                 }
                 None => {
-                    crate::ctor::before_check(prog);
-                    checker::check_accum_recording(prog)
+                    let refused = crate::ctor::before_check(prog);
+                    let (mut diags, binders) = checker::check_accum_recording(prog);
+                    diags.splice(0..0, refused);
+                    (diags, binders)
                 }
             });
             drop(cs);

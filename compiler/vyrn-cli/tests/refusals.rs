@@ -805,43 +805,83 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r125_an_impl_that_demands_more_than_its_protocol.vyrn",
+            "r125_a_value_argument_that_is_no_name.vyrn",
+            "a value parameter's argument is a name",
+            "`Index` depends on the value of a name, and `3` is not a name; bind it first",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r126_a_value_type_over_a_modify_parameter.vyrn",
+            "a value type names a `read` parameter written before it",
+            "`Index<xs>` names `xs`, and a value type names only a `read` parameter written \
+             before it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r127_a_value_type_on_a_let.vyrn",
+            "a value type is the whole type of a parameter or a result",
+            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter or a \
+             result",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r128_a_value_type_inside_another_type.vyrn",
+            "a value type stands at the top of its site",
+            "`Index` depends on a value, so `Index<xs>` is the whole type of a parameter or a \
+             result",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r129_a_construction_of_a_value_type.vyrn",
+            "a value type has no constructor",
+            "`Index` depends on a value and has no constructor: write it as a parameter's type",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r130_a_value_argument_of_another_kind.vyrn",
+            "a value argument has its parameter's type",
+            "argument 1 of `Index` is a value of `Map<String, Int64>`, and the parameter is a \
+             value of `Array<Int64>`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r133_an_impl_that_demands_more_than_its_protocol.vyrn",
             "an impl may demand less of an argument than its protocol, never more",
             "`impl Sink for Bag` demands more of an argument than `Sink.put` does: an impl may read where the protocol consumes, never the reverse",
             Kernel::Elsewhere,
         ),
         row(
-            "r126_a_constructor_parameter_with_no_bound.vyrn",
+            "r134_a_constructor_parameter_with_no_bound.vyrn",
             "a constructor parameter needs a constructor protocol bound",
             "`F<_>` needs a constructor protocol bound: the bound's impl names the hole",
             Kernel::Elsewhere,
         ),
         row(
-            "r127_a_constructor_parameter_without_its_argument.vyrn",
+            "r135_a_constructor_parameter_without_its_argument.vyrn",
             "a constructor parameter takes exactly one type argument",
             "`F` is a constructor parameter and takes exactly one type argument",
             Kernel::Elsewhere,
         ),
         row(
-            "r128_a_constructor_impl_head_with_no_hole.vyrn",
+            "r136_a_constructor_impl_head_with_no_hole.vyrn",
             "a constructor impl names its head with a hole",
             "`impl Mappable for Tree` names no hole: write `Tree<_>`",
             Kernel::Elsewhere,
         ),
         row(
-            "r129_a_constructor_impl_head_with_no_hole_among_its_arguments.vyrn",
+            "r137_a_constructor_impl_head_with_no_hole_among_its_arguments.vyrn",
             "a constructor impl head has exactly one hole",
             "`impl Mappable for Tree<Int64>` needs exactly one `_`",
             Kernel::Elsewhere,
         ),
         row(
-            "r130_a_constructor_protocol_member_with_an_untyped_receiver.vyrn",
+            "r138_a_constructor_protocol_member_with_an_untyped_receiver.vyrn",
             "every member of a constructor protocol types its receiver or has none",
             "`size` in constructor protocol `Mixed` must take `self: Self<..>` or no receiver",
             Kernel::Elsewhere,
         ),
         row(
-            "r131_a_constructor_argument_that_applies_no_constructor.vyrn",
+            "r139_a_constructor_argument_that_applies_no_constructor.vyrn",
             "a constructor parameter is inferred from an applied constructor",
             "cannot infer `F`: `Pt` is a record shape, not an application of a constructor; annotate it",
             Kernel::Elsewhere,

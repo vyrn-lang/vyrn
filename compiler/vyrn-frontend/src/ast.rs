@@ -1662,7 +1662,7 @@ pub struct TypeParam {
 /// What a [`TypeParam`] ranges over. The parser decides it from the binder:
 /// a parameter bounded by an integer type is a constant of that type, and
 /// any other is a type, its bounds protocols ([`Function::type_bounds`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Type,
     /// The integer type the parameter's constants have.
@@ -1675,6 +1675,12 @@ pub enum Kind {
     Enum,
     /// A constructor with one hole, `F` of `F<_>`: it takes one type.
     Ctor,
+    /// A run-time value of this type, named by a lowerCamelCase binder of a
+    /// type declaration: `xs` in `type Index<xs: Array<T>>`. Its argument is
+    /// a name, and `ctor::erase_values` erases every use before the check, so
+    /// no later pass sees one. A name of the type that no declaration
+    /// declares is a type parameter the argument fixes, as `T` here.
+    Value(Type),
 }
 
 impl Kind {
@@ -1700,9 +1706,9 @@ impl Kind {
     }
 
     /// Whether `n` is a constant of this kind.
-    pub fn holds(self, n: i128) -> bool {
-        match self {
-            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor => false,
+    pub fn holds(&self, n: i128) -> bool {
+        match *self {
+            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor | Kind::Value(_) => false,
             Kind::Const {
                 bits,
                 signed: false,
@@ -1716,9 +1722,9 @@ impl Kind {
 
 impl Kind {
     /// The integer type of a const kind's constants.
-    pub fn int_type(self) -> Option<Type> {
-        match self {
-            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor => None,
+    pub fn int_type(&self) -> Option<Type> {
+        match *self {
+            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor | Kind::Value(_) => None,
             Kind::Const {
                 bits: 64,
                 signed: true,
@@ -1735,6 +1741,7 @@ impl std::fmt::Display for Kind {
             (Kind::Bool, _) => f.write_str("a `Bool` constant"),
             (Kind::Enum, _) => f.write_str("a variant"),
             (Kind::Ctor, _) => f.write_str("a constructor"),
+            (Kind::Value(ty), _) => write!(f, "a value of `{ty}`"),
             (_, None) => f.write_str("a type"),
             (_, Some(ty)) => write!(f, "a `{ty}` constant"),
         }
@@ -1745,6 +1752,9 @@ impl std::fmt::Display for TypeParam {
     /// Writes the parameter as its binder spells it: `T`, `F<_>`,
     /// `N: UInt32`, `N: UInt32 = 64` or `N: Positive`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Kind::Value(ty) = &self.kind {
+            return write!(f, "{}: {ty}", self.name);
+        }
         match (self.kind.int_type(), &self.default, &self.refined) {
             _ if self.kind == Kind::Ctor => write!(f, "{}<_>", self.name),
             (_, None, Some(r)) => write!(f, "{}: {r}", self.name),
@@ -1779,6 +1789,7 @@ impl TypeParam {
         use crate::types::{Bound, Ctor};
         match self.kind {
             Kind::Type => Bound::Type(Type::Param(self.name.clone())),
+            Kind::Value(_) => Bound::Type(Type::Named(self.name.clone())),
             Kind::Const { .. } | Kind::Bool | Kind::Enum => {
                 Bound::Const(Norm::param(self.name.clone()))
             }

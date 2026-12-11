@@ -12,7 +12,7 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
-use crate::lexer::{Hole, Tok, Token};
+use crate::lexer::{Hole, Name, Tok, Token};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
@@ -990,8 +990,13 @@ impl<'a> Build<'a> {
     }
 
     fn ident(&mut self) -> String {
+        self.name().into()
+    }
+
+    /// The name here as the lexer spelled it, for a reader that may drop it.
+    fn name(&mut self) -> Name {
         match self.advance() {
-            Tok::Ident(name) => name.into(),
+            Tok::Ident(name) => name,
             other => unreachable!("the grammar's name is {other:?}"),
         }
     }
@@ -1170,7 +1175,7 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                self.type_param_binder();
+                self.type_param_binder(true);
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1311,7 +1316,7 @@ impl<'a> Build<'a> {
             let mline = self.line();
             self.at += 1;
             let mname = self.ident();
-            let (type_params, type_bounds) = self.type_param_binder();
+            let (type_params, type_bounds) = self.type_param_binder(false);
             let mark = self.scope(&type_params);
             self.eat(&Tok::LParen);
             let recv = self.at_self().then(|| {
@@ -1501,7 +1506,7 @@ impl<'a> Build<'a> {
     ) {
         let (line, col) = (self.line(), self.col());
         self.at += 1;
-        let (type_params, type_bounds) = self.type_param_binder();
+        let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         self.impl_members(
             program,
@@ -1669,7 +1674,7 @@ impl<'a> Build<'a> {
         self.at += 1;
         let col = self.col();
         let name = self.ident();
-        let (type_params, type_bounds) = self.type_param_binder();
+        let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         self.eat(&Tok::LParen);
         let mut params = Vec::new();
@@ -1904,7 +1909,7 @@ impl<'a> Build<'a> {
         let name = self.ident();
         // A declaration's parameter bound by a name is a const parameter of
         // that refined integer type ([`crate::ctor::refine_kinds`]).
-        let (mut type_params, mut bounds) = self.type_param_binder();
+        let (mut type_params, mut bounds) = self.type_param_binder(true);
         for tp in &mut type_params {
             tp.refined = bounds.remove(&tp.name).and_then(|mut b| b.pop());
         }
@@ -1992,9 +1997,11 @@ impl<'a> Build<'a> {
     /// An optional `<T: Bound + Other, N: UInt32>` binder, empty when no `<`
     /// follows. Shared by `fn`, `impl<..>` and `type`, so an impl keeps its
     /// bounds. A parameter the grammar bounds by an integer type alone is a
-    /// const parameter, with no bound.
+    /// const parameter, with no bound. A `decl` binder, a type declaration's,
+    /// bounds a parameter by one type: a lowerCamelCase one is a value of it.
     fn type_param_binder(
         &mut self,
+        decl: bool,
     ) -> (
         Vec<TypeParam>,
         std::collections::HashMap<String, Vec<String>>,
@@ -2012,15 +2019,24 @@ impl<'a> Build<'a> {
                     kind = crate::ast::Kind::Ctor;
                 }
                 if self.eat(&Tok::Colon) {
-                    let mut bounds = vec![self.ident()];
+                    let mut bounds = Vec::new();
+                    match decl {
+                        true if name.starts_with(|c: char| c.is_ascii_lowercase()) => {
+                            kind = crate::ast::Kind::Value(self.type_());
+                        }
+                        true => bounds.push(self.type_().to_string()),
+                        false => bounds.push(self.ident()),
+                    }
                     while self.eat(&Tok::Plus) {
                         bounds.push(self.ident());
                     }
-                    if kind == crate::ast::Kind::Type {
-                        kind = crate::ast::Kind::of_bound(&bounds[0]);
-                    }
-                    if matches!(kind, crate::ast::Kind::Type | crate::ast::Kind::Ctor) {
-                        type_bounds.insert(name.clone(), bounds);
+                    if let Some(b) = bounds.first() {
+                        if kind == crate::ast::Kind::Type {
+                            kind = crate::ast::Kind::of_bound(b);
+                        }
+                        if matches!(kind, crate::ast::Kind::Type | crate::ast::Kind::Ctor) {
+                            type_bounds.insert(name.clone(), bounds);
+                        }
                     }
                     if self.eat(&Tok::Eq) {
                         default = Some(self.const_sum());
@@ -2042,9 +2058,9 @@ impl<'a> Build<'a> {
     /// mark a declaration truncates [`Build::consts`] to as it closes.
     fn scope(&mut self, type_params: &[TypeParam]) -> usize {
         let mark = self.consts.len();
-        let consts = (type_params.iter())
-            .filter(|tp| tp.kind != crate::ast::Kind::Type || tp.refined.is_some());
         let ctor = |tp: &TypeParam| tp.kind == crate::ast::Kind::Ctor;
+        let consts = (type_params.iter())
+            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || ctor(tp));
         self.consts
             .extend(consts.map(|tp| (tp.name.clone(), ctor(tp))));
         mark
@@ -2209,7 +2225,7 @@ impl<'a> Build<'a> {
             (None, Tok::Ident(f)) => f.into(),
             (_, other) => unreachable!("the grammar's name is {other:?}"),
         };
-        let (type_params, type_bounds) = self.type_param_binder();
+        let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         // No `-> Type` means Unit.
@@ -2267,7 +2283,7 @@ impl<'a> Build<'a> {
             (None, Tok::Ident(f)) => f.into(),
             (_, other) => unreachable!("the grammar's name is {other:?}"),
         };
-        let (type_params, type_bounds) = self.type_param_binder();
+        let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         let ret = match self.eat(&Tok::Arrow) {
@@ -2410,11 +2426,11 @@ impl<'a> Build<'a> {
             };
             return Type::Fn(params, Box::new(ret));
         }
-        let word = matches!(self.event(), Event::Word(_));
-        let name = self.ident();
-        if word {
+        if let Event::Word(_) = self.event() {
+            let name = self.name();
             return self.named_type(&name);
         }
+        let name = self.ident();
         // `ns.User` / `ns.Box<T>`: the loader checks `ns` and rewrites the
         // dotted name to the resolved declaration, so no later pass sees a dot.
         let mut full = name;

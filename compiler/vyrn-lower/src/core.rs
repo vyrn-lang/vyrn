@@ -9868,13 +9868,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     for (i, d) in (0..).zip(&program.type_decls) {
         let Some(p) = &d.predicate else { continue };
-        let binds: Vec<(String, Type)> = match &d.base {
-            Type::Record(fields) => fields
-                .iter()
-                .map(|f| (f.name.clone(), f.ty.clone()))
-                .collect(),
-            base => vec![("value".to_string(), base.clone())],
-        };
+        let binds: Vec<(String, Type)> = (vyrn_frontend::types::predicate_binds(d).into_iter())
+            .map(|(n, ty, _)| (n, ty))
+            .collect();
         let source = Source::Expr {
             facts: &lowered.predicates,
             file: d.module.clone(),

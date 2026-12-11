@@ -1478,7 +1478,7 @@ pub fn const_fault(
     types: &dyn Decls,
 ) -> Option<crate::rules::Rule> {
     use crate::rules::rule;
-    let (kind, ty) = (tp.kind, tp.kind.int_type()?);
+    let (kind, ty) = (&tp.kind, tp.kind.int_type()?);
     let refined = (tp.refined.as_ref()).and_then(|r| types.decl(r));
     let tp = &tp.name;
     match n.constant() {
@@ -2257,17 +2257,25 @@ fn merge_fields(fa: Vec<Field>, fb: Vec<Field>) -> Vec<Field> {
 }
 
 /// What a `where` predicate has in scope: every field of a record base by name
-/// (`Some(i)` is its index), or the whole value as `value`. The trapping check
-/// and the decoder's `validate` both bind exactly this list.
+/// (`Some(i)` is its index), or the whole value as `value`, then each value
+/// parameter. The trapping check and the decoder's `validate` both bind
+/// exactly this list; neither meets a value parameter, which
+/// `ctor::erase_values` erases before the check.
 pub fn predicate_binds(decl: &TypeDecl) -> Vec<(String, Type, Option<usize>)> {
-    match &decl.base {
+    let mut binds: Vec<_> = match &decl.base {
         Type::Record(fs) => fs
             .iter()
             .enumerate()
             .map(|(i, f)| (f.name.clone(), f.ty.clone(), Some(i)))
             .collect(),
         base => vec![("value".to_string(), base.clone(), None)],
+    };
+    for tp in &decl.type_params {
+        if let crate::ast::Kind::Value(ty) = &tp.kind {
+            binds.push((tp.name.clone(), ty.clone(), None));
+        }
     }
+    binds
 }
 
 #[cfg(test)]
