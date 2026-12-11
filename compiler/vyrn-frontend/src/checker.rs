@@ -4992,7 +4992,7 @@ impl<'a> Checker<'a> {
                     {
                         Ok(Type::Int)
                     }
-                    Type::Str if field == "byteLength" => Ok(Type::Int),
+                    Type::Str if field == crate::prelude::BYTE_LENGTH => Ok(Type::Int),
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields
                         .iter()

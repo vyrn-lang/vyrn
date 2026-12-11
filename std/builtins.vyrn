@@ -76,6 +76,14 @@ impl Concat for String {
     intrinsic fn concat(self, other: String) -> String
 }
 
+/// `bytes(s)` copies the bytes of `s` into a new array, one element per
+/// byte; the three-operand call copies a range and states nothing.
+/// `s.byteLength` is the count of bytes.
+impl Bytes for String {
+    intrinsic fn bytes(self) -> Array<UInt8>
+    intrinsic fn byteLength(self) -> Int64
+}
+
 /// A string literal is a `String` where nothing asks for another type.
 impl FromString for String {
     intrinsic fn fromString(s: String) -> String

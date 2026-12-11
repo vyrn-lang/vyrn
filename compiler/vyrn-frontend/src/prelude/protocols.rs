@@ -10,7 +10,7 @@ use crate::ast::{Capability, Type};
 #[rustfmt::skip]
 pub const SECTION: usize = 13839;
 
-pub const COUNT: usize = 15;
+pub const COUNT: usize = 16;
 
 #[rustfmt::skip]
 pub static PROTOCOLS: [Protocol; COUNT] = [
@@ -58,5 +58,9 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
     ] },
     Protocol { name: "FromString", assoc: &[], line: 355, members: &[
         Member { name: "fromString", recv: None, params: &[(Ty::Of(Type::Str), Capability::Read)], ret: Ty::Implementer, result_cap: None, line: 356 },
+    ] },
+    Protocol { name: "Bytes", assoc: &[], line: 359, members: &[
+        Member { name: "bytes", recv: Some(Capability::Read), params: &[], ret: Ty::Array(Type::IntN { bits: 8, signed: false }), result_cap: None, line: 360 },
+        Member { name: "byteLength", recv: Some(Capability::Read), params: &[], ret: Ty::Of(Type::Int), result_cap: None, line: 361 },
     ] },
 ];

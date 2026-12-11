@@ -5118,7 +5118,7 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
-            Type::Str => field("byteLength"),
+            Type::Str => field(prelude::BYTE_LENGTH),
             t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
                 field(prelude::LENGTH)
             }

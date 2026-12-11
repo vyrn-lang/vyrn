@@ -903,7 +903,7 @@ fn collect_string_constraints(pred: &Expr, out: &mut Vec<(String, String)>) -> b
 }
 
 fn is_length_of_value(e: &Expr) -> bool {
-    matches!(e, Expr::Field { expr, field, .. } if field == "byteLength" && is_value(expr))
+    matches!(e, Expr::Field { expr, field, .. } if field == crate::prelude::BYTE_LENGTH && is_value(expr))
 }
 
 /// An integer or byte literal, possibly negated, as an `i64`.

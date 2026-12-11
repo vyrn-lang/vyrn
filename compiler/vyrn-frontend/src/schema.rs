@@ -935,7 +935,7 @@ fn len_cmp(op: BinOp, n: i64) -> Expr {
     Expr::Binary {
         id: Id::NEW,
         op,
-        lhs: Box::new(Expr::field(value_var(), "byteLength", 1)),
+        lhs: Box::new(Expr::field(value_var(), crate::prelude::BYTE_LENGTH, 1)),
         rhs: Box::new(Expr::int(n)),
         line: 1,
     }

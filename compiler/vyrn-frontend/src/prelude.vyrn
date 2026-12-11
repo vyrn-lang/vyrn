@@ -355,3 +355,8 @@ protocol Concat {
 protocol FromString {
     fn fromString(s: String) -> Self
 }
+
+protocol Bytes {
+    fn bytes(self) -> Array<UInt8> where value.length == self.byteLength
+    fn byteLength(self) -> Int64
+}

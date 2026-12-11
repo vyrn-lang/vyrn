@@ -106,6 +106,8 @@ enum Ty {
     Param(&'static str),
     /// A bare `Self`: the implementing type.
     Implementer,
+    /// `Array<T>` of a type with no name in it.
+    Array(Type),
 }
 
 impl Ty {
@@ -114,6 +116,7 @@ impl Ty {
             Ty::Of(t) => t.clone(),
             Ty::Param(n) => Type::Param(n.to_string()),
             Ty::Implementer => Type::Named(crate::ast::SELF.to_string()),
+            Ty::Array(e) => Type::array(e.clone()),
         }
     }
 }
@@ -276,6 +279,7 @@ pub enum Role {
     Num,
     Concat,
     FromString,
+    Bytes,
 }
 
 /// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
@@ -307,10 +311,14 @@ pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
 /// about a container's size reads (`x.length`).
 pub const LENGTH: &str = "length";
 
-/// Whether `part` names a length: [`LENGTH`] or a `String`'s `byteLength`.
+/// `Bytes`'s `byteLength`, as a constant a pattern can name: a `String`'s
+/// length (`s.byteLength`).
+pub const BYTE_LENGTH: &str = "byteLength";
+
+/// Whether `part` names a length: [`LENGTH`] or [`BYTE_LENGTH`].
 /// A core place and a clause operand carry no type, so the word decides.
 pub fn is_length(part: &str) -> bool {
-    part == LENGTH || part == "byteLength"
+    part == LENGTH || part == BYTE_LENGTH
 }
 
 impl Role {
@@ -1026,6 +1034,8 @@ fn table() -> Vec<Builtin> {
         // offsets change nothing about ownership.
         b("bytes")
             .sig(row("bytes", &[], &[("s", Read, Str)], arr(u8_()), &[]))
+            .spec(Spec::Builds(arr(u8_())))
+            .hover("bytes(s) -> Array<UInt8> \u{2014} copy the bytes of `s` into a new array, one element per byte; `bytes(s, from, to)` copies a range")
             .takes(&[1, 3], |_, _, got| rule!(BytesArity, got))
             .typed(
                 vec![Str, Int, Int],
@@ -1818,20 +1828,28 @@ mod tests {
                 "SmallArray.pop",
                 "SmallArray.swapRemove",
                 "SmallArray.replace",
-                "ArrayN.replace",
-                "String.bytes"
+                "ArrayN.replace"
             ]
         );
         // A prelude protocol member with a clause, as the function its
         // builtin row calls, with `self` its one parameter.
         let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
         let protocols = crate::parser::parse_bare(tokens).0.protocols;
-        let self_ = || vec![Param::synth("self", Type::Param("Self".into()))];
+        let self_ = |name: &str| {
+            let row = declared_row(name)
+                .and_then(builtin)
+                .and_then(|b| b.sig.as_ref());
+            let ty = row.and_then(|f| f.params.first()).map(|p| p.ty.clone());
+            vec![Param::synth(
+                "self",
+                ty.unwrap_or(Type::Param("Self".into())),
+            )]
+        };
         let members: Vec<Function> = (protocols.iter().flat_map(|p| &p.methods))
             .filter_map(|m| {
                 Some(Function {
                     ret_clause: Some(m.clause.clone()?),
-                    ..Function::synth(&m.name, self_(), m.ret.clone(), Vec::new())
+                    ..Function::synth(&m.name, self_(&m.name), m.ret.clone(), Vec::new())
                 })
             })
             .collect();
@@ -1847,7 +1865,7 @@ mod tests {
             let length = Some(LENGTH);
             // A String receiver's length is its `byteLength`.
             let of = match f.params.first().map(|p| &p.ty) {
-                Some(Type::Str) => Some("byteLength"),
+                Some(Type::Str) => Some(BYTE_LENGTH),
                 _ => length,
             };
             let one = |c: usize| move |d: usize| d == c;
@@ -2233,6 +2251,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     #[test]
     fn the_length_key_is_the_member_of_length() {
         assert_eq!(Role::Length.member(0), LENGTH);
+        assert_eq!(Role::Bytes.member(1), BYTE_LENGTH);
     }
 
     #[test]
@@ -2289,7 +2308,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Ord",
                 "Num",
                 "Concat",
-                "FromString"
+                "FromString",
+                "Bytes"
             ]
         );
         let p = prelude();
@@ -2313,6 +2333,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let ty = |t: &Type| match t {
             Type::Param(n) => format!("Ty::Param({n:?})"),
             Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
+            t if t.array_of().is_some() => format!("Ty::Array(Type::{:?})", t.array_of().unwrap()),
             t => {
                 assert!(
                     t.children().next().is_none(),
@@ -2369,7 +2390,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num, Concat, FromString,
+            Ord, Num, Concat, FromString, Bytes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

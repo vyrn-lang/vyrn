@@ -110,7 +110,7 @@ pub fn eval(expr: &Expr, env: &HashMap<String, ConstVal>) -> Option<ConstVal> {
         }
         // `s.byteLength` on a string constant folds to its byte length. No other
         // field access is a constant.
-        Expr::Field { expr, field, .. } if field == "byteLength" => match eval(expr, env)? {
+        Expr::Field { expr, field, .. } if field == crate::prelude::BYTE_LENGTH => match eval(expr, env)? {
             ConstVal::Str(s) => Some(ConstVal::Int(s.len() as i64)),
             _ => None,
         },

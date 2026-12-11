@@ -2030,7 +2030,7 @@ fn read(
         Ok(crate::types::resolve(t, decls))
     };
     let measured = |t: &Type, part: &str| match (t, part) {
-        (Type::Str, "byteLength") => true,
+        (Type::Str, crate::prelude::BYTE_LENGTH) => true,
         (t, p) => p == length && crate::types::length_part(t, decls) == Some(length),
     };
     let ty = match part.as_deref() {

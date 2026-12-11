@@ -4336,7 +4336,7 @@ impl<'a> Walk<'a> {
     fn operand(&self, o: &Operand) -> Option<Lin> {
         match (&o.of, o.part.as_deref()) {
             (v, None) => self.lin(v),
-            (Val::Lit(Lit::Str(s)), Some("byteLength")) => Some(Lin::k(s.len() as i64)),
+            (Val::Lit(Lit::Str(s)), Some(prelude::BYTE_LENGTH)) => Some(Lin::k(s.len() as i64)),
             (Val::Name(n), Some(p)) if prelude::is_length(p) => {
                 self.length(&Place::Name(*n)).map(Lin::of)
             }
@@ -6522,8 +6522,14 @@ impl<'a> Walk<'a> {
         match self.kind(n) {
             Kind::Seq => {
                 let t = self.length(&Place::Name(n))?;
-                let (lo, hi) = (e.moves(k, Some(LENGTH), &live(t, Some(LENGTH))))
-                    .or_else(|| e.moves(k, Some("byteLength"), &live(t, Some("byteLength"))))?;
+                let (lo, hi) =
+                    (e.moves(k, Some(LENGTH), &live(t, Some(LENGTH)))).or_else(|| {
+                        e.moves(
+                            k,
+                            Some(prelude::BYTE_LENGTH),
+                            &live(t, Some(prelude::BYTE_LENGTH)),
+                        )
+                    })?;
                 Some((g, t, lo, hi))
             }
             Kind::Int(..) => {
@@ -7308,7 +7314,7 @@ impl<'a> Walk<'a> {
             let ty = &self.body.names[n.index()].ty;
             let len = |ty: &Type| {
                 if *ty == Type::Str {
-                    "byteLength"
+                    prelude::BYTE_LENGTH
                 } else {
                     LENGTH
                 }
