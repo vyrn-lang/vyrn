@@ -1,0 +1,9 @@
+[package]
+name = "vyrn-logic"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "The logic kernel: checks terms of Lean 4's type theory."
+
+[dependencies]
+num-bigint = { version = "0.4", default-features = false, features = ["std"] }

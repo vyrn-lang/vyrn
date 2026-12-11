@@ -115,7 +115,7 @@ fn list(
     let mut taken: Vec<Place> = Vec::new();
     // Only a promise over another name reads liveness, and most bodies have
     // none, so they build no set.
-    let depends = body.promises.iter().any(|(n, p)| p.reaches(*n));
+    let depends = body.rechecked().any(|(n, p)| p.reaches(*n));
     let mut afters = Vec::new();
     if depends {
         afters = vec![after.clone(); ss.len()];
@@ -352,7 +352,7 @@ fn looped(b: &[St], after: &Names) -> Names {
 /// after `s`. Each promise names what `moves` says its names became; one
 /// over a consumed name has neither.
 fn promised(body: &Body, s: &St, live: &Names, moves: &Moves) -> Vec<(Raises, Guard)> {
-    if body.promises.iter().all(|(_, p)| p.atoms.is_empty()) {
+    if body.rechecked().all(|(_, p)| p.atoms.is_empty()) {
         return Vec::new();
     }
     let modified = |rhs: &Rhs| match rhs {
@@ -369,7 +369,7 @@ fn promised(body: &Body, s: &St, live: &Names, moves: &Moves) -> Vec<(Raises, Gu
         _ => Vec::new(),
     };
     let mut out = Vec::new();
-    for (n, p) in body.promises.iter().filter(|(_, p)| !p.atoms.is_empty()) {
+    for (n, p) in body.rechecked().filter(|(_, p)| !p.atoms.is_empty()) {
         let to = |k: usize| match moves.get(&Name(k as u32)) {
             Some(to) if k != n.index() => to.map(Val::Name),
             _ => Some(Val::Name(Name(k as u32))),

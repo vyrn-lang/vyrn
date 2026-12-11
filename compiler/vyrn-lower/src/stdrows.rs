@@ -125,7 +125,7 @@ impl Given {
             let Some((e, names)) = entries.get(owner) else {
                 continue;
             };
-            match e.row(m, program.spellings.written(&f.name)) {
+            match e.row(m, program.spellings.written(&f.name), Some(&f.name)) {
                 Some(mut s) => {
                     each_name(&mut s, &mut |n| rename(names, n));
                     out.rows.insert(f.name.clone(), s);
@@ -640,12 +640,16 @@ impl Entry {
     }
 
     /// The row of the function written `name` in module `m`, decoded; `None`
-    /// where the entry holds none.
-    fn row(&self, m: &str, name: &str) -> Option<Stored> {
+    /// where the entry holds none. A `shared` name spelt `name`, the
+    /// program's own, is the copy the row's frames take.
+    fn row(&self, m: &str, name: &str, shared: Option<&Name>) -> Option<Stored> {
         let i = (self.rows)
             .binary_search_by(|(rm, rn, _)| (self.name(*rm), self.name(*rn)).cmp(&(m, name)))
             .ok()?;
-        let r = &self.rows[i].2;
+        let (_, rn, r) = &self.rows[i];
+        if let Some(n) = shared.filter(|n| n.as_str() == name) {
+            let _ = self.names[*rn].shared.set(n.clone());
+        }
         let mut d = Dec {
             text: &self.text[..r.end],
             at: r.start,
@@ -1329,7 +1333,9 @@ mod tests {
             let rows = (w.rows.iter()).flat_map(|(k, r)| r.iter().map(move |(n, s)| (k, n, s)));
             assert_eq!(e.rows.len(), rows.clone().count(), "{m}");
             for (k, n, s) in rows {
-                let back = e.row(k, n).unwrap_or_else(|| panic!("{m}: no row {n}"));
+                let back = e
+                    .row(k, n, None)
+                    .unwrap_or_else(|| panic!("{m}: no row {n}"));
                 assert_eq!(
                     format!("{:?} {:?}", back.judgment, back.fenced),
                     format!("{:?} {:?}", s.judgment, s.fenced),
