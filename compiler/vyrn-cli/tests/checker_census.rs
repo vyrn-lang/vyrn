@@ -136,7 +136,7 @@ fn sections() -> Vec<Section> {
         sec("fn shadows_here", Shared),
         sec("fn mut_array_receiver", Judgment),
         sec("fn pred_summary", Shared),
-        sec("fn type_mentions_self", Surface),
+        sec("fn mentions_named", Surface),
         sec("fn literal_value", Judgment),
         sec("fn extern_abi_type_ok", Surface),
         sec("fn check_comptime_purity", Refusal),
