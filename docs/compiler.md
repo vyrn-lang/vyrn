@@ -510,14 +510,14 @@ and statements, their run in a state-and-failure monad with fuel (`Run`,
 `add`, `mul` and `ofNat` written with its recursor and `ring_eq`. Lean
 elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
 `cert.ndjson` (what a certificate check evaluates) and `prove.ndjson` (what
-the tactics name). The test
-`std_logic_rechecks` re-checks both through the logic kernel, so their
-proofs are trusted only as far as the kernel is. The compiler embeds those
-files with `include_bytes!` from the same path the test reads, and loads
-them with `export::admit`, which adds each declaration unchecked, as Lean
-trusts an `.olean`. So trust moves to the test: a binary is sound when
-`std_logic_rechecks` passed on the tree it was built from. `Env::check`
-still checks every term the prover builds.
+the tactics name). The test `std_logic_rechecks` re-checks each through the
+logic kernel, so their proofs are trusted only as far as the kernel is. The
+test `cert_image_is_the_checked_export` checks `cert.ndjson` and writes what
+its constants reach as `cert.image` (`vyrn_logic::image`), a pin that
+`VYRN_PIN=write` rewrites and a stale copy fails. The compiler loads that
+image without checking it, so trust moves to the test, as Lean trusts an
+`.olean` it checked. It embeds `prove.ndjson` and checks it on the first
+theorem of a run. `Env::check` still checks every term the prover builds.
 
 `vyrn-prove` builds proof terms and trusts none of them: `prove` runs a
 tactic script over a statement and answers a term, which `Env::add` then
@@ -548,8 +548,9 @@ of std/logic loaded and evaluates terms in it.
 `facts::Cert::verify` asks the logic kernel whether a `Cert::Sum` closes its
 goal: it reflects the uses and the goal, each term numbered by its order, and
 evaluates `Vyrn.Cert.check`, which `Vyrn.check_sound` proves sound. The
-kernel loads `cert.ndjson` on a process's first question, under one lock
-with the answers, so a process that asks none pays nothing. The premises of a certificate, `Cert::Dead` and the division step of
+kernel loads `cert.image` on a process's first question, under one lock
+with the answers, so a process that asks none pays nothing. The premises
+of a certificate, `Cert::Dead` and the division step of
 `Cert::Scaled` stay in Rust: `State::norm` rewrites the divided goal, and
 std/logic does not model the state.
 

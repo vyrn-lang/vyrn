@@ -44,6 +44,7 @@
 
 pub mod export;
 mod expr;
+pub mod image;
 mod inductive;
 mod level;
 mod tc;

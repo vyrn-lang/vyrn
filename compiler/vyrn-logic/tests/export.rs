@@ -5,7 +5,7 @@
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::process::Command;
-use vyrn_logic::{export, Env};
+use vyrn_logic::{export, image, Env};
 
 fn lean_prefix() -> PathBuf {
     let prefix = Command::new("lean")
@@ -110,6 +110,31 @@ fn std_logic_rechecks() {
         let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(refused, Vec::<&str>::new(), "{file}");
     }
+}
+
+/// The checked `cert.ndjson`, as the image the compiler embeds. With
+/// `VYRN_PIN=write` it rewrites `cert.image`; otherwise a stale image fails.
+#[test]
+fn cert_image_is_the_checked_export() {
+    let mut env = Env::default();
+    let input = std::fs::File::open(logic_dir().join("cert.ndjson")).expect("the export file");
+    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
+    assert!(report.refused.is_empty(), "cert.ndjson checks");
+    let made = image::write(&env);
+    let path = logic_dir().join("cert.image");
+    if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
+        std::fs::write(&path, &made).expect("a writable logic directory");
+    }
+    let kept = std::fs::read(&path).expect("the committed image");
+    assert!(made == kept, "cert.image is stale: run with VYRN_PIN=write");
+}
+
+/// Loading an image and writing it again gives the same bytes.
+#[test]
+fn an_image_loads_to_itself() {
+    let kept = std::fs::read(logic_dir().join("cert.image")).expect("the committed image");
+    let env = image::load(&kept).expect("the committed image loads");
+    assert!(image::write(&env) == kept);
 }
 
 /// Elaborates `Logic.lean` with `lean` and exports it again: the committed
