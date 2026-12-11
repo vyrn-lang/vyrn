@@ -208,17 +208,15 @@ fn a_field_write_into_an_element_that_holds_heap_is_one_store() {
     );
 }
 
-/// The bytes `body`'s prologue claims from the shadow stack for its slots: the
-/// `i32.const` between `global.get 0` and `i32.sub`, less the zero page every
-/// slot starts past (`vyrn_codegen::wasm::ZERO_PAGE`). Zero for a body with no
-/// frame.
+/// The bytes `body`'s prologue claims from the shadow stack: the `i32.const`
+/// between `global.get 0` and `i32.sub`. Zero for a body with no frame.
 fn frame_of(body: &str) -> u32 {
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
     lines
         .windows(3)
         .find(|w| w[0] == "global.get 0" && w[2] == "i32.sub")
         .and_then(|w| w[1].strip_prefix("i32.const "))
-        .map(|n| n.parse::<u32>().expect("a frame size") - vyrn_codegen::wasm::ZERO_PAGE)
+        .map(|n| n.parse().expect("a frame size"))
         .unwrap_or(0)
 }
 

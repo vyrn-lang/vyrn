@@ -5,8 +5,8 @@
 //! [`Module::finish`] alone writes sections, in the order the format fixes.
 //! The memory map: a [`STACK_BYTES`] shadow stack growing down from
 //! [`STACK_TOP`], then data from [`DATA_BASE`] up, ending below
-//! [`STATICS_LIMIT`], then the heap. A frame push past address 0 wraps and
-//! the first access traps, instead of walking into the data. The wrap leaves
+//! [`STATICS_LIMIT`], then the heap. A frame push below [`ZERO_PAGE`] wraps
+//! and the first access traps, instead of walking into the data. The wrap leaves
 //! [`SP`] past the end of memory, which is how a host tells this overflow from
 //! another out-of-bounds trap.
 
@@ -646,7 +646,7 @@ impl Module {
                 mutable: true,
                 shared: false,
             },
-            &ConstExpr::i32_const(STACK_TOP as i32),
+            &ConstExpr::i32_const((STACK_TOP - ZERO_PAGE) as i32),
         );
         for _ in 0..u32::from(self.site) + u32::from(self.ops) {
             globals.global(
@@ -995,9 +995,12 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
     out
 }
 
-/// The bytes from address 0 that stay zero: an `Array` of address 0 reads them
-/// as its empty header (`layout::array_block`). A frame begins its slots past
-/// them, so the deepest frame of a full shadow stack cannot write them.
+/// The stack's floor: the bytes from address 0 that stay zero, which an `Array`
+/// of address 0 reads as its empty header (`layout::array_block`). [`SP`] holds
+/// the address this many bytes below the lowest byte in use, and a frame's
+/// slots start this far past its base, a distance each access folds into its
+/// offset. So a frame that would reach below the floor wraps its base past 0,
+/// and its first access traps, as any shadow-stack overflow does.
 pub const ZERO_PAGE: u32 = 16;
 
 /// The global index of the module's `__stack_pointer`.
@@ -1266,7 +1269,7 @@ impl Frame {
         let params = self.params.len() as u32;
         let locals = (0..params.saturating_sub(1)).map(|i| (i, self.params[i as usize]));
         let declared = (self.base + 1..).zip(self.locals.iter().copied());
-        let mut at = self.bytes();
+        let mut at = self.extent();
         let mut out = Vec::new();
         for (i, t) in locals.chain(declared) {
             let size = if t == ValType::V128 { 16 } else { 8 };
@@ -1337,8 +1340,13 @@ impl Frame {
     }
 
     /// Returns the bytes of shadow stack the prologue claims, rounded as
-    /// [`encode`] rounds them.
+    /// [`encode`] rounds them: the slots, without the [`ZERO_PAGE`] below them.
     pub fn bytes(&self) -> u32 {
+        self.extent().saturating_sub(ZERO_PAGE)
+    }
+
+    /// The offset past the last slot.
+    fn extent(&self) -> u32 {
         round_up(self.high, FRAME_ALIGN)
     }
 }

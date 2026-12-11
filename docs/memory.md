@@ -359,7 +359,7 @@ The target is wasm32. A pointer is 4 bytes.
 - An `Array<T>` is one word: the address of a block holding its `len` and
   `cap`, then the elements from `layout::array_block`'s size. Address 0 is
   the empty array, and the lowest `wasm::ZERO_PAGE` bytes of memory are its
-  header: every frame starts its slots past them, so nothing writes them. A
+  header: they are the shadow stack's floor, so nothing writes them. A
   growth moves the block, and the operation hands the new address back to
   the receiver's place, as an in-out value.
 - A `String` is the address of its bytes, which end in a NUL. Its header sits
