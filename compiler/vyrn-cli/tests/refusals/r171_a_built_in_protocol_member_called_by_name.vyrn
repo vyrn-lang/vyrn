@@ -1,0 +1,5 @@
+// `+` concatenates strings; `Concat`'s member is not called by name.
+fn main() -> Int64 {
+    let s = concat("a", "b")
+    return 0
+}

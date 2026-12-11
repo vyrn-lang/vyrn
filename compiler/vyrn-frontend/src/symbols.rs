@@ -1640,7 +1640,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     // `.length`; `.charCount()` counts scalars.
     if matches!(ty, Type::Str) {
         out.push(Completion {
-            label: "byteLength".to_string(),
+            label: crate::prelude::BYTE_LENGTH.to_string(),
             kind: SymbolKind::Field,
             detail: "byteLength: Int64 \u{2014} UTF-8 byte count (O(1), read-only)".to_string(),
             doc: None,

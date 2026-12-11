@@ -2464,8 +2464,8 @@ fn needed_lengths(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<(Place, i6
                         (None, Some(_), BinOp::Lt) => (r, l, true),
                         _ => continue,
                     };
-                    let (Val::Name(n), Some(LENGTH | "byteLength")) =
-                        (&len.of, len.part.as_deref())
+                    let (Val::Name(n), Some(true)) =
+                        (&len.of, len.part.as_deref().map(prelude::is_length))
                     else {
                         continue;
                     };
@@ -4339,8 +4339,8 @@ impl<'a> Walk<'a> {
     fn operand(&self, o: &Operand) -> Option<Lin> {
         match (&o.of, o.part.as_deref()) {
             (v, None) => self.lin(v),
-            (Val::Lit(Lit::Str(s)), Some("byteLength")) => Some(Lin::k(s.len() as i64)),
-            (Val::Name(n), Some(LENGTH | "byteLength")) => {
+            (Val::Lit(Lit::Str(s)), Some(prelude::BYTE_LENGTH)) => Some(Lin::k(s.len() as i64)),
+            (Val::Name(n), Some(p)) if prelude::is_length(p) => {
                 self.length(&Place::Name(*n)).map(Lin::of)
             }
             (Val::Name(n), Some(p)) if p.contains('.') => {
@@ -5625,7 +5625,7 @@ impl<'a> Walk<'a> {
                 self.assign(st, n, &Val::Name(*m))
             }
             Rhs::Read(Place::Field(b, f)) | Rhs::Take(Place::Field(b, f))
-                if f == LENGTH || f == "byteLength" =>
+                if prelude::is_length(f) =>
             {
                 if let Some(t) = self.length(b).or_else(|| self.inner(b)) {
                     st.define(Term::Val(n), &Lin::of(t), self.src(Premise::Let(n)));
@@ -6548,8 +6548,14 @@ impl<'a> Walk<'a> {
         match self.kind(n) {
             Kind::Seq => {
                 let t = self.length(&Place::Name(n))?;
-                let (lo, hi) = (e.moves(k, Some(LENGTH), &live(t, Some(LENGTH))))
-                    .or_else(|| e.moves(k, Some("byteLength"), &live(t, Some("byteLength"))))?;
+                let (lo, hi) =
+                    (e.moves(k, Some(LENGTH), &live(t, Some(LENGTH)))).or_else(|| {
+                        e.moves(
+                            k,
+                            Some(prelude::BYTE_LENGTH),
+                            &live(t, Some(prelude::BYTE_LENGTH)),
+                        )
+                    })?;
                 Some((g, t, lo, hi))
             }
             Kind::Int(..) => {
@@ -7094,7 +7100,7 @@ impl<'a> Walk<'a> {
             Rhs::Val(v) => self.origin_of_val(v),
             Rhs::Read(Place::Name(m)) | Rhs::Take(Place::Name(m)) => self.slot[m.index()].origin,
             Rhs::Read(Place::Field(b, f)) | Rhs::Take(Place::Field(b, f))
-                if f == LENGTH || f == "byteLength" =>
+                if prelude::is_length(f) =>
             {
                 place_root(b).map_or(Origin::Place(n), |m| self.slot[m.index()].origin)
             }
@@ -7334,7 +7340,7 @@ impl<'a> Walk<'a> {
             let ty = &self.body.names[n.index()].ty;
             let len = |ty: &Type| {
                 if *ty == Type::Str {
-                    "byteLength"
+                    prelude::BYTE_LENGTH
                 } else {
                     LENGTH
                 }
@@ -7592,9 +7598,7 @@ fn each_write(ss: &[St], f: &mut dyn FnMut(Name)) {
 /// ([`measured`]).
 fn bound_test(body: &[St]) -> Option<(Name, Name, Lin)> {
     let (body, measure) = match body {
-        [St::Let(l, Rhs::Read(Place::Field(_, f))), rest @ ..]
-            if f == LENGTH || f == "byteLength" =>
-        {
+        [St::Let(l, Rhs::Read(Place::Field(_, f))), rest @ ..] if prelude::is_length(f) => {
             (rest, Some(*l))
         }
         _ => (body, None),
@@ -7681,7 +7685,7 @@ fn measured<'b>(body: &'b [St], b: &Lin) -> Option<&'b Place> {
     };
     match body.first() {
         Some(St::Let(m, Rhs::Read(Place::Field(base, f))))
-            if *m == n && b.c == 0 && (f == LENGTH || f == "byteLength") =>
+            if *m == n && b.c == 0 && prelude::is_length(f) =>
         {
             Some(base)
         }
@@ -7907,7 +7911,7 @@ fn mark(
                     Rhs::Read(p) | Rhs::Take(p) => {
                         let from = match p {
                             Place::Name(m) => Some(*m),
-                            Place::Field(b, f) if f == LENGTH || f == "byteLength" => place_root(b),
+                            Place::Field(b, f) if prelude::is_length(f) => place_root(b),
                             Place::Field(b, _) if matches!(**b, Place::Name(_)) => place_root(p),
                             _ => None,
                         };

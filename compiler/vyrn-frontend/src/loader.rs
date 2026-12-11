@@ -3534,14 +3534,14 @@ fn interface_parse(
     Ok(remember(cache_key, program, parsed, opts))
 }
 
-/// The member names of every prelude protocol that plays no role: the members
-/// an impl block the interface cuts whole ([`deferred_blocks`]) may declare.
-/// A call alone reaches one, so a field of its name (`bd.fold`) reaches none.
+/// The member names of every prelude constructor protocol
+/// ([`ProtocolDecl::is_ctor`]). A call alone reaches one, so a field of its
+/// name (`bd.fold`) reaches none.
 fn called() -> &'static HashSet<&'static str> {
     static CALLED: std::sync::LazyLock<HashSet<&'static str>> = std::sync::LazyLock::new(|| {
-        (crate::prelude::PROTOCOLS.iter())
-            .filter(|p| !crate::prelude::plays_role(p.name))
-            .flat_map(|p| p.members.iter().map(|m| m.name))
+        (0..crate::prelude::PROTOCOLS.len())
+            .filter(|&i| crate::prelude::protocol(i).is_ctor())
+            .flat_map(|i| crate::prelude::PROTOCOLS[i].members.iter().map(|m| m.name))
             .collect()
     });
     &CALLED

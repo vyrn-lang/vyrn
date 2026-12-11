@@ -109,6 +109,19 @@ pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     }
 }
 
+/// The part `x.length` reads in a clause over a value of `ty`: `length` on a
+/// type `std/builtins` implements `Length` for, the declaration's
+/// [`TypeDecl::measure`] on a user type. `None` where no `Length` answers.
+pub fn length_part<'d>(ty: &Type, decls: &'d dyn Decls) -> Option<&'d str> {
+    let length = crate::prelude::Role::Length;
+    if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
+        if let Some(m) = decls.decl(n).and_then(|d| d.measure.as_deref()) {
+            return Some(m);
+        }
+    }
+    crate::prelude::built_in(length.name(), &resolved(ty, decls)).then_some(length.member(0))
+}
+
 /// The [`home_key`] of a built-in type, without allocating.
 pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
@@ -480,12 +493,10 @@ pub fn predicate_equal_lengths(pred: &Expr) -> Vec<(String, String)> {
         return Vec::new();
     };
     let length_of = |e: &Expr| match e {
-        Expr::Field { expr, field, .. } if field == "length" || field == "byteLength" => {
-            match &**expr {
-                Expr::Var { name, .. } => Some(name.clone()),
-                _ => None,
-            }
-        }
+        Expr::Field { expr, field, .. } if crate::prelude::is_length(field) => match &**expr {
+            Expr::Var { name, .. } => Some(name.clone()),
+            _ => None,
+        },
         _ => None,
     };
     match op {
@@ -901,7 +912,7 @@ fn collect_string_constraints(pred: &Expr, out: &mut Vec<(String, String)>) -> b
 }
 
 fn is_length_of_value(e: &Expr) -> bool {
-    matches!(e, Expr::Field { expr, field, .. } if field == "byteLength" && is_value(expr))
+    matches!(e, Expr::Field { expr, field, .. } if field == crate::prelude::BYTE_LENGTH && is_value(expr))
 }
 
 /// An integer or byte literal, possibly negated, as an `i64`.
@@ -1082,6 +1093,17 @@ pub fn walk_type_mut(ty: &mut Type, f: &mut impl FnMut(&mut Type)) {
     for c in ty.children_mut() {
         walk_type_mut(c, f);
     }
+}
+
+/// `ty` with each bare `Self` replaced by `by`: in a protocol member, `Self`
+/// is the implementing type.
+pub fn with_self(mut ty: Type, by: &Type) -> Type {
+    walk_type_mut(&mut ty, &mut |x| {
+        if matches!(x, Type::Named(n) if n == crate::ast::SELF) {
+            *x = by.clone();
+        }
+    });
+    ty
 }
 
 /// How deeply `ty` nests: `Int64` is 1, `Array<Int64>` is 2.
