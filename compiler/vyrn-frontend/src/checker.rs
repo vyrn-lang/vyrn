@@ -623,7 +623,7 @@ fn check_accum_inner(
         // the bodies that name it.
         let rule = if reserved(name) {
             rule!(ReservedName, name)
-        } else if variants.contains_key(name) {
+        } else if variants.contains_key(name.as_str()) {
             rule!(FunctionIsVariant, name)
         } else if fn_decls.contains_key(name.as_str()) {
             rule!(FunctionDefinedTwice, name)
@@ -634,7 +634,7 @@ fn check_accum_inner(
             continue;
         };
         if !fn_decls.contains_key(name.as_str()) {
-            refused.insert(name.clone());
+            refused.insert(name.to_string());
         }
         in_bodies += 1;
         let (col, end_col) = f.name_span();
@@ -646,7 +646,7 @@ fn check_accum_inner(
     }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
-    let mut away: HashSet<(&Option<String>, &str)> = HashSet::new();
+    let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
     for f in &program.functions {
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
             continue;
@@ -654,14 +654,14 @@ fn check_accum_inner(
         let decl = (types.values()).find(|(_, d)| program.spellings.written(&d.name) == ty);
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
         let home = match decl {
-            Some((_, d)) => d.module.clone(),
+            Some((_, d)) => d.module.as_ref().map(Name::to_string),
             None => (program.homes.get(ty).cloned()).or_else(|| Some(spec?.1.to_string())),
         };
         let field =
             |d: &TypeDecl| matches!(&d.base, Type::Record(fs) if fs.iter().any(|x| x.name == name));
         let known = decl.is_some() || spec.is_some();
-        let root = Some(&program.spellings.root);
-        let rule = if !known || home.as_ref().or(root) != f.module.as_ref().or(root) {
+        let root = Some(program.spellings.root.as_str());
+        let rule = if !known || home.as_deref().or(root) != f.module.as_deref().or(root) {
             if !away.insert((&f.module, ty)) {
                 continue;
             }
@@ -1034,15 +1034,15 @@ fn check_accum_inner(
         // A refused impl refuses every method it provides or its protocol
         // declares, under the impl's key.
         for d in &mut out[mark..] {
-            d.file.clone_from(&imp.module);
+            d.file = imp.module.as_ref().map(Name::to_string);
         }
         if out.len() > mark {
             in_bodies += out.len() - mark;
             if let Some(key) = crate::types::type_key(&imp.ty) {
                 let declared = protocol_decl(&imp.protocol)
                     .into_iter()
-                    .flat_map(|p| p.methods.iter().map(|m| &m.name));
-                for m in imp.methods.iter().map(|m| &m.name).chain(declared) {
+                    .flat_map(|p| p.methods.iter().map(|m| m.name.as_str()));
+                for m in imp.methods.iter().map(|m| m.name.as_str()).chain(declared) {
                     refused.insert(crate::types::impl_method_name(&imp.protocol, &key, m));
                 }
             }
@@ -1054,13 +1054,13 @@ fn check_accum_inner(
         .functions
         .iter()
         .filter(|f| f.is_extern)
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect();
     let gen_fns: std::collections::HashSet<String> = program
         .functions
         .iter()
         .filter(|f| f.is_gen)
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect();
 
     // Contracts are comptime-only: the checker validates their
@@ -1198,7 +1198,7 @@ fn check_accum_inner(
         });
         // A body whose refusals its trapped statements state is still typed.
         if !t.diags.is_empty() && t.trapped.is_empty() {
-            refused.insert(f.name.clone());
+            refused.insert(f.name.to_string());
         }
         in_bodies += t.diags.len();
         out.extend(checker.absorb(t));
@@ -1527,7 +1527,7 @@ fn rooted_where_the_site_owns<'s>(
     push: &mut impl FnMut(Diagnostic),
 ) {
     let mut roots: std::collections::HashSet<String> =
-        f.params.iter().map(|p| p.name.clone()).collect();
+        f.params.iter().map(|p| p.name.to_string()).collect();
     // A `let` that borrows from no root shadows a root of its name.
     for s in prologue {
         if let Stmt::Let { name, value, .. } = s {
@@ -1627,10 +1627,10 @@ fn check_named_blocks(
                 ..Function::synth(format!("{noun}@{i}"), Vec::new(), Type::Unit, Vec::new())
             };
             if let Err(s) = checker.function_body(&synthetic, &t.body) {
-                out.push(s.in_file(None));
+                out.push(s.in_file(None::<String>));
             }
             for s in checker.errors.borrow_mut().drain(..) {
-                out.push(s.in_file(None));
+                out.push(s.in_file(None::<String>));
             }
         });
     }
@@ -1803,7 +1803,7 @@ struct Cx<'a> {
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
     host: Host,
-    shadows: &'a std::collections::HashSet<(Option<String>, String)>,
+    shadows: &'a std::collections::HashSet<(Option<Name>, String)>,
     /// `extern` functions, which cannot be function values.
     extern_fns: &'a std::collections::HashSet<String>,
     /// `gen fn`s, which cannot be function values.
@@ -1953,7 +1953,7 @@ struct Frame {
     /// ([`ast::Program::surface_shadows`], filled by the loader), it decides
     /// whether a surface builtin such as `render` or `lex` is the builtin or a function
     /// this module declares or imports.
-    here: Option<String>,
+    here: Option<Name>,
     /// Whether the module is the root. Only the root is indexed: two modules
     /// share a position.
     in_root: bool,
@@ -1976,7 +1976,7 @@ impl Frame {
             here: f.module.clone(),
             in_root: f.module.is_none(),
             bounds: f.type_bounds.clone(),
-            name: f.name.clone(),
+            name: f.name.to_string(),
             unfixed: (f.type_params.iter())
                 .filter(|p| f.unfixed(&p.name))
                 .map(|p| p.name.clone())
@@ -2623,7 +2623,7 @@ impl<'a> Checker<'a> {
         if let Some(r) = self.acc.borrow_mut().record.as_mut() {
             let (line, col) = expr.start();
             r.add_site(crate::gen::IslandSite {
-                module: self.frame.borrow().here.clone(),
+                module: self.frame.borrow().here.as_ref().map(Name::to_string),
                 line,
                 col,
                 text: text.clone(),
@@ -3315,7 +3315,7 @@ impl<'a> Checker<'a> {
         let read = (t.annotations.iter()).any(|g| {
             g.generator
                 .as_ref()
-                .is_some_and(|g| Some(&g.module) == d.module.as_ref())
+                .is_some_and(|g| Some(g.module.as_str()) == d.module.as_deref())
         });
         match read {
             true => Ok(()),
@@ -3469,18 +3469,18 @@ impl<'a> Checker<'a> {
             .functions
             .iter()
             .filter(|f| f.is_extern || f.is_export_extern)
-            .map(|f| f.name.clone())
+            .map(|f| f.name.to_string())
             .collect();
         for p in &program.protocols {
             for m in &p.methods {
                 forbidden.insert(m.name.clone());
             }
         }
-        let fn_module: HashMap<String, Option<String>> = program
+        let fn_module: HashMap<String, Option<Name>> = program
             .functions
             .iter()
             .filter(|f| !f.is_extern && !f.is_export_extern)
-            .map(|f| (f.name.clone(), f.module.clone()))
+            .map(|f| (f.name.to_string(), f.module.clone()))
             .collect();
         let all_globals: HashSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
         let mut ready: HashSet<String> = HashSet::new();
@@ -5178,7 +5178,7 @@ impl<'a> Checker<'a> {
         let d = match (hidden, enum_name) {
             (Some((_, m)), Some(n)) => {
                 let here = self.frame.borrow().here.clone();
-                let module = sp.import_path(here.as_ref().unwrap_or(&sp.root), m);
+                let module = sp.import_path(here.as_deref().unwrap_or(&sp.root), m);
                 cerr!(line, VariantNotImported, vname, ty = sp.written(n), module)
             }
             _ => cerr!(line, NotAVariant, vname = DeclName(vname), sty),
@@ -8298,7 +8298,7 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
         record.stored.dispatched.iter(),
     );
     (program.functions.iter())
-        .filter_map(|f| Some((f.name.clone(), cx.row(f, f.body.written()?))))
+        .filter_map(|f| Some((f.name.to_string(), cx.row(f, f.body.written()?))))
         .collect()
 }
 
@@ -8479,7 +8479,7 @@ fn touches_globals(params: &[Param], body: &Block, globals: &HashSet<String>) ->
     if globals.is_empty() {
         return false;
     }
-    let params: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+    let params: HashSet<String> = params.iter().map(|p| p.name.to_string()).collect();
     global_ref_block(body, globals, &params)
 }
 
@@ -8543,8 +8543,8 @@ fn global_ref_block(
 /// Holds the first violation of [`init_restrictions`].
 struct InitRules<'a> {
     forbidden: &'a HashSet<String>,
-    fn_module: &'a HashMap<String, Option<String>>,
-    own_module: &'a Option<String>,
+    fn_module: &'a HashMap<String, Option<Name>>,
+    own_module: &'a Option<Name>,
     all_globals: &'a HashSet<&'a str>,
     ready: &'a HashSet<String>,
     own_name: &'a str,
@@ -8608,8 +8608,8 @@ impl BodyVisit<'_> for InitRules<'_> {
 fn init_restrictions(
     e: &Expr,
     forbidden: &HashSet<String>,
-    fn_module: &HashMap<String, Option<String>>,
-    own_module: &Option<String>,
+    fn_module: &HashMap<String, Option<Name>>,
+    own_module: &Option<Name>,
     all_globals: &HashSet<&str>,
     ready: &HashSet<String>,
     own_name: &str,
@@ -8697,7 +8697,7 @@ impl BodyVisit<'_> for Refs<'_> {
 /// Returns the functions and module state `f` reaches (see [`Refs`]).
 pub fn fn_refs(f: &Function) -> HashSet<String> {
     let mut out = HashSet::new();
-    let mut locals = f.params.iter().map(|p| p.name.clone()).collect();
+    let mut locals = f.params.iter().map(|p| p.name.to_string()).collect();
     if let Some(b) = f.body.written() {
         body_block(b, &mut locals, &mut Refs(&mut out));
     }

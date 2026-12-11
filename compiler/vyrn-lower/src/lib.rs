@@ -1014,7 +1014,7 @@ fn build<'a>(
         .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern)
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
-    let mut seen: Vec<(String, String)> = queue
+    let mut seen: Vec<(vyrn_frontend::ast::Name, String)> = queue
         .iter()
         .map(|(_, f, _)| (f.name.clone(), String::new()))
         .collect();
@@ -1119,7 +1119,7 @@ fn build<'a>(
             if let Some(p) = target.params.first() {
                 vyrn_frontend::types::solve_param(&p.ty, gty, &mut solved);
             }
-            teardown_calls.push((target.name.clone(), solved));
+            teardown_calls.push((target.name.to_string(), solved));
         }
         follow(
             "<teardown>",
@@ -1406,7 +1406,7 @@ fn follow<'a>(
     program: &Program,
     recorded: &checker::Recorded,
     decls: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
-    seen: &mut Vec<(String, String)>,
+    seen: &mut Vec<(vyrn_frontend::ast::Name, String)>,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Arg>)>,
     unresolved: &mut Vec<Unresolved>,
 ) {
@@ -1482,7 +1482,7 @@ fn follow<'a>(
 /// would be a second derivation.
 pub fn lint(l: &Lowered) -> Vec<String> {
     let mut bad = Vec::new();
-    let mut prev: Option<(String, String, Cow<str>)> = None;
+    let mut prev: Option<(String, vyrn_frontend::ast::Name, Cow<str>)> = None;
     for i in &l.instances {
         let key = (i.module().to_string(), i.func.name.clone(), i.spelling());
         if let Some(p) = &prev {

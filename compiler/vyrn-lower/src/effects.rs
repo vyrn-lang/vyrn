@@ -702,8 +702,8 @@ pub fn reaches(
     world: &crate::World,
 ) -> Vec<(String, floor::Capability)> {
     let mut out: Vec<(String, floor::Capability)> = Vec::new();
-    let mut add = |module: Option<&String>, cap: floor::Capability| {
-        let key = module.cloned().unwrap_or_default();
+    let mut add = |module: Option<&str>, cap: floor::Capability| {
+        let key = module.unwrap_or_default().to_string();
         if !out.iter().any(|(m, c)| *m == key && *c == cap) {
             out.push((key, cap));
         }
@@ -722,7 +722,7 @@ pub fn reaches(
         });
         found
     };
-    let mut declared: Vec<(Option<String>, floor::Capability)> = Vec::new();
+    let mut declared: Vec<(Option<vyrn_frontend::ast::Name>, floor::Capability)> = Vec::new();
     for g in &program.globals {
         declared.extend(spells(&g.init).into_iter().map(|c| (g.module.clone(), c)));
     }
@@ -732,7 +732,7 @@ pub fn reaches(
         }
     }
     for (module, cap) in declared {
-        add(module.as_ref(), cap);
+        add(module.as_deref(), cap);
     }
 
     let rows: Vec<(Effect, floor::Capability)> = Effect::ALL
@@ -750,7 +750,7 @@ pub fn reaches(
     for (module, e) in reached {
         for (effect, cap) in &rows {
             if e.has(*effect) {
-                add(module.as_ref(), *cap);
+                add(module.as_deref(), *cap);
             }
         }
     }
@@ -760,8 +760,8 @@ pub fn reaches(
 /// Joins `e` into the set of `module` in `reached`, which holds one set per
 /// module ([`crate::World::reached`]).
 pub(crate) fn join_reach(
-    reached: &mut Vec<(Option<String>, Effects)>,
-    module: &Option<String>,
+    reached: &mut Vec<(Option<vyrn_frontend::ast::Name>, Effects)>,
+    module: &Option<vyrn_frontend::ast::Name>,
     e: Effects,
 ) {
     match reached.iter_mut().find(|(m, _)| m == module) {
@@ -778,7 +778,7 @@ pub(crate) fn join_reach(
 fn placed_reach(
     program: &vyrn_frontend::ast::Program,
     world: &crate::World,
-) -> Vec<(Option<String>, Effects)> {
+) -> Vec<(Option<vyrn_frontend::ast::Name>, Effects)> {
     let world = crate::world::analyzed(program, world.ownership.record.clone(), false);
     let own = &world.ownership;
     let lowered = crate::lower_with(program, own);

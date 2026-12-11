@@ -95,22 +95,22 @@ pub struct Names(Vec<(String, Known)>);
 impl Names {
     /// The declarations of `program` that `std/order` or `std/option` makes,
     /// where `ours` answers whether a declaration's module is one of them.
-    pub fn of(program: &Program, ours: &dyn Fn(&Option<String>) -> bool) -> Names {
+    pub fn of(program: &Program, ours: &dyn Fn(&Option<crate::ast::Name>) -> bool) -> Names {
         let known = |linked: &str| Known::of(program.spellings.written(linked));
         let types = (program.type_decls.iter())
             .filter(|d| ours(&d.module))
-            .map(|d| &d.name);
+            .map(|d| d.name.as_str());
         let protocols = (program.protocols.iter())
             .filter(|p| ours(&p.module))
-            .map(|p| &p.name);
+            .map(|p| p.name.as_str());
         let fns = (program.functions.iter().chain(program.intrinsics()))
             .filter(|f| ours(&f.module))
-            .map(|f| &f.name);
+            .map(|f| f.name.as_str());
         Names(
             types
                 .chain(protocols)
                 .chain(fns)
-                .filter_map(|n| Some((n.clone(), known(n)?)))
+                .filter_map(|n| Some((n.to_string(), known(n)?)))
                 .collect(),
         )
     }

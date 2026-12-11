@@ -128,7 +128,7 @@ impl Given {
             match e.row(m, program.spellings.written(&f.name)) {
                 Some(mut s) => {
                     each_name(&mut s, &mut |n| rename(names, n));
-                    out.rows.insert(f.name.clone(), s);
+                    out.rows.insert(f.name.to_string(), s);
                 }
                 None if matches!(f.body, Body::Given(_)) => return Err(vec![missing(&f.name, m)]),
                 None => {}
@@ -170,12 +170,16 @@ impl Given {
         if func.body.written().is_some() && vyrn_frontend::movecheck::emitting() {
             return None;
         }
-        let j = &self.rows.get(&func.name)?.judgment;
+        let j = &self.rows.get(func.name.as_str())?.judgment;
         let m = func.module.as_ref()?;
         if !keyed {
             return Some((None, Cow::Borrowed(j)));
         }
-        let hash = program.module_hashes.get(m).cloned().unwrap_or_default();
+        let hash = program
+            .module_hashes
+            .get(m.as_str())
+            .cloned()
+            .unwrap_or_default();
         let judgment = Judgment {
             verdict: j.verdict.clone(),
             frames: j.frames.clone(),
@@ -183,7 +187,7 @@ impl Given {
             summary: j.summary.clone(),
             calls: Vec::new(),
         };
-        let key = (m.clone(), hash, func.name.clone());
+        let key = (m.to_string(), hash, func.name.to_string());
         Some((Some(key), Cow::Owned(judgment)))
     }
 
@@ -194,7 +198,7 @@ impl Given {
     /// Where `f` has no row: [`Given::read`] gives every given function one,
     /// and only the placer's lowering walks a given body.
     pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Arg>)> {
-        let s = self.rows.get(&f.name);
+        let s = self.rows.get(f.name.as_str());
         let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
         (s.judgment.calls.iter())
             .map(|(c, subst)| (c.clone(), subst.iter().cloned().collect()))
@@ -470,8 +474,9 @@ impl Entry {
                 ));
             }
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
-            let key = (k.to_string(), hash.to_string(), f.name.clone());
-            let (Some(judgment), Some(fenced)) = (judged.remove(&key), fenced.get(&f.name)) else {
+            let key = (k.to_string(), hash.to_string(), f.name.to_string());
+            let (Some(judgment), Some(fenced)) = (judged.remove(&key), fenced.get(f.name.as_str()))
+            else {
                 continue;
             };
             let written = program.spellings.written(&f.name).to_string();
@@ -491,11 +496,19 @@ impl Entry {
             if let Some(d) = program.spellings.decls.get(n) {
                 return Some(d.clone());
             }
-            let module = (program.functions.iter().map(|f| (&f.name, &f.module)))
-                .chain(program.type_decls.iter().map(|t| (&t.name, &t.module)))
-                .chain(program.globals.iter().map(|g| (&g.name, &g.module)))
-                .find(|(name, _)| *name == n)?
-                .1;
+            let module = (program
+                .functions
+                .iter()
+                .map(|f| (f.name.as_str(), &f.module)))
+            .chain(
+                program
+                    .type_decls
+                    .iter()
+                    .map(|t| (t.name.as_str(), &t.module)),
+            )
+            .chain(program.globals.iter().map(|g| (g.name.as_str(), &g.module)))
+            .find(|(name, _)| *name == n)?
+            .1;
             Some((n.to_string(), module.as_deref().unwrap_or(root).to_string()))
         };
         let mut homes = BTreeMap::new();

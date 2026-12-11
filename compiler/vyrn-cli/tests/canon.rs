@@ -255,7 +255,7 @@ fn rows_of(rel: &str) -> Found {
                     found.members.push(Member {
                         kind,
                         file: rel.to_string(),
-                        func: func.name.clone(),
+                        func: func.name.to_string(),
                         text: body.name.clone(),
                         keys,
                         nots,
@@ -282,7 +282,7 @@ fn rows_of(rel: &str) -> Found {
             found.members.push(Member {
                 kind: Kind::Condition,
                 file: rel.to_string(),
-                func: func.name.clone(),
+                func: func.name.to_string(),
                 text: format!("{} {site:?}", body.name),
                 keys,
                 nots,
