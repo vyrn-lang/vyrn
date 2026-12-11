@@ -185,8 +185,10 @@ examples/columns.vyrn	main	no, it calls `run`, which is not trap-free	no, its ef
 examples/compare.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/compare.vyrn	Eq$Money$eq	yes	no, `self` is Money, not an integer, Bool or a read array of one
 examples/compare.vyrn	Ord$Money$less	yes	no, `self` is Money, not an integer, Bool or a read array of one
+examples/compare.vyrn	Concat$Money$concat	yes	no, its effect set is alloc
 examples/compare.vyrn	Eq$Pair$eq	yes	no, `self` is Pair<Int64>, not an integer, Bool or a read array of one
 examples/compare.vyrn	above	yes	no, `a` is Money, not an integer, Bool or a read array of one
+examples/compare.vyrn	joined	yes	no, its effect set is alloc
 examples/compare.vyrn	same	yes	no, `a` is Money, not an integer, Bool or a read array of one
 examples/concurrent.vyrn	pause	yes	no, its effect set is alloc, write-output, waits
 examples/concurrent.vyrn	word	yes	no, its effect set is alloc, waits

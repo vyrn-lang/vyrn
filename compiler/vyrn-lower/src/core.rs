@@ -5823,10 +5823,10 @@ impl<'a> Builder<'a> {
         vyrn_frontend::types::deferred(&f.ty).cloned()
     }
 
-    /// How `op` on `lhs` calls an `Eq` or `Ord` member, as
-    /// `prelude::compared_by` says, where the type of `lhs` has the impl.
-    fn compared_by_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
-        let by @ (role, ..) = prelude::compared_by(op)?;
+    /// How `op` on `lhs` calls an `Eq`, `Ord` or `Concat` member, as
+    /// `prelude::operator_role` says, where the type of `lhs` has the impl.
+    fn operator_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
+        let by @ (role, ..) = prelude::operator_role(op)?;
         let impls = &self.program.impls;
         let (name, member) = (role.name(), role.member(0));
         (impls.any_of(name) && (self.ty_of(lhs)).is_ok_and(|t| impls.has_member(name, &t, member)))
@@ -6931,7 +6931,8 @@ impl<'a> Builder<'a> {
                             Type::Str
                         )
                     });
-                let compares = op.compare().is_some();
+                let by = self.operator_impl(*op, lhs);
+                let compares = op.compare().is_some() || by.is_some();
                 let a = if concat || compares || matches!(op, BinOp::Match) {
                     self.read_arg(lhs, out, "@concat", 0)?
                 } else {
@@ -6943,7 +6944,7 @@ impl<'a> Builder<'a> {
                     self.read_val(rhs, out)?
                 };
                 self.frame.drain -= 1;
-                if let Some((role, swap, negate)) = self.compared_by_impl(*op, lhs) {
+                if let Some((role, swap, negate)) = by {
                     let (x, y) = if swap { (b, a) } else { (a, b) };
                     let call = self.member_call(role.member(0), lhs, Some(role.name()), [x, y])?;
                     if !negate {

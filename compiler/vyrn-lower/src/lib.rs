@@ -795,11 +795,12 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
     }
 
     fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
-        // A comparison of a user type calls its `Eq` or `Ord` member, and
-        // `x.length` its `Length` member: no written call records either.
+        // An operator on a user type calls its `Eq`, `Ord` or `Concat`
+        // member, and `x.length` its `Length` member: no written call
+        // records either.
         let member = match e {
             Expr::Binary { op, lhs, .. } => {
-                vyrn_frontend::prelude::compared_by(*op).map(|(role, ..)| (role, lhs))
+                vyrn_frontend::prelude::operator_role(*op).map(|(role, ..)| (role, lhs))
             }
             Expr::Field { expr, field, .. } if field == vyrn_frontend::prelude::LENGTH => {
                 Some((vyrn_frontend::prelude::Role::Length, expr))

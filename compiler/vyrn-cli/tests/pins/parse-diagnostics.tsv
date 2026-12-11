@@ -256,7 +256,6 @@ compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn	1	9b6ddd8367340f9
 compiler/vyrn-cli/tests/check/a_refutable_let_that_binds_nothing_is_refused.vyrn	1	c3836f12984e0423	20	20	65634858c2c70e41
 compiler/vyrn-cli/tests/check/a_removal_through_a_place_is_legal_in_any_position.vyrn	0	cbf29ce484222325	20	17	8d011be26871d987
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_1.vyrn	0	cbf29ce484222325	20	14	1f05907f0b40d32b
-compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_2.vyrn	0	cbf29ce484222325	20	19	a5e9b4968fa7a333
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_3.vyrn	0	cbf29ce484222325	20	14	23ca679c51a6fa1c
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_4.vyrn	0	cbf29ce484222325	20	17	9864f6ebcbeae51c
 compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_6.vyrn	0	cbf29ce484222325	20	17	e2ff1eb60b137c50
@@ -1325,7 +1324,7 @@ examples/clockorder.vyrn	0	cbf29ce484222325	20	15	36ea6f2f4c8c9f73
 examples/closures2.vyrn	0	cbf29ce484222325	20	18	dd8fe71d5933e331
 examples/codecbytes.vyrn	0	cbf29ce484222325	20	17	b69a6b8dcb113e7a
 examples/columns.vyrn	0	cbf29ce484222325	20	15	00108fd4b652c469
-examples/compare.vyrn	0	cbf29ce484222325	20	19	c2b335a097821343
+examples/compare.vyrn	0	cbf29ce484222325	20	17	4f861162547ce06d
 examples/concurrent.vyrn	0	cbf29ce484222325	20	16	b99c1d8b23a4b64b
 examples/consume.vyrn	0	cbf29ce484222325	20	18	168cfbe7d3a32f43
 examples/consume_borrowed.vyrn	0	cbf29ce484222325	20	18	deb8c4e9c0ed7c13
@@ -1682,7 +1681,7 @@ std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arrays.vyrn	0	cbf29ce484222325	20	18	55a9c2a45825d9f9
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	18	7ca913af43022ffc
+std/builtins.vyrn	0	cbf29ce484222325	20	19	08ea9c9132c13888
 std/cli.vyrn	0	cbf29ce484222325	20	18	a66a9485652fa284
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247

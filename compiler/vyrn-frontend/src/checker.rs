@@ -4822,10 +4822,11 @@ impl<'a> Checker<'a> {
                 }
                 let lt = self.expr(lhs, scope, None, fn_ret)?;
                 let rt = self.expr(rhs, scope, None, fn_ret)?;
-                // A comparison of a user type calls its `Eq` or `Ord` member.
-                if let Some((role, ..)) = crate::prelude::compared_by(*op) {
+                // An operator on a user type calls its `Eq`, `Ord` or `Concat`
+                // member; `concat` answers the operands' type.
+                if let Some((role, ..)) = crate::prelude::operator_role(*op) {
                     if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
-                        return Ok(Type::Bool);
+                        return Ok(if role == Role::Concat { lt } else { Type::Bool });
                     }
                 }
                 let mut l = self.base(&lt);
@@ -5542,6 +5543,7 @@ impl<'a> Checker<'a> {
                 Add | Sub | Mul | Div | Rem if self.param_has_bound(t, Role::Num.name()) => {
                     Ok(Type::Param(t.clone()))
                 }
+                Add if self.param_has_bound(t, Role::Concat.name()) => Ok(Type::Param(t.clone())),
                 Lt | LtEq | Gt | GtEq if self.param_has_bound(t, Role::Ord.name()) => {
                     Ok(Type::Bool)
                 }

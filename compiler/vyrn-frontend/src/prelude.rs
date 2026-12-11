@@ -273,6 +273,7 @@ pub enum Role {
     Eq,
     Ord,
     Num,
+    Concat,
 }
 
 /// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
@@ -286,9 +287,10 @@ pub fn grants(held: &str, wanted: &str) -> bool {
 /// The protocol and the operands' order an operator on a user type calls,
 /// and whether the call's answer is negated: `a > b` is `less(b, a)` and
 /// `a <= b` is `!less(b, a)`. `None` for any other operator.
-pub fn compared_by(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
+pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
+        Add => (Role::Concat, false, false),
         Eq => (Role::Eq, false, false),
         NotEq => (Role::Eq, false, true),
         Lt => (Role::Ord, false, false),
@@ -2283,7 +2285,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Length",
                 "Eq",
                 "Ord",
-                "Num"
+                "Num",
+                "Concat"
             ]
         );
         let p = prelude();
@@ -2361,7 +2364,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num,
+            Ord, Num, Concat,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

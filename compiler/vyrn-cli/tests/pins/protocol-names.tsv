@@ -1,9 +1,9 @@
-crate	Owned	MustUse	Show	Hashable	Fallible	Copy	Index	IndexStore	Iterate	Length	Eq	Ord	Num
-vyrn-cli	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-codegen	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-frontend	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-genwasm	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-lower	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-lsp	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-play	0	0	0	0	0	0	0	0	0	0	0	0	0
-vyrn-syntax	0	0	0	0	1	0	0	0	0	0	0	0	0
+crate	Owned	MustUse	Show	Hashable	Fallible	Copy	Index	IndexStore	Iterate	Length	Eq	Ord	Num	Concat
+vyrn-cli	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-codegen	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-frontend	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-genwasm	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-lower	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-lsp	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-play	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+vyrn-syntax	0	0	0	0	1	0	0	0	0	0	0	0	0	0
