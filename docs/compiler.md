@@ -49,6 +49,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-lsp` | the language server, an adapter over `vyrn-frontend` | `vyrn-frontend`, `vyrn-lower`, `vyrn-genwasm` |
 | `vyrn-play` | the playground: the front end and the emitter compiled to `wasm32-unknown-unknown` | `vyrn-frontend`, `vyrn-codegen`, `vyrn-lower`, `vyrn-genwasm` without `host` |
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
+| `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -123,7 +124,13 @@ the playground serves an embedded `std/`. The loader:
   the module's interface entry (`loader::interface_parse`), its text with each
   top-level function that has a body and each `test` and `bench` block cut
   out to its newlines, a row per cut
-  function (its name, flags, type parameters and places), the method-form
+  function (its name, flags, type parameters and places) and per protocol
+  impl member, whose declaration stays for its impl to conform by and whose
+  body the parse skims (`loader::parse_reached` reaches it by the member's
+  name, and a method call on a local whose type the syntax names reaches
+  only that type's impl, `loader::Keys`; an impl of a protocol the language calls unspelled
+  (`prelude::plays_role`), or one that binds an associated type, is read
+  whole), the method-form
   names the module answers to and the names a given body spells, keyed by the
   module's key and its text hash, in the build's directory of the generator
   cache. Under `vyrn
@@ -468,6 +475,28 @@ the body the placer states. A module whose rows a load is
 writing, or whose generator import wrote the root, is written in that load
 (`loader::rows_writer`), so the runtime modules that inject each other write
 no cycle.
+
+## The logic kernel checks Lean 4's type theory
+
+`vyrn-logic` is the logic kernel, kept apart from "the kernel" above, which
+judges ownership. It checks terms of Lean 4's type theory: universes,
+dependent functions, `let`, inductive families (mutual and nested) with the
+recursors it derives, projections and structure eta, quotients, proof
+irrelevance, and `Nat` and `String` literals with Lean's arithmetic on
+literals. No other crate depends on it.
+
+Its trusted base is the crate: the term store (`expr.rs`), the level order
+(`level.rs`), inference and definitional equality (`tc.rs`), and inductive
+types and quotients (`inductive.rs`). The axioms are `propext`, `Quot.sound`
+and `Classical.choice`; `Env::add` refuses any other, `sorryAx` included.
+The literal arithmetic trusts that the constants named `Nat.add` and its
+siblings compute what their names say, as Lean's kernel does.
+
+`Env::add` checks one declaration and adds it, or adds nothing.
+`export::check` reads Lean's NDJSON export (format 3.1.0, `leanexport` of
+Lean 4.36.0) and adds each declaration; it compares each recursor the file
+carries with the one the kernel derived, and never takes one from the file.
+The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
 
 ## The emitter
 

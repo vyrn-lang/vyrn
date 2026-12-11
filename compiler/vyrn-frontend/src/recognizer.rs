@@ -211,14 +211,17 @@ pub(crate) fn file(tokens: &[Token], cx: Cx<'_>) -> Run {
 }
 
 /// Reads a function body, as [`parser::body`] asks, into its events and holes
-/// unless it holds a refusal. The refusals of its statements come first, in
+/// unless it holds a refusal. `scope` holds the type parameters the body sees
+/// and `ctors` the constructor parameters among them. The refusals of its statements come first, in
 /// the order they arose, and the body's own last.
 pub(crate) fn block(
     tokens: &[Token],
     cx: Cx<'_>,
     scope: &[&str],
+    ctors: &[&str],
 ) -> Result<(Vec<Event>, Vec<HoleRun>), Vec<Diagnostic>> {
     let mut r = Recognizer::over(tokens, cx, scope);
+    r.ctors.extend(ctors);
     let result = r._block();
     let mut errors = std::mem::take(&mut r.errors);
     if !matches!(result, Ok(true)) {
@@ -339,6 +342,10 @@ struct Recognizer<'t> {
     opened: (usize, usize),
     /// Whether the method running declared a capability result.
     projection: bool,
+    /// Whether the impl running is read whole: it binds an associated type,
+    /// which a member's parse resolves, or implements a protocol whose
+    /// members the language calls unspelled ([`crate::prelude::plays_role`]).
+    whole: bool,
     /// The contract running and its members so far.
     contract: &'t str,
     members: Vec<Member<'t>>,
@@ -388,6 +395,7 @@ impl<'t> Recognizer<'t> {
             method: "",
             opened: (0, 0),
             projection: false,
+            whole: false,
             contract: "",
             members: Vec::new(),
             saw_logging: false,
@@ -518,7 +526,8 @@ impl<'t> Recognizer<'t> {
     /// Skips the rule `hook` opens without reading it, where the run skims.
     fn skipped(&mut self, hook: Hook) -> Option<R> {
         let skip = match hook {
-            Hook::SkimBody => self.cx.skim,
+            // A projection is never flattened, so its body is read.
+            Hook::SkimBody => self.cx.skim && !self.projection && !self.whole,
             Hook::TestBody => self.cx.imported,
             Hook::OwnBody => self.cx.imported && self.only_intrinsics(),
             _ => false,
@@ -622,7 +631,11 @@ impl<'t> Recognizer<'t> {
                     self.refuse(at, |_| rule!(ImplAssocTypeClash, aname))?;
                 }
             }
-            Hook::IBind => self.bind(name(start.at + 1)),
+            Hook::IBind => {
+                self.whole = true;
+                self.bind(name(start.at + 1));
+            }
+            Hook::IProto => self.whole |= crate::prelude::plays_role(name(start.at)),
             Hook::CtorHole => self.ctors.extend(self.scope.last()),
             Hook::TypeName => {
                 let bound = self.scope.contains(&name(start.at));
@@ -1002,6 +1015,7 @@ impl<'t> Recognizer<'t> {
                 self.ctors.clear();
                 self.params = 0;
                 self.projection = false;
+                self.whole = false;
             }
             let c = self.catch();
             let answered = self.answered.len();

@@ -1,0 +1,14 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+
+fn pick(xs: modify Array<Int64>, i: Index<xs>) -> Int64 {
+    if xs[0] == 1 {
+        xs.pop()
+        return xs[i]
+    }
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let mut b: Array<Int64> = [1, 2, 3]
+    return pick(b, 2)
+}

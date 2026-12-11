@@ -8392,6 +8392,28 @@ fn why_proofs_names_the_source_of_each_premise() {
     }
 }
 
+/// A parameter's promise is a premise on its own: `pick` reads `xs[i]` with no
+/// constant in sight, and the walk removes both halves of the index check
+/// from the clause of `i: Index<xs>` alone.
+#[test]
+fn a_parameter_index_alone_proves_a_read() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_parameter_index_is_the_only_premise_of_a_read.vyrn");
+    let why = vyrn()
+        .args(["why", "--proofs"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let out = norm(&why.stdout);
+    let read = concat!(
+        "    8  index check: `i >= 0`\n",
+        "         i >= 0                   parameter clause of `i`\n",
+        "    8  index check: `i < xs.length`\n",
+        "         i < xs.length            parameter clause of `i`\n",
+    );
+    assert!(out.contains(read), "{out}");
+}
+
 /// `--uses` lists the removed checks that rest on a function's clauses, and
 /// refuses a name the program does not declare.
 #[test]

@@ -262,15 +262,17 @@ CFn = 'fn' ( '*' '(' (Alone / &('.' '.') '.' '.' / list CParam sep ',' until ')'
 CParam = Ident ':' Type
 
 // The host sets `methods` as a method that is no projection closes.
-Impl = 'impl' TypeBinder? ( &(ident 'for') proto:Ident 'for' ty:Type '{' -methods(Alone / many IItem until '}') '}'
+Impl = 'impl' TypeBinder? ( &(ident 'for') proto:IProto 'for' ty:Type '{' -methods(Alone / many IItem until '}') '}'
                           / ty:Type OwnBody )
+// The host reads whole the members of a protocol the language calls unspelled.
+IProto = Ident
 // The host skips this unread in a module it imports where every member is intrinsic.
 OwnBody = '{' (Alone / many OItem until '}') '}'
 IBind = IHead '=' Type
 IHead = 'type' Ident
 IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / IMethod )
 ILet = 'let' Ident ':' Type '=' Expr ';'?
-IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Block
+IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / OIntrinsic / OFn)
