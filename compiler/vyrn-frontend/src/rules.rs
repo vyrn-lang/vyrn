@@ -503,11 +503,9 @@ rules! {
         "extern fn `{name}` returns {ret}, which cannot cross the JS boundary \
         (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)";
     GlobalUnit { name } "cannot bind module state `{name}` to a Unit value";
-    TaskState { ty }
-        "`{ty}` may not be module state: a task has one owner, which joins or cancels it";
-    GlobalStream { name }
-        "module state `{name}` may not be a `Stream`: a stream's \
-        lifetime is a scope, and module state is never dropped";
+    ScopedState { ty }
+        "`{ty}` may not be module state: it holds a `Scoped` value, which stays in the \
+        scope that made it, and module state outlives every scope";
     InitMismatch { name, declared, vty }
         "`{name}` declared {declared} but initializer is {vty}";
     RegionEscape { name }
@@ -702,9 +700,6 @@ rules! {
         field-by-field copy would release it twice"
         fix "copy the parts you need; a type's own module may declare what a copy means \
         with `impl Copy`";
-    CopyStream {}
-        "`copy` cannot copy a Stream: a stream is a cursor over a \
-        producer, not a container. Collect it first (`collect`), then copy the array";
     CopyRecursive { name }
         "`copy` cannot copy `{name}`: it refers to itself, so a \
         structural copy has no bottom to stop at. Write a recursive function that \
@@ -948,9 +943,9 @@ rules! {
         fix "fork a function that takes no function value, or `await` the call here";
     ForkInRegion {}
         "`fork` cannot start a task inside a `region`: the task may outlive the region's arena";
-    ForkTaskResult { ty }
-        "`fork` cannot start a call that answers `{ty}`, which holds a task"
-        fix "join or cancel the inner task in the call, and return its result";
+    ForkScopedResult { ty }
+        "`fork` cannot start a call that answers `{ty}`, which holds a `Scoped` value"
+        fix "discharge the scoped value inside the call, and return what it gave";
     ForkNoWait { callee } "`fork` starts a call that waits, and `{callee}` does not wait";
     ForkModify { arg, callee, place }
         "`fork` hands its task every argument, and argument {arg} of `{callee}` is \
@@ -1414,13 +1409,7 @@ rules! {
     NeverDisposed { s, a, ty } "`{s}` is {a} `{ty}` and is never disposed";
     // A linear binding used after its disposal, at the binding.
     DisposedTwice { s, a, ty } "`{s}` is {a} `{ty}` and is disposed more than once";
-    // The note under either must-use row, by the row that obliges the type. A
-    // stream's release is pushed by its own lowering, so `drop` on one
-    // reclaims nothing; a declared type has no `close` and is not iterable
-    // unless it says so.
-    OwedStream { s }
-        "a stream must be consumed with `for .. in`, passed to a `consume` parameter, \
-        forwarded by returning it, or released with `close({s})`, on every path";
+    // The note under either must-use row, by the row that obliges the type.
     OwedDeclared { ty, s }
         "`{ty}` declares `impl MustUse`, so a value of it must be handed on by name on every \
         path: passed to a `consume` parameter, forwarded by returning it, or released with \

@@ -88,17 +88,16 @@ impl DropKind {
     }
 }
 
-/// Which row gives a type its must-use obligation. The rows differ in how the
-/// obligation is discharged, so a diagnostic offers a different menu for each.
+/// The `impl MustUse` row that gives a type its must-use obligation: handed
+/// on by name, or released with `drop t`, which runs the type's release.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Linear {
-    /// A `Stream<T>`: consumed with `for ... in`, returned, or `close(s)`d.
-    /// `drop s` reclaims nothing: [`Owned::release_kind`] answers `None` for it.
-    Stream,
-    /// An `impl MustUse for T` row: handed on by name, or released with
-    /// `drop t`. Carries the type key that declared the row, which differs from
-    /// the type asked about for `Array<Txn>`.
-    Declared(String),
+pub struct Linear {
+    /// The type key that declared the row, which differs from the type asked
+    /// about for `Array<Txn>`.
+    pub by: std::borrow::Cow<'static, str>,
+    /// Whether `by` has a copy: a type with a release and no `impl Copy` has
+    /// none, as `Stream` has none.
+    pub copies: bool,
 }
 
 /// One `let` binding and what happens to its value, for the editor's memory

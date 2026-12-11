@@ -1,0 +1,6 @@
+type Lease = { id: Int64 }
+impl Scoped for Lease {}
+let held: Array<Lease> = []
+fn main() -> Int64 {
+    return 0
+}

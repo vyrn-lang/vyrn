@@ -1,0 +1,1 @@
+a_user_scoped_type_in_module_state_is_refused.vyrn:3:0: `Array<Lease>` may not be module state: it holds a `Scoped` value, which stays in the scope that made it, and module state outlives every scope

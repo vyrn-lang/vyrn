@@ -1,6 +1,6 @@
 stream_combinator_abandoned.vyrn:19:9: `mapped` is a `Stream<Int64>` and is never disposed
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(mapped)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop mapped`
 stream_combinator_abandoned.vyrn:22:9: `chained` is a `Stream<Int64>` and is never disposed
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(chained)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop chained`
 stream_combinator_abandoned.vyrn:25:9: `twice` is a `Stream<Int64>` and is disposed more than once
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(twice)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop twice`
