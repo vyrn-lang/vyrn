@@ -1,0 +1,136 @@
+//! Benchmark B1 of the proofs design, in its logic form: the sum of the first
+//! `n` odd numbers is `n * n`, over std/logic's `Nat`, by induction, `simp`
+//! and `ring`. The kernel adds the theorem only if the term checks.
+
+use std::io::BufReader;
+use std::path::PathBuf;
+use vyrn_logic::{export, Decl, Env, ExprId, Hint};
+use vyrn_prove::{prove, Case, Tactic, Term, Unsolved};
+
+fn env() -> Env {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vyrn-logic/logic/prove.ndjson");
+    let mut env = Env::default();
+    let input = std::fs::File::open(path).expect("the export");
+    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    env
+}
+
+/// `std.logic.Nat.<op>` applied to `args`.
+fn op(env: &mut Env, op: &str, args: &[ExprId]) -> ExprId {
+    let s = &mut env.store;
+    let n = s.name(&format!("std.logic.Nat.{op}"));
+    let c = s.cnst(n, &[]);
+    s.apps(c, args)
+}
+
+fn lit(env: &mut Env, n: u64) -> ExprId {
+    let l = env.store.nat_lit(n.into());
+    op(env, "ofNat", &[l])
+}
+
+/// Adds `oddSum` as the elaborator writes a structural function: the
+/// recursor applied to the argument.
+fn add_odd_sum(env: &mut Env) -> ExprId {
+    let s = &mut env.store;
+    let nat = s.name("std.logic.Nat");
+    let nat = s.cnst(nat, &[]);
+    let one = s.succ(s.zero());
+    let rec = s.name("std.logic.Nat.rec");
+    let rec = s.cnst(rec, &[one]);
+    let motive = s.lam(nat, nat);
+    let (k, ih) = (s.bvar(1), s.bvar(0));
+    let two = lit(env, 2);
+    let one_ = lit(env, 1);
+    let twice = op(env, "mul", &[two, k]);
+    let sum = op(env, "add", &[ih, twice]);
+    let step = op(env, "add", &[sum, one_]);
+    let s = &mut env.store;
+    let step = s.lam(nat, step);
+    let step = s.lam(nat, step);
+    let zero = lit(env, 0);
+    let s = &mut env.store;
+    let n = s.bvar(0);
+    let body = s.apps(rec, &[motive, zero, step, n]);
+    let value = s.lam(nat, body);
+    let ty = s.pi(nat, nat);
+    let name = s.name("oddSum");
+    env.add(Decl::Def {
+        name,
+        params: Vec::new(),
+        ty,
+        value,
+        hint: Hint::Regular(0),
+    })
+    .expect("the kernel accepts oddSum");
+    env.store.cnst(name, &[])
+}
+
+/// `forall n, oddSum n = rhs n`, with `n` as `BVar(0)` in `rhs`.
+fn statement(env: &mut Env, odd: ExprId, rhs: impl Fn(&mut Env, ExprId) -> ExprId) -> ExprId {
+    let n = env.store.bvar(0);
+    let r = rhs(env, n);
+    let s = &mut env.store;
+    let nat = s.name("std.logic.Nat");
+    let nat = s.cnst(nat, &[]);
+    let one = s.succ(s.zero());
+    let eq = s.name("Eq");
+    let eq = s.cnst(eq, &[one]);
+    let l = s.app(odd, n);
+    let body = s.apps(eq, &[nat, l, r]);
+    s.pi(nat, body)
+}
+
+fn script() -> Vec<Tactic> {
+    let name = |n: &str| Term::Name(n.into());
+    vec![
+        Tactic::Intro(vec!["n".into()]),
+        Tactic::Induction(
+            "n".into(),
+            vec![
+                Case {
+                    ctor: "Zero".into(),
+                    names: vec![],
+                    tactics: vec![Tactic::Simp(vec![name("oddSum")])],
+                },
+                Case {
+                    ctor: "Succ".into(),
+                    names: vec!["k".into(), "ih".into()],
+                    tactics: vec![Tactic::Simp(vec![name("oddSum"), name("ih")]), Tactic::Ring],
+                },
+            ],
+        ),
+    ]
+}
+
+#[test]
+fn the_kernel_accepts_the_proof_of_odd_sum_square() {
+    let mut env = env();
+    let odd = add_odd_sum(&mut env);
+    let ty = statement(&mut env, odd, |env, n| op(env, "mul", &[n, n]));
+    let proof = prove(&mut env, ty, &script()).expect("the script closes every goal");
+    let name = env.store.name("oddSumSquare");
+    let theorem = Decl::Theorem {
+        name,
+        params: Vec::new(),
+        ty,
+        value: proof,
+    };
+    assert_eq!(env.add(theorem), Ok(()));
+}
+
+#[test]
+fn a_false_statement_leaves_the_zero_case_open() {
+    let mut env = env();
+    let odd = add_odd_sum(&mut env);
+    let ty = statement(&mut env, odd, |env, n| {
+        let sq = op(env, "mul", &[n, n]);
+        let one = lit(env, 1);
+        op(env, "add", &[sq, one])
+    });
+    let Err(Unsolved { goal, reason }) = prove(&mut env, ty, &script()) else {
+        panic!("a false statement has no proof");
+    };
+    assert_eq!(reason, "no tactic closes the goal");
+    assert!(goal.contains("std.logic.Nat.Zero"), "{goal}");
+}
