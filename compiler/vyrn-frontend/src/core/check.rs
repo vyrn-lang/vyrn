@@ -87,6 +87,21 @@ pub enum Raises {
     /// where a turn ends, which [`Guard::Clause`] carries with the invariant as
     /// its `says`. No build runs it: a program that keeps one is refused.
     Invariant { line: usize, entry: bool },
+    /// The promise of the `let` of `binding` on `line` after a write of
+    /// `write`, another name it reads, while `binding` is read later, which
+    /// [`Guard::Clause`] carries. No build runs it: a program that keeps one
+    /// is refused, because the check would sit on a value the write did not
+    /// touch.
+    Depends {
+        line: usize,
+        binding: crate::core::Name,
+        write: crate::core::Name,
+    },
+    /// The rule of a record whose field has a value type over another field
+    /// ([`crate::ast::TypeDecl::proved`]) of the name `record`, which
+    /// [`Guard::Rule`] carries. No build runs it: a program that keeps one is
+    /// refused.
+    Fields { record: crate::core::Name },
 }
 
 impl Raises {
@@ -100,7 +115,21 @@ impl Raises {
             Raises::Let => "where-let",
             Raises::Invariant { .. } => "invariant",
             Raises::Measure { .. } => "measure",
+            Raises::Depends { .. } => "depends",
+            Raises::Fields { .. } => "fields",
         }
+    }
+
+    /// Whether the row is a proof: no build runs it, and a program that keeps
+    /// one is refused.
+    pub fn proof(self) -> bool {
+        matches!(
+            self,
+            Raises::Invariant { .. }
+                | Raises::Measure { .. }
+                | Raises::Depends { .. }
+                | Raises::Fields { .. }
+        )
     }
 }
 
@@ -417,6 +446,13 @@ impl Atom {
         })
     }
 
+    /// Whether an operand of the atom reads the name `n`.
+    pub fn reads(&self, n: Name) -> bool {
+        [&self.l, &self.r]
+            .iter()
+            .any(|s| s.terms().any(|(_, o)| o.of == Val::Name(n)))
+    }
+
     fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Atom> {
         Some(Atom {
             l: self.l.map(by)?,
@@ -429,9 +465,10 @@ impl Atom {
 
 /// The comparisons the `where` clause of each parameter of `f` states, by
 /// parameter index, over `Val::Name(Name(k))` for parameter `k`
-/// ([`Atom::with`]). The clause holds for the whole call: it reads only
-/// `read` parameters, which the body cannot assign and no write reaches
-/// while the call runs. The error is the parameter and the rule the checker
+/// ([`Atom::with`]). The clause holds where the call starts. It reads
+/// `read` parameters, which no write reaches while the call runs, and
+/// earlier `modify` ones, after whose writes the body proves it again while
+/// the parameter is read later ([`Raises::Depends`]). The error is the parameter and the rule the checker
 /// refuses the first bad clause with.
 pub fn clauses<'f>(
     f: &'f Function,
@@ -483,9 +520,40 @@ pub fn value_atoms(
         name: "value",
         ty: &Type::Int,
         bounds: None,
+        names: &[],
     };
     let mut atoms = Vec::new();
     conjuncts(of, e, decls, &mut atoms, &mut Rest::of(orders))?;
+    Ok(atoms)
+}
+
+/// The comparisons the rule of the record declaration `d` states, over
+/// `Val::Name(Name(0))` for the record and its fields as parts
+/// ([`Atom::with`]). The error is the rule a part outside the comparisons
+/// the clause of a record parameter states is refused by.
+pub fn record_atoms(
+    d: &TypeDecl,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Vec<Atom>, crate::rules::Rule> {
+    let (Type::Record(fields), Some(e)) = (&d.base, &d.predicate) else {
+        return Ok(Vec::new());
+    };
+    let mut e = e.clone();
+    crate::project::walk_bare(&mut e, &mut |e| match e {
+        Expr::Var { name, line, .. } if fields.iter().any(|f| f.name == *name) => {
+            *e = Expr::field(Expr::var("value", *line), name.as_str(), *line);
+        }
+        _ => {}
+    });
+    let of = Of::Let {
+        name: "value",
+        ty: &d.base,
+        bounds: None,
+        names: &[],
+    };
+    let mut atoms = Vec::new();
+    conjuncts(of, &e, decls, &mut atoms, &mut Rest::of(orders))?;
     Ok(atoms)
 }
 
@@ -533,15 +601,19 @@ pub struct Requirement {
     pub fact: Fact,
 }
 
-/// A `let`'s `where` clause: a promise about the binding that every write
-/// of it keeps. Its comparisons are checked after each write unless proven;
-/// its facts are never checked at run time, and the fact judgment refuses a
-/// write that may break one.
+/// A `let`'s `where` clause: a promise about the binding, and about the
+/// names in scope it reads, that every write of them keeps. Its comparisons
+/// are checked after each write of the binding unless proven, and proven
+/// after each write of another name it reads while the binding is read
+/// later; its facts are never checked at run time, and the fact judgment
+/// refuses a write that may break one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Promise {
     /// The `let`'s line.
     pub line: usize,
-    /// The comparisons, over `Val::Name(Name(0))` for `value` ([`Atom::with`]).
+    /// The comparisons, over `Val::Name(Name(0))` for `value` and
+    /// `Val::Name(Name(j))` for the name `names[j - 1]` of [`Promise::of`]
+    /// ([`Atom::with`]).
     pub atoms: Vec<Atom>,
     pub facts: Vec<Fact>,
     /// The opaque atoms, over the names `atoms` reads.
@@ -552,11 +624,13 @@ pub struct Promise {
 
 impl Promise {
     /// The promise of the `let` `s`, in a body whose type parameters `bounds`
-    /// bounds; `None` for a `let` without a clause. The error is the line and
-    /// the rule the checker refuses the clause with.
+    /// bounds and whose local names in scope before `s` that the clause reads
+    /// are `names`; `None` for a `let` without a clause. The error is the
+    /// line and the rule the checker refuses the clause with.
     pub fn of(
         s: &Stmt,
         bounds: Option<&Bounds>,
+        names: &[(String, Type)],
         decls: &dyn Decls,
         orders: &crate::order::Names,
     ) -> Result<Option<Promise>, (usize, crate::rules::Rule)> {
@@ -570,7 +644,12 @@ impl Promise {
         else {
             return Ok(None);
         };
-        let of = Of::Let { name, ty, bounds };
+        let of = Of::Let {
+            name,
+            ty,
+            bounds,
+            names,
+        };
         let (mut atoms, mut rest) = (Vec::new(), Rest::of(orders));
         conjuncts(of, e, decls, &mut atoms, &mut rest).map_err(|r| (*line, r))?;
         let facts = facts(of, e, decls, orders).map_err(|r| (*line, r))?;
@@ -581,6 +660,32 @@ impl Promise {
             opaque: rest.opaque,
             says: crate::trap::let_clause(name).into(),
         }))
+    }
+
+    /// Whether a comparison reads a name other than `binding`, the promise's
+    /// own: whether a write of another name re-proves it ([`Raises::Depends`]).
+    pub fn reaches(&self, binding: crate::core::Name) -> bool {
+        let other = |(_, o): &(i64, Operand)| matches!(o.of, Val::Name(m) if m != binding);
+        (self.atoms.iter()).any(|a| a.l.terms().chain(a.r.terms()).any(other))
+    }
+
+    /// The promise with each name replaced as [`Atom::with`] replaces it;
+    /// `None` when `by` has none.
+    pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Promise> {
+        let atoms = (self.atoms.iter().map(|a| a.with(by))).collect::<Option<_>>()?;
+        let opaque = (self.opaque.iter())
+            .map(|s| {
+                Some(Stated {
+                    atom: s.atom.with(by)?,
+                    ..s.clone()
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(Promise {
+            atoms,
+            opaque,
+            ..self.clone()
+        })
     }
 }
 
@@ -1386,7 +1491,7 @@ impl Ensures {
 /// `Name(k)`; the result's of `f`, whose `value` is `Name(0)` and whose
 /// parameter `k` is `Name(k + 1)`; or the `let` of `name`'s, of type `ty`,
 /// in a body whose type parameters `bounds` bounds, whose `value` is
-/// `Name(0)`; or the invariant of the `while` on `line`, whose names are
+/// `Name(0)` and whose `names[j]` is `Name(j + 1)`; or the invariant of the `while` on `line`, whose names are
 /// `Name(j)` for `names[j]`.
 #[derive(Clone, Copy)]
 enum Of<'f> {
@@ -1396,6 +1501,7 @@ enum Of<'f> {
         name: &'f str,
         ty: &'f Type,
         bounds: Option<&'f Bounds>,
+        names: &'f [(String, Type)],
     },
     Loop {
         line: usize,
@@ -2134,14 +2240,24 @@ fn scalar_conjuncts(e: &Expr, ty: &Type, out: &mut Vec<Atom>) -> bool {
 /// The name `name` names in the clause `of`, inside `old(..)` where `old`,
 /// as [`Of`] numbers it, and its declared type. `value` is the clause's own
 /// subject. A parameter clause may name an earlier `read` parameter, a
-/// result clause any `read` or `modify` parameter, a `let` clause nothing
-/// else, and an invariant a name in scope.
+/// result clause any `read` or `modify` parameter, and a `let` clause or an
+/// invariant a local name in scope.
 fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), crate::rules::Rule> {
     let (f, before, shift) = match of {
         Of::Result(_) if name == "value" && old => return Err(of.form()),
         Of::Param(_, k) if name == "value" => return Ok((k, of.subject())),
         Of::Result(_) | Of::Let { .. } if name == "value" => return Ok((0, of.subject())),
-        Of::Let { name: binding, .. } => return Err(rule!(LetClauseName, binding, name)),
+        Of::Let {
+            name: binding,
+            names,
+            ..
+        } => {
+            let at = names.iter().position(|(n, _)| n == name);
+            return match at {
+                Some(j) => Ok((j + 1, &names[j].1)),
+                None => Err(rule!(LetClauseName, binding, name)),
+            };
+        }
         Of::Loop { line, names } => {
             let at = names.iter().position(|(n, _)| n == name);
             return match at {
@@ -2168,6 +2284,11 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
         (Some(j), Of::Result(_))
             if f.is_intrinsic && f.params[j].capability == Capability::Consume =>
         {
+            Ok((j + shift, &f.params[j].ty))
+        }
+        // The body proves the clause again after each write of the
+        // `modify` parameter while the clause's own is read later.
+        (Some(j), Of::Param(..)) if f.params[j].capability == Capability::Modify => {
             Ok((j + shift, &f.params[j].ty))
         }
         (Some(j), _) if f.params[j].capability != Capability::Read => {

@@ -362,10 +362,11 @@ pub fn synthesize(
             }
         }
         out.push(TypeDecl {
+            proved: false,
             name,
             exported,
             export_to: Vec::new(),
-            module: Some(module.to_string()),
+            module: Some(module.into()),
             doc: doc_of(schema),
             type_params: Vec::new(),
             // `convert` gives a variant list only for an `enum` or a `oneOf`.
@@ -380,7 +381,7 @@ pub fn synthesize(
         // The `Parent.field` helpers for constrained inline fields and elements.
         for mut d in nested {
             if done.insert(d.name.clone()) {
-                d.module = Some(module.to_string());
+                d.module = Some(module.into());
                 out.push(d);
             }
         }
@@ -651,6 +652,7 @@ fn convert(
                 // Constrained elements become a synthetic validated type, so every element
                 // validates at its boundaries.
                 nested.push(TypeDecl {
+                    proved: false,
                     name: format!("{name}.item"),
                     exported: false,
                     export_to: Vec::new(),
@@ -687,6 +689,7 @@ fn convert(
                 let inner = if pred.is_some() {
                     // Constrained values become a synthetic validated type, as array items do.
                     nested.push(TypeDecl {
+                        proved: false,
                         name: format!("{name}.value"),
                         exported: false,
                         export_to: Vec::new(),
@@ -757,6 +760,7 @@ fn convert(
                 }
                 let fty = if fpred.is_some() || matches!(fty, Type::Record(_)) {
                     nested.push(TypeDecl {
+                        proved: false,
                         name: sub_name.clone(),
                         exported: false,
                         export_to: Vec::new(),
@@ -897,6 +901,7 @@ fn convert_payload_type(
     refs.append(&mut r);
     if ppred.is_some() || matches!(pty, Type::Record(_)) {
         nested.push(TypeDecl {
+            proved: false,
             name: sub_name.to_string(),
             exported: false,
             export_to: Vec::new(),

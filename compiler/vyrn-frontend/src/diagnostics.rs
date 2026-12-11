@@ -117,7 +117,10 @@ impl Diagnostic {
     /// diagnostic's module. A diagnostic without a rule keeps its message.
     pub fn speak(&mut self, spellings: &crate::ast::Spellings) {
         if let Some(rule) = &self.rule {
-            self.message = menu(rule.render_in(&spellings.speech(&self.file)), &self.more);
+            self.message = menu(
+                rule.render_in(&spellings.speech(self.file.as_deref())),
+                &self.more,
+            );
         }
     }
 
@@ -129,7 +132,8 @@ impl Diagnostic {
     }
 
     /// Places the diagnostic in `file`; `None` means the root module.
-    pub fn in_file(self, file: Option<String>) -> Self {
+    pub fn in_file(self, file: Option<impl Into<String>>) -> Self {
+        let file = file.map(Into::into);
         Diagnostic { file, ..self }
     }
 

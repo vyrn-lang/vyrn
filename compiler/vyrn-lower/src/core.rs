@@ -37,7 +37,7 @@ use crate::fact_flow::Built;
 use crate::kernel::{MissingKind, Root};
 use crate::world::{Fns, Stated};
 use crate::{Instance, NodeTypes, OutsideBody, World};
-use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
+use vyrn_frontend::core::check::{Atom, Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
     Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, Rhs, Said,
@@ -666,7 +666,7 @@ enum Source<'s, 'a> {
     /// `facts` holds every root's; a refusal belongs to the root it is in.
     Expr {
         facts: &'s NodeTypes<'a>,
-        file: Option<String>,
+        file: Option<vyrn_frontend::ast::Name>,
         binds: Option<&'s [(String, Type)]>,
         e: &'a Expr,
     },
@@ -1341,23 +1341,22 @@ fn seeded<'a>(
                 b.body.names[n.index()].borrow_kind = param_borrow(p.capability, &p.name, false);
                 b.body.names[n.index()].mutable = p.capability == Capability::Modify;
                 b.body.names[n.index()].binder = Spelled::binder(p.line, p.col, &p.name);
-                b.frame.scope.push((p.name.clone(), n));
+                b.frame.scope.push((p.name.to_string(), n));
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
             // A const parameter an instance leaves open is an `Int64` the
             // caller does not pass: a parameter after the written ones, so a
             // generic body is judged over every constant.
-            // A refined kind's clause holds of the constant. A body never
-            // reads a variant constant, so it takes no parameter.
+            // A refined kind's clause holds of the constant.
             let mut refined = Vec::new();
-            let read = |tp: &&vyrn_frontend::ast::TypeParam| {
-                !matches!(tp.kind, Kind::Type | Kind::Enum | Kind::Ctor)
-            };
-            for tp in f.type_params.iter().filter(read) {
+            for tp in
+                (f.type_params.iter()).filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor))
+            {
                 if !b.consts.contains_key(&tp.name) {
-                    let ty = match tp.kind {
-                        Kind::Bool => Type::Bool,
+                    let ty = match (&tp.kind, &tp.refined) {
+                        (Kind::Bool, _) => Type::Bool,
+                        (Kind::Enum, Some(e)) => Type::Named(e.clone()),
                         _ => Type::Int,
                     };
                     let n = b.name(&tp.name, ty, false, f.line);
@@ -1378,11 +1377,50 @@ fn seeded<'a>(
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
             let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
                 .unwrap_or_default();
+            // A clause over a `modify` parameter holds where the call starts,
+            // and the body keeps it as a promise of its own parameter.
+            let modified = |a: &Atom| {
+                let modify = |j: &usize| f.params[*j].capability == Capability::Modify;
+                (0..f.params.len())
+                    .filter(modify)
+                    .any(|j| a.reads(Name(j as u32)))
+            };
+            let kept: Vec<(Name, Promise)> = (atoms.iter())
+                .filter(|(_, atoms)| atoms.iter().any(modified))
+                .map(|(k, atoms)| {
+                    let promise = Promise {
+                        line: f.params[*k].line,
+                        atoms: atoms.iter().filter_map(|a| a.with(&param)).collect(),
+                        facts: Vec::new(),
+                        opaque: Vec::new(),
+                        says: vyrn_frontend::trap::clause(&f.name, &f.params[*k].name).into(),
+                    };
+                    (params[*k], promise)
+                })
+                .collect();
+            // A record whose rule no build checks holds it wherever a body
+            // receives one: each literal proved it.
+            let ruled = (params.iter()).flat_map(|n| {
+                let ty = &b.body.names[n.index()].ty;
+                let d = match ty {
+                    Type::Named(t) => b.proto.types().get(t).filter(|d| d.proved),
+                    _ => None,
+                };
+                let atoms = d.and_then(|d| {
+                    vyrn_frontend::core::check::record_atoms(d, b.proto.types(), &program.orders)
+                        .ok()
+                });
+                let at = |_: usize| Some(Val::Name(*n));
+                atoms.into_iter().flatten().filter_map(move |a| a.with(&at))
+            });
+            let ruled: Vec<Atom> = ruled.collect();
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
                 .chain(refined)
+                .chain(ruled)
                 .collect();
+            b.body.promises.extend(kept);
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
             if f.ret_clause.is_some() {
@@ -1552,7 +1590,7 @@ struct Builder<'a> {
     solved: &'a HashMap<NodeId, Vec<(String, Bound)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
-    consts: HashMap<String, Lit>,
+    consts: HashMap<String, Bound>,
     /// The instance's constructor parameters, by name, each with the
     /// constructor it is: `F.wrap(x)` calls that constructor's impl member.
     ctors: HashMap<String, vyrn_frontend::types::Ctor>,
@@ -1718,7 +1756,7 @@ impl<'a> Builder<'a> {
         {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
-        let sp = program.spellings.speech(&file);
+        let sp = program.spellings.speech(file.as_deref());
         let none = HashMap::new();
         let (refused, mistyped) = (
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
@@ -1726,11 +1764,13 @@ impl<'a> Builder<'a> {
         );
         let consts = match source {
             Source::Instance(inst) => (inst.subst.iter())
-                .filter_map(|(p, a)| match a {
-                    Bound::Const(n) => Some((p.clone(), Lit::Int(n.constant()?.try_into().ok()?))),
-                    Bound::Bool(b) => Some((p.clone(), Lit::Bool(*b))),
-                    _ => None,
+                // A shared constant stays open: the body binds it.
+                .filter(|(_, a)| match a {
+                    Bound::Type(_) | Bound::Ctor(_) => false,
+                    Bound::Const(n) => n.constant().is_some(),
+                    Bound::Bool(_) | Bound::Variant(..) => true,
                 })
+                .map(|(p, a)| (p.clone(), a.clone()))
                 .collect(),
             _ => HashMap::new(),
         };
@@ -2693,22 +2733,26 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The invariant `e` of the `while` on `line` with body `body`, over the
-    /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
-        let mut spelled = Vec::new();
+    /// The names in scope that the clause `e` reads, each once, in the order
+    /// `e` first reads them.
+    fn clause_names(&self, e: &Expr) -> Vec<(String, Name)> {
+        let mut names: Vec<(String, Name)> = Vec::new();
         vyrn_frontend::ast::each_expr_in(e, &mut |x| {
             if let Expr::Var { name, .. } = x {
-                spelled.extend(self.lookup(name).map(|n| (name.clone(), n)));
+                let n = self
+                    .lookup(name)
+                    .filter(|_| names.iter().all(|(m, _)| m != name));
+                names.extend(n.map(|n| (name.clone(), n)));
             }
             true
         });
-        let mut names: Vec<(String, Name)> = Vec::new();
-        for (s, n) in spelled {
-            if names.iter().all(|(m, _)| *m != s) {
-                names.push((s, n));
-            }
-        }
+        names
+    }
+
+    /// The invariant `e` of the `while` on `line` with body `body`, over the
+    /// names in scope at the loop's head; `None` where the checker refused it.
+    fn invariant(&self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+        let names = self.clause_names(e);
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
@@ -3640,6 +3684,8 @@ impl<'a> Builder<'a> {
                 clause,
                 ..
             } => {
+                // The names the clause reads, before the binding shadows one.
+                let names = clause.as_ref().map_or(Vec::new(), |c| self.clause_names(c));
                 self.bind_let(
                     Some(s),
                     name,
@@ -3651,8 +3697,16 @@ impl<'a> Builder<'a> {
                 )?;
                 // A clause the checker refused states nothing.
                 if let (Some(_), Some(n)) = (clause, self.lookup(name)) {
+                    let typed: Vec<(String, Type)> = (names.iter())
+                        .map(|(s, m)| (s.clone(), self.body.names[m.index()].ty.clone()))
+                        .collect();
                     let (decls, orders) = (self.proto.types(), &self.program.orders);
-                    if let Ok(Some(p)) = Promise::of(s, self.bounds, decls, orders) {
+                    let at = |j: usize| match j {
+                        0 => Some(Val::Name(n)),
+                        j => names.get(j - 1).map(|(_, m)| Val::Name(*m)),
+                    };
+                    let promise = Promise::of(s, self.bounds, &typed, decls, orders);
+                    if let Some(p) = promise.ok().flatten().and_then(|p| p.with(&at)) {
                         self.body.promises.push((n, p));
                     }
                 }
@@ -4892,11 +4946,15 @@ impl<'a> Builder<'a> {
         let Expr::Var { name, .. } = e else {
             return None;
         };
-        let c = self
+        match self
             .consts
             .get(name)
-            .filter(|_| self.lookup(name).is_none())?;
-        Some(c.clone())
+            .filter(|_| self.lookup(name).is_none())?
+        {
+            Bound::Const(n) => Some(Lit::Int(n.constant()?.try_into().ok()?)),
+            Bound::Bool(b) => Some(Lit::Bool(*b)),
+            _ => None,
+        }
     }
 
     fn answers(&self, name: &str) -> bool {
@@ -5124,7 +5182,7 @@ impl<'a> Builder<'a> {
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
                 Some((_, size, _)) => {
-                    let solved = self.impl_args(&size, vec![Some(Cow::Borrowed(ity))], None);
+                    let solved = self.impl_args(&size, [Some(Cow::Borrowed(ity))], None);
                     Rhs::Call {
                         kind: (self.fn_id(&size).filter(|_| solved.is_some()))
                             .map_or(Callee::Method, Callee::Fn),
@@ -5181,13 +5239,16 @@ impl<'a> Builder<'a> {
     /// solved against the receiver. Empty for a function with none; `None`
     /// where the program declares no `f` or the receiver leaves a parameter
     /// unsolved.
-    fn impl_args(
+    fn impl_args<'t>(
         &self,
         f: &str,
-        args: Vec<Option<Cow<'_, Type>>>,
+        args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
         ret: Option<&Type>,
     ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
+        if g.type_params.is_empty() {
+            return Some(Vec::new());
+        }
         let subst = crate::member_args(g, args, ret);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
@@ -6077,6 +6138,11 @@ impl<'a> Builder<'a> {
                 Some(n) => {
                     self.spell_take(e, n);
                     Ok(Val::Name(n))
+                }
+                // A variant const parameter reads as its instance's variant.
+                None if let Some(Bound::Variant(_, v)) = self.consts.get(name) => {
+                    let (v, ty) = (v.clone(), self.ty_of(e)?.into_owned());
+                    self.nullary(&v, ty, *line, out)
                 }
                 // A nullary constructor (`None`, a fieldless variant) parses
                 // as a bare name. Like a literal, it owns and borrows nothing.
@@ -7167,8 +7233,20 @@ impl<'a> Builder<'a> {
                                 *a = t;
                             }
                         }
-                        let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
-                        passed.extend(hidden.into_iter().map(lit));
+                        // A constant, or the caller's shared parameter the body binds.
+                        for h in hidden {
+                            let v = match (h.constant(), h.as_param()) {
+                                (Some(c), _) => Val::Lit(Lit::Int(c as i64)),
+                                (None, Some(p)) => match self.lookup(p) {
+                                    Some(n) => Val::Name(n),
+                                    None => {
+                                        return gap_d("an open constant no name binds", p, *line)
+                                    }
+                                },
+                                (None, None) => return gap("an open constant", *line),
+                            };
+                            passed.push((Arg::Val(v), Capability::Read));
+                        }
                     }
                     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
@@ -7566,7 +7644,7 @@ impl<'a> Builder<'a> {
             held,
             Rhs::Call {
                 solved: self
-                    .impl_args(&is_success_name, vec![Some(Cow::Borrowed(&ity))], None)
+                    .impl_args(&is_success_name, [Some(Cow::Borrowed(&ity))], None)
                     .unwrap_or_default(),
                 callee: is_success_name,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -7595,7 +7673,7 @@ impl<'a> Builder<'a> {
         ok.push(St::Let(
             t,
             Rhs::Call {
-                solved: (self.impl_args(&success, vec![Some(Cow::Borrowed(&ity))], None))
+                solved: (self.impl_args(&success, [Some(Cow::Borrowed(&ity))], None))
                     .unwrap_or_default(),
                 callee: success,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -8047,10 +8125,7 @@ impl<'a> Builder<'a> {
             (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
             _ => Vec::new(),
         };
-        let param_tys: Vec<Type> = match (callee_fn, dest) {
-            (Some(id), _) => (self.program.functions[id.index()].params.iter())
-                .map(|p| p.ty.clone())
-                .collect(),
+        let payload: Vec<Type> = match (callee_fn, dest) {
             (None, Some(dest)) if kind == Callee::Ctor => {
                 let dest = self.ty_of(dest).ok();
                 let decls = self.proto.types();
@@ -8066,6 +8141,12 @@ impl<'a> Builder<'a> {
                 .unwrap_or_default()
             }
             _ => Vec::new(),
+        };
+        let program = self.program;
+        let params = callee_fn.map(|id| &program.functions[id.index()].params);
+        let param_ty = |k: usize| match params {
+            Some(ps) => ps.get(k).map(|p| &p.ty),
+            None => payload.get(k),
         };
         let mut targets = Vec::new();
         // A lambda target's captures and a stored value follow the call's own
@@ -8106,7 +8187,7 @@ impl<'a> Builder<'a> {
                 vs.push((Arg::Place(at.0), *cap));
                 continue;
             }
-            let proven = param_tys.get(k).and_then(|to| self.proven_crossing(a, to));
+            let proven = param_ty(k).and_then(|to| self.proven_crossing(a, to));
             let v = if let Some(to) = proven {
                 // A proven crossing is the constructor row, so no reader
                 // checks it again.
@@ -8127,7 +8208,7 @@ impl<'a> Builder<'a> {
                     self.take_place(a, out)?
                 } else {
                     let v = self.val(a, out)?;
-                    match param_tys.get(k) {
+                    match param_ty(k) {
                         Some(t) => self.fit(v, Some(t), line, out)?,
                         None => {
                             let slot = self.builtin_slot(name, args, k, &v);
@@ -8185,7 +8266,7 @@ impl<'a> Builder<'a> {
         let (callee, kind, solved) = match dispatched {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
             None if named.is_some() => {
-                let tys = args.iter().map(|a| self.ty_of(a).ok()).collect();
+                let tys = args.iter().map(|a| self.ty_of(a).ok());
                 let solved = self.impl_args(name, tys, ret.as_ref()).unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
@@ -8246,7 +8327,7 @@ impl<'a> Builder<'a> {
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
             .filter_map(|i| {
                 let f = vyrn_frontend::types::impl_method_name(&i.protocol, &key, name);
-                let tys = args.iter().map(|a| self.ty_of(a).ok()).collect();
+                let tys = args.iter().map(|a| self.ty_of(a).ok());
                 Some((f.clone(), self.impl_args(&f, tys, ret)?))
             })
             .collect();
@@ -8281,7 +8362,7 @@ impl<'a> Builder<'a> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
         let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
-        let solved = self.impl_args(&f, vec![Some(rty)], None)?;
+        let solved = self.impl_args(&f, [Some(rty)], None)?;
         Some((f, solved))
     }
 
@@ -8308,13 +8389,16 @@ impl<'a> Builder<'a> {
         let Some((_, f)) = self.declared(name) else {
             return Vec::new();
         };
+        if !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..))) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         for (p, a) in f.params.iter().zip(args) {
             if !matches!(p.ty, Type::Fn(..)) {
                 out.push(None);
                 continue;
             }
-            let value = Target::Value(p.name.clone());
+            let value = Target::Value(p.name.to_string());
             let t = match a {
                 // At a `consume` position the literal falls to the last arm:
                 // a value the kernel judges ([`NameInfo::closure_reads`]).
@@ -9182,21 +9266,32 @@ pub fn refuses() -> bool {
     !std::env::var("VYRN_NO_KERNEL").is_ok_and(|v| v == "1")
 }
 
-/// Whether a loop of `b` or of a lambda in it states a clause. It allocates
-/// nothing: it runs for every body the typed judgment judges.
-fn loop_clause(b: &Body) -> bool {
-    fn any(ss: &[St]) -> bool {
-        (ss.iter()).any(|s| {
-            matches!(
-                s,
-                St::Loop {
-                    invariant: Some(_),
-                    ..
-                }
-            ) || s.lists().any(|l| any(l))
-        })
-    }
-    any(&b.stmts) || b.lambdas.iter().any(loop_clause)
+/// Whether `b` or a lambda in it states a proof row: a loop's clause, a
+/// promise over another name than its binding ([`Raises::Depends`]), or the
+/// rule of a record type `proved` answers for ([`Raises::Fields`]). It
+/// allocates nothing: it runs for every body the typed judgment judges.
+fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
+    let any = |ss: &[St]| {
+        fn any(ss: &[St], b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
+            (ss.iter()).any(|s| {
+                let ruled = match s {
+                    St::Let(_, rhs) | St::Do { rhs, .. } => rhs.checks_rule(&b.names),
+                    _ => None,
+                };
+                matches!(
+                    s,
+                    St::Loop {
+                        invariant: Some(_),
+                        ..
+                    }
+                ) || ruled.is_some_and(|r| proved(&b.names[r.index()].ty))
+                    || s.lists().any(|l| any(l, b, proved))
+            })
+        }
+        any(ss, b, proved)
+    };
+    let other = |(n, p): &(Name, Promise)| p.reaches(*n);
+    any(&b.stmts) || b.promises.iter().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
 }
 
 /// Judges one built body with the typed judgment and answers whether it
@@ -9208,7 +9303,7 @@ fn typed(
     own: &Ownership,
     r: &mut Refused,
     top: &Body,
-    file: &Option<String>,
+    file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
@@ -9234,7 +9329,9 @@ fn typed(
     // states, so a body with a group or a loop invariant, or of a module the
     // manifest proves, states its own copy and decides it by the demanded walk.
     let proved = program.proved.contains(file);
-    let clause = loop_clause(top);
+    let types = own.proto.types();
+    let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
+    let clause = proves(top, &ruled);
     let mut unshown = Vec::new();
     if ended || proved || clause {
         let mut body = stated(program, own, top);
@@ -9250,8 +9347,7 @@ fn typed(
         for f in body.frames() {
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
-                let proof = matches!(c.rule, Raises::Invariant { .. } | Raises::Measure { .. });
-                if c.verdict == Verdict::Proved || !(proved || proof) {
+                if c.verdict == Verdict::Proved || !(proved || c.rule.proof()) {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -9272,6 +9368,19 @@ fn typed(
                     Raises::Measure { line, start: false } => {
                         rule!(MeasureFall, line, m = inv(), at = c.site.line, why)
                     }
+                    Raises::Depends {
+                        line,
+                        binding,
+                        write,
+                    } => {
+                        let (binding, write) =
+                            (f.spoken(binding).into_owned(), f.spoken(write).into_owned());
+                        rule!(ValueWriteBreaks, write, binding, line, why)
+                    }
+                    Raises::Fields { record } => {
+                        let ty = &f.names[record.index()].ty;
+                        rule!(ValueFieldUnproved, ty, why)
+                    }
                     _ => rule!(ProvedKept, what = crate::insight::guarded(&c.guard), why),
                 };
                 let d = Diagnostic::refusal(c.site.line, 0, "check", rule).in_file(file.clone());
@@ -9287,7 +9396,9 @@ fn typed(
         .into_iter()
         .chain(groups)
     {
-        let said = |d: &Diagnostic| (&d.file, d.line, &d.message) == (file, u.line, &u.text);
+        let said = |d: &Diagnostic| {
+            (d.file.as_deref(), d.line, &d.message) == (file.as_deref(), u.line, &u.text)
+        };
         let again = |f: &Said| (f.line, &f.text) == (u.line, &u.text);
         if !out.iter().any(said) && !found.iter().any(again) {
             found.push(u);
@@ -9409,7 +9520,7 @@ fn rule_check(to: String, n: Name, line: usize) -> St {
 /// refusal, in the checker's sentence. A gap without one is a defect in the
 /// builder: the checker typed the body, so every judgment over the core
 /// would otherwise pass over it in silence.
-fn refuse_gap(g: Gap, file: &Option<String>, body: &str, r: &mut Refused) {
+fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &mut Refused) {
     let Some(d) = g.rule else {
         let (what, detail) = (g.what, g.detail);
         let rule = match detail.is_empty() {
@@ -9545,7 +9656,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // Each module-state initializer, for the judgments alone: no call enters
     // one. An initializer the checker did not type has no core; the checker's
     // refusal is its sentence.
-    let mut inits: Vec<(FnId, &Option<String>, &str, Result<Body, Gap>)> = Vec::new();
+    let mut inits: Vec<(
+        FnId,
+        &Option<vyrn_frontend::ast::Name>,
+        &str,
+        Result<Body, Gap>,
+    )> = Vec::new();
     for (i, g) in (0..).zip(&program.globals) {
         if node_ty(own, g.init.id()).is_none() {
             continue;
@@ -9575,7 +9691,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         &late,
         &alone,
         |judged, reach, refs, top, served_at| {
-            let rows = |at: usize, n: usize| -> Vec<Vec<(String, Vec<String>)>> {
+            let rows = |at: usize, n: usize| -> Vec<vyrn_frontend::own::StateRow> {
                 (at..at + n).map(|i| judged.state_callees(i)).collect()
             };
             // What the memo keeps of each body built with a key.
@@ -9621,8 +9737,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 };
                 let e = judged.effects[*at];
                 let name = &inst.func.name;
-                if named.contains(name) && !crate::fact_flow::pure(e) {
-                    impure.push((name.clone(), e));
+                if named.iter().any(|n| n == name) && !crate::fact_flow::pure(e) {
+                    impure.push((name.to_string(), e));
                 }
             }
             let allocs = |at: usize| judged.effects[at].has(vyrn_frontend::effects::Effect::Alloc);
@@ -9648,7 +9764,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .map(|((_, to), _)| to.as_str())
                 .chain(program.homes.values().map(String::as_str))
                 .collect();
-            let lazy = |m: &Option<String>| m.as_deref().is_some_and(|k| std.contains(k));
+            let lazy = |m: &Option<vyrn_frontend::ast::Name>| {
+                m.as_deref().is_some_and(|k| std.contains(k))
+            };
             let served_jobs = (states.iter().filter(|s| s.answered().is_some())).map(|s| &s.job);
             let mut foreign: Vec<bool> = refs.iter().map(|b| lazy(&b.file)).collect();
             foreign.resize(judged.frames.len(), false);
@@ -9657,25 +9775,27 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             }
             // The waiting rules over every frame, built, served or alone. The
             // memo keeps none of their refusals, because they read the judgment.
-            let mut rules = |i: usize, at: Waiting, file: &Option<String>, body: &str| {
-                for (line, rule) in judged.wait_rules(i, at, &foreign) {
-                    let mut d = Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
-                    // A callee of `std/task` is linked as `task$sleep`.
-                    d.speak(&program.spellings);
-                    // The instances of a generic function share their lines.
-                    let same = |r: &Refusal| {
-                        let o = &r.diagnostic;
-                        (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
-                    };
-                    if !waiting.iter().any(same) {
-                        let body = body.to_string();
-                        waiting.push(Refusal {
-                            diagnostic: d,
-                            body,
-                        });
+            let mut rules =
+                |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
+                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        let mut d =
+                            Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
+                        // A callee of `std/task` is linked as `task$sleep`.
+                        d.speak(&program.spellings);
+                        // The instances of a generic function share their lines.
+                        let same = |r: &Refusal| {
+                            let o = &r.diagnostic;
+                            (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+                        };
+                        if !waiting.iter().any(same) {
+                            let body = body.to_string();
+                            waiting.push(Refusal {
+                                diagnostic: d,
+                                body,
+                            });
+                        }
                     }
-                }
-            };
+                };
             for (i, b) in refs.iter().enumerate() {
                 rules(i, Waiting::Body, &b.file, &b.name);
             }
@@ -10111,7 +10231,7 @@ impl Job<'_, '_> {
                 .map(|(c, s)| {
                     let mut s: Vec<(String, Bound)> = s.clone().into_iter().collect();
                     s.sort_by(|a, b| a.0.cmp(&b.0));
-                    (c.clone(), s)
+                    (c.as_str().into(), s)
                 })
                 .collect(),
             Job::Outside(_) => Vec::new(),
@@ -10134,7 +10254,7 @@ impl Job<'_, '_> {
         }
     }
 
-    fn module(&self) -> &Option<String> {
+    fn module(&self) -> &Option<vyrn_frontend::ast::Name> {
         match self {
             Job::Inst(inst) => &inst.func.module,
             Job::Outside(_) => &None,
@@ -10252,7 +10372,7 @@ enum Made<'l> {
 
 /// What the memo keeps of a built body besides its refusals: its frames as
 /// the effect judgment read them, and the judgment's answer for each.
-type Kept = (Vec<Walked>, Vec<Vec<(String, Vec<String>)>>);
+type Kept = (Vec<Walked>, Vec<vyrn_frontend::own::StateRow>);
 
 /// One body's entry out of the judgment memo, with its key. `Some` means the
 /// body is neither built nor judged, unless the effect judgment answers its
@@ -10292,7 +10412,7 @@ fn remember(
 }
 
 /// A [`Judgment::calls`] list.
-type Calls = Vec<(String, Vec<(String, Bound)>)>;
+type Calls = Vec<(vyrn_frontend::ast::Name, Vec<(String, Bound)>)>;
 
 /// The memory report for one frame, read by the editor's memory hints: one row per source `let`, in line order. Every word
 /// comes off the core: the type table says how the type is released, the

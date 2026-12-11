@@ -1,0 +1,7 @@
+// A field's value type names another field of its record.
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+type Cursor = { xs: Array<Int64>, at: Index<ys> }
+
+fn main() -> Int64 {
+    return 0
+}

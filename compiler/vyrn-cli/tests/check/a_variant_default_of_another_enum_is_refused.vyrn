@@ -1,0 +1,11 @@
+// A variant default is of its parameter's enum.
+type Endian = enum { Little, Big }
+
+type Other = enum { Up, Down }
+
+type Codec<T, E: Endian = Up> = { n: T }
+
+fn main() -> Int64 {
+    let c: Codec<Int64> = Codec { n: 1 }
+    return c.n
+}

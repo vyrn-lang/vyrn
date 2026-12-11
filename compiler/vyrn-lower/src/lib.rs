@@ -146,8 +146,20 @@ pub fn spell(name: &str, type_args: &[Bound]) -> String {
 /// `Int64` argument after the written ones. Every other const parameter
 /// sets a layout or a callee's type argument, and has an instance per
 /// constant. A function that takes a `fn` value shares none, because its
-/// specializations are keyed by the solution too.
+/// specializations are keyed by the solution too. A parameter passed bare to
+/// a callee's shared one stays shared: the call passes it on.
 pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
+    shared_in(recorded, program, f, &mut Vec::new())
+}
+
+/// [`shared_consts`] of `f`, where each function on `open` counts every
+/// parameter as shared: a recursive call passes its own constant on.
+fn shared_in<'a>(
+    recorded: &checker::Recorded,
+    program: &'a Program,
+    f: &'a Function,
+    open: &mut Vec<&'a str>,
+) -> Vec<String> {
     // Only an integer constant travels as a hidden `Int64`; a `Bool` or a
     // variant has an instance per constant.
     let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
@@ -163,6 +175,12 @@ pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Functi
         return Vec::new();
     }
     let w = walk(recorded, program, body, HashMap::new());
+    open.push(&f.name);
+    let mut passed_on = |callee: &str, p: &str| {
+        let g = program.functions.iter().find(|g| g.name == callee);
+        open.contains(&callee)
+            || g.is_some_and(|g| shared_in(recorded, program, g, open).iter().any(|s| s == p))
+    };
     shared.retain(|n| {
         let named = |a: &Bound| match a {
             Bound::Type(t) => names_const(t, n),
@@ -171,9 +189,13 @@ pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Functi
         };
         let facts = &w.facts;
         let mut typed = facts.types.values().chain(facts.produced.values());
+        let bare = |a: &Bound| a.norm().and_then(|c| c.as_param()) == Some(n);
         !(typed.any(|t| names_const(t, n))
-            || facts.solved.values().flatten().any(|(_, a)| named(a)))
+            || (w.calls.iter()).any(|(callee, solved)| {
+                (solved.iter()).any(|(p, a)| named(a) && !(bare(a) && passed_on(callee, p)))
+            }))
     });
+    open.pop();
     shared
 }
 
@@ -195,23 +217,28 @@ fn norm_names(c: &vyrn_frontend::norm::Norm, n: &str) -> bool {
 }
 
 /// Opens each of `f`'s [`shared_consts`] in a call's type arguments, in
-/// `f`'s parameter order, and returns their constants in that order: the
-/// hidden arguments the call passes. Arguments with no constant open nothing.
+/// `f`'s parameter order, and returns what each held in that order: the
+/// hidden arguments the call passes, a constant or the caller's own shared
+/// parameter. Other arguments open nothing.
 pub(crate) fn share(
     recorded: &checker::Recorded,
     program: &Program,
     f: &Function,
     args: &mut [Bound],
-) -> Vec<i64> {
-    let constant = |a: &Bound| a.norm().and_then(|n| i64::try_from(n.constant()?).ok());
-    if !args.iter().any(|a| constant(a).is_some()) {
+) -> Vec<vyrn_frontend::norm::Norm> {
+    let held = |a: &Bound| {
+        let n = a.norm()?;
+        let fits = n.constant().is_some_and(|c| i64::try_from(c).is_ok());
+        (fits || n.as_param().is_some()).then(|| n.clone())
+    };
+    if !args.iter().any(|a| held(a).is_some()) {
         return Vec::new();
     }
     let shared = shared_consts(recorded, program, f);
     let mut hidden = Vec::new();
     for (tp, a) in f.type_params.iter().zip(args) {
-        if let Some(c) = constant(a).filter(|_| shared.contains(&tp.name)) {
-            hidden.push(c);
+        if let Some(n) = held(a).filter(|_| shared.contains(&tp.name)) {
+            hidden.push(n);
             *a = Bound::Const(vyrn_frontend::norm::Norm::param(tp.name.clone()));
         }
     }
@@ -306,7 +333,7 @@ pub struct Lowered<'a> {
     pub recorded: std::sync::Arc<checker::Recorded>,
     /// [`Program::source_names`]: the World's function table starts with
     /// these rows.
-    pub source: Vec<String>,
+    pub source: Vec<vyrn_frontend::ast::Name>,
 }
 
 #[derive(Debug, Clone)]
@@ -588,6 +615,22 @@ impl<'a, 'r> Walk<'a, 'r> {
             CallForm::Static(f) => return self.static_call(e, f, name, args),
             CallForm::Plain => return,
         };
+        // The core build follows a call on a type parameter; only one on
+        // `F<A>` waits for the walk, and only a generic impl member has an
+        // instance to follow.
+        let written = args
+            .first()
+            .and_then(|r| self.recorded.node_types.get(&r.id()));
+        if !matches!(
+            written,
+            Some(Type::App(vyrn_frontend::ast::Head::Param(_), _))
+        ) {
+            return;
+        }
+        let generic = |m: &Function| m.name == name && !m.type_params.is_empty();
+        if !(self.impls.iter()).any(|i| i.methods.iter().any(generic)) {
+            return;
+        }
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
             return;
         };
@@ -1073,7 +1116,7 @@ fn build<'a>(
         .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern)
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
-    let mut seen: Vec<(String, String)> = queue
+    let mut seen: Vec<(vyrn_frontend::ast::Name, String)> = queue
         .iter()
         .map(|(_, f, _)| (f.name.clone(), String::new()))
         .collect();
@@ -1178,7 +1221,7 @@ fn build<'a>(
             if let Some(p) = target.params.first() {
                 vyrn_frontend::types::solve_param(&p.ty, gty, &mut solved);
             }
-            teardown_calls.push((target.name.clone(), solved));
+            teardown_calls.push((target.name.to_string(), solved));
         }
         follow(
             "<teardown>",
@@ -1486,7 +1529,7 @@ fn follow<'a>(
     program: &Program,
     recorded: &checker::Recorded,
     decls: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
-    seen: &mut Vec<(String, String)>,
+    seen: &mut Vec<(vyrn_frontend::ast::Name, String)>,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Bound>)>,
     unresolved: &mut Vec<Unresolved>,
 ) {
@@ -1565,7 +1608,7 @@ fn follow<'a>(
 /// would be a second derivation.
 pub fn lint(l: &Lowered) -> Vec<String> {
     let mut bad = Vec::new();
-    let mut prev: Option<(String, String, Cow<str>)> = None;
+    let mut prev: Option<(String, vyrn_frontend::ast::Name, Cow<str>)> = None;
     for i in &l.instances {
         let key = (i.module().to_string(), i.func.name.clone(), i.spelling());
         if let Some(p) = &prev {

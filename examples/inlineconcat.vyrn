@@ -1,0 +1,45 @@
+// `concat` and `append` build an inline array whose length is a sum of
+// constants. Both move their operands, so no element is copied or released.
+
+import { append, concat } from "std/inline"
+import { print } from "std/io"
+
+type Tagged = { name: String, tags: Array<String> }
+
+type Holder = { xs: Array<String, 2>, key: String }
+
+fn three() -> Array<Int64, 3> {
+    return [7, 8, 9]
+}
+
+fn twice<T, N: UInt32>(a: consume Array<T, N>, b: consume Array<T, N>) -> Array<T, N + N> {
+    return concat(a, b)
+}
+
+fn main() -> Int64 {
+    let ns = concat(concat([1, 2], three()), [3])
+    for n in ns {
+        print(n)
+    }
+    let ts = append([Tagged { name: "a", tags: ["x"] }], Tagged { name: "b", tags: ["y", "z"] })
+    for t in ts {
+        print("\{t.name} \{t.tags.length}")
+    }
+    let os = twice([Some("s")], [None])
+    print(os.length)
+    let h = Holder { xs: ["p", "q"], key: "k" }
+    let moved = concat(consume h.xs, ["r"])
+    print("\{h.key} \{moved[2]}")
+    let mut acc = ["start"]
+    let mut i = 0
+    while i < 3 {
+        let grown = append(acc, "\{i}")
+        acc = [grown[1].copy()]
+        i = i + 1
+    }
+    print(acc[0])
+    let mut sum = append([10], 20)
+    sum[0] = 5
+    print(sum[0] + sum[1])
+    return 0
+}

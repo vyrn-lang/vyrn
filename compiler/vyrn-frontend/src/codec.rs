@@ -354,6 +354,7 @@ mod tests {
 
     fn seed_types() -> HashMap<String, TypeDecl> {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
+            proved: false,
             name: name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -499,6 +500,7 @@ mod tests {
         types.insert(
             "MaybeInt".to_string(),
             TypeDecl {
+                proved: false,
                 name: "MaybeInt".to_string(),
                 exported: false,
                 export_to: Vec::new(),
@@ -533,6 +535,7 @@ mod tests {
         types.insert(
             "L".to_string(),
             TypeDecl {
+                proved: false,
                 name: "L".to_string(),
                 exported: false,
                 export_to: Vec::new(),

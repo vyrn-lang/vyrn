@@ -54,10 +54,10 @@ use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
 
-use crate::ast::SourceBody;
 use crate::ast::{
     unplaced, DeclId, DeclKind, Function, Key, NamedBlock, Program, ScopeId, Unplaced,
 };
+use crate::ast::{Name, SourceBody};
 use crate::diagnostics::Diagnostic;
 
 use super::{Checker, Recorded, Typed};
@@ -119,7 +119,7 @@ struct Read {
 enum Looked {
     Decl(DeclKind, String),
     /// A miss, with the reading module ([`ScopeId`]).
-    Miss(Option<String>, String),
+    Miss(Option<Name>, String),
 }
 
 /// The text a body is keyed by.
@@ -195,8 +195,10 @@ impl<'a> Session<'a> {
             SourceBody::Global(_) => 'g',
             SourceBody::TypeDecl(_) => 'd',
         };
-        let hashed =
-            |m: &Option<String>| m.as_ref().and_then(|m| self.program.module_hashes.get(m));
+        let hashed = |m: &Option<Name>| {
+            m.as_ref()
+                .and_then(|m| self.program.module_hashes.get(m.as_str()))
+        };
         let _ = write!(h, "{}|{tag}|", self.world);
         let _ = match text {
             Text::Fn(f) => match hashed(&f.module) {

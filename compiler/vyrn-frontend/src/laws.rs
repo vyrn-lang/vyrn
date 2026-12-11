@@ -74,7 +74,7 @@ pub fn stated(module: &str, program: &Program) -> Vec<Law> {
             );
             Law {
                 module: module.to_string(),
-                name: f.name.clone(),
+                name: f.name.to_string(),
                 clauses,
                 line: f.line,
             }

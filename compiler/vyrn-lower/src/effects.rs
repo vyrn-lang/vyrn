@@ -8,6 +8,7 @@
 //! type may hold (`StoredFnEffects::every_source`). A lambda is a frame of its
 //! own, and the body that builds it joins its set, because the value can run it.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
@@ -57,15 +58,15 @@ impl<'a> PureNames<'a> {
 /// What a callee's name resolves to. The caller of [`judge`] resolves names;
 /// the judgment resolves nothing.
 #[derive(Debug, Clone)]
-pub enum Callee {
+pub enum Callee<'a> {
     /// A builtin or host import with a known effect.
     Atom(Effects),
     /// User bodies, by index into the slice handed to [`judge`]: several for
     /// several instances, impls or function-value sources.
-    Bodies(Vec<usize>),
+    Bodies(Cow<'a, [usize]>),
     /// The bodies a name dispatches to by protocol method or projection, a
     /// set any module that declares an impl may grow.
-    Dispatched(Vec<usize>),
+    Dispatched(Cow<'a, [usize]>),
     /// A builtin with no effect.
     Pure,
     /// A call through a function value whose closed set is empty, so the call
@@ -82,12 +83,12 @@ pub struct Judged<'a> {
     pub effects: Vec<Effects>,
     /// `(body index, callee name, call line)` for every call nobody could
     /// attribute.
-    pub unknown: Vec<(usize, String, usize)>,
+    pub unknown: Vec<(usize, vyrn_frontend::ast::Name, usize)>,
     /// The same, for every [`Callee::Empty`] call.
-    pub empty: Vec<(usize, String, usize)>,
+    pub empty: Vec<(usize, vyrn_frontend::ast::Name, usize)>,
     /// `(body index, callee name)` for every call through a function value
     /// that `through` answered with bodies.
-    pub through: Vec<(usize, String)>,
+    pub through: Vec<(usize, vyrn_frontend::ast::Name)>,
     /// Per body, what the judgment read of it.
     pub frames: &'a [&'a Walked],
     /// Per body, each call's index into `callees`.
@@ -95,7 +96,7 @@ pub struct Judged<'a> {
     /// Per body, the bodies a call into it may run, sorted.
     edges: Vec<Vec<usize>>,
     /// Every callee the calls resolved to, once.
-    callees: Vec<Callee>,
+    callees: Vec<Callee<'a>>,
     /// Per callee, whether a call to it may store into any global.
     stores: Vec<bool>,
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
@@ -118,8 +119,8 @@ pub enum Waiting {
 impl Judged<'_> {
     /// Each callee name of body `i` with the globals a call to it may store
     /// into; a callee that stores into none is left out.
-    pub fn state_callees(&self, i: usize) -> Vec<(String, Vec<String>)> {
-        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    pub fn state_callees(&self, i: usize) -> vyrn_frontend::own::StateRow {
+        let mut out = vyrn_frontend::own::StateRow::new();
         for (c, k) in self.frames[i].calls.iter().zip(&self.resolved[i]) {
             if !self.stores[*k] {
                 continue;
@@ -398,8 +399,8 @@ impl crate::fixpoint::Lattice for Fact {
 pub fn judge<'a>(
     frames: &'a [&'a Walked],
     globals: &'a [&'a str],
-    resolve: &mut dyn FnMut(&str) -> Callee,
-    through: &mut dyn FnMut(&Type) -> Callee,
+    resolve: &mut dyn FnMut(&str) -> Callee<'a>,
+    through: &mut dyn FnMut(&Type) -> Callee<'a>,
 ) -> Judged<'a> {
     let mut own: Vec<Fact> = Vec::with_capacity(frames.len());
     let mut edges: Vec<Vec<usize>> = Vec::with_capacity(frames.len());
@@ -407,7 +408,7 @@ pub fn judge<'a>(
     let mut empty = Vec::new();
     let mut via = Vec::new();
     let mut resolved = Vec::with_capacity(frames.len());
-    let mut callees: Vec<Callee> = Vec::new();
+    let mut callees: Vec<Callee<'a>> = Vec::new();
     let mut named: HashMap<&str, usize> = HashMap::new();
     let mut typed: HashMap<&Type, usize> = HashMap::new();
     // The frame (plus one) whose edges last took a callee's bodies: many calls
@@ -489,7 +490,7 @@ pub fn judge<'a>(
                 let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &callees[k] else {
                     continue;
                 };
-                for &j in idx {
+                for &j in idx.iter() {
                     let Fact(e, writes, opens) = &solved[j];
                     let task = Fact(e.minus(waits), writes.clone(), *opens);
                     grew |= crate::fixpoint::Lattice::join(&mut own[i], &task);
@@ -546,7 +547,7 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
         decls,
         global: None,
         out: Walked {
-            name: b.name.clone(),
+            name: b.name.as_str().into(),
             own: Effects::PURE,
             writes: Default::default(),
             calls: Vec::new(),
@@ -680,7 +681,7 @@ impl<'a> Walk<'a> {
         mark: Mark,
     ) {
         self.out.calls.push(Call {
-            callee: callee.to_string(),
+            callee: callee.into(),
             through: value.map(|n| self.body.names[n.index()].ty.clone()),
             line,
             born,
@@ -702,8 +703,8 @@ pub fn reaches(
     world: &crate::World,
 ) -> Vec<(String, floor::Capability)> {
     let mut out: Vec<(String, floor::Capability)> = Vec::new();
-    let mut add = |module: Option<&String>, cap: floor::Capability| {
-        let key = module.cloned().unwrap_or_default();
+    let mut add = |module: Option<&str>, cap: floor::Capability| {
+        let key = module.unwrap_or_default().to_string();
         if !out.iter().any(|(m, c)| *m == key && *c == cap) {
             out.push((key, cap));
         }
@@ -722,7 +723,7 @@ pub fn reaches(
         });
         found
     };
-    let mut declared: Vec<(Option<String>, floor::Capability)> = Vec::new();
+    let mut declared: Vec<(Option<vyrn_frontend::ast::Name>, floor::Capability)> = Vec::new();
     for g in &program.globals {
         declared.extend(spells(&g.init).into_iter().map(|c| (g.module.clone(), c)));
     }
@@ -732,7 +733,7 @@ pub fn reaches(
         }
     }
     for (module, cap) in declared {
-        add(module.as_ref(), cap);
+        add(module.as_deref(), cap);
     }
 
     let rows: Vec<(Effect, floor::Capability)> = Effect::ALL
@@ -750,7 +751,7 @@ pub fn reaches(
     for (module, e) in reached {
         for (effect, cap) in &rows {
             if e.has(*effect) {
-                add(module.as_ref(), *cap);
+                add(module.as_deref(), *cap);
             }
         }
     }
@@ -760,8 +761,8 @@ pub fn reaches(
 /// Joins `e` into the set of `module` in `reached`, which holds one set per
 /// module ([`crate::World::reached`]).
 pub(crate) fn join_reach(
-    reached: &mut Vec<(Option<String>, Effects)>,
-    module: &Option<String>,
+    reached: &mut Vec<(Option<vyrn_frontend::ast::Name>, Effects)>,
+    module: &Option<vyrn_frontend::ast::Name>,
     e: Effects,
 ) {
     match reached.iter_mut().find(|(m, _)| m == module) {
@@ -778,7 +779,7 @@ pub(crate) fn join_reach(
 fn placed_reach(
     program: &vyrn_frontend::ast::Program,
     world: &crate::World,
-) -> Vec<(Option<String>, Effects)> {
+) -> Vec<(Option<vyrn_frontend::ast::Name>, Effects)> {
     let world = crate::world::analyzed(program, world.ownership.record.clone(), false);
     let own = &world.ownership;
     let lowered = crate::lower_with(program, own);
@@ -857,13 +858,15 @@ pub fn survey<'p>(
     let outside: Vec<&Body> = outside.iter().collect();
     let mut fns = crate::Fns::lowered(lowered);
     let places = crate::core::build_places(program, lowered, own, &mut fns);
-    let said = |refs: &[&Body], calls: &[(usize, String, usize)]| -> Vec<(String, String, usize)> {
+    let said = |refs: &[&Body],
+                calls: &[(usize, vyrn_frontend::ast::Name, usize)]|
+     -> Vec<(String, String, usize)> {
         (calls.iter())
             .map(|(i, c, l)| {
                 let body = refs
                     .get(*i)
                     .map_or("a body no call enters", |b| b.name.as_str());
-                (body.to_string(), c.clone(), *l)
+                (body.to_string(), c.to_string(), *l)
             })
             .collect()
     };
@@ -986,17 +989,17 @@ pub(crate) fn judge_built<R>(
             refs.push(f);
         }
     }
-    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, (name, _)) in tops.iter().enumerate() {
-        by_name.entry(name).or_default().push(top[i]);
-    }
+    // Each name's top frames, built then served, as one sorted list.
+    let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
+        .map(|((name, _), at)| (*name, *at))
+        .collect();
     let built = walk_frames(&refs, own.proto.types());
     let mut frames: Vec<&Walked> = built.iter().collect();
     let mut served_at: Vec<usize> = Vec::with_capacity(served.len());
     for (name, walked) in served {
         let at = frames.len();
         served_at.push(at);
-        by_name.entry(name).or_default().push(at);
+        named.push((name, at));
         for (k, f) in walked.iter().enumerate().skip(1) {
             if let Some(pos) = crate::core::lambda_at(&f.name) {
                 (lambda_frames.entry((name, pos)).or_default()).push(at + k);
@@ -1006,6 +1009,14 @@ pub(crate) fn judge_built<R>(
     }
     let alone = walk_frames(outside, own.proto.types());
     frames.extend(alone.iter());
+    named.sort_by_key(|n| n.0);
+    let at: Vec<usize> = named.iter().map(|n| n.1).collect();
+    let mut by_name: HashMap<&str, &[usize]> = HashMap::with_capacity(named.len());
+    let mut from = 0;
+    for run in named.chunk_by(|a, b| a.0 == b.0) {
+        by_name.insert(run[0].0, &at[from..from + run.len()]);
+        from += run.len();
+    }
     let mut impl_methods: HashMap<&str, Vec<usize>> = HashMap::new();
     for im in &program.impls {
         for m in im.methods.iter().chain(im.places.iter()) {
@@ -1026,7 +1037,7 @@ pub(crate) fn judge_built<R>(
         .chain(program.intrinsics())
         .filter_map(|f| Some((f.name.as_str(), declared(f)?)))
         .collect();
-    let mut resolve = |name: &str| -> Callee {
+    let mut resolve = |name: &str| -> Callee<'_> {
         // A surface builtin is a word a program may declare: `fn at` is the
         // program's function, not the gen-only builtin.
         let declared = vyrn_frontend::ast::is_surface_builtin(name) && by_name.contains_key(name);
@@ -1037,14 +1048,14 @@ pub(crate) fn judge_built<R>(
             return Callee::Atom(e);
         }
         if let Some(idx) = by_name.get(name) {
-            return Callee::Bodies(idx.clone());
+            return Callee::Bodies(Cow::Borrowed(idx));
         }
         if let Some(idx) = impl_methods.get(name) {
-            return Callee::Dispatched(idx.clone());
+            return Callee::Dispatched(Cow::Borrowed(idx));
         }
         // A projection dispatched by name.
         if let Some(idx) = place_tops.get(name) {
-            return Callee::Dispatched(idx.clone());
+            return Callee::Dispatched(Cow::Borrowed(idx));
         }
         // A program function with no judged body runs no body here: a generic
         // only a `test` body reaches.
@@ -1056,7 +1067,7 @@ pub(crate) fn judge_built<R>(
     let stored = &own.record.stored;
     let outside: HashSet<&str> = lowered.bodies.iter().map(|b| b.name.as_str()).collect();
     let (skip, hit) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
-    let mut through = |ty: &Type| -> Callee {
+    let mut through = |ty: &Type| -> Callee<'_> {
         let ty = &vyrn_frontend::types::resolve(ty, decls);
         if !matches!(ty, Type::Fn(..)) {
             return Callee::Unknown;
@@ -1087,7 +1098,7 @@ pub(crate) fn judge_built<R>(
         if idx.is_empty() {
             Callee::Empty
         } else {
-            Callee::Bodies(idx)
+            Callee::Bodies(Cow::Owned(idx))
         }
     };
     let globals: Vec<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
