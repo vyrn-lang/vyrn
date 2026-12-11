@@ -79,6 +79,7 @@ const LOGIC: [(&str, &[&str]); 2] = [
             "Vyrn.toy_sound",
             "Vyrn.check_sound",
             "Vyrn.Triple.refute",
+            "Vyrn.Toy.refute",
             "Vyrn.exec",
             "Vyrn.Env.zero",
         ],

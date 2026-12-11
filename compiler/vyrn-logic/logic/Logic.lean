@@ -887,4 +887,17 @@ theorem toy_sound (R : Nat) (p : Stmt) (pre : List Lin) (post : F) (certs : List
     · exact absurd h (by simp)
   · exact absurd h (by simp)
 
+theorem holdsB_holds (l : List Lin) (ρ : Env) (h : holdsB l ρ = true) : (F.all l).holds ρ := by
+  rw [F.all_holds]; simp only [holdsB, List.all_eq_true, decide_eq_true_eq] at h; exact h
+
+/-- A run that traps from a state the precondition admits refutes the triple
+`toy_sound` states. -/
+theorem Toy.refute (R : Nat) (p : Stmt) (pre : List Lin) (post : F) (s : Env) (f : Nat)
+    (t : Trap) (hrun : p.run s f = .trap t) (hpre : holdsB pre s = true) :
+    ¬ Triple (fun s => (F.all pre).holds s) p (fun v s' => post.holds (s'.set R v)) :=
+  fun h => by
+    have := h s f (holdsB_holds pre s hpre)
+    rw [hrun] at this
+    exact this
+
 end Vyrn

@@ -525,7 +525,10 @@ std/logic does not model the state.
 The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/modelgate.rs`)
 runs each toy-fragment function of the corpus on sampled arguments twice: its
 model, evaluated by the kernel, and its wasm. A difference in value, or a trap
-on one side only, fails it.
+on one side only, fails it. The test `count_up_is_proved_and_its_wrong_body_is_refuted`
+proves `countUp` with the toy verifier `Toy.check` and the theorem
+`toy_sound`, and refutes the body that adds 3 with `Toy.refute` on a run that
+traps.
 
 ## The emitter
 
