@@ -77,7 +77,8 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
         broken: &none,
         continued: &none,
     };
-    list(body, tys, &mut stmts, &mut lines, &none, &exits);
+    let mut moves = Moves::new();
+    list(body, tys, &mut stmts, &mut lines, &none, &exits, &mut moves);
     if let Some(e) = body
         .ensures
         .as_ref()
@@ -99,7 +100,8 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
 }
 
 /// Inserts the check rows of the list `ss`, past whose end the names
-/// `after` are live, inside the loop whose exits are `exits`.
+/// `after` are live, inside the loop whose exits are `exits`. `moves` holds
+/// the moves and consumes of the rows before, in source order.
 fn list(
     body: &Body,
     tys: &Types<'_>,
@@ -107,6 +109,7 @@ fn list(
     lines: &mut BTreeMap<usize, u32>,
     after: &Names,
     exits: &Exits<'_>,
+    moves: &mut Moves,
 ) {
     let mut out = Vec::with_capacity(ss.len());
     let mut taken: Vec<Place> = Vec::new();
@@ -164,7 +167,7 @@ fn list(
         for (rule, guard) in guards {
             out.push(St::Check(row(lines, line, span, rule, guard)));
         }
-        let kept = promised(body, &s, &after);
+        let kept = promised(body, &s, &after, moves);
         let head = match &s {
             St::Loop { body: b, .. } if depends => looped(b, &after),
             _ => Names::new(),
@@ -175,8 +178,8 @@ fn list(
         };
         match &mut s {
             St::If { then, els, .. } => {
-                list(body, tys, then, lines, &after, exits);
-                list(body, tys, els, lines, &after, exits);
+                list(body, tys, then, lines, &after, exits, moves);
+                list(body, tys, els, lines, &after, exits, moves);
             }
             St::Loop {
                 body: b,
@@ -190,7 +193,7 @@ fn list(
                     };
                     out.extend(proofs(lines, inv, inv.line, entry));
                 }
-                list(body, tys, b, lines, &head, &inner);
+                list(body, tys, b, lines, &head, &inner, moves);
                 let start = Raises::Measure {
                     line: inv.line,
                     start: true,
@@ -207,14 +210,17 @@ fn list(
                     b.extend(proofs(lines, inv, inv.end, rule));
                 }
             }
-            St::Loop { body: b, .. } => list(body, tys, b, lines, &head, &inner),
-            St::Block { body: b, .. } => list(body, tys, b, lines, &after, exits),
+            St::Loop { body: b, .. } => list(body, tys, b, lines, &head, &inner, moves),
+            St::Block { body: b, .. } => list(body, tys, b, lines, &after, exits, moves),
             St::Switch { arms, .. } => {
                 for a in arms {
-                    list(body, tys, &mut a.body, lines, &after, exits);
+                    list(body, tys, &mut a.body, lines, &after, exits, moves);
                 }
             }
             _ => {}
+        }
+        if depends {
+            moved(body, &s, moves);
         }
         out.push(s);
         for (rule, guard) in kept {
@@ -226,6 +232,43 @@ fn list(
 
 /// A set of live names.
 type Names = BTreeSet<Name>;
+
+/// Where a promise's name went: each name a row moved or consumed, to the
+/// name that holds its value now, or to `None` where a consume ended it. A
+/// name absent is itself. A promise over a consumed name decays to its
+/// base, so no later write proves it; one over a moved name names the new
+/// holder. Rows in a branch or a loop count in source order, so a consume
+/// on one path decays the promise on the others too: that drops a proof
+/// and never adds an assumption.
+type Moves = BTreeMap<Name, Option<Name>>;
+
+/// Records in `moves` what the row `s` moves or consumes whole: a heap
+/// name bound to a new name, or a name a call consumes.
+fn moved(body: &Body, s: &St, moves: &mut Moves) {
+    let mut send = |from: Name, to: Option<Name>| {
+        for v in moves.values_mut().filter(|v| **v == Some(from)) {
+            *v = to;
+        }
+        moves.entry(from).or_insert(to);
+    };
+    let consumed = |rhs: &Rhs| match rhs {
+        Rhs::Call { args, .. } => (args.iter())
+            .filter(|(_, cap)| *cap == Capability::Consume)
+            .filter_map(|(a, _)| match a {
+                Arg::Val(Val::Name(n)) => Some(*n),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    match s {
+        St::Let(n, Rhs::Val(Val::Name(m))) if body.names[m.index()].heap => send(*m, Some(*n)),
+        St::Let(_, rhs) | St::Do { rhs, .. } => {
+            consumed(rhs).into_iter().for_each(|m| send(m, None))
+        }
+        _ => {}
+    }
+}
 
 /// What the innermost loop leaves live where a `break` leaves it and where
 /// a `continue` reaches its head; both empty outside a loop.
@@ -293,8 +336,9 @@ fn looped(b: &[St], after: &Names) -> Names {
 /// The check of each promise with comparisons whose binding the row `s`
 /// writes (binds, stores into, or hands a call to modify), and the proof of
 /// each one whose other name `s` writes while its binding is in `live`, live
-/// after `s`.
-fn promised(body: &Body, s: &St, live: &Names) -> Vec<(Raises, Guard)> {
+/// after `s`. Each promise names what `moves` says its names became; one
+/// over a consumed name has neither.
+fn promised(body: &Body, s: &St, live: &Names, moves: &Moves) -> Vec<(Raises, Guard)> {
     if body.promises.iter().all(|(_, p)| p.atoms.is_empty()) {
         return Vec::new();
     }
@@ -313,8 +357,21 @@ fn promised(body: &Body, s: &St, live: &Names) -> Vec<(Raises, Guard)> {
     };
     let mut out = Vec::new();
     for (n, p) in body.promises.iter().filter(|(_, p)| !p.atoms.is_empty()) {
+        let to = |k: usize| match moves.get(&Name(k as u32)) {
+            Some(to) if k != n.index() => to.map(Val::Name),
+            _ => Some(Val::Name(Name(k as u32))),
+        };
+        let Some(atoms) = p
+            .atoms
+            .iter()
+            .map(|a| a.with(&to))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let read = |m: &&Name| atoms.iter().any(|a| a.reads(**m));
         let guard = || Guard::Clause {
-            atoms: p.atoms.clone(),
+            atoms: atoms.clone(),
             or: Vec::new(),
             says: p.says.clone(),
         };
@@ -322,7 +379,6 @@ fn promised(body: &Body, s: &St, live: &Names) -> Vec<(Raises, Guard)> {
             out.push((Raises::Let, guard()));
             continue;
         }
-        let read = |m: &&Name| p.atoms.iter().any(|a| a.reads(**m));
         if let Some(&write) = wrote.iter().find(read).filter(|_| live.contains(n)) {
             let binding = *n;
             let line = p.line;
