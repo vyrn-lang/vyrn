@@ -48,6 +48,7 @@ pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 pub type FxSet<K> = HashSet<K, BuildHasherDefault<Fx>>;
 
 /// Values in insertion order, each stored once; the map only answers "seen?".
+#[derive(Clone)]
 struct Interner<T> {
     items: Vec<T>,
     map: FxMap<T, u32>,
@@ -142,6 +143,7 @@ struct Meta {
 pub struct Mark([usize; 5]);
 
 /// Every name, level and expression of one environment.
+#[derive(Clone)]
 pub struct Store {
     names: Interner<NamePart>,
     levels: Interner<Level>,

@@ -18,6 +18,7 @@ mod fixpoint;
 pub mod insight;
 pub mod kernel;
 pub mod lastrun;
+pub mod model;
 mod pipeline;
 pub mod provenance;
 pub mod rules;

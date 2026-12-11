@@ -657,32 +657,40 @@ pub fn start_on(
     run: &Run,
     gen: Option<vyrn_genwasm::GenState>,
 ) -> Result<(Resident, i32), String> {
-    let (mut store, inst) = open(module, run, gen)?;
+    let mut r = instantiate(module, run, gen)?;
+    let (store, inst) = (&mut r.store, &r.inst);
     let entry = inst
-        .get_typed_func::<(), ()>(&mut store, "_start")
+        .get_typed_func::<(), ()>(&mut *store, "_start")
         .map_err(|e| format!("_start: {e}"))?;
-    let top = stack_top(&mut store, &inst);
-    let ran = (entry.call(&mut store, ())).and_then(|()| settle_waits(&mut store, &inst));
-    let ran = ran.map_err(|e| settle(e, &mut store, &inst, top));
+    let top = stack_top(store, inst);
+    let ran = (entry.call(&mut *store, ())).and_then(|()| settle_waits(store, inst));
+    let ran = ran.map_err(|e| settle(e, store, inst, top));
     let code = wasi::exit_code(ran).map_err(|e| host_trap(&e))?;
+    Ok((r, code))
+}
+
+/// An instance of `module` whose `_start` has not run: its doors answer
+/// calls that need no state `main` sets up.
+pub fn instantiate(
+    module: &Compiled,
+    run: &Run,
+    gen: Option<vyrn_genwasm::GenState>,
+) -> Result<Resident, String> {
+    let (mut store, inst) = open(module, run, gen)?;
     let sp = inst.get_global(&mut store, vyrn_codegen::wasm::SP_EXPORT);
     let nesting = inst
         .get_global(&mut store, vyrn_codegen::wasm::NESTING_EXPORT)
         .and_then(|g| g.get(&mut store).i32());
     let entry = sp.zip(nesting.map(|at| at as usize));
-    let waiting = module.waiting.clone();
-    Ok((
-        Resident {
-            store,
-            inst,
-            entry,
-            waiting,
-            next: 1,
-            open: std::collections::HashMap::new(),
-            ends: Vec::new(),
-        },
-        code,
-    ))
+    Ok(Resident {
+        store,
+        inst,
+        entry,
+        waiting: module.waiting.clone(),
+        next: 1,
+        open: std::collections::HashMap::new(),
+        ends: Vec::new(),
+    })
 }
 
 impl Resident {
@@ -934,8 +942,9 @@ impl Resident {
         (out.to_string(), Some(msg.map_or(host, str::to_string)))
     }
 
-    /// Calls door `door` with `args` for its one result.
-    fn ask(&mut self, door: &str, args: &[Val]) -> Result<Val, String> {
+    /// Calls door `door` with `args` for its one result; a trap is the
+    /// error, with the guest's message.
+    pub fn ask(&mut self, door: &str, args: &[Val]) -> Result<Val, String> {
         match self.call(door, args)? {
             Ok(Some(v)) => Ok(v),
             Ok(None) => Err(format!("{door}: no result")),
