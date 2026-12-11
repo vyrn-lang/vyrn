@@ -74,6 +74,12 @@ fn main() {
                     .chars()
                     .take_while(|c| c.is_ascii_alphanumeric())
                     .collect();
+                // A protocol member without `self` (`wrap`) is reached as
+                // `Array.wrap` alone, which the head links.
+                let params = rest.split_once('(').map_or("", |(_, p)| p);
+                if *protocol && !params.split(')').next().unwrap_or("").contains("self") {
+                    continue;
+                }
                 own.push((ty.clone(), *protocol, name));
             }
         }

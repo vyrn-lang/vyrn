@@ -86,15 +86,15 @@ pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
 /// instance and two impls for one constructor collide.
-pub fn type_key(ty: &Type) -> Option<String> {
+pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow::Borrowed;
     match ty {
-        Type::Int => Some("Int64".to_string()),
-        Type::Bool => Some("Bool".to_string()),
-        Type::Str => Some("String".to_string()),
-        Type::Named(n) => Some(n.clone()),
-        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string()),
-        Type::App(Head::Decl(n), _) => Some(n.clone()),
-        Type::App(Head::Intrinsic(k), _) if k.is_container() => Some(k.name().to_string()),
+        Type::Int => Some(Borrowed("Int64")),
+        Type::Bool => Some(Borrowed("Bool")),
+        Type::Str => Some(Borrowed("String")),
+        Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
+        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string().into()),
+        Type::App(Head::Intrinsic(k), _) if k.is_container() => Some(Borrowed(k.name())),
         _ => None,
     }
 }
@@ -105,7 +105,7 @@ pub fn type_key(ty: &Type) -> Option<String> {
 pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     match built_in_key(ty) {
         Some(k) => Some(k.into()),
-        None => type_key(ty).map(Into::into),
+        None => type_key(ty).map(|k| k.into_owned().into()),
     }
 }
 
@@ -175,7 +175,7 @@ impl Impls {
             let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
             for (i, b) in self.blocks.iter().enumerate() {
                 if let Some(k) = type_key(&b.ty) {
-                    by_key.entry(k).or_default().push(i);
+                    by_key.entry(k.into_owned()).or_default().push(i);
                 }
             }
             by_key
@@ -228,7 +228,8 @@ impl Impls {
     /// The linked name of the static member `name`, one with no `self`, of
     /// the impl of the constructor `c`'s head.
     pub fn static_member(&self, c: &Ctor, name: &str) -> Option<String> {
-        let key = type_key(&Type::App(c.head.clone(), Vec::new()))?;
+        let bare = Type::App(c.head.clone(), Vec::new());
+        let key = type_key(&bare)?;
         let imp = self.statics(&key, name).next()?;
         Some(impl_method_name(&imp.protocol, &key, name))
     }
@@ -349,7 +350,9 @@ pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
 /// The type key a refusal names in its `impl Show` hint. A module-prefixed
 /// type has no spelling at the call site, so it gets no hint.
 pub fn show_key(t: &Type) -> Option<String> {
-    type_key(t).filter(|k| !k.contains('$'))
+    type_key(t)
+        .filter(|k| !k.contains('$'))
+        .map(std::borrow::Cow::into_owned)
 }
 
 /// The `impl Show` method a value renders through, or `None` where the

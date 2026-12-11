@@ -1534,14 +1534,19 @@ pub(crate) fn member_args<'t>(
         .collect();
     // `G<B>` under `G = Option<_>` is `Option<B>`, which binds `B`.
     let ctors = solved.clone();
-    let applied = |t: &Type| vyrn_frontend::types::substitute(t, &ctors);
+    let applied =
+        |t: &Type| (!ctors.is_empty()).then(|| vyrn_frontend::types::substitute(t, &ctors));
     for (p, a) in target.params.iter().zip(args) {
         if let Some(a) = a {
-            solve_param(&applied(&p.ty), &a, &mut solved);
+            solve_param(applied(&p.ty).as_ref().unwrap_or(&p.ty), &a, &mut solved);
         }
     }
     if let Some(r) = ret {
-        solve_param(&applied(&target.ret), r, &mut solved);
+        solve_param(
+            applied(&target.ret).as_ref().unwrap_or(&target.ret),
+            r,
+            &mut solved,
+        );
     }
     solved
 }
@@ -1585,8 +1590,12 @@ fn follow<'a>(
             // follows the impl member it runs ([`Walk::dispatched`]).
             if vyrn_frontend::prelude::signature(callee).is_some()
                 || program.intrinsics().iter().any(|f| f.name == callee)
-                || (program.every_protocol())
-                    .any(|(_, p)| p.methods.iter().any(|m| m.name == callee))
+                || (program.protocols.iter()).any(|p| p.methods.iter().any(|m| m.name == callee))
+                || (vyrn_frontend::prelude::PROTOCOLS.iter())
+                    .filter(|p| {
+                        vyrn_frontend::prelude::protocol_named(&program.protocols, p.name).is_some()
+                    })
+                    .any(|p| p.members.iter().any(|m| m.name == callee))
             {
                 continue;
             }

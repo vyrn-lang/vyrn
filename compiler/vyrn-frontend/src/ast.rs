@@ -3236,14 +3236,18 @@ impl Program {
         }
     }
 
-    /// Each protocol a [`MethodId`] may name, with its index: the program's,
-    /// then each prelude protocol the program does not replace.
-    pub fn every_protocol(&self) -> impl Iterator<Item = (u32, &ProtocolDecl)> {
+    /// Each protocol a [`MethodId`] may name whose name `named` keeps, with
+    /// its index: the program's, then each prelude protocol the program does
+    /// not replace. A prelude declaration is built only once `named` keeps it.
+    pub fn every_protocol<'s>(
+        &'s self,
+        named: impl Fn(&str) -> bool,
+    ) -> impl Iterator<Item = (u32, &'s ProtocolDecl)> {
         let n = self.protocols.len();
         let prelude = (0..crate::prelude::PROTOCOLS.len())
-            .filter(|&i| {
-                crate::prelude::protocol_named(&self.protocols, crate::prelude::PROTOCOLS[i].name)
-                    .is_some()
+            .filter(move |&i| {
+                let name = crate::prelude::PROTOCOLS[i].name;
+                named(name) && crate::prelude::protocol_named(&self.protocols, name).is_some()
             })
             .map(move |i| ((n + i) as u32, crate::prelude::protocol(i)));
         (self.protocols.iter().enumerate())

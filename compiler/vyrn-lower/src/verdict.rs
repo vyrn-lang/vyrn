@@ -324,11 +324,10 @@ impl<'w> Graph<'w> {
             let Rhs::Call { callee, .. } = rhs else {
                 continue;
             };
-            let name = b.speech().name(callee);
             match reach(program, world, b, rhs) {
                 Reach::Free => {}
                 Reach::Traps(t) => cause(t, last),
-                Reach::Runs(id) => into(name, id, last, &mut cause),
+                Reach::Runs(id) => into(b.speech().name(callee), id, last, &mut cause),
             }
         }
         // A name's declared releases run where it is released. A generic
@@ -413,7 +412,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
     let Rhs::Call { callee, kind, .. } = rhs else {
         return Reach::Free;
     };
-    let name = b.speech().name(callee);
+    let name = || b.speech().name(callee);
     let intrinsic = (program.intrinsics().iter()).find(|f| f.name == *callee);
     let traps = intrinsic.and_then(crate::effects::declared);
     if atom(callee) == Some(Effect::Trap) || traps.is_some_and(|e| e.has(Effect::Trap)) {
@@ -421,16 +420,18 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
         let said = if vyrn_frontend::ast::is_panic(callee) {
             "panic".to_string()
         } else {
-            name
+            name()
         };
         return Reach::Traps(Trap::Explicit(Some(said)));
     }
     match kind {
         Callee::Value(_) | Callee::Bound => Reach::Traps(Trap::Value),
         // A task runs its call, which no one body states.
-        Callee::Method | Callee::Projection | Callee::Fork(_) => Reach::Traps(Trap::Unbuilt(name)),
+        Callee::Method | Callee::Projection | Callee::Fork(_) => {
+            Reach::Traps(Trap::Unbuilt(name()))
+        }
         Callee::Fn(f) => match program.functions.get(f.index()) {
-            Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name)),
+            Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name())),
             _ => Reach::Runs(world.summaries().runs(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {

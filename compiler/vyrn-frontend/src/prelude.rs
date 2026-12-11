@@ -2100,10 +2100,10 @@ mod tests {
                     if !TYPE_HOMES.iter().any(|(t, s)| *t == key && *s == spec) {
                         continue;
                     }
-                    let rows = imp
-                        .methods
-                        .iter()
-                        .map(|m| (key.clone(), m.name.to_string()));
+                    // A member without `self` is reached as `Array.wrap` alone.
+                    let rows = (imp.methods.iter())
+                        .filter(|m| m.params.first().is_some_and(|p| p.name == "self"))
+                        .map(|m| (key.to_string(), m.name.to_string()));
                     match stem.as_str() {
                         "arrays" => fresh.extend(rows),
                         _ => built.extend(rows),

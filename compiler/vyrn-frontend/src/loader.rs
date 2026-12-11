@@ -1049,8 +1049,8 @@ fn foreign_kernel_impls(
             let Some(key) = crate::types::type_key(ty) else {
                 continue;
             };
-            let rule = match owner.get(key.as_str()) {
-                Some((owner, _)) if *owner == home(m) || clashed.contains(key.as_str()) => continue,
+            let rule = match owner.get(&*key) {
+                Some((owner, _)) if *owner == home(m) || clashed.contains(&*key) => continue,
                 Some((home, _)) => {
                     let home = spoken(&m.key, home, opts);
                     rule!(ImplAwayFromType, protocol, ty, home, key = DeclName(&key))
@@ -7996,13 +7996,16 @@ impl<'a> Keys<'a> {
             return f.body.spelled(names);
         };
         crate::ast::spelled_keyed(b, names, &mut |n, recv| {
-            let Expr::Var { name: v, .. } = recv else {
+            if !self.contested.contains(n) {
                 return false;
+            }
+            // A literal receiver is the growable array (`checker::growable`).
+            let k = match recv {
+                Expr::Var { name: v, .. } => self.local(f, v),
+                Expr::ArrayLit { .. } => Some(crate::ast::Intrinsic::Array.name().to_string()),
+                _ => None,
             };
-            let Some(k) = (self.contested.contains(n))
-                .then(|| self.local(f, v))
-                .flatten()
-            else {
+            let Some(k) = k else {
                 return false;
             };
             pairs.push((k, n));
@@ -8016,7 +8019,7 @@ impl<'a> Keys<'a> {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
                 (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.clone())
             }
-            _ => crate::types::type_key(ty),
+            _ => crate::types::type_key(ty).map(std::borrow::Cow::into_owned),
         }
     }
 

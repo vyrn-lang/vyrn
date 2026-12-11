@@ -2283,9 +2283,9 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        self.program.every_protocol().find_map(|(i, p)| {
-            let j = (bound.contains(&p.name) && via.is_none_or(|v| v == p.name))
-                .then(|| p.methods.iter().position(|m| m.name == name))??;
+        let named = |p: &str| bound.iter().any(|b| b == p) && via.is_none_or(|v| v == p);
+        self.program.every_protocol(named).find_map(|(i, p)| {
+            let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
             let id = MethodId {
                 protocol: i,
                 member: j as u32,
