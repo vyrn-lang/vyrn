@@ -48,9 +48,8 @@ pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 pub type FxSet<K> = HashSet<K, BuildHasherDefault<Fx>>;
 
 /// Values in insertion order, each stored once; the map only answers "seen?".
-#[derive(Clone)]
-struct Interner<T> {
-    items: Vec<T>,
+pub(crate) struct Interner<T> {
+    pub(crate) items: Vec<T>,
     map: FxMap<T, u32>,
 }
 
@@ -62,7 +61,7 @@ impl<T: Hash + Eq + Clone> Interner<T> {
         }
     }
     /// Returns the value's id and whether this call added it.
-    fn intern(&mut self, t: T) -> (u32, bool) {
+    pub(crate) fn intern(&mut self, t: T) -> (u32, bool) {
         if let Some(&i) = self.map.get(&t) {
             return (i, false);
         }
@@ -143,16 +142,17 @@ struct Meta {
 pub struct Mark([usize; 5]);
 
 /// Every name, level and expression of one environment.
-#[derive(Clone)]
 pub struct Store {
-    names: Interner<NamePart>,
-    levels: Interner<Level>,
+    pub(crate) names: Interner<NamePart>,
+    pub(crate) levels: Interner<Level>,
     level_param: Vec<bool>,
-    lists: Interner<Box<[LevelId]>>,
-    exprs: Interner<Expr>,
+    pub(crate) lists: Interner<Box<[LevelId]>>,
+    pub(crate) exprs: Interner<Expr>,
     meta: Vec<Meta>,
-    nats: Interner<BigUint>,
-    strs: Interner<Box<str>>,
+    pub(crate) nats: Interner<BigUint>,
+    pub(crate) strs: Interner<Box<str>>,
+    /// Cleared caches for [`Store::replace`], which a nested replace pops.
+    caches: Vec<Cache>,
 }
 
 impl Default for Store {
@@ -166,6 +166,7 @@ impl Default for Store {
             meta: Vec::new(),
             nats: Interner::new(),
             strs: Interner::new(),
+            caches: Vec::new(),
         };
         s.names.intern(NamePart::Anon);
         s.level(Level::Zero);
@@ -409,7 +410,11 @@ impl Store {
     where
         F: FnMut(&mut Store, ExprId, u32) -> Option<ExprId>,
     {
-        self.replace_at(e, 0, f, &mut Cache::default())
+        let mut cache = self.caches.pop().unwrap_or_default();
+        let r = self.replace_at(e, 0, f, &mut cache);
+        cache.clear();
+        self.caches.push(cache);
+        r
     }
 
     fn replace_at<F>(&mut self, e: ExprId, d: u32, f: &mut F, cache: &mut Cache) -> ExprId

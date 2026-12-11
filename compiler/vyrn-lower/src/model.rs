@@ -25,17 +25,16 @@ use vyrn_frontend::ast::{BinOp, Type, UnOp};
 use vyrn_frontend::core::check::{Atom, Guard, Side};
 use vyrn_frontend::core::{Body, Lit, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
-use vyrn_logic::{export, BigUint, Env, Expr};
+use vyrn_logic::{export, image, BigUint, Env, Expr};
 
 /// The logic kernel with std/logic loaded.
-#[derive(Clone)]
 pub struct Logic {
     env: Env,
 }
 
 /// A linear form `c + sum ts[i] * x_i` over the slots, and the fact
 /// `0 <= c + ...` where it stands for one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lin {
     pub c: i128,
     pub ts: Vec<i128>,
@@ -284,6 +283,11 @@ impl Logic {
             Some((name, e)) => Err(format!("`{name}`: {e}")),
             None => Ok(Logic { env }),
         }
+    }
+
+    /// Loads an image `vyrn_logic::image` wrote from a checked export.
+    pub fn from_image(image: &[u8]) -> Result<Logic, String> {
+        image::load(image).map(|env| Logic { env })
     }
 
     /// The store terms are built in, for a term no method here builds.
