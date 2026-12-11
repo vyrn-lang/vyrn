@@ -1,0 +1,11 @@
+// A value type names a `read` parameter: the callee writes a `modify` one.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn grow(xs: modify Array<Int64>) -> Index<xs> {
+    xs.push(1)
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

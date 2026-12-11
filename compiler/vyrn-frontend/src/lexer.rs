@@ -29,10 +29,10 @@ impl Hole {
     }
 }
 
-/// An identifier's spelling. A token the parser takes moves an owned name into
-/// the tree; a shared name serves a module whose parse skips most of its names
-/// ([`lex_imported`]): a name the compiler's own tables hold costs nothing, and
-/// any other one allocation per name a thread has seen.
+/// An identifier's spelling. A name the compiler's own tables hold costs
+/// nothing. A token the parser takes moves any other owned name into the tree;
+/// a shared name serves a module whose parse skips most of its names
+/// ([`lex_imported`]) at one allocation per name a thread has seen.
 #[derive(Debug, Clone)]
 pub enum Name {
     Own(String),
@@ -312,13 +312,18 @@ pub struct Scan<I = Triv> {
 /// payload is decoded here and its raw text kept beside it, so the formatter
 /// scans once.
 pub fn scan(src: &str) -> Result<Scan, Diagnostic> {
-    scan_as(src, false, false)
+    scan_as(src, false, false, Vec::new())
 }
 
 /// [`scan`] with `quote` saying whether `src` is a code quote's text, where a NUL is
-/// a hole.
-fn scan_as<I: Item>(src: &str, quote: bool, shared: bool) -> Result<Scan<I>, Diagnostic> {
-    let mut items = scan_items::<I>(src, quote, shared, None)?;
+/// a hole, its items appended to `items`.
+fn scan_as<I: Item>(
+    src: &str,
+    quote: bool,
+    shared: bool,
+    items: Vec<I>,
+) -> Result<Scan<I>, Diagnostic> {
+    let mut items = scan_items::<I>(src, quote, shared, None, items)?;
     let (end_line, end_col) = items.lines.of(src, src.len());
     Ok(Scan {
         items: items.items,
@@ -327,19 +332,20 @@ fn scan_as<I: Item>(src: &str, quote: bool, shared: bool) -> Result<Scan<I>, Dia
     })
 }
 
-/// The hooks after one scan of `src`; `maps` is `Some` to keep each plain
-/// string literal's [`LiteralMap`].
+/// The hooks after one scan of `src`, its items appended to `items`; `maps`
+/// is `Some` to keep each plain string literal's [`LiteralMap`].
 fn scan_items<I: Item>(
     src: &str,
     quote: bool,
     shared: bool,
     maps: Option<Vec<LiteralMap>>,
+    items: Vec<I>,
 ) -> Result<Items<'_, I>, Diagnostic> {
     let items = Items {
         src,
         quote,
         shared,
-        items: Vec::new(),
+        items,
         escapes: Vec::new(),
         maps,
         lines: LineCol::START,
@@ -381,7 +387,7 @@ impl LiteralMap {
 /// source order. Only an island's check and its colours call it; [`lex`]
 /// builds no map.
 pub fn literal_maps(src: &str) -> Result<Vec<LiteralMap>, Diagnostic> {
-    let items = scan_items::<Token>(src, false, false, Some(Vec::new()))?;
+    let items = scan_items::<Token>(src, false, false, Some(Vec::new()), Vec::new())?;
     Ok(items.maps.unwrap_or_default())
 }
 
@@ -602,9 +608,10 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn word(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
-        let name = || match self.shared {
-            true => Name::shared(text),
-            false => text.into(),
+        let name = || match (self.shared, known().get(text)) {
+            (_, Some(k)) => Name::Static(k),
+            (true, None) => Name::shared(text),
+            (false, None) => text.into(),
         };
         let tok = grammar::keyword(text).unwrap_or_else(|| Tok::Ident(name()));
         self.push(TrivKind::Tok(tok), at, start..end, end);
@@ -808,30 +815,30 @@ pub fn lex_with_trivia(src: &str) -> Result<Vec<Triv>, Diagnostic> {
 /// Tokenizes `src`: [`scan`]'s items without comments, closed by `Eof`. Returns
 /// an error diagnostic for the first malformed token.
 pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
-    Ok(with_eof(scan_as(src, false, false)?))
+    Ok(with_eof(scan_as(src, false, false, Vec::new())?))
 }
 
 /// [`lex`] for a module whose parse takes few of its names: an imported one,
 /// whose tests it skips, or one only searched. Its names are shared.
 pub fn lex_imported(src: &str) -> Result<Vec<Token>, Diagnostic> {
-    Ok(with_eof(scan_as(src, false, true)?))
+    Ok(with_eof(scan_as(src, false, true, Vec::new())?))
 }
 
-/// [`lex`] of `src`, a piece of a file that starts on `line` at `col`: each
-/// token and the refusal carry their place in the file.
-pub fn lex_at(src: &str, (line, col): (usize, usize)) -> Result<Vec<Token>, Diagnostic> {
-    let mut d = match lex(src) {
-        Ok(mut toks) => {
-            for t in &mut toks {
-                (t.line, t.col) = moved((t.line, t.col), (line, col));
-                t.end = moved(t.end, (line, col));
-            }
-            return Ok(toks);
-        }
-        Err(d) => d,
-    };
-    (d.line, d.col) = moved((d.line, d.col), (line, col));
-    Err(d)
+/// Appends to `out` the [`lex`] of `src`, a piece of a file that starts at
+/// `at`, a line and column: each token and the refusal carry their place in
+/// the file.
+pub fn lex_at(src: &str, at: (usize, usize), out: &mut Vec<Token>) -> Result<(), Diagnostic> {
+    let from = out.len();
+    let scanned = scan_as(src, false, false, std::mem::take(out)).map_err(|mut d| {
+        (d.line, d.col) = moved((d.line, d.col), at);
+        d
+    })?;
+    *out = with_eof(scanned);
+    for t in &mut out[from..] {
+        (t.line, t.col) = moved((t.line, t.col), at);
+        t.end = moved(t.end, at);
+    }
+    Ok(())
 }
 
 /// Where a place of a piece's own lexing lies in the file, when the piece
@@ -847,7 +854,7 @@ pub(crate) fn moved((line, col): (usize, usize), from: (usize, usize)) -> (usize
 /// one. Only [`crate::parser::skeleton_refusal`] and the holes of the text it reads
 /// come here, and no part holds a NUL, because no string does.
 pub(crate) fn lex_quote(src: &str) -> Result<Vec<Token>, Diagnostic> {
-    Ok(with_eof(scan_as(src, true, false)?))
+    Ok(with_eof(scan_as(src, true, false, Vec::new())?))
 }
 
 /// The tokens of a [`scan`], comments dropped and `Eof` last, for a reader
