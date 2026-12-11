@@ -1350,7 +1350,9 @@ fn seeded<'a>(
             // generic body is judged over every constant.
             // A refined kind's clause holds of the constant.
             let mut refined = Vec::new();
-            for tp in (f.type_params.iter()).filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor)) {
+            for tp in
+                (f.type_params.iter()).filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor))
+            {
                 if !b.consts.contains_key(&tp.name) {
                     let ty = match (&tp.kind, &tp.refined) {
                         (Kind::Bool, _) => Type::Bool,

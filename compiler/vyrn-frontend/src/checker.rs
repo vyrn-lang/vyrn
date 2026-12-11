@@ -7324,7 +7324,9 @@ impl<'a> Checker<'a> {
                 };
                 let solved =
                     (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
-                let Some(Bound::Type(t)) = solved else { continue };
+                let Some(Bound::Type(t)) = solved else {
+                    continue;
+                };
                 let passed = match t {
                     Type::Param(c) => Some(format!("{c}.{name}"))
                         .filter(|n| self.frame.borrow().consts.iter().any(|tp| tp.name == *n))
