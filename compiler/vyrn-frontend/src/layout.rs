@@ -217,7 +217,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::Order(_) | Type::Elem(_) => Shape::Void,
         Type::Named(_)
         | Type::Union(_)
-        | Type::App(Head::Decl(_), _)
+        | Type::App(Head::Decl(_) | Head::Param(_), _)
         | Type::Omit(..)
         | Type::Pick(..)
         | Type::Merge(..)

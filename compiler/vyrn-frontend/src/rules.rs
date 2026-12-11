@@ -169,6 +169,15 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bound {
+    fn hole(&self) -> Hole {
+        match self {
+            crate::ast::Bound::Type(t) => Hole::Type(t.clone()),
+            b => Hole::Text(b.to_string()),
+        }
+    }
+}
+
 impl IntoHole for crate::ast::Norm {
     fn hole(&self) -> Hole {
         Hole::Text(self.to_string())

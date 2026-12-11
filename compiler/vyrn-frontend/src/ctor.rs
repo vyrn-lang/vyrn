@@ -22,8 +22,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering, Param,
-    Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering,
+    Param, Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::types::Decls;
 
@@ -583,13 +583,13 @@ fn fill_defaults(program: &mut Program) {
         if !missing.iter().all(|tp| tp.default.is_some()) {
             return;
         }
-        let mut subst: HashMap<String, Arg> = (tps.iter().zip(args.iter()))
-            .map(|(tp, a)| (tp.name.clone(), a.clone()))
+        let mut subst: HashMap<String, Bound> = (tps.iter().zip(args.iter()))
+            .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
             .collect();
         for tp in missing {
             let Some(d) = &tp.default else { return };
             let a = crate::types::substitute_arg(&Arg::Const(d.clone()), &subst);
-            subst.insert(tp.name.clone(), a.clone());
+            subst.insert(tp.name.clone(), Bound::from(a.clone()));
             args.push(a);
         }
     });

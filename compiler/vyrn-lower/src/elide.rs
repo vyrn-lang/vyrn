@@ -501,7 +501,7 @@ impl Summaries {
 /// Per generic function's row, each instance's row under the type arguments
 /// that spell it, by parameter name in the function's order: the body the
 /// emitter runs for a call row whose `solved` they equal.
-pub type Instances = HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Arg)>, FnId)>>;
+pub type Instances = HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>>;
 
 /// [`Summaries`] borrowed: the solver's values while one body is walked.
 #[derive(Clone, Copy)]

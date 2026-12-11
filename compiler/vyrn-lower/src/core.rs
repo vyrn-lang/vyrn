@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::effects::Waiting;
-use vyrn_frontend::ast::Arg as TyArg;
+use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
     Intrinsic, Kind, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
@@ -1048,7 +1048,7 @@ fn unbound(
                 e => e,
             };
             solved.iter().find_map(|(tp, t)| {
-                let TyArg::Type(t) = t else { return None };
+                let Bound::Type(t) = t else { return None };
                 let w = (written.iter().find(|(p, _)| p == tp))
                     .and_then(|(_, w)| w.ty())
                     .unwrap_or(t);
@@ -1145,7 +1145,7 @@ fn fn_slot(
     name: &str,
     args: &[Expr],
     line: usize,
-    solved: &[(String, TyArg)],
+    solved: &[(String, Bound)],
     types: &HashMap<NodeId, Type>,
     decls: &HashMap<String, TypeDecl>,
     bound: &dyn Fn(&str) -> bool,
@@ -1155,7 +1155,7 @@ fn fn_slot(
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
     let (_, f) = fns.declared(program, name)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
-    let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
+    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
     slots.find_map(|(i, (p, arg))| {
         let slot = substitute(&p.ty, &subst);
@@ -1311,7 +1311,7 @@ fn seeded<'a>(
             // `map<Int64, Int64>`'s `f` is `fn(Int64) -> Int64`, the shape
             // stored sources are keyed by. Every other type comes substituted
             // in the rows.
-            let subst: HashMap<String, TyArg> = inst.subst.clone().into_iter().collect();
+            let subst: HashMap<String, Bound> = inst.subst.clone().into_iter().collect();
             b.frame.ret = Some(vyrn_frontend::types::substitute(&f.ret, &subst));
             // A declared release (`impl Owned for T { fn release(consume self) }`)
             // frees `self`'s parts, and nothing releases `self` again: the
@@ -1543,7 +1543,7 @@ struct Builder<'a> {
     /// The producer type of every typed expression, before the destination's
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
     produced: &'a HashMap<NodeId, Type>,
-    solved: &'a HashMap<NodeId, Vec<(String, TyArg)>>,
+    solved: &'a HashMap<NodeId, Vec<(String, Bound)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Lit>,
@@ -1718,8 +1718,8 @@ impl<'a> Builder<'a> {
         let consts = match source {
             Source::Instance(inst) => (inst.subst.iter())
                 .filter_map(|(p, a)| match a {
-                    TyArg::Const(n) => Some((p.clone(), Lit::Int(n.constant()?.try_into().ok()?))),
-                    TyArg::Bool(b) => Some((p.clone(), Lit::Bool(*b))),
+                    Bound::Const(n) => Some((p.clone(), Lit::Int(n.constant()?.try_into().ok()?))),
+                    Bound::Bool(b) => Some((p.clone(), Lit::Bool(*b))),
                     _ => None,
                 })
                 .collect(),
@@ -4018,8 +4018,8 @@ impl<'a> Builder<'a> {
                                 kind: Callee::Builtin,
                                 ret: Some(ity.clone()),
                                 solved: vec![
-                                    ("K".to_string(), TyArg::Type(k)),
-                                    ("V".to_string(), TyArg::Type(v)),
+                                    ("K".to_string(), Bound::Type(k)),
+                                    ("V".to_string(), Bound::Type(v)),
                                 ],
                                 targets: Vec::new(),
                                 awaits: None,
@@ -5156,7 +5156,7 @@ impl<'a> Builder<'a> {
         imp: &vyrn_frontend::ast::ImplBlock,
         f: &str,
         recv: &Type,
-    ) -> Option<Vec<(String, TyArg)>> {
+    ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
         let mut subst = HashMap::new();
         vyrn_frontend::types::solve_param(&imp.ty, recv, &mut subst);
@@ -6529,7 +6529,8 @@ impl<'a> Builder<'a> {
         else {
             return None;
         };
-        let [TyArg::Type(Type::Named(t) | Type::App(Head::Decl(t), _))] = type_args.as_slice()
+        let [vyrn_frontend::ast::Arg::Type(Type::Named(t) | Type::App(Head::Decl(t), _))] =
+            type_args.as_slice()
         else {
             return None;
         };
@@ -7083,7 +7084,7 @@ impl<'a> Builder<'a> {
                         .flatten();
                     if let Some(f) = callee {
                         let at = |n: &String| solved.iter().find(|(p, _)| p == n);
-                        let mut targs: Vec<TyArg> = (f.type_params.iter())
+                        let mut targs: Vec<Bound> = (f.type_params.iter())
                             .filter_map(|p| Some(at(&p.name)?.1.clone()))
                             .collect();
                         let hidden = match targs.len() == f.type_params.len() {
@@ -7098,7 +7099,7 @@ impl<'a> Builder<'a> {
                         let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
                         passed.extend(hidden.into_iter().map(lit));
                     }
-                    let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
+                    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
                         if let Target::Lambda(_, _, slot) = t {
                             *slot = vyrn_frontend::types::substitute(slot, &subst);
@@ -7711,7 +7712,7 @@ impl<'a> Builder<'a> {
                 .into_iter()
                 .flatten())
             .find_map(|(p, t)| match t {
-                TyArg::Type(Type::Order(o)) if p == "O" => Some((**o).clone()),
+                Bound::Type(Type::Order(o)) if p == "O" => Some((**o).clone()),
                 _ => None,
             });
             // A generic body's call keeps its row; each instance's compares.
@@ -8138,13 +8139,13 @@ impl<'a> Builder<'a> {
         name: &str,
         recv: &Expr,
         via: Option<&str>,
-    ) -> Option<(String, Vec<(String, TyArg)>)> {
+    ) -> Option<(String, Vec<(String, Bound)>)> {
         let rty = self.ty_of(recv).ok()?;
         let key = vyrn_frontend::types::type_key(&rty)?;
         let bound = (self.protocol_member(name, recv, via))
             .map(|(id, _)| self.program.protocols[id.protocol as usize].name.as_str())
             .or(via);
-        let fs: std::collections::BTreeMap<String, Vec<(String, TyArg)>> = (self.program.impls)
+        let fs: std::collections::BTreeMap<String, Vec<(String, Bound)>> = (self.program.impls)
             .of_key(&key)
             .filter(|i| i.methods.iter().any(|m| m.name == name))
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
@@ -8180,7 +8181,7 @@ impl<'a> Builder<'a> {
 
     /// The `impl Copy` function `x.copy()` calls on `recv`'s type, and its
     /// type arguments.
-    fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, TyArg)>)> {
+    fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, Bound)>)> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
         let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
@@ -8385,14 +8386,14 @@ fn node_ty(own: &Ownership, node: NodeId) -> Option<Type> {
 /// The type arguments the checker solved at the call `node`, as the body
 /// writes them: before an instance's substitution, each parameter by its
 /// written name.
-fn node_solved(own: &Ownership, node: NodeId) -> Option<Vec<(String, TyArg)>> {
+fn node_solved(own: &Ownership, node: NodeId) -> Option<Vec<(String, Bound)>> {
     use vyrn_frontend::{ast::written_param, types::written_params};
     let (_, s) = own.record.node_substs.get(&node)?;
     Some(
         (s.iter())
             .map(|(p, t)| {
                 let t = match t {
-                    TyArg::Type(t) => TyArg::Type(written_params(t).unwrap_or_else(|| t.clone())),
+                    Bound::Type(t) => Bound::Type(written_params(t).unwrap_or_else(|| t.clone())),
                     c => c.clone(),
                 };
                 (written_param(p).to_string(), t)
@@ -10011,7 +10012,7 @@ impl Job<'_, '_> {
         move || match self {
             Job::Inst(inst) => (inst.calls.iter())
                 .map(|(c, s)| {
-                    let mut s: Vec<(String, TyArg)> = s.clone().into_iter().collect();
+                    let mut s: Vec<(String, Bound)> = s.clone().into_iter().collect();
                     s.sort_by(|a, b| a.0.cmp(&b.0));
                     (c.clone(), s)
                 })
@@ -10054,7 +10055,7 @@ impl Job<'_, '_> {
 
     /// The body `body` of this job, as the fact judgment reads it; `none`
     /// is the empty substitution.
-    fn built<'b>(&'b self, body: &'b Body, none: &'b BTreeMap<String, TyArg>) -> Built<'b> {
+    fn built<'b>(&'b self, body: &'b Body, none: &'b BTreeMap<String, Bound>) -> Built<'b> {
         match self {
             Job::Inst(inst) => Built {
                 decl: Some(inst.func_id),
@@ -10194,7 +10195,7 @@ fn remember(
 }
 
 /// A [`Judgment::calls`] list.
-type Calls = Vec<(String, Vec<(String, TyArg)>)>;
+type Calls = Vec<(String, Vec<(String, Bound)>)>;
 
 /// The memory report for one frame, read by the editor's memory hints: one row per source `let`, in line order. Every word
 /// comes off the core: the type table says how the type is released, the

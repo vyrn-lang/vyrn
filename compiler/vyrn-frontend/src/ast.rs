@@ -1464,12 +1464,14 @@ pub enum Type {
     Err,
 }
 
-/// What a [`Type::App`] applies: a generic declaration by its linked name, or
-/// a constructor the compiler supplies.
+/// What a [`Type::App`] applies: a generic declaration by its linked name, a
+/// constructor the compiler supplies, or a constructor parameter (`F` of
+/// `F<_>`), which a substitution replaces by a [`crate::types::Ctor`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Head {
     Decl(String),
     Intrinsic(Intrinsic),
+    Param(String),
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
@@ -1533,6 +1535,7 @@ pub enum Arg {
 }
 
 pub use crate::norm::Norm;
+pub use crate::types::{Bound, Ctor};
 
 impl std::fmt::Display for Arg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1601,6 +1604,8 @@ pub enum Kind {
     Bool,
     /// A fieldless enum's variants, the enum named by [`TypeParam::refined`].
     Enum,
+    /// A constructor with one hole, `F` of `F<_>`: it takes one type.
+    Ctor,
 }
 
 impl Kind {
@@ -1628,7 +1633,7 @@ impl Kind {
     /// Whether `n` is a constant of this kind.
     pub fn holds(self, n: i128) -> bool {
         match self {
-            Kind::Type | Kind::Bool | Kind::Enum => false,
+            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor => false,
             Kind::Const {
                 bits,
                 signed: false,
@@ -1644,7 +1649,7 @@ impl Kind {
     /// The integer type of a const kind's constants.
     pub fn int_type(self) -> Option<Type> {
         match self {
-            Kind::Type | Kind::Bool | Kind::Enum => None,
+            Kind::Type | Kind::Bool | Kind::Enum | Kind::Ctor => None,
             Kind::Const {
                 bits: 64,
                 signed: true,
@@ -1660,6 +1665,7 @@ impl std::fmt::Display for Kind {
         match (self, self.int_type()) {
             (Kind::Bool, _) => f.write_str("a `Bool` constant"),
             (Kind::Enum, _) => f.write_str("a variant"),
+            (Kind::Ctor, _) => f.write_str("a constructor"),
             (_, None) => f.write_str("a type"),
             (_, Some(ty)) => write!(f, "a `{ty}` constant"),
         }
@@ -1667,10 +1673,11 @@ impl std::fmt::Display for Kind {
 }
 
 impl std::fmt::Display for TypeParam {
-    /// Writes the parameter as its binder spells it: `T`, `N: UInt32`,
-    /// `N: UInt32 = 64` or `N: Positive`.
+    /// Writes the parameter as its binder spells it: `T`, `F<_>`,
+    /// `N: UInt32`, `N: UInt32 = 64` or `N: Positive`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match (self.kind.int_type(), &self.default, &self.refined) {
+            _ if self.kind == Kind::Ctor => write!(f, "{}<_>", self.name),
             (_, None, Some(r)) => write!(f, "{}: {r}", self.name),
             (_, Some(d), Some(r)) => write!(f, "{}: {r} = {d}", self.name),
             (None, ..) => f.write_str(&self.name),
@@ -1697,13 +1704,16 @@ impl TypeParam {
         }
     }
 
-    /// The argument that names this parameter: `T` or the constant `N`.
-    pub fn arg(&self) -> Arg {
+    /// The binding that names this parameter: `T`, the constant `N`, or the
+    /// constructor `F`.
+    pub fn bound(&self) -> crate::types::Bound {
+        use crate::types::{Bound, Ctor};
         match self.kind {
-            Kind::Type => Arg::Type(Type::Param(self.name.clone())),
+            Kind::Type => Bound::Type(Type::Param(self.name.clone())),
             Kind::Const { .. } | Kind::Bool | Kind::Enum => {
-                Arg::Const(Norm::param(self.name.clone()))
+                Bound::Const(Norm::param(self.name.clone()))
             }
+            Kind::Ctor => Bound::Ctor(Ctor::param(self.name.clone())),
         }
     }
 }
@@ -1978,7 +1988,7 @@ impl Type {
         match self {
             Type::App(Head::Intrinsic(Intrinsic::Array), args) => match args.into_iter().next()? {
                 Arg::Type(t) => Some(t),
-                Arg::Const(_) => None,
+                _ => None,
             },
             _ => None,
         }
@@ -2170,6 +2180,7 @@ impl<'a> std::fmt::Display for Said<'a> {
                 match head {
                     Head::Decl(n) => f.write_str(&name(n))?,
                     Head::Intrinsic(k) => write!(f, "{k}")?,
+                    Head::Param(n) => f.write_str(written_param(n))?,
                 }
                 if args.is_empty() {
                     return Ok(());

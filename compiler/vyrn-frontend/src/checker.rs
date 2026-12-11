@@ -1686,7 +1686,7 @@ pub struct Recorded {
     /// parameter goes by its renamed-apart name (`T'n`,
     /// [`crate::ast::written_param`]), as the subtree's types name it, so a
     /// caller's `T` stays apart from the callee's.
-    pub node_substs: HashMap<NodeId, (String, Vec<(String, Arg)>)>,
+    pub node_substs: HashMap<NodeId, (String, Vec<(String, Bound)>)>,
     /// A declared call whose arity, type-argument count or argument the typed
     /// judgment refuses, keyed by the [`Expr::Call`] node.
     pub calls: HashMap<NodeId, CallDecl>,
@@ -1948,7 +1948,7 @@ struct Checker<'a> {
     /// The substitution the innermost generic call just solved, for the
     /// [`Checker::expr`] wrapper that knows the call node's address. A nested
     /// call consumes and clears it before its caller writes one.
-    pending_subst: RefCell<Option<(String, Vec<(String, Arg)>)>>,
+    pending_subst: RefCell<Option<(String, Vec<(String, Bound)>)>>,
     /// The declaration of the call [`Checker::check_declared_call`] just typed
     /// `Err`, for the same wrapper.
     pending_call: RefCell<Option<CallDecl>>,
@@ -2157,8 +2157,8 @@ impl<'a> Checker<'a> {
 
     /// Hands the solved type arguments to the [`Checker::expr`] wrapper,
     /// keyed by the names [`Checker::rename_apart`] gave them in `pairs`.
-    fn note_subst(&self, name: &str, subst: &HashMap<String, Arg>, pairs: &[(String, String)]) {
-        let args: Vec<(String, Arg)> = (pairs.iter())
+    fn note_subst(&self, name: &str, subst: &HashMap<String, Bound>, pairs: &[(String, String)]) {
+        let args: Vec<(String, Bound)> = (pairs.iter())
             .filter_map(|(_, f)| subst.get(f).map(|t| (f.clone(), t.clone())))
             .collect();
         *self.pending_subst.borrow_mut() = Some((name.to_string(), args));
@@ -2173,7 +2173,7 @@ impl<'a> Checker<'a> {
     fn rename_apart(
         &self,
         type_params: &[TypeParam],
-    ) -> (HashMap<String, Arg>, Vec<(String, String)>) {
+    ) -> (HashMap<String, Bound>, Vec<(String, String)>) {
         let n = self.fresh.get();
         self.fresh.set(n + 1);
         let pairs: Vec<(String, String)> = (type_params.iter())
@@ -2182,8 +2182,9 @@ impl<'a> Checker<'a> {
         let ren = (type_params.iter().zip(&pairs))
             .map(|(tp, (p, f))| {
                 let fresh = match tp.kind {
-                    Kind::Type => Arg::Type(Type::Param(f.clone())),
-                    _ => Arg::Const(Norm::param(f.clone())),
+                    Kind::Type => Bound::Type(Type::Param(f.clone())),
+                    Kind::Ctor => Bound::Ctor(Ctor::param(f.clone())),
+                    _ => Bound::Const(Norm::param(f.clone())),
                 };
                 (p.clone(), fresh)
             })
@@ -2194,9 +2195,9 @@ impl<'a> Checker<'a> {
     /// `subst`, solved under [`Checker::rename_apart`]'s `pairs`, keyed by
     /// the written parameters again.
     fn solved_as_written(
-        subst: &HashMap<String, Arg>,
+        subst: &HashMap<String, Bound>,
         pairs: &[(String, String)],
-    ) -> HashMap<String, Arg> {
+    ) -> HashMap<String, Bound> {
         (pairs.iter())
             .filter_map(|(tp, f)| Some((tp.clone(), subst.get(f)?.clone())))
             .collect()
@@ -2400,7 +2401,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
         line: usize,
-    ) -> Result<HashMap<String, Arg>, Diagnostic> {
+    ) -> Result<HashMap<String, Bound>, Diagnostic> {
         if args.len() - 1 != f.params.len() - 1 {
             return Err(cerr!(
                 line,
@@ -2410,7 +2411,7 @@ impl<'a> Checker<'a> {
                 got = args.len() - 1
             ));
         }
-        let mut subst: HashMap<String, Arg> = HashMap::new();
+        let mut subst: HashMap<String, Bound> = HashMap::new();
         self.unify(&imp.ty, recv, &mut subst, line)?;
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
@@ -2560,11 +2561,12 @@ impl<'a> Checker<'a> {
     /// current function's own. An open parameter in an expectation says
     /// nothing, so the value decides: `Deque { front: [2, 1] }` passes
     /// `Array<T>` down with `T` unsolved.
-    fn mentions_open_param(&self, arg: &Arg) -> bool {
-        match arg {
-            Arg::Type(ty) => !self.open_params(ty).is_empty(),
-            Arg::Const(n) => self.open_const(n),
-            Arg::Bool(_) | Arg::Variant(..) => false,
+    fn mentions_open_param(&self, b: &Bound) -> bool {
+        match b {
+            Bound::Type(ty) => !self.open_params(ty).is_empty(),
+            Bound::Const(n) => self.open_const(n),
+            Bound::Ctor(c) => !self.open_params(&c.apply(Vec::new())).is_empty(),
+            Bound::Bool(_) | Bound::Variant(..) => false,
         }
     }
 
@@ -2594,7 +2596,10 @@ impl<'a> Checker<'a> {
         };
         walk_type(ty, &mut |t| match t {
             Type::Param(n) => note(n),
-            Type::App(_, args) => {
+            Type::App(head, args) => {
+                if let Head::Param(n) = head {
+                    note(n);
+                }
                 for a in args {
                     if let Arg::Const(c) = a {
                         c.each_param(&mut note);
@@ -4953,7 +4958,7 @@ impl<'a> Checker<'a> {
             return self.judged();
         };
         let mut provided = std::collections::HashSet::new();
-        let mut subst: HashMap<String, Arg> = HashMap::new();
+        let mut subst: HashMap<String, Bound> = HashMap::new();
         // The record's parameters are renamed apart from the enclosing
         // function's, as a callee's are ([`Checker::check_declared_call`]).
         let (ren, pairs) = self.rename_apart(decl.map_or(&[][..], |d| &d.type_params));
@@ -4964,7 +4969,7 @@ impl<'a> Checker<'a> {
                 let params = decl.map_or(&[][..], |d| &d.type_params);
                 let mine = Type::App(
                     Head::Decl(name.to_string()),
-                    params.iter().map(|tp| ren[&tp.name].clone()).collect(),
+                    params.iter().map(|tp| ren[&tp.name].of_param()).collect(),
                 );
                 let _ = self.unify(&mine, want, &mut subst, line);
                 // Keep only what the expectation settles: `T = T` from an
@@ -5031,7 +5036,7 @@ impl<'a> Checker<'a> {
             }
         }
         let args: Vec<Arg> = (decl.type_params.iter())
-            .map(|tp| solved[&tp.name].clone())
+            .map(|tp| solved[&tp.name].of_param())
             .collect();
         // A field typed before `T` was solved recorded `Array<T>`; the
         // substitution lets the record's reader replace it.
@@ -6233,7 +6238,7 @@ impl<'a> Checker<'a> {
                 if self.recording() {
                     let (_, pairs) = self.rename_apart(&self.functions[d.index()].type_params);
                     let subst = (pairs.iter())
-                        .map(|(_, f)| (f.clone(), Arg::Type(a.clone())))
+                        .map(|(_, f)| (f.clone(), Bound::Type(a.clone())))
                         .collect();
                     self.note_subst(name, &subst, &pairs);
                 }
@@ -6677,7 +6682,7 @@ impl<'a> Checker<'a> {
                     got = args.len()
                 ));
             }
-            let mut subst: HashMap<String, Arg> = HashMap::new();
+            let mut subst: HashMap<String, Bound> = HashMap::new();
             for (arg, pty) in args.iter().zip(&payload) {
                 let aty = self.expr(arg, scope, Some(pty), fn_ret)?;
                 self.unify(pty, &aty, &mut subst, line)?;
@@ -6691,7 +6696,9 @@ impl<'a> Checker<'a> {
             if let Some(Type::App(Head::Decl(en), targs)) = expected {
                 if en == &info.enum_name {
                     for (tp, ta) in tps.iter().zip(targs) {
-                        subst.entry(tp.name.clone()).or_insert_with(|| ta.clone());
+                        subst
+                            .entry(tp.name.clone())
+                            .or_insert_with(|| ta.clone().into());
                     }
                 }
             }
@@ -6705,7 +6712,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            let targs = tps.iter().map(|tp| subst[&tp.name].clone()).collect();
+            let targs = tps.iter().map(|tp| subst[&tp.name].of_param()).collect();
             return Ok(Type::App(Head::Decl(info.enum_name.clone()), targs));
         }
 
@@ -6875,7 +6882,7 @@ impl<'a> Checker<'a> {
                 .map(|p| crate::types::substitute(p, &ren))
                 .collect::<Vec<_>>();
             let ret = &crate::types::substitute(ret, &ren);
-            let mut subst: HashMap<String, Arg> = HashMap::new();
+            let mut subst: HashMap<String, Bound> = HashMap::new();
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
@@ -6888,7 +6895,7 @@ impl<'a> Checker<'a> {
                 if let Arg::Type(ty) = a {
                     self.ensure_type_exists(ty, line)?;
                 }
-                subst.insert(f.clone(), a.clone());
+                subst.insert(f.clone(), a.clone().into());
             }
             let mut atys: Vec<Type> = vec![Type::Err; args.len()];
             // Pass 1: the non-`fn` arguments bind first, so the lambda in
@@ -6961,7 +6968,7 @@ impl<'a> Checker<'a> {
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {
-                    let mut from_ctx: HashMap<String, Arg> = HashMap::new();
+                    let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         for (_, f) in &pairs {
                             if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
@@ -7000,7 +7007,7 @@ impl<'a> Checker<'a> {
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
                 if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
                     let d = crate::types::substitute_arg(&Arg::Const(d.clone()), &ren);
-                    subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst));
+                    subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }
             // `B.SIZE` is the constant the impl of `B`'s solution binds. An
@@ -7012,9 +7019,11 @@ impl<'a> Checker<'a> {
                 };
                 let solved =
                     (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
-                let Some(Arg::Type(t)) = solved else { continue };
+                let Some(Bound::Type(t)) = solved else {
+                    continue;
+                };
                 if let Some(Ok(v)) = self.impls.assoc_const(t, name) {
-                    let v = Arg::Const(Norm::lit(v));
+                    let v = Bound::Const(Norm::lit(v));
                     moved |= subst.get(f).is_some_and(|a| *a != v);
                     subst.insert(f.clone(), v);
                 }
@@ -7032,7 +7041,7 @@ impl<'a> Checker<'a> {
                 .map(|(_, p)| p)
             {
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
-                    subst.insert(f.clone(), Arg::Type(Type::Never));
+                    subst.insert(f.clone(), Bound::Type(Type::Never));
                     unfixed.push(tp);
                 }
             }
@@ -7056,13 +7065,13 @@ impl<'a> Checker<'a> {
                 };
                 // A constant an argument's type carried is held to the
                 // callee's parameter as a written one is.
-                if tp.kind != Kind::Type {
-                    self.check_kind(&DeclName(shown), i, tp, a, line)?;
+                if let Kind::Const { .. } = tp.kind {
+                    self.check_kind(&DeclName(shown), i, tp, &a.of_param(), line)?;
                 }
             }
             if let Some(bounds) = d.bounds {
                 for (tp, bs) in bounds {
-                    let Some(Arg::Type(concrete)) = solved.get(tp) else {
+                    let Some(Bound::Type(concrete)) = solved.get(tp) else {
                         continue;
                     };
                     // An unfixed parameter's `Never` is no argument.
@@ -7098,7 +7107,7 @@ impl<'a> Checker<'a> {
             // `T`, and the solve is the one place `T` is known. A type
             // parameter has no decoder; the bound refuses it per instance.
             if d.key == "fromJson" {
-                let concrete = (solved.get("T").and_then(Arg::ty))
+                let concrete = (solved.get("T").and_then(Bound::ty))
                     .filter(|t| !crate::types::mentions_param(t));
                 if let Some(t) = concrete {
                     self.acc.borrow_mut().derive.push(crate::gen::Site {
@@ -7122,7 +7131,7 @@ impl<'a> Checker<'a> {
                 (0, Some(r)) => r.clone(),
                 _ => {
                     if let Type::Fn(..) = pty {
-                        let mut ignored: HashMap<String, Arg> = HashMap::new();
+                        let mut ignored: HashMap<String, Bound> = HashMap::new();
                         if !self.check_fn_arg(
                             shown,
                             i,
@@ -7167,7 +7176,7 @@ impl<'a> Checker<'a> {
         &self,
         want: &Type,
         actual: &Type,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Type {
         let _ = self.unify(want, actual, subst, line);
@@ -7187,7 +7196,7 @@ impl<'a> Checker<'a> {
         expected_fn: &Type,
         scope: &Scope,
         fn_ret: Option<&Type>,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<bool, Diagnostic> {
         let (ptys, ret) = match expected_fn {
@@ -7200,7 +7209,7 @@ impl<'a> Checker<'a> {
         // type, so a record matches only an interchangeable one.
         let params_accept = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Arg>|
+                             subst: &mut HashMap<String, Bound>|
          -> Result<bool, Diagnostic> {
             for (a, b) in vptys.iter().zip(&ptys) {
                 let b = &self.solve_fn_param(b, a, subst, line);
@@ -7214,7 +7223,7 @@ impl<'a> Checker<'a> {
         };
         let value_matches = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Arg>|
+                             subst: &mut HashMap<String, Bound>|
          -> Result<bool, Diagnostic> {
             if vptys.len() != ptys.len() {
                 return Ok(false);
@@ -7657,7 +7666,7 @@ impl<'a> Checker<'a> {
         &self,
         pty: &Type,
         aty: &Type,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         self.unify_at(pty, aty, true, subst, line)
@@ -7670,7 +7679,7 @@ impl<'a> Checker<'a> {
         pty: &Type,
         aty: &Type,
         top: bool,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         let fits = |from: &Type, to: &Type| match top {
@@ -7684,13 +7693,13 @@ impl<'a> Checker<'a> {
         }
         match pty {
             Type::Param(t) => match subst.get(t) {
-                Some(Arg::Type(bound)) if fits(aty, bound) => Ok(()),
+                Some(Bound::Type(bound)) if fits(aty, bound) => Ok(()),
                 Some(bound) => {
                     let t = crate::ast::written_param(t);
                     Err(cerr!(line, ParamConflict, t, bound, aty))
                 }
                 None => {
-                    subst.insert(t.clone(), Arg::Type(aty.clone()));
+                    subst.insert(t.clone(), Bound::Type(aty.clone()));
                     Ok(())
                 }
             },
@@ -7715,8 +7724,10 @@ impl<'a> Checker<'a> {
             // the order's element once `O` is solved, and else matches `Elem`
             // of the caller's own order parameter.
             Type::Elem(o) => match (&**o, aty) {
-                (Type::Param(p), _) if matches!(subst.get(p), Some(Arg::Type(Type::Order(_)))) => {
-                    let Some(Arg::Type(Type::Order(ord))) = subst.get(p) else {
+                (Type::Param(p), _)
+                    if matches!(subst.get(p), Some(Bound::Type(Type::Order(_)))) =>
+                {
+                    let Some(Bound::Type(Type::Order(ord))) = subst.get(p) else {
                         unreachable!("matched above")
                     };
                     let elem = ord.elem().clone();
@@ -7757,7 +7768,7 @@ impl<'a> Checker<'a> {
                                 {
                                     let Some(n) = p.as_param() else { continue };
                                     match subst.get(n) {
-                                        Some(b) if b == a => {}
+                                        Some(b) if *b == Bound::from(a.clone()) => {}
                                         Some(b) => {
                                             let t = crate::ast::written_param(n);
                                             return Err(cerr!(
@@ -7769,7 +7780,7 @@ impl<'a> Checker<'a> {
                                             ));
                                         }
                                         None => {
-                                            subst.insert(n.clone(), a.clone());
+                                            subst.insert(n.clone(), a.clone().into());
                                         }
                                     }
                                 }
@@ -8758,7 +8769,7 @@ mod tests {
         };
         assert_eq!(types, vec!["Int64", "Int64", "Int64", "T"], "{types:?}");
 
-        let calls: Vec<&(String, Vec<(String, Arg)>)> = r.node_substs.values().collect();
+        let calls: Vec<&(String, Vec<(String, Bound)>)> = r.node_substs.values().collect();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "id");
         let [(p, t)] = &calls[0].1[..] else {
@@ -8766,7 +8777,7 @@ mod tests {
         };
         assert_eq!(
             (crate::ast::written_param(p), t),
-            ("T", &Arg::Type(Type::Int))
+            ("T", &Bound::Type(Type::Int))
         );
     }
 

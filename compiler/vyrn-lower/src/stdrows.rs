@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use vyrn_frontend::ast::{Arg, Body, Function, Head, Intrinsic, Norm, Program, Type};
+use vyrn_frontend::ast::{Arg, Body, Bound, Function, Head, Intrinsic, Norm, Program, Type};
 use vyrn_frontend::checker::{Fenced, Recorded, StoredLambda, StoredSource};
 use vyrn_frontend::core::check::{Fact, Word};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -193,7 +193,7 @@ impl Given {
     ///
     /// Where `f` has no row: [`Given::read`] gives every given function one,
     /// and only the placer's lowering walks a given body.
-    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Arg>)> {
+    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Bound>)> {
         let s = self.rows.get(&f.name);
         let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
         (s.judgment.calls.iter())
@@ -773,26 +773,49 @@ impl<'a> Enc<'a> {
     fn arg(&mut self, a: &'a Arg) {
         match a {
             Arg::Type(t) => self.ty(t),
-            Arg::Const(n) => match (n.size(), n.as_param()) {
-                (Some(n), _) => {
-                    self.u(CONST_INT);
-                    self.u(n);
-                }
-                (_, Some(p)) => {
-                    self.u(CONST_PARAM);
-                    self.s(p);
-                }
-                _ => panic!("a stored row holds no const arithmetic: `{n}`"),
-            },
-            Arg::Bool(b) => {
-                self.u(CONST_BOOL);
-                self.u(usize::from(*b));
+            Arg::Const(n) => self.constant(n),
+            Arg::Bool(b) => self.flag(*b),
+            Arg::Variant(e, v) => self.variant(e, v),
+        }
+    }
+
+    /// [`Enc::arg`] over a binding.
+    ///
+    /// # Panics
+    ///
+    /// On a constructor: a non-generic std body solves none.
+    fn bound(&mut self, b: &'a Bound) {
+        match b {
+            Bound::Type(t) => self.ty(t),
+            Bound::Const(n) => self.constant(n),
+            Bound::Bool(v) => self.flag(*v),
+            Bound::Variant(e, v) => self.variant(e, v),
+            Bound::Ctor(c) => panic!("a stored row holds no constructor: `{c}`"),
+        }
+    }
+
+    fn flag(&mut self, b: bool) {
+        self.u(CONST_BOOL);
+        self.u(usize::from(b));
+    }
+
+    fn variant(&mut self, e: &'a str, v: &'a str) {
+        self.u(CONST_VARIANT);
+        self.s(e);
+        self.s(v);
+    }
+
+    fn constant(&mut self, n: &'a Norm) {
+        match (n.size(), n.as_param()) {
+            (Some(n), _) => {
+                self.u(CONST_INT);
+                self.u(n);
             }
-            Arg::Variant(e, v) => {
-                self.u(CONST_VARIANT);
-                self.s(e);
-                self.s(v);
+            (_, Some(p)) => {
+                self.u(CONST_PARAM);
+                self.s(p);
             }
+            _ => panic!("a stored row holds no const arithmetic: `{n}`"),
         }
     }
 
@@ -913,7 +936,7 @@ impl<'a> Enc<'a> {
             e.s(c);
             e.list(subst.iter(), |e, (p, a)| {
                 e.s(p);
-                e.arg(a);
+                e.bound(a);
             });
         });
         self.opt(s.fenced.impure.as_deref());
@@ -1113,7 +1136,7 @@ impl<'t> Dec<'t> {
                 order: d.ty()?,
             })
         })?;
-        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.arg()?)))?)))?;
+        let calls = self.list(|d| Some((d.s()?, d.list(|d| Some((d.s()?, d.arg()?.into())))?)))?;
         let judgment = Judgment {
             verdict: Vec::new(),
             frames,

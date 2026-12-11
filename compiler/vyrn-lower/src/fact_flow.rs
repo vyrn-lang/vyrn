@@ -49,7 +49,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{Arg as TyArg, BinOp, Capability, FnId, Program, Type};
+use vyrn_frontend::ast::{BinOp, Bound, Capability, FnId, Program, Type};
 use vyrn_frontend::core::check::{
     guarantees, implications, opaques, requirements, Fact, Flow, Guarantee, Head, Implied, Opaque,
     Operand, Requirement, Side, Stated, Term as Element, Word,
@@ -87,7 +87,7 @@ pub(crate) struct Facts<'a> {
     /// Per summarized function, by its index in `program.functions`, each
     /// instance's type arguments in parameter order and its index in
     /// `summaries`.
-    at: HashMap<usize, Vec<(Vec<TyArg>, usize)>>,
+    at: HashMap<usize, Vec<(Vec<Bound>, usize)>>,
     /// What each summarized row's result holds.
     summaries: Vec<Vec<Fact>>,
     /// Whether a clause or a promise states an opaque atom. Where none does,
@@ -107,13 +107,13 @@ struct Clauses {
 }
 
 /// The summaries a judgment memo kept, by function and type arguments.
-pub(crate) type Served = Vec<(FnId, Vec<TyArg>, Vec<Fact>)>;
+pub(crate) type Served = Vec<(FnId, Vec<Bound>, Vec<Fact>)>;
 
 /// One body the placer built: the instance of `program.functions[decl]` at
 /// `subst`, or a body no function declares where `decl` is `None`.
 pub(crate) struct Built<'b> {
     pub(crate) decl: Option<FnId>,
-    pub(crate) subst: &'b BTreeMap<String, TyArg>,
+    pub(crate) subst: &'b BTreeMap<String, Bound>,
     pub(crate) body: &'b Body,
 }
 
@@ -203,7 +203,7 @@ impl<'a> Facts<'a> {
 
     /// The type arguments of the instance of `program.functions[d]` at
     /// `subst`, in parameter order.
-    fn args(&self, d: FnId, subst: &BTreeMap<String, TyArg>) -> Vec<TyArg> {
+    fn args(&self, d: FnId, subst: &BTreeMap<String, Bound>) -> Vec<Bound> {
         let params = &self.program.functions[d.index()].type_params;
         params
             .iter()
@@ -213,7 +213,7 @@ impl<'a> Facts<'a> {
 
     /// The index in `summaries` of the instance of `program.functions[d]` at
     /// `args`.
-    fn instance(&self, d: usize, args: &[TyArg]) -> Option<usize> {
+    fn instance(&self, d: usize, args: &[Bound]) -> Option<usize> {
         let rows = self.at.get(&d)?;
         rows.iter().find(|(a, _)| a == args).map(|(_, i)| *i)
     }
@@ -224,14 +224,14 @@ impl<'a> Facts<'a> {
     fn called(
         &self,
         g: FnId,
-        solved: &[(String, TyArg)],
-        subst: &HashMap<String, TyArg>,
+        solved: &[(String, Bound)],
+        subst: &HashMap<String, Bound>,
     ) -> Option<usize> {
         let (d, of) = self.fns.declaration(self.program, g)?;
         self.at.get(&d.index())?;
         let args = if of.is_empty() { solved } else { of };
-        let args: Vec<TyArg> = (args.iter())
-            .map(|(_, t)| vyrn_frontend::types::substitute_arg(t, subst))
+        let args: Vec<Bound> = (args.iter())
+            .map(|(_, t)| vyrn_frontend::types::substitute_bound(t, subst))
             .collect();
         self.instance(d.index(), &args)
     }
@@ -261,7 +261,7 @@ impl<'a> Facts<'a> {
             return;
         }
         let first = walked.len();
-        let decls_args: Vec<(FnId, Vec<TyArg>)> = (walked.iter())
+        let decls_args: Vec<(FnId, Vec<Bound>)> = (walked.iter())
             .filter_map(|b| Some((b.decl?, self.args(b.decl?, b.subst))))
             .chain(served.iter().map(|(d, args, _)| (*d, args.clone())))
             .collect();
@@ -270,7 +270,7 @@ impl<'a> Facts<'a> {
                 self.at.entry(d.index()).or_default().push((args, i));
             }
         }
-        let substs: Vec<HashMap<String, TyArg>> = (walked.iter())
+        let substs: Vec<HashMap<String, Bound>> = (walked.iter())
             .map(|b| b.subst.clone().into_iter().collect())
             .collect();
         // Per walked body, the walked bodies its top frame calls.
@@ -296,7 +296,7 @@ impl<'a> Facts<'a> {
         let mut wanted = vec![every; first];
         let mut todo: Vec<usize> = Vec::new();
         for b in built.iter().filter(|b| self.needs(b)) {
-            let subst: HashMap<String, TyArg> = b.subst.clone().into_iter().collect();
+            let subst: HashMap<String, Bound> = b.subst.clone().into_iter().collect();
             each_call_in(b.body, &mut |g, solved| {
                 if let Some(j) = self.called(g, solved, &subst).filter(|&j| j < first) {
                     if !std::mem::replace(&mut wanted[j], true) {
@@ -361,7 +361,7 @@ impl<'a> Facts<'a> {
     fn shows(
         &self,
         b: &Built<'_>,
-        subst: &HashMap<String, TyArg>,
+        subst: &HashMap<String, Bound>,
         told: &[Vec<Fact>],
         orders: Option<&[Order]>,
     ) -> (Vec<Order>, Vec<Fact>) {
@@ -403,7 +403,7 @@ impl<'a> Facts<'a> {
         if !self.needs(b) {
             return;
         }
-        let subst: HashMap<String, TyArg> = b.subst.clone().into_iter().collect();
+        let subst: HashMap<String, Bound> = b.subst.clone().into_iter().collect();
         let first = out.len();
         for (k, body) in top.frames().into_iter().enumerate() {
             // A lambda's parameters and result are no declaration's.
@@ -565,14 +565,14 @@ fn fact(strict: bool, o: &Order) -> Fact {
 }
 
 /// [`each_call`] over every frame of `b`.
-fn each_call_in(b: &Body, f: &mut impl FnMut(FnId, &[(String, TyArg)])) {
+fn each_call_in(b: &Body, f: &mut impl FnMut(FnId, &[(String, Bound)])) {
     each_call(&b.stmts, f);
     b.lambdas.iter().for_each(|l| each_call_in(l, f));
 }
 
 /// Calls `f` on the row and the solved type arguments of each function a
 /// row of `ss` calls, a row under one included.
-fn each_call(ss: &[St], f: &mut impl FnMut(FnId, &[(String, TyArg)])) {
+fn each_call(ss: &[St], f: &mut impl FnMut(FnId, &[(String, Bound)])) {
     for s in ss {
         if let St::Let(
             _,
@@ -848,7 +848,7 @@ struct Judge<'a> {
     /// The implications of the body's own result clause.
     implied: &'a [Implied],
     /// The instance's type arguments, by parameter name.
-    subst: &'a HashMap<String, TyArg>,
+    subst: &'a HashMap<String, Bound>,
     /// The orders the walk met, by index; an atom's are canonical.
     orders: Vec<Order>,
     /// Whether the walk records refusals: the last walk does.
@@ -876,7 +876,7 @@ impl<'a> Judge<'a> {
         body: &'a Body,
         own: &'a [Guarantee],
         opaque: &'a [(Option<usize>, Stated)],
-        subst: &'a HashMap<String, TyArg>,
+        subst: &'a HashMap<String, Bound>,
         told: &'a [Vec<Fact>],
     ) -> Self {
         let program = facts.program;
@@ -941,11 +941,11 @@ impl<'a> Judge<'a> {
 
     /// `o` with its type arguments under the call's `solved` and the
     /// instance's.
-    fn typed(&self, o: &Opaque, solved: &[(String, TyArg)]) -> Opaque {
-        let call: HashMap<String, TyArg> = solved.iter().cloned().collect();
+    fn typed(&self, o: &Opaque, solved: &[(String, Bound)]) -> Opaque {
+        let call: HashMap<String, Bound> = solved.iter().cloned().collect();
         o.typed(&|t| {
-            let t = vyrn_frontend::types::substitute_arg(t, &call);
-            vyrn_frontend::types::substitute_arg(&t, self.subst)
+            let t = vyrn_frontend::types::substitute_bound(t, &call);
+            vyrn_frontend::types::substitute_bound(&t, self.subst)
         })
     }
 
@@ -965,8 +965,8 @@ impl<'a> Judge<'a> {
 
     /// The order `t` names under the instance's and the call's type
     /// arguments; `None` where it names none.
-    fn order_of(&mut self, t: &Type, solved: &[(String, TyArg)]) -> Option<usize> {
-        let call: HashMap<String, TyArg> = solved.iter().cloned().collect();
+    fn order_of(&mut self, t: &Type, solved: &[(String, Bound)]) -> Option<usize> {
+        let call: HashMap<String, Bound> = solved.iter().cloned().collect();
         let t = vyrn_frontend::types::substitute(t, &call);
         match vyrn_frontend::types::substitute(&t, self.subst) {
             Type::Order(o) => Some(self.id(*o)),
@@ -1465,7 +1465,7 @@ impl<'a> Judge<'a> {
         st: &mut State,
         (g, row): (usize, FnId),
         args: &[(Arg, Capability)],
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         (n, some): (Option<Name>, Option<u64>),
         line: usize,
     ) {
@@ -1532,7 +1532,7 @@ impl<'a> Judge<'a> {
         // The instance takes an unfixed parameter at `Never`; the clause
         // leaves it free.
         let callee = &self.facts.program.functions[g];
-        let fixed: Vec<(String, TyArg)> = (solved.iter())
+        let fixed: Vec<(String, Bound)> = (solved.iter())
             .filter(|(p, _)| !callee.unfixed(p))
             .cloned()
             .collect();
@@ -1779,7 +1779,7 @@ impl<'a> Judge<'a> {
         st: &mut State,
         g: usize,
         args: &[(Arg, Capability)],
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         n: Name,
     ) {
         let f = &self.facts.program.functions[g];
@@ -1860,7 +1860,7 @@ impl<'a> Judge<'a> {
 /// once the call's and the instance's arguments are in: it ranges over the
 /// arguments of the atoms `st` holds that match the rest of the atom.
 fn imply(st: &mut State, when: &[Opaque], then: &[Opaque]) {
-    let mut bindings: Vec<HashMap<String, TyArg>> = vec![HashMap::new()];
+    let mut bindings: Vec<HashMap<String, Bound>> = vec![HashMap::new()];
     for w in when {
         let mut next = Vec::new();
         for b in &bindings {
@@ -1884,11 +1884,11 @@ fn imply(st: &mut State, when: &[Opaque], then: &[Opaque]) {
 }
 
 /// `o` with each free type parameter `b` binds replaced.
-fn bound(o: &Opaque, b: &HashMap<String, TyArg>) -> Opaque {
+fn bound(o: &Opaque, b: &HashMap<String, Bound>) -> Opaque {
     match b.is_empty() {
         true => o.clone(),
         false => o.typed(&|t| match t {
-            TyArg::Type(Type::Param(p)) => b.get(p).cloned().unwrap_or_else(|| t.clone()),
+            Bound::Type(Type::Param(p)) => b.get(p).cloned().unwrap_or_else(|| t.clone()),
             t => t.clone(),
         }),
     }
@@ -1896,7 +1896,7 @@ fn bound(o: &Opaque, b: &HashMap<String, TyArg>) -> Opaque {
 
 /// Whether `w` is `s` once each free type parameter of `w`, a whole type
 /// argument of its call, is bound in `b` to `s`'s argument there.
-fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, TyArg>) -> bool {
+fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, Bound>) -> bool {
     let (Head::Call(n, ts), Head::Call(m, us)) = (&w.head, &s.head) else {
         return false;
     };
@@ -1904,7 +1904,7 @@ fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, TyArg>) -> bool {
         return false;
     }
     ts.iter().zip(us).all(|(t, u)| match t {
-        TyArg::Type(Type::Param(p)) => match b.get(p) {
+        Bound::Type(Type::Param(p)) => match b.get(p) {
             Some(x) => x == u,
             None => {
                 b.insert(p.clone(), u.clone());

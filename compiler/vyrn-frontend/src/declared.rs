@@ -125,7 +125,7 @@ impl Owned {
         let mut subst = HashMap::new();
         crate::types::walk_type(ty, &mut |t| {
             if let Type::Param(p) = t {
-                subst.insert(p.clone(), Arg::Type(Type::Str));
+                subst.insert(p.clone(), Bound::Type(Type::Str));
             }
         });
         std::borrow::Cow::Owned(crate::types::substitute(ty, &subst))
@@ -389,7 +389,7 @@ impl Owned {
             | Type::Elem(_)
             | Type::Order(_)
             | Type::Named(_)
-            | Type::App(Head::Decl(_), _) => None,
+            | Type::App(Head::Decl(_) | Head::Param(_), _) => None,
         };
         kind
     }

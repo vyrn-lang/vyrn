@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use vyrn_frontend::ast::Arg as TyArg;
+use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::*;
 use vyrn_frontend::core::check::{integer_rule, Check, Guard, Raises, Verdict};
 /// The core's statements and values.
@@ -572,7 +573,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         };
         if let Some(p) = p {
             // The shared instantiation cap: polymorphic recursion leaves an instance every turn.
-            let args = p.subst.values().filter_map(TyArg::ty);
+            let args = p.subst.values().filter_map(Bound::ty);
             crate::check_inst_depth(&p.f.name, args, p.f.line, &cx.types)?;
             // A `Key::Lambda` has no program name to record. The other kinds are one callee at one
             // list of type arguments, which `vyrn-lower`'s worklist keys on.
@@ -1320,14 +1321,14 @@ struct Sig {
 #[derive(Clone, PartialEq)]
 enum Key {
     /// A generic instantiation: the callee and its type arguments.
-    Generic(String, Vec<TyArg>),
+    Generic(String, Vec<Bound>),
     /// A specialization over `fn`-typed parameters: the callee, its type arguments, and each `fn` parameter's
     /// target. A different lambda makes a different function.
-    Ho(String, Vec<TyArg>, Vec<FnTarget>),
+    Ho(String, Vec<Bound>, Vec<FnTarget>),
     /// A lifted lambda: the literal's core key ([`vyrn_lower::core::lambda_spelling`]), its
     /// concrete shape (captures, parameters, return), and its substitution. One literal in a
     /// generic body lifts once per instantiation, even when the shape does not differ.
-    Lambda(String, Vec<Type>, Vec<(String, TyArg)>),
+    Lambda(String, Vec<Type>, Vec<(String, Bound)>),
 }
 
 /// One body discovered while another was being emitted, with its promised function index.
@@ -1340,7 +1341,7 @@ struct Pending {
     sig: Sig,
     /// The monomorphization the body is lowered under; empty for a lifted lambda
     /// outside any generic.
-    subst: HashMap<String, TyArg>,
+    subst: HashMap<String, Bound>,
     /// The target each `fn`-typed parameter is bound to, by name.
     binds: HashMap<String, FnBinding>,
     /// The name the core built this body under ([`vyrn_lower::World::body_of`]).
@@ -2018,7 +2019,7 @@ struct Cx<'a> {
     caches: RefCell<Caches>,
     /// The monomorphization whose body is being lowered; empty for an ordinary
     /// function.
-    subst: HashMap<String, TyArg>,
+    subst: HashMap<String, Bound>,
     reg: RefCell<Reg>,
     /// The lookups [`merge`] checks, made since the last [`emit`] began.
     queries: RefCell<Vec<Query>>,
@@ -2159,7 +2160,7 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         key: Key,
         f: Arc<Function>,
-        subst: HashMap<String, TyArg>,
+        subst: HashMap<String, Bound>,
         binds: HashMap<String, FnBinding>,
         core_key: String,
     ) -> Result<Sig, String> {
@@ -2244,8 +2245,8 @@ impl<'a> Cx<'a> {
         &self,
         m: &mut Log,
         f: &'a Function,
-        type_args: Vec<TyArg>,
-        subst: HashMap<String, TyArg>,
+        type_args: Vec<Bound>,
+        subst: HashMap<String, Bound>,
         targets: Vec<FnTarget>,
     ) -> Result<Sig, String> {
         let (sf, binds) = ho_shell(self, f, &subst, &targets);
@@ -2265,8 +2266,8 @@ impl<'a> Cx<'a> {
         &self,
         m: &mut Log,
         f: &'a Function,
-        type_args: Vec<TyArg>,
-        subst: HashMap<String, TyArg>,
+        type_args: Vec<Bound>,
+        subst: HashMap<String, Bound>,
     ) -> Result<Sig, String> {
         let core_key = vyrn_lower::spell(&f.name, &type_args);
         self.enqueue(
@@ -6526,7 +6527,7 @@ impl<'p> Fn_<'_, 'p> {
         let mut shape: Vec<Type> = cap_tys.clone();
         shape.extend(ptys.iter().cloned());
         shape.push(ret);
-        let mut under: Vec<(String, TyArg)> = self
+        let mut under: Vec<(String, Bound)> = self
             .cx
             .subst
             .iter()
@@ -12842,7 +12843,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
         args: &[(Arg, vyrn_frontend::ast::Capability)],
         ret: Option<&Type>,
@@ -12884,7 +12885,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
         args: &[(Arg, vyrn_frontend::ast::Capability)],
         ret: Option<&Type>,
@@ -13063,7 +13064,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
         args: &[(Val, vyrn_frontend::ast::Capability)],
         ret: Option<&Type>,
@@ -13357,7 +13358,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         m: &mut Log,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
         args: &'x [(Arg, vyrn_frontend::ast::Capability)],
         line: usize,
@@ -13425,7 +13426,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b: &mut Frame,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
         args: &[(Arg, vyrn_frontend::ast::Capability)],
         hint: Option<(Dest, Type)>,
@@ -15406,7 +15407,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &self,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
     ) -> Option<Sig> {
         if let Some((_, t)) = self.core_through(kind) {
@@ -15444,8 +15445,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &self,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
-    ) -> Option<(&'p Function, Vec<TyArg>, HashMap<String, TyArg>)> {
+        solved: &[(String, Bound)],
+    ) -> Option<(&'p Function, Vec<Bound>, HashMap<String, Bound>)> {
         let f = (self.cx.generics.get(callee).copied()).filter(|_| kind.direct())?;
         let (targs, subst) = solved_instance(f, solved)?;
         Some((f, targs, subst))
@@ -15459,12 +15460,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
         &self,
         callee: &str,
         kind: Callee,
-        solved: &[(String, TyArg)],
+        solved: &[(String, Bound)],
         targets: &[Target],
     ) -> Option<(
         &'p Function,
-        Vec<TyArg>,
-        HashMap<String, TyArg>,
+        Vec<Bound>,
+        HashMap<String, Bound>,
         Vec<FnTarget>,
     )> {
         let f = (self.cx.higher_order.get(callee).copied()).filter(|_| kind.direct())?;
@@ -16815,7 +16816,7 @@ fn core_extent<'r>(ss: &'r [St], n: Name, occurs: &[u32]) -> Option<&'r [St]> {
 
 /// The signature of one instance of the generic `f`: its parameters and its
 /// result under `subst`, with no type parameters and no body.
-fn instance_shell(f: &Function, subst: &HashMap<String, TyArg>) -> Function {
+fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
     let mut sf = shell_of(f);
     for p in &f.params {
         sf.params.push(Param {
@@ -16846,10 +16847,10 @@ fn instance_shell(f: &Function, subst: &HashMap<String, TyArg>) -> Function {
 }
 
 /// Whether `subst` leaves the const parameter `tp` open, as a shared one is.
-fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, TyArg>) -> bool {
+fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, Bound>) -> bool {
     subst
         .get(&tp.name)
-        .and_then(TyArg::norm)
+        .and_then(Bound::norm)
         .and_then(|n| n.as_param())
         == Some(&tp.name)
 }
@@ -16860,14 +16861,14 @@ fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, TyArg>
 /// shared constant left open; the walk solves nothing itself.
 fn solved_instance(
     f: &Function,
-    solved: &[(String, TyArg)],
-) -> Option<(Vec<TyArg>, HashMap<String, TyArg>)> {
-    let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
-    let targs: Vec<TyArg> = (f.type_params.iter())
+    solved: &[(String, Bound)],
+) -> Option<(Vec<Bound>, HashMap<String, Bound>)> {
+    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let targs: Vec<Bound> = (f.type_params.iter())
         .map(|p| subst.get(&p.name).cloned())
         .collect::<Option<_>>()?;
     let closed = (f.type_params.iter().zip(&targs))
-        .all(|(tp, a)| open_const(tp, &subst) || !vyrn_frontend::types::arg_mentions_param(a));
+        .all(|(tp, a)| open_const(tp, &subst) || !vyrn_frontend::types::bound_mentions_param(a));
     closed.then_some((targs, subst))
 }
 
@@ -16878,7 +16879,7 @@ fn solved_instance(
 fn ho_shell(
     cx: &Cx<'_>,
     f: &Function,
-    subst: &HashMap<String, TyArg>,
+    subst: &HashMap<String, Bound>,
     targets: &[FnTarget],
 ) -> (Function, HashMap<String, FnBinding>) {
     let mut sf = shell_of(f);
@@ -17225,7 +17226,7 @@ mod tests {
         assert!(c.repr(&t, 0).is_err());
         assert_eq!(c.shape(&t), Shape::Void);
         // Inside one: the type the instantiation fixed, at every entry point.
-        c.subst.insert("T".into(), TyArg::Type(Type::Int));
+        c.subst.insert("T".into(), Bound::Type(Type::Int));
         assert_eq!(c.repr(&t, 0).unwrap(), Repr::Scalar(ValType::I64));
         let i64 = Shape::Leaf(layout::Leaf::I64);
         assert_eq!(c.shape(&t), i64);
