@@ -178,7 +178,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
         // The address of its heap block ([`array_block`]); 0 is the empty array.
-        ref arr_ty if let Some(_) = arr_ty.array_of() => st(vec![leaf(Leaf::Ptr)]),
+        ref arr_ty if let Some(_) = arr_ty.array_of() => leaf(Leaf::Ptr),
         // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
         // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
         // read position. Otherwise it is a step: `tag`/`pay` are a `fn` value,

@@ -848,9 +848,9 @@ export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
 // blocks are eight-aligned and no element aligns coarser. `append` and
 // `copyFrom` take only heapless elements, so one `copy` moves any number.
 //
-// A function that rebuilds an array takes `a`, the address of the word that
-// holds it, and stores the block it moves to there: `xs.push(v)` is
-// `xs = @push(xs, v)`, so the write-back is the assignment.
+// A function that rebuilds an array takes its block and returns the block it
+// holds afterwards: `xs.push(v)` is `xs = @push(xs, v)`, so the write-back is
+// the assignment.
 //
 // Growth is `arrBlock`, `copy`, `free`. `push` doubles from four; `append`
 // grows to the larger of double and the need; `reserve` and `copyFrom` grow to
@@ -871,24 +871,17 @@ fn arrBlock(cap: Int64, stride: Int32) -> Int32 {
     return h
 }
 
-/// `push` without the element: `len + 1` in the array at `a`, and the block
-/// a growth replaced, or 0. The emitter stores the element, then frees that
-/// block: the element expression may read the old block through the
-/// caller's word (`std/hash` reads `w[t - 3]` inside `w.push(..)`). With
-/// room it stores only `len`.
-export fn arrPush(a: Int32, stride: Int32) -> Int32 {
-    let h = Int32(load32(a))
+/// `push` without the element: `len + 1` in the block `h`, which moves to a
+/// block of twice the capacity, or four, when full. Returns the block that
+/// holds the array; the emitter stores the element, then frees `h` if it
+/// moved: the element expression may read the old block through the caller's
+/// word (`std/hash` reads `w[t - 3]` inside `w.push(..)`).
+export fn arrPush(h: Int32, stride: Int32) -> Int32 {
     let len = load64At(h, "Array.len")
     if len < load64At(h, "Array.cap") {
         store64At(h, "Array.len", len + 1)
-        return 0
+        return h
     }
-    return arrGrow(a, h, stride, len)
-}
-
-/// `arrPush` at `len == cap`: the array at `a` moves to a block of twice the
-/// capacity, or four, with `len + 1`. Returns the block it left.
-fn arrGrow(a: Int32, h: Int32, stride: Int32, len: UInt64) -> Int32 {
     let mut cap: UInt64 = 4
     if len != 0 {
         cap = len * 2
@@ -896,8 +889,7 @@ fn arrGrow(a: Int32, h: Int32, stride: Int32, len: UInt64) -> Int32 {
     let grown = arrBlock(Int64(cap), stride)
     copy(arrData(grown), arrData(h), Int32(len) * stride)
     store64At(grown, "Array.len", len + 1)
-    store32(a, UInt32(grown))
-    return h
+    return grown
 }
 
 /// `push` on the `SmallArray<T, n>` whose header is at `hdr`, all but the
@@ -930,33 +922,32 @@ export fn saPush(hdr: Int32, stride: Int32, n: Int64, inl: Int32) -> Int32 {
 }
 
 /// `reserve`: room for `n` more elements, grown once to exactly `len + n`.
-export fn arrReserve(a: Int32, stride: Int32, n: Int64) {
-    let h = Int32(load32(a))
+export fn arrReserve(h: Int32, stride: Int32, n: Int64) -> Int32 {
     let len = Int64(load64At(h, "Array.len"))
     let need = len + n
-    if need > Int64(load64At(h, "Array.cap")) {
-        // Past the length limit `need * stride` can wrap before `malloc` sees it.
-        if need > 2147483647 {
-            panic("out of memory")
-        }
-        let grown = arrBlock(need, stride)
-        copy(arrData(grown), arrData(h), Int32(len) * stride)
-        store64At(grown, "Array.len", UInt64(len))
-        free(h)
-        store32(a, UInt32(grown))
+    if need <= Int64(load64At(h, "Array.cap")) {
+        return h
     }
+    // Past the length limit `need * stride` can wrap before `malloc` sees it.
+    if need > 2147483647 {
+        panic("out of memory")
+    }
+    let grown = arrBlock(need, stride)
+    copy(arrData(grown), arrData(h), Int32(len) * stride)
+    store64At(grown, "Array.len", UInt64(len))
+    free(h)
+    return grown
 }
 
-/// `append`: the elements of the array at `xs` after the receiver's; one growth
-/// to the larger of `cap * 2` and the need. The caller frees `xs`'s block, and
-/// `xs` is never the receiver, because `append` consumes it.
-export fn arrAppend(a: Int32, stride: Int32, xs: Int32) {
-    let x = Int32(load32(xs))
+/// `append`: the elements of the block `x` after the receiver's; one growth
+/// to the larger of `cap * 2` and the need. The caller frees `x`, which is
+/// never the receiver, because `append` consumes it.
+export fn arrAppend(h: Int32, stride: Int32, x: Int32) -> Int32 {
     let xlen = Int64(load64At(x, "Array.len"))
     if xlen == 0 {
-        return
+        return h
     }
-    let mut h = Int32(load32(a))
+    let mut r = h
     let len = Int64(load64At(h, "Array.len"))
     let cap = Int64(load64At(h, "Array.cap"))
     let need = len + xlen
@@ -965,53 +956,50 @@ export fn arrAppend(a: Int32, stride: Int32, xs: Int32) {
         if nc < need {
             nc = need
         }
-        let grown = arrBlock(nc, stride)
-        copy(arrData(grown), arrData(h), Int32(len) * stride)
+        r = arrBlock(nc, stride)
+        copy(arrData(r), arrData(h), Int32(len) * stride)
         free(h)
-        h = grown
-        store32(a, UInt32(h))
     }
-    copy(arrData(h) + Int32(len) * stride, arrData(x), Int32(xlen) * stride)
-    store64At(h, "Array.len", UInt64(need))
+    copy(arrData(r) + Int32(len) * stride, arrData(x), Int32(xlen) * stride)
+    store64At(r, "Array.len", UInt64(need))
+    return r
 }
 
-/// `copyFrom`: the receiver's block refilled with the elements at `xs`. Grows
+/// `copyFrom`: the receiver's block refilled with the elements of `x`. Grows
 /// without copying the dead contents; a self-copy moves nothing.
-export fn arrCopyFrom(a: Int32, stride: Int32, xs: Int32) {
-    let mut h = Int32(load32(a))
-    let x = Int32(load32(xs))
+export fn arrCopyFrom(h: Int32, stride: Int32, x: Int32) -> Int32 {
     let xlen = Int64(load64At(x, "Array.len"))
+    let mut r = h
     if xlen > Int64(load64At(h, "Array.cap")) {
         free(h)
-        h = arrBlock(xlen, stride)
-        store32(a, UInt32(h))
+        r = arrBlock(xlen, stride)
     }
-    if x != h {
-        copy(arrData(h), arrData(x), Int32(xlen) * stride)
+    if x != r {
+        copy(arrData(r), arrData(x), Int32(xlen) * stride)
     }
     // A `cap` of 0 is the empty array's header, which nothing writes.
-    if h != 0 {
-        store64At(h, "Array.len", UInt64(xlen))
+    if r != 0 {
+        store64At(r, "Array.len", UInt64(xlen))
     }
+    return r
 }
 
 /// `clear`: the length zeroed; block and capacity are kept for the next fill.
-export fn arrClear(a: Int32) {
-    let h = Int32(load32(a))
+export fn arrClear(h: Int32) {
     if h != 0 {
         store64At(h, "Array.len", 0)
     }
 }
 
 /// `bytes(s, from, to)`: the string's bytes `from..to`, copied into a fresh
-/// `Array<UInt8>` stored at `dst`. The caller guarantees
+/// `Array<UInt8>`, returned as its block. The caller guarantees
 /// `0 <= from <= to <= s.byteLength`.
-export fn bytesOf(dst: Int32, s: Int32, from: Int64, to: Int64) {
+export fn bytesOf(s: Int32, from: Int64, to: Int64) -> Int32 {
     let n = to - from
     let h = arrBlock(n, 1)
     copy(arrData(h), s + Int32(from), Int32(n))
     store64At(h, "Array.len", UInt64(n))
-    store32(dst, UInt32(h))
+    return h
 }
 
 /// `stringOf(s, from, to)`: the string's bytes `from..to` as a fresh String, or
@@ -1213,12 +1201,12 @@ export fn randomSeedV(fixedSeed: Int32) -> Int64 {
     return Int64(load64(out))
 }
 
-/// `args`: `argv[1..]` as the `Array<String>` stored at `dest`. WASI's
+/// `args`: `argv[1..]` as the block of an `Array<String>`. WASI's
 /// contiguous pointer array becomes the elements; each element is copied
 /// into its own String, ascending from `argv[1]` into slot 0, so each slot is
 /// read before it is overwritten. The host's blob is freed; the copies are
 /// never freed. Two words of slack keep the pointer block non-empty.
-fn argsAt(dest: Int32) {
+fn argsAt() -> Int32 {
     let sc = heapBase() + 8696
     store32(sc, 0)
     store32(sc + 4, 0)
@@ -1243,14 +1231,11 @@ fn argsAt(dest: Int32) {
         n = cnt - 1
     }
     store64At(blk, "Array.len", UInt64(Int64(n)))
-    store32(dest, UInt32(blk))
+    return blk
 }
 
-/// `args()`: `argsAt` stores its block over the empty one.
 export fn argsV() -> Array<String> {
-    let a: Array<String> = []
-    argsAt(addr(a))
-    return a
+    return adopt(argsAt())
 }
 
 /// `read_line`: `readLine()`. `None` at EOF, for a line with a NUL byte, and
@@ -1446,7 +1431,7 @@ fn slurpGen(path: Int32, mode: Int32, asString: Bool) -> Int32 {
         return s
     }
     // The NUL is added in 64 bits, so a 4 GiB answer traps out of memory.
-    // The 16 bytes in front are an `Array<UInt8>` header (`bytesBox`).
+    // The 16 bytes in front are an `Array<UInt8>` header (`bytesOk`).
     let buf = malloc(Int64(UInt32(len)) + 17) + 16
     genFetch(buf)
     store8(buf + len, 0)
@@ -1506,15 +1491,12 @@ fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
 }
 
 /// The `Array<UInt8>` of `len` bytes at `buf`, 16 bytes past the start of its
-/// block, as an `Ok`: the array is boxed, because a sum boxes an aggregate
-/// payload.
-fn bytesBox(buf: Int32, len: Int32) -> Result<Int64, Int64> {
+/// block, as an `Ok`: a one-word array rides in the payload word.
+fn bytesOk(buf: Int32, len: Int32) -> Result<Int64, Int64> {
     let h = buf - 16
     store64At(h, "Array.len", UInt64(UInt32(len)))
     store64At(h, "Array.cap", UInt64(UInt32(len)))
-    let boxed = malloc(4)
-    store32(boxed, UInt32(h))
-    return Ok(Int64(UInt32(boxed)))
+    return Ok(Int64(UInt32(h)))
 }
 
 /// `read_file_bytes`: the slurp without the NUL or UTF-8 rule.
@@ -1523,7 +1505,7 @@ fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
     if buf == 0 {
         return Err(ioErr(0, path))
     }
-    return bytesBox(buf, Int32(load32(heapBase() + 8684)))
+    return bytesOk(buf, Int32(load32(heapBase() + 8684)))
 }
 
 /// `readFileBytesAt` under a generation, in the host's byte mode, 1. The host
@@ -1533,7 +1515,7 @@ fn readFileBytesGenAt(path: Int32) -> Result<Int64, Int64> {
     if buf == 0 {
         return Err(genErr(path))
     }
-    return bytesBox(buf, Int32(load32(heapBase() + 8684)))
+    return bytesOk(buf, Int32(load32(heapBase() + 8684)))
 }
 
 /// `write_file_bytes`: the only file writer. Creates or truncates
@@ -1554,7 +1536,7 @@ fn writeBytesAt(path: Int32, p: Int32, n: Int32) -> Result<Int64, Int64> {
 
 /// `writeFileBytes`: the array's elements and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
-    let h = Int32(load32(addr(b)))
+    let h = addr(b)
     return adopt(writeBytesAt(addr(path), arrData(h), Int32(load64At(h, "Array.len"))))
 }
 
@@ -1566,7 +1548,7 @@ export fn writeFileV(path: String, s: String) -> Result<Bool, String> {
 /// `writeStdout(bytes)`: `print` for bytes, through the same buffered writer.
 /// Its status is dropped, as `print` drops it.
 export fn writeStdoutV(b: Array<UInt8>) {
-    let h = Int32(load32(addr(b)))
+    let h = addr(b)
     writeAll(1, arrData(h), Int32(load64At(h, "Array.len")))
 }
 
@@ -1705,7 +1687,7 @@ fn strCopy(p: Int32, n: Int32) -> Int32 {
 }
 
 /// Splits a `\n`-joined listing of `len` bytes at `buf` into an
-/// `Array<String>`, boxed as an `Ok`. A name cannot contain a newline. An empty
+/// `Array<String>`, as an `Ok`. A name cannot contain a newline. An empty
 /// listing is `[]`, not `[""]`, and still gets a buffer. Each name is copied
 /// out, because its String header needs room in front; the blob is freed.
 /// `sort` sorts by `strCmp`, as the interpreter sorts; the generator host
@@ -1763,9 +1745,7 @@ fn splitNames(buf: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
     }
     free(buf)
     store64At(blk, "Array.len", UInt64(UInt32(n)))
-    let boxed = malloc(4)
-    store32(boxed, UInt32(blk))
-    return Ok(Int64(UInt32(boxed)))
+    return Ok(Int64(UInt32(blk)))
 }
 
 /// `list_dir`: `listDir` and `listDirKinds`, sorted.
