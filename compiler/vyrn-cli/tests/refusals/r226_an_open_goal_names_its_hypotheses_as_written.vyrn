@@ -1,0 +1,20 @@
+// Unfolding alone leaves the step open; the goal names k and ih as the arm does.
+import { Nat } from "std/logic"
+
+fn oddSum(n: Nat) -> Nat {
+    return match n {
+        Zero => 0,
+        Succ(k) => oddSum(k) + 2 * k + 1,
+    }
+}
+
+theorem t(n: Nat) where oddSum(n) == n * n {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum),
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -19,7 +19,6 @@
 //! [`prove`] answers the closed proof of a closed statement, or the first
 //! goal no tactic closed.
 
-use std::fmt;
 use vyrn_logic::{Env, Expr, ExprId, Kind, LevelId, Name, NamePart, Session};
 
 /// One step of a script.
@@ -72,17 +71,22 @@ pub struct Goal {
     pub target: ExprId,
 }
 
-/// The first goal a script did not close, printed, and why.
+/// The first goal a script did not close, and why. The caller prints it:
+/// each term is in the environment's store.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unsolved {
-    pub goal: String,
+    /// `None` where a tactic follows the last closed goal.
+    pub goal: Option<Open>,
     pub reason: String,
 }
 
-impl fmt::Display for Unsolved {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}, at the goal {}", self.reason, self.goal)
-    }
+/// An open goal: each hypothesis's name, its local and its type, in the
+/// order introduced, then the target. A hypothesis's type and the target
+/// read earlier hypotheses as their locals.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Open {
+    pub hyps: Vec<(String, ExprId, ExprId)>,
+    pub target: ExprId,
 }
 
 type Builder = Box<dyn FnOnce(&mut Session, &[ExprId]) -> ExprId>;
@@ -132,7 +136,7 @@ impl Prover<'_> {
         for t in script {
             if goals.is_empty() {
                 return Err(Unsolved {
-                    goal: "none".into(),
+                    goal: None,
                     reason: "a tactic follows the last closed goal".into(),
                 });
             }
@@ -146,19 +150,15 @@ impl Prover<'_> {
         }
     }
 
-    fn show(&mut self, e: ExprId) -> String {
-        self.s.store().show(e)
-    }
-
     fn fail(&mut self, g: &Goal, reason: &str) -> Unsolved {
-        let mut goal = String::new();
-        for (n, x) in &g.hyps {
-            let (x, ty) = (self.show(*x), self.s.local_type(*x));
-            goal += &format!("{n} ({x}) : {}, ", self.show(ty));
-        }
-        goal += &format!("|- {}", self.show(g.target));
+        let hyps = (g.hyps.iter())
+            .map(|(n, x)| (n.clone(), *x, self.s.local_type(*x)))
+            .collect();
         Unsolved {
-            goal,
+            goal: Some(Open {
+                hyps,
+                target: g.target,
+            }),
             reason: reason.into(),
         }
     }
@@ -178,10 +178,7 @@ impl Prover<'_> {
                 let eq = self.s.is_def_eq(ty, g.target);
                 match self.kernel(g, eq)? {
                     true => self.close(h, e),
-                    false => {
-                        let why = format!("`exact` gives a term of type {}", self.show(ty));
-                        Err(self.fail(g, &why))
-                    }
+                    false => Err(self.fail(g, "`exact` gives a term of another type")),
                 }
             }
             Tactic::Apply(term) => self.apply(h, g, term),
@@ -461,8 +458,7 @@ impl Prover<'_> {
         let ty = self.kernel(g, ty)?;
         let (mv, concl) = self.open_pis(ty, usize::MAX);
         let Some((_, _, l, _)) = self.eq_sides(concl) else {
-            let why = format!("`rw` needs an equation, not {}", self.show(concl));
-            return Err(self.fail(g, &why));
+            return Err(self.fail(g, "`rw` needs an equation"));
         };
         let mut asg = vec![None; mv.len()];
         let Some(found) = self.find(target, l, &mv, &mut asg) else {

@@ -47,7 +47,10 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     };
     (program.theorems.iter())
         .filter_map(|t| {
-            let why = e.theorem(t).err()?;
+            let why = match e.theorem(t).err()? {
+                Fail::Elab(why) => why,
+                Fail::Open(u) => e.unsolved(u),
+            };
             let rule = vyrn_frontend::rule!(TheoremUnproved, name = t.name, why);
             Some(Diagnostic::refusal(t.line, t.col, "check", rule).at(t.col, t.col + t.name.len()))
         })
@@ -55,6 +58,33 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
 }
 
 type Res<T> = Result<T, String>;
+
+/// Why a theorem is not proved: its statement or a function it reads has no
+/// meaning in the logic, or its tactics leave a goal open.
+enum Fail {
+    Elab(String),
+    Open(vyrn_prove::Unsolved),
+}
+
+impl From<String> for Fail {
+    fn from(why: String) -> Fail {
+        Fail::Elab(why)
+    }
+}
+
+/// The protocol and member an operator calls on a logic type: `+` is
+/// `Add`'s `add`. The elaborator and the printer read this one table.
+fn op_member(op: BinOp) -> Option<(&'static str, String)> {
+    match vyrn_frontend::prelude::operator_role(op)? {
+        (r @ (Role::Add | Role::Mul), false, false) => {
+            Some((r.name(), r.name().to_ascii_lowercase()))
+        }
+        _ => None,
+    }
+}
+
+/// The operators [`op_member`] answers.
+const OPS: [BinOp; 2] = [BinOp::Add, BinOp::Mul];
 
 struct Elab<'a> {
     program: &'a Program,
@@ -97,9 +127,11 @@ impl<'a> Elab<'a> {
         x
     }
 
-    fn theorem(&mut self, t: &ast::Theorem) -> Res<()> {
+    fn theorem(&mut self, t: &ast::Theorem) -> Result<(), Fail> {
         if !t.type_params.is_empty() {
-            return Err("a theorem over a type parameter is not elaborated".into());
+            return Err(Fail::Elab(
+                "a theorem over a type parameter is not elaborated".into(),
+            ));
         }
         let mut scope = Scope::default();
         let mut xs = Vec::new();
@@ -121,7 +153,7 @@ impl<'a> Elab<'a> {
         for tac in &t.tactics {
             script.push(self.tactic(tac)?);
         }
-        let value = vyrn_prove::prove(&mut self.env, ty, &script).map_err(|u| u.to_string())?;
+        let value = vyrn_prove::prove(&mut self.env, ty, &script).map_err(Fail::Open)?;
         let name = self.env.store.name(t.name.as_str());
         let decl = Decl::Theorem {
             name,
@@ -129,9 +161,102 @@ impl<'a> Elab<'a> {
             ty,
             value,
         };
-        self.env
-            .add(decl)
-            .map_err(|e| format!("the logic kernel refuses the proof: {e:?}"))
+        (self.env.add(decl))
+            .map_err(|e| Fail::Elab(format!("the logic kernel refuses the proof: {e:?}")))
+    }
+
+    /// `u` in Vyrn: the reason, then each hypothesis and the target.
+    fn unsolved(&self, u: vyrn_prove::Unsolved) -> String {
+        let Some(g) = u.goal else {
+            return u.reason;
+        };
+        let names: Vec<(ExprId, String)> = g.hyps.iter().map(|(n, x, _)| (*x, n.clone())).collect();
+        let hyps: Vec<String> = (g.hyps.iter())
+            .map(|(n, _, ty)| format!("{n}: {}", self.spelled(*ty, &names)))
+            .collect();
+        let target = format!("|- {}", self.spelled(g.target, &names));
+        let shown = [hyps.join(", "), target].join(" ");
+        let shown = shown.trim_start();
+        format!("{}, at the goal `{shown}`", u.reason)
+    }
+
+    fn spelled(&self, e: ExprId, names: &[(ExprId, String)]) -> String {
+        vyrn_frontend::core::check::spelled(&self.unelab(e, names))
+    }
+
+    /// The Vyrn expression the elaborator maps to `e`, where `names` names
+    /// each local: the inverse of [`Elab::expr`]. A term no Vyrn expression
+    /// maps to is spelled as the kernel prints it.
+    fn unelab(&self, e: ExprId, names: &[(ExprId, String)]) -> Expr {
+        let st = &self.env.store;
+        if let Some((_, n)) = names.iter().find(|(x, _)| *x == e) {
+            return Expr::var(n.clone(), 0);
+        }
+        if let vyrn_logic::Expr::Nat(i) = st.node(e) {
+            return Expr::var(st.nat_value(i).to_string(), 0);
+        }
+        let (head, args) = st.spine(e);
+        let Some((n, _)) = st.head_const(head) else {
+            return Expr::var(format!("({})", st.show(e)), 0);
+        };
+        let binary = |op, l, r| Expr::Binary {
+            op,
+            lhs: Box::new(l),
+            rhs: Box::new(r),
+            line: 0,
+            id: ast::Id::NEW,
+        };
+        if let (true, [_, a, b]) = (n == self.env.eq(), &args[..]) {
+            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+            return binary(BinOp::Eq, a, b);
+        }
+        let written = |linked: &str| self.program.spellings.written(linked).to_string();
+        let (prefix, last) = match st.name_part(n) {
+            vyrn_logic::NamePart::Str(p, s) => (*p, s.to_string()),
+            _ => return Expr::var(format!("({})", st.show(e)), 0),
+        };
+        let spelled = if let Some(ty) = self.types.get(&n) {
+            Some(written(ty))
+        } else if let (Some(_), true, [x]) = (self.types.get(&prefix), last == "ofNat", &args[..]) {
+            if let vyrn_logic::Expr::Nat(i) = st.node(*x) {
+                return Expr::var(st.nat_value(i).to_string(), 0);
+            }
+            None
+        } else if self.types.contains_key(&prefix)
+            && matches!(self.env.get(n).map(|c| &c.kind), Some(Kind::Ctor { .. }))
+        {
+            Some(last)
+        } else {
+            let linked = (self.fns.iter())
+                .find(|(_, c)| **c == head)
+                .map(|(l, _)| l.clone());
+            match linked {
+                Some(l) => {
+                    let op = OPS.into_iter().find(|op| {
+                        let (role, member) = op_member(*op).expect("an operator of the table");
+                        (self.types.values()).any(|key| {
+                            l == vyrn_frontend::types::impl_method_name(role, key, &member)
+                        })
+                    });
+                    if let (Some(op), [a, b]) = (op, &args[..]) {
+                        let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+                        return binary(op, a, b);
+                    }
+                    Some(written(&l))
+                }
+                None => None,
+            }
+        };
+        let Some(name) = spelled else {
+            return Expr::var(format!("({})", self.env.store.show(e)), 0);
+        };
+        match args.is_empty() {
+            true => Expr::var(name, 0),
+            false => {
+                let args = args.iter().map(|a| self.unelab(*a, names)).collect();
+                Expr::call(name, args, 0)
+            }
+        }
     }
 
     fn tactic(&mut self, t: &ast::Tactic) -> Res<vyrn_prove::Tactic> {
@@ -447,14 +572,8 @@ impl<'a> Elab<'a> {
                         let eq = self.env.store.cnst(eq, &[level]);
                         Ok(self.env.store.apps(eq, &[t, l, r]))
                     }
-                    BinOp::Add | BinOp::Mul => {
-                        let role = if *op == BinOp::Add {
-                            Role::Add
-                        } else {
-                            Role::Mul
-                        }
-                        .name();
-                        let member = role.to_ascii_lowercase();
+                    op if op_member(*op).is_some() => {
+                        let (role, member) = op_member(*op).expect("an operator of the table");
                         let t = self.type_of(l)?;
                         let (tn, _) = self
                             .env

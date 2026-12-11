@@ -533,7 +533,9 @@ from `T.add`, `T.mul` and `T.ofNat` and closes it with `T.ring_eq`, so the
 kernel evaluates the `==` of the two normal forms; a constructor that is
 definitionally `x + 1` or `0` reads as that. The test `b1.rs` proves the
 design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
-`Zero` case open.
+`Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and
+`theorem::Elab::unelab` turns a term back into the Vyrn expression the
+elaborator maps to it, so `check::spelled` prints the goal as source.
 
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is

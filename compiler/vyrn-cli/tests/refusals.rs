@@ -933,9 +933,15 @@ fn census() -> Vec<Row> {
         row(
             "r174_a_theorem_its_tactics_do_not_prove.vyrn",
             "a theorem whose tactics leave a goal open is refused at its name",
-            "theorem `wrong` is not proved: no tactic closes the goal, at the goal |- (((Eq std.logic.Nat) \
-             (std.logic.Nat.ofNat 0)) ((std.logic.Nat.add ((std.logic.Nat.mul std.logic.Nat.Zero) \
-             std.logic.Nat.Zero)) (std.logic.Nat.ofNat 1)))",
+            "theorem `wrong` is not proved: no tactic closes the goal, at the goal \
+             `|- 0 == Zero * Zero + 1`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r226_an_open_goal_names_its_hypotheses_as_written.vyrn",
+            "an open goal is printed in Vyrn, each hypothesis under the name its arm gave it",
+            "theorem `t` is not proved: no tactic closes the goal, at the goal `k: Nat, ih: \
+             oddSum(k) == k * k |- oddSum(k) + 2 * k + 1 == Succ(k) * Succ(k)`",
             Kernel::Elsewhere,
         ),
     ]

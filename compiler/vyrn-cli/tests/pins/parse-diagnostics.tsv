@@ -1044,6 +1044,7 @@ compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn	0	cbf29ce48422
 compiler/vyrn-cli/tests/refusals/r19_read_parameter_wrapped_in_the_result.vyrn	0	cbf29ce484222325	20	17	aec419e6deb088a0
 compiler/vyrn-cli/tests/refusals/r20_drop_after_consume.vyrn	0	cbf29ce484222325	20	17	b5303ff556258e80
 compiler/vyrn-cli/tests/refusals/r21_drop_a_borrow.vyrn	0	cbf29ce484222325	20	19	160d23ed2085a460
+compiler/vyrn-cli/tests/refusals/r226_an_open_goal_names_its_hypotheses_as_written.vyrn	0	cbf29ce484222325	20	19	67264e373334d5ce
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	2fa9dd9914a299e6
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
