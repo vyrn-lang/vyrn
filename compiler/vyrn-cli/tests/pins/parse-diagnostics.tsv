@@ -328,6 +328,7 @@ compiler/vyrn-cli/tests/check/a_where_predicate_cannot_wait.vyrn	0	cbf29ce484222
 compiler/vyrn-cli/tests/check/a_write_drops_an_opaque_predicate.vyrn	0	cbf29ce484222325	20	19	c7647e5475acc851
 compiler/vyrn-cli/tests/check/a_write_in_a_loop_breaks_an_opaque_invariant.vyrn	0	cbf29ce484222325	20	17	eb66035f41d19b6d
 compiler/vyrn-cli/tests/check/accepts_a_bounded_caller_passing_its_associated_constant.vyrn	0	cbf29ce484222325	20	19	5812d7542571bee0
+compiler/vyrn-cli/tests/check/accepts_an_empty_inline_array.vyrn	0	cbf29ce484222325	20	19	2da7b0d1def16282
 compiler/vyrn-cli/tests/check/accepts_array_operations.vyrn	0	cbf29ce484222325	20	17	24b0b4569615c298
 compiler/vyrn-cli/tests/check/accepts_associated_constant_arithmetic.vyrn	0	cbf29ce484222325	20	19	f065772cb7f9a329
 compiler/vyrn-cli/tests/check/accepts_associated_constant_in_a_type.vyrn	0	cbf29ce484222325	20	19	996260532eafdee8
@@ -393,6 +394,7 @@ compiler/vyrn-cli/tests/check/an_element_takes_a_store_through_any_depth_of_fiel
 compiler/vyrn-cli/tests/check/an_email_pattern_with_a_lookahead_is_checked.vyrn	0	cbf29ce484222325	20	16	364d48ea8354d5be
 compiler/vyrn-cli/tests/check/an_empty_field_leaves_the_parameter_for_a_later_one_1.vyrn	0	cbf29ce484222325	20	18	251561ffd7d1b4c6
 compiler/vyrn-cli/tests/check/an_empty_field_leaves_the_parameter_for_a_later_one_2.vyrn	0	cbf29ce484222325	20	18	5854b7be310f8a74
+compiler/vyrn-cli/tests/check/an_empty_literal_fills_no_longer_inline_array.vyrn	0	cbf29ce484222325	20	17	cb131e22bdc64f5c
 compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	17	4b3ff9ff649b1c48
 compiler/vyrn-cli/tests/check/an_enum_schema_needs_a_variant.vyrn	0	cbf29ce484222325	20	18	88e24d257c037c2e
 compiler/vyrn-cli/tests/check/an_enum_type_cannot_have_a_where_clause.vyrn	0	cbf29ce484222325	20	16	faa46b23d8360a1e

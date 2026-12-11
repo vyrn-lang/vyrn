@@ -4809,14 +4809,16 @@ impl<'a> Checker<'a> {
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
                 let expected = expected.as_ref();
-                // An empty `[]` takes its element type from the expectation.
+                // An empty `[]` takes its element type from the expectation;
+                // against `Array<T, N>` it is an `Array<T, 0>`.
                 if elems.is_empty() {
                     return match expected {
                         Some(Type::Array(t)) => Ok(Type::Array(t.clone())),
-                        Some(t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => {
-                            Ok(t.clone())
-                        }
-                        Some(_) => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
+                        Some(t) => match t.as_intrinsic() {
+                            Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
+                            Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
+                            None => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
+                        },
                         None => Err(cerr!(line, InferEmptyArray)),
                     };
                 }

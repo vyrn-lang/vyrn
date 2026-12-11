@@ -171,7 +171,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 | Type | Storage |
 |---|---|
 | `Array<T>` | Growable, on the heap. |
-| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal. |
+| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal; `[]` is an `Array<T, 0>`. |
 | `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline. Spills to the heap past `N` and stays spilled; with `N` of 0 the first `push` spills. A local whose inline elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). |
 
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
