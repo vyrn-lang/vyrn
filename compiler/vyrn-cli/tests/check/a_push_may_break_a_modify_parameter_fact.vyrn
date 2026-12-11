@@ -1,0 +1,11 @@
+import { Asc, sorted } from "std/order"
+
+fn grow(xs: modify Array<Int64> where sorted<Asc<Int64>>(value)) -> Unit {
+    xs.push(0)
+}
+
+fn main() -> Int64 {
+    let mut b: Array<Int64> = []
+    grow(b)
+    return b.length
+}

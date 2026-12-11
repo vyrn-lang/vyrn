@@ -18,8 +18,8 @@
 //! at least zero ([`Summary::when`]). Any other call's result is a fresh
 //! value. A body that only direct call rows enter starts with the facts
 //! every such row proves of its arguments. Every body starts with its
-//! parameters' `where` clauses ([`Body::assumes`]), which every call row
-//! checks; a call's clause check is a row like any other.
+//! parameters' promises ([`Body::promises`]), which every call row checks,
+//! and with [`Body::assumes`]; a call's clause check is a row like any other.
 //!
 //! The walk knows nothing about a global, an element, or a field of a field:
 //! each read of one is a fresh value with its type's range. The length of
@@ -4201,7 +4201,10 @@ impl<'a> Walk<'a> {
                 }
             }
         }
-        for a in &self.body.assumes {
+        let clauses = (self.body.promises.iter())
+            .filter(|(n, _)| params.contains(n))
+            .flat_map(|(_, p)| &p.atoms);
+        for a in clauses.chain(&self.body.assumes) {
             let src = self.src(Premise::Clause(clause_of(a)));
             self.holds(&mut st, a, src);
         }

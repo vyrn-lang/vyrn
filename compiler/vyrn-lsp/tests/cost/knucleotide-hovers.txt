@@ -33,7 +33,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 38 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 
@@ -60,7 +60,7 @@ Fix: `reserve` the capacity before the loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 58 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 
@@ -94,14 +94,14 @@ Fix: `reserve` the capacity before the loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 71 ⇒²
-**⇒ check proved 2**
+**⇒ 2 checks proved**
 
 - 2× division check proved
 
 [vyrn why --cost](command:vyrn.whyCost)
 
 73 ⇒²
-**⇒ check proved 2**
+**⇒ 2 checks proved**
 
 - 2× division check proved
 
@@ -110,7 +110,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 73 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - division check proved
 
@@ -139,7 +139,7 @@ Fix: `reserve` the capacity before the loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 74 ⇒²
-**⇒ check proved 2**
+**⇒ 2 checks proved**
 
 - 2× division check proved
 
@@ -162,7 +162,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 84 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 
@@ -171,14 +171,14 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 92 ⇒²
-**⇒ check proved 2**
+**⇒ 2 checks proved**
 
 - 2× division check proved
 
 [vyrn why --cost](command:vyrn.whyCost)
 
 93 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - division check proved
 
@@ -222,7 +222,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 102 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 
@@ -242,7 +242,7 @@ Fix: `reserve` the capacity before the loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 115 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 
@@ -267,7 +267,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 135 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - division check proved
 
@@ -276,7 +276,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 136 ⇒²
-**⇒ check proved 2**
+**⇒ 2 checks proved**
 
 - 2× division check proved
 
@@ -285,7 +285,7 @@ In a loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 136 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 
@@ -305,7 +305,7 @@ Fix: `reserve` the capacity before the loop.
 [vyrn why --cost](command:vyrn.whyCost)
 
 156 ⇒
-**⇒ check proved 1**
+**⇒ 1 check proved**
 
 - index check proved
 

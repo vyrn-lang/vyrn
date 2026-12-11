@@ -884,6 +884,10 @@ rules! {
         "the {write} on line {at} may break the promise of `{name}` on line {line}, \
         `{word}<{order}>(value)`"
         fix "drop the promise first: `let mut ys: {ty} = {name}`";
+    ClauseBroken { write, at, name, line, word, order }
+        "the {write} on line {at} may break the clause of parameter `{name}` on line \
+        {line}, `{word}<{order}>(value)`, which holds after every write of a `modify` \
+        parameter";
     ResultClauseForm { name }
         "the `where` clause on the result of `{name}` may compare only `value`, a \
         `read` or `modify` parameter, the `.length`, `.byteLength` or integer field of \

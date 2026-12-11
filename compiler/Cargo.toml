@@ -52,6 +52,7 @@ members = [
     "vyrn-codegen",
     "vyrn-cli",
     "vyrn-syntax",
+    "vyrn-logic",
 ]
 exclude = [
     "vyrn-lsp",
