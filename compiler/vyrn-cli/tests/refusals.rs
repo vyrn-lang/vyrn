@@ -3324,6 +3324,46 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
     }
 }
 
+/// A std impl of a protocol the language calls unspelled is read whole: a root
+/// that reaches its member only through `+` runs.
+#[test]
+fn a_std_concat_impl_reached_by_plus_runs() {
+    let lib = "export type Money = { cents: Int64 }\n\nimpl Concat for Money {\n    fn concat(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
+    let root = "import { Money } from \"std/money\"\n\nfn main() -> Int64 {\n    return (Money { cents: 1 } + Money { cents: 2 }).cents\n}\n";
+    assert_eq!(
+        std_module_run("std-concat-reach", "money", lib, root),
+        (3, String::new())
+    );
+}
+
+/// A std `FromString` impl a root reaches only through a literal runs.
+#[test]
+fn a_std_fromstring_impl_reached_by_a_literal_runs() {
+    let lib = "export type Tag = { text: String }\n\nimpl FromString for Tag {\n    fn fromString(s: String) -> Tag {\n        return Tag { text: s + \"!\" }\n    }\n}\n";
+    let root = "import { Tag } from \"std/tag\"\n\nfn main() -> Int64 {\n    let t: Tag = \"hi\"\n    return t.text.byteLength\n}\n";
+    assert_eq!(
+        std_module_run("std-fromstring-reach", "tag", lib, root),
+        (3, String::new())
+    );
+}
+
+/// `vyrn run root` over a std copy that holds `module` as `lib`: its exit code
+/// and standard error.
+fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, String) {
+    let dir = common::scratch(tag);
+    let std_dir = std_copy(&dir);
+    std::fs::write(std_dir.join(format!("{module}.vyrn")), lib).expect("write the std module");
+    std::fs::write(dir.join("root.vyrn"), root).expect("write root.vyrn");
+    let out = vyrn()
+        .current_dir(&*dir)
+        .args(["run", "root.vyrn"])
+        .env("VYRN_STD", &std_dir)
+        .output()
+        .expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    (out.status.code().expect("an exit code"), err)
+}
+
 /// A copy of the repository's `std/` files in `dir/std`, for a test that
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {

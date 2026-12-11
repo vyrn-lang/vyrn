@@ -276,19 +276,35 @@ pub enum Role {
     Length,
     Eq,
     Ord,
-    /// The last role: [`plays_role`] reads the roles as the protocols up to it.
     Num,
     Concat,
     FromString,
     Bytes,
 }
 
-/// Whether `name` is a [`Role`]'s protocol, whose members the language calls
-/// where no body spells them: an operator, a `for`, a rendering.
+/// The roles whose members the language calls where no body spells them: a
+/// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
+/// fact, an operator, a literal. `MustUse` and `Num` have no members, and a
+/// program reaches `Bytes`'s members by name.
+const UNSPELLED: [Role; 13] = [
+    Role::Owned,
+    Role::Show,
+    Role::Hashable,
+    Role::Fallible,
+    Role::Copy,
+    Role::Index,
+    Role::IndexStore,
+    Role::Iterate,
+    Role::Length,
+    Role::Eq,
+    Role::Ord,
+    Role::Concat,
+    Role::FromString,
+];
+
+/// Whether `name` is the protocol of a role in [`UNSPELLED`].
 pub fn plays_role(name: &str) -> bool {
-    PROTOCOLS[..=Role::Num as usize]
-        .iter()
-        .any(|p| p.name == name)
+    UNSPELLED.iter().any(|r| r.name() == name)
 }
 
 /// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
