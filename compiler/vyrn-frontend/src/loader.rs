@@ -2816,11 +2816,13 @@ impl Bodies {
             }
         }
         tokens.push(brace(lexer::Tok::Eof, (end.0, end.1 + 1)));
-        let (program, errors) = parser::parse_answered(tokens, &self.answers);
+        let (program, errors) = parser::parse_answered(tokens, &self.answers, false);
         if !errors.is_empty() {
             return Err(in_key(errors));
         }
-        let read = program.functions;
+        // The parse flattens impl members after the top-level functions.
+        let mut read = program.functions;
+        read.sort_unstable_by_key(|f| (f.line, f.col));
         let same = read.len() == rows.len()
             && (read.iter().zip(rows)).all(|(f, &ri)| f.name == self.name(&self.rows[ri]));
         if !same {
@@ -2919,16 +2921,13 @@ impl Row {
     }
 }
 
-/// Puts the declarations `read` among the top-level functions of
-/// `functions` by line and column; the flattened impl methods, whose names
-/// hold a `$` no source spells, stay last.
+/// Puts the declarations `read` among the functions of `functions` by line
+/// and column: the top-level functions first, then the flattened impl
+/// methods, whose names hold a `$` no source spells.
 fn place(functions: &mut Vec<Function>, read: Vec<Function>) {
-    let top = (functions.iter())
-        .position(|f| f.name.contains('$'))
-        .unwrap_or(functions.len());
-    let n = top + read.len();
-    functions.splice(top..top, read);
-    functions[..n].sort_by_key(|f| (f.line, f.col));
+    functions.extend(read);
+    let key = |f: &Function| (f.name.contains('$'), f.line, f.col);
+    functions.sort_unstable_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name)));
 }
 
 thread_local! {
@@ -3246,7 +3245,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface9";
+const INTERFACE_TAG: &str = "interface10";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3358,7 +3357,7 @@ fn interface_parse(
         in_key(vec![Diagnostic::error(0, 0, "load", why)])
     };
     let tokens = lexer::lex_imported(&interface.text).map_err(|d| in_key(vec![d]))?;
-    let (mut program, errors) = parser::parse_answered(tokens, &interface.answers);
+    let (mut program, errors) = parser::parse_answered(tokens, &interface.answers, true);
     if !errors.is_empty() {
         return Err(in_key(errors));
     }
@@ -3369,6 +3368,13 @@ fn interface_parse(
     };
     program.imports.retain(kept);
     let mut rows = Row::table(&interface.rows, text).ok_or_else(mismatch)?;
+    // A member row's flattened copy waits for [`parse_reached`] as every row
+    // does; its impl keeps the declaration with an empty body.
+    let row_at = |f: &Function| {
+        rows.binary_search_by_key(&(f.line, f.col), |r| r.cut.at)
+            .is_ok()
+    };
+    program.functions.retain(|f| !row_at(f));
     // One line per given function, rows first, then the flattened impl
     // methods the parse holds, each in source order: its name, then each name
     // its body spells, each followed by a space.
@@ -3459,7 +3465,11 @@ impl Interface {
             .collect();
         // The rows' given functions, then the flattened methods'.
         let given = (program.functions.iter()).filter(|f| is_given(f));
-        let (cut, flat): (Vec<&Function>, Vec<&Function>) = given.partition(|f| b.row(f).is_some());
+        let (mut cut, flat): (Vec<&Function>, Vec<&Function>) =
+            given.partition(|f| b.row(f).is_some());
+        // The parse flattens impl members after the top-level functions, and
+        // the rows run in source order.
+        cut.sort_unstable_by_key(|f| (f.line, f.col));
         let mut stateful = HashSet::new();
         for f in cut.into_iter().chain(flat) {
             let row = b
@@ -3497,7 +3507,9 @@ impl Interface {
         }
         let mut out = String::with_capacity(text.len() / 4);
         let mut from = 0;
-        for r in &b.rows {
+        // An impl member's declaration stays, because its impl conforms by it,
+        // and the interface's parse skims its body.
+        for r in b.rows.iter().filter(|r| !b.name(r).contains('$')) {
             out.push_str(&text[from..r.from]);
             out.extend(text[r.from..r.cut.span.end].chars().filter(|c| *c == '\n'));
             from = r.cut.span.end;
@@ -7786,13 +7798,14 @@ fn parse_reached(
     let bodies: Vec<Option<&Bodies>> = (cuts.iter())
         .map(|p| p.as_deref().and_then(|p| p.bodies.as_ref()))
         .collect();
-    // A type's own function `T.f` waits under `f`, which its calls spell.
+    // A type's own function `T.f` waits under `f`, which its calls spell, and
+    // so does an impl member `P$T$f`.
     let mut by_name: Vec<(&str, (usize, usize))> = Vec::new();
     for (mi, b) in bodies.iter().enumerate() {
         let Some(b) = b else { continue };
         for (ri, r) in b.rows.iter().enumerate() {
             let n = b.name(r);
-            let Some((_, f)) = crate::ast::owner_of(n) else {
+            let Some((_, f)) = n.rsplit_once('$').or_else(|| crate::ast::owner_of(n)) else {
                 by_name.push((n, (mi, ri)));
                 continue;
             };

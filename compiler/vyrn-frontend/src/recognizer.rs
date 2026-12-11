@@ -333,6 +333,10 @@ struct Recognizer<'t> {
     method: &'t str,
     /// Whether the method running declared a capability result.
     projection: bool,
+    /// Whether the impl running is read whole: it binds an associated type,
+    /// which a member's parse resolves, or implements a protocol whose
+    /// members the language calls unspelled ([`crate::prelude::plays_role`]).
+    whole: bool,
     /// The contract running and its members so far.
     contract: &'t str,
     members: Vec<Member<'t>>,
@@ -380,6 +384,7 @@ impl<'t> Recognizer<'t> {
             receiver: Capability::Read,
             method: "",
             projection: false,
+            whole: false,
             contract: "",
             members: Vec::new(),
             saw_logging: false,
@@ -510,7 +515,8 @@ impl<'t> Recognizer<'t> {
     /// Skips the rule `hook` opens without reading it, where the run skims.
     fn skipped(&mut self, hook: Hook) -> Option<R> {
         let skip = match hook {
-            Hook::SkimBody => self.cx.skim,
+            // A projection is never flattened, so its body is read.
+            Hook::SkimBody => self.cx.skim && !self.projection && !self.whole,
             Hook::TestBody => self.cx.imported,
             Hook::OwnBody => self.cx.imported && self.only_intrinsics(),
             _ => false,
@@ -614,7 +620,11 @@ impl<'t> Recognizer<'t> {
                     self.refuse(at, |_| rule!(ImplAssocTypeClash, aname))?;
                 }
             }
-            Hook::IBind => self.bind(name(start.at + 1)),
+            Hook::IBind => {
+                self.whole = true;
+                self.bind(name(start.at + 1));
+            }
+            Hook::IProto => self.whole |= crate::prelude::plays_role(name(start.at)),
             Hook::TypeName => {
                 self.flags.scoped = self.scope.contains(&name(start.at));
                 if self.flags.scoped && self.looking == 0 {
@@ -978,6 +988,7 @@ impl<'t> Recognizer<'t> {
                 self.scope.clear();
                 self.params = 0;
                 self.projection = false;
+                self.whole = false;
             }
             let c = self.catch();
             let answered = self.answered.len();

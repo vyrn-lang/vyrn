@@ -3163,6 +3163,33 @@ fn a_std_modules_own_refusal_names_its_file() {
     assert_eq!(err, format!("std/{says}"));
 }
 
+/// A std impl member's body is read only where a root reaches it, as a std
+/// function's is: its refusal stops the roots that call it and no other.
+#[test]
+fn a_std_impl_members_refusal_stops_only_its_callers() {
+    let std = EditedStd::new(
+        "std-member-reach",
+        "http",
+        "out.validator = true",
+        "out.validator = 5",
+    );
+    let import = "import { Route, Policy } from \"std/http\"\n\n";
+    let call = "fn tagged(r: Route) -> Route {\n    return r.etag()\n}\n\n";
+    let main = "fn main() -> Int64 {\n    return 0\n}\n";
+    let quiet = format!("{import}{main}");
+    let calls = format!("{import}{call}{main}");
+    std::fs::write(std.0.join("quiet.vyrn"), quiet).expect("write quiet.vyrn");
+    std::fs::write(std.0.join("calls.vyrn"), calls).expect("write calls.vyrn");
+    let (ok, err) = std.run(&["check", "quiet.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+    let (ok, err) = std.run(&["check", "calls.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/http.vyrn:250:25: field `validator` is Bool but assigned Int64\n"
+    );
+}
+
 /// A copy of the repository's `std/` files in `dir/std`, for a test that
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {

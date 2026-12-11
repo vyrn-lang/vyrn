@@ -123,7 +123,12 @@ the playground serves an embedded `std/`. The loader:
   the module's interface entry (`loader::interface_parse`), its text with each
   top-level function that has a body and each `test` and `bench` block cut
   out to its newlines, a row per cut
-  function (its name, flags, type parameters and places), the method-form
+  function (its name, flags, type parameters and places) and per protocol
+  impl member, whose declaration stays for its impl to conform by and whose
+  body the parse skims (`loader::parse_reached` reaches it by the member's
+  name; an impl of a protocol the language calls unspelled
+  (`prelude::plays_role`), or one that binds an associated type, is read
+  whole), the method-form
   names the module answers to and the names a given body spells, keyed by the
   module's key and its text hash, in the build's directory of the generator
   cache. Under `vyrn
