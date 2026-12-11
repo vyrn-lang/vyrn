@@ -339,6 +339,33 @@ fn written_params(f: &Function) -> impl Iterator<Item = &Param> {
     f.params[..f.params.len() - usize::from(f.caller_line)].iter()
 }
 
+/// Each function's written parameter types and result, by [`DeclId::index`],
+/// the parameter types of every function in one list.
+struct Sigs<'a> {
+    params: Vec<Type>,
+    of: Vec<(std::ops::Range<usize>, &'a Type)>,
+}
+
+impl<'a> Sigs<'a> {
+    fn of(functions: &'a [Function]) -> Sigs<'a> {
+        let mut params = Vec::new();
+        let of = (functions.iter())
+            .map(|f| {
+                let from = params.len();
+                params.extend(written_params(f).map(|p| p.ty.clone()));
+                (from..params.len(), &f.ret)
+            })
+            .collect();
+        Sigs { params, of }
+    }
+
+    /// The parameter types and result of the function at `index`.
+    fn get(&self, index: usize) -> (&[Type], &'a Type) {
+        let (at, ret) = &self.of[index];
+        (&self.params[at.clone()], ret)
+    }
+}
+
 /// Names the compiler owns: builtin functions and builtin type names. A
 /// top-level declaration may not take one, nor a variant of an ambient sum
 /// ([`reserved`]). The loader reads it too, so a user `fn at` does not claim
@@ -630,14 +657,7 @@ fn check_accum_inner(
 
     // 2. Collect function signatures (forward references allowed). A call
     // writes no caller's line ([`Function::caller_line`]).
-    let sigs: Vec<(Vec<Type>, Type)> = (program.functions.iter())
-        .map(|f| {
-            (
-                written_params(f).map(|p| p.ty.clone()).collect(),
-                f.ret.clone(),
-            )
-        })
-        .collect();
+    let sigs = Sigs::of(&program.functions);
     let mut fn_decls: HashMap<&str, DeclId> = HashMap::new();
     for (i, f) in program.functions.iter().enumerate() {
         let name = &f.name;
@@ -1228,9 +1248,9 @@ fn check_accum_inner(
     // 4. `main`, a whole-program error at line 0. A library (any export), a
     // file with tests or benches, and a served module (exactly
     // `fn handle(req: Request) -> Response`) need none.
-    let sig = |name: &str| fn_decls.get(name).map(|d| &sigs[d.index()]);
+    let sig = |name: &str| fn_decls.get(name).map(|d| sigs.get(d.index()));
     let has_served_handle = sig("handle").is_some_and(|(params, ret)| {
-        params.as_slice() == [Type::Named("Request".to_string())]
+        params == [Type::Named("Request".to_string())]
             && *ret == Type::Named("Response".to_string())
     });
     let is_library = program.functions.iter().map(|f| f.exported).any(|e| e)
@@ -1243,7 +1263,7 @@ fn check_accum_inner(
     match sig("main") {
         None if !is_library => out.push(cerr!(0, NoMain)),
         None => {}
-        Some(main) if !main.0.is_empty() || main.1 != Type::Int => {
+        Some(main) if !main.0.is_empty() || *main.1 != Type::Int => {
             out.push(cerr!(0, MainSignature))
         }
         _ => {}
@@ -1871,8 +1891,7 @@ struct Cx<'a> {
     /// The first function declared under each name that the checker accepts;
     /// [`Checker::resolve_fn`] reads it.
     fn_decls: &'a HashMap<&'a str, DeclId>,
-    /// Each function's parameter types and result, by [`DeclId::index`].
-    sigs: &'a [(Vec<Type>, Type)],
+    sigs: &'a Sigs<'a>,
     /// The type declarations by name with their ids, which the checker reads
     /// as [`crate::types::Decls`], recording each lookup.
     types: &'a HashMap<&'a str, (DeclId, &'a TypeDecl)>,
@@ -2054,7 +2073,7 @@ struct Frame {
     /// The function's type parameters and their bounds.
     bounds: HashMap<String, Vec<String>>,
     /// The function's name.
-    name: String,
+    name: Name,
     /// Its type parameters no call fixes ([`Function::unfixed`]): the
     /// instance takes each at `Never`, so only a clause names one.
     unfixed: Vec<String>,
@@ -2074,7 +2093,7 @@ impl Frame {
             here: f.module.clone(),
             in_root: f.module.is_none(),
             bounds: f.type_bounds.clone(),
-            name: f.name.to_string(),
+            name: f.name.clone(),
             unfixed: (f.type_params.iter())
                 .filter(|p| f.unfixed(&p.name))
                 .map(|p| p.name.clone())
@@ -3673,11 +3692,11 @@ impl<'a> Checker<'a> {
                 forbidden.insert(m.name.clone());
             }
         }
-        let fn_module: HashMap<String, Option<Name>> = program
+        let fn_module: HashMap<&str, &Option<Name>> = program
             .functions
             .iter()
             .filter(|f| !f.is_extern && !f.is_export_extern)
-            .map(|f| (f.name.to_string(), f.module.clone()))
+            .map(|f| (f.name.as_str(), &f.module))
             .collect();
         let all_globals: HashSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
         let mut ready: HashSet<String> = HashSet::new();
@@ -3982,7 +4001,7 @@ impl<'a> Checker<'a> {
     /// `to` ([`StoredFnEffects::dispatched`]).
     fn dispatch(&self, to: impl IntoIterator<Item = String>) {
         let from = self.frame.borrow();
-        let edges = to.into_iter().map(|m| (from.name.clone(), m));
+        let edges = to.into_iter().map(|m| (from.name.to_string(), m));
         self.acc.borrow_mut().stored.dispatched.extend(edges);
     }
 
@@ -4782,7 +4801,7 @@ impl<'a> Checker<'a> {
                 if let Some((sptys, sret)) = self.sig(name) {
                     self.storable_named_fn(name, *line)
                         .map_err(|d| on_name(d, id.col()))?;
-                    let sig = Type::Fn(sptys.clone(), Box::new(sret.clone()));
+                    let sig = Type::Fn(sptys.to_vec(), Box::new(sret.clone()));
                     let source = StoredSource {
                         sig: self.base(&sig),
                         named: Some(name.clone()),
@@ -7101,7 +7120,7 @@ impl<'a> Checker<'a> {
         });
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
-            (None, Some(sig)) => sig,
+            (None, Some((params, ret))) => (params.as_slice(), ret),
             (None, None) => return Err(cerr!(line, UnknownFunction, name = DeclName(name))),
         };
         let seeded_generics = seeded
@@ -7713,7 +7732,7 @@ impl<'a> Checker<'a> {
             sig: sig.clone(),
             named: None,
             lambda: Some(StoredLambda {
-                defined_in: self.frame.borrow().name.clone(),
+                defined_in: self.frame.borrow().name.to_string(),
                 line: *line,
                 col: *col,
             }),
@@ -7760,7 +7779,7 @@ impl<'a> Checker<'a> {
             sig: self.base(sig),
             named: named.map(str::to_string),
             lambda: lambda_at.map(|(line, col)| StoredLambda {
-                defined_in: self.frame.borrow().name.clone(),
+                defined_in: self.frame.borrow().name.to_string(),
                 line,
                 col,
             }),
@@ -8346,9 +8365,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The parameter types and result of the function named `name`.
-    fn sig(&self, name: &str) -> Option<&'a (Vec<Type>, Type)> {
+    fn sig(&self, name: &str) -> Option<(&'a [Type], &'a Type)> {
         let sigs = self.sigs;
-        self.resolve_fn(name).map(|d| &sigs[d.index()])
+        self.resolve_fn(name).map(|d| sigs.get(d.index()))
     }
 
     /// The parameter capabilities of the function named `name`.
@@ -8929,7 +8948,7 @@ fn global_ref_block(
 /// Holds the first violation of [`init_restrictions`].
 struct InitRules<'a> {
     forbidden: &'a HashSet<String>,
-    fn_module: &'a HashMap<String, Option<Name>>,
+    fn_module: &'a HashMap<&'a str, &'a Option<Name>>,
     own_module: &'a Option<Name>,
     all_globals: &'a HashSet<&'a str>,
     ready: &'a HashSet<String>,
@@ -8970,7 +8989,7 @@ impl BodyVisit<'_> for InitRules<'_> {
                 // Only imported modules are initialized first, so a
                 // same-module function is forbidden with the externs.
                 if self.forbidden.contains(name)
-                    || matches!(self.fn_module.get(name), Some(m) if m == self.own_module) =>
+                    || matches!(self.fn_module.get(name.as_str()), Some(m) if *m == self.own_module) =>
             {
                 self.fail(cerr!(line, GlobalCalls, own_name, name));
                 false
@@ -8994,7 +9013,7 @@ impl BodyVisit<'_> for InitRules<'_> {
 fn init_restrictions(
     e: &Expr,
     forbidden: &HashSet<String>,
-    fn_module: &HashMap<String, Option<Name>>,
+    fn_module: &HashMap<&str, &Option<Name>>,
     own_module: &Option<Name>,
     all_globals: &HashSet<&str>,
     ready: &HashSet<String>,
