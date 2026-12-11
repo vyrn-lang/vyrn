@@ -6102,8 +6102,10 @@ impl<'a> Checker<'a> {
                 Err(cerr!(line, StaticAmbiguous, ty, name, first, second))
             }
             (None, _) => {
-                let module = (self.home_of(&named).and_then(|(_, m)| m.map(str::to_string)))
-                    .unwrap_or_else(|| self.spellings.root.clone());
+                let module = (self
+                    .home_of(&named)
+                    .and_then(|(_, m)| m.map(str::to_string)))
+                .unwrap_or_else(|| self.spellings.root.clone());
                 Err(cerr!(line, TypeLacksFunction, ty, name, module))
             }
         }
