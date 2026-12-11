@@ -118,8 +118,8 @@ pub enum Waiting {
 impl Judged<'_> {
     /// Each callee name of body `i` with the globals a call to it may store
     /// into; a callee that stores into none is left out.
-    pub fn state_callees(&self, i: usize) -> Vec<(String, Vec<String>)> {
-        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    pub fn state_callees(&self, i: usize) -> vyrn_frontend::own::StateRow {
+        let mut out = vyrn_frontend::own::StateRow::new();
         for (c, k) in self.frames[i].calls.iter().zip(&self.resolved[i]) {
             if !self.stores[*k] {
                 continue;
@@ -132,10 +132,7 @@ impl Judged<'_> {
                 _ => self.globals.iter().copied().collect(),
             };
             if !gs.is_empty() && !out.iter().any(|(m, _)| *m == c.callee) {
-                out.push((
-                    c.callee.to_string(),
-                    gs.into_iter().map(String::from).collect(),
-                ));
+                out.push((c.callee.clone(), gs.into_iter().map(String::from).collect()));
             }
         }
         out
