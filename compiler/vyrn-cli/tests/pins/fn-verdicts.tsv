@@ -436,6 +436,11 @@ examples/freelist.vyrn	sum	no, it calls `panic`	no, its effect set is trap
 examples/freelist.vyrn	freeList	no, it calls `freeNode`, which is not trap-free	no, its effect set is alloc, trap
 examples/freelist.vyrn	freeNode	no, it calls `panic`	no, its effect set is alloc, trap
 examples/freelist.vyrn	main	no, it calls `sum`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/fromstring.vyrn	shown	yes	no, its effect set is alloc
+examples/fromstring.vyrn	made	yes	no, its effect set is alloc
+examples/fromstring.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/fromstring.vyrn	FromString$Name$fromString	yes	no, its effect set is alloc
+examples/fromstring.vyrn	Concat$Name$concat	yes	no, its effect set is alloc
 examples/fullstack/client/boot.vyrn	parseId	no, it calls `derive$jsondec$jsonDecoders$t7ead28b954edc299`, which is not trap-free	no, its effect set is alloc
 examples/fullstack/client/boot.vyrn	setUser	yes	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	setIssues	yes	no, its effect set is alloc, module-state

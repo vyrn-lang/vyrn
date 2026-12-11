@@ -351,3 +351,7 @@ protocol Concat {
     type Other
     fn concat(self, other: Other) -> Other
 }
+
+protocol FromString {
+    fn fromString(s: String) -> Self
+}

@@ -76,6 +76,11 @@ impl Concat for String {
     intrinsic fn concat(self, other: String) -> String
 }
 
+/// A string literal is a `String` where nothing asks for another type.
+impl FromString for String {
+    intrinsic fn fromString(s: String) -> String
+}
+
 /// `x.copy()` hands back a value that shares no heap with `x`.
 impl Copy for String {
     intrinsic fn copy(self) -> String

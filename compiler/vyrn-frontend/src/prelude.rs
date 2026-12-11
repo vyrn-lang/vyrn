@@ -90,7 +90,8 @@ pub struct Protocol {
 /// One member's signature, as [`crate::ast::MethodSig`] holds it.
 pub struct Member {
     pub name: &'static str,
-    recv: Capability,
+    /// `None` for a static member.
+    recv: Option<Capability>,
     params: &'static [(Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
@@ -103,6 +104,8 @@ pub struct Member {
 enum Ty {
     Of(Type),
     Param(&'static str),
+    /// A bare `Self`: the implementing type.
+    Implementer,
 }
 
 impl Ty {
@@ -110,6 +113,7 @@ impl Ty {
         match self {
             Ty::Of(t) => t.clone(),
             Ty::Param(n) => Type::Param(n.to_string()),
+            Ty::Implementer => Type::Named(crate::ast::SELF.to_string()),
         }
     }
 }
@@ -129,10 +133,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             .map(|m| crate::ast::MethodSig {
                 name: m.name.to_string(),
                 doc: None,
-                recv: Some(crate::ast::Receiver {
-                    cap: m.recv,
-                    ty: None,
-                }),
+                recv: m.recv.map(|cap| crate::ast::Receiver { cap, ty: None }),
                 type_params: Vec::new(),
                 type_bounds: Default::default(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
@@ -274,6 +275,7 @@ pub enum Role {
     Ord,
     Num,
     Concat,
+    FromString,
 }
 
 /// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
@@ -2286,7 +2288,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Eq",
                 "Ord",
                 "Num",
-                "Concat"
+                "Concat",
+                "FromString"
             ]
         );
         let p = prelude();
@@ -2309,6 +2312,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let section = PRELUDE_SRC.find("\nprotocol ").expect("a protocol") + 1;
         let ty = |t: &Type| match t {
             Type::Param(n) => format!("Ty::Param({n:?})"),
+            Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
             t => {
                 assert!(
                     t.children().next().is_none(),
@@ -2327,24 +2331,25 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 p.line
             );
             for m in &p.methods {
-                // A row has no column for a member's binder or a static member.
+                // A row has no column for a member's binder.
                 assert!(
-                    m.recv.is_some() && m.type_params.is_empty(),
-                    "the prelude's `{}` is a constructor protocol member",
+                    m.type_params.is_empty(),
+                    "the prelude's `{}` binds type parameters",
                     m.name
                 );
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
                     .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
                     .collect();
-                let result_cap = m
-                    .result_cap
-                    .map_or("None".into(), |c| format!("Some(Capability::{c:?})"));
+                let cap = |c: Option<Capability>| {
+                    c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
+                };
                 rows += &format!(
-                    "        Member {{ name: {:?}, recv: Capability::{:?}, params: &[{}], ret: {}, result_cap: {result_cap}, line: {} }},\n",
+                    "        Member {{ name: {:?}, recv: {}, params: &[{}], ret: {}, result_cap: {}, line: {} }},\n",
                     m.name,
-                    m.recv_cap(),
+                    cap(m.recv.as_ref().map(|r| r.cap)),
                     params.join(", "),
                     ty(&m.ret),
+                    cap(m.result_cap),
                     m.line
                 );
             }
@@ -2364,7 +2369,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num, Concat,
+            Ord, Num, Concat, FromString,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

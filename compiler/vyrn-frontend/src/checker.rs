@@ -3977,6 +3977,22 @@ impl<'a> Checker<'a> {
         self.acc.borrow_mut().stored.dispatched.extend(edges);
     }
 
+    /// The type a string literal expected as `ty` builds through its
+    /// `FromString` impl, with the call recorded; `None` keeps a `String`.
+    fn from_string(&self, ty: &Type) -> Option<Type> {
+        let role = crate::prelude::Role::FromString;
+        if !self.impls.has_member(role.name(), ty, role.member(0)) {
+            return None;
+        }
+        let key = crate::types::type_key(ty)?;
+        self.dispatch([crate::types::impl_method_name(
+            role.name(),
+            &key,
+            role.member(0),
+        )]);
+        Some(ty.clone())
+    }
+
     /// Hands out the first recorded error as the `Err`; the rest stay in
     /// `errors`.
     fn first_error(&self) -> Result<(), Diagnostic> {
@@ -4712,7 +4728,9 @@ impl<'a> Checker<'a> {
                 _ => Type::Float,
             }),
             Expr::Bool(_, _) => Ok(Type::Bool),
-            Expr::Str(_, _) => Ok(Type::Str),
+            Expr::Str(_, _) => Ok(expected
+                .and_then(|t| self.from_string(t))
+                .unwrap_or(Type::Str)),
             Expr::Var { name, line, id } => {
                 if name == crate::sums::option().failure() {
                     // The expectation is resolved to find the Option, but the

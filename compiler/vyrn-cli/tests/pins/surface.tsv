@@ -6,7 +6,7 @@ Type::Float32	12	2	15	6	2	0	37
 Type::Bool	25	2	29	7	0	1	64
 Type::Str	25	2	75	14	1	2	119
 Type::Unit	18	2	16	9	1	0	46
-Type::Named	39	3	12	30	10	5	99
+Type::Named	39	3	12	30	11	5	100
 Type::Union	2	2	0	6	0	0	10
 Type::Record	12	3	6	23	1	4	49
 Type::Omit	2	2	0	6	0	0	10
@@ -23,4 +23,4 @@ Type::Fn	23	4	21	13	1	0	62
 Type::Lazy	5	2	2	8	0	0	17
 Type::Never	2	3	2	2	1	0	10
 Type::Err	81	1	0	4	2	0	88
-all	366	62	325	249	41	25	1068
+all	366	62	325	249	42	25	1069

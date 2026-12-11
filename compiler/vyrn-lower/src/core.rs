@@ -5833,6 +5833,22 @@ impl<'a> Builder<'a> {
             .then_some(by)
     }
 
+    /// The `FromString` member that builds the string literal `e`, where the
+    /// checker typed it other than `String`.
+    fn literal_impl(&self, e: &Expr) -> Option<String> {
+        let Expr::Str(..) = e else { return None };
+        let ty = self.ty_of(e).ok()?;
+        let role = Role::FromString;
+        (*ty != Type::Str).then(|| {
+            let key = vyrn_frontend::types::type_key(&ty)?;
+            Some(vyrn_frontend::types::impl_method_name(
+                role.name(),
+                &key,
+                role.member(0),
+            ))
+        })?
+    }
+
     /// The call of the member `name` of protocol `via` that `recv`'s type
     /// dispatches to, on the operands `args` the caller has read.
     fn member_call(
@@ -6046,7 +6062,7 @@ impl<'a> Builder<'a> {
         // The rebind flag covers this expression only: in
         // `n = n + size(if c { names } else { .. })` the join still owns.
         let rebinding = std::mem::take(&mut self.frame.rebinding);
-        if let Some(l) = lit_of(e)
+        if let Some(l) = (lit_of(e).filter(|_| self.literal_impl(e).is_none()))
             .or_else(|| self.schema(e))
             .or_else(|| self.const_of(e))
         {
@@ -6884,6 +6900,28 @@ impl<'a> Builder<'a> {
         match e {
             // Named again because this match is exhaustive on purpose: a new
             // `Expr` variant must fail to compile. `lit_of` says what each is.
+            Expr::Str(s, _) if self.literal_impl(e).is_some() => {
+                let f = self.literal_impl(e).unwrap_or_default();
+                let ty = self.ty_of(e)?.into_owned();
+                let solved = self.impl_args(&f, vec![Some(Cow::Owned(Type::Str))], Some(&ty));
+                let (Some(id), Some(solved)) = (self.fn_id(&f), solved) else {
+                    return gap_d(
+                        "a string literal whose `FromString` member has no body",
+                        &f,
+                        e.line(),
+                    );
+                };
+                Ok(Rhs::Call {
+                    callee: f,
+                    args: vec![(Arg::Val(Val::Lit(Lit::Str(s.clone()))), Capability::Read)],
+                    write_back: false,
+                    kind: Callee::Fn(id),
+                    ret: Some(ty),
+                    solved,
+                    targets: Vec::new(),
+                    awaits: None,
+                })
+            }
             Expr::Int(_, _)
             | Expr::Byte(_, _)
             | Expr::Float(_, _)
