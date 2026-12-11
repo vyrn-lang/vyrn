@@ -314,6 +314,22 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0 && value < xs.length, hi: In
 - `half` bounds half a width by the array's length, and `lo` states that it is in range, so `lo + q` is a sum the compiler shows stays within `-2^62..=2^62`. In `mid`, every clause check and the result clause are proved, and a binary search that calls `mid` runs no index check (`examples/bsearch.vyrn`).
 - A sum or difference states a fact only where the compiler shows it exact. Elsewhere it may wrap, and `vyrn why --cost` says ``the sum `a + b` may wrap``.
 
+A `theorem` states a proposition over its parameters and proves it with tactics, in the logic, which is Lean 4's type theory. It emits no code.
+
+```vyrn
+theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum, ih) ring,
+    }
+}
+```
+
+- The tactics are `intro(a, b)`, `exact e`, `apply e`, `rw(equations)`, `simp`, `simp(definitions and equations)`, `ring`, `rfl`, `induction x { arms }` and `cases x { arms }`. Each is a word only at the start of a tactic. An arm names a constructor, its fields, and then its induction hypotheses. `;` may separate two tactics.
+- std/logic's types exist only in proofs. A function that holds one in its signature is a logic function: it emits no code, and no run-time rule applies to its body. A run-time body that holds one is refused: ``a `Nat` exists only in proofs, and a run-time body cannot hold one``.
+- A theorem reads logic functions: a function over std/logic's types whose body is `return e`, where `e` is built from parameters, literals, constructors, calls of logic functions, `+` and `*`, and a `match` on a parameter whose arms call the function again only on a field of the matched constructor. `examples/oddsum.vyrn` is the whole proof.
+- `vyrn check` refuses a theorem its tactics do not prove, naming the first goal left open in the logic's terms: ``theorem `wrong` is not proved: no tactic closes the goal, at the goal |- ...``. Only the logic kernel's acceptance of the proof term counts.
+
 A project demands a proof of every check in a module by naming it in the `proved` key of `vyrn.json`: `{ "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }`. Each entry is a glob relative to the manifest's directory: `*` and `?` match within one name, and `**` matches any number of directories.
 
 - A check that a body of such a module keeps is refused with its reason and the fix, if one exists: ``` the index check stays at run time, and this module is in `proved` (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it ```.
@@ -378,7 +394,7 @@ fn main() -> Int64 {
 ```
 
 - `fork` marks a call, as `await` does: a call of a declared function or a method. `fork` before anything else is refused: ``fork` starts a call in a task of its own, and `n` is no call``. `let fork = 1` is a binding, and `fork(x)` a call of it.
-- A task holds nothing it could outlive, so `fork` is refused through a function value, over a call specialized on one, inside a `region`, and of a call whose result holds a task: ``fork` cannot start a task inside a `region`: the task may outlive the region's arena``.
+- A task holds nothing it could outlive, so `fork` is refused through a function value, over a call specialized on one, inside a `region`, and of a call whose result holds a `Scoped` value: ``fork` cannot start a task inside a `region`: the task may outlive the region's arena``.
 - The task owns every argument, as a `consume` parameter does: a named heap argument moves into it, and a `modify` argument is refused, because the task may outlive the place.
 - A call that does not wait is refused: ``fork` starts a call that waits, and `square` does not wait``.
 - Forking does not wait, so a function that only forks does not wait. A forker that joins waits, by `join`.
@@ -458,7 +474,7 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 ```
 
 - `fromArray(xs)` makes a stream from an array. `unfold(seed, step)` from `std/stream` makes a pull-based one whose step reads and writes a `Cursor`; it may never end.
-- A stream is disposed by `for v in s` (a `break` or early `return` also disposes it), by passing it to a `consume` parameter, by returning it, or by `close(s)`.
+- A stream is disposed by `for v in s` (a `break` or early `return` also disposes it), by passing it to a `consume` parameter, by returning it, or by `close(s)` or `drop s`.
 - A `consume` parameter carries the obligation into the callee. A `read` or `modify` parameter borrows the stream: the caller keeps the obligation, and the callee may not dispose of it.
 - A stream that is never disposed is refused: "`s` is a `Stream` and is never disposed".
 
@@ -660,7 +676,7 @@ fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
-An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A program declares none for a built-in type. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Copy` for `String`, `Array<T>` and `Map`, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, `Length` for the arrays and `Map`, and `Concat`, `FromString` and `Bytes` for `String`. `impl P for T` lives in the package that declares `P` or the one that declares `T`; std is one package. So a program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Wrap a foreign type in a record to implement a foreign protocol for it. Only std declares an `intrinsic fn` member.
+An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A program declares none for a built-in type. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Copy` for `String`, `Array<T>` and `Map`, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, `Length` for the arrays and `Map`, `Add`, `Mul` and `FromNat` for the numbers, and `Add`, `FromString` and `Bytes` for `String`. `impl P for T` lives in the package that declares `P` or the one that declares `T`; std is one package. So a program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Wrap a foreign type in a record to implement a foreign protocol for it. Only std declares an `intrinsic fn` member.
 
 | Protocol | Members | Effect |
 |---|---|---|
@@ -673,13 +689,15 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` | `for x in c` on a user type. |
 | `Eq` | `fn eq(self, other: Other) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
 | `Ord` | `fn less(self, other: Other) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
-| `Concat` | `fn concat(self, other: Other) -> Other` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`; the numbers add by `Num`. |
+| `Add` | `fn add(self, other: Other) -> Other` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
+| `Mul` | `fn mul(self, other: Other) -> Other` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
 | `FromString` | `fn fromString(s: String) -> Self` | A string literal where a user type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. `std/builtins` implements it for `String`. |
+| `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/builtins` implements it for the numbers, whose literals are typed as before; only std implements it, because a run-time natural number does not exist. |
 | `Bytes` | `fn bytes(self) -> Array<UInt8> where value.length == self.byteLength`, `fn byteLength(self) -> Int64` | The byte view of a `String`: `bytes(s)` and `s.byteLength`, and a clause's `byteLength` is a length as `length` is. `std/builtins` implements it for `String`; on a user type `s.bytes()` calls its member, and `x.byteLength` is not read through it. |
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know, `where value == self.data.length`, and is what a clause's `x.length` reads. |
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
 | `Fallible` | `type Output`, `isSuccess`, `success` | `?` on a user enum. |
-| `Num` | none | The arithmetic operators on a parameter bounded by it. Only std implements it, for the numeric types. |
+| `Num` | none | Every arithmetic operator on a parameter bounded by it. Only std implements it, for the numeric types; a program implements `Add` and `Mul` instead. |
 
 ## Projections
 
@@ -948,7 +966,7 @@ Each line is a program the compiler refuses, and the reason.
 - Arithmetic on two different number types: nothing widens by itself.
 - A value used after it moved or was consumed: it has one owner.
 - A `fork` of a call that does not wait, with a `modify` argument, through a function value, or inside a `region`: a task may outlive its forker, so it owns everything it holds.
-- A `Task<T>` kept in module state: a task has one owner, which joins or cancels it.
+- A `Scoped` value kept in module state, such as a `Task<T>` or a `Stream<T>`: it stays in the scope that made it.
 - A constant that breaks a `where` clause: the type cannot hold it.
 - A parameter's `where` clause that names a later or a `modify` parameter: it would not hold for the whole call.
 - A value type such as `Index<xs>` inside another type or on a field, or at a parameter over a name that is no `read` parameter written before it: only a parameter's, a result's or a `let`'s clause carries its rule.

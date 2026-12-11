@@ -1,0 +1,37 @@
+/// The logic's own types and the definitions theorems read: a value of a
+/// type declared here exists only in proofs. Each type is the inductive of
+/// the same name in the logic kernel's export of std/logic, and each impl
+/// member is the export's definition of the same name, which the kernel
+/// checks against the body here.
+
+/// A natural number: zero, or the successor of one. An integer literal
+/// expected as a `Nat` builds one.
+export type Nat = enum { Zero, Succ(Nat) }
+
+impl FromNat for Nat {
+    fn fromNat(n: Nat) -> Nat {
+        return n
+    }
+}
+
+/// Addition, by recursion on the right operand.
+impl Add for Nat {
+    type Other = Nat
+    fn add(self, other: Nat) -> Nat {
+        return match other {
+            Zero => self,
+            Succ(k) => Succ(self + k),
+        }
+    }
+}
+
+/// Multiplication, by recursion on the right operand.
+impl Mul for Nat {
+    type Other = Nat
+    fn mul(self, other: Nat) -> Nat {
+        return match other {
+            Zero => Zero,
+            Succ(k) => self * k + self,
+        }
+    }
+}

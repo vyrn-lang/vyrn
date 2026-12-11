@@ -1248,6 +1248,14 @@ version = "0.0.0"
 dependencies = [
  "vyrn-frontend",
  "vyrn-logic",
+ "vyrn-prove",
+]
+
+[[package]]
+name = "vyrn-prove"
+version = "0.0.0"
+dependencies = [
+ "vyrn-logic",
 ]
 
 [[package]]

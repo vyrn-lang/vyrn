@@ -901,3 +901,88 @@ theorem Toy.refute (R : Nat) (p : Stmt) (pre : List Lin) (post : F) (s : Env) (f
     exact this
 
 end Vyrn
+
+namespace std.logic
+
+/-- Vyrn's `enum Nat { Zero, Succ(Nat) }` of std/logic. Each operation is
+written with the recursor, as the elaborator writes a structural function. -/
+inductive Nat where
+  | Zero
+  | Succ (n : Nat)
+
+namespace Nat
+
+noncomputable def add (a b : Nat) : Nat :=
+  @std.logic.Nat.rec (fun _ => Nat) a (fun _ ih => Succ ih) b
+noncomputable def mul (a b : Nat) : Nat :=
+  @std.logic.Nat.rec (fun _ => Nat) Zero (fun _ ih => add ih a) b
+noncomputable def ofNat (n : _root_.Nat) : Nat :=
+  @_root_.Nat.rec (fun _ => Nat) Zero (fun _ ih => Succ ih) n
+noncomputable def toNat (a : Nat) : _root_.Nat :=
+  @std.logic.Nat.rec (fun _ => _root_.Nat) 0 (fun _ ih => _root_.Nat.succ ih) a
+
+theorem toNat_add (a b : Nat) : toNat (add a b) = toNat a + toNat b := by
+  induction b with
+  | Zero => rfl
+  | Succ b ih => show _root_.Nat.succ (toNat (add a b)) = _; rw [ih]; rfl
+
+theorem toNat_mul (a b : Nat) : toNat (mul a b) = toNat a * toNat b := by
+  induction b with
+  | Zero => show 0 = toNat a * 0; rw [_root_.Nat.mul_zero]
+  | Succ b ih =>
+    show toNat (add (mul a b) a) = toNat a * _root_.Nat.succ (toNat b)
+    rw [toNat_add, ih, _root_.Nat.mul_succ]
+
+theorem toNat_ofNat (n : _root_.Nat) : toNat (ofNat n) = n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => show _root_.Nat.succ (toNat (ofNat n)) = _; rw [ih]
+
+theorem toNat_inj : forall {a b : Nat}, toNat a = toNat b -> a = b
+  | Zero, Zero, _ => rfl
+  | Succ _, Succ _, h => congrArg Succ (toNat_inj (_root_.Nat.succ.inj h))
+  | Zero, Succ _, h => _root_.Nat.noConfusion h
+  | Succ _, Zero, h => _root_.Nat.noConfusion h
+
+open _root_.Nat.Internal
+
+/-- The values of `ctx` read through `toNat`. -/
+def rmap (f : Nat -> _root_.Nat) : Lean.RArray Nat -> Lean.RArray _root_.Nat
+  | .leaf x => .leaf (f x)
+  | .branch p l r => .branch p (rmap f l) (rmap f r)
+
+theorem get_rmap (f : Nat -> _root_.Nat) (v : _root_.Nat) (a : Lean.RArray Nat) :
+    (rmap f a).get v = f (a.get v) := by
+  rw [Lean.RArray.get_eq_getImpl]
+  induction a with
+  | leaf _ => rfl
+  | branch p l r ihl ihr => simp only [rmap, Lean.RArray.getImpl]; split <;> assumption
+
+/-- A ring expression read over `Nat`, the atoms from `ctx`. -/
+noncomputable def denote (ctx : Lean.RArray Nat) : SOM.Expr -> Nat
+  | .num n => ofNat n
+  | .var v => Bool.rec (ctx.get v) (Succ Zero) (_root_.Nat.beq v Linear.fixedVar)
+  | .add a b => add (denote ctx a) (denote ctx b)
+  | .mul a b => mul (denote ctx a) (denote ctx b)
+
+theorem toNat_denote (ctx : Lean.RArray Nat) (e : SOM.Expr) :
+    toNat (denote ctx e) = e.denote (rmap toNat ctx) := by
+  induction e with
+  | num n => exact toNat_ofNat n
+  | var v =>
+    show toNat (Bool.rec (ctx.get v) (Succ Zero) (_root_.Nat.beq v Linear.fixedVar)) =
+      Bool.rec ((rmap toNat ctx).get v) 1 (_root_.Nat.beq v Linear.fixedVar)
+    cases _root_.Nat.beq v Linear.fixedVar
+    . exact (get_rmap toNat v ctx).symm
+    . rfl
+  | add a b iha ihb => show toNat (add _ _) = _; rw [toNat_add, iha, ihb]; rfl
+  | mul a b iha ihb => show toNat (mul _ _) = _; rw [toNat_mul, iha, ihb]; rfl
+
+/-- `ring`'s certificate: two expressions with one normal form are equal. The
+kernel evaluates the `==` of the two normal forms. -/
+theorem ring_eq (ctx : Lean.RArray Nat) (a b : SOM.Expr)
+    (h : (a.toPoly == b.toPoly) = true) : denote ctx a = denote ctx b :=
+  toNat_inj (by rw [toNat_denote, toNat_denote]; exact SOM.Expr.eq_of_toPoly_eq _ a b h)
+
+end Nat
+end std.logic

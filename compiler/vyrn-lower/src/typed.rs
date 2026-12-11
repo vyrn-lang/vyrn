@@ -2,7 +2,8 @@
 //! into a place not declared `mut` or under a `where` rule, the [`groups`] of
 //! stores into a record with a `where` rule, a `break` or `continue` outside
 //! a loop ([`loops`]), the rules the builder met at its construct
-//! ([`refused`]), and a `drop` that cannot release what it names ([`drops`]).
+//! ([`refused`]), a `drop` that cannot release what it names ([`drops`]),
+//! and a value that exists only in proofs ([`logic_values`]).
 
 use std::borrow::Cow;
 use vyrn_frontend::ast::{Head, NodeId, Type};
@@ -481,6 +482,25 @@ pub fn loops(body: &Body, seen: &mut std::collections::HashSet<NodeId>) -> Vec<S
     out
 }
 
+/// Every name of a run-time body whose type `logic` answers for, as the
+/// sentence `vyrn check` gives at its binder or its value, one per line: a value of a type
+/// of std/logic exists only in proofs. `logic` names the logic-only type a
+/// type holds.
+pub fn logic_values(body: &Body, logic: &dyn Fn(&Type) -> Option<String>) -> Vec<Said> {
+    let mut out: Vec<Said> = Vec::new();
+    for f in body.frames() {
+        for n in &f.names {
+            let Some(ty) = logic(&n.ty) else { continue };
+            let (line, col) =
+                (n.binder.as_ref()).map_or((n.line, n.value_col), |b| (b.line, b.col));
+            if !out.iter().any(|s| s.line == line) {
+                out.push(Said::at(line, col, rule!(LogicValue, ty).render()));
+            }
+        }
+    }
+    out
+}
+
 /// Every rule the builder met at its construct ([`Body::refused`], and
 /// [`Body::mistyped`] where the body's types are `as_written`), as the
 /// sentence `vyrn check` gives and its line: an unknown name, a condition
@@ -536,8 +556,7 @@ pub fn drops(
             // it, whatever its representation, and a record that holds one
             // may release it. `Err` is a name the checker could not type, and
             // its refusal is the unknown name's (`refused`).
-            let must_use = matches!(info.linear, Some(vyrn_frontend::own::Linear::Declared(_)))
-                || proto.holds_must_use(&info.ty);
+            let must_use = info.linear.is_some() || proto.holds_must_use(&info.ty);
             if !guard!(DropNotHeap, !owned && !must_use && t != Type::Err) {
                 continue;
             }

@@ -153,6 +153,7 @@ Close = split '>'
 Module = many Item until eof recover decl ItemStart
 ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 'logging'
           / 'mut' 'fn' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type') / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
+          / 'theorem' ident
           / ContractHead / '@'
 ContractHead = 'contract' ident '{'
 Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
@@ -169,7 +170,7 @@ ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' 
              / ^ExportNeedsDecl
 
 Decl = Import / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / Extern / Intrinsic / IntrinsicType / Test / Bench / Logging / ~^TopLevelExpected(found=found)
+     / Extern / Intrinsic / IntrinsicType / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
@@ -226,6 +227,20 @@ IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? Re
 Effects = &('effects' ident) 'effects' Ident (&(',' ident) ',' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody
+// A statement over the parameters, proved by tactics in the logic; it emits no code.
+// A tactic is a word known by its position; `;` may separate two tactics. Its list
+// is parenthesized, as a call's, because the formatter reads tokens only.
+Theorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nostruct(Expr) Tactics
+Tactics = '{' many TacItem until '}' '}'
+TacItem = ';' / Tactic
+Tactic = 'intro' '(' list Ident sep ',' until ')' ')'
+       / ('exact' / 'apply') +nostruct(Expr)
+       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl'
+       / ('induction' / 'cases') Ident '{' list TacArm sep ',' until '}' '}'
+       / ^TacticExpected(found=found)
+Lemmas = '(' list Expr sep ',' until ')' ')'
+// An arm names a constructor, its fields and then its induction hypotheses.
+TacArm = Ident ('(' list Ident sep ',' until ')' ')')? (',' Ident)* '=>' many TacItem until (',' / '}')
 
 // The host refuses a second block as this closes.
 LogHead = 'logging'

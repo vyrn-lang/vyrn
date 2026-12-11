@@ -269,6 +269,20 @@ pub fn check(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
     Ok(r.report)
 }
 
+/// Reads an export that [`check`] accepted in a test, adding each
+/// declaration without re-checking its type or value, as Lean trusts a
+/// compiled `.olean`. Inductive declarations still derive their recursors.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn admit(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
+    env.trusted = true;
+    let report = check(env, input);
+    env.trusted = false;
+    report
+}
+
 impl Reader<'_> {
     fn name(&self, j: &J) -> Result<Name, String> {
         let i = j.num()? as usize;

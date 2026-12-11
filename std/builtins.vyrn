@@ -72,8 +72,8 @@ impl<K, V> Length for Map<K, V> {
 }
 
 /// `a + b` on strings is a new string of the bytes of `a`, then `b`.
-impl Concat for String {
-    intrinsic fn concat(self, other: String) -> String
+impl Add for String {
+    intrinsic fn add(self, other: String) -> String
 }
 
 /// `bytes(s)` copies the bytes of `s` into a new array, one element per
@@ -267,3 +267,148 @@ impl Num for UInt64 {}
 impl Num for Float32 {}
 
 impl Num for Float64 {}
+
+/// `a + b` on a number is the machine's addition.
+impl Add for Int8 {
+    intrinsic fn add(self, other: Int8) -> Int8
+}
+
+impl Add for Int16 {
+    intrinsic fn add(self, other: Int16) -> Int16
+}
+
+impl Add for Int32 {
+    intrinsic fn add(self, other: Int32) -> Int32
+}
+
+impl Add for Int64 {
+    intrinsic fn add(self, other: Int64) -> Int64
+}
+
+impl Add for UInt8 {
+    intrinsic fn add(self, other: UInt8) -> UInt8
+}
+
+impl Add for UInt16 {
+    intrinsic fn add(self, other: UInt16) -> UInt16
+}
+
+impl Add for UInt32 {
+    intrinsic fn add(self, other: UInt32) -> UInt32
+}
+
+impl Add for UInt64 {
+    intrinsic fn add(self, other: UInt64) -> UInt64
+}
+
+impl Add for Float32 {
+    intrinsic fn add(self, other: Float32) -> Float32
+}
+
+impl Add for Float64 {
+    intrinsic fn add(self, other: Float64) -> Float64
+}
+
+/// `a * b` on a number is the machine's multiplication.
+impl Mul for Int8 {
+    intrinsic fn mul(self, other: Int8) -> Int8
+}
+
+impl Mul for Int16 {
+    intrinsic fn mul(self, other: Int16) -> Int16
+}
+
+impl Mul for Int32 {
+    intrinsic fn mul(self, other: Int32) -> Int32
+}
+
+impl Mul for Int64 {
+    intrinsic fn mul(self, other: Int64) -> Int64
+}
+
+impl Mul for UInt8 {
+    intrinsic fn mul(self, other: UInt8) -> UInt8
+}
+
+impl Mul for UInt16 {
+    intrinsic fn mul(self, other: UInt16) -> UInt16
+}
+
+impl Mul for UInt32 {
+    intrinsic fn mul(self, other: UInt32) -> UInt32
+}
+
+impl Mul for UInt64 {
+    intrinsic fn mul(self, other: UInt64) -> UInt64
+}
+
+impl Mul for Float32 {
+    intrinsic fn mul(self, other: Float32) -> Float32
+}
+
+impl Mul for Float64 {
+    intrinsic fn mul(self, other: Float64) -> Float64
+}
+
+/// An integer literal is a number of the type its context expects, within
+/// the type's range.
+impl FromNat for Int8 {
+    intrinsic fn fromNat(n: Nat) -> Int8
+}
+
+impl FromNat for Int16 {
+    intrinsic fn fromNat(n: Nat) -> Int16
+}
+
+impl FromNat for Int32 {
+    intrinsic fn fromNat(n: Nat) -> Int32
+}
+
+impl FromNat for Int64 {
+    intrinsic fn fromNat(n: Nat) -> Int64
+}
+
+impl FromNat for UInt8 {
+    intrinsic fn fromNat(n: Nat) -> UInt8
+}
+
+impl FromNat for UInt16 {
+    intrinsic fn fromNat(n: Nat) -> UInt16
+}
+
+impl FromNat for UInt32 {
+    intrinsic fn fromNat(n: Nat) -> UInt32
+}
+
+impl FromNat for UInt64 {
+    intrinsic fn fromNat(n: Nat) -> UInt64
+}
+
+impl FromNat for Float32 {
+    intrinsic fn fromNat(n: Nat) -> Float32
+}
+
+impl FromNat for Float64 {
+    intrinsic fn fromNat(n: Nat) -> Float64
+}
+/// A stream must be consumed, forwarded or released on every path, and its
+/// release closes it: `drop s` is `s.close()`.
+impl<T> MustUse for Stream<T> {}
+
+impl<T> Owned for Stream<T> {
+    intrinsic fn release(consume self)
+}
+
+/// A stream stays in the scope that made it: module state and a forked
+/// call's result hold none.
+impl<T> Scoped for Stream<T> {}
+
+/// A task's release is `std/task`'s `release`, which gives up the result and
+/// leaves the task running.
+impl<T> Owned for Task<T> {
+    intrinsic fn release(consume self)
+}
+
+/// A task has one owner, which joins or cancels it, so module state and a
+/// forked call's result hold none.
+impl<T> Scoped for Task<T> {}
