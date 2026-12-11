@@ -279,6 +279,8 @@ pub struct Env {
     index: Vec<u32>,
     consts: Vec<Const>,
     pub(crate) k: Known,
+    /// Set by [`export::admit`]: `add` skips the type and value checks.
+    trusted: bool,
 }
 
 impl Default for Env {
@@ -327,6 +329,7 @@ impl Default for Env {
             index: Vec::new(),
             consts: Vec::new(),
             k,
+            trusted: false,
         }
     }
 }
@@ -456,6 +459,9 @@ impl Env {
         }
         let mark = self.store.mark();
         let checked = (|| {
+            if self.trusted {
+                return Ok(());
+            }
             let mut tc = Tc::new(self, params.clone());
             let level = tc.check_type(ty)?;
             if matches!(kind, Kind::Theorem { .. }) && !tc.env.store.level_is_zero(level) {

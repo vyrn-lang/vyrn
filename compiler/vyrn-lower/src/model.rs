@@ -274,11 +274,12 @@ fn val(lg: &mut Logic, v: &Val) -> Result<ExprId, Unfit> {
 }
 
 impl Logic {
-    /// Loads and re-checks the export `input`; refuses it whole if the
-    /// kernel refuses any declaration.
+    /// Loads the export `input` without re-checking it: each caller embeds
+    /// an export that `std_logic_rechecks` re-checks. Refuses it whole if
+    /// any declaration is refused.
     pub fn load(input: impl BufRead) -> Result<Logic, String> {
         let mut env = Env::default();
-        let report = export::check(&mut env, input)?;
+        let report = export::admit(&mut env, input)?;
         match report.refused.first() {
             Some((name, e)) => Err(format!("`{name}`: {e}")),
             None => Ok(Logic { env }),

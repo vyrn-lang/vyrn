@@ -502,7 +502,12 @@ and statements, their run in a state-and-failure monad with fuel (`Run`,
 `toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
 theorem) and `cert.ndjson` (what a certificate check evaluates). The test
 `std_logic_rechecks` re-checks both through the logic kernel, so their
-proofs are trusted only as far as the kernel is.
+proofs are trusted only as far as the kernel is. The compiler embeds those
+files with `include_bytes!` from the same path the test reads, and loads
+them with `export::admit`, which adds each declaration unchecked, as Lean
+trusts an `.olean`. So trust moves to the test: a binary is sound when
+`std_logic_rechecks` passed on the tree it was built from. `Env::check`
+still checks every term the prover builds.
 
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
@@ -517,8 +522,8 @@ of std/logic loaded and evaluates terms in it.
 `facts::Cert::verify` asks the logic kernel whether a `Cert::Sum` closes its
 goal: it reflects the uses and the goal, each term numbered by its order, and
 evaluates `Vyrn.Cert.check`, which `Vyrn.check_sound` proves sound. The
-kernel re-checks `cert.ndjson` once per process, and each thread keeps its
-answers. The premises of a certificate, `Cert::Dead` and the division step of
+kernel loads `cert.ndjson` on a process's first question, under one lock
+with the answers, so a process that asks none pays nothing. The premises of a certificate, `Cert::Dead` and the division step of
 `Cert::Scaled` stay in Rust: `State::norm` rewrites the divided goal, and
 std/logic does not model the state.
 
