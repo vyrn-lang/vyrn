@@ -1581,7 +1581,7 @@ impl<'a> Build<'a> {
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
         loop {
-            self.take_docs(); // Method-level docs are discarded.
+            let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
                 break;
             }
@@ -1606,6 +1606,7 @@ impl<'a> Build<'a> {
             let intrinsic = self.at_word("intrinsic");
             self.at += intrinsic as usize;
             let (mut m, place_cap) = self.impl_method(&ty, intrinsic);
+            m.doc = doc;
             let own = std::mem::replace(&mut m.type_params, type_params.clone());
             m.type_params.extend(own);
             for (p, bs) in &type_bounds {

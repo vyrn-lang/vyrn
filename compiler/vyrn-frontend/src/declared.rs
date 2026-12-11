@@ -632,7 +632,20 @@ impl ArgCaps {
         let row = match of {
             CapsOf::Fn(id) => id.index(),
             CapsOf::Intrinsic(i) => self.intrinsics + i,
-            CapsOf::Method(m) => self.protocols[m.protocol as usize] as usize + m.member as usize,
+            // A prelude protocol's member past the program's protocols
+            // (`ast::MethodId`) is read from its static declaration.
+            CapsOf::Method(m) => match self.protocols.get(m.protocol as usize) {
+                Some(&first) => first as usize + m.member as usize,
+                None => {
+                    let p = crate::prelude::protocol(m.protocol as usize - self.protocols.len());
+                    let sig = &p.methods[m.member as usize];
+                    return match (&sig.recv, ix) {
+                        (Some(r), 0) => Some(r.cap),
+                        (Some(_), i) => sig.param_caps.get(i - 1).copied(),
+                        (None, i) => sig.param_caps.get(i).copied(),
+                    };
+                }
+            },
             CapsOf::Builtin(f) => return f.params.get(ix).map(|p| p.capability),
             CapsOf::None => return None,
         };

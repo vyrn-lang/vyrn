@@ -147,8 +147,8 @@ examples/capture_copy.vyrn	main	no, it calls a function value	no, its effect set
 examples/capturefn.vyrn	twice	yes	yes, emulated Int64
 examples/capturefn.vyrn	negate	yes	yes, emulated Int64
 examples/capturefn.vyrn	applyAll	no, it calls a function value	no, its effect set is alloc
-examples/capturefn.vyrn	shiftAll	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
-examples/capturefn.vyrn	zipApply	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/capturefn.vyrn	shiftAll	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc
+examples/capturefn.vyrn	zipApply	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc
 examples/capturefn.vyrn	viaOnward	no, it calls `applyAll`, which is not trap-free	no, its effect set is alloc
 examples/capturefn.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/clearkeep.vyrn	fill__from0	yes	no, its effect set is alloc
@@ -251,13 +251,16 @@ examples/csrpush.vyrn	build	yes	no, its effect set is alloc
 examples/csrpush.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrpush.vyrn	main	no, it calls `bfs`, which is not trap-free	no, its effect set is alloc, write-output
 examples/ctorprotocols.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
-examples/ctorprotocols.vyrn	Mappable$Option$map	no, it calls a function value	no, it is not trap-free
-examples/ctorprotocols.vyrn	Mappable$Result$map	no, it calls a function value	no, its effect set is alloc
 examples/ctorprotocols.vyrn	Mappable$Tree$map	no, it calls a function value	no, its effect set is alloc
-examples/ctorprotocols.vyrn	Pointed$Option$wrap	yes	no, the value of line 42 is Option<Int64>, not an integer, Bool or a read array of one
+examples/ctorprotocols.vyrn	Pointed$Option$wrap	yes	no, the value of line 30 is Option<Int64>, not an integer, Bool or a read array of one
 examples/ctorprotocols.vyrn	Pointed$Tree$wrap	yes	no, its effect set is alloc
 examples/ctorprotocols.vyrn	double	no, it calls `Mappable$Option$map`, which is not trap-free	no, it is not trap-free
 examples/ctorprotocols.vyrn	doubledOne	no, it calls `double`, which is not trap-free	no, its effect set is alloc
+examples/ctorstd.vyrn	half	yes	no, the value of line 13 is Option<Int64>, not an integer, Bool or a read array of one
+examples/ctorstd.vyrn	field	yes	no, its effect set is alloc
+examples/ctorstd.vyrn	big	yes	no, its effect set is alloc
+examples/ctorstd.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/ctorstd.vyrn	double	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc
 examples/derive.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/domdemo.vyrn	labelFor	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/domdemo.vyrn	counterView	yes	no, its effect set is alloc, module-state
@@ -621,10 +624,10 @@ examples/knucleotide.vyrn	syntheticSequence	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	main	no, it calls `report`, which is not trap-free	no, its effect set is alloc, read-input, write-output, module-state, trap
 examples/lambda_in_loop_arm.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
 examples/lambdas.vyrn	double	yes	yes, emulated Int64
-examples/lambdas.vyrn	sum	no, it calls `Array.fold`, which is not trap-free	no, it is not trap-free
+examples/lambdas.vyrn	sum	no, it calls `Foldable$Array$fold`, which is not trap-free	no, it is not trap-free
 examples/lambdas.vyrn	firstOf	no, it calls a function value	no, its effect set is alloc
-examples/lambdas.vyrn	mapThenSum	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
-examples/lambdas.vyrn	main	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/lambdas.vyrn	mapThenSum	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc
+examples/lambdas.vyrn	main	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc, write-output
 examples/lambdas_on_one_line.vyrn	wipe	yes	no, its effect set is module-state
 examples/lambdas_on_one_line.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
 examples/langbench.vyrn	keyList	yes	no, its effect set is alloc
@@ -951,7 +954,7 @@ examples/record_width_slots.vyrn	wide	yes	no, its effect set is alloc
 examples/record_width_slots.vyrn	narrow	yes	no, its effect set is alloc
 examples/record_width_slots.vyrn	take	yes	no, its effect set is alloc
 examples/record_width_slots.vyrn	pick	yes	no, its effect set is alloc
-examples/record_width_slots.vyrn	main	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output, module-state
+examples/record_width_slots.vyrn	main	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/recordorder.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	asB	yes	no, `a` is A, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	some	yes	no, `a` is A, not an integer, Bool or a read array of one
@@ -1922,7 +1925,7 @@ site/guide/html.vyrn	view	yes	no, its effect set is alloc
 site/guide/html.vyrn	demo	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/imports.vyrn	demo	yes	no, its effect set is alloc
 site/guide/lambdas.vyrn	double	yes	yes, emulated Int64
-site/guide/lambdas.vyrn	demo	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+site/guide/lambdas.vyrn	demo	no, it calls `Mappable$Array$map`, which is not trap-free	no, its effect set is alloc
 site/guide/maps.vyrn	score	yes	no, its effect set is alloc
 site/guide/maps.vyrn	demo	yes	no, its effect set is alloc
 site/guide/matching.vyrn	found	yes	no, its effect set is alloc

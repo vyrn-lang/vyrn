@@ -7372,8 +7372,13 @@ fn link(
                 return;
             }
             // A dot call reaches no plain function, and the checker picks a
-            // type's own function by the receiver's type.
-            if dot && (candidates.is_empty() || owned_short.contains(name)) {
+            // type's own function by the receiver's type. A prelude
+            // protocol's member is in scope everywhere, so `G.wrap` in std
+            // needs no import where a program declares another `wrap`.
+            let prelude_member = || {
+                (crate::prelude::PROTOCOLS.iter()).any(|p| p.members.iter().any(|m| m.name == name))
+            };
+            if dot && (candidates.is_empty() || owned_short.contains(name) || prelude_member()) {
                 return;
             }
             if candidates.is_empty() {
@@ -8521,7 +8526,8 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
                             .push((format!("{recv}.{name}").into(), *line, "function"));
                     }
                 } else if !locals.contains(name) {
-                    let noun = if *form == CallForm::Method {
+                    // `F.wrap(x)` reaches a protocol member, as a dot call does.
+                    let noun = if matches!(form, CallForm::Method | CallForm::Static(_)) {
                         "method"
                     } else {
                         "function"

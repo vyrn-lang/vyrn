@@ -4,8 +4,13 @@
 //! each function of an `impl T { .. }` of such a module as `(type key, name)`
 //! rows (`prelude::TYPE_HOME_FNS`), and the text of each such module that
 //! declares an `intrinsic fn` in such a block (`prelude::methods`). A block's
-//! head line starts with `impl` and holds no ` for `, each function's line
-//! starts `    fn ` or `    intrinsic fn `, and its `}` stands alone on a line.
+//! head line starts with `impl`, its type is the one after ` for ` where it
+//! names a protocol, each function's line starts `    fn ` or
+//! `    intrinsic fn `, and its `}` stands alone on a line. A protocol's
+//! member is a home function of `std/arrays` alone: `xs.map(f)` links it,
+//! and it holds the impls of every container a literal builds. A `Stream`
+//! comes from `std/stream`, which its builder already linked; listing its
+//! members would link that module, and its state, on every `.map`.
 //! An intrinsic is no home function: no program links it.
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
@@ -31,10 +36,11 @@ fn main() {
             continue;
         };
         let text = std::fs::read_to_string(&path).expect("a std module reads");
-        let mut home = false;
+        let mut homes = Vec::new();
         let mut own = Vec::new();
         let mut intrinsic = false;
-        let mut block: Option<String> = None;
+        // The block's type, and whether it implements a protocol.
+        let mut block: Option<(String, bool)> = None;
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("export intrinsic type ") {
                 let name: String = rest
@@ -43,29 +49,38 @@ fn main() {
                     .collect();
                 rows.push(format!("    (\"{name}\", \"std/{stem}\"),\n"));
                 println!("cargo:rerun-if-changed={}", path.display());
-                home = true;
-            } else if line.starts_with("impl") && !line.contains(" for ") {
+                homes.push(name);
+            } else if line.starts_with("impl") {
                 let head = line["impl".len()..].trim_start();
-                let head = match head.strip_prefix('<') {
-                    Some(rest) => rest.split_once('>').map_or("", |(_, t)| t.trim_start()),
-                    None => head,
+                let protocol = head.contains(" for ");
+                let head = match (head.split_once(" for "), head.strip_prefix('<')) {
+                    (Some((_, t)), _) => t,
+                    (None, Some(rest)) => rest.split_once('>').map_or("", |(_, t)| t.trim_start()),
+                    (None, None) => head,
                 };
                 let ty = head.chars().take_while(|c| c.is_ascii_alphanumeric());
-                block = Some(ty.collect());
+                block = Some((ty.collect(), protocol));
             } else if line == "}" {
                 block = None;
             } else if block.is_some() && line.starts_with("    intrinsic fn ") {
                 intrinsic = true;
-            } else if let (Some(ty), Some(rest)) = (&block, line.strip_prefix("    fn ")) {
+            } else if let (Some((ty, protocol)), Some(rest)) =
+                (&block, line.strip_prefix("    fn "))
+            {
                 let name: String = rest
                     .chars()
                     .take_while(|c| c.is_ascii_alphanumeric())
                     .collect();
-                own.push(format!("    (\"{ty}\", \"{name}\"),\n"));
+                own.push((ty.clone(), *protocol, name));
             }
         }
-        if home {
-            fns.append(&mut own);
+        if !homes.is_empty() {
+            // A protocol member that `std/arrays` writes for a type of
+            // another home links no other module.
+            let own = own
+                .into_iter()
+                .filter(|(ty, protocol, _)| !protocol || stem == "arrays" && homes.contains(ty));
+            fns.extend(own.map(|(ty, _, name)| format!("    (\"{ty}\", \"{name}\"),\n")));
             if intrinsic {
                 sources.push(path.display().to_string());
             }

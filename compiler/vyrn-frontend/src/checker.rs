@@ -443,6 +443,7 @@ pub type Appended = (
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
+        Type::App(Head::Intrinsic(k), _) => k.is_container(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         Type::Named(n) | Type::App(Head::Decl(n), _) => matches!(
@@ -6179,8 +6180,11 @@ impl<'a> Checker<'a> {
         if args.is_empty() {
             return Err(cerr!(line, NeedsReceiver, name));
         }
-        // The raw receiver type, so an enum keeps its name.
-        let recv = self.expr(&args[0], scope, None, fn_ret)?;
+        // The raw receiver type, so an enum keeps its name. A literal
+        // receiver is the growable array, as against an `Array<T>` parameter.
+        let growable = Type::array(Type::Param("_".to_string()));
+        let hint = matches!(args[0], Expr::ArrayLit { .. }).then_some(&growable);
+        let recv = self.expr(&args[0], scope, hint, fn_ret)?;
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -7165,7 +7169,13 @@ impl<'a> Checker<'a> {
                 // An unsolved bare parameter is no expectation: a `match`
                 // would unify its arms against `T`. Other shapes still name
                 // their constructor.
+                // A literal against an unsolved constructor is the growable
+                // array, as a literal receiver is (`Checker::method_call`).
+                let growable = Type::array(Type::Param("_".to_string()));
                 let want_hint = match want {
+                    Type::App(Head::Param(_), _) if matches!(arg, Expr::ArrayLit { .. }) => {
+                        Some(&growable)
+                    }
                     Type::Param(_) | Type::App(Head::Param(_), _) => None,
                     ref w => Some(w),
                 };

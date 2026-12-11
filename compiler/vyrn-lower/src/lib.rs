@@ -608,7 +608,19 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         }
         let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
-        let solved = member_args(target, tys.collect::<Vec<_>>(), self.recorded(e).as_ref());
+        let checked: Vec<(String, Bound)> = (self.recorded.node_substs.get(&e.id()))
+            .map(|(_, s)| {
+                s.iter()
+                    .map(|(p, t)| (p.clone(), apply_arg(t, &self.chain)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let solved = member_args(
+            target,
+            tys.collect::<Vec<_>>(),
+            self.recorded(e).as_ref(),
+            &checked,
+        );
         self.calls.push((f, solved));
     }
 
@@ -626,7 +638,12 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
-        let solved = member_args(target, tys.collect::<Vec<_>>(), self.recorded(e).as_ref());
+        let solved = member_args(
+            target,
+            tys.collect::<Vec<_>>(),
+            self.recorded(e).as_ref(),
+            &[],
+        );
         self.calls.push((callee, solved));
     }
 
@@ -1460,16 +1477,28 @@ pub(crate) fn member_args<'t>(
     target: &Function,
     args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
     ret: Option<&Type>,
+    checked: &[(String, Bound)],
 ) -> HashMap<String, Bound> {
     use vyrn_frontend::types::solve_param;
-    let mut solved = HashMap::new();
+    // No argument's type names a constructor parameter alone (`traverse`'s
+    // `G` stands under a function's result), so each takes the checker's
+    // solution of the protocol member's, the k-th for the k-th.
+    let ctors = checked.iter().filter(|(_, b)| matches!(b, Bound::Ctor(_)));
+    let own = (target.type_params.iter()).filter(|p| p.kind == vyrn_frontend::ast::Kind::Ctor);
+    let mut solved: HashMap<String, Bound> = own
+        .zip(ctors)
+        .map(|(p, (_, b))| (p.name.clone(), b.clone()))
+        .collect();
+    // `G<B>` under `G = Option<_>` is `Option<B>`, which binds `B`.
+    let ctors = solved.clone();
+    let applied = |t: &Type| vyrn_frontend::types::substitute(t, &ctors);
     for (p, a) in target.params.iter().zip(args) {
         if let Some(a) = a {
-            solve_param(&p.ty, &a, &mut solved);
+            solve_param(&applied(&p.ty), &a, &mut solved);
         }
     }
     if let Some(r) = ret {
-        solve_param(&target.ret, r, &mut solved);
+        solve_param(&applied(&target.ret), r, &mut solved);
     }
     solved
 }
@@ -1513,7 +1542,8 @@ fn follow<'a>(
             // follows the impl member it runs ([`Walk::dispatched`]).
             if vyrn_frontend::prelude::signature(callee).is_some()
                 || program.intrinsics().iter().any(|f| f.name == callee)
-                || (program.protocols.iter()).any(|p| p.methods.iter().any(|m| m.name == callee))
+                || (program.every_protocol())
+                    .any(|(_, p)| p.methods.iter().any(|m| m.name == callee))
             {
                 continue;
             }

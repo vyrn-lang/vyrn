@@ -90,7 +90,12 @@ pub struct Protocol {
 /// One member's signature, as [`crate::ast::MethodSig`] holds it.
 pub struct Member {
     pub name: &'static str,
-    recv: Capability,
+    /// The receiver's capability and, where the member writes one, its type
+    /// (`self: Self<A>`); `None` for a static member.
+    recv: Option<(Capability, Option<Ty>)>,
+    /// The member's own type parameters, `map<A, B>`: each name, whether it
+    /// is a constructor (`G<_>`), and its bounds.
+    binder: &'static [(&'static str, bool, &'static [&'static str])],
     params: &'static [(Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
@@ -98,11 +103,20 @@ pub struct Member {
     line: usize,
 }
 
-/// A type a prelude signature spells: one with no name in it, or an
-/// associated type.
+/// A type a prelude signature spells: one with no name in it, a type
+/// parameter or an associated type, a constructor parameter applied
+/// (`Self<A>`), or a function type.
 enum Ty {
     Of(Type),
     Param(&'static str),
+    App {
+        head: &'static str,
+        args: &'static [Ty],
+    },
+    Fn {
+        params: &'static [Ty],
+        ret: &'static Ty,
+    },
 }
 
 impl Ty {
@@ -110,6 +124,13 @@ impl Ty {
         match self {
             Ty::Of(t) => t.clone(),
             Ty::Param(n) => Type::Param(n.to_string()),
+            Ty::App { head, args } => Type::App(
+                Head::Param(head.to_string()),
+                args.iter().map(|a| crate::ast::Arg::Type(a.ty())).collect(),
+            ),
+            Ty::Fn { params, ret } => {
+                Type::Fn(params.iter().map(Ty::ty).collect(), Box::new(ret.ty()))
+            }
         }
     }
 }
@@ -129,12 +150,23 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             .map(|m| crate::ast::MethodSig {
                 name: m.name.to_string(),
                 doc: None,
-                recv: Some(crate::ast::Receiver {
-                    cap: m.recv,
-                    ty: None,
+                recv: (m.recv.as_ref()).map(|(cap, ty)| crate::ast::Receiver {
+                    cap: *cap,
+                    ty: ty.as_ref().map(Ty::ty),
                 }),
-                type_params: Vec::new(),
-                type_bounds: Default::default(),
+                type_params: (m.binder.iter())
+                    .map(|&(n, ctor, _)| TypeParam {
+                        kind: match ctor {
+                            true => crate::ast::Kind::Ctor,
+                            false => crate::ast::Kind::Type,
+                        },
+                        ..TypeParam::ty(n)
+                    })
+                    .collect(),
+                type_bounds: (m.binder.iter())
+                    .filter(|(_, _, bs)| !bs.is_empty())
+                    .map(|(n, _, bs)| (n.to_string(), bs.iter().map(|b| b.to_string()).collect()))
+                    .collect(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
                 ret: m.ret.ty(),
@@ -2046,6 +2078,13 @@ mod tests {
                     .filter(|f| !declares_method(f))
                     .filter_map(|f| crate::ast::owner_of(&f.name));
                 fresh.extend(owned.map(|(t, f)| (t.to_string(), f.to_string())));
+                for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
+                    let key = crate::types::type_key(&imp.ty).expect("an impl head has a key");
+                    let home = |(t, s): &&(&str, &str)| *t == key && *s == "std/arrays";
+                    if stem == "arrays" && TYPE_HOMES.iter().any(|h| home(&h)) {
+                        fresh.extend(imp.methods.iter().map(|m| (key.clone(), m.name.clone())));
+                    }
+                }
             }
         }
         fresh.sort();
@@ -2226,7 +2265,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_twelve_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_nineteen_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2277,7 +2316,13 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Length",
                 "Eq",
                 "Ord",
-                "Num"
+                "Num",
+                "Mappable",
+                "Filterable",
+                "Foldable",
+                "Zip",
+                "Chain",
+                "Traverse"
             ]
         );
         let p = prelude();
@@ -2298,16 +2343,31 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
         let parsed = crate::parser::parse_bare(tokens).0.protocols;
         let section = PRELUDE_SRC.find("\nprotocol ").expect("a protocol") + 1;
-        let ty = |t: &Type| match t {
-            Type::Param(n) => format!("Ty::Param({n:?})"),
-            t => {
-                assert!(
-                    t.children().next().is_none(),
-                    "a prelude signature spells {t}"
-                );
-                format!("Ty::Of(Type::{t:?})")
+        fn ty(t: &Type) -> String {
+            let list =
+                |ts: &mut dyn Iterator<Item = &Type>| ts.map(ty).collect::<Vec<_>>().join(", ");
+            match t {
+                Type::Param(n) => format!("Ty::Param({n:?})"),
+                Type::App(Head::Param(h), args) => {
+                    let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
+                    format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
+                }
+                Type::Fn(ps, r) => {
+                    format!(
+                        "Ty::Fn {{ params: &[{}], ret: &{} }}",
+                        list(&mut ps.iter()),
+                        ty(r)
+                    )
+                }
+                t => {
+                    assert!(
+                        t.children().next().is_none(),
+                        "a prelude signature spells {t}"
+                    );
+                    format!("Ty::Of(Type::{t:?})")
+                }
             }
-        };
+        }
         let mut rows = String::new();
         for p in &parsed {
             let assoc: Vec<String> = p.assoc.iter().map(|a| format!("{a:?}")).collect();
@@ -2318,12 +2378,23 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 p.line
             );
             for m in &p.methods {
-                // A row has no column for a member's binder or a static member.
-                assert!(
-                    m.recv.is_some() && m.type_params.is_empty(),
-                    "the prelude's `{}` is a constructor protocol member",
-                    m.name
-                );
+                let recv = match &m.recv {
+                    None => "None".to_string(),
+                    Some(r) => format!(
+                        "Some((Capability::{:?}, {}))",
+                        r.cap,
+                        r.ty.as_ref()
+                            .map_or("None".into(), |t| format!("Some({})", ty(t)))
+                    ),
+                };
+                let binder: Vec<String> = (m.type_params.iter())
+                    .map(|tp| {
+                        let bounds = m.type_bounds.get(&tp.name).into_iter().flatten();
+                        let bounds: Vec<String> = bounds.map(|b| format!("{b:?}")).collect();
+                        let ctor = tp.kind == crate::ast::Kind::Ctor;
+                        format!("({:?}, {ctor}, &[{}])", tp.name, bounds.join(", "))
+                    })
+                    .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
                     .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
                     .collect();
@@ -2331,9 +2402,9 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     .result_cap
                     .map_or("None".into(), |c| format!("Some(Capability::{c:?})"));
                 rows += &format!(
-                    "        Member {{ name: {:?}, recv: Capability::{:?}, params: &[{}], ret: {}, result_cap: {result_cap}, line: {} }},\n",
+                    "        Member {{ name: {:?}, recv: {recv}, binder: &[{}], params: &[{}], ret: {}, result_cap: {result_cap}, line: {} }},\n",
                     m.name,
-                    m.recv_cap(),
+                    binder.join(", "),
                     params.join(", "),
                     ty(&m.ret),
                     m.line
@@ -2357,7 +2428,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
             Ord, Num,
         ];
-        let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
+        let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
     }
 

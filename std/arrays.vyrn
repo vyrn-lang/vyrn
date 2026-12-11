@@ -1,37 +1,307 @@
-/// Higher-order array helpers such as `map`, `filter` and `fold`, in Vyrn.
+/// Higher-order array helpers such as `any` and `sortBy`, and std's impls of
+/// the prelude's constructor protocols (`Mappable`, `Filterable`, `Foldable`,
+/// `Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray`, `Map`, `Option`,
+/// `Result` and `Validation`, in Vyrn.
 
 import { assertEq } from "std/assert"
 
-impl<T> Array<T> {
+impl Mappable for Array<_> {
     /// Applies `f` to every element, collecting the results into a new array.
-    fn map<U>(self, f: fn(T) -> U) -> Array<U> where value.length == self.length {
-        let mut out: Array<U> = []
+    fn map<A, B>(self: Array<A>, f: fn(A) -> B) -> Array<B> where value.length == self.length {
+        let mut out: Array<B> = []
         for x in self {
             out.push(f(x))
         }
         return out
     }
+}
 
-    /// Keeps only the elements for which `pred` returns `true`.
-    fn filter(self, pred: fn(T) -> Bool) -> Array<T> {
-        let mut out: Array<T> = []
+impl Filterable for Array<_> {
+    /// Keeps only the elements for which `keep` returns `true`.
+    fn filter<A>(self: Array<A>, keep: fn(A) -> Bool) -> Array<A> {
+        let mut out: Array<A> = []
         for x in self {
-            if pred(x) {
+            if keep(x) {
                 out.push(x.copy())
             }
         }
         return out
     }
+}
 
+impl Foldable for Array<_> {
     /// Left fold: threads `acc` through `f` for every element, starting from `init`.
-    fn fold<A>(self, init: A, f: fn(A, T) -> A) -> A {
+    fn fold<A, B>(self: Array<A>, init: B, f: fn(B, A) -> B) -> B {
         let mut acc = init
         for x in self {
             acc = f(acc, x)
         }
         return acc
     }
+}
 
+impl Zip for Array<_> {
+    /// The one-element array `[x]`.
+    fn wrap<A>(x: consume A) -> Array<A> {
+        return [x]
+    }
+
+    /// Pairs the elements at each index with `f`, up to the shorter length.
+    fn zipWith<A, B, C>(self: Array<A>, other: Array<B>, f: fn(A, B) -> C) -> Array<C> {
+        let mut out: Array<C> = []
+        let mut i = 0
+        while i < self.length && i < other.length {
+            out.push(f(self[i], other[i]))
+            i = i + 1
+        }
+        return out
+    }
+}
+
+impl Chain for Array<_> {
+    /// Concatenates the arrays `f` builds from each element, in order.
+    fn andThen<A, B>(self: Array<A>, f: fn(A) -> Array<B>) -> Array<B> {
+        let mut out: Array<B> = []
+        for x in self {
+            out.append(f(x))
+        }
+        return out
+    }
+}
+
+impl Traverse for Array<_> {
+    /// Applies `f` to every element and collects the results inside `G`:
+    /// `G.zipWith` decides how two results combine, so a traverse into
+    /// `Option` yields `None` where any result is `None`, and one into
+    /// `Validation` gathers every `Issue`. A lambda reads its arguments, so
+    /// each step copies the results so far: quadratic in the length.
+    fn traverse<G<_>: Zip, A, B>(self: Array<A>, f: fn(A) -> G<B>) -> G<Array<B>> {
+        let empty: Array<B> = []
+        let mut acc = G.wrap(empty)
+        for x in self {
+            acc = acc.zipWith(f(x), (ys, y) -> pushed(ys.copy(), y.copy()))
+        }
+        return acc
+    }
+}
+
+/// `ys` followed by `y`.
+fn pushed<T>(ys: consume Array<T>, y: consume T) -> Array<T> {
+    let mut out = ys
+    out.push(y)
+    return out
+}
+
+impl<N: UInt32> Mappable for SmallArray<_, N> {
+    /// Applies `f` to every element, collecting the results into a new array.
+    fn map<A, B>(self: SmallArray<A, N>, f: fn(A) -> B) -> SmallArray<B, N> where value.length == self.length {
+        let mut out: SmallArray<B, N> = []
+        for x in self {
+            out.push(f(x))
+        }
+        return out
+    }
+}
+
+impl<N: UInt32> Filterable for SmallArray<_, N> {
+    /// Keeps only the elements for which `keep` returns `true`.
+    fn filter<A>(self: SmallArray<A, N>, keep: fn(A) -> Bool) -> SmallArray<A, N> {
+        let mut out: SmallArray<A, N> = []
+        for x in self {
+            if keep(x) {
+                out.push(x.copy())
+            }
+        }
+        return out
+    }
+}
+
+impl<N: UInt32> Foldable for SmallArray<_, N> {
+    /// Left fold: threads `acc` through `f` for every element, starting from `init`.
+    fn fold<A, B>(self: SmallArray<A, N>, init: B, f: fn(B, A) -> B) -> B {
+        let mut acc = init
+        for x in self {
+            acc = f(acc, x)
+        }
+        return acc
+    }
+}
+
+impl<K: Hashable> Mappable for Map<K, _> {
+    /// Applies `f` to every value, keeping each key and the map's order.
+    fn map<A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> {
+        let mut out: Map<K, B> = [:]
+        for k in self {
+            if let Some(v) = self[k] {
+                out[k] = f(v)
+            }
+        }
+        return out
+    }
+}
+
+impl<K: Hashable> Filterable for Map<K, _> {
+    /// Keeps only the entries whose value `keep` admits, in the map's order.
+    fn filter<A>(self: Map<K, A>, keep: fn(A) -> Bool) -> Map<K, A> {
+        let mut out: Map<K, A> = [:]
+        for k in self {
+            if let Some(v) = self[k] {
+                if keep(v) {
+                    out[k] = v.copy()
+                }
+            }
+        }
+        return out
+    }
+}
+
+impl<K: Hashable> Foldable for Map<K, _> {
+    /// Left fold over the values, in the map's order.
+    fn fold<A, B>(self: Map<K, A>, init: B, f: fn(B, A) -> B) -> B {
+        let mut acc = init
+        for k in self {
+            if let Some(v) = self[k] {
+                acc = f(acc, v)
+            }
+        }
+        return acc
+    }
+}
+
+impl Mappable for Option<_> {
+    /// `Some(f(x))` for `Some(x)`, and `None` for `None`.
+    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
+        return match self {
+            Some(x) => Some(f(x)),
+            None => None,
+        }
+    }
+}
+
+impl Filterable for Option<_> {
+    /// `self` where its value passes `keep`, and `None` otherwise.
+    fn filter<A>(consume self: Option<A>, keep: fn(A) -> Bool) -> Option<A> {
+        return match self {
+            Some(x) => if keep(x) { Some(x) } else { None },
+            None => None,
+        }
+    }
+}
+
+impl Foldable for Option<_> {
+    /// `f(init, x)` for `Some(x)`, and `init` for `None`.
+    fn fold<A, B>(consume self: Option<A>, init: consume B, f: fn(B, A) -> B) -> B {
+        return match self {
+            Some(x) => f(init, x),
+            None => init,
+        }
+    }
+}
+
+impl Zip for Option<_> {
+    /// `Some(x)`.
+    fn wrap<A>(x: consume A) -> Option<A> {
+        return Some(x)
+    }
+
+    /// `Some(f(a, b))` where both are `Some`, and `None` otherwise.
+    fn zipWith<A, B, C>(consume self: Option<A>, other: consume Option<B>, f: fn(A, B) -> C) -> Option<C> {
+        return match self {
+            Some(a) => match other {
+                Some(b) => Some(f(a, b)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+}
+
+impl Chain for Option<_> {
+    /// `f(x)` for `Some(x)`, and `None` for `None`.
+    fn andThen<A, B>(consume self: Option<A>, f: fn(A) -> Option<B>) -> Option<B> {
+        return match self {
+            Some(x) => f(x),
+            None => None,
+        }
+    }
+}
+
+impl<E> Mappable for Result<_, E> {
+    /// `Ok(f(x))` for `Ok(x)`; an `Err` passes through.
+    fn map<A, B>(consume self: Result<A, E>, f: fn(A) -> B) -> Result<B, E> {
+        return match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<E> Zip for Result<_, E> {
+    /// `Ok(x)`.
+    fn wrap<A>(x: consume A) -> Result<A, E> {
+        return Ok(x)
+    }
+
+    /// `Ok(f(a, b))` where both are `Ok`, and otherwise the first `Err`.
+    fn zipWith<A, B, C>(consume self: Result<A, E>, other: consume Result<B, E>, f: fn(A, B) -> C) -> Result<C, E> {
+        return match self {
+            Ok(a) => match other {
+                Ok(b) => Ok(f(a, b)),
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<E> Chain for Result<_, E> {
+    /// `f(x)` for `Ok(x)`; an `Err` passes through.
+    fn andThen<A, B>(consume self: Result<A, E>, f: fn(A) -> Result<B, E>) -> Result<B, E> {
+        return match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl Mappable for Validation<_> {
+    /// `Valid(f(x))` for `Valid(x)`; the issues of `Invalid` pass through.
+    fn map<A, B>(consume self: Validation<A>, f: fn(A) -> B) -> Validation<B> {
+        return match self {
+            Valid(x) => Valid(f(x)),
+            Invalid(issues) => Invalid(issues),
+        }
+    }
+}
+
+impl Zip for Validation<_> {
+    /// `Valid(x)`.
+    fn wrap<A>(x: consume A) -> Validation<A> {
+        return Valid(x)
+    }
+
+    /// `Valid(f(a, b))` where both are `Valid`; otherwise every issue of
+    /// both, `self`'s first.
+    fn zipWith<A, B, C>(consume self: Validation<A>, other: consume Validation<B>, f: fn(A, B) -> C) -> Validation<C> {
+        match self {
+            Valid(a) => {
+                return match other {
+                    Valid(b) => Valid(f(a, b)),
+                    Invalid(issues) => Invalid(issues),
+                }
+            }
+            Invalid(issues) => {
+                let mut all = issues
+                if let Invalid(more) = other {
+                    all.append(more)
+                }
+                return Invalid(all)
+            }
+        }
+    }
+}
+
+impl<T> Array<T> {
     /// Whether `pred` holds for at least one element.
     fn any(self, pred: fn(T) -> Bool) -> Bool {
         for x in self {

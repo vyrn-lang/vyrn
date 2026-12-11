@@ -94,6 +94,7 @@ pub fn type_key(ty: &Type) -> Option<String> {
         Type::Named(n) => Some(n.clone()),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string()),
         Type::App(Head::Decl(n), _) => Some(n.clone()),
+        Type::App(Head::Intrinsic(k), _) if k.is_container() => Some(k.name().to_string()),
         _ => None,
     }
 }

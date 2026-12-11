@@ -166,7 +166,8 @@ pub struct ScopeId {
     pub module: Option<String>,
 }
 
-/// Names one protocol member: `Program::protocols[protocol].methods[member]`.
+/// Names one protocol member: `Program::protocols[protocol].methods[member]`,
+/// or from `protocols.len()` on a prelude protocol's ([`Program::protocol_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MethodId {
     pub protocol: u32,
@@ -1867,6 +1868,14 @@ impl Intrinsic {
         }
     }
 
+    /// Whether the constructor holds elements a constructor protocol maps:
+    /// a growable or small array, a `Map` or a `Stream`. An inline array
+    /// implements none, as it has no `Array` method.
+    pub fn is_container(self) -> bool {
+        use Intrinsic::*;
+        matches!(self, Array | SmallArray | Map | Stream)
+    }
+
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(self) -> Option<(u8, Type)> {
         let int32 = Type::IntN {
@@ -2417,9 +2426,16 @@ impl<'a> Speech<'a> {
         Speech { qualified, ..*self }
     }
 
-    /// The declaration `linked` as this sentence spells it.
+    /// The declaration `linked` as this sentence spells it: an impl method
+    /// `Filterable$Array$filter` as `Array.filter`.
     pub fn name(&self, linked: &str) -> String {
         let written = self.table.written(linked);
+        let keyed = written
+            .split_once('$')
+            .and_then(|(_, k)| k.rsplit_once('$'));
+        if let Some((key, method)) = keyed {
+            return format!("{key}.{method}");
+        }
         let from = self.from.as_ref().unwrap_or(&self.table.root);
         match self.table.decls.get(linked) {
             Some((_, m)) if m != from && self.qualified.iter().any(|q| q == linked) => {
@@ -3088,6 +3104,31 @@ impl Binder {
 }
 
 impl Program {
+    /// The protocol `id` names: the program's own below `protocols.len()`,
+    /// and past it the prelude's at that offset in `prelude::PROTOCOLS`.
+    pub fn protocol_of(&self, id: MethodId) -> &ProtocolDecl {
+        let i = id.protocol as usize;
+        match self.protocols.get(i) {
+            Some(p) => p,
+            None => crate::prelude::protocol(i - self.protocols.len()),
+        }
+    }
+
+    /// Each protocol a [`MethodId`] may name, with its index: the program's,
+    /// then each prelude protocol the program does not replace.
+    pub fn every_protocol(&self) -> impl Iterator<Item = (u32, &ProtocolDecl)> {
+        let n = self.protocols.len();
+        let prelude = (0..crate::prelude::PROTOCOLS.len())
+            .filter(|&i| {
+                crate::prelude::protocol_named(&self.protocols, crate::prelude::PROTOCOLS[i].name)
+                    .is_some()
+            })
+            .map(move |i| ((n + i) as u32, crate::prelude::protocol(i)));
+        (self.protocols.iter().enumerate())
+            .map(|(i, p)| (i as u32, p))
+            .chain(prelude)
+    }
+
     /// The `intrinsic fn` declarations a call resolves to: the ones the link
     /// bound, or for a program no link bound, the std declarations the
     /// compiler embeds ([`crate::prelude::intrinsics`]), so a bare file types
