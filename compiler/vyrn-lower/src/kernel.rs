@@ -1137,22 +1137,23 @@ impl<'b> Kernel<'b> {
         };
         let by_call = matches!(w, Write::Modify(_));
         let store = matches!(w, Write::Store(_));
-        // Spelled as the reader wrote it: `t.xs[..]`, not `t.xs[][..]`.
-        let (root, path, what) = match p {
-            Place::Name(n) if !by_call => (Root::N(*n), String::new(), self.src(*n).to_string()),
-            _ => {
-                let a = self.src_of(st, p);
-                let what = self.alias_text(&a);
-                (a.root, a.path, what)
+        let (a, whole) = match p {
+            Place::Name(n) if !by_call => {
+                let a = Alias {
+                    root: Root::N(*n),
+                    path: String::new(),
+                    via: None,
+                };
+                (a, Some(*n))
             }
+            _ => (self.src_of(st, p), None),
         };
+        let (root, path) = (&a.root, &a.path);
         // A write through an alias is that alias's own, and its chain's.
-        let mut chain = Vec::new();
-        let mut via = root_of(p).map(|(n, _)| n);
-        while let Some(n) = via {
-            chain.push(n);
-            via = st.alias(n).and_then(|x| x.via);
-        }
+        let first = root_of(p).map(|(n, _)| n);
+        let in_chain = |k: Name| {
+            std::iter::successors(first, |n| st.alias(*n).and_then(|x| x.via)).any(|n| n == k)
+        };
         let dead: Vec<Name> = (st.aliases())
             .filter(|(k, x)| {
                 let info = &self.body.names[k.index()];
@@ -1166,13 +1167,21 @@ impl<'b> Kernel<'b> {
                     && path.strip_prefix(x.path.as_str()).is_some_and(in_element);
                 !copied
                     && !element
-                    && !chain.contains(k)
-                    && x.root == root
-                    && overlaps(&x.path, &path)
+                    && !in_chain(*k)
+                    && x.root == *root
+                    && overlaps(&x.path, path)
                     && st.dead(*k).is_none()
             })
             .map(|(k, _)| k)
             .collect();
+        if dead.is_empty() {
+            return;
+        }
+        // Spelled as the reader wrote it: `t.xs[..]`, not `t.xs[][..]`.
+        let what = match whole {
+            Some(n) => self.src(n).to_string(),
+            None => self.alias_text(&a),
+        };
         for k in dead {
             st.set_dead(k, Some((self.here, what.clone())));
         }
