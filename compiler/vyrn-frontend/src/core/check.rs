@@ -2281,35 +2281,40 @@ fn read(
         Expr::Field { expr, field, .. } => match &**expr {
             Expr::Var { name, .. } => (name, Some(field.clone())),
             // A field's length, one level deep: `value.shape.length`.
-            Expr::Field { expr, field: f, .. }
-                if field == crate::prelude::LENGTH || field == "byteLength" =>
+            Expr::Field { expr, field: f, .. } if crate::prelude::is_length(field) => match &**expr
             {
-                match &**expr {
-                    Expr::Var { name, .. } => (name, Some(format!("{f}.{field}"))),
-                    _ => return Err(form()),
-                }
-            }
+                Expr::Var { name, .. } => (name, Some(format!("{f}.{field}"))),
+                _ => return Err(form()),
+            },
             _ => return Err(form()),
         },
         _ => return Err(form()),
     };
     let (j, ty) = sibling(of, name, old)?;
+    let length = crate::prelude::LENGTH;
+    // `x.length` on a user type reads the part its `impl Length` states.
+    let part = match part {
+        Some(p) if p == length => match crate::types::length_part(ty, decls) {
+            Some(m) if m != length => Some(m.to_string()),
+            _ => Some(p),
+        },
+        p => p,
+    };
     let base = crate::types::resolve(ty, decls);
     let field = |name: &str| {
         let fs = crate::types::record_fields(&base, decls).ok_or_else(form)?;
         let t = &fs.iter().find(|x| x.name == name).ok_or_else(form)?.ty;
         Ok(crate::types::resolve(t, decls))
     };
-    let length = |t: &Type, part: &str| match (t, part) {
-        (t, crate::prelude::LENGTH) if t.is_seq() => true,
-        (Type::Str, "byteLength") => true,
-        _ => false,
+    let measured = |t: &Type, part: &str| match (t, part) {
+        (Type::Str, crate::prelude::BYTE_LENGTH) => true,
+        (t, p) => p == length && crate::types::length_part(t, decls) == Some(length),
     };
     let ty = match part.as_deref() {
         None => integer(base)?,
-        Some(p) if length(&base, p) => Type::Int,
+        Some(p) if measured(&base, p) => Type::Int,
         Some(p) => match p.split_once('.') {
-            Some((f, len)) if length(&field(f)?, len) => Type::Int,
+            Some((f, len)) if measured(&field(f)?, len) => Type::Int,
             Some(_) => return Err(form()),
             None => integer(field(p)?)?,
         },

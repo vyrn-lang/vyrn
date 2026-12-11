@@ -747,6 +747,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                measure: None,
                 line: 1,
             },
         );

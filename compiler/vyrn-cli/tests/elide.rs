@@ -124,6 +124,43 @@ fn past(b: Array<Int64>) -> Int64 {
     );
 }
 
+/// `x.length` in a clause on a user type reads the part its `Length`
+/// member's result clause names, so the check reads `b.items.length`: proved
+/// after a branch on `b.length`, kept and trapping on an empty bag.
+#[test]
+fn a_user_length_in_a_clause_reads_the_part_its_member_names() {
+    let src = "type Bag = { items: Array<Int64> }
+impl Length for Bag {
+    fn length(self) -> Int64 where value == self.items.length {
+        return self.items.length
+    }
+}
+export fn first(b: Bag where value.length > 0) -> Int64 {
+    return b.items[0]
+}
+fn safe(b: Bag) -> Int64 {
+    if b.length > 0 {
+        return first(b)
+    }
+    return 0
+}
+fn empty() -> Int64 {
+    return first(Bag { items: [] })
+}
+";
+    assert_eq!(verdicts(src, "first"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "safe"), ["proved where-arg"]);
+    let calls = "    print(safe(Bag { items: xs }).toString())\n    print(empty().toString())";
+    let (err, rows) = oracle(src, calls, "empty");
+    assert_eq!(
+        (err.as_str(), rows),
+        (
+            "error: validation failed for parameter `b` of `first`\n",
+            vec!["17 0 where-arg kept 1".to_string()]
+        )
+    );
+}
+
 /// A value type is its base with its rule as the clause of its site, the
 /// argument name in place of the value parameter: the body assumes it, a
 /// caller assumes a result's of its own names, and a call that cannot show

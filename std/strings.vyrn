@@ -1354,14 +1354,6 @@ test "stringOf cuts at character boundaries and answers None inside one" {
 /// A sequence of UTF-8 bytes, whose operations are the compiler's.
 export intrinsic type String { len: UInt32, cap: UInt32 }
 
-// The builtin `bytes(s)`, as `std/arrays` declares the array builtins.
-impl String {
-    /// Copies the bytes of `self` into a new array, one element per byte; the
-    /// builtin `bytes(s)` is the call. The three-operand call copies a range
-    /// and states nothing.
-    intrinsic fn bytes(self) -> Array<UInt8> where value.length == self.byteLength
-}
-
 test "case mapping: empty, ASCII and Latin-1 round-trip, sharp s widens" {
     assertEq("".toUpper(), "")
     assertEq("".toLower(), "")

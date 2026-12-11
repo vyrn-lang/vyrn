@@ -111,7 +111,7 @@ pub fn eval(expr: &Expr, env: &HashMap<String, ConstVal>) -> Option<ConstVal> {
         }
         // `s.byteLength` on a string constant folds to its byte length. No other
         // field access is a constant.
-        Expr::Field { expr, field, .. } if field == "byteLength" => match eval(expr, env)? {
+        Expr::Field { expr, field, .. } if field == crate::prelude::BYTE_LENGTH => match eval(expr, env)? {
             ConstVal::Str(s) => Some(ConstVal::Int(s.len() as i64)),
             _ => None,
         },
@@ -186,8 +186,7 @@ impl BodyVisit<'_> for Whole {
     fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
         match e {
             Expr::Field { expr, field, .. }
-                if matches!(&**expr, Expr::Var { .. })
-                    && (field == "length" || field == "byteLength") =>
+                if matches!(&**expr, Expr::Var { .. }) && crate::prelude::is_length(field) =>
             {
                 false
             }

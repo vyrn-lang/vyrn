@@ -452,7 +452,6 @@ stream	filter
 stream	take
 stream	merge
 stream	Stream.close
-strings	String.bytes	-> value.length == self.byteLength
 sum	sum
 symbolmap	symbol
 symbolmap	strField
