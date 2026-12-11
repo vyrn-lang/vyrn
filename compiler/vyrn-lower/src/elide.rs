@@ -3697,7 +3697,7 @@ impl Kind {
 
 fn kind_of(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Kind {
     match &*vyrn_frontend::types::resolved(ty, decls) {
-        t if t.is_seq() || *t == Type::Str => Kind::Seq,
+        t if t.is_seq() || prelude::built_in(prelude::Role::Bytes.name(), t) => Kind::Seq,
         t => match vyrn_frontend::validate::width(t) {
             Some((bits, signed)) => Kind::Int(bits, signed),
             None => Kind::Other,
@@ -7339,7 +7339,7 @@ impl<'a> Walk<'a> {
             };
             let ty = &self.body.names[n.index()].ty;
             let len = |ty: &Type| {
-                if *ty == Type::Str {
+                if prelude::built_in(prelude::Role::Bytes.name(), ty) {
                     prelude::BYTE_LENGTH
                 } else {
                     LENGTH
@@ -7428,7 +7428,7 @@ fn clause_of(a: &Atom) -> Name {
 fn col(ty: &Type, f: &str, decls: &HashMap<String, TypeDecl>) -> Option<(u32, u32)> {
     let seq = |t: &Type| {
         let t = vyrn_frontend::types::resolve(t, decls);
-        t.is_seq() || t == Type::Str
+        t.is_seq() || prelude::built_in(prelude::Role::Bytes.name(), &t)
     };
     let fields = vyrn_frontend::types::record_fields(ty, decls)?;
     let at = |g: &str| fields.iter().position(|x| x.name == g && seq(&x.ty));

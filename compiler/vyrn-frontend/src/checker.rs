@@ -5032,14 +5032,13 @@ impl<'a> Checker<'a> {
                 }
                 match self.base(&ety) {
                     Type::Err => Ok(Type::Err),
-                    // Only where std/builtins implements `Length`, so a
-                    // record's `length` field still reads.
-                    t if field == crate::prelude::LENGTH
-                        && crate::prelude::built_in(Role::Length.name(), &t) =>
+                    // Only where std/builtins implements the member's
+                    // protocol, so a record's `length` field still reads.
+                    t if (crate::prelude::measured_by(field))
+                        .is_some_and(|r| crate::prelude::built_in(r.name(), &t)) =>
                     {
                         Ok(Type::Int)
                     }
-                    Type::Str if field == crate::prelude::BYTE_LENGTH => Ok(Type::Int),
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields
                         .iter()
@@ -5633,11 +5632,13 @@ impl<'a> Checker<'a> {
             };
         }
         let code = Type::Named("Code".to_string());
+        // A built-in type's `+`, `<` and `==` are its impls in std/builtins.
+        let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
             Implies => Err(cerr!(line, ImpliesOutside)),
             // `Code + Code` concatenates fragments.
             Add if l == code && r == code => Ok(code.clone()),
-            Add if l == Type::Str && r == Type::Str => Ok(Type::Str),
+            Add if l == r && has(Role::Concat, &l) => Ok(l),
             // Lane-wise vector arithmetic. Not in `numeric`, which
             // also gates comparison: a vector comparison yields a mask.
             Add | Sub | Mul | Div if l == Type::F32X4 && r == Type::F32X4 => Ok(l),
@@ -5669,7 +5670,7 @@ impl<'a> Checker<'a> {
             Add | Sub | Mul | Div => {
                 if l == r && l.is_numeric() {
                     Ok(l)
-                } else if op == Add && (l == Type::Str || r == Type::Str) {
+                } else if op == Add && (has(Role::Concat, &l) || has(Role::Concat, &r)) {
                     Err(cerr!(line, ConcatOperands, l, r))
                 } else {
                     Err(cerr!(line, ArithOperands, l, r))
@@ -5691,16 +5692,15 @@ impl<'a> Checker<'a> {
                     Err(cerr!(line, RemainderOperands, l, r))
                 }
             }
-            // Strings order byte-wise, not by locale.
             Lt | LtEq | Gt | GtEq => {
-                if l == r && (l.is_numeric() || l == Type::Str) {
+                if l == r && has(Role::Ord, &l) {
                     Ok(Type::Bool)
                 } else {
                     Err(cerr!(line, CompareOperands, l, r))
                 }
             }
             Eq | NotEq => {
-                if l == r && l.is_scalar() {
+                if l == r && has(Role::Eq, &l) {
                     Ok(Type::Bool)
                 } else {
                     Err(cerr!(line, EqualityOperands, l, r))
