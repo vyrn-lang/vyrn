@@ -380,7 +380,7 @@ fn main() -> Int64 {
 ```
 
 - `fork` marks a call, as `await` does: a call of a declared function or a method. `fork` before anything else is refused: ``fork` starts a call in a task of its own, and `n` is no call``. `let fork = 1` is a binding, and `fork(x)` a call of it.
-- A task holds nothing it could outlive, so `fork` is refused through a function value, over a call specialized on one, inside a `region`, and of a call whose result holds a task: ``fork` cannot start a task inside a `region`: the task may outlive the region's arena``.
+- A task holds nothing it could outlive, so `fork` is refused through a function value, over a call specialized on one, inside a `region`, and of a call whose result holds a `Scoped` value: ``fork` cannot start a task inside a `region`: the task may outlive the region's arena``.
 - The task owns every argument, as a `consume` parameter does: a named heap argument moves into it, and a `modify` argument is refused, because the task may outlive the place.
 - A call that does not wait is refused: ``fork` starts a call that waits, and `square` does not wait``.
 - Forking does not wait, so a function that only forks does not wait. A forker that joins waits, by `join`.
@@ -460,7 +460,7 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 ```
 
 - `fromArray(xs)` makes a stream from an array. `unfold(seed, step)` from `std/stream` makes a pull-based one whose step reads and writes a `Cursor`; it may never end.
-- A stream is disposed by `for v in s` (a `break` or early `return` also disposes it), by passing it to a `consume` parameter, by returning it, or by `close(s)`.
+- A stream is disposed by `for v in s` (a `break` or early `return` also disposes it), by passing it to a `consume` parameter, by returning it, or by `close(s)` or `drop s`.
 - A `consume` parameter carries the obligation into the callee. A `read` or `modify` parameter borrows the stream: the caller keeps the obligation, and the callee may not dispose of it.
 - A stream that is never disposed is refused: "`s` is a `Stream` and is never disposed".
 
@@ -950,7 +950,7 @@ Each line is a program the compiler refuses, and the reason.
 - Arithmetic on two different number types: nothing widens by itself.
 - A value used after it moved or was consumed: it has one owner.
 - A `fork` of a call that does not wait, with a `modify` argument, through a function value, or inside a `region`: a task may outlive its forker, so it owns everything it holds.
-- A `Task<T>` kept in module state: a task has one owner, which joins or cancels it.
+- A `Scoped` value kept in module state, such as a `Task<T>` or a `Stream<T>`: it stays in the scope that made it.
 - A constant that breaks a `where` clause: the type cannot hold it.
 - A parameter's `where` clause that names a later or a `modify` parameter: it would not hold for the whole call.
 - A value type such as `Index<xs>` inside another type or on a field, or at a parameter over a name that is no `read` parameter written before it: only a parameter's, a result's or a `let`'s clause carries its rule.

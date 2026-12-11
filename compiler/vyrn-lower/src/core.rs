@@ -10608,21 +10608,13 @@ fn reclaimed(kind: &DropKind, holes: &[String], sp: &Speech) -> String {
     )
 }
 
-/// The must-use sentence: what the program wrote to discharge the value, and
-/// which lowering frees it.
+/// The must-use sentence: what the program wrote to discharge the value.
 fn discharged(l: &Linear, sp: &Speech) -> String {
-    match l {
-        Linear::Stream => {
-            "discharged, not leaked \u{2014} a stream is consumed, forwarded or closed \
-             on every path, and that lowering frees it"
-                .to_string()
-        }
-        Linear::Declared(by) => format!(
-            "discharged, not leaked \u{2014} `{}` declares `impl MustUse`, so it is handed on or \
-             dropped on every path",
-            sp.name(by)
-        ),
-    }
+    format!(
+        "discharged, not leaked \u{2014} `{}` declares `impl MustUse`, so it is handed on or \
+         dropped on every path",
+        sp.name(l.by.as_ref())
+    )
 }
 
 /// The rows `augment` places, by owner, each owner's in placement order. No

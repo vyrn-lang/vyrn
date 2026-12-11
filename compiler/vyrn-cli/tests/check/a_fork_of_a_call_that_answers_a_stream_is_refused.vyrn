@@ -1,0 +1,14 @@
+import { join, sleep } from "std/task"
+import { unfold, Cursor } from "std/stream"
+fn step(c: Cursor) -> Option<Int64> {
+    return None
+}
+fn later() -> Stream<Int64> {
+    await sleep(1)
+    return unfold(0, step)
+}
+fn main() -> Int64 {
+    let s = await join(fork later())
+    close(s)
+    return 0
+}
