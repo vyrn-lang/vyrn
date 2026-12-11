@@ -118,7 +118,7 @@ pub fn length_part<'d>(ty: &Type, decls: &'d dyn Decls) -> Option<&'d str> {
             return Some(m);
         }
     }
-    crate::prelude::built_in(length.name(), &resolve(ty, decls)).then_some(length.member(0))
+    crate::prelude::built_in(length.name(), &resolved(ty, decls)).then_some(length.member(0))
 }
 
 /// The [`home_key`] of a built-in type, without allocating.

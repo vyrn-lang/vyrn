@@ -460,19 +460,19 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
 /// `where value == self.part`.
 pub fn measures(program: &mut Program) {
     let length = crate::prelude::Role::Length;
-    let parts: HashMap<String, String> = (program.impls.iter())
-        .filter(|b| b.protocol == length.name())
-        .filter_map(|b| {
-            let m = b.methods.iter().find(|m| m.name == length.member(0))?;
-            Some((
-                crate::types::type_key(&b.ty)?,
-                self_part(m.ret_clause.as_ref()?)?,
-            ))
-        })
-        .collect();
-    for d in program.type_decls.iter_mut() {
-        if let Some(p) = parts.get(&d.name) {
-            d.measure = Some(p.clone());
+    let Program {
+        impls, type_decls, ..
+    } = program;
+    for b in impls.iter().filter(|b| b.protocol == length.name()) {
+        let (Type::Named(k) | Type::App(Head::Decl(k), _)) = &b.ty else {
+            continue;
+        };
+        let m = b.methods.iter().find(|m| m.name == length.member(0));
+        let Some(p) = m.and_then(|m| self_part(m.ret_clause.as_ref()?)) else {
+            continue;
+        };
+        if let Some(d) = type_decls.iter_mut().find(|d| d.name == *k) {
+            d.measure = Some(p);
         }
     }
 }
