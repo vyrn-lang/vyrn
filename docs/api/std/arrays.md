@@ -2,8 +2,8 @@
 
 Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 the prelude's constructor protocols (`Mappable`, `Filterable`, `Foldable`,
-`Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray`, `Map`, `Option`,
-`Result` and `Validation`, in Vyrn.
+`Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray` and `Validation`,
+in Vyrn.
 
 ## Mappable for Array<_>
 
@@ -102,124 +102,6 @@ impl<N: UInt32> Foldable for SmallArray<_, N>
 ### `fn fold<N: UInt32, A, B>(self: SmallArray<A, N>, init: B, f: fn(B, A) -> B) -> B`
 
 Left fold: threads `acc` through `f` for every element, starting from `init`.
-
-## Mappable for Map<K, _>
-
-```vyrn
-impl<K> Mappable for Map<K, _>
-```
-
-### `fn map<K, A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B>`
-
-Applies `f` to every value, keeping each key and the map's order.
-
-## Filterable for Map<K, _>
-
-```vyrn
-impl<K> Filterable for Map<K, _>
-```
-
-### `fn filter<K, A>(self: Map<K, A>, keep: fn(A) -> Bool) -> Map<K, A>`
-
-Keeps only the entries whose value `keep` admits, in the map's order.
-
-## Foldable for Map<K, _>
-
-```vyrn
-impl<K> Foldable for Map<K, _>
-```
-
-### `fn fold<K, A, B>(self: Map<K, A>, init: B, f: fn(B, A) -> B) -> B`
-
-Left fold over the values, in the map's order.
-
-## Mappable for Option<_>
-
-```vyrn
-impl Mappable for Option<_>
-```
-
-### `fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B>`
-
-`Some(f(x))` for `Some(x)`, and `None` for `None`.
-
-## Filterable for Option<_>
-
-```vyrn
-impl Filterable for Option<_>
-```
-
-### `fn filter<A>(consume self: Option<A>, keep: fn(A) -> Bool) -> Option<A>`
-
-`self` where its value passes `keep`, and `None` otherwise.
-
-## Foldable for Option<_>
-
-```vyrn
-impl Foldable for Option<_>
-```
-
-### `fn fold<A, B>(consume self: Option<A>, init: consume B, f: fn(B, A) -> B) -> B`
-
-`f(init, x)` for `Some(x)`, and `init` for `None`.
-
-## Zip for Option<_>
-
-```vyrn
-impl Zip for Option<_>
-```
-
-### `fn wrap<A>(x: consume A) -> Option<A>`
-
-`Some(x)`.
-
-### `fn zipWith<A, B, C>(consume self: Option<A>, other: consume Option<B>, f: fn(A, B) -> C) -> Option<C>`
-
-`Some(f(a, b))` where both are `Some`, and `None` otherwise.
-
-## Chain for Option<_>
-
-```vyrn
-impl Chain for Option<_>
-```
-
-### `fn andThen<A, B>(consume self: Option<A>, f: fn(A) -> Option<B>) -> Option<B>`
-
-`f(x)` for `Some(x)`, and `None` for `None`.
-
-## Mappable for Result<_, E>
-
-```vyrn
-impl<E> Mappable for Result<_, E>
-```
-
-### `fn map<E, A, B>(consume self: Result<A, E>, f: fn(A) -> B) -> Result<B, E>`
-
-`Ok(f(x))` for `Ok(x)`; an `Err` passes through.
-
-## Zip for Result<_, E>
-
-```vyrn
-impl<E> Zip for Result<_, E>
-```
-
-### `fn wrap<E, A>(x: consume A) -> Result<A, E>`
-
-`Ok(x)`.
-
-### `fn zipWith<E, A, B, C>(consume self: Result<A, E>, other: consume Result<B, E>, f: fn(A, B) -> C) -> Result<C, E>`
-
-`Ok(f(a, b))` where both are `Ok`, and otherwise the first `Err`.
-
-## Chain for Result<_, E>
-
-```vyrn
-impl<E> Chain for Result<_, E>
-```
-
-### `fn andThen<E, A, B>(consume self: Result<A, E>, f: fn(A) -> Result<B, E>) -> Result<B, E>`
-
-`f(x)` for `Ok(x)`; an `Err` passes through.
 
 ## Mappable for Validation<_>
 

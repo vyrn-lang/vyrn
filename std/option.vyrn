@@ -41,3 +41,61 @@ export intrinsic fn suffix<T>(xs: Array<T>, n: Int64) -> Array<T>
 /// `xs == update(old(xs), i, v)`. An `i` out of range replaces nothing. No
 /// run calls it.
 export intrinsic fn update<T>(xs: Array<T>, i: Int64, v: T) -> Array<T>
+
+impl Mappable for Option<_> {
+    /// `Some(f(x))` for `Some(x)`, and `None` for `None`.
+    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
+        return match self {
+            Some(x) => Some(f(x)),
+            None => None,
+        }
+    }
+}
+
+impl Filterable for Option<_> {
+    /// `self` where its value passes `keep`, and `None` otherwise.
+    fn filter<A>(consume self: Option<A>, keep: fn(A) -> Bool) -> Option<A> {
+        return match self {
+            Some(x) => if keep(x) { Some(x) } else { None },
+            None => None,
+        }
+    }
+}
+
+impl Foldable for Option<_> {
+    /// `f(init, x)` for `Some(x)`, and `init` for `None`.
+    fn fold<A, B>(consume self: Option<A>, init: consume B, f: fn(B, A) -> B) -> B {
+        return match self {
+            Some(x) => f(init, x),
+            None => init,
+        }
+    }
+}
+
+impl Zip for Option<_> {
+    /// `Some(x)`.
+    fn wrap<A>(x: consume A) -> Option<A> {
+        return Some(x)
+    }
+
+    /// `Some(f(a, b))` where both are `Some`, and `None` otherwise.
+    fn zipWith<A, B, C>(consume self: Option<A>, other: consume Option<B>, f: fn(A, B) -> C) -> Option<C> {
+        return match self {
+            Some(a) => match other {
+                Some(b) => Some(f(a, b)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+}
+
+impl Chain for Option<_> {
+    /// `f(x)` for `Some(x)`, and `None` for `None`.
+    fn andThen<A, B>(consume self: Option<A>, f: fn(A) -> Option<B>) -> Option<B> {
+        return match self {
+            Some(x) => f(x),
+            None => None,
+        }
+    }
+}

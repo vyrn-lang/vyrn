@@ -449,10 +449,11 @@ fn row(
 /// names the offending part of the type.
 pub const DECODABLE: &str = "@Decodable";
 
-/// The home module of each type the compiler supplies, by type key
+/// The home module of each type std homes, by type key
 /// ([`crate::types::home_key`]): the std module that declares it `export
-/// intrinsic type`, which `build.rs` reads from the std tree the compiler is
-/// built from. Its `impl T { .. }` declares the functions `T.f(..)` and
+/// intrinsic type`, or declares it `export type` and writes a constructor
+/// protocol's impl for it, which `build.rs` reads from the std tree the
+/// compiler is built from. Its `impl T { .. }` declares the functions `T.f(..)` and
 /// `x.f(..)` call ([`TYPE_HOME_FNS`]). A declared type's home is the module that
 /// declares it. A home links on a mention.
 pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_homes.rs"));
@@ -461,9 +462,10 @@ pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/typ
 /// key, name)`, sorted: a dot call that spells the name links the home.
 pub static TYPE_HOME_FNS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_home_fns.rs"));
 
-/// Each member of a protocol impl a [`TYPE_HOMES`] module other than
-/// `std/arrays` writes for its own type, as `(type key, name)`, sorted: a dot
-/// call that spells the name links the home where a builtin builds the type.
+/// Each member of a protocol impl a [`TYPE_HOMES`] module with module state
+/// writes for its own type, as `(type key, name)`, sorted: a dot call that
+/// spells the name links the home where a builtin builds the type. A
+/// stateless home's member is a row of [`TYPE_HOME_FNS`].
 pub static TYPE_HOME_BUILT_FNS: &[(&str, &str)] =
     include!(concat!(env!("OUT_DIR"), "/type_home_built_fns.rs"));
 
@@ -2131,8 +2133,18 @@ mod tests {
     fn the_type_homes_are_fresh() {
         let mut fresh = Vec::new();
         for (stem, program) in std_modules() {
-            let exported = program.intrinsic_types.into_iter().filter(|t| t.exported);
-            fresh.extend(exported.map(|t| (t.name, format!("std/{stem}"))));
+            let ctor = |t: &str| {
+                (program.impls.iter()).any(|i| {
+                    crate::types::type_key(&i.ty).is_some_and(|k| k == t)
+                        && (program.every_protocol(|n| n == i.protocol)).any(|(_, p)| p.is_ctor())
+                })
+            };
+            let declared = (program.type_decls.iter())
+                .filter(|t| t.exported && ctor(&t.name))
+                .map(|t| (t.name.clone(), format!("std/{stem}")));
+            let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
+            fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));
+            fresh.extend(declared);
         }
         fresh.sort();
         let built: Vec<(String, String)> = (TYPE_HOMES.iter())
@@ -2159,9 +2171,9 @@ mod tests {
                     let rows = (imp.methods.iter())
                         .filter(|m| m.params.first().is_some_and(|p| p.name == "self"))
                         .map(|m| (key.to_string(), m.name.to_string()));
-                    match stem.as_str() {
-                        "arrays" => fresh.extend(rows),
-                        _ => built.extend(rows),
+                    match program.globals.is_empty() {
+                        true => fresh.extend(rows),
+                        false => built.extend(rows),
                     }
                 }
             }

@@ -3263,7 +3263,7 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
 fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     let std = EditedStd::new(
         "std-block-reach",
-        "arrays",
+        "option",
         "fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {",
         "fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<Int64> {",
     );
@@ -3277,10 +3277,10 @@ fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/arrays.vyrn:173:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+        "std/option.vyrn:47:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
          it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
          this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
-         std/arrays.vyrn:175:24: `Some` payload is B but Option<Int64> was expected\n"
+         std/option.vyrn:49:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 
