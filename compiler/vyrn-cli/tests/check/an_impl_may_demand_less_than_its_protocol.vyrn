@@ -1,0 +1,19 @@
+protocol Sink {
+    fn put(consume self) -> Int64
+}
+type Bag = { xs: Array<Int64> }
+impl Sink for Bag {
+    fn put(self) -> Int64 {
+        return self.xs.length
+    }
+}
+fn drain<T: Sink>(x: consume T) -> Int64 {
+    return x.put()
+}
+// `drain` consumes `x`, and its instance releases it after a read `put`;
+// the concrete call reads `c`, so `c` stays usable.
+fn main() -> Int64 {
+    let b = Bag { xs: [1, 2, 3] }
+    let c = Bag { xs: [4] }
+    return drain(b) + c.put() + c.xs.length - 5
+}

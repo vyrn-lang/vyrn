@@ -170,6 +170,15 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bound {
+    fn hole(&self) -> Hole {
+        match self {
+            crate::ast::Bound::Type(t) => Hole::Type(t.clone()),
+            b => Hole::Text(b.to_string()),
+        }
+    }
+}
+
 impl IntoHole for crate::ast::Norm {
     fn hole(&self) -> Hole {
         Hole::Text(self.to_string())
@@ -287,6 +296,9 @@ rules! {
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
+    ImplDemandsMore { head, protocol, member }
+        "`{head}` demands more of an argument than `{protocol}.{member}` does: \
+        an impl may read where the protocol consumes, never the reverse";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -386,6 +398,17 @@ rules! {
         "`Self` is not a type in Vyrn: a protocol that must name the \
         implementing type declares an associated type instead: `protocol P {{ type \
         Out  fn m(self) -> Out }}`, and each impl binds it with `type Out = ..`";
+    CtorUnbounded { tp } "`{tp}<_>` needs a constructor protocol bound: the bound's impl names the hole";
+    CtorNoHead { ty, tp }
+        "cannot infer `{tp}`: `{ty}` is a record shape, not an application of a \
+        constructor; annotate it";
+    CtorArity { tp } "`{tp}` is a constructor parameter and takes exactly one type argument";
+    CtorBareImpl { protocol, ty } "`impl {protocol} for {ty}` names no hole: write `{ty}<_>`";
+    CtorImplHoles { protocol, ty } "`impl {protocol} for {ty}` needs exactly one `_`";
+    CtorMixedProtocol { protocol, name }
+        "`{name}` in constructor protocol `{protocol}` must take `self: Self<..>` or no receiver";
+    StaticAmbiguous { ty, name, first, second }
+        "`{ty}.{name}(..)` is ambiguous: protocols `{first}` and `{second}` both give `{ty}` a static `{name}`";
     UnknownType { n } "unknown type `{n}`";
     UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";

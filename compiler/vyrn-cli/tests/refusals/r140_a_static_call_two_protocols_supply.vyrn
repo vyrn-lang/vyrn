@@ -1,0 +1,26 @@
+protocol Pointed {
+    fn wrap<A>(x: consume A) -> Self<A>
+}
+
+protocol Boxed {
+    fn wrap<A>(x: consume A) -> Self<A>
+}
+
+type Tree<T> = { items: Array<T> }
+
+impl Pointed for Tree<_> {
+    fn wrap<A>(x: consume A) -> Tree<A> {
+        return Tree { items: [x] }
+    }
+}
+
+impl Boxed for Tree<_> {
+    fn wrap<A>(x: consume A) -> Tree<A> {
+        return Tree { items: [] }
+    }
+}
+
+fn main() -> Int64 {
+    let t: Tree<Int64> = Tree.wrap(7)
+    return t.items.length
+}
