@@ -1979,7 +1979,7 @@ struct Frame {
     /// The function's type parameters and their bounds.
     bounds: HashMap<String, Vec<String>>,
     /// The function's name.
-    name: String,
+    name: Name,
     /// Its type parameters no call fixes ([`Function::unfixed`]): the
     /// instance takes each at `Never`, so only a clause names one.
     unfixed: Vec<String>,
@@ -1995,7 +1995,7 @@ impl Frame {
             here: f.module.clone(),
             in_root: f.module.is_none(),
             bounds: f.type_bounds.clone(),
-            name: f.name.to_string(),
+            name: f.name.clone(),
             unfixed: (f.type_params.iter())
                 .filter(|p| f.unfixed(&p.name))
                 .map(|p| p.name.clone())
@@ -3803,7 +3803,7 @@ impl<'a> Checker<'a> {
     /// `to` ([`StoredFnEffects::dispatched`]).
     fn dispatch(&self, to: impl IntoIterator<Item = String>) {
         let from = self.frame.borrow();
-        let edges = to.into_iter().map(|m| (from.name.clone(), m));
+        let edges = to.into_iter().map(|m| (from.name.to_string(), m));
         self.acc.borrow_mut().stored.dispatched.extend(edges);
     }
 
@@ -7392,7 +7392,7 @@ impl<'a> Checker<'a> {
             sig: sig.clone(),
             named: None,
             lambda: Some(StoredLambda {
-                defined_in: self.frame.borrow().name.clone(),
+                defined_in: self.frame.borrow().name.to_string(),
                 line: *line,
                 col: *col,
             }),
@@ -7439,7 +7439,7 @@ impl<'a> Checker<'a> {
             sig: self.base(sig),
             named: named.map(str::to_string),
             lambda: lambda_at.map(|(line, col)| StoredLambda {
-                defined_in: self.frame.borrow().name.clone(),
+                defined_in: self.frame.borrow().name.to_string(),
                 line,
                 col,
             }),
