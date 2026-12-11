@@ -1043,9 +1043,7 @@ rules! {
     UnexpectedChar { c } "unexpected character {c}";
     ExpectedIdent { found } "expected identifier, found {found}";
     DuplicateLogging {} "duplicate `logging` config block";
-    TheoremUnchecked { name }
-        "theorem `{name}` is refused: the compiler elaborates no theorem for the \
-        logic kernel, so it cannot check the proof";
+    TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     TacticExpected { found }
         "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, \
         `induction` or `cases`), found {found}";

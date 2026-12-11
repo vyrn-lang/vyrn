@@ -12,6 +12,8 @@ description = "The lowered form: the checker's answers, written on a monomorphiz
 vyrn-frontend = { path = "../vyrn-frontend" }
 # The logic kernel, which `model` and `facts::Cert::verify` evaluate terms in.
 vyrn-logic = { path = "../vyrn-logic" }
+# The tactics that build a theorem's proof term, which the kernel checks.
+vyrn-prove = { path = "../vyrn-prove" }
 
 [lib]
 name = "vyrn_lower"

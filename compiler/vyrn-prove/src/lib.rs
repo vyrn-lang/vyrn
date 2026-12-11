@@ -415,10 +415,10 @@ impl Prover<'_> {
 
     /// `@Eq.{u} ty a b` as `(u, ty, a, b)`.
     fn eq_sides(&mut self, e: ExprId) -> Option<(LevelId, ExprId, ExprId, ExprId)> {
+        let eq = self.s.env().eq();
         let st = self.s.store();
         let (head, args) = st.spine(e);
         let (n, ls) = st.head_const(head)?;
-        let eq = st.name("Eq");
         match (&args[..], st.levels(ls)) {
             (&[ty, a, b], &[u]) if n == eq => Some((u, ty, a, b)),
             _ => None,

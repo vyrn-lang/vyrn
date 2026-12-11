@@ -930,6 +930,14 @@ fn census() -> Vec<Row> {
             "a `Nat` exists only in proofs, and a run-time body cannot hold one",
             Kernel::Elsewhere,
         ),
+        row(
+            "r174_a_theorem_its_tactics_do_not_prove.vyrn",
+            "a theorem whose tactics leave a goal open is refused at its name",
+            "theorem `wrong` is not proved: no tactic closes the goal, at the goal |- (((Eq std.logic.Nat) \
+             (std.logic.Nat.ofNat 0)) ((std.logic.Nat.add ((std.logic.Nat.mul std.logic.Nat.Zero) \
+             std.logic.Nat.Zero)) (std.logic.Nat.ofNat 1)))",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

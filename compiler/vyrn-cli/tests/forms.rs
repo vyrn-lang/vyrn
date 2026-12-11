@@ -577,6 +577,7 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
         ("globals", program.globals.len()),
         ("tests", program.tests.len()),
         ("benches", program.benches.len()),
+        ("theorems", program.theorems.len()),
     ];
     for (field, n) in written {
         if n > 0 {
@@ -734,8 +735,8 @@ fn nothing_in_the_corpus_writes_these() {
 }
 
 /// Nothing in `std/`, `examples/`, `site/`, the CLI's fixtures or the docs
-/// writes these: a theorem, until a corpus root proves one.
-const ZERO_IN_THE_CORPUS: &[&str] = &["decl theorems"];
+/// writes these. Empty: the corpus writes every form.
+const ZERO_IN_THE_CORPUS: &[&str] = &[];
 
 /// Only a compiler test writes these. Empty: no form is kept alive by its own
 /// fixture.

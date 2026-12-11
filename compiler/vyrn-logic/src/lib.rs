@@ -338,6 +338,11 @@ impl Default for Env {
 }
 
 impl Env {
+    /// The name of `Eq`, the logic's equality.
+    pub fn eq(&self) -> Name {
+        self.k.eq
+    }
+
     pub fn get(&self, n: Name) -> Option<&Const> {
         match self.index.get(n.0 as usize) {
             Some(&i) if i > 0 => Some(&self.consts[i as usize - 1]),
@@ -418,7 +423,16 @@ impl Env {
 
     /// A checker with a local context over this environment.
     pub fn session(&mut self) -> Session<'_> {
-        Session(Tc::new(self, Vec::new()))
+        self.session_in(&[])
+    }
+
+    /// A checker whose local context starts as `lctx`: `FVar(i)` has type
+    /// `lctx[i]`. A client that adds declarations between sessions keeps its
+    /// locals so.
+    pub fn session_in(&mut self, lctx: &[ExprId]) -> Session<'_> {
+        let mut tc = Tc::new(self, Vec::new());
+        tc.lctx = lctx.to_vec();
+        Session(tc)
     }
 
     /// Checks `d` and adds the constants it declares, or adds nothing.

@@ -872,6 +872,7 @@ examples/numbytes.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/numparse.vyrn	bitsOf	yes	no, its effect set is alloc
 examples/numparse.vyrn	shown	yes	no, its effect set is alloc
 examples/numparse.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/oddsum.vyrn	main	yes	yes, emulated Int64
 examples/option.vyrn	safeDiv	yes	no, the value of line 9 is Option<Int64>, not an integer, Bool or a read array of one
 examples/option.vyrn	unwrapOr	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/option.vyrn	parseAge	yes	no, the value of line 23 is Result<Age, Int64>, not an integer, Bool or a read array of one

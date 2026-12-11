@@ -23,6 +23,7 @@ mod pipeline;
 pub mod provenance;
 pub mod rules;
 pub mod stdrows;
+mod theorem;
 pub mod typed;
 pub mod verdict;
 mod world;

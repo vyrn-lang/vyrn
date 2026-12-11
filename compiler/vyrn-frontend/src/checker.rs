@@ -1268,12 +1268,6 @@ fn check_accum_inner(
         _ => {}
     }
 
-    // 4b. No pass elaborates a theorem's statement or tactics, so each is
-    //     refused: accepting one would accept a false statement.
-    for t in &program.theorems {
-        out.push(cerr!(t.line, TheoremUnchecked, name = t.name).at(t.col, t.col + t.name.len()));
-    }
-
     // 5. Check functions, each independently, on every thread. A body reads
     //    another only through `sigs`, so none waits for another. A worker
     //    types into a checker of its own, and the merge takes each body's
@@ -9208,12 +9202,6 @@ mod tests {
             Some(d) => Err(d.render()),
             None => Ok(()),
         }
-    }
-
-    #[test]
-    fn a_theorem_is_refused_until_it_is_elaborated() {
-        let e = check_src("theorem t(n: Int64) where n == n { rfl }").unwrap_err();
-        assert!(e.contains("theorem `t` is refused"), "{e}");
     }
 
     #[test]
