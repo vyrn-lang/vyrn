@@ -3441,8 +3441,7 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     // An impl of a prelude constructor protocol (`impl Mappable for Array<_>`)
     // is one entry, its members' signatures and docs under it.
     let ctor = |p: &str| {
-        crate::prelude::protocol_named(&[], p)
-            .is_some_and(|i| crate::prelude::protocol(i).is_ctor())
+        crate::prelude::protocol_named(&[], p).is_some_and(|i| crate::prelude::PROTOCOLS[i].ctor)
     };
     for imp in program.impls.iter().filter(|i| ctor(&i.protocol)) {
         let binder: Vec<String> = imp.type_params.iter().map(|tp| tp.to_string()).collect();

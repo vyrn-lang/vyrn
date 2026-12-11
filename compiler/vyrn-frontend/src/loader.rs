@@ -3539,9 +3539,9 @@ fn interface_parse(
 /// name (`bd.fold`) reaches none.
 fn called() -> &'static HashSet<&'static str> {
     static CALLED: std::sync::LazyLock<HashSet<&'static str>> = std::sync::LazyLock::new(|| {
-        (0..crate::prelude::PROTOCOLS.len())
-            .filter(|&i| crate::prelude::protocol(i).is_ctor())
-            .flat_map(|i| crate::prelude::PROTOCOLS[i].members.iter().map(|m| m.name))
+        (crate::prelude::PROTOCOLS.iter())
+            .filter(|p| p.ctor)
+            .flat_map(|p| p.members.iter().map(|m| m.name))
             .collect()
     });
     &CALLED

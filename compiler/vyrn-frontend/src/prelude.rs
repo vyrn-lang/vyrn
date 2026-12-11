@@ -83,6 +83,8 @@ pub fn protocols<'a>(declared: &'a [ProtocolDecl]) -> impl Iterator<Item = &'a P
 pub struct Protocol {
     pub name: &'static str,
     pub assoc: &'static [&'static str],
+    /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
+    pub ctor: bool,
     pub members: &'static [Member],
     line: usize,
 }
@@ -2483,9 +2485,10 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         for p in &parsed {
             let assoc: Vec<String> = p.assoc.iter().map(|a| format!("{a:?}")).collect();
             rows += &format!(
-                "    Protocol {{ name: {:?}, assoc: &[{}], line: {}, members: &[\n",
+                "    Protocol {{ name: {:?}, assoc: &[{}], ctor: {}, line: {}, members: &[\n",
                 p.name,
                 assoc.join(", "),
+                p.is_ctor(),
                 p.line
             );
             for m in &p.methods {
