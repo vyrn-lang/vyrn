@@ -2608,6 +2608,9 @@ struct Bodies {
     /// index in the parse's functions, and the names its body spells as a
     /// range of `names`; empty in a [`module_parse`].
     given: Vec<(usize, std::ops::Range<usize>)>,
+    /// The impl blocks the interface cut whole ([`deferred_blocks`]), each as
+    /// its protocol and its member rows; empty in a [`module_parse`].
+    deferred: Vec<(String, Vec<usize>)>,
 }
 
 /// One top-level function with a cut body.
@@ -2727,6 +2730,7 @@ impl Bodies {
             rows,
             names: "".into(),
             given: Vec::new(),
+            deferred: Vec::new(),
         })
     }
 
@@ -2865,6 +2869,65 @@ impl Bodies {
         Ok(read)
     }
 
+    /// Lexes and parses the impl block the interface cut whole whose members
+    /// are rows `rows`, in source order, of module `key`: its head and each
+    /// member's declaration, each body the empty block an interface's cut
+    /// leaves.
+    fn impl_block(&self, rows: &[usize], key: &str) -> Result<ImplBlock, Vec<Diagnostic>> {
+        let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
+            ds.into_iter().map(|d| in_module(d, key, "")).collect()
+        };
+        let brace = |tok: lexer::Tok, (line, col): (usize, usize)| lexer::Token {
+            tok,
+            line,
+            col,
+            end: (line, col),
+        };
+        let mismatch = || {
+            let why = format!("internal error: the interface of `{key}` does not match the module");
+            vec![Diagnostic::error(0, 0, "load", why)]
+        };
+        let first = rows
+            .first()
+            .map(|&ri| &self.rows[ri])
+            .ok_or_else(mismatch)?;
+        let head = &self.source[first.head.clone()];
+        let before = &self.source[..first.head.start];
+        let line = before.matches('\n').count() + 1;
+        let col = before.len() - before.rfind('\n').map_or(0, |i| i + 1) + 1;
+        let mut tokens = Vec::new();
+        lexer::lex_at(head, (line, col), true, &mut tokens).map_err(|d| in_key(vec![d]))?;
+        tokens.pop();
+        let mut end = (line, col);
+        for &ri in rows {
+            let r = &self.rows[ri];
+            let text = &self.source[r.from..r.cut.span.start];
+            lexer::lex_at(text, r.start, true, &mut tokens).map_err(|d| in_key(vec![d]))?;
+            tokens.pop();
+            end = (r.cut.open.0, r.cut.open.1 + 1);
+            tokens.push(brace(lexer::Tok::LBrace, r.cut.open));
+            tokens.push(brace(lexer::Tok::RBrace, end));
+        }
+        end = (end.0, end.1 + 1);
+        tokens.push(brace(lexer::Tok::RBrace, end));
+        tokens.push(brace(lexer::Tok::Eof, (end.0, end.1 + 1)));
+        let (mut program, errors) = parser::parse_answered(tokens, &self.answers, false);
+        if !errors.is_empty() {
+            return Err(in_key(errors));
+        }
+        match (program.impls.pop(), program.impls.is_empty()) {
+            (Some(mut im), true) if im.methods.len() == rows.len() => {
+                let key = Name::from(key);
+                im.module = Some(key.clone());
+                for f in &mut im.methods {
+                    f.module = Some(key.clone());
+                }
+                Ok(im)
+            }
+            _ => Err(mismatch()),
+        }
+    }
+
     /// Gives the functions of `program`, module `key`'s, the bodies this load
     /// reads: in a module whose rows it writes ([`writes`]) every row's
     /// declaration with its body parsed, and under [`std_given`] each given
@@ -2892,6 +2955,10 @@ impl Bodies {
                 f.body = Body::Written(self.parse(&r.cut, &f.type_params).map_err(in_key)?);
             }
             place(&mut program.functions, read);
+            for (_, at) in &self.deferred {
+                program.impls.push(self.impl_block(at, &key)?);
+            }
+            program.impls.sort_by_key(|i| (i.line, i.col));
             return Ok(false);
         }
         if std_given(opts) {
@@ -3278,7 +3345,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface10";
+const INTERFACE_TAG: &str = "interface13";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3436,6 +3503,21 @@ fn interface_parse(
     if at != spells.len() {
         return Err(mismatch());
     }
+    let mut deferred = Vec::new();
+    for line in interface.deferred.lines() {
+        let start: usize = (line.split(' ').next())
+            .and_then(|w| w.parse().ok())
+            .ok_or_else(mismatch)?;
+        let at: Vec<usize> = (0..rows.len())
+            .filter(|&i| rows[i].head.start == start)
+            .collect();
+        let names = at.first().map(|&i| &interface.rows[rows[i].names.clone()]);
+        let protocol = names
+            .and_then(|n| n.split_once('$'))
+            .ok_or_else(mismatch)?
+            .0;
+        deferred.push((protocol.to_string(), at));
+    }
     let parsed = Parsed {
         refs: Rc::new(interface.refs),
         bodies: Some(Bodies {
@@ -3445,10 +3527,100 @@ fn interface_parse(
             rows,
             names: spells.clone(),
             given,
+            deferred,
         }),
         mentions: interface.mentions,
     };
     Ok(remember(cache_key, program, parsed, opts))
+}
+
+/// The member names of every prelude protocol that plays no role: the members
+/// an impl block the interface cuts whole ([`deferred_blocks`]) may declare.
+/// A call alone reaches one, so a field of its name (`bd.fold`) reaches none.
+fn called() -> &'static HashSet<&'static str> {
+    static CALLED: std::sync::LazyLock<HashSet<&'static str>> = std::sync::LazyLock::new(|| {
+        (crate::prelude::PROTOCOLS.iter())
+            .filter(|p| !crate::prelude::plays_role(p.name))
+            .flat_map(|p| p.members.iter().map(|m| m.name))
+            .collect()
+    });
+    &CALLED
+}
+
+/// [`crate::ast::spelled`] of `body`, but a name of [`called`] only where a
+/// call spells it.
+fn spelled_calling<'b>(body: &'b Block, names: &mut Vec<&'b str>) {
+    let from = names.len();
+    crate::ast::spelled(body, names);
+    calls_only(body, names, from);
+}
+
+/// Drops from `names[from..]`, the names `body` spells, each name of
+/// [`called`] that no call of `body` spells.
+fn calls_only(body: &Block, names: &mut Vec<&str>, from: usize) {
+    let members = called();
+    if names[from..].iter().any(|n| members.contains(n)) {
+        let mut calls: HashSet<&str> = HashSet::new();
+        crate::ast::each_expr(body, &mut |e| {
+            if let Expr::Call { name, .. } = e {
+                calls.extend(members.get(name.as_str()));
+            }
+            true
+        });
+        let mut tail = names.split_off(from);
+        tail.retain(|n| !members.contains(n) || calls.contains(n));
+        names.append(&mut tail);
+    }
+}
+
+/// The impl blocks of a std module's skim `b` of `text` that its interface
+/// cuts whole, each as the byte range from its `impl` through its `}`: a
+/// block of a protocol no role plays ([`crate::prelude::plays_role`]) whose
+/// every member is a row, with no associated type, constant or projection.
+/// [`parse_reached`] reads one back where a root reaches its protocol.
+fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    for im in &program.impls {
+        let Some(key) = crate::types::type_key(&im.ty) else {
+            continue;
+        };
+        let whole = crate::prelude::plays_role(&im.protocol)
+            || !(im.assoc.is_empty() && im.consts.is_empty() && im.places.is_empty())
+            || im.methods.is_empty();
+        if whole {
+            continue;
+        }
+        let rows: Option<Vec<&Row>> = (im.methods.iter())
+            .map(|m| {
+                let name = crate::types::impl_method_name(&im.protocol, &key, &m.name);
+                b.rows.iter().find(|r| b.name(r) == name)
+            })
+            .collect();
+        let Some(rows) = rows else { continue };
+        let head = rows[0].head.clone();
+        let last = rows
+            .iter()
+            .map(|r| r.cut.span.end)
+            .max()
+            .unwrap_or(head.end);
+        if head.is_empty() || rows.iter().any(|r| r.head != head) {
+            continue;
+        }
+        // The block's `}` follows its last member, past blank and comment lines.
+        let tail = &text[last..];
+        let close = (tail.lines().scan(0, |at, l| {
+            let here = *at;
+            *at += l.len() + 1;
+            Some((here, l.trim()))
+        }))
+        .find(|(_, l)| !l.is_empty() && !l.starts_with("//"));
+        if let Some((at, "}")) = close {
+            let end = last + at + tail[at..].find('}').unwrap_or(0) + 1;
+            out.push(head.start..end);
+        }
+    }
+    out.sort_unstable_by_key(|c| c.start);
+    out
 }
 
 /// What a load reads of a std module it takes as its interface: the module's
@@ -3472,6 +3644,9 @@ struct Interface {
     spells: std::sync::Arc<str>,
     /// The cut functions, as [`Bodies::table`] holds them.
     rows: String,
+    /// A `start end` line per impl block cut whole, as a byte range of the
+    /// module text from its `impl` through its `}` ([`Bodies::deferred`]).
+    deferred: String,
     text: String,
 }
 
@@ -3491,6 +3666,7 @@ impl Interface {
                 .map(|d| in_module(d, key, root_key))
                 .collect()
         };
+        let deferred = deferred_blocks(&program, b, text);
         let mut spells = String::new();
         let state: HashSet<&str> = (program.globals.iter())
             .filter(|g| g.mutable)
@@ -3514,7 +3690,7 @@ impl Interface {
             };
             let mut names: Vec<&str> = Vec::new();
             if let Some(body) = parsed.as_ref().or(f.body.written()) {
-                crate::ast::spelled(body, &mut names);
+                spelled_calling(body, &mut names);
             }
             // The program's callbacks may decide where a call ends a borrow
             // of the state, and a given body keeps its own load's verdict.
@@ -3538,14 +3714,22 @@ impl Interface {
             }
             spells.push('\n');
         }
+        // A top-level function's row and each deferred impl block, in source
+        // order, are cut; each keeps its newlines.
+        let mut cuts: Vec<std::ops::Range<usize>> = (b.rows.iter())
+            .filter(|r| !b.name(r).contains('$'))
+            .map(|r| r.from..r.cut.span.end)
+            .chain(deferred.iter().cloned())
+            .collect();
+        cuts.sort_unstable_by_key(|c| c.start);
         let mut out = String::with_capacity(text.len() / 4);
         let mut from = 0;
         // An impl member's declaration stays, because its impl conforms by it,
         // and the interface's parse skims its body.
-        for r in b.rows.iter().filter(|r| !b.name(r).contains('$')) {
-            out.push_str(&text[from..r.from]);
-            out.extend(text[r.from..r.cut.span.end].chars().filter(|c| *c == '\n'));
-            from = r.cut.span.end;
+        for c in cuts {
+            out.push_str(&text[from..c.start]);
+            out.extend(text[c.clone()].chars().filter(|c| *c == '\n'));
+            from = c.end;
         }
         out.push_str(&text[from..]);
         let out = cut_tests(out).map_err(|d| in_key(vec![d]))?;
@@ -3559,6 +3743,9 @@ impl Interface {
                 .collect(),
             spells: spells.into(),
             rows: b.table.to_string(),
+            deferred: (deferred.iter())
+                .map(|c| format!("{} {}\n", c.start, c.end))
+                .collect(),
             text: out,
         })
     }
@@ -3582,7 +3769,7 @@ impl Interface {
         body.push_str(&self.mentions.0);
         set(&mut body, &self.answers);
         set(&mut body, &self.stateful);
-        for table in [&*self.spells, &self.rows, &self.imports] {
+        for table in [&*self.spells, &self.rows, &self.imports, &self.deferred] {
             body.push_str(&format!("{}\n", table.len()));
             body.push_str(table);
         }
@@ -3631,7 +3818,7 @@ impl Interface {
             rest = tail.get(n..)?;
             Some(table)
         };
-        let (spells, rows, imports) = (table()?, table()?, table()?);
+        let (spells, rows, imports, deferred) = (table()?, table()?, table()?, table()?);
         Some(Interface {
             refs,
             mentions,
@@ -3640,6 +3827,7 @@ impl Interface {
             imports: imports.to_string(),
             spells: spells.into(),
             rows: rows.to_string(),
+            deferred: deferred.to_string(),
             text: rest.to_string(),
         })
     }
@@ -7927,6 +8115,8 @@ struct Keys<'a> {
     /// Each declared type name, and whether every declaration of it is a
     /// record or a sum.
     nominal: HashMap<&'a str, bool>,
+    /// Each variant name, and the sum that declares it; `None` where two do.
+    variants: HashMap<&'a str, Option<&'a str>>,
 }
 
 impl<'a> Keys<'a> {
@@ -7956,6 +8146,12 @@ impl<'a> Keys<'a> {
         for d in decls.chain(crate::prelude::type_decls()) {
             let record = d.is_enum || matches!(d.base, Type::Record(_));
             *keys.nominal.entry(&d.name).or_insert(true) &= record;
+            if let Type::Enum(vs) = &d.base {
+                for v in vs {
+                    let sum = keys.variants.entry(&v.name).or_insert(Some(&d.name));
+                    *sum = sum.filter(|s| *s == d.name);
+                }
+            }
         }
         for (mi, m) in modules.iter().enumerate() {
             let Some(b) = bodies[mi] else { continue };
@@ -7969,6 +8165,19 @@ impl<'a> Keys<'a> {
                         keys.rows.insert((mi, ri), rk);
                         note(&mut first, rk, f);
                     }
+                }
+            }
+        }
+        // A block the interface cut whole keys its rows by their names.
+        for (mi, b) in bodies.iter().enumerate() {
+            let Some(b) = b else { continue };
+            for &ri in b.deferred.iter().flat_map(|(_, at)| at) {
+                let Some((rk, f)) = member(b, &b.rows[ri]) else {
+                    continue;
+                };
+                if keys.nominal.get(rk) != Some(&false) {
+                    keys.rows.insert((mi, ri), rk);
+                    note(&mut first, rk, f);
                 }
             }
         }
@@ -7992,25 +8201,52 @@ impl<'a> Keys<'a> {
         names: &mut Vec<&'f str>,
         pairs: &mut Vec<(String, &'f str)>,
     ) {
-        let Some(b) = f.body.written().filter(|_| !self.contested.is_empty()) else {
+        let Some(b) = f.body.written() else {
             return f.body.spelled(names);
         };
+        let from = names.len();
+        if self.contested.is_empty() {
+            crate::ast::spelled(b, names);
+            return calls_only(b, names, from);
+        }
         crate::ast::spelled_keyed(b, names, &mut |n, recv| {
             if !self.contested.contains(n) {
                 return false;
             }
-            // A literal receiver is the growable array (`checker::growable`).
-            let k = match recv {
-                Expr::Var { name: v, .. } => self.local(f, v),
-                Expr::ArrayLit { .. } => Some(crate::ast::Intrinsic::Array.name().to_string()),
-                _ => None,
-            };
-            let Some(k) = k else {
+            let Some(k) = self.receiver(f, recv) else {
                 return false;
             };
             pairs.push((k, n));
             true
         });
+        calls_only(b, names, from);
+    }
+
+    /// The nominal key of the receiver `recv` in `f` where its syntax decides
+    /// its type: a local ([`Keys::local`]), a literal, a struct literal or a
+    /// variant. A literal array receiver is the growable array, as the
+    /// checker types it.
+    fn receiver(&self, f: &Function, recv: &Expr) -> Option<String> {
+        let variant = |v: &str| Some(Type::Named((*self.variants.get(v)?)?.to_string()));
+        let ty = match recv {
+            Expr::Var { name: v, .. } if binds(f, v) => return self.local(f, v),
+            Expr::Var { name: v, .. } => variant(v)?,
+            Expr::Call {
+                name,
+                form: CallForm::Plain,
+                ..
+            } => variant(name)?,
+            Expr::Int(..) => Type::Int,
+            Expr::Bool(..) => Type::Bool,
+            Expr::Str(..) => Type::Str,
+            Expr::StructLit { name, .. } => Type::Named(name.clone()),
+            Expr::ArrayLit { .. } => Type::array(Type::Param("_".to_string())),
+            Expr::MapLit { .. } => {
+                Type::map(Type::Param("_".to_string()), Type::Param("_".to_string()))
+            }
+            _ => return None,
+        };
+        self.key(&ty)
     }
 
     /// The impl key of `ty` where it is nominal.
@@ -8048,6 +8284,15 @@ impl<'a> Keys<'a> {
         });
         key.flatten()
     }
+}
+
+/// Whether a parameter or a `let` of `f` binds `v`.
+fn binds(f: &Function, v: &str) -> bool {
+    let mut bound = f.params.iter().any(|p| p.name == v);
+    if let Some(b) = f.body.written().filter(|_| !bound) {
+        crate::ast::each_binding_of(b, v, &mut |_, _| bound = true);
+    }
+    bound
 }
 
 /// Parses the declaration and the cut body ([`Parsed::bodies`]) of each
@@ -8114,7 +8359,7 @@ fn parse_reached(
     // A test or bench body may call a gen fn, which then runs.
     let mut tested: Vec<&str> = Vec::new();
     for t in (modules.iter()).flat_map(|m| m.program.tests.iter().chain(&m.program.benches)) {
-        crate::ast::spelled(&t.body, &mut tested);
+        spelled_calling(&t.body, &mut tested);
     }
     let gives = gives_unrun(opts) && {
         let fns = modules.iter().flat_map(|m| &m.program.functions);
@@ -8252,7 +8497,7 @@ fn parse_reached(
             let panics = panic_locals(&m.program);
             crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
             let mut names: Vec<&str> = Vec::new();
-            crate::ast::spelled(&body, &mut names);
+            spelled_calling(&body, &mut names);
             for n in names {
                 reach(n, &mut waiting, &mut work);
             }
@@ -8275,6 +8520,8 @@ fn parse_reached(
         .chain(generators.iter().map(String::as_str))
         .collect();
     clause_names.sort_unstable();
+    // The rows the walk reached, before the declared-only ones join below.
+    let reached = taken.clone();
     let (waiting, at) = waiting;
     let left = (waiting.into_values().flat_map(|r| at[r].iter().copied())).filter(|&(mi, ri)| {
         if !taken.insert((mi, ri)) {
@@ -8312,6 +8559,37 @@ fn parse_reached(
             }
         }
         place(&mut m.program.functions, fns);
+    }
+    // An impl block the interface cut whole joins its module where the root
+    // reaches its protocol: the walk reached a member's row, or a bound names
+    // the protocol. A joined block's members may name another bound.
+    let mut blocks: Vec<(usize, &str, &[usize])> = (bodies.iter().enumerate())
+        .filter_map(|(mi, b)| Some((mi, (*b)?)))
+        .flat_map(|(mi, b)| (b.deferred.iter()).map(move |(p, at)| (mi, p.as_str(), &at[..])))
+        .collect();
+    while !blocks.is_empty() {
+        let fns = (modules.iter().map(|m| &m.program)).flat_map(|p| {
+            (p.functions.iter()).chain(p.impls.iter().flat_map(|i| i.methods.iter()))
+        });
+        let impls = modules.iter().flat_map(|m| m.program.impls.iter());
+        let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
+            .chain(impls.map(|i| &i.type_bounds))
+            .flat_map(|b| b.values().flatten().map(String::as_str))
+            .collect();
+        let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
+            named.contains(p) || at.iter().any(|&ri| reached.contains(&(*mi, ri)))
+        });
+        blocks = rest;
+        if now.is_empty() {
+            break;
+        }
+        for (mi, _, at) in now {
+            let b = bodies[mi].expect("a deferred block's module has rows");
+            let im = b.impl_block(at, &modules[mi].key)?;
+            let impls = &mut modules[mi].program.impls;
+            let i = impls.partition_point(|j| (j.line, j.col) < (im.line, im.col));
+            impls.insert(i, im);
+        }
     }
     for (m, c) in modules.iter_mut().zip(closed) {
         m.unclosed = matches!(c, Some(None)) && !gen_cache_off();
