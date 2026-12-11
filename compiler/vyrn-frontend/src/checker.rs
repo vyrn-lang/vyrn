@@ -480,6 +480,20 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
     }
 }
 
+/// `f`'s `self`, where it takes one, and its other parameters.
+fn self_split(f: &Function) -> (Option<&Param>, &[Param]) {
+    let first = f.params.first().filter(|p| p.name == "self");
+    (first, &f.params[usize::from(first.is_some())..])
+}
+
+/// The type parameter `ty` is or applies: `T`, or `F` of `F<A>`.
+fn param_head(ty: &Type) -> Option<&String> {
+    match ty {
+        Type::Param(t) | Type::App(Head::Param(t), _) => Some(t),
+        _ => None,
+    }
+}
+
 /// An impl head as written (`impl<T> Show for Option<T>`), for the overlap
 /// diagnostic.
 fn render_impl_head(imp: &crate::ast::ImplBlock) -> Hole {
@@ -507,7 +521,7 @@ fn render_impl_head(imp: &crate::ast::ImplBlock) -> Hole {
 /// agree, and no parameter names, which a `MethodSig` does not have.
 fn render_method_sig(
     name: &str,
-    recv: Capability,
+    recv: Option<(Capability, Option<Type>)>,
     params: &[Type],
     caps: &[Capability],
     ret: &Type,
@@ -517,11 +531,21 @@ fn render_method_sig(
         Capability::Modify => "modify ",
         Capability::Consume => "consume ",
     };
-    let mut parts = vec![Hole::Text(format!("fn {name}({}self", word(recv)))];
+    let mut parts = vec![Hole::Text(format!("fn {name}("))];
+    let mut sep = "";
+    if let Some((cap, ty)) = recv {
+        parts.push(Hole::Text(format!("{}self", word(cap))));
+        if let Some(t) = ty {
+            parts.push(Hole::Text(": ".to_string()));
+            parts.push(Hole::Type(t));
+        }
+        sep = ", ";
+    }
     for (i, t) in params.iter().enumerate() {
         let c = caps.get(i).copied().unwrap_or(Capability::Read);
-        parts.push(Hole::Text(format!(", {}", word(c))));
+        parts.push(Hole::Text(format!("{sep}{}", word(c))));
         parts.push(Hole::Type(t.clone()));
+        sep = ", ";
     }
     parts.push(Hole::Text(") -> ".to_string()));
     parts.push(Hole::Type(ret.clone()));
@@ -824,6 +848,26 @@ fn check_accum_inner(
         // A bounded generic types `x.area()` from the protocol's signature, so
         // the impl must agree with it.
         if let Some(p) = decl {
+            // A constructor protocol's impl names its constructor with one
+            // hole, `impl Mappable for Option<_>`; its members' `Self<..>`
+            // applies it.
+            let ctor = match p.is_ctor() {
+                false => None,
+                true => match (Ctor::of_head(&imp.ty), crate::types::holes(&imp.ty)) {
+                    (Some(c), 1) => Some(c),
+                    (_, holes) => {
+                        let (protocol, ty) = (&imp.protocol, &imp.ty);
+                        let at = imp.head_span();
+                        out.push(match (holes, ty) {
+                            (0, Type::Named(_)) => {
+                                cerr_at!(imp.line, at, CtorBareImpl, protocol, ty)
+                            }
+                            _ => cerr_at!(imp.line, at, CtorImplHoles, protocol, ty),
+                        });
+                        None
+                    }
+                },
+            };
             // A position naming an associated type is not compared: the impl's
             // methods hold the substituted binding, and `ImplBlock::assoc`
             // keeps only the names, so nothing here can prove them equal.
@@ -832,48 +876,89 @@ fn check_accum_inner(
             let opaque = |t: &Type| {
                 mentions_param(t, |n| p.assoc.iter().any(|a| a == n)) || type_mentions_self(t)
             };
-            for sig in &p.methods {
+            let refused_ctor = p.is_ctor() && ctor.is_none();
+            for sig in p.methods.iter().filter(|_| !refused_ctor) {
                 let want = || {
-                    render_method_sig(&sig.name, sig.recv, &sig.params, &sig.param_caps, &sig.ret)
+                    let recv = sig.recv.as_ref().map(|r| (r.cap, r.ty.clone()));
+                    render_method_sig(&sig.name, recv, &sig.params, &sig.param_caps, &sig.ret)
+                };
+                // The member as the impl's `f` must state it: `Self<..>`
+                // applies the impl's constructor, and the member's own type
+                // parameters are `f`'s, in order. The receiver's type is the
+                // impl's head where the protocol writes a bare `self`.
+                let bound = |f: &crate::ast::Function| {
+                    // `B.SIZE` trails as a constant of its own ([`crate::ctor`]).
+                    let own: Vec<&TypeParam> = (f.type_params.iter().skip(imp.type_params.len()))
+                        .filter(|tp| !tp.name.contains('.'))
+                        .collect();
+                    let mut subst: HashMap<String, Bound> = (sig.type_params.iter().zip(&own))
+                        .map(|(w, g)| (w.name.clone(), g.bound()))
+                        .collect();
+                    if let Some(c) = &ctor {
+                        subst.insert(SELF.to_string(), Bound::Ctor(c.clone()));
+                    }
+                    let sub = |t: &Type| crate::types::substitute(t, &subst);
+                    let recv = (sig.recv.as_ref()).map(|r| (r.cap, r.ty.as_ref().map(sub)));
+                    let params: Vec<Type> = sig.params.iter().map(sub).collect();
+                    (
+                        own.len() == sig.type_params.len(),
+                        recv,
+                        params,
+                        sub(&sig.ret),
+                    )
                 };
                 // Whether a provided method or projection agrees with the
-                // declaration. The receiver's type is the impl's head and is
+                // declaration. A bare `self`'s type is the impl's head and is
                 // skipped; its capability is compared, or a `modify self` impl
                 // would mutate through a `self` borrow.
-                let recv_of = |f: &crate::ast::Function| {
-                    f.params.first().map_or(Capability::Read, |p| p.capability)
-                };
                 let agrees = |f: &crate::ast::Function| {
-                    let got = f.params.iter().skip(1);
-                    got.len() == sig.params.len()
-                        && (sig.ret == f.ret || opaque(&sig.ret))
-                        && recv_of(f) == sig.recv
-                        && std::iter::zip(got, std::iter::zip(&sig.params, &sig.param_caps))
-                            .all(|(g, (w, c))| g.capability == *c && (*w == g.ty || opaque(w)))
+                    let (arity, recv, params, ret) = bound(f);
+                    let (own, got) = self_split(f);
+                    let recv_agrees = match (recv, own) {
+                        (Some((_, Some(w))), Some(g)) => w == g.ty,
+                        (Some((_, None)), Some(_)) | (None, None) => true,
+                        _ => false,
+                    };
+                    arity
+                        && recv_agrees
+                        && got.len() == params.len()
+                        && (ret == f.ret || opaque(&sig.ret))
+                        && std::iter::zip(got, &params).all(|(g, w)| *w == g.ty || opaque(w))
+                };
+                // A generic body is judged per instance, so an impl may demand
+                // less than its protocol. A projection's receiver capability is
+                // its result's, and the drop's call of `release` hands `self`
+                // over, so those two match exactly.
+                let exact = sig.result_cap.is_some() || imp.protocol == Role::Owned.name();
+                let demands_more = |f: &crate::ast::Function| {
+                    let got = f.params.iter().map(|p| p.capability);
+                    std::iter::zip(got, sig.caps()).any(|(g, w)| if exact { g != w } else { g > w })
                 };
                 // How a disagreeing member reads, and the declaration as this
                 // impl binds it: a position naming an associated type reads
                 // the impl's type there.
                 let rendered = |f: &crate::ast::Function| {
-                    let got: Vec<Type> = f.params.iter().skip(1).map(|p| p.ty.clone()).collect();
-                    let got_caps: Vec<Capability> =
-                        f.params.iter().skip(1).map(|p| p.capability).collect();
-                    let bound = |w: &Type, g: Option<&Type>| match g {
+                    let (own, rest) = self_split(f);
+                    let got: Vec<Type> = rest.iter().map(|p| p.ty.clone()).collect();
+                    let got_caps: Vec<Capability> = rest.iter().map(|p| p.capability).collect();
+                    let (_, recv, params, ret) = bound(f);
+                    let opened = |w: &Type, b: Type, g: Option<&Type>| match g {
                         Some(g) if opaque(w) => g.clone(),
-                        _ => w.clone(),
+                        _ => b,
                     };
-                    let params: Vec<Type> = (sig.params.iter().enumerate())
-                        .map(|(i, w)| bound(w, got.get(i)))
+                    let params: Vec<Type> = (sig.params.iter().zip(params).enumerate())
+                        .map(|(i, (w, b))| opened(w, b, got.get(i)))
                         .collect();
                     let want = render_method_sig(
                         &sig.name,
-                        sig.recv,
+                        recv,
                         &params,
                         &sig.param_caps,
-                        &bound(&sig.ret, Some(&f.ret)),
+                        &opened(&sig.ret, ret, Some(&f.ret)),
                     );
+                    let own = own.map(|p| (p.capability, ctor.as_ref().map(|_| p.ty.clone())));
                     (
-                        render_method_sig(&f.name, recv_of(f), &got, &got_caps, &f.ret),
+                        render_method_sig(&f.name, own, &got, &got_caps, &f.ret),
                         want,
                     )
                 };
@@ -889,7 +974,7 @@ fn check_accum_inner(
                         ));
                         continue;
                     };
-                    if !agrees(f) {
+                    if !agrees(f) || demands_more(f) {
                         let (got, want) = rendered(f);
                         out.push(cerr_at!(
                             f.line,
@@ -914,7 +999,7 @@ fn check_accum_inner(
                     ));
                     continue;
                 };
-                if !agrees(f) {
+                if !agrees(f) || (exact && demands_more(f)) {
                     let (got, want) = rendered(f);
                     out.push(cerr_at!(
                         f.line,
@@ -924,6 +1009,15 @@ fn check_accum_inner(
                         protocol = imp.protocol,
                         want,
                         got
+                    ));
+                } else if demands_more(f) {
+                    out.push(cerr_at!(
+                        f.line,
+                        f.name_span(),
+                        ImplDemandsMore,
+                        head = render_impl_head(imp),
+                        protocol = imp.protocol,
+                        member = f.name
                     ));
                 }
             }
@@ -955,14 +1049,10 @@ fn check_accum_inner(
                         m.name, imp.ty, m.name
                     ),
                 };
-                let got: Vec<Type> = m.params.iter().skip(1).map(|p| p.ty.clone()).collect();
-                let got_caps: Vec<Capability> =
-                    m.params.iter().skip(1).map(|p| p.capability).collect();
-                let recv = m
-                    .params
-                    .first()
-                    .map(|p| p.capability)
-                    .unwrap_or(Capability::Read);
+                let (own, rest) = self_split(m);
+                let got: Vec<Type> = rest.iter().map(|p| p.ty.clone()).collect();
+                let got_caps: Vec<Capability> = rest.iter().map(|p| p.capability).collect();
+                let recv = own.map(|p| (p.capability, None));
                 out.push(cerr_at!(
                     m.line,
                     m.name_span(),
@@ -1688,7 +1778,7 @@ pub struct Recorded {
     /// parameter goes by its renamed-apart name (`T'n`,
     /// [`crate::ast::written_param`]), as the subtree's types name it, so a
     /// caller's `T` stays apart from the callee's.
-    pub node_substs: HashMap<NodeId, (String, Vec<(String, Arg)>)>,
+    pub node_substs: HashMap<NodeId, (String, Vec<(String, Bound)>)>,
     /// A declared call whose arity, type-argument count or argument the typed
     /// judgment refuses, keyed by the [`Expr::Call`] node.
     pub calls: HashMap<NodeId, CallDecl>,
@@ -1949,12 +2039,16 @@ struct Checker<'a> {
     /// The substitution the innermost generic call just solved, for the
     /// [`Checker::expr`] wrapper that knows the call node's address. A nested
     /// call consumes and clears it before its caller writes one.
-    pending_subst: RefCell<Option<(String, Vec<(String, Arg)>)>>,
+    pending_subst: RefCell<Option<(String, Vec<(String, Bound)>)>>,
     /// The declaration of the call [`Checker::check_declared_call`] just typed
     /// `Err`, for the same wrapper.
     pending_call: RefCell<Option<CallDecl>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation.
     fresh: std::cell::Cell<u32>,
+    /// The bounds of each renamed-apart constructor parameter of a call:
+    /// inference takes an argument's hole from the impl of one of them.
+    /// Fresh names are never reused, so an entry is never stale.
+    ctor_bounds: RefCell<HashMap<String, Vec<String>>>,
     /// The per-body reuse, on the loading thread's checker when the host
     /// rechecks per function ([`Cx::record_reads`]).
     recheck: Option<recheck::Session<'a>>,
@@ -1986,6 +2080,10 @@ struct Frame {
     /// The const parameters in scope: the function's, or a type
     /// declaration's while [`Checker::check_type_decl`] reads its body.
     consts: Vec<TypeParam>,
+    /// The constructor parameters in scope, `F` of `F<_>`: the function's,
+    /// or a protocol member's and `Self` while
+    /// [`Checker::check_protocol_decl`] reads its signature.
+    ctors: Vec<String>,
 }
 
 impl Frame {
@@ -2001,6 +2099,7 @@ impl Frame {
                 .map(|p| p.name.clone())
                 .collect(),
             consts: consts_of(&f.type_params),
+            ctors: ctors_of(&f.type_params).collect(),
         }
     }
 }
@@ -2015,8 +2114,15 @@ fn kind_text(tp: &TypeParam) -> String {
 
 /// The const parameters of `type_params`.
 fn consts_of(type_params: &[TypeParam]) -> Vec<TypeParam> {
-    let consts = (type_params.iter()).filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Value(_)));
+    let consts = (type_params.iter())
+        .filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor | Kind::Value(_)));
     consts.cloned().collect()
+}
+
+/// The constructor parameters of `type_params`, by name.
+fn ctors_of(type_params: &[TypeParam]) -> impl Iterator<Item = String> + '_ {
+    let ctors = type_params.iter().filter(|tp| tp.kind == Kind::Ctor);
+    ctors.map(|tp| tp.name.clone())
 }
 
 impl<'a> std::ops::Deref for Checker<'a> {
@@ -2148,6 +2254,7 @@ impl<'a> Checker<'a> {
             pending_subst: Default::default(),
             pending_call: Default::default(),
             fresh: Default::default(),
+            ctor_bounds: Default::default(),
             recheck: None,
         }
     }
@@ -2158,8 +2265,8 @@ impl<'a> Checker<'a> {
 
     /// Hands the solved type arguments to the [`Checker::expr`] wrapper,
     /// keyed by the names [`Checker::rename_apart`] gave them in `pairs`.
-    fn note_subst(&self, name: &str, subst: &HashMap<String, Arg>, pairs: &[(String, String)]) {
-        let args: Vec<(String, Arg)> = (pairs.iter())
+    fn note_subst(&self, name: &str, subst: &HashMap<String, Bound>, pairs: &[(String, String)]) {
+        let args: Vec<(String, Bound)> = (pairs.iter())
             .filter_map(|(_, f)| subst.get(f).map(|t| (f.clone(), t.clone())))
             .collect();
         *self.pending_subst.borrow_mut() = Some((name.to_string(), args));
@@ -2174,7 +2281,7 @@ impl<'a> Checker<'a> {
     fn rename_apart(
         &self,
         type_params: &[TypeParam],
-    ) -> (HashMap<String, Arg>, Vec<(String, String)>) {
+    ) -> (HashMap<String, Bound>, Vec<(String, String)>) {
         let n = self.fresh.get();
         self.fresh.set(n + 1);
         let pairs: Vec<(String, String)> = (type_params.iter())
@@ -2183,8 +2290,9 @@ impl<'a> Checker<'a> {
         let ren = (type_params.iter().zip(&pairs))
             .map(|(tp, (p, f))| {
                 let fresh = match tp.kind {
-                    Kind::Type => Arg::Type(Type::Param(f.clone())),
-                    _ => Arg::Const(Norm::param(f.clone())),
+                    Kind::Type => Bound::Type(Type::Param(f.clone())),
+                    Kind::Ctor => Bound::Ctor(Ctor::param(f.clone())),
+                    _ => Bound::Const(Norm::param(f.clone())),
                 };
                 (p.clone(), fresh)
             })
@@ -2195,9 +2303,9 @@ impl<'a> Checker<'a> {
     /// `subst`, solved under [`Checker::rename_apart`]'s `pairs`, keyed by
     /// the written parameters again.
     fn solved_as_written(
-        subst: &HashMap<String, Arg>,
+        subst: &HashMap<String, Bound>,
         pairs: &[(String, String)],
-    ) -> HashMap<String, Arg> {
+    ) -> HashMap<String, Bound> {
         (pairs.iter())
             .filter_map(|(tp, f)| Some((tp.clone(), subst.get(f)?.clone())))
             .collect()
@@ -2401,7 +2509,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
         line: usize,
-    ) -> Result<HashMap<String, Arg>, Diagnostic> {
+    ) -> Result<HashMap<String, Bound>, Diagnostic> {
         if args.len() - 1 != f.params.len() - 1 {
             return Err(cerr!(
                 line,
@@ -2411,7 +2519,7 @@ impl<'a> Checker<'a> {
                 got = args.len() - 1
             ));
         }
-        let mut subst: HashMap<String, Arg> = HashMap::new();
+        let mut subst: HashMap<String, Bound> = HashMap::new();
         self.unify(&imp.ty, recv, &mut subst, line)?;
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
@@ -2561,11 +2669,12 @@ impl<'a> Checker<'a> {
     /// current function's own. An open parameter in an expectation says
     /// nothing, so the value decides: `Deque { front: [2, 1] }` passes
     /// `Array<T>` down with `T` unsolved.
-    fn mentions_open_param(&self, arg: &Arg) -> bool {
-        match arg {
-            Arg::Type(ty) => !self.open_params(ty).is_empty(),
-            Arg::Const(n) => self.open_const(n),
-            Arg::Bool(_) | Arg::Variant(..) => false,
+    fn mentions_open_param(&self, b: &Bound) -> bool {
+        match b {
+            Bound::Type(ty) => !self.open_params(ty).is_empty(),
+            Bound::Const(n) => self.open_const(n),
+            Bound::Ctor(c) => !self.open_params(&c.apply(Vec::new())).is_empty(),
+            Bound::Bool(_) | Bound::Variant(..) => false,
         }
     }
 
@@ -2595,7 +2704,10 @@ impl<'a> Checker<'a> {
         };
         walk_type(ty, &mut |t| match t {
             Type::Param(n) => note(n),
-            Type::App(_, args) => {
+            Type::App(head, args) => {
+                if let Head::Param(n) = head {
+                    note(n);
+                }
                 for a in args {
                     if let Arg::Const(c) = a {
                         c.each_param(&mut note);
@@ -2813,9 +2925,32 @@ impl<'a> Checker<'a> {
                 return Ok(());
             }
             // `Self` parses as an ordinary name and is not a type. Refused here,
-            // so the diagnostic lands on the protocol, not on each impl.
-            Type::Named(n) if n == "Self" && self.decl("Self").is_none() => {
-                return Err(cerr!(line, SelfNotType))
+            // so the diagnostic lands on the protocol, not on each impl. A
+            // constructor protocol's `Self` takes one argument.
+            Type::Named(n) if n == SELF && self.decl(SELF).is_none() => {
+                return Err(match self.is_ctor(SELF) {
+                    true => cerr!(line, CtorArity, tp = SELF),
+                    false => cerr!(line, SelfNotType),
+                });
+            }
+            Type::Param(n) if self.is_ctor(n) => {
+                return Err(cerr!(line, CtorArity, tp = crate::ast::written_param(n)));
+            }
+            Type::App(Head::Param(n), args) => {
+                let name = crate::ast::written_param(n);
+                if !self.is_ctor(n) {
+                    let got = args.len();
+                    return Err(cerr!(line, TypeArity, name, want = 0usize, got));
+                }
+                if args.len() != 1 {
+                    return Err(cerr!(line, CtorArity, tp = name));
+                }
+                for a in args {
+                    match a {
+                        Arg::Type(t) => self.ensure_type_exists(t, line)?,
+                        _ => return Err(cerr!(line, CtorArity, tp = name)),
+                    }
+                }
             }
             Type::Named(n) => match self.decl(n) {
                 None => return Err(cerr!(line, UnknownType, n)),
@@ -2858,7 +2993,8 @@ impl<'a> Checker<'a> {
                 let hashable = Role::Hashable.name();
                 match crate::types::resolve(key, self) {
                     t if crate::prelude::built_in(hashable, &t) => {}
-                    Type::Param(p) if self.param_has_bound(&p, hashable) => {}
+                    Type::Param(p) | Type::App(Head::Param(p), _)
+                        if self.param_has_bound(&p, hashable) => {}
                     shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
                         self.check_key_shape(key, &shape, line)?;
                         if self
@@ -2960,17 +3096,51 @@ impl<'a> Checker<'a> {
     /// associated type arrives as a [`Type::Param`], which is admitted.
     fn check_protocol_decl(&self, p: &ProtocolDecl) -> Vec<Diagnostic> {
         let mut errs = Vec::new();
+        let ctor = p.is_ctor();
         for m in &p.methods {
-            for t in m.params.iter().chain(std::iter::once(&m.ret)) {
+            let ctors = (ctor.then(|| SELF.to_string()).into_iter())
+                .chain(ctors_of(&m.type_params))
+                .collect();
+            let outer = std::mem::replace(&mut self.frame.borrow_mut().ctors, ctors);
+            // A constructor protocol's member takes `self: Self<..>` or no
+            // receiver, so every impl names its constructor once.
+            let mixed = match &m.recv {
+                Some(r) => ctor != matches!(&r.ty, Some(Type::App(Head::Param(n), _)) if n == SELF),
+                None => false,
+            };
+            if mixed {
+                let (protocol, name) = (&p.name, &m.name);
+                errs.push(cerr!(m.line, CtorMixedProtocol, protocol, name));
+            }
+            if let Err(e) = self.check_ctor_bounds(&m.type_params, &m.type_bounds, m.line) {
+                errs.push(e);
+            }
+            for t in m.types() {
                 if let Err(e) = self.ensure_type_exists(t, m.line) {
                     errs.push(e);
                 }
             }
+            self.frame.borrow_mut().ctors = outer;
             if m.clause.is_some() {
                 errs.push(cerr!(m.line, ProtocolClause));
             }
         }
         errs
+    }
+
+    /// Refuses a constructor parameter with no bound: the bound's impl
+    /// says which argument of a value's constructor is the hole.
+    fn check_ctor_bounds(
+        &self,
+        tps: &[TypeParam],
+        bounds: &HashMap<String, Vec<String>>,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let bare = |tp: &&TypeParam| !bounds.contains_key(&tp.name);
+        match tps.iter().filter(|tp| tp.kind == Kind::Ctor).find(bare) {
+            Some(tp) => Err(cerr!(line, CtorUnbounded, tp = tp.name)),
+            None => Ok(()),
+        }
     }
 
     /// Returns every problem in a contract's members: an unknown
@@ -3160,6 +3330,11 @@ impl<'a> Checker<'a> {
     }
 
     /// The kind of `name` when it is a const parameter in scope.
+    /// Whether `name` is a constructor parameter in scope.
+    fn is_ctor(&self, name: &str) -> bool {
+        self.frame.borrow().ctors.iter().any(|c| c == name)
+    }
+
     fn const_kind(&self, name: &str) -> Option<Kind> {
         let frame = self.frame.borrow();
         frame
@@ -3457,6 +3632,17 @@ impl<'a> Checker<'a> {
         (frame.bounds.get(t)).is_some_and(|bs| bs.iter().any(|b| crate::prelude::grants(b, bound)))
     }
 
+    /// Whether the constructor `c` implements the constructor protocol
+    /// `bound`: by an impl of its head, or by a bound of the constructor
+    /// parameter it is.
+    fn ctor_satisfies(&self, c: &Ctor, bound: &str) -> bool {
+        match &c.head {
+            Head::Param(f) => self.param_has_bound(f, bound),
+            h => crate::types::type_key(&Type::App(h.clone(), Vec::new()))
+                .is_some_and(|k| self.implements(bound, &k)),
+        }
+    }
+
     /// Whether a type satisfies a bound.
     fn type_satisfies(&self, ty: &Type, bound: &str) -> bool {
         let base = self.base(ty);
@@ -3659,6 +3845,7 @@ impl<'a> Checker<'a> {
         self.enter(Frame::of(f, self.host));
         let r = (|| -> Result<(), Diagnostic> {
             self.check_type_params(&f.name, &f.type_params, f.line)?;
+            self.check_ctor_bounds(&f.type_params, &f.type_bounds, f.line)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
@@ -5060,7 +5247,7 @@ impl<'a> Checker<'a> {
             return self.judged();
         };
         let mut provided = std::collections::HashSet::new();
-        let mut subst: HashMap<String, Arg> = HashMap::new();
+        let mut subst: HashMap<String, Bound> = HashMap::new();
         // The record's parameters are renamed apart from the enclosing
         // function's, as a callee's are ([`Checker::check_declared_call`]).
         let (ren, pairs) = self.rename_apart(decl.map_or(&[][..], |d| &d.type_params));
@@ -5071,7 +5258,7 @@ impl<'a> Checker<'a> {
                 let params = decl.map_or(&[][..], |d| &d.type_params);
                 let mine = Type::App(
                     Head::Decl(name.to_string()),
-                    params.iter().map(|tp| ren[&tp.name].clone()).collect(),
+                    params.iter().map(|tp| ren[&tp.name].of_param()).collect(),
                 );
                 let _ = self.unify(&mine, want, &mut subst, line);
                 // Keep only what the expectation settles: `T = T` from an
@@ -5138,7 +5325,7 @@ impl<'a> Checker<'a> {
             }
         }
         let args: Vec<Arg> = (decl.type_params.iter())
-            .map(|tp| solved[&tp.name].clone())
+            .map(|tp| solved[&tp.name].of_param())
             .collect();
         // A field typed before `T` was solved recorded `Array<T>`; the
         // substitution lets the record's reader replace it.
@@ -5848,6 +6035,17 @@ impl<'a> Checker<'a> {
                 fn_ret,
             );
         }
+        if let CallForm::Static(f) = form {
+            if !self.is_ctor(f) {
+                let callee = self.type_static(f, name, line)?;
+                if let Some(r) = &mut self.acc.borrow_mut().record {
+                    r.owned.insert(node, callee.clone());
+                }
+                let call = (args, false);
+                return self.call_declared(&callee, call, written, line, scope, expected, fn_ret);
+            }
+            return self.static_call(f, name, args, scope, expected, fn_ret, line);
+        }
         let dot = form.has_receiver();
         // A call resolves to the nearest binding in scope, before the builtins
         // and the declared functions: a binding of function type (parameter,
@@ -6002,6 +6200,92 @@ impl<'a> Checker<'a> {
                 })
     }
 
+    /// The impl member `ty.name(..)` calls: the static member `name` of the
+    /// one impl of `ty` that supplies it. Refused where none does, or two.
+    fn type_static(&self, ty: &str, name: &str, line: usize) -> Result<String, Diagnostic> {
+        let named = Type::Named(ty.to_string());
+        let key = crate::types::type_key(&named).unwrap_or_default();
+        let mut hits = self.impls.statics(&key, name);
+        match (hits.next(), hits.next()) {
+            (Some(i), None) => Ok(crate::types::impl_method_name(&i.protocol, &key, name)),
+            (Some(a), Some(b)) => {
+                let (first, second) = (&a.protocol, &b.protocol);
+                Err(cerr!(line, StaticAmbiguous, ty, name, first, second))
+            }
+            (None, _) => {
+                let module = (self
+                    .home_of(&named)
+                    .and_then(|(_, m)| m.map(str::to_string)))
+                .unwrap_or_else(|| self.spellings.root.clone());
+                Err(cerr!(line, TypeLacksFunction, ty, name, module))
+            }
+        }
+    }
+
+    /// Types `f.name(args)`, a call of the static member `name` of the
+    /// constructor parameter `f`'s bound. Refused where no bound of `f`
+    /// declares one.
+    #[allow(clippy::too_many_arguments)]
+    fn static_call(
+        &self,
+        f: &str,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, Diagnostic> {
+        let mut found = (self.protocol_methods.get(name).into_iter())
+            .filter(|(p, sig)| sig.recv.is_none() && self.param_has_bound(f, p));
+        let Some((proto, sig)) = found.next() else {
+            let bound = (self.frame.borrow().bounds.get(f))
+                .and_then(|bs| bs.first().cloned())
+                .unwrap_or_default();
+            return Err(cerr!(line, ProtocolLacksMethod, protocol = bound, name));
+        };
+        if let Some((other, _)) = found.next() {
+            let recv = f;
+            let protocols = format!("{proto}, {other}");
+            return Err(cerr!(
+                line,
+                AmbiguousBound,
+                name,
+                protocols,
+                recv,
+                first = proto
+            ));
+        }
+        let selfed = HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(f.to_string())))]);
+        let sub = |ty: &Type| crate::types::substitute(ty, &selfed);
+        let params: Vec<Type> = sig.params.iter().map(sub).collect();
+        let ret = sub(&sig.ret);
+        let caps = sig.caps();
+        let every = (self.impls.iter())
+            .filter(|i| i.protocol == proto)
+            .filter_map(|i| crate::types::type_key(&i.ty))
+            .map(|key| crate::types::impl_method_name(proto, &key, name));
+        self.dispatch(every);
+        self.check_declared_call(
+            &DeclaredCall {
+                key: name,
+                shown: name,
+                params: &params,
+                ret: &ret,
+                type_params: Some(&sig.type_params).filter(|tps| !tps.is_empty()),
+                caps: Some(&caps),
+                bounds: Some(&sig.type_bounds),
+                recv: None,
+                written: &[],
+            },
+            args,
+            scope,
+            expected,
+            fn_ret,
+            line,
+        )
+    }
+
     /// Types the method call `recv.name(..)`, `args[0]` the receiver, by
     /// dispatch on the receiver's type among the protocols that declare
     /// `name`: only `via` where the call names it (`recv::P.name(..)`). A
@@ -6053,12 +6337,10 @@ impl<'a> Checker<'a> {
                 .collect();
             match matching.len() {
                 1 => matching[0].clone(),
-                // A `Type::Param` has no impl-table key, so its bound picks
-                // the protocol, whichever candidate comes first.
-                0 if matches!(&recv, Type::Param(_)) => {
-                    let Type::Param(t) = &recv else {
-                        unreachable!("guarded by the match arm above")
-                    };
+                // A parameter has no impl-table key, so its bound picks the
+                // protocol, whichever candidate comes first.
+                0 if param_head(&recv).is_some() => {
+                    let t = param_head(&recv).expect("guarded by the match arm above");
                     let bounded: Vec<_> = candidates
                         .iter()
                         .filter(|(p, _)| self.param_has_bound(t, p))
@@ -6099,17 +6381,20 @@ impl<'a> Checker<'a> {
                 }
             }
         };
-        if let Type::Param(t) = &recv {
+        if let Some(t) = param_head(&recv) {
             if self.param_has_bound(t, &proto) {
                 // No impl is selected, so an associated type has nothing to
                 // resolve against and Vyrn has no `T::Output` spelling.
                 // Refused by name; typed as the bare parameter it would
                 // reach codegen as `void`.
                 let mut assoc = None;
+                let own = |a: &String| sig.type_params.iter().any(|tp| tp.name == *a);
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
                     walk_type(ty, &mut |t| {
                         if let Type::Param(a) = t {
-                            assoc.get_or_insert_with(|| a.clone());
+                            if !own(a) {
+                                assoc.get_or_insert_with(|| a.clone());
+                            }
                         }
                     });
                 }
@@ -6117,11 +6402,17 @@ impl<'a> Checker<'a> {
                     return Err(cerr!(line, BoundAssociatedType, name, proto, a, t));
                 }
                 // The protocol member is the declaration (conformance made
-                // the impls agree with it), capabilities included.
-                let mut params = vec![recv.clone()];
-                params.extend(sig.params.iter().cloned());
-                let mut caps = vec![sig.recv];
-                caps.extend(sig.param_caps.iter().copied());
+                // the impls agree with it), capabilities included. `Self<..>`
+                // applies the receiver's constructor parameter.
+                let selfed: HashMap<String, Bound> =
+                    HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(t.clone())))]);
+                let sub = |ty: &Type| crate::types::substitute(ty, &selfed);
+                let recv_ty = (sig.recv.as_ref()).and_then(|r| r.ty.as_ref());
+                let mut params = vec![recv_ty.map_or_else(|| recv.clone(), sub)];
+                params.extend(sig.params.iter().map(sub));
+                let ret = sub(&sig.ret);
+                let caps = sig.caps();
+                let tps = Some(&sig.type_params).filter(|tps| !tps.is_empty());
                 let every = (self.impls.iter())
                     .filter(|i| i.protocol == proto)
                     .filter_map(|i| crate::types::type_key(&i.ty))
@@ -6132,10 +6423,10 @@ impl<'a> Checker<'a> {
                         key: name,
                         shown: name,
                         params: &params,
-                        ret: &sig.ret,
-                        type_params: None,
+                        ret: &ret,
+                        type_params: tps,
                         caps: Some(&caps),
-                        bounds: None,
+                        bounds: Some(&sig.type_bounds),
                         recv: Some(&recv),
                         written: &[],
                     },
@@ -6157,7 +6448,7 @@ impl<'a> Checker<'a> {
                     params: std::slice::from_ref(&recv),
                     ret: &sig.ret,
                     type_params: None,
-                    caps: Some(&vec![sig.recv]),
+                    caps: Some(&vec![sig.recv_cap()]),
                     bounds: None,
                     recv: Some(&recv),
                     written: &[],
@@ -6340,7 +6631,7 @@ impl<'a> Checker<'a> {
                 if self.recording() {
                     let (_, pairs) = self.rename_apart(&self.functions[d.index()].type_params);
                     let subst = (pairs.iter())
-                        .map(|(_, f)| (f.clone(), Arg::Type(a.clone())))
+                        .map(|(_, f)| (f.clone(), Bound::Type(a.clone())))
                         .collect();
                     self.note_subst(name, &subst, &pairs);
                 }
@@ -6784,7 +7075,7 @@ impl<'a> Checker<'a> {
                     got = args.len()
                 ));
             }
-            let mut subst: HashMap<String, Arg> = HashMap::new();
+            let mut subst: HashMap<String, Bound> = HashMap::new();
             for (arg, pty) in args.iter().zip(&payload) {
                 let aty = self.expr(arg, scope, Some(pty), fn_ret)?;
                 self.unify(pty, &aty, &mut subst, line)?;
@@ -6798,7 +7089,9 @@ impl<'a> Checker<'a> {
             if let Some(Type::App(Head::Decl(en), targs)) = expected {
                 if en == &info.enum_name {
                     for (tp, ta) in tps.iter().zip(targs) {
-                        subst.entry(tp.name.clone()).or_insert_with(|| ta.clone());
+                        subst
+                            .entry(tp.name.clone())
+                            .or_insert_with(|| ta.clone().into());
                     }
                 }
             }
@@ -6812,7 +7105,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            let targs = tps.iter().map(|tp| subst[&tp.name].clone()).collect();
+            let targs = tps.iter().map(|tp| subst[&tp.name].of_param()).collect();
             return Ok(Type::App(Head::Decl(info.enum_name.clone()), targs));
         }
 
@@ -6866,7 +7159,7 @@ impl<'a> Checker<'a> {
         // variable has no body to inline.
         if self.sig(name).is_none() && !args.is_empty() && self.protocol_places.contains(name) {
             let recv = self.expr(&args[0], scope, None, fn_ret)?;
-            if matches!(self.base(&recv), Type::Param(_)) {
+            if param_head(&self.base(&recv)).is_some() {
                 return Err(cerr!(line, ProjectionOnBound, name));
             }
         }
@@ -6978,11 +7271,17 @@ impl<'a> Checker<'a> {
         }
         if let Some(type_params) = d.type_params {
             let (ren, pairs) = self.rename_apart(type_params);
+            for (tp, (_, f)) in type_params.iter().zip(&pairs) {
+                let bs = d.bounds.and_then(|b| b.get(&tp.name));
+                if let (Kind::Ctor, Some(bs)) = (&tp.kind, bs) {
+                    self.ctor_bounds.borrow_mut().insert(f.clone(), bs.clone());
+                }
+            }
             let params: &[Type] = &(params.iter())
                 .map(|p| crate::types::substitute(p, &ren))
                 .collect::<Vec<_>>();
             let ret = &crate::types::substitute(ret, &ren);
-            let mut subst: HashMap<String, Arg> = HashMap::new();
+            let mut subst: HashMap<String, Bound> = HashMap::new();
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
@@ -6995,7 +7294,7 @@ impl<'a> Checker<'a> {
                 if let Arg::Type(ty) = a {
                     self.ensure_type_exists(ty, line)?;
                 }
-                subst.insert(f.clone(), a.clone());
+                subst.insert(f.clone(), a.clone().into());
             }
             let mut atys: Vec<Type> = vec![Type::Err; args.len()];
             // Pass 1: the non-`fn` arguments bind first, so the lambda in
@@ -7019,7 +7318,7 @@ impl<'a> Checker<'a> {
                 // would unify its arms against `T`. Other shapes still name
                 // their constructor.
                 let want_hint = match want {
-                    Type::Param(_) => None,
+                    Type::Param(_) | Type::App(Head::Param(_), _) => None,
                     ref w => Some(w),
                 };
                 let aty = self.expr(arg, scope, want_hint, fn_ret)?;
@@ -7068,7 +7367,7 @@ impl<'a> Checker<'a> {
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {
-                    let mut from_ctx: HashMap<String, Arg> = HashMap::new();
+                    let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         for (_, f) in &pairs {
                             if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
@@ -7107,7 +7406,7 @@ impl<'a> Checker<'a> {
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
                 if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
                     let d = crate::types::substitute_arg(d, &ren);
-                    subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst));
+                    subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }
             // `B.SIZE` is the constant the impl of `B`'s solution binds. An
@@ -7119,7 +7418,9 @@ impl<'a> Checker<'a> {
                 };
                 let solved =
                     (pairs.iter().find(|(p, _)| p == owner)).and_then(|(_, fo)| subst.get(fo));
-                let Some(Arg::Type(t)) = solved else { continue };
+                let Some(Bound::Type(t)) = solved else {
+                    continue;
+                };
                 let passed = match t {
                     Type::Param(c) => Some(format!("{c}.{name}"))
                         .filter(|n| self.frame.borrow().consts.iter().any(|tp| tp.name == *n))
@@ -7131,7 +7432,7 @@ impl<'a> Checker<'a> {
                         .map(Norm::lit),
                 };
                 if let Some(v) = passed {
-                    let v = Arg::Const(v);
+                    let v = Bound::Const(v);
                     moved |= subst.get(f).is_some_and(|a| *a != v);
                     subst.insert(f.clone(), v);
                 }
@@ -7149,7 +7450,7 @@ impl<'a> Checker<'a> {
                 .map(|(_, p)| p)
             {
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
-                    subst.insert(f.clone(), Arg::Type(Type::Never));
+                    subst.insert(f.clone(), Bound::Type(Type::Never));
                     unfixed.push(tp);
                 }
             }
@@ -7173,13 +7474,20 @@ impl<'a> Checker<'a> {
                 };
                 // A constant an argument's type carried is held to the
                 // callee's parameter as a written one is.
-                if tp.kind != Kind::Type {
-                    self.check_kind(&DeclName(shown), i, tp, a, line)?;
+                if let Kind::Const { .. } = tp.kind {
+                    self.check_kind(&DeclName(shown), i, tp, &a.of_param(), line)?;
                 }
             }
             if let Some(bounds) = d.bounds {
                 for (tp, bs) in bounds {
-                    let Some(Arg::Type(concrete)) = solved.get(tp) else {
+                    if let Some(Bound::Ctor(c)) = solved.get(tp) {
+                        if let Some(b) = bs.iter().find(|b| !self.ctor_satisfies(c, b)) {
+                            let (shown, concrete) = (DeclName(shown), c.to_string());
+                            return Err(cerr!(line, BoundUnsatisfied, shown, tp, b, concrete));
+                        }
+                        continue;
+                    }
+                    let Some(Bound::Type(concrete)) = solved.get(tp) else {
                         continue;
                     };
                     // An unfixed parameter's `Never` is no argument.
@@ -7206,7 +7514,7 @@ impl<'a> Checker<'a> {
             let rty = crate::types::substitute(ret, &subst);
             // A constant argument builds the instance's types, which the
             // declaration's own check never saw: `SmallArray<T, N>` at `N = 0`.
-            if type_params.iter().any(|tp| tp.kind != Kind::Type) {
+            if (type_params.iter()).any(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor)) {
                 for t in params.iter().chain([ret]) {
                     self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
                 }
@@ -7215,7 +7523,7 @@ impl<'a> Checker<'a> {
             // `T`, and the solve is the one place `T` is known. A type
             // parameter has no decoder; the bound refuses it per instance.
             if d.key == "fromJson" {
-                let concrete = (solved.get("T").and_then(Arg::ty))
+                let concrete = (solved.get("T").and_then(Bound::ty))
                     .filter(|t| !crate::types::mentions_param(t));
                 if let Some(t) = concrete {
                     self.acc.borrow_mut().derive.push(crate::gen::Site {
@@ -7239,7 +7547,7 @@ impl<'a> Checker<'a> {
                 (0, Some(r)) => r.clone(),
                 _ => {
                     if let Type::Fn(..) = pty {
-                        let mut ignored: HashMap<String, Arg> = HashMap::new();
+                        let mut ignored: HashMap<String, Bound> = HashMap::new();
                         if !self.check_fn_arg(
                             shown,
                             i,
@@ -7284,7 +7592,7 @@ impl<'a> Checker<'a> {
         &self,
         want: &Type,
         actual: &Type,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Type {
         let _ = self.unify(want, actual, subst, line);
@@ -7304,7 +7612,7 @@ impl<'a> Checker<'a> {
         expected_fn: &Type,
         scope: &Scope,
         fn_ret: Option<&Type>,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<bool, Diagnostic> {
         let (ptys, ret) = match expected_fn {
@@ -7317,7 +7625,7 @@ impl<'a> Checker<'a> {
         // type, so a record matches only an interchangeable one.
         let params_accept = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Arg>|
+                             subst: &mut HashMap<String, Bound>|
          -> Result<bool, Diagnostic> {
             for (a, b) in vptys.iter().zip(&ptys) {
                 let b = &self.solve_fn_param(b, a, subst, line);
@@ -7331,7 +7639,7 @@ impl<'a> Checker<'a> {
         };
         let value_matches = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Arg>|
+                             subst: &mut HashMap<String, Bound>|
          -> Result<bool, Diagnostic> {
             if vptys.len() != ptys.len() {
                 return Ok(false);
@@ -7356,7 +7664,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
-                let ret_known = !matches!(ret, Type::Param(_));
+                let ret_known = !matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
                 let body_ty = match body {
                     LambdaBody::Expr(e) => {
                         let exp = if ret_known { Some(&ret) } else { None };
@@ -7649,10 +7957,7 @@ impl<'a> Checker<'a> {
                 (ck.protocol_methods.get(name).into_iter())
                     .filter(|(p, _)| via.is_none_or(|v| p == v))
                     .filter(|(p, _)| key.as_ref().is_none_or(|key| ck.implements(p, key)))
-                    .any(|(_, m)| {
-                        let mut cs = std::iter::once(m.recv).chain(m.param_caps.iter().copied());
-                        cs.nth(k) == Some(Capability::Consume)
-                    })
+                    .any(|(_, m)| m.caps().get(k) == Some(&Capability::Consume))
             }
         }
 
@@ -7774,7 +8079,7 @@ impl<'a> Checker<'a> {
         &self,
         pty: &Type,
         aty: &Type,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         self.unify_at(pty, aty, true, subst, line)
@@ -7787,7 +8092,7 @@ impl<'a> Checker<'a> {
         pty: &Type,
         aty: &Type,
         top: bool,
-        subst: &mut HashMap<String, Arg>,
+        subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         let fits = |from: &Type, to: &Type| match top {
@@ -7801,13 +8106,13 @@ impl<'a> Checker<'a> {
         }
         match pty {
             Type::Param(t) => match subst.get(t) {
-                Some(Arg::Type(bound)) if fits(aty, bound) => Ok(()),
+                Some(Bound::Type(bound)) if fits(aty, bound) => Ok(()),
                 Some(bound) => {
                     let t = crate::ast::written_param(t);
                     Err(cerr!(line, ParamConflict, t, bound, aty))
                 }
                 None => {
-                    subst.insert(t.clone(), Arg::Type(aty.clone()));
+                    subst.insert(t.clone(), Bound::Type(aty.clone()));
                     Ok(())
                 }
             },
@@ -7832,8 +8137,10 @@ impl<'a> Checker<'a> {
             // the order's element once `O` is solved, and else matches `Elem`
             // of the caller's own order parameter.
             Type::Elem(o) => match (&**o, aty) {
-                (Type::Param(p), _) if matches!(subst.get(p), Some(Arg::Type(Type::Order(_)))) => {
-                    let Some(Arg::Type(Type::Order(ord))) = subst.get(p) else {
+                (Type::Param(p), _)
+                    if matches!(subst.get(p), Some(Bound::Type(Type::Order(_)))) =>
+                {
+                    let Some(Bound::Type(Type::Order(ord))) = subst.get(p) else {
                         unreachable!("matched above")
                     };
                     let elem = ord.elem().clone();
@@ -7842,6 +8149,24 @@ impl<'a> Checker<'a> {
                 (_, Type::Elem(a)) => self.unify_at(o, a, false, subst, line),
                 _ => Err(cerr!(line, ArgExpected, pty, aty)),
             },
+            // A callee's constructor parameter binds the constructor the
+            // argument's type applies, its hole where the head's impls write
+            // one, and its argument binds through the hole.
+            Type::App(Head::Param(f), pargs) if !self.is_ctor(f) => {
+                let tp = crate::ast::written_param(f);
+                let Some((ctor, hole)) = self.ctor_of(aty, f) else {
+                    return Err(cerr!(line, CtorNoHead, ty = aty, tp));
+                };
+                match subst.get(f) {
+                    Some(Bound::Ctor(c)) if *c == ctor => {}
+                    Some(bound) => return Err(cerr!(line, ParamConflict, t = tp, bound, aty)),
+                    None => _ = subst.insert(f.clone(), Bound::Ctor(ctor)),
+                }
+                match (pargs.as_slice(), hole) {
+                    ([Arg::Type(p)], Arg::Type(a)) => self.unify_at(p, &a, false, subst, line),
+                    _ => Err(cerr!(line, CtorArity, tp)),
+                }
+            }
             // A const parameter binds from the argument's constant; two
             // constants must be equal. A SIMD type binds nothing, so it takes
             // the leaf rule below.
@@ -7874,7 +8199,7 @@ impl<'a> Checker<'a> {
                                 {
                                     let Some(n) = p.as_param() else { continue };
                                     match subst.get(n) {
-                                        Some(b) if b == a => {}
+                                        Some(b) if *b == Bound::from(a.clone()) => {}
                                         Some(b) => {
                                             let t = crate::ast::written_param(n);
                                             return Err(cerr!(
@@ -7886,7 +8211,7 @@ impl<'a> Checker<'a> {
                                             ));
                                         }
                                         None => {
-                                            subst.insert(n.clone(), a.clone());
+                                            subst.insert(n.clone(), a.clone().into());
                                         }
                                     }
                                 }
@@ -7946,6 +8271,25 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+    }
+
+    /// The constructor a value of `ty` carries with one argument left open,
+    /// and that argument, as the constructor parameter `f` takes it: the hole
+    /// the impl of its head for a bound of `f` writes, or its last argument
+    /// where none does, so the bound refuses it. `None` for a type with no
+    /// head ([`crate::types::head_of`]).
+    fn ctor_of(&self, ty: &Type, f: &str) -> Option<(Ctor, Arg)> {
+        let (head, args) = crate::types::head_of(ty, self)?;
+        let last = args.len().checked_sub(1)?;
+        let key = crate::types::type_key(&Type::App(head.clone(), Vec::new()));
+        let bounds = self.ctor_bounds.borrow();
+        let bound = |p: &str| bounds.get(f).is_some_and(|bs| bs.iter().any(|b| b == p));
+        let impls = key.iter().flat_map(|k| self.impls.of_key(k));
+        let hole = (impls.filter(|i| bound(&i.protocol)))
+            .filter_map(|i| Ctor::of_head(&i.ty))
+            .map(|c| c.hole())
+            .next();
+        Some(Ctor::split(head, args, hole.unwrap_or(last)))
     }
 
     /// Checks `TypeName(arg)`. A constant `arg` is validated now; any other
@@ -8563,7 +8907,7 @@ impl StoredFnEffects {
 /// structural equality where a `Type::Param` matches anything, because a
 /// generic function's signatures are collected before substitution.
 pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
-    if matches!(a, Type::Param(_)) || matches!(b, Type::Param(_)) {
+    if param_head(a).is_some() || param_head(b).is_some() {
         return true;
     }
     match (a, b) {
@@ -8888,7 +9232,7 @@ mod tests {
         };
         assert_eq!(types, vec!["Int64", "Int64", "Int64", "T"], "{types:?}");
 
-        let calls: Vec<&(String, Vec<(String, Arg)>)> = r.node_substs.values().collect();
+        let calls: Vec<&(String, Vec<(String, Bound)>)> = r.node_substs.values().collect();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "id");
         let [(p, t)] = &calls[0].1[..] else {
@@ -8896,7 +9240,7 @@ mod tests {
         };
         assert_eq!(
             (crate::ast::written_param(p), t),
-            ("T", &Arg::Type(Type::Int))
+            ("T", &Bound::Type(Type::Int))
         );
     }
 
@@ -9263,11 +9607,11 @@ mod tests {
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }
 
-    /// The receiver's capability is part of the signature: inside
-    /// `fn f<T: Bump>(x: T)` no impl is visible, so an impl's `modify self`
-    /// against the protocol's `self` would mutate unseen.
+    /// An impl demands at most the receiver capability its protocol declares:
+    /// inside `fn f<T: Bump>(x: T)` no impl is visible, so an impl's `modify
+    /// self` against the protocol's `self` would mutate unseen.
     #[test]
-    fn an_impl_matches_the_receiver_capability_its_protocol_declared() {
+    fn an_impl_demands_at_most_the_receiver_capability_its_protocol_declared() {
         let src = |proto: &str, imp: &str| {
             format!(
                 "type C = {{ n: Int64 }}\n\
@@ -9277,12 +9621,9 @@ mod tests {
             )
         };
         assert!(check_src(&src("modify", "modify")).is_ok());
+        assert!(check_src(&src("consume", "modify")).is_ok());
         let e = check_src(&src("", "modify")).unwrap_err();
-        assert!(
-            e.contains("it declares `fn bump(self) -> Unit`")
-                && e.contains("provides `fn bump(modify self) -> Unit`"),
-            "{e}"
-        );
+        assert!(e.contains("`impl Bump for C` demands more"), "{e}");
         // A `modify` receiver demands a `mut` binding, as a `modify` parameter
         // does.
         let imm = check_src(

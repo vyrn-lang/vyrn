@@ -981,9 +981,9 @@ fn pin_diagnostics(
                 break;
             }
             // A path is not a token. The kernel words its refusals about places
-            // and calls (`f(..)`), so the pin is the root, which is a token on
-            // the line.
-            let root = &target[..target.find(['.', '[', '(']).unwrap_or(target.len())];
+            // and calls (`f(..)`), and the checker about applied types
+            // (`F<_>`), so the pin is the root, which is a token on the line.
+            let root = &target[..target.find(['.', '[', '(', '<']).unwrap_or(target.len())];
             if root != target && !root.is_empty() {
                 if let Some(t) = tok_info.iter().find(|t| t.line == d.line && t.text == root) {
                     d.col = t.col;
@@ -1685,7 +1685,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     }
     // Bounded generic receiver: `x: T` in `fn f<T: Show>` offers `Show`'s
     // methods. `Named` is matched with `Param` because the two render alike.
-    if let Type::Named(n) | Type::Param(n) = &ty {
+    if let Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _) = &ty {
         if let Some(fn_line) = enclosing_fn_line(analysis, line) {
             for (fl, tp, bounds) in &analysis.type_param_bounds {
                 if *fl == fn_line && tp == n {
@@ -2060,7 +2060,9 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
         .filter(|(t, ..)| *t == ty)
         .map(|(_, p, _)| p.as_str())
         .collect();
-    if let (Type::Named(n) | Type::Param(n), Some(fl)) = (&ty, enclosing_fn_line(analysis, line)) {
+    if let (Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _), Some(fl)) =
+        (&ty, enclosing_fn_line(analysis, line))
+    {
         for (l, tp, bounds) in &analysis.type_param_bounds {
             if *l == fl && tp == n {
                 names.extend(bounds.iter().map(String::as_str));
@@ -3183,7 +3185,12 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
         Capability::Modify => format!("modify {t}"),
         Capability::Consume => format!("consume {t}"),
     };
-    let mut ps = vec![cap(m.recv, "self".to_string())];
+    let mut ps: Vec<String> = (m.recv.iter())
+        .map(|r| {
+            let ty = r.ty.as_ref().map(|t| format!("self: {}", spell(say, t)));
+            cap(r.cap, ty.unwrap_or_else(|| "self".to_string()))
+        })
+        .collect();
     ps.extend(m.params.iter().enumerate().map(|(i, t)| {
         cap(
             m.param_caps.get(i).copied().unwrap_or(Capability::Read),
@@ -3194,7 +3201,7 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
 }
 
 fn method_types(m: &MethodSig) -> impl Iterator<Item = &Type> {
-    m.params.iter().chain([&m.ret])
+    m.types()
 }
 
 fn method_sig_detail(m: &MethodSig, sp: &Spellings) -> String {

@@ -623,7 +623,7 @@ fn label<T: Pretty>(x: T) -> String {
 ```
 
 - Dispatch is static: the compiler picks the implementation per concrete type. There is no table lookup at run time.
-- An impl must provide every method with the protocol's signature and receiver capability. A missing method, an extra method or a mismatched receiver is refused. A helper that is not a protocol member goes in an `impl T` block.
+- An impl must provide every method with the protocol's signature. It may demand less of an argument than the protocol does, never more: `read self` where the protocol says `consume self` is accepted, because a generic body is judged per instance. A projection and `Owned.release` match their capabilities exactly. A missing method, an extra method or a stronger demand is refused. A helper that is not a protocol member goes in an `impl T` block.
 - Dispatch keys on the type constructor, so a protocol has at most one impl per constructor: `impl Show for Option<Int64>` beside `impl<T> Show for Option<T>` is refused.
 - A record dispatches by its static type, so a value assigned into a slot of another record type with the same shape uses that type's impl.
 - A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
@@ -634,6 +634,29 @@ fn label<T: Pretty>(x: T) -> String {
 - A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`. A caller with its own parameter `C: Block` satisfies the bound and passes `C.SIZE` on: `fn outer<C: Block>(c: C)` may call `pad(c)` and name `SmallArray<UInt8, C.SIZE>`.
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
 - A protocol member in a program may not carry a `where` clause: an impl is checked against the member's signature only. Only the prelude's `Copy` states one.
+
+A constructor protocol abstracts over a type constructor with one hole. A protocol is a constructor protocol where a member writes `Self<..>` or takes no receiver. Each member then types its receiver `self: Self<A>` or has none, and a member that does neither is refused. A member may bind its own type parameters, `fn map<A, B>`, which stay in scope until it closes.
+
+```vyrn
+protocol Mappable { fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B> }
+protocol Pointed { fn wrap<A>(x: consume A) -> Self<A> }
+impl Mappable for Option<_> {
+    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
+        return match self { None => None, Some(x) => Some(f(x)) }
+    }
+}
+impl<E> Mappable for Result<_, E> { .. }
+fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> { return xs.map(x -> x * 2) }
+fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
+```
+
+- An impl head names its constructor with exactly one `_`: `Option<_>`, `Result<_, E>`. A bare `impl Mappable for Tree` is refused with the fix `Tree<_>`, and a head with no hole or two is refused.
+- A constructor parameter is written `F<_>` and needs a constructor protocol bound. `F<A>` applies it to exactly one type; `F` alone or `F<A, B>` is refused.
+- A call infers `F` from an argument's type: `double(Some(4))` binds `F` to `Option<_>`, by the hole the type's impl names. An argument that applies no constructor, such as a record shape, is refused; annotate it.
+- `F.wrap(x)` calls a static member of `F`'s bound. Each instance calls the impl member of its constructor, as `xs.map(..)` does.
+- `Tree.wrap(x)` calls the static member of the one impl of `Tree` that supplies it. Where two protocols implemented for `Tree` both supply one, the call is refused as ambiguous.
+- An argument's hole is the one the impl of `F`'s bound writes: with `impl Mappable for Pair<_, R>` and `impl MapRight for Pair<L, _>`, `Mappable` maps the left side and `MapRight` the right.
+- `F<_>: Mappable + Zip` names every protocol a body needs; one protocol does not imply another.
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 

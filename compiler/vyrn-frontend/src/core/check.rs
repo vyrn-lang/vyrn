@@ -322,7 +322,7 @@ pub struct Opaque {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Head {
     /// A call of the function linked under the name, at the type arguments.
-    Call(String, Vec<crate::ast::Arg>),
+    Call(String, Vec<crate::ast::Bound>),
     /// A comparison of the two arguments.
     Compare(BinOp),
 }
@@ -408,7 +408,7 @@ impl Opaque {
     }
 
     /// The atom with each type argument of its call replaced by `by`'s answer.
-    pub fn typed(&self, by: &dyn Fn(&crate::ast::Arg) -> crate::ast::Arg) -> Opaque {
+    pub fn typed(&self, by: &dyn Fn(&crate::ast::Bound) -> crate::ast::Bound) -> Opaque {
         let head = match &self.head {
             Head::Call(n, ts) => Head::Call(n.clone(), ts.iter().map(by).collect()),
             h => h.clone(),
@@ -1878,7 +1878,10 @@ fn opaque(
             args,
             ..
         } => (
-            Head::Call(name.clone(), type_args.clone()),
+            Head::Call(
+                name.clone(),
+                type_args.iter().cloned().map(Into::into).collect(),
+            ),
             args.iter().collect(),
         ),
         Expr::Binary { op, lhs, rhs, .. } => (Head::Compare(*op), vec![&**lhs, &**rhs]),

@@ -22,8 +22,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering, Param,
-    Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering,
+    Param, Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Rule};
 use crate::types::Decls;
@@ -564,10 +564,10 @@ fn free_params(ty: &mut Type, declared: &HashSet<String>) {
 /// The base of `d` applied to `args`: its type and constant parameters
 /// replaced, its value parameters dropped, and each name its arguments'
 /// types fix replaced as `solved` solves it.
-fn erased_base(d: &TypeDecl, args: &[Arg], solved: &HashMap<String, Arg>) -> Type {
-    let subst: HashMap<String, Arg> = (d.type_params.iter().zip(args))
+fn erased_base(d: &TypeDecl, args: &[Arg], solved: &HashMap<String, crate::types::Bound>) -> Type {
+    let subst: HashMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
         .filter(|(tp, _)| !matches!(tp.kind, Kind::Value(_)))
-        .map(|(tp, a)| (tp.name.clone(), a.clone()))
+        .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
         .chain(solved.iter().map(|(n, a)| (n.clone(), a.clone())))
         .collect();
     crate::types::substitute(&d.base, &subst)
@@ -699,8 +699,8 @@ fn value_site(
         let (want, got) = (d.type_params.len(), args.len());
         return Err(rule!(TypeArity, name, want, got));
     }
-    let subst: HashMap<String, Arg> = (d.type_params.iter().zip(args))
-        .map(|(tp, a)| (tp.name.clone(), a.clone()))
+    let subst: HashMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
+        .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
         .collect();
     let (mut places, mut solved) = (HashMap::new(), HashMap::new());
     for (i, (tp, a)) in d.type_params.iter().zip(args).enumerate() {
@@ -921,13 +921,13 @@ fn fill_defaults(program: &mut Program) {
         if !missing.iter().all(|tp| tp.default.is_some()) {
             return;
         }
-        let mut subst: HashMap<String, Arg> = (tps.iter().zip(args.iter()))
-            .map(|(tp, a)| (tp.name.clone(), a.clone()))
+        let mut subst: HashMap<String, Bound> = (tps.iter().zip(args.iter()))
+            .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
             .collect();
         for tp in missing {
             let Some(d) = &tp.default else { return };
             let a = crate::types::substitute_arg(d, &subst);
-            subst.insert(tp.name.clone(), a.clone());
+            subst.insert(tp.name.clone(), Bound::from(a.clone()));
             args.push(a);
         }
     });
@@ -1052,10 +1052,12 @@ fn written_types<'f>(
         }
         sites_expr(&mut g.init, &mut HashSet::new(), &mut sites);
     }
-    for m in program.protocols.iter_mut().flat_map(|p| &mut p.methods) {
-        for t in m.params.iter_mut().chain(std::iter::once(&mut m.ret)) {
-            walk(t, 0, &mut sites);
-        }
+    for t in (program.protocols.iter_mut()).flat_map(|p| {
+        p.methods
+            .iter_mut()
+            .flat_map(crate::ast::MethodSig::types_mut)
+    }) {
+        walk(t, 0, &mut sites);
     }
     for m in program.contracts.iter_mut().flat_map(|c| &mut c.members) {
         match &mut m.kind {

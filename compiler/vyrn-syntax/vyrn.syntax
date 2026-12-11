@@ -194,7 +194,9 @@ MutFn = &('mut' 'fn') 'mut' FnDecl
 TypeBinder = '<' list TParam sep ',' until '>' Close
 // A parameter bounded by an integer type alone is a const parameter, and
 // may have a default.
-TParam = TName (':' (IntType ('=' Const)? / Ident ('+' Ident)*))?
+TParam = TName CtorHole? (':' (IntType ('=' Const)? / Ident ('+' Ident)*))?
+// The host marks the name before it a constructor parameter.
+CtorHole = '<' '_' Close
 IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
 // A type declaration's parameter: a type, a constant of an integer type or
 // of a refined integer type, or a value of a type, which a lowerCamelCase
@@ -240,7 +242,13 @@ PItem = doc* ( &'}'
              / PMethod )
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
-PMethod = 'fn' DeclName '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type)? ('where' Expr)? ';'?
+PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
+// A member's name: its binder's names are in scope until the member closes.
+PName = DeclName
+MName = Ident
+// A member's parameters: `self`, typed or not, first, or none for a static.
+MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
+MParam = Ident ':' Cap? Type
 Recv = SelfCap?
 SelfCap = &(CapWord 'self') CapWord
 RCap = &('consume' (ident / '(' / 'fn')) ^ConsumeResult / &(('read' / 'modify') (ident / '(' / 'fn')) ('read' / 'modify')
@@ -263,7 +271,7 @@ IHead = 'type' Ident
 IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / IMethod )
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Block
-ISig = 'fn' Ident '(' Recv 'self' (',' Ident ':' Cap? Type)* ')' ('->' RCap? Type ('where' Expr)?)?
+ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Expr)?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / OIntrinsic / OFn)
 // A builtin's declaration: as an Intrinsic's, its name is no DeclName.
@@ -302,8 +310,9 @@ Constructor = 'Stream' '<' Type Close
             / 'Merge' '<' Type ',' Type Close
             / 'Partial' '<' Type Close
             / 'Readonly' '<' Type Close
-// The host sets `scoped` as this closes: a type parameter or an associated type
-// in scope takes no type arguments.
+// The host marks a name in scope as bound, and sets `scoped` as this closes: a
+// type parameter or an associated type takes no type arguments, and only a
+// constructor parameter takes its one: `F<A>`.
 TypeName = Ident
 // Only the outermost record of a `type` declaration may refine a field.
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)

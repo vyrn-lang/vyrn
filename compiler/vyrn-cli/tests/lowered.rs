@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use vyrn_codegen::observe;
-use vyrn_frontend::ast::{Arg, Head, Program, Type, TypeDecl};
+use vyrn_frontend::ast::{Arg, Bound, Head, Program, Type, TypeDecl};
 use vyrn_frontend::types::{decl_map, mentions_param, resolve};
 
 /// Not `canonicalize`: on Windows that returns a `\\?\` verbatim path, which the
@@ -62,14 +62,14 @@ fn corpus() -> Vec<PathBuf> {
 /// Spells an instance as its callee and type arguments resolved through every alias
 /// ([`deep`]), because the backend and the lowering reach one instance by different
 /// routes (`Age` and `Int64`). Not `mangle_name`: two records mangle alike (#165).
-fn inst_key(name: &str, args: &[Arg], decls: &HashMap<String, TypeDecl>) -> String {
+fn inst_key(name: &str, args: &[Bound], decls: &HashMap<String, TypeDecl>) -> String {
     if args.is_empty() {
         return name.to_string();
     }
     let args: Vec<String> = (args.iter())
         .map(|a| match a {
-            Arg::Type(t) => deep(t, decls, 0).to_string(),
-            a => a.to_string(),
+            Bound::Type(t) => deep(t, decls, 0).to_string(),
+            b => b.to_string(),
         })
         .collect();
     format!("{name}<{}>", args.join(", "))
