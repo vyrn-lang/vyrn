@@ -287,7 +287,7 @@ fn for_editor(
     if let Some(world) = world {
         judged.waits = world
             .waiting(program)
-            .map(|(f, _)| f.name.clone())
+            .map(|(f, _)| f.name.to_string())
             .collect();
         if shows >= Shows::Cost {
             judged.cost = crate::insight::fn_costs(program, &world);
@@ -308,9 +308,9 @@ fn typed_under_each(
     refused: &HashSet<String>,
     record: &checker::Recorded,
 ) -> Vec<Diagnostic> {
-    let runs = declarations(&program.functions, |f| &f.name)
+    let runs = declarations(&program.functions, |f| f.name.as_str())
         .into_values()
-        .chain(declarations(&program.type_decls, |t| &t.name).into_values())
+        .chain(declarations(&program.type_decls, |t| t.name.as_str()).into_values())
         .max()
         .unwrap_or(1);
     if runs == 1 {
@@ -320,8 +320,8 @@ fn typed_under_each(
     let types = std::mem::take(&mut program.type_decls);
     let mut out: Vec<Diagnostic> = Vec::new();
     for k in 0..runs {
-        program.functions = kth_of_each(&fns, k, |f| &f.name);
-        program.type_decls = kth_of_each(&types, k, |t| &t.name);
+        program.functions = kth_of_each(&fns, k, |f| f.name.as_str());
+        program.type_decls = kth_of_each(&types, k, |t| t.name.as_str());
         for d in lower_typed(program, refused.clone(), record) {
             let same = |e: &Diagnostic| {
                 (&e.file, e.line, e.col, &e.message) == (&d.file, d.line, d.col, &d.message)
@@ -339,9 +339,9 @@ fn typed_under_each(
 /// How many declarations each name has.
 fn declarations<T>(
     items: &[T],
-    name: impl Fn(&T) -> &String,
-) -> std::collections::HashMap<&String, usize> {
-    let mut n: std::collections::HashMap<&String, usize> = Default::default();
+    name: impl Fn(&T) -> &str,
+) -> std::collections::HashMap<&str, usize> {
+    let mut n: std::collections::HashMap<&str, usize> = Default::default();
     for x in items {
         *n.entry(name(x)).or_default() += 1;
     }
@@ -349,9 +349,9 @@ fn declarations<T>(
 }
 
 /// Each name's `k`th declaration, or its last, in source order.
-fn kth_of_each<T: Clone>(items: &[T], k: usize, name: impl Fn(&T) -> &String) -> Vec<T> {
+fn kth_of_each<T: Clone>(items: &[T], k: usize, name: impl Fn(&T) -> &str) -> Vec<T> {
     let total = declarations(items, &name);
-    let mut seen: std::collections::HashMap<&String, usize> = Default::default();
+    let mut seen: std::collections::HashMap<&str, usize> = Default::default();
     let mut kept = Vec::new();
     for x in items {
         let j = seen.entry(name(x)).or_default();
@@ -424,10 +424,10 @@ fn lower_typed(
                 let Some(b) = f.body.written() else {
                     return false;
                 };
-                !out.contains(&f.name)
+                !out.contains(f.name.as_str())
                     && (ast::names_any(b, &f.params, &out) || dispatches(b, &out))
             })
-            .map(|f| f.name.clone());
+            .map(|f| f.name.to_string());
         let globals = program
             .globals
             .iter()
@@ -470,7 +470,7 @@ fn lower_typed(
         .into_iter()
         .enumerate()
     {
-        if out.contains(&f.name) {
+        if out.contains(f.name.as_str()) {
             gone.push((i, f));
         } else {
             at.push(i);

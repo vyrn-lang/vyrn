@@ -365,7 +365,7 @@ pub fn synthesize(
             name,
             exported,
             export_to: Vec::new(),
-            module: Some(module.to_string()),
+            module: Some(module.into()),
             doc: doc_of(schema),
             type_params: Vec::new(),
             // `convert` gives a variant list only for an `enum` or a `oneOf`.
@@ -379,7 +379,7 @@ pub fn synthesize(
         // The `Parent.field` helpers for constrained inline fields and elements.
         for mut d in nested {
             if done.insert(d.name.clone()) {
-                d.module = Some(module.to_string());
+                d.module = Some(module.into());
                 out.push(d);
             }
         }

@@ -2133,8 +2133,9 @@ fn load_modules(
 
         // Attribute decls to this module. The root stays `None`.
         if !is_root {
+            let key = Name::from(key);
             for slot in decl_modules_mut(&mut program) {
-                *slot = Some(key.to_string());
+                *slot = Some(key.clone());
             }
         }
         let cut = match &parsed.bodies {
@@ -2767,7 +2768,7 @@ impl Bodies {
     fn parse(&self, cut: &Cut, type_params: &[TypeParam]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
         let mut tokens = Vec::new();
-        lexer::lex_at(text, cut.open, &mut tokens).map_err(|d| vec![d])?;
+        lexer::lex_at(text, cut.open, false, &mut tokens).map_err(|d| vec![d])?;
         parser::body(tokens, &self.answers, type_params)
     }
 
@@ -2799,11 +2800,11 @@ impl Bodies {
             if head {
                 let text = &self.source[r.head.clone()];
                 let at = (r.start.0, 1);
-                lexer::lex_at(text, at, &mut tokens).map_err(|d| in_key(vec![d]))?;
+                lexer::lex_at(text, at, true, &mut tokens).map_err(|d| in_key(vec![d]))?;
                 tokens.pop();
             }
             let text = &self.source[r.from..r.cut.span.start];
-            lexer::lex_at(text, r.start, &mut tokens).map_err(|d| in_key(vec![d]))?;
+            lexer::lex_at(text, r.start, true, &mut tokens).map_err(|d| in_key(vec![d]))?;
             tokens.pop();
             let (line, col) = r.cut.open;
             end = (line, col + 1);
@@ -2850,8 +2851,9 @@ impl Bodies {
             };
             let every: Vec<usize> = (0..self.rows.len()).collect();
             let mut read = self.declarations(&every, key, root_key)?;
+            let key = Name::from(key);
             for (f, r) in read.iter_mut().zip(&self.rows) {
-                f.module = Some(key.to_string());
+                f.module = Some(key.clone());
                 f.body = Body::Written(self.parse(&r.cut, &f.type_params).map_err(in_key)?);
             }
             place(&mut program.functions, read);
@@ -3481,7 +3483,7 @@ impl Interface {
                 if b.row(f).is_none() {
                     continue;
                 }
-                stateful.insert(f.name.clone());
+                stateful.insert(f.name.to_string());
             }
             names.sort_unstable();
             names.dedup();
@@ -3707,7 +3709,7 @@ impl GenFn {
     fn of(f: &Function) -> GenFn {
         let code = f.ret == Type::Named("Code".into());
         GenFn {
-            name: f.name.clone(),
+            name: f.name.to_string(),
             params: f.params.len(),
             ret: (!code).then(|| f.ret.to_string()),
             export_to: f.export_to.clone(),
@@ -4057,7 +4059,7 @@ fn annotate(
                 let (want, got) = (params.len() - 2, consts.len());
                 return Err(at(rule!(GenImportArity, name, want, got)));
             }
-            let params = params[2..].iter().map(|p| p.name.clone()).collect();
+            let params = params[2..].iter().map(|p| p.name.to_string()).collect();
             a.generator = Some(AnnotationGen {
                 module: target.clone(),
                 params,
@@ -4079,14 +4081,14 @@ fn annotate(
         types.entry(t.name.clone()).or_insert_with(|| t.clone());
     }
     let std_root = opts.std_root.as_deref();
-    let mut specifiers: HashMap<Option<String>, String> = HashMap::new();
+    let mut specifiers: HashMap<Option<Name>, String> = HashMap::new();
     for t in types.values() {
         if let Some(m) = t.module.as_ref().filter(|m| *m != key) {
             let spec = || import_specifier(dir_of(key), m, std_root);
             specifiers.entry(Some(m.clone())).or_insert_with(spec);
         }
     }
-    let own = (key != root_key).then(|| key.to_string());
+    let own = (key != root_key).then(|| Name::from(key));
     let origins = crate::schema_reflect::Origins::new([(own, key, text)]);
     let mut written: Vec<(String, usize)> =
         (decls(program).map(|d| (d.name.to_string(), d.line))).collect();
@@ -4383,7 +4385,7 @@ fn gen_export(
         })
     });
     if let Some(f) = own {
-        return Some((companion, f.name));
+        return Some((companion, f.name.into()));
     }
     let program = parse(key)?;
     program.imports.iter().find_map(|imp| match &imp.source {
@@ -4982,8 +4984,8 @@ fn checked_generator(
 fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<&str>) {
     let gen_dir = dir_of(gen_mod_key).to_string();
     for c in &mut program.contracts {
-        let key = c.module.clone().unwrap_or_else(|| gen_mod_key.to_string());
-        c.module = Some(import_specifier(&gen_dir, &key, std_root));
+        let key = c.module.as_deref().unwrap_or(gen_mod_key).to_string();
+        c.module = Some(import_specifier(&gen_dir, &key, std_root).into());
     }
 }
 
@@ -5679,7 +5681,7 @@ fn decls(p: &Program) -> impl Iterator<Item = Decl<'_>> {
 /// A contract's names the library a diagnostic blames, a global's carries the
 /// same-module initializer rule, and an impl member's keeps the editor's root
 /// index to the root. Separate from [`decls`] because the borrow is unique.
-fn decl_modules_mut(p: &mut Program) -> impl Iterator<Item = &mut Option<String>> {
+fn decl_modules_mut(p: &mut Program) -> impl Iterator<Item = &mut Option<Name>> {
     let impls = (p.impls.iter_mut()).flat_map(|i| {
         let members = i.methods.iter_mut().chain(&mut i.places);
         std::iter::once(&mut i.module).chain(members.map(|f| &mut f.module))
@@ -6255,7 +6257,7 @@ fn resolve_aliases(
             let owned = m.program.functions.iter().map(|f| &f.name);
             let owned: HashSet<String> = owned
                 .filter(|n| crate::ast::owner_of(n).is_some())
-                .cloned()
+                .map(Name::to_string)
                 .collect();
             (!owned.is_empty()).then(|| (m.key.clone(), owned))
         })
@@ -6486,7 +6488,7 @@ fn bound_names(p: &Program, out: &mut HashSet<String>) {
         .flat_map(|i| i.methods.iter().chain(&i.places));
     for f in p.functions.iter().chain(fns) {
         let params = f.params.iter().filter(|q| q.name.contains(MINTED));
-        out.extend(params.map(|q| q.name.clone()));
+        out.extend(params.map(|q| q.name.to_string()));
         if let Some(b) = f.body.written() {
             body_block(b, &mut HashSet::new(), &mut Binders(out));
         }
@@ -6580,7 +6582,8 @@ impl NsResolver<'_> {
 
     fn resolve_program(&mut self, p: &mut Program) {
         for f in &mut p.functions {
-            let mut locals: HashSet<String> = f.params.iter().map(|pm| pm.name.clone()).collect();
+            let mut locals: HashSet<String> =
+                f.params.iter().map(|pm| pm.name.to_string()).collect();
             self.walk_type_positions_fn(f, &locals.clone());
             if let Some(b) = f.body.written_mut() {
                 body_block_mut(b, &mut locals, self);
@@ -6590,7 +6593,7 @@ impl NsResolver<'_> {
             self.rewrite_type(&mut im.ty);
             for m in &mut im.methods {
                 let mut locals: HashSet<String> =
-                    m.params.iter().map(|pm| pm.name.clone()).collect();
+                    m.params.iter().map(|pm| pm.name.to_string()).collect();
                 self.walk_type_positions_fn(m, &locals.clone());
                 if let Some(b) = m.body.written_mut() {
                     body_block_mut(b, &mut locals, self);
@@ -6600,7 +6603,7 @@ impl NsResolver<'_> {
             // its `ns.member` uses resolve like any other.
             for pl in &mut im.places {
                 let mut locals: HashSet<String> =
-                    pl.params.iter().map(|pm| pm.name.clone()).collect();
+                    pl.params.iter().map(|pm| pm.name.to_string()).collect();
                 self.walk_type_positions_fn(pl, &locals.clone());
                 if let Some(b) = pl.body.written_mut() {
                     body_block_mut(b, &mut locals, self);
@@ -6959,17 +6962,17 @@ fn link(
     for m in &modules {
         for f in &m.program.functions {
             if !f.exported && extern_names.contains(f.name.as_str()) {
-                let e = extern_totals.entry(f.name.clone()).or_default();
+                let e = extern_totals.entry(f.name.to_string()).or_default();
                 e.0 += 1;
                 if f.is_extern {
                     e.1 += 1;
                     let sig = (f.params.iter().map(|p| &p.ty).collect(), &f.ret);
                     if *extern_sigs
-                        .entry(f.name.clone())
+                        .entry(f.name.to_string())
                         .or_insert_with(|| sig.clone())
                         != sig
                     {
-                        two_sigs.insert(f.name.clone());
+                        two_sigs.insert(f.name.to_string());
                     }
                 }
             }
@@ -7189,7 +7192,7 @@ fn link(
 
     // Per-module import and visibility checks. `surface_shadows` gathers the
     // shadowing fact for the checker (see `ast::Program::surface_shadows`).
-    let mut surface_shadows: HashSet<(Option<String>, String)> = HashSet::new();
+    let mut surface_shadows: HashSet<(Option<Name>, String)> = HashSet::new();
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
     let mut real_paths = HashMap::new();
@@ -7338,7 +7341,7 @@ fn link(
                 let home = if m.key == root_key {
                     None
                 } else {
-                    Some(m.key.clone())
+                    Some(Name::from(&m.key))
                 };
                 surface_shadows.insert((home, b.to_string()));
             }
@@ -7578,15 +7581,16 @@ fn link(
     // second wasm import is waste. One per impl method name too, as in one
     // module: the checker refuses the second impl. The root's copy, or the
     // first imported, wins.
-    let once = |f: &Function| (f.is_extern && !f.exported) || impl_methods.contains(&f.name);
+    let once =
+        |f: &Function| (f.is_extern && !f.exported) || impl_methods.contains(f.name.as_str());
     let mut seen: HashSet<String> = (program.functions.iter())
         .filter(|f| once(f))
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect();
     program.functions.extend(
         extra_fns
             .into_iter()
-            .filter(|f| !(once(f) && !seen.insert(f.name.clone()))),
+            .filter(|f| !(once(f) && !seen.insert(f.name.to_string()))),
     );
     // An intrinsic's declaration types its calls; no pass lowers it.
     let (intrinsics, functions) = (program.functions.drain(..)).partition(|f| f.is_intrinsic);
@@ -7614,13 +7618,13 @@ fn link(
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
         .collect();
-    let ours = |m: &Option<String>| {
+    let ours = |m: &Option<Name>| {
         let key = Some(m.as_deref().unwrap_or(root_key));
         known_keys.iter().any(|k| k.as_deref() == key)
     };
     program.orders = crate::order::Names::of(&program, &ours);
     if !opts.proved.is_empty() {
-        let keys: BTreeSet<&Option<String>> = (program.functions.iter().map(|f| &f.module))
+        let keys: BTreeSet<&Option<Name>> = (program.functions.iter().map(|f| &f.module))
             .chain(program.globals.iter().map(|g| &g.module))
             .chain(program.type_decls.iter().map(|d| &d.module))
             .collect();
@@ -8017,8 +8021,9 @@ fn parse_reached(
         let at: Vec<usize> = rows.iter().map(|(ri, _)| *ri).collect();
         let m = &mut modules[mi];
         let mut fns = b.declarations(&at, &m.key, "")?;
+        let key = Name::from(&m.key);
         for (f, (_, body)) in fns.iter_mut().zip(rows) {
-            f.module = Some(m.key.clone());
+            f.module = Some(key.clone());
             if let Some(body) = body {
                 f.body = body;
             }
@@ -8094,7 +8099,7 @@ fn drop_unreached(
     if lazy.is_empty() {
         return;
     }
-    let is_lazy = |m: &Option<String>| m.as_ref().is_some_and(|k| lazy.contains(k));
+    let is_lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     program.lazy = Some(std::sync::Arc::new(lazy.iter().cloned().collect()));
     let calls: Vec<String> = (RUNTIME_CALLS.iter().filter(|_| emitted))
         .map(|(n, ..)| format!("{RUNTIME_PREFIX}{n}"))
@@ -8460,7 +8465,7 @@ fn fn_body_ref_names(f: &Function) -> Vec<(Cow<'_, str>, usize, &'static str)> {
         amb: None,
     };
     if let Some(b) = f.body.written() {
-        let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
+        let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.to_string()).collect();
         body_block(b, &mut locals, &mut v);
     }
     v.out
@@ -8828,7 +8833,7 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     }
     let mut locals: HashSet<String> = (f.params.iter())
         .filter(|p| rn.shadows(&p.name))
-        .map(|p| p.name.clone())
+        .map(|p| p.name.to_string())
         .collect();
     if let Some(b) = f.body.written_mut() {
         body_block_mut(b, &mut locals, rn);
@@ -8969,7 +8974,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
         if let Some(b) = f.body.written() {
             add_scoped_block(
                 b,
-                &mut f.params.iter().map(|p| p.name.clone()),
+                &mut f.params.iter().map(|p| p.name.to_string()),
                 &mut out,
                 &mut totals,
             );
@@ -8986,7 +8991,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             add_type(&m.ret, &mut out, &mut totals);
             add_scoped_block(
                 m.body.written().expect("an impl method is written"),
-                &mut m.params.iter().map(|p| p.name.clone()),
+                &mut m.params.iter().map(|p| p.name.to_string()),
                 &mut out,
                 &mut totals,
             );
@@ -9000,7 +9005,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             add_type(&pl.ret, &mut out, &mut totals);
             add_scoped_block(
                 pl.body.written().expect("a projection is written"),
-                &mut pl.params.iter().map(|p| p.name.clone()),
+                &mut pl.params.iter().map(|p| p.name.to_string()),
                 &mut out,
                 &mut totals,
             );
@@ -9051,7 +9056,9 @@ fn rename_decls_in_module(p: &mut Program, map: &HashMap<String, String>, ns: &H
         ren(map, &mut t.name);
     }
     for f in &mut p.functions {
-        ren(map, &mut f.name);
+        if let Some(r) = map.get(f.name.as_str()) {
+            f.name = r.as_str().into();
+        }
     }
     for pr in &mut p.protocols {
         ren(map, &mut pr.name);

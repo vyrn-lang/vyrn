@@ -8,7 +8,7 @@
 //! cursor unmoved when its rule does not match, and the host's error when the
 //! rule refuses. The host's [`Hooks`] build the tokens.
 
-use super::{Hole, Name};
+use super::{Hole, Spelling};
 use crate::diagnostics::Diagnostic;
 use crate::rules::{rule, Rule};
 
@@ -31,7 +31,7 @@ pub enum Tok {
     /// A `///` doc line as markdown, one leading space stripped. The parser attaches
     /// it to the next declaration.
     Doc(String),
-    Ident(Name),
+    Ident(Spelling),
     Eof,
     Fn,
     Let,

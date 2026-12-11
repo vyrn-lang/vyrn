@@ -1311,7 +1311,7 @@ pub struct Body {
     /// effect row ([`crate::own::StateCallees`]).
     pub id: Option<FnId>,
     /// The module file the function came from; `None` for the root.
-    pub file: Option<String>,
+    pub file: Option<crate::ast::Name>,
     /// The program's [`crate::ast::Spellings`]. A refusal quotes a
     /// declaration through [`Body::speech`].
     pub spellings: std::sync::Arc<crate::ast::Spellings>,
@@ -1415,7 +1415,7 @@ impl Body {
 
     /// How a sentence in this body's module spells a declaration.
     pub fn speech(&self) -> crate::ast::Speech<'_> {
-        self.spellings.speech(&self.file)
+        self.spellings.speech(self.file.as_deref())
     }
 
     /// The must-use row a linear value this body owns owes: the reader

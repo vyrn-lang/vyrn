@@ -270,7 +270,7 @@ pub fn global_append_candidates(program: &Program) -> std::collections::BTreeSet
         );
         scan_append_block(body, &mut t, &mut ban, false);
         let mut shadowed: std::collections::HashSet<String> =
-            params.iter().map(|p| p.name.clone()).collect();
+            params.iter().map(|p| p.name.to_string()).collect();
         bound_names(body, &mut shadowed);
         targets.extend(t.into_iter().filter(|n| !shadowed.contains(n)));
         banned.extend(ban.into_iter().filter(|n| !shadowed.contains(n)));

@@ -535,7 +535,7 @@ impl InputView {
         let provided = match crate::lexer::lex(&tail) {
             Ok(tokens) => (crate::parser::parse_accum(tokens).0.functions.into_iter())
                 .filter(|f| f.exported)
-                .map(|f| f.name)
+                .map(|f| f.name.into())
                 .collect(),
             Err(_) => Vec::new(),
         };

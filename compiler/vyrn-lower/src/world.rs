@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
 
-use vyrn_frontend::ast::{FnId, Function, Key, Program, Type};
+use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
@@ -51,7 +51,7 @@ pub struct World {
     /// Per module, the join of the effect judgment's sets for the instances
     /// the placer judged that it declares, a `gen fn` left out: what
     /// [`crate::effects::reaches`] reads.
-    pub(crate) reached: Vec<(Option<String>, vyrn_frontend::effects::Effects)>,
+    pub(crate) reached: Vec<(Option<Name>, vyrn_frontend::effects::Effects)>,
     /// The functions declared outside the root file whose effect set holds `alloc`, as the
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
@@ -70,7 +70,7 @@ pub struct World {
     /// a `proved` module reads in place of `summaries` ([`World::body_at`]).
     declared: OnceLock<crate::elide::Summaries>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
-    proved: std::collections::BTreeSet<Option<String>>,
+    proved: std::collections::BTreeSet<Option<Name>>,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -380,7 +380,7 @@ fn unreached_from(
     let Some(lazy) = &program.lazy else {
         return HashSet::new();
     };
-    let lazy = |m: &Option<String>| m.as_ref().is_some_and(|k| lazy.contains(k));
+    let lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     let fns = program.functions.len();
     let queued = w.waits(program);
     let reserved = |n: &str| n.contains('$') && (queued || !n.starts_with(TASK_PREFIX));

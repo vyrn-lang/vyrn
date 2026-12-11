@@ -258,7 +258,7 @@ pub fn gen_reach(
     let reach = world.callers_closure(gens.filter_map(|f| id(f)));
     (program.functions.iter())
         .filter(|f| id(f).is_some_and(|i| reach[i.index()]))
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect()
 }
 
@@ -305,7 +305,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         let (params, results) = extern_abi_sig(f);
         let index = m.import("vyrn", &f.name, &params, &results);
         externs.insert(
-            f.name.clone(),
+            f.name.to_string(),
             Ext {
                 index,
                 params: f.params.iter().map(|p| p.ty.clone()).collect(),
@@ -356,8 +356,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // Three kinds of function define nothing and are skipped: lowering an unspecializable shell
     // would fail the build over a function nothing calls. The fourth kind is [`gen_reach`]'s.
     let gen_reach = gen_reach(program, &world);
-    let mut generics: HashMap<String, &Function> = HashMap::new();
-    let mut higher_order: HashMap<String, &Function> = HashMap::new();
+    let mut generics: HashMap<vyrn_frontend::ast::Name, &Function> = HashMap::new();
+    let mut higher_order: HashMap<vyrn_frontend::ast::Name, &Function> = HashMap::new();
     let mut user: Vec<&Function> = Vec::new();
     let mut skipped = std::collections::HashSet::new();
     // An intrinsic with no row in [`vyrn_frontend::prelude::intrinsic_ops`] is its
@@ -379,8 +379,8 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         // An entry point (`main`, an export, a lifted test or serve door) is never dropped.
         // Lowering it refuses at the call into the closure, naming that call.
         let entry = f.name == "main" || f.exported || f.is_export_extern;
-        if gen_reach.contains(&f.name) && !entry {
-            skipped.insert(f.name.clone());
+        if gen_reach.contains(f.name.as_str()) && !entry {
+            skipped.insert(f.name.to_string());
             continue;
         }
         // A function with a `fn`-typed parameter exists only as specializations; the
@@ -450,7 +450,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             Some(reserved) => reserved,
             None => m.reserve_func(wp, wr),
         };
-        sigs.insert(f.name.clone(), Sig { index, ..s });
+        sigs.insert(f.name.to_string(), Sig { index, ..s });
     }
     vyrn_rt.check()?;
     drop(sg);
@@ -546,7 +546,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             Some(frame) => frame,
             None => emit_here(&mut m, &cx, |log| lower_fn(log, f, &cx)),
         }?;
-        fill_named(&mut m, cx.sigs[&f.name].index, frame, &f.name)?;
+        fill_named(&mut m, cx.sigs[f.name.as_str()].index, frame, &f.name)?;
     }
     drop(bd);
     let dr = vyrn_frontend::prof::phase("codegen: drain");
@@ -873,7 +873,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         roots.push((main, Some(done)));
     }
     for f in &user {
-        let sig = &cx.sigs[&f.name];
+        let sig = &cx.sigs[f.name.as_str()];
         match queue {
             Some((_, begin, settle)) if f.is_export_extern && sig.waits => {
                 let (params, results) = cx.wasm_sig(sig, f.line)?;
@@ -933,10 +933,11 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         let st = b.local(ValType::I32);
         b.ins(&Instruction::Block(BlockType::Result(ValType::I32)));
         for (r, (index, done)) in roots.iter().enumerate() {
-            let f =
-                (user.iter()).find(|f| cx.sigs[&f.name].index == *index && cx.sigs[&f.name].waits);
+            let f = (user.iter()).find(|f| {
+                cx.sigs[f.name.as_str()].index == *index && cx.sigs[f.name.as_str()].waits
+            });
             let Some(f) = f else { continue };
-            let (params, results) = cx.wasm_sig(&cx.sigs[&f.name], f.line)?;
+            let (params, results) = cx.wasm_sig(&cx.sigs[f.name.as_str()], f.line)?;
             b.ins(&Instruction::LocalGet(0))
                 .ins(&Instruction::I32Const(r as i32))
                 .ins(&Instruction::I32Eq)
@@ -1033,7 +1034,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // what a program reaches until its bodies are walked. `Module::sweep_pool` does the same for
     // interned data.
     m.sweep();
-    abi_section(&mut m, &user, program, |f| cx.sigs[&f.name].waits);
+    abi_section(&mut m, &user, program, |f| cx.sigs[f.name.as_str()].waits);
     if counted {
         let mut rows = vec![table.to_string()];
         rows.extend((sites.iter()).map(|(f, line, label)| format!("{f}\t{line}\t{label}")));
@@ -1832,10 +1833,10 @@ struct Base<'a> {
     gen: Option<Gen>,
     /// Generic functions by name. They have no index and no body of their own -
     /// only specializations do - so a call to one is a discovery.
-    generics: HashMap<String, &'a Function>,
+    generics: HashMap<vyrn_frontend::ast::Name, &'a Function>,
     /// Functions with a `fn`-typed parameter. Like a generic, a call to one is a
     /// discovery.
-    higher_order: HashMap<String, &'a Function>,
+    higher_order: HashMap<vyrn_frontend::ast::Name, &'a Function>,
     /// The module's one derived copy over [`Reg::fnvals`]: `(tag, block) -> block`. Filled after
     /// the drain loop, like a dispatcher, because capture layouts are complete only then.
     fnval_copy: u32,
@@ -2205,8 +2206,8 @@ impl<'a> Cx<'a> {
     /// [`ho_shell`]), and the plan keys a `consume` parameter's release by the
     /// declaration's node.
     fn declared_param<'f>(&'f self, f: &Function, name: &str, p: &'f Param) -> &'f Param {
-        (self.generics.get(&f.name))
-            .or_else(|| self.higher_order.get(&f.name))
+        (self.generics.get(f.name.as_str()))
+            .or_else(|| self.higher_order.get(f.name.as_str()))
             .and_then(|d| d.params.iter().find(|q| q.name == name))
             .unwrap_or(p)
     }
@@ -2253,7 +2254,7 @@ impl<'a> Cx<'a> {
         let core_key = vyrn_lower::spell(&f.name, &type_args);
         self.enqueue(
             m,
-            Key::Ho(f.name.clone(), type_args, targets),
+            Key::Ho(f.name.to_string(), type_args, targets),
             Arc::new(sf),
             subst,
             binds,
@@ -2272,7 +2273,7 @@ impl<'a> Cx<'a> {
         let core_key = vyrn_lower::spell(&f.name, &type_args);
         self.enqueue(
             m,
-            Key::Generic(f.name.clone(), type_args),
+            Key::Generic(f.name.to_string(), type_args),
             Arc::new(instance_shell(f, &subst)),
             subst,
             HashMap::new(),
@@ -2773,7 +2774,7 @@ const LAMBDA: &str = "@lambda";
 /// release rows under the enclosing function and [`lower_body`] reads `Cx::releases` under it.
 fn f_shell(line: usize) -> Function {
     Function {
-        name: LAMBDA.to_string(),
+        name: LAMBDA.into(),
         exported: false,
         export_to: Vec::new(),
         module: None,
@@ -3039,7 +3040,7 @@ fn lower_globals_teardown(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result
 
 /// Lowers the declared function `f`, which [`Cx::sigs`] holds.
 fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
-    let sig = &cx.sigs[&f.name];
+    let sig = &cx.sigs[f.name.as_str()];
     lower_body(m, f, &f.name, sig, cx, HashMap::new())
 }
 
@@ -3077,7 +3078,7 @@ fn lower_body(
         .strip_prefix(LAMBDA)
         .map(|rest| rest.trim_start().to_string())
         .filter(|o| !o.is_empty())
-        .unwrap_or_else(|| f.name.clone());
+        .unwrap_or_else(|| f.name.to_string());
 
     let mut b = Frame::new(&params, &results, &[], 0);
     if vyrn_frontend::loader::audit_hook(&f.name) {
@@ -3200,7 +3201,7 @@ fn lower_body(
             // A stored value's capture stands for the `fn` parameter it binds.
             let name = (cx_fn.fn_binds.iter())
                 .find(|(_, bnd)| bnd.cap_srcs == [p.name.as_str()])
-                .map_or(&p.name, |(n, _)| n);
+                .map_or(p.name.as_str(), |(n, _)| n.as_str());
             let key = cx.declared_param(f, name, p).id();
             if cx_fn.releases_whole(key) {
                 if let Some(r) = cx_fn.rel_for(&ty, f.line)? {
@@ -3208,7 +3209,7 @@ fn lower_body(
                 }
             }
         }
-        cx_fn.scope.push((p.name.clone(), place, ty));
+        cx_fn.scope.push((p.name.to_string(), place, ty));
     }
     if resume.is_some() {
         b.ins(&Instruction::End);
@@ -6549,7 +6550,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         let ret = expected_ret.clone();
         let mut sf = f_shell(line);
-        sf.name = format!("{LAMBDA} {}", self.owner);
+        sf.name = format!("{LAMBDA} {}", self.owner).into();
         sf.params = cap_names
             .iter()
             .zip(&cap_tys)
@@ -16870,7 +16871,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
     for tp in f.type_params.iter().filter(|tp| open_const(tp, subst)) {
         sf.params.push(Param {
             id: Id::NEW,
-            name: tp.name.clone(),
+            name: tp.name.as_str().into(),
             capability: Capability::Read,
             ty: Type::Int,
             line: f.line,
@@ -16951,7 +16952,7 @@ fn ho_shell(
             cap_srcs.push(n);
         }
         binds.insert(
-            p.name.clone(),
+            p.name.to_string(),
             FnBinding {
                 target: target.clone(),
                 cap_srcs,
