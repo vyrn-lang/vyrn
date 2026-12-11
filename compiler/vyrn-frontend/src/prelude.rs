@@ -272,7 +272,16 @@ pub enum Role {
     Length,
     Eq,
     Ord,
+    /// The last role: [`plays_role`] reads the roles as the protocols up to it.
     Num,
+}
+
+/// Whether `name` is a [`Role`]'s protocol, whose members the language calls
+/// where no body spells them: an operator, a `for`, a rendering.
+pub fn plays_role(name: &str) -> bool {
+    PROTOCOLS[..=Role::Num as usize]
+        .iter()
+        .any(|p| p.name == name)
 }
 
 /// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
