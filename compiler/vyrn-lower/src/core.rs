@@ -7045,13 +7045,11 @@ impl<'a> Builder<'a> {
                 // A String `+` is `@concat`, and a comparison and a `=~` read
                 // operands the same way, so an allocating operand is an
                 // argument at `(@concat, side)`. A `+` concatenates where its
-                // own type is `String`.
+                // own type has std/builtins' `Concat`.
                 let concat = matches!(op, BinOp::Add)
                     && self.ty_of(e).is_ok_and(|t| {
-                        matches!(
-                            &*vyrn_frontend::types::resolved(&t, self.proto.types()),
-                            Type::Str
-                        )
+                        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+                        prelude::built_in(Role::Concat.name(), &t)
                     });
                 let by = self.operator_impl(*op, lhs);
                 let compares = op.compare().is_some() || by.is_some();

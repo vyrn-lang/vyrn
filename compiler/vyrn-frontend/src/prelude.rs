@@ -377,7 +377,16 @@ pub const BYTE_LENGTH: &str = "byteLength";
 /// Whether `part` names a length: [`LENGTH`] or [`BYTE_LENGTH`].
 /// A core place and a clause operand carry no type, so the word decides.
 pub fn is_length(part: &str) -> bool {
-    part == LENGTH || part == BYTE_LENGTH
+    measured_by(part).is_some()
+}
+
+/// The protocol whose member the length `part` reads: `Length` or `Bytes`.
+pub fn measured_by(part: &str) -> Option<Role> {
+    match part {
+        LENGTH => Some(Role::Length),
+        BYTE_LENGTH => Some(Role::Bytes),
+        _ => None,
+    }
 }
 
 impl Role {
