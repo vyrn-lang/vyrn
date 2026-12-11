@@ -28,14 +28,13 @@ pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, BigUint, Env, Expr};
 
 /// The logic kernel with std/logic loaded.
-#[derive(Clone)]
 pub struct Logic {
     env: Env,
 }
 
 /// A linear form `c + sum ts[i] * x_i` over the slots, and the fact
 /// `0 <= c + ...` where it stands for one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lin {
     pub c: i128,
     pub ts: Vec<i128>,

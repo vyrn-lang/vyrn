@@ -460,72 +460,90 @@ impl Cert {
 }
 
 /// std/logic's certificate check, re-checked by the logic kernel once per
-/// process.
-static CHECKED: std::sync::OnceLock<crate::model::Logic> = std::sync::OnceLock::new();
+/// process, and what it answered for each question. One lock holds both, so
+/// each distinct question is evaluated once whatever the threads' order.
+static CERT: std::sync::OnceLock<
+    std::sync::Mutex<(crate::model::Logic, HashMap<Box<[i128]>, bool>)>,
+> = std::sync::OnceLock::new();
 
 thread_local! {
-    /// What the kernel answered for each certificate and goal this thread
-    /// asked about.
-    static DECIDED: RefCell<HashMap<(Vec<(i64, crate::model::Lin)>, crate::model::Lin), bool>> =
-        RefCell::new(HashMap::new());
-    /// Each thread's copy of [`CHECKED`], which its queries build terms in.
-    static CERT: RefCell<crate::model::Logic> = RefCell::new(
-        CHECKED
-            .get_or_init(|| {
-                crate::model::Logic::load(&include_bytes!("../../vyrn-logic/logic/cert.ndjson")[..])
-                    .expect("the logic kernel accepts Vyrn.Cert.check")
-            })
-            .clone(),
-    );
+    /// The question being asked: the term order and the flat key.
+    static ASK: RefCell<(Vec<Term>, Vec<i128>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
 /// Whether `Vyrn.Cert.check (Cert.sum uses) goal` evaluates to `true`, each
-/// term numbered by its order. A thread asks the kernel once per question,
-/// because an evaluation takes about 1 ms and the prover repeats questions.
+/// term numbered by its order. The kernel answers each question once, because
+/// an evaluation takes about 1 ms and the prover repeats questions. The key is
+/// the use count, then each use's factor, constant and coefficients, then the
+/// goal's constant and coefficients.
 fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
-    let mut slots: Vec<Term> = (uses.iter().map(|u| &u.1))
-        .chain([goal])
-        .flat_map(|l| l.terms.iter().map(|t| t.0))
-        .collect();
-    slots.sort();
-    slots.dedup();
-    let dense = |l: &Lin| {
-        let mut ts = vec![0; slots.len()];
-        for (t, k) in &l.terms {
-            ts[slots.binary_search(t).expect("every term has a slot")] = i128::from(*k);
+    ASK.with_borrow_mut(|(slots, key)| {
+        slots.clear();
+        slots.extend(
+            (uses.iter().map(|u| &u.1))
+                .chain([goal])
+                .flat_map(|l| l.terms.iter().map(|t| t.0)),
+        );
+        slots.sort();
+        slots.dedup();
+        let width = slots.len();
+        key.clear();
+        key.push(uses.len() as i128);
+        let dense = |key: &mut Vec<i128>, l: &Lin| {
+            key.push(i128::from(l.c));
+            let at = key.len();
+            key.resize(at + width, 0);
+            for (t, k) in &l.terms {
+                key[at + slots.binary_search(t).expect("every term has a slot")] = i128::from(*k);
+            }
+        };
+        for (k, u) in uses {
+            key.push(i128::from(*k));
+            dense(key, u);
         }
-        crate::model::Lin {
-            c: i128::from(l.c),
-            ts,
+        dense(key, goal);
+        let cert = CERT.get_or_init(|| {
+            let logic = crate::model::Logic::load(
+                &include_bytes!("../../vyrn-logic/logic/cert.ndjson")[..],
+            )
+            .expect("the logic kernel accepts Vyrn.Cert.check");
+            std::sync::Mutex::new((logic, HashMap::new()))
+        });
+        let mut cert = cert
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (lg, decided) = &mut *cert;
+        if let Some(hit) = decided.get(&key[..]) {
+            return *hit;
         }
-    };
-    let key: (Vec<(i64, crate::model::Lin)>, crate::model::Lin) = (
-        uses.iter().map(|(k, u)| (*k, dense(u))).collect(),
-        dense(goal),
-    );
-    if let Some(hit) = DECIDED.with_borrow(|d| d.get(&key).copied()) {
-        return hit;
-    }
-    let holds = CERT.with_borrow_mut(|lg| {
-        lg.scoped(|lg| {
+        let lin = |row: &[i128]| crate::model::Lin {
+            c: row[0],
+            ts: row[1..].to_vec(),
+        };
+        let mut rows = key[1..].chunks(width + 2);
+        let used: Vec<(i128, crate::model::Lin)> = (rows.by_ref().take(uses.len()))
+            .map(|r| (r[0], lin(&r[1..])))
+            .collect();
+        let goal = lin(&key[key.len() - width - 1..]);
+        let holds = lg.scoped(|lg| {
             let int = lg.k("Int", 0);
             let lin = lg.k("Vyrn.Lin", 0);
             let pair = lg.app("Prod", 2, &[int, lin]);
-            let uses: Vec<_> = (key.0.iter())
+            let uses: Vec<_> = (used.iter())
                 .map(|(k, u)| {
-                    let (k, u) = (lg.int(i128::from(*k)), lg.lin(u));
+                    let (k, u) = (lg.int(*k), lg.lin(u));
                     lg.app("Prod.mk", 2, &[int, lin, k, u])
                 })
                 .collect();
             let uses = lg.list(pair, &uses);
             let cert = lg.app("Vyrn.Cert.sum", 0, &[uses]);
-            let goal = lg.lin(&key.1);
+            let goal = lg.lin(&goal);
             let check = lg.app("Vyrn.Cert.check", 0, &[cert, goal]);
             lg.holds(check)
-        })
-    });
-    DECIDED.with_borrow_mut(|d| d.insert(key, holds));
-    holds
+        });
+        decided.insert(key[..].into(), holds);
+        holds
+    })
 }
 
 /// The largest length of any array or String (obligation O9).
