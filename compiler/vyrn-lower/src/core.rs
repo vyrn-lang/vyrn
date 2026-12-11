@@ -7515,9 +7515,7 @@ impl<'a> Builder<'a> {
                     &mut fail,
                 )?;
                 self.leave_try(tid, &mut fail)?;
-                let failure =
-                    (fb.first()).map(|n| (Val::Name(*n), self.body.names[n.index()].ty.clone()));
-                let value = self.fail_value(failure, *line, &mut fail)?;
+                let value = self.fail_value(fb.first().copied(), *line, &mut fail)?;
                 fail.push(St::Return {
                     value,
                     site: tid,
@@ -7593,46 +7591,47 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The frame's result that `?` returns for the failure `failure`, with its
-    /// type; `None` is a failure of `Unit`. An intrinsic impl builds the tag-0
+    /// The frame's result that `?` returns for the failure the name `failure`
+    /// holds; `None` is a failure of `Unit`. An intrinsic impl builds the tag-0
     /// variant, which carries the failure where it has a payload; any other
     /// impl's `fail` takes it.
     fn fail_value(
         &mut self,
-        failure: Option<(Val, Type)>,
+        failure: Option<Name>,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Option<Val>, Gap> {
         let Some(rt) = self.frame.ret.clone() else {
-            return Ok(failure.map(|(v, _)| v));
+            return Ok(failure.map(Val::Name));
         };
-        let (v, fty) = failure.unwrap_or((Val::Lit(Lit::Opaque(Opaque::Unbound)), Type::Unit));
-        let decls = self.proto.types();
-        let r = vyrn_frontend::types::resolve(&rt, &decls);
+        let v = failure.map_or(Val::Lit(Lit::Opaque(Opaque::Unbound)), Val::Name);
         let fallible = Role::Fallible;
-        let built_in = prelude::built_in(fallible.name(), &r);
-        if let (true, Type::Enum(vs)) = (built_in, &r) {
-            let ctor = vs[0].name.clone();
-            return match vs[0].payload.is_empty() {
-                true => Ok(Some(self.nullary(&ctor, rt, line, out)?)),
-                false => {
-                    let t = self.temp(rt.clone(), line);
-                    out.push(St::Let(
-                        t,
-                        Rhs::Call {
-                            callee: ctor,
-                            args: vec![(Arg::Val(v), Capability::Consume)],
-                            write_back: false,
-                            kind: Callee::Ctor,
-                            ret: Some(rt),
-                            solved: Vec::new(),
-                            targets: Vec::new(),
-                            awaits: None,
-                        },
-                    ));
-                    Ok(Some(Val::Name(t)))
-                }
-            };
+        let decls = self.proto.types();
+        let sum = match &*vyrn_frontend::types::resolved(&rt, &decls) {
+            r @ Type::Enum(vs) if prelude::built_in(fallible.name(), r) => {
+                vyrn_frontend::sums::of_variants(vs)
+            }
+            _ => None,
+        };
+        if let Some(sum) = sum {
+            if sum.variants[0].1.is_empty() {
+                return Ok(Some(self.nullary(sum.failure(), rt, line, out)?));
+            }
+            let t = self.temp(rt.clone(), line);
+            out.push(St::Let(
+                t,
+                Rhs::Call {
+                    callee: sum.failure().into(),
+                    args: vec![(Arg::Val(v), Capability::Consume)],
+                    write_back: false,
+                    kind: Callee::Ctor,
+                    ret: Some(rt),
+                    solved: Vec::new(),
+                    targets: Vec::new(),
+                    awaits: None,
+                },
+            ));
+            return Ok(Some(Val::Name(t)));
         }
         let Some(key) = vyrn_frontend::types::type_key(&rt) else {
             return gap("a `?` into a result with no impl key", line);
@@ -7645,6 +7644,7 @@ impl<'a> Builder<'a> {
                 line,
             );
         };
+        let fty = failure.map_or(Type::Unit, |n| self.body.names[n.index()].ty.clone());
         let t = self.temp(rt.clone(), line);
         out.push(St::Let(
             t,
@@ -7736,7 +7736,7 @@ impl<'a> Builder<'a> {
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
                 write_back: false,
                 kind: Callee::Fn(failure_id),
-                ret: Some(failure_ty.clone()),
+                ret: Some(failure_ty),
                 targets: Vec::new(),
                 awaits: None,
             },
@@ -7747,7 +7747,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.leave_try(tid, &mut fail)?;
-        let value = self.fail_value(Some((Val::Name(f), failure_ty)), line, &mut fail)?;
+        let value = self.fail_value(Some(f), line, &mut fail)?;
         fail.push(St::Return {
             value,
             site: tid,

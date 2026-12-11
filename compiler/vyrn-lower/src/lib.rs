@@ -496,9 +496,11 @@ struct Walk<'a, 'r> {
     /// ([`checker::Recorded::trapped`]). The core builds none of their nodes,
     /// so the walk reads none.
     trapped: u32,
-    /// The result type of the body and of each open lambda, innermost last:
-    /// the type a `?` returns its failure in.
-    rets: Vec<Type>,
+    /// The body's result type as written, and the result type of each open
+    /// lambda, innermost last: the type a `?` returns its failure in. Only a
+    /// program with a declared `Fallible` impl keeps the lambdas'.
+    ret: Option<&'a Type>,
+    lambda_rets: Vec<Type>,
 }
 
 impl<'a, 'r> Walk<'a, 'r> {
@@ -506,10 +508,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         recorded: &'r checker::Recorded,
         program: &'a Program,
         subst: HashMap<String, Bound>,
-        ret: Option<&Type>,
+        ret: Option<&'a Type>,
     ) -> Self {
-        let chain = vec![subst];
-        let rets = ret.map(|t| apply(t, &chain)).into_iter().collect();
         Walk {
             recorded,
             impls: &program.impls,
@@ -518,13 +518,21 @@ impl<'a, 'r> Walk<'a, 'r> {
             facts: NodeTypes::default(),
             calls: Vec::new(),
             lambda_bodies: Default::default(),
-            chain,
+            chain: vec![subst],
             open: Vec::new(),
             lines: Vec::new(),
             scrutinees: Vec::new(),
             trapped: 0,
-            rets,
+            ret,
+            lambda_rets: Vec::new(),
         }
+    }
+
+    /// Whether the program declares a `Fallible` impl, whose `fail` a `?` may
+    /// instantiate.
+    fn declares_fallible(&self) -> bool {
+        self.impls
+            .any_of(vyrn_frontend::prelude::Role::Fallible.name())
     }
 
     fn recorded(&self, e: &Expr) -> Option<Type> {
@@ -823,12 +831,12 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
             None => false,
         };
-        if matches!(e, Expr::Lambda { .. }) {
+        if matches!(e, Expr::Lambda { .. }) && self.declares_fallible() {
             let ret = match &ty {
                 Some(Type::Fn(_, r)) => (**r).clone(),
                 _ => Type::Unit,
             };
-            self.rets.push(ret);
+            self.lambda_rets.push(ret);
         }
         self.open.push((ty, pushed));
         match e {
@@ -872,14 +880,17 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
         }
         // `?` on a failure returns the frame's result through its `fail`.
-        let fallible = vyrn_frontend::prelude::Role::Fallible;
-        if matches!(e, Expr::Try { .. }) && self.impls.any_of(fallible.name()) {
-            if let Some(rt) = self.rets.last().cloned() {
-                self.member_instance(fallible, 3, &rt);
+        if matches!(e, Expr::Try { .. }) && self.declares_fallible() {
+            let rt = match self.lambda_rets.last() {
+                Some(t) => Some(t.clone()),
+                None => self.ret.map(|t| apply(t, &self.chain)),
+            };
+            if let Some(rt) = rt {
+                self.member_instance(vyrn_frontend::prelude::Role::Fallible, 3, &rt);
             }
         }
-        if matches!(e, Expr::Lambda { .. }) {
-            self.rets.pop();
+        if matches!(e, Expr::Lambda { .. }) && self.declares_fallible() {
+            self.lambda_rets.pop();
         }
         if let Expr::Call {
             name, args, form, ..
@@ -1018,7 +1029,7 @@ fn walk<'a>(
     program: &'a Program,
     body: &'a vyrn_frontend::ast::Block,
     subst: HashMap<String, Bound>,
-    ret: Option<&Type>,
+    ret: Option<&'a Type>,
 ) -> Walked<'a> {
     let mut w = Walk::new(recorded, program, subst, ret);
     facts_block(body, &mut Default::default(), &mut w);
