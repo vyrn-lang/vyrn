@@ -17,12 +17,8 @@ fn repo_root() -> PathBuf {
 /// The census: the file that declares each function, its name and its hand
 /// label.
 const CENSUS: &[(&str, &str, &str)] = &[
-    (
-        "std/arrays.vyrn",
-        "Mappable$Array$map",
-        "identity pointwise",
-    ),
-    ("std/arrays.vyrn", "Filterable$Array$filter", "subsequence"),
+    ("std/arrays.vyrn", "Array.map", "identity pointwise"),
+    ("std/arrays.vyrn", "Array.filter", "subsequence"),
     ("std/arrays.vyrn", "Array.sortWith", "permutation"),
     ("std/arrays.vyrn", "Array.sortBy", "permutation"),
     ("std/bench.vyrn", "sortedCopy", "permutation"),
@@ -76,8 +72,8 @@ const CENSUS: &[(&str, &str, &str)] = &[
 /// function the first root that instantiates it.
 fn root_of(file: &'static str, name: &str) -> &'static str {
     match (file, name) {
-        ("std/arrays.vyrn", "Mappable$Array$map") => "examples/lambdas.vyrn",
-        ("std/arrays.vyrn", "Filterable$Array$filter") => "examples/lambdas.vyrn",
+        ("std/arrays.vyrn", "Array.map") => "examples/lambdas.vyrn",
+        ("std/arrays.vyrn", "Array.filter") => "examples/lambdas.vyrn",
         ("std/arrays.vyrn", "Array.sortWith") => "examples/knucleotide.vyrn",
         ("std/arrays.vyrn", "Array.sortBy") => "examples/closures2.vyrn",
         _ => file,
@@ -117,10 +113,10 @@ fn rows_of(root: &str) -> Vec<(usize, String)> {
             let source = rows[k].generic.as_ref().map_or(id, |g| g.0);
             // A std module's declaration takes its reserved spelling (`json$`), and a
             // root's is renamed apart from a std one (`fill__from0`).
-            // An impl member keeps its flattened name (`Mappable$Array$map`).
+            // An impl member reads as a diagnostic spells it (`Array.map`).
             let full = &program.functions.get(source.index())?.name;
             let f = full.rsplit_once('$').map_or(full.as_str(), |(_, f)| f);
-            if full != name
+            if program.spellings.speech(None).name(full) != *name
                 && f != *name
                 && !f
                     .strip_prefix(*name)

@@ -1654,7 +1654,7 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
             Err(u) => format!("no, {}", u.text(true)),
         };
         let name = (rule_of(&program, &f.name))
-            .unwrap_or_else(|| program.spellings.written(&f.name).to_string());
+            .unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
     }
     Ok(ExitCode::SUCCESS)

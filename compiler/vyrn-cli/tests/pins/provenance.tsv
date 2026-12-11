@@ -1,6 +1,6 @@
 function	provenance	unknown because	hand label	verdict
-std/arrays Mappable$Array$map	identity pointwise		identity pointwise	agrees
-std/arrays Filterable$Array$filter	subsequence		subsequence	agrees
+std/arrays Array.map	identity pointwise		identity pointwise	agrees
+std/arrays Array.filter	subsequence		subsequence	agrees
 std/arrays Array.sortWith	no core body		permutation	differs
 std/arrays Array.sortBy	unknown	a call may change it	permutation	differs
 std/bench sortedCopy	unknown	no order relates its indexes	permutation	differs

@@ -2549,11 +2549,14 @@ impl<'a> Speech<'a> {
     /// `Filterable$Array$filter` as `Array.filter`.
     pub fn name(&self, linked: &str) -> String {
         let written = self.table.written(linked);
-        let keyed = written
-            .split_once('$')
-            .and_then(|(_, k)| k.rsplit_once('$'));
-        if let Some((key, method)) = keyed {
-            return format!("{key}.{method}");
+        // A derived name (`derive$json$jsonEncoders$t..`) has more parts.
+        let mut parts = written.split('$');
+        if let (Some(p), Some(key), Some(method), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        {
+            if p.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return format!("{key}.{method}");
+            }
         }
         let from = self.from.unwrap_or(&self.table.root);
         match self.table.decls.get(linked) {
