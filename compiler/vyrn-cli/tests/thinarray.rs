@@ -1,7 +1,7 @@
 //! Spike: what a String laid out as Array<UInt8>'s header costs in sizes.
 //!
 //! For every corpus root it loads the program, then measures each declared
-//! non-generic type, each sum with a String payload and each core body's
+//! non-generic type, each sum with a Array payload and each core body's
 //! frame under the one-word String and under the three-word header
 //! (`layout::STR_BYTES`). It prints one TSV block on stdout.
 
@@ -26,17 +26,17 @@ fn slash(p: &Path) -> String {
 type Decls = std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>;
 
 fn size(ty: &Type, decls: &Decls, bytes: bool) -> Option<(u32, bool)> {
-    layout::STR_BYTES.store(bytes, Ordering::SeqCst);
+    layout::ARRAY_THIN.store(bytes, Ordering::SeqCst);
     let s = shape_of(ty, decls);
     let agg = matches!(s, Shape::Struct(_) | Shape::Array(..));
     let r = s.layout().ok().map(|l| (l.size, agg));
-    layout::STR_BYTES.store(false, Ordering::SeqCst);
+    layout::ARRAY_THIN.store(false, Ordering::SeqCst);
     r
 }
 
 #[test]
 #[ignore]
-fn strbytes_sizes() {
+fn thinarray_sizes() {
     let mut roots = Vec::new();
     for d in ["examples", "std", "site"] {
         roots_in(&repo_root().join(d), &mut roots);
@@ -44,7 +44,7 @@ fn strbytes_sizes() {
     roots.sort();
     // (module, name) -> (old, new)
     let mut decls_seen: BTreeMap<String, (u32, u32)> = BTreeMap::new();
-    // body name -> (old frame bytes, new frame bytes, string names)
+    // body name -> (old frame bytes, new frame bytes, array names)
     let mut frames: BTreeMap<String, (u64, u64, u32)> = BTreeMap::new();
     let mut boxed: BTreeMap<String, u32> = BTreeMap::new();
     let mut loaded = 0;
@@ -99,9 +99,11 @@ fn strbytes_sizes() {
             if let Type::Enum(vs) = resolved {
                 let n = (vs.iter())
                     .filter(|v| {
-                        v.payload
-                            .iter()
-                            .any(|p| vyrn_frontend::types::resolve(p, &decls) == Type::Str)
+                        v.payload.iter().any(|p| {
+                            vyrn_frontend::types::resolve(p, &decls)
+                                .array_of()
+                                .is_some()
+                        })
                     })
                     .count() as u32;
                 if n > 0 {
@@ -120,14 +122,16 @@ fn strbytes_sizes() {
             let (mut a, mut b, mut strs) = (0u64, 0u64, 0u32);
             for n in &body.names {
                 let t = vyrn_frontend::types::resolve(&n.ty, &decls);
-                if t == Type::Str {
+                if t.array_of().is_some() {
                     strs += 1;
                 }
                 if let Type::Enum(vs) = &t {
                     if vs.iter().any(|v| {
-                        v.payload
-                            .iter()
-                            .any(|p| vyrn_frontend::types::resolve(p, &decls) == Type::Str)
+                        v.payload.iter().any(|p| {
+                            vyrn_frontend::types::resolve(p, &decls)
+                                .array_of()
+                                .is_some()
+                        })
                     }) {
                         sum_names += 1;
                     }
@@ -157,37 +161,40 @@ fn strbytes_sizes() {
     if !deltas.is_empty() {
         let sum: i64 = deltas.iter().sum();
         println!(
-            "decl growth bytes\tmedian\t{}\tmax\t{}\tsum\t{sum}",
+            "decl change bytes\tmedian\t{}\tmost shrunk\t{}\tsum\t{sum}",
             deltas[deltas.len() / 2],
-            deltas[deltas.len() - 1]
+            deltas[0]
         );
     }
     let mut worst: Vec<_> = grown.clone();
-    worst.sort_by_key(|(_, (a, b))| std::cmp::Reverse(*b as i64 - *a as i64));
+    worst.sort_by_key(|(_, (a, b))| *b as i64 - *a as i64);
     for (k, (a, b)) in worst.iter().take(5) {
         println!("decl\t{k}\t{a}\t{b}");
     }
     println!(
-        "sums with a String payload\t{}\tvariants\t{}",
+        "sums with a Array payload\t{}\tvariants\t{}",
         boxed.len(),
         boxed.values().sum::<u32>()
     );
-    println!("body names of a sum with a String payload\t{sum_names}");
+    println!("body names of a sum with a Array payload\t{sum_names}");
     let fgrown: Vec<_> = frames.iter().filter(|(_, (a, b, _))| a != b).collect();
-    let mut fd: Vec<u64> = fgrown.iter().map(|(_, (a, b, _))| b - a).collect();
+    let mut fd: Vec<i64> = fgrown
+        .iter()
+        .map(|(_, (a, b, _))| *b as i64 - *a as i64)
+        .collect();
     fd.sort();
     println!("bodies\t{}\tframe grown\t{}", frames.len(), fgrown.len());
     if !fd.is_empty() {
         println!(
-            "frame growth bytes\tmedian\t{}\tmax\t{}\tsum\t{}",
+            "frame change bytes\tmedian\t{}\tmost shrunk\t{}\tsum\t{}",
             fd[fd.len() / 2],
-            fd[fd.len() - 1],
-            fd.iter().sum::<u64>()
+            fd[0],
+            fd.iter().sum::<i64>()
         );
     }
     let mut fw: Vec<_> = fgrown.clone();
-    fw.sort_by_key(|(_, (a, b, _))| std::cmp::Reverse(b - a));
+    fw.sort_by_key(|(_, (a, b, _))| *b as i64 - *a as i64);
     for (k, (a, b, s)) in fw.iter().take(5) {
-        println!("frame\t{k}\t{a}\t{b}\tstring names\t{s}");
+        println!("frame\t{k}\t{a}\t{b}\tarray names\t{s}");
     }
 }

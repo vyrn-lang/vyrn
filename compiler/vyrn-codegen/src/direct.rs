@@ -2093,9 +2093,11 @@ impl<'a> Cx<'a> {
         if let Some(l) = self.cached(&ty, |c| &c.layouts) {
             return Ok(l);
         }
-        let l = layout::shape_of(&ty, &self.types)
-            .layout()
-            .map_err(|e| format!("direct backend: layout of `{ty}` at line {line}: {e}"))?;
+        let resolved = ftypes::resolve(&ty, &self.types);
+        let l = (layout::thin_header(&resolved)
+            .unwrap_or_else(|| layout::shape_of(&ty, &self.types)))
+        .layout()
+        .map_err(|e| format!("direct backend: layout of `{ty}` at line {line}: {e}"))?;
         let l = Arc::new(l);
         (self.caches.borrow_mut().layouts).insert(ty.into_owned(), l.clone());
         Ok(l)
@@ -15901,6 +15903,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 && !self.core_walked( Name(n as u32))
                 && !self.core_joins( Name(n as u32))
             {
+                if std::env::var_os("VYRN_SPIKE_DEBUG").is_some() {
+                    eprintln!("spike: no place for {} : {}", info.source, info.ty);
+                }
                 return false;
             }
         }
@@ -15910,7 +15915,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return false;
         }
         let reads = body.reads();
-        self.core_readable(&body.stmts, &reads, &[])
+        let r = self.core_readable(&body.stmts, &reads, &[]);
+        if !r && std::env::var_os("VYRN_SPIKE_DEBUG").is_some() {
+            eprintln!("spike: core_readable refused {}", self.owner);
+        }
+        r
     }
 
     /// Whether a name's `let` annotates a type that is not the name's own as is

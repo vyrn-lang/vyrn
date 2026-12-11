@@ -155,6 +155,20 @@ fn fits(bytes: u128, what: &str) -> Result<u32, String> {
 /// Spike switch: lay a `String` out as `Array<UInt8>`'s three-word header.
 pub static STR_BYTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Spike switch: lay an `Array<T>` out as one word, the address of its header.
+pub static ARRAY_THIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Spike: the shape of a thin array's heap header, `{ data, len, cap }`.
+pub fn thin_header(ty: &Type) -> Option<Shape> {
+    (array_thin() && ty.array_of().is_some()).then(|| header(layouts::array::PARTS, Shape::Void))
+}
+
+pub fn array_thin() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    ARRAY_THIN.load(std::sync::atomic::Ordering::Relaxed)
+        || *ENV.get_or_init(|| std::env::var_os("VYRN_SPIKE_THINARRAY").is_some())
+}
+
 fn str_bytes() -> bool {
     static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     STR_BYTES.load(std::sync::atomic::Ordering::Relaxed)
@@ -188,6 +202,8 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         }
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
+        // Spike: an `Array<T>` as one word, the address of a heap header.
+        ref arr_ty if arr_ty.array_of().is_some() && array_thin() => leaf(Leaf::Ptr),
         ref arr_ty if let Some(_) = arr_ty.array_of() => header(layouts::array::PARTS, Shape::Void),
         // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
         // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
