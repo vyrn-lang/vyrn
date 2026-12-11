@@ -1403,7 +1403,7 @@ fn seeded<'a>(
                 if atoms.is_empty() && facts.is_empty() && opaque.is_empty() {
                     continue;
                 }
-                let says = vyrn_frontend::trap::clause(&f.name, &p.name).into();
+                let says = vyrn_frontend::trap::clause(b.body.spelled(&f.name), &p.name).into();
                 let promise = Promise {
                     line: p.line,
                     atoms,
