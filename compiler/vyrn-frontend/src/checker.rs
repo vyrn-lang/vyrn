@@ -4780,6 +4780,8 @@ impl<'a> Checker<'a> {
         match expr {
             // Ownership is movecheck's question.
             Expr::Consume { place, .. } => self.expr(place, scope, expected, fn_ret),
+            // A frame in a result clause is `core::check`'s; a body holds none.
+            Expr::Forall { line, .. } => Err(cerr!(*line, ForallForm)),
             // An integer literal takes the expected sized type, else `Int`. The
             // lexer wraps literals above i64::MAX into the i64 bit pattern, so a
             // negative `n` here is one, valid only as a `UInt64`.
@@ -8493,6 +8495,7 @@ pub fn pred_summary(expr: &Expr) -> String {
         Expr::Float(x, _) => x.to_string(),
         Expr::Bool(b, _) => b.to_string(),
         Expr::Str(s, _) => format!("{s:?}"),
+        Expr::Forall { var, ty, body, .. } => format!("forall {var}: {ty}, {}", pred_summary(body)),
         Expr::Var { name, .. } => name.clone(),
         Expr::Unary { op, expr, .. } => {
             let s = pred_summary(expr);

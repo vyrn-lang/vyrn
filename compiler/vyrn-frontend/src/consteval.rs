@@ -49,6 +49,7 @@ impl ConstVal {
 pub fn eval(expr: &Expr, env: &HashMap<String, ConstVal>) -> Option<ConstVal> {
     match expr {
         Expr::Int(n, _) => Some(ConstVal::Int(*n)),
+        Expr::Forall { .. } => None,
         // A byte literal folds to its integer, so a predicate can inspect
         // bytes (`value[0] == 'H'`).
         Expr::Byte(b, _) => Some(ConstVal::Int(*b as i64)),

@@ -1118,6 +1118,13 @@ rules! {
         "an inline field `where` needs a named record type \
         (`type T = {{ field: .. where .. }}`); an anonymous record \
         has no name to attach the refinement to";
+    ForallForm {}
+        "a `forall` stands only as a frame conjunct of a result clause: \
+        `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a \
+        parameter and `s` a `modify` parameter";
+    FrameOfBody { name }
+        "the `forall` frame of `{name}` needs an `intrinsic` declaration: \
+        the prover cannot show a body keeps it, and it is no run-time check";
     LazyWhere {}
         "a `lazy` field may not carry an inline `where`: name the \
         refinement type and defer that (`field: lazy Body`)";

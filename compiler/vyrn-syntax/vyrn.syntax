@@ -387,6 +387,7 @@ Primary = &(ident '->') Lambda
         / &(ident nonl string) ( 'vyrn' tagged
                                / &(ident plainStr) t:ident ^TemplateNoHole(name=t)@t
                                / Tagged )
+        / &('forall' ident ':') Forall
         / IdentExpr
         / number / byte / string / 'true' / 'false'
         / ArrayLit / Match / IfExpr
@@ -398,6 +399,8 @@ Primary = &(ident '->') Lambda
         / !?nostruct &'(' &(VarHead '.' ident '{') NsStruct
         / '(' -nostruct(Expr) ')'
         fail ^UnexpectedToken(found=found)!
+// `forall j: K, P` binds `j` over `K` to the end of the clause.
+Forall = 'forall' Ident ':' Type ',' Expr
 NsStruct = VarHead '.' ident StructBody
 VarHead = ident / 'self' / '(' VarHead ')'
 Tagged = ident tagged

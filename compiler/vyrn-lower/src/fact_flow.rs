@@ -51,8 +51,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Bound, Capability, FnId, Program, Type};
 use vyrn_frontend::core::check::{
-    guarantees, implications, opaques, requirements, Fact, Flow, Guarantee, Head, Implied, Opaque,
-    Operand, Requirement, Side, Stated, Term as Element, Word,
+    frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
+    Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -104,6 +104,7 @@ struct Clauses {
     guarantees: Vec<Guarantee>,
     opaque: Vec<(Option<usize>, Stated)>,
     implied: Vec<Implied>,
+    frames: Vec<Frame>,
 }
 
 /// The summaries a judgment memo kept, by function and type arguments.
@@ -156,8 +157,9 @@ impl<'a> Facts<'a> {
                     true => implications(f, decls, orders).unwrap_or_default(),
                     false => Vec::new(),
                 },
+                frames: frames(f, decls, orders).unwrap_or_default(),
             };
-            let states = !c.opaque.is_empty() || !c.implied.is_empty();
+            let states = !c.opaque.is_empty() || !c.implied.is_empty() || !c.frames.is_empty();
             if !c.requires.is_empty() || !c.guarantees.is_empty() || states {
                 clauses.insert(i, c);
             }
@@ -1567,11 +1569,13 @@ impl<'a> Judge<'a> {
                 self.refuse_need(st, line, &callee, a, want);
             }
         }
-        self.writes(st, args, line);
         let result = |j: usize| match j {
             0 => n.map(Val::Name),
             j => arg(j - 1),
         };
+        let kept = self.framed(st, c, &result, solved);
+        self.writes(st, args, line);
+        kept.into_iter().for_each(|o| st.state(o));
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_none()) {
             if let Some(o) = s.atom.with(&result) {
                 let o = self.typed(&o, solved);
@@ -1618,6 +1622,44 @@ impl<'a> Judge<'a> {
                 st.held.entry(n).or_default().insert(h);
             }
         }
+    }
+
+    /// The atoms the frames of a callee whose clauses are `c` keep across its
+    /// writes: each held atom of a frame's function over the same arguments
+    /// but the key, where its key is a literal other than the call's, or the
+    /// callee's result clause states it at the call's key. Both cases of
+    /// `j == k` then give it after the call.
+    fn framed(
+        &self,
+        st: &State,
+        c: &Clauses,
+        result: &dyn Fn(usize) -> Option<Val>,
+        solved: &[(String, Bound)],
+    ) -> Vec<Opaque> {
+        let stated: Vec<Opaque> = (c.opaque.iter().filter(|(k, _)| k.is_none()))
+            .filter_map(|(_, s)| Some(self.typed(&s.atom.with(result)?, solved)))
+            .collect();
+        let mut kept = Vec::new();
+        for fr in &c.frames {
+            let Some(t) = fr.atom.with(result).map(|t| self.typed(&t, solved)) else {
+                continue;
+            };
+            for o in st
+                .opaque
+                .iter()
+                .filter(|o| o.head == t.head && o.args.len() == t.args.len())
+            {
+                let mut at_k = o.clone();
+                at_k.args[fr.key] = t.args[fr.key].clone();
+                if at_k.args != t.args {
+                    continue;
+                }
+                if distinct(&o.args[fr.key], &t.args[fr.key]) || stated.contains(&at_k) {
+                    kept.push(o.clone());
+                }
+            }
+        }
+        kept
     }
 
     /// The variant `when` names, where it is `isSome(value)` (`true`) or
@@ -2116,4 +2158,19 @@ fn some_tag(rhs: &Rhs) -> Option<u64> {
         (Some((i, _)), None) => Some(i),
         _ => None,
     }
+}
+
+/// Whether `a` and `b` are two different literals.
+fn distinct(a: &Element, b: &Element) -> bool {
+    let lit = |e: &Element| match e {
+        Element::Side(s) => s
+            .alone()
+            .filter(|o| o.part.is_none())
+            .and_then(|o| match &o.of {
+                Val::Lit(l) => Some(l.clone()),
+                Val::Name(_) => None,
+            }),
+        _ => None,
+    };
+    matches!((lit(a), lit(b)), (Some(x), Some(y)) if x != y)
 }

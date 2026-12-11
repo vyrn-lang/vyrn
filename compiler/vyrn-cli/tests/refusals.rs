@@ -960,6 +960,24 @@ fn census() -> Vec<Row> {
             "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
             Kernel::Its,
         ),
+        row(
+            "r203_a_forall_outside_a_result_clause.vyrn",
+            "a body holds no forall",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a parameter and `s` a `modify` parameter",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r204_a_forall_that_is_no_frame.vyrn",
+            "a result clause's forall is a frame",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a parameter and `s` a `modify` parameter",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r205_a_frame_of_a_body.vyrn",
+            "no body shows a frame",
+            "the `forall` frame of `put` needs an `intrinsic` declaration: the prover cannot show a body keeps it, and it is no run-time check",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

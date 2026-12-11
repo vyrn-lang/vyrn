@@ -6984,6 +6984,9 @@ impl<'a> Builder<'a> {
                 self.call(name, &[], *line, Some(ty), None, out)
             }
             Expr::Var { .. } | Expr::Consume { .. } => Ok(Rhs::Val(self.val(e, out)?)),
+            Expr::Forall { line, .. } => {
+                gap("a `forall`, which the checker refuses in a body", *line)
+            }
             Expr::Unary { op, expr, .. } => Ok(Rhs::Prim(
                 Op::Un(*op),
                 vec![self.read_val(expr, out)?],

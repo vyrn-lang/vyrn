@@ -3269,6 +3269,21 @@ impl<'a> Build<'a> {
             }
             _ => {}
         }
+        if self.at_word("forall") {
+            self.at += 1;
+            let var = self.ident();
+            self.eat(&Tok::Colon);
+            let ty = self.type_();
+            self.eat(&Tok::Comma);
+            let body = Box::new(self.expr());
+            return Expr::Forall {
+                var,
+                ty,
+                body,
+                line,
+                id: Id::NEW,
+            };
+        }
         let word = matches!(self.event(), Event::Word(_));
         match self.advance() {
             Tok::Int(v) => Expr::int(v),
