@@ -684,7 +684,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
         entry(
             vyrn_codegen::GEN_ENTRY_LEX.to_string(),
             vec![str_param("src")],
-            Type::Array(Box::new(named("Token"))),
+            Type::array(named("Token")),
             vyrn_codegen::REFLECT_LEX,
             Expr::var("src", 0),
             &mut dec,
@@ -706,7 +706,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
             entry(
                 entry_name.to_string(),
                 vec![str_param("src")],
-                Type::Array(Box::new(named("VyrnNode"))),
+                Type::array(named("VyrnNode")),
                 kind,
                 Expr::var("src", 0),
                 &mut dec,
@@ -717,7 +717,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
         entry(
             vyrn_codegen::GEN_ENTRY_TEST_IMPORTS.to_string(),
             vec![str_param("src")],
-            Type::Array(Box::new(Type::Int)),
+            Type::array(Type::Int),
             vyrn_codegen::REFLECT_TEST_IMPORTS,
             Expr::var("src", 0),
             &mut dec,
@@ -727,7 +727,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
         entry(
             vyrn_codegen::GEN_ENTRY_CODE_RUNS.to_string(),
             vec![str_param("src")],
-            Type::Array(Box::new(named("CodeRun"))),
+            Type::array(named("CodeRun")),
             vyrn_codegen::REFLECT_CODE_RUNS,
             Expr::var("src", 0),
             &mut dec,
@@ -821,7 +821,7 @@ impl Decoders {
         let opt = vyrn_frontend::types::option_payload(&resolved).cloned();
         let body = match resolved {
             // The length, then that many elements.
-            Type::Array(inner) => {
+            ref arr_ty if let Some(inner) = arr_ty.array_of() => {
                 let elem = self.decode(&inner)?;
                 vec![
                     Stmt::Let {
@@ -1003,7 +1003,7 @@ impl Decoders {
 fn mangle(ty: &Type) -> Option<String> {
     Some(match ty {
         Type::Named(n) => n.clone(),
-        Type::Array(t) => format!("Arr_{}", mangle(t)?),
+        ref arr_ty if let Some(t) = arr_ty.array_of() => format!("Arr_{}", mangle(t)?),
         // The built-in `Option`, however spelled; `encode` reads the same payload.
         _ if vyrn_frontend::types::option_payload(ty).is_some() => format!(
             "Opt_{}",
@@ -1413,7 +1413,7 @@ pub fn encode(
                 encode(p, a, types, out)?;
             }
         }
-        Type::Array(inner) => match lit {
+        ref arr_ty if let Some(inner) = arr_ty.array_of() => match lit {
             Expr::ArrayLit { elems, .. } => {
                 out.push(Atom::Int(elems.len() as i64));
                 for e in elems {
@@ -1715,7 +1715,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
                 }
                 vyrn_codegen::REFLECT_LEX => {
                     let lit = vyrn_frontend::gen::gen_lex_tokens_lit(&arg);
-                    streams.stream(&Type::Array(Box::new(Type::Named("Token".into()))), &lit)
+                    streams.stream(&Type::array(Type::Named("Token".into())), &lit)
                 }
                 vyrn_codegen::REFLECT_VYRN_MODULE | vyrn_codegen::REFLECT_VYRN_TYPE => {
                     let start = match kind {
@@ -1725,15 +1725,15 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
                         _ => vyrn_frontend::recognizer::Start::Type,
                     };
                     let lit = vyrn_frontend::gen::gen_vyrn_nodes_lit(&arg, start);
-                    streams.stream(&Type::Array(Box::new(Type::Named("VyrnNode".into()))), &lit)
+                    streams.stream(&Type::array(Type::Named("VyrnNode".into())), &lit)
                 }
                 vyrn_codegen::REFLECT_CODE_RUNS => {
                     let lit = vyrn_frontend::gen::gen_code_runs_lit(&arg);
-                    streams.stream(&Type::Array(Box::new(Type::Named("CodeRun".into()))), &lit)
+                    streams.stream(&Type::array(Type::Named("CodeRun".into())), &lit)
                 }
                 vyrn_codegen::REFLECT_TEST_IMPORTS => {
                     let lit = vyrn_frontend::gen::gen_test_imports_lit(&arg);
-                    streams.stream(&Type::Array(Box::new(Type::Int)), &lit)
+                    streams.stream(&Type::array(Type::Int), &lit)
                 }
                 other => Err(Error::msg(format!("bad reflect kind {other}"))),
             }

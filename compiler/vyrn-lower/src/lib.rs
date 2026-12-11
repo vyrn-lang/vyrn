@@ -837,7 +837,7 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
         // element to be typed by. A written array is a FIXED-size one until
         // something stores it somewhere growable.
         Expr::ArrayLit { elems, .. } => match elems.first() {
-            None => Type::Array(Box::new(UNCONSTRAINED)),
+            None => Type::array(UNCONSTRAINED),
             Some(first) => Type::inline(Intrinsic::ArrayN, kid(first)?, elems.len()),
         },
         Expr::MapLit { entries, .. } => Type::map(

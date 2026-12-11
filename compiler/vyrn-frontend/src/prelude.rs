@@ -395,7 +395,7 @@ impl Shape {
     /// method is offered on.
     pub fn of(ty: &Type) -> Option<Shape> {
         Some(match ty {
-            Type::Array(_) => Shape::Array,
+            ref arr_ty if let Some(_) = arr_ty.array_of() => Shape::Array,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
             Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Shape::Map,
@@ -714,7 +714,7 @@ fn table() -> Vec<Builtin> {
     use Type::{Bool, Float, Int, Str, Unit};
     let t = || Type::Param("T".to_string());
     let k = || Type::Param("K".to_string());
-    let arr = |e: Type| Type::Array(Box::new(e));
+    let arr = |e: Type| Type::array(e);
     let opt = |e: Type| Type::option(e);
     let stm = Type::stream;
     let u8_ = || Type::IntN {
@@ -1739,7 +1739,7 @@ pub fn rebuilds(name: &str) -> bool {
     f.params.first().is_some_and(|p| p.ty == f.ret)
         && matches!(
             f.ret,
-            Type::Array(_)
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
                 | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
                 | Type::App(Head::Intrinsic(Intrinsic::Map), _)
         )
@@ -1904,7 +1904,9 @@ mod tests {
                 format!("Type::IntN {{ bits: {bits}, signed: {signed} }}")
             }
             Type::Param(p) => format!("Type::Param({p:?}.into())"),
-            Type::Array(e) => format!("Type::Array(Box::new({}))", type_code(e)),
+            ref arr_ty if let Some(e) = arr_ty.array_of() => {
+                format!("Type::array({})", type_code(e))
+            }
             ref map_ty if let Some((k, v)) = map_ty.map_of() => {
                 format!("Type::map({}, {})", type_code(k), type_code(v))
             }
@@ -2374,7 +2376,9 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 && b.sig
                     .as_ref()
                     .and_then(|f| f.params.first())
-                    .is_some_and(|p| matches!(p.ty, Type::Array(_)));
+                    .is_some_and(|p| {
+                        matches!(p.ty, Type::App(Head::Intrinsic(Intrinsic::Array), _))
+                    });
             assert_eq!(
                 resizes || b.spec == Some(Spec::OwnType),
                 b.shape() != ShapeMap::Unknown,

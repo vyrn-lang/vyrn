@@ -1098,7 +1098,7 @@ mod tests {
         let args = [Expr::int(2)];
         let ex = Expansions::shared();
         for ty in [
-            Type::Array(Box::new(Type::Int)),
+            Type::array(Type::Int),
             Type::Str,
             Type::map(Type::Str, Type::Int),
         ] {

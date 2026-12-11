@@ -1668,7 +1668,8 @@ fn invariants(
     let array = |t: &Type| {
         matches!(
             resolve(t),
-            Type::Array(_) | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
         )
     };
     let mut of: BTreeSet<RecordFact> = BTreeSet::new();

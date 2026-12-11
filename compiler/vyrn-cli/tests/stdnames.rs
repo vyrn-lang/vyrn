@@ -502,7 +502,7 @@ fn the_layout_census_only_shrinks() {
             count(DIRECT, &|_, l| {
                 let t = l.trim_start();
                 usize::from(
-                    (t.starts_with("Type::Array(") || t.starts_with("Type::App(Head::Intrinsic("))
+                    t.starts_with("Type::App(Head::Intrinsic(")
                         && (digit_between(t, "=> ", ",") + digit_between(t, ", ", "),")) > 0,
                 )
             }),

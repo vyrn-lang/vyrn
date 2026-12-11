@@ -810,7 +810,7 @@ pub fn of(body: &Body) -> Option<Provenance> {
 }
 
 fn is_array(ty: &Type) -> bool {
-    matches!(ty, Type::Array(_))
+    ty.array_of().is_some()
 }
 
 /// Every row of `ss`, nested rows included.
