@@ -4826,6 +4826,39 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
+    /// `std/inline`'s `concat(x, y)`: a slot of its own holding the elements of `x`, then those
+    /// of `y`. Both operands are consumed, so their bytes move and neither is released.
+    fn concat(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        x: &Val,
+        y: &Val,
+        line: usize,
+    ) -> Result<Type, String> {
+        let (xt, yt) = (self.core_ty(x, &Type::Int), self.core_ty(y, &Type::Int));
+        let (xr, yr) = (self.cx.resolve(&xt), self.cx.resolve(&yt));
+        let (Some((Intrinsic::ArrayN, inner, n)), Some((Intrinsic::ArrayN, _, k))) =
+            (xr.as_inline(), yr.as_inline())
+        else {
+            return unsupported(&format!("`concat` of `{xt}` and `{yt}`"), line);
+        };
+        let ty = Type::inline(Intrinsic::ArrayN, inner.clone(), n + k);
+        let l = self.cx.layout(&ty, line)?;
+        let off = b.alloc(l.size, l.align);
+        let mut at = off;
+        // An empty operand has no bytes to move, and a name holds no effect to run.
+        for (v, t, len) in [(x, &xt, n), (y, &yt, k)].into_iter().filter(|p| p.2 > 0) {
+            let bytes = self.extent(inner, len, line)?;
+            b.slot(at);
+            self.core_val(m, b, v, t, line)?;
+            b.copy(bytes);
+            at += bytes;
+        }
+        b.slot(off);
+        Ok(ty)
+    }
+
     /// `bytes(s)` and `bytes(s, start, end)`: a call to `std/runtime`'s `bytesOf`, which copies.
     /// The one-argument form is the range `0..s.byteLength`. `row` is the three-argument form's
     /// check, which runs here before the copy; `None` when a pass proved it.
@@ -13234,7 +13267,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             // Built in a slot of the call's own, which [`agg_landed`] copies into the
             // destination.
-            Some(Spec::Builds(_)) => {
+            Some(Spec::Builds) => {
                 let range = match (callee, args) {
                     ("bytes" | "stringOf", [(s, _), (from, _), (to, _)]) => {
                         let c = core_check(
@@ -13249,6 +13282,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 return match (callee, args) {
                     ("bytes", _) => self.bytes_of(m, b, range, args, line),
                     ("text$stringFromBytes", _) => self.string_from_bytes(m, b, args, line),
+                    ("concat", [(x, _), (y, _)]) => self.concat(m, b, x, y, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("@toArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);
@@ -16163,7 +16197,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         && (match core_builtin(self.cx, callee, *kind) {
                             // The result type is the row's, which a stream
                             // reader's operands do not carry.
-                            Some(Spec::Builds(_)) => ret.is_some(),
+                            Some(Spec::Builds) => ret.is_some(),
                             // `taskTake` of a layout copies it into the destination.
                             Some(Spec::Tasks) => ret
                                 .as_ref()
@@ -16476,7 +16510,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // ([`Fn_::core_rebuilt`]), a built aggregate as an aggregate call
             // ([`Fn_::core_agg_call`]), and a routed builtin as the declared
             // call [`Fn_::core_sig`] answers for; none alone.
-            Some(Spec::Rebuilds | Spec::Builds(_) | Spec::Routes(_) | Spec::Pulls) | None => false,
+            Some(Spec::Rebuilds | Spec::Builds | Spec::Routes(_) | Spec::Pulls) | None => false,
         }
     }
 
