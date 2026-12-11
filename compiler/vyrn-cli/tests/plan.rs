@@ -165,7 +165,7 @@ fn a_value_stored_into_an_outer_container_escapes() {
                return xs.length; }";
     assert_eq!(
         drop_kinds(src, "main"),
-        vec![DropKind::Deep(Type::Array(Box::new(Type::Str)))]
+        vec![DropKind::Deep(Type::array(Type::Str))]
     );
 }
 
@@ -331,7 +331,7 @@ fn a_self_referring_array_element_is_walked() {
     let l = Type::Named("L".into());
     assert_eq!(
         drop_kinds(src, "main"),
-        vec![DropKind::Deep(Type::Array(Box::new(l)))]
+        vec![DropKind::Deep(Type::array(l))]
     );
 }
 
@@ -347,8 +347,8 @@ fn a_fresh_key_snapshot_is_released() {
     assert_eq!(
         kinds,
         vec![
+            DropKind::Deep(Type::array(Type::Str)),
             DropKind::Deep(Type::map(Type::Str, Type::Int)),
-            DropKind::Deep(Type::Array(Box::new(Type::Str))),
         ]
     );
 }
@@ -440,7 +440,7 @@ fn a_record_releases_its_places() {
     let (o, _) = analyze_src(src);
     let want = DropKind::Deep(Type::Record(vec![Field {
         name: "slots".into(),
-        ty: Type::Array(Box::new(Type::Int)),
+        ty: Type::array(Type::Int),
     }]));
     assert_eq!(
         o.proto.release_kind(&Type::Named("Ring".into())),
@@ -493,7 +493,7 @@ fn a_declaration_on_the_cycle_gives_the_types_above_it_their_row_back() {
     );
     assert!(matches!(
         o.proto
-            .release_kind(&Type::Array(Box::new(Type::Named("Node".into())))),
+            .release_kind(&Type::array(Type::Named("Node".into()))),
         Some(DropKind::Deep(_))
     ));
     assert!(matches!(

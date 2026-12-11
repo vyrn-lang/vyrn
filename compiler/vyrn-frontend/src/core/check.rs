@@ -1148,7 +1148,9 @@ fn facts(
             let elem =
                 elem.ok_or_else(|| rule!(FactOrder, word = word.spelled(), ty = order.clone()))?;
             match resolve(subject) {
-                Type::Array(e) if resolve(&e) == resolve(&elem) => Ok(Fact { word, order }),
+                t if t.array_of().is_some_and(|e| resolve(e) == resolve(&elem)) => {
+                    Ok(Fact { word, order })
+                }
                 ty => Err(rule!(
                     FactSubject,
                     word = word.spelled(),
