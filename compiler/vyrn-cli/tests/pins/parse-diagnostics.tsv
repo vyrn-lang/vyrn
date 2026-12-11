@@ -28,6 +28,7 @@ compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_na
 compiler/vyrn-cli/tests/check/a_body_that_breaks_its_implication_is_refused.vyrn	0	cbf29ce484222325	20	16	a19da44caf1a1048
 compiler/vyrn-cli/tests/check/a_body_that_names_an_unfixed_type_parameter_is_refused.vyrn	0	cbf29ce484222325	20	19	716bc283ff72250d
 compiler/vyrn-cli/tests/check/a_bool_constant_takes_no_integer.vyrn	0	cbf29ce484222325	20	17	c9b70d724cc3ec1e
+compiler/vyrn-cli/tests/check/a_bool_default_takes_no_integer.vyrn	0	cbf29ce484222325	20	19	6a01202caea6d484
 compiler/vyrn-cli/tests/check/a_borrow_of_module_state_ends_at_an_await.vyrn	0	cbf29ce484222325	20	19	62fd3a039c985649
 compiler/vyrn-cli/tests/check/a_both_without_await_is_refused.vyrn	0	cbf29ce484222325	20	17	bad2af1d0ba80ad3
 compiler/vyrn-cli/tests/check/a_bounded_receiver_cannot_dispatch_a_projection.vyrn	0	cbf29ce484222325	20	17	6c588546e0dfa718
@@ -317,6 +318,7 @@ compiler/vyrn-cli/tests/check/a_validated_record_is_no_member_of_a_union.vyrn	0	
 compiler/vyrn-cli/tests/check/a_value_in_a_nested_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	16	28a7e057b5a354e0
 compiler/vyrn-cli/tests/check/a_value_in_an_element_field_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	18	f57440c03e986bf6
 compiler/vyrn-cli/tests/check/a_variant_clause_the_return_does_not_show_is_refused.vyrn	0	cbf29ce484222325	20	15	1662541fd3ddaa56
+compiler/vyrn-cli/tests/check/a_variant_default_of_another_enum_is_refused.vyrn	0	cbf29ce484222325	20	18	75cbc4ae0e7a8c44
 compiler/vyrn-cli/tests/check/a_variant_of_another_enum_is_refused.vyrn	0	cbf29ce484222325	20	19	ccf6867bde1a702f
 compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_1.vyrn	0	cbf29ce484222325	20	19	9fb0f579a36524c8
 compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn	0	cbf29ce484222325	20	15	cff9e649f728b0f9
@@ -336,6 +338,7 @@ compiler/vyrn-cli/tests/check/accepts_associated_constant_members.vyrn	0	cbf29ce
 compiler/vyrn-cli/tests/check/accepts_associated_constant_read_in_a_body.vyrn	0	cbf29ce484222325	20	17	e7baf2fa578da78d
 compiler/vyrn-cli/tests/check/accepts_associated_constant_values.vyrn	0	cbf29ce484222325	20	18	ed41b424a5d8328d
 compiler/vyrn-cli/tests/check/accepts_bool_and_enum_const_kinds.vyrn	0	cbf29ce484222325	20	17	20bd6453a83c5bc5
+compiler/vyrn-cli/tests/check/accepts_bool_and_variant_const_defaults.vyrn	0	cbf29ce484222325	20	18	c0e39d30714ccbd9
 compiler/vyrn-cli/tests/check/accepts_const_arithmetic.vyrn	0	cbf29ce484222325	20	17	d11414eb7b855c92
 compiler/vyrn-cli/tests/check/accepts_const_param_shadows_module_let.vyrn	0	cbf29ce484222325	20	18	de6665e9ca965925
 compiler/vyrn-cli/tests/check/accepts_const_parameters.vyrn	0	cbf29ce484222325	20	18	8a459c408789f2f5

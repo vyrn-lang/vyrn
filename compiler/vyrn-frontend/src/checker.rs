@@ -3104,19 +3104,30 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses a parameter without a default after one with a default, and
-    /// a default outside its parameter's range. The const parameters are in
-    /// scope. A default over a parameter of another kind is held to the
-    /// range where an instance names it.
-    fn check_type_params(&self, tps: &[TypeParam], line: usize) -> Result<(), Diagnostic> {
+    /// a default outside its parameter's range or of another kind, as the
+    /// argument `i` of `name` would be. The const parameters are in scope. An
+    /// integer default over a parameter of another integer kind is held to
+    /// the range where an instance names it.
+    fn check_type_params(
+        &self,
+        name: &str,
+        tps: &[TypeParam],
+        line: usize,
+    ) -> Result<(), Diagnostic> {
         let mut defaulted = false;
-        for tp in tps {
+        for (i, tp) in tps.iter().enumerate() {
             if let (Kind::Type, Some(kind)) = (tp.kind, &tp.refined) {
                 return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
             }
             match &tp.default {
                 Some(d) => {
                     defaulted = true;
-                    self.check_const(d, tp, line)?;
+                    match d {
+                        Arg::Const(n) if tp.kind.int_type().is_some() => {
+                            self.check_const(n, tp, line)?;
+                        }
+                        d => self.check_kind(&DeclName(name), i, tp, d, line)?,
+                    }
                 }
                 None if defaulted => return Err(cerr!(line, DefaultNotTrailing, tp = &tp.name)),
                 None => {}
@@ -3131,7 +3142,7 @@ impl<'a> Checker<'a> {
             &mut self.frame.borrow_mut().consts,
             consts_of(&t.type_params),
         );
-        let r = (self.check_type_params(&t.type_params, t.line))
+        let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         self.frame.borrow_mut().consts = outer;
         r
@@ -3571,7 +3582,7 @@ impl<'a> Checker<'a> {
         // `Code` type in a `gen fn` signature.
         self.enter(Frame::of(f, self.host));
         let r = (|| -> Result<(), Diagnostic> {
-            self.check_type_params(&f.type_params, f.line)?;
+            self.check_type_params(&f.name, &f.type_params, f.line)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
@@ -6985,7 +6996,7 @@ impl<'a> Checker<'a> {
             // A const parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
                 if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(&Arg::Const(d.clone()), &ren);
+                    let d = crate::types::substitute_arg(d, &ren);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst));
                 }
             }

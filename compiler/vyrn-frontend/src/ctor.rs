@@ -535,12 +535,19 @@ fn named_consts(program: &mut Program) {
             false => d.type_params.clone(),
         };
         in_type(&mut d.base, &own);
-        for n in d
+        for a in d
             .type_params
             .iter_mut()
             .filter_map(|tp| tp.default.as_mut())
         {
-            *n = n.substitute(&|p| bind(&own, p));
+            let Arg::Const(n) = a else { continue };
+            match n
+                .as_param()
+                .and_then(|p| variants.get_key_value(p.as_str()))
+            {
+                Some((v, e)) => *a = Arg::Variant(e.clone(), v.clone()),
+                None => *n = n.substitute(&|p| bind(&own, p)),
+            }
         }
     }
     for i in &mut program.impls {
@@ -601,7 +608,7 @@ fn fill_defaults(program: &mut Program) {
             .collect();
         for tp in missing {
             let Some(d) = &tp.default else { return };
-            let a = crate::types::substitute_arg(&Arg::Const(d.clone()), &subst);
+            let a = crate::types::substitute_arg(d, &subst);
             subst.insert(tp.name.clone(), a.clone());
             args.push(a);
         }
