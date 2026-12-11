@@ -1170,7 +1170,7 @@ impl<'t> Dec<'t> {
         })
     }
 
-    fn frame(&mut self) -> Option<(Walked, Vec<(String, Vec<String>)>)> {
+    fn frame(&mut self) -> Option<(Walked, vyrn_frontend::own::StateRow)> {
         let name = self.name()?;
         let mask = self.u()?;
         let own = (Effect::ALL.into_iter())
@@ -1183,7 +1183,7 @@ impl<'t> Dec<'t> {
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
         };
-        let answer = self.list(|d| Some((d.s()?, d.list(Dec::s)?)))?;
+        let answer = self.list(|d| Some((d.name()?, d.list(Dec::s)?)))?;
         Some((walked, answer))
     }
 

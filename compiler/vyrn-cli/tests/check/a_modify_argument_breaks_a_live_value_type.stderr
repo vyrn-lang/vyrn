@@ -1,0 +1,1 @@
+a_modify_argument_breaks_a_live_value_type.vyrn:10:0: `b` may break the promise of `i` on line 9, which is read later; prove it or end `i` first: it needs `b.length >= 3`, and the compiler cannot show that here

@@ -7639,7 +7639,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let line = c.site.line;
         // A proof row runs nowhere: a program that keeps one is refused.
-        if matches!(c.rule, Raises::Invariant { .. } | Raises::Measure { .. }) {
+        if c.rule.proof() {
             return Ok(());
         }
         let Some(row) = self.row(m, b, c.clone()) else {
@@ -7826,7 +7826,9 @@ impl<'p> Fn_<'_, 'p> {
                 | Raises::Result
                 | Raises::Let
                 | Raises::Invariant { .. }
-                | Raises::Measure { .. } => {
+                | Raises::Measure { .. }
+                | Raises::Depends { .. }
+                | Raises::Fields { .. } => {
                     b.ins(&Instruction::Unreachable);
                 }
             },

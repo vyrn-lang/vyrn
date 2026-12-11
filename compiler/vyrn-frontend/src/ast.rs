@@ -899,6 +899,10 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    /// Whether a value type over a sibling field put its rule into
+    /// `predicate` (`ctor::erase_values`): no build checks the rule, so a
+    /// value the prover cannot show holds it is refused.
+    pub proved: bool,
     pub line: usize,
 }
 
@@ -3246,10 +3250,10 @@ impl Program {
     /// The name each [`Program::source_id`] is emitted and looked up under,
     /// in id order: a function's or projection's own, `test@i`, `bench@i`,
     /// `global@i` and `type@i`.
-    pub fn source_names(&self) -> Vec<String> {
-        let own = self.functions.iter().map(|f| f.name.to_string());
-        let places = crate::project::all(self).map(|(_, f)| f.name.to_string());
-        let nth = |kind: &'static str, n: usize| (0..n).map(move |i| format!("{kind}@{i}"));
+    pub fn source_names(&self) -> Vec<Name> {
+        let own = self.functions.iter().map(|f| f.name.clone());
+        let places = crate::project::all(self).map(|(_, f)| f.name.clone());
+        let nth = |kind: &'static str, n: usize| (0..n).map(move |i| format!("{kind}@{i}").into());
         (own.chain(places))
             .chain(nth("test", self.tests.len()))
             .chain(nth("bench", self.benches.len()))
