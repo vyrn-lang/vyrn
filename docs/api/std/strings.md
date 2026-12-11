@@ -292,13 +292,3 @@ fn String.charCount(self: String) -> Int64
 
 The number of Unicode scalar values in `self`: a byte scan that counts every byte
 that is not a continuation (`0b10xxxxxx`), with no allocation. O(n).
-
-## String.bytes
-
-```vyrn
-fn String.bytes(self: String) -> Array<UInt8> where value.length == self.byteLength
-```
-
-Copies the bytes of `self` into a new array, one element per byte; the
-builtin `bytes(s)` is the call. The three-operand call copies a range
-and states nothing.

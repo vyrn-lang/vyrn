@@ -18,6 +18,7 @@ mod fixpoint;
 pub mod insight;
 pub mod kernel;
 pub mod lastrun;
+pub mod model;
 mod pipeline;
 pub mod provenance;
 pub mod rules;
@@ -838,19 +839,21 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
     }
 
     fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
-        // A comparison of a user type calls its `Eq` or `Ord` member, and
-        // `x.length` its `Length` member: no written call records either.
+        // An operator on a user type calls its `Eq`, `Ord` or `Concat`
+        // member, `x.length` its `Length` member, and a string literal of a
+        // user type its `FromString` member: no written call records them.
         let member = match e {
             Expr::Binary { op, lhs, .. } => {
-                vyrn_frontend::prelude::compared_by(*op).map(|(role, ..)| (role, lhs))
+                vyrn_frontend::prelude::operator_role(*op).map(|(role, ..)| (role, &**lhs))
             }
             Expr::Field { expr, field, .. } if field == vyrn_frontend::prelude::LENGTH => {
-                Some((vyrn_frontend::prelude::Role::Length, expr))
+                Some((vyrn_frontend::prelude::Role::Length, &**expr))
             }
+            Expr::Str(..) => Some((vyrn_frontend::prelude::Role::FromString, e)),
             _ => None,
         };
         if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
-            if let Some(ty) = self.recorded(recv) {
+            if let Some(ty) = self.recorded(recv).filter(|t| *t != Type::Str) {
                 self.member_instance(role, &ty);
             }
         }

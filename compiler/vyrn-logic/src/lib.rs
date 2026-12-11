@@ -42,11 +42,13 @@
 
 pub mod export;
 mod expr;
+pub mod image;
 mod inductive;
 mod level;
 mod tc;
 
-pub use expr::{Expr, ExprId, Level, LevelId, LevelsId, Name, NamePart, Store};
+pub use expr::{Expr, ExprId, Level, LevelId, LevelsId, Mark, Name, NamePart, Store};
+pub use num_bigint::BigUint;
 
 use expr::FxSet;
 use std::fmt;
@@ -387,6 +389,26 @@ impl Env {
             true => Err(KernelError::NotClosed(self.store.show_name(n))),
             false => Ok(()),
         }
+    }
+
+    /// Checks that the closed term `value` has the type `ty`, with no
+    /// universe parameters, and adds nothing.
+    pub fn check(&mut self, ty: ExprId, value: ExprId) -> Res<()> {
+        let anon = Name::ANON;
+        self.closed(anon, ty)?;
+        self.closed(anon, value)?;
+        let mut tc = Tc::new(self, Vec::new());
+        tc.check_type(ty)?;
+        let found = tc.infer(value, false)?;
+        match tc.is_def_eq(found, ty)? {
+            true => Ok(()),
+            false => Err(tc.mismatch(ty, found)),
+        }
+    }
+
+    /// The weak head normal form of the closed term `e`.
+    pub fn whnf(&mut self, e: ExprId) -> Res<ExprId> {
+        Tc::new(self, Vec::new()).whnf(e)
     }
 
     /// Checks `d` and adds the constants it declares, or adds nothing.

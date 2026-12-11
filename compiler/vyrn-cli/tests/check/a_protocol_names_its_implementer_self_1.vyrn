@@ -1,0 +1,4 @@
+// A bare `Self` in a protocol member is the implementing type, in each of
+// three positions; an impl writes its own type there.
+protocol Grow { fn grow(self) -> Self }
+fn main() -> Int64 { return 0 }

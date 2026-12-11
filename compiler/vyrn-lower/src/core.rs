@@ -5192,7 +5192,7 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
-            Type::Str => field("byteLength"),
+            Type::Str => field(prelude::BYTE_LENGTH),
             t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
                 field(prelude::LENGTH)
             }
@@ -5900,14 +5900,30 @@ impl<'a> Builder<'a> {
         vyrn_frontend::types::deferred(&f.ty).cloned()
     }
 
-    /// How `op` on `lhs` calls an `Eq` or `Ord` member, as
-    /// `prelude::compared_by` says, where the type of `lhs` has the impl.
-    fn compared_by_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
-        let by @ (role, ..) = prelude::compared_by(op)?;
+    /// How `op` on `lhs` calls an `Eq`, `Ord` or `Concat` member, as
+    /// `prelude::operator_role` says, where the type of `lhs` has the impl.
+    fn operator_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
+        let by @ (role, ..) = prelude::operator_role(op)?;
         let impls = &self.program.impls;
         let (name, member) = (role.name(), role.member(0));
         (impls.any_of(name) && (self.ty_of(lhs)).is_ok_and(|t| impls.has_member(name, &t, member)))
             .then_some(by)
+    }
+
+    /// The `FromString` member that builds the string literal `e`, where the
+    /// checker typed it other than `String`.
+    fn literal_impl(&self, e: &Expr) -> Option<String> {
+        let Expr::Str(..) = e else { return None };
+        let ty = self.ty_of(e).ok()?;
+        let role = Role::FromString;
+        (*ty != Type::Str).then(|| {
+            let key = vyrn_frontend::types::type_key(&ty)?;
+            Some(vyrn_frontend::types::impl_method_name(
+                role.name(),
+                &key,
+                role.member(0),
+            ))
+        })?
     }
 
     /// The call of the member `name` of protocol `via` that `recv`'s type
@@ -6123,7 +6139,7 @@ impl<'a> Builder<'a> {
         // The rebind flag covers this expression only: in
         // `n = n + size(if c { names } else { .. })` the join still owns.
         let rebinding = std::mem::take(&mut self.frame.rebinding);
-        if let Some(l) = lit_of(e)
+        if let Some(l) = (lit_of(e).filter(|_| self.literal_impl(e).is_none()))
             .or_else(|| self.schema(e))
             .or_else(|| self.const_of(e))
         {
@@ -6966,6 +6982,28 @@ impl<'a> Builder<'a> {
         match e {
             // Named again because this match is exhaustive on purpose: a new
             // `Expr` variant must fail to compile. `lit_of` says what each is.
+            Expr::Str(s, _) if self.literal_impl(e).is_some() => {
+                let f = self.literal_impl(e).unwrap_or_default();
+                let ty = self.ty_of(e)?.into_owned();
+                let solved = self.impl_args(&f, vec![Some(Cow::Owned(Type::Str))], Some(&ty));
+                let (Some(id), Some(solved)) = (self.fn_id(&f), solved) else {
+                    return gap_d(
+                        "a string literal whose `FromString` member has no body",
+                        &f,
+                        e.line(),
+                    );
+                };
+                Ok(Rhs::Call {
+                    callee: f,
+                    args: vec![(Arg::Val(Val::Lit(Lit::Str(s.clone()))), Capability::Read)],
+                    write_back: false,
+                    kind: Callee::Fn(id),
+                    ret: Some(ty),
+                    solved,
+                    targets: Vec::new(),
+                    awaits: None,
+                })
+            }
             Expr::Int(_, _)
             | Expr::Byte(_, _)
             | Expr::Float(_, _)
@@ -7005,15 +7043,14 @@ impl<'a> Builder<'a> {
                 // A String `+` is `@concat`, and a comparison and a `=~` read
                 // operands the same way, so an allocating operand is an
                 // argument at `(@concat, side)`. A `+` concatenates where its
-                // own type is `String`.
+                // own type has std/builtins' `Concat`.
                 let concat = matches!(op, BinOp::Add)
                     && self.ty_of(e).is_ok_and(|t| {
-                        matches!(
-                            &*vyrn_frontend::types::resolved(&t, self.proto.types()),
-                            Type::Str
-                        )
+                        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+                        prelude::built_in(Role::Concat.name(), &t)
                     });
-                let compares = op.compare().is_some();
+                let by = self.operator_impl(*op, lhs);
+                let compares = op.compare().is_some() || by.is_some();
                 let a = if concat || compares || matches!(op, BinOp::Match) {
                     self.read_arg(lhs, out, "@concat", 0)?
                 } else {
@@ -7025,7 +7062,7 @@ impl<'a> Builder<'a> {
                     self.read_val(rhs, out)?
                 };
                 self.frame.drain -= 1;
-                if let Some((role, swap, negate)) = self.compared_by_impl(*op, lhs) {
+                if let Some((role, swap, negate)) = by {
                     let (x, y) = if swap { (b, a) } else { (a, b) };
                     let call = self.member_call(role.member(0), lhs, Some(role.name()), [x, y])?;
                     if !negate {
@@ -8941,7 +8978,7 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
     fn place(p: &mut Place, rebase: Option<(&Place, Name)>, out: &mut Vec<Place>) {
         let header = match p {
             Place::Elem(b, _) => Some(b),
-            Place::Field(b, f) if f == prelude::LENGTH || f == "byteLength" => Some(b),
+            Place::Field(b, f) if prelude::is_length(f) => Some(b),
             _ => None,
         };
         if let Some(b) = header.filter(|b| fixed(b)) {

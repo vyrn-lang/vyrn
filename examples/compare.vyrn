@@ -1,7 +1,7 @@
-// `==` and `<` on a user type call its `impl Eq` and `impl Ord` members.
-// `!=` negates `eq`; `>`, `<=` and `>=` follow from `less`. A bound
-// `T: Eq` or `T: Ord` admits such a type, and a String, which orders by
-// its bytes.
+// `==`, `<` and `+` on a user type call its `impl Eq`, `impl Ord` and
+// `impl Concat` members. `!=` negates `eq`; `>`, `<=` and `>=` follow from
+// `less`. A bound `T: Eq`, `T: Ord` or `T: Concat` admits such a type, and
+// a String, which orders by its bytes and concatenates them.
 
 import { print } from "std/io"
 
@@ -16,6 +16,12 @@ impl Eq for Money {
 impl Ord for Money {
     fn less(self, other: Money) -> Bool {
         return self.cents < other.cents
+    }
+}
+
+impl Concat for Money {
+    fn concat(self, other: Money) -> Money {
+        return Money { cents: self.cents + other.cents, note: self.note + "+" + other.note }
     }
 }
 
@@ -35,6 +41,10 @@ fn above<T: Ord>(a: T, b: T) -> Bool {
     return a > b
 }
 
+fn joined<T: Concat>(a: T, b: T) -> T {
+    return a + b
+}
+
 fn main() -> Int64 {
     let a = Money { cents: 100, note: "rent" }
     let b = Money { cents: 100, note: "food" }
@@ -51,5 +61,10 @@ fn main() -> Int64 {
     print(Pair { a: "x", b: "y" } != Pair { a: "x", b: "z" })
     print(above("pear", "apple"))
     print(above("apple", "apples"))
+    let d = a + c
+    print(d.cents)
+    print(d.note)
+    print(joined(b, c).note)
+    print(joined("con", "cat"))
     return 0
 }
