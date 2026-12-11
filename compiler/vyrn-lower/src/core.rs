@@ -37,7 +37,7 @@ use crate::fact_flow::Built;
 use crate::kernel::{MissingKind, Root};
 use crate::world::{Fns, Stated};
 use crate::{Instance, NodeTypes, OutsideBody, World};
-use vyrn_frontend::core::check::{Atom, Ensures, Guard, Invariant, Promise, Raises, Verdict};
+use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
     Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, Rhs, Said,
@@ -1349,7 +1349,7 @@ fn seeded<'a>(
             // caller does not pass: a parameter after the written ones, so a
             // generic body is judged over every constant.
             // A refined kind's clause holds of the constant.
-            let mut refined = Vec::new();
+            let mut assumed = Vec::new();
             for tp in
                 (f.type_params.iter()).filter(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor))
             {
@@ -1368,39 +1368,61 @@ fn seeded<'a>(
                         vyrn_frontend::core::check::value_atoms(e, types, &program.orders).ok()
                     });
                     let at = |k: usize| (k == 0).then_some(Val::Name(n));
-                    refined.extend(atoms.iter().flatten().filter_map(|a| a.with(&at)));
+                    assumed.extend(atoms.iter().flatten().filter_map(|a| a.with(&at)));
                 }
             }
-            // Every call row checks the clauses, so every entry has them. A
-            // clause the checker refused states nothing.
+            // Every call row checks a clause, so it holds at entry as a promise
+            // of its parameter. A clause the checker refused states nothing.
+            use vyrn_frontend::core::check as fc;
             let params = &b.body.params;
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
-            let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
-                .unwrap_or_default();
-            // A clause over a `modify` parameter holds where the call starts,
-            // and the body keeps it as a promise of its own parameter.
-            let modified = |a: &Atom| {
-                let modify = |j: &usize| f.params[*j].capability == Capability::Modify;
-                (0..f.params.len())
-                    .filter(modify)
-                    .any(|j| a.reads(Name(j as u32)))
+            let (types, orders) = (b.proto.types(), &program.orders);
+            let clauses = || f.params.iter().filter_map(|p| p.clause.as_ref());
+            let mut atoms = (fc::clauses(f, types, orders)
+                .unwrap_or_default()
+                .into_iter())
+            .peekable();
+            let facts = match orders.is_empty() || clauses().next().is_none() {
+                true => Vec::new(),
+                false => fc::requirements(f, types, orders).unwrap_or_default(),
             };
-            let kept: Vec<(Name, Promise)> = (atoms.iter())
-                .filter(|(_, atoms)| atoms.iter().any(modified))
-                .map(|(k, atoms)| {
-                    let promise = Promise {
-                        line: f.params[*k].line,
-                        atoms: atoms.iter().filter_map(|a| a.with(&param)).collect(),
-                        facts: Vec::new(),
-                        opaque: Vec::new(),
-                        says: vyrn_frontend::trap::clause(&f.name, &f.params[*k].name).into(),
-                    };
-                    (params[*k], promise)
-                })
-                .collect();
+            let opaque = match clauses().any(|e| fc::opaque_in(e, orders)) {
+                true => fc::opaques(f, types, orders).unwrap_or_default(),
+                false => Vec::new(),
+            };
+            let mut promises = Vec::new();
+            for (k, p) in f.params.iter().enumerate() {
+                let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
+                    Some((_, atoms)) => atoms.into_iter().filter_map(|a| a.with(&param)).collect(),
+                    None => Vec::new(),
+                };
+                let facts: Vec<_> = (facts.iter().filter(|r| r.param == k))
+                    .map(|r| r.fact.clone())
+                    .collect();
+                let opaque: Vec<_> = (opaque.iter().filter(|(j, _)| *j == Some(k)))
+                    .filter_map(|(_, s)| {
+                        Some(fc::Stated {
+                            atom: s.atom.with(&param)?,
+                            ..s.clone()
+                        })
+                    })
+                    .collect();
+                if atoms.is_empty() && facts.is_empty() && opaque.is_empty() {
+                    continue;
+                }
+                let says = vyrn_frontend::trap::clause(b.body.spelled(&f.name), &p.name).into();
+                let promise = Promise {
+                    line: p.line,
+                    atoms,
+                    facts,
+                    opaque,
+                    says,
+                };
+                promises.push((params[k], promise));
+            }
             // A record whose rule no build checks holds it wherever a body
             // receives one: each literal proved it.
-            let ruled = (params.iter()).flat_map(|n| {
+            assumed.extend((params.iter()).flat_map(|n| {
                 let ty = &b.body.names[n.index()].ty;
                 let d = match ty {
                     Type::Named(t) => b.proto.types().get(t).filter(|d| d.proved),
@@ -1412,15 +1434,9 @@ fn seeded<'a>(
                 });
                 let at = |_: usize| Some(Val::Name(*n));
                 atoms.into_iter().flatten().filter_map(move |a| a.with(&at))
-            });
-            let ruled: Vec<Atom> = ruled.collect();
-            b.body.assumes = (atoms.iter())
-                .flat_map(|(_, atoms)| atoms)
-                .filter_map(|a| a.with(&param))
-                .chain(refined)
-                .chain(ruled)
-                .collect();
-            b.body.promises.extend(kept);
+            }));
+            b.body.assumes = assumed;
+            b.body.promises = promises;
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
             if f.ret_clause.is_some() {
@@ -9252,7 +9268,7 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
         any(ss, b, proved)
     };
     let other = |(n, p): &(Name, Promise)| p.reaches(*n);
-    any(&b.stmts) || b.promises.iter().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
+    any(&b.stmts) || b.rechecked().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
 }
 
 /// Judges one built body with the typed judgment and answers whether it
