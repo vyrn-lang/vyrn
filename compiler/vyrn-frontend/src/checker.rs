@@ -4546,14 +4546,18 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(b.ty);
                 }
-                // An integer const parameter is an `Int64` value and a `Bool`
-                // one a `Bool`; each instance reads its constant.
-                if let Some(kind) = self.const_kind(name) {
-                    return match kind {
-                        Kind::Bool => Ok(Type::Bool),
-                        Kind::Enum => Err(cerr!(line, ConstVariantValue, name)),
-                        _ => Ok(Type::Int),
-                    };
+                // An integer const parameter is an `Int64` value, a `Bool` one
+                // a `Bool` and a variant one its enum; each instance reads its
+                // constant.
+                let tp = (self.frame.borrow().consts.iter())
+                    .find(|tp| tp.name == *name)
+                    .cloned();
+                if let Some(tp) = tp {
+                    return Ok(match (tp.kind, tp.refined) {
+                        (Kind::Bool, _) => Type::Bool,
+                        (Kind::Enum, Some(e)) => Type::Named(e),
+                        _ => Type::Int,
+                    });
                 }
                 if let Some(info) = self.resolve_variant(name) {
                     if !info.payload.is_empty() {
