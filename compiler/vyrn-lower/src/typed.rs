@@ -535,8 +535,7 @@ pub fn drops(
             // it, whatever its representation, and a record that holds one
             // may release it. `Err` is a name the checker could not type, and
             // its refusal is the unknown name's (`refused`).
-            let must_use = matches!(info.linear, Some(vyrn_frontend::own::Linear::Declared(_)))
-                || proto.holds_must_use(&info.ty);
+            let must_use = info.linear.is_some() || proto.holds_must_use(&info.ty);
             if !guard!(DropNotHeap, !owned && !must_use && t != Type::Err) {
                 continue;
             }

@@ -122,6 +122,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
+        Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
         Type::IntN { bits, signed } => match (bits, signed) {
             (8, true) => "Int8",
             (16, true) => "Int16",

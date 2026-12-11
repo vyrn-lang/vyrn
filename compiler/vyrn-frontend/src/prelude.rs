@@ -262,6 +262,7 @@ pub fn by_entry(ty: &Type) -> bool {
 pub enum Role {
     Owned,
     MustUse,
+    Scoped,
     Show,
     Hashable,
     Fallible,
@@ -2236,7 +2237,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_twelve_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_fourteen_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2277,6 +2278,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             [
                 "Owned",
                 "MustUse",
+                "Scoped",
                 "Show",
                 "Hashable",
                 "Fallible",
@@ -2364,8 +2366,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         use Role::*;
         let roles = [
-            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num,
+            Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
+            Length, Eq, Ord, Num,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
