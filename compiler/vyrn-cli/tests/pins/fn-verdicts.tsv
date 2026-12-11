@@ -250,6 +250,11 @@ examples/csrcount.vyrn	main	no, it calls `build`, which is not trap-free	no, its
 examples/csrpush.vyrn	build	yes	no, its effect set is alloc
 examples/csrpush.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrpush.vyrn	main	no, it calls `bfs`, which is not trap-free	no, its effect set is alloc, write-output
+examples/ctorholes.vyrn	main	no, it calls `incLeft`, which is not trap-free	no, its effect set is alloc, write-output
+examples/ctorholes.vyrn	MapRight$Pair$mapRight	no, it calls a function value	no, its effect set is alloc
+examples/ctorholes.vyrn	Mappable$Pair$map	no, it calls a function value	no, its effect set is alloc
+examples/ctorholes.vyrn	incLeft	no, it calls `Mappable$Pair$map`, which is not trap-free	no, its effect set is alloc
+examples/ctorholes.vyrn	incRight	no, it calls `MapRight$Pair$mapRight`, which is not trap-free	no, its effect set is alloc
 examples/ctorprotocols.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/ctorprotocols.vyrn	Mappable$Option$map	no, it calls a function value	no, it is not trap-free
 examples/ctorprotocols.vyrn	Mappable$Result$map	no, it calls a function value	no, its effect set is alloc

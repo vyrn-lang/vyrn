@@ -2026,6 +2026,10 @@ struct Checker<'a> {
     pending_call: RefCell<Option<CallDecl>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation.
     fresh: std::cell::Cell<u32>,
+    /// The bounds of each renamed-apart constructor parameter of a call:
+    /// inference takes an argument's hole from the impl of one of them.
+    /// Fresh names are never reused, so an entry is never stale.
+    ctor_bounds: RefCell<HashMap<String, Vec<String>>>,
     /// The per-body reuse, on the loading thread's checker when the host
     /// rechecks per function ([`Cx::record_reads`]).
     recheck: Option<recheck::Session<'a>>,
@@ -2231,6 +2235,7 @@ impl<'a> Checker<'a> {
             pending_subst: Default::default(),
             pending_call: Default::default(),
             fresh: Default::default(),
+            ctor_bounds: Default::default(),
             recheck: None,
         }
     }
@@ -7125,6 +7130,12 @@ impl<'a> Checker<'a> {
         }
         if let Some(type_params) = d.type_params {
             let (ren, pairs) = self.rename_apart(type_params);
+            for (tp, (_, f)) in type_params.iter().zip(&pairs) {
+                let bs = d.bounds.and_then(|b| b.get(&tp.name));
+                if let (Kind::Ctor, Some(bs)) = (&tp.kind, bs) {
+                    self.ctor_bounds.borrow_mut().insert(f.clone(), bs.clone());
+                }
+            }
             let params: &[Type] = &(params.iter())
                 .map(|p| crate::types::substitute(p, &ren))
                 .collect::<Vec<_>>();
@@ -7992,7 +8003,7 @@ impl<'a> Checker<'a> {
             // one, and its argument binds through the hole.
             Type::App(Head::Param(f), pargs) if !self.is_ctor(f) => {
                 let tp = crate::ast::written_param(f);
-                let Some((ctor, hole)) = self.ctor_of(aty) else {
+                let Some((ctor, hole)) = self.ctor_of(aty, f) else {
                     return Err(cerr!(line, CtorNoHead, ty = aty, tp));
                 };
                 match subst.get(f) {
@@ -8112,15 +8123,18 @@ impl<'a> Checker<'a> {
     }
 
     /// The constructor a value of `ty` carries with one argument left open,
-    /// and that argument: the hole an impl of its head writes, or its last
-    /// argument where none does, so the bound refuses it. `None` for a type
-    /// with no head ([`crate::types::head_of`]).
-    fn ctor_of(&self, ty: &Type) -> Option<(Ctor, Arg)> {
+    /// and that argument, as the constructor parameter `f` takes it: the hole
+    /// the impl of its head for a bound of `f` writes, or its last argument
+    /// where none does, so the bound refuses it. `None` for a type with no
+    /// head ([`crate::types::head_of`]).
+    fn ctor_of(&self, ty: &Type, f: &str) -> Option<(Ctor, Arg)> {
         let (head, args) = crate::types::head_of(ty, self)?;
         let last = args.len().checked_sub(1)?;
         let key = crate::types::type_key(&Type::App(head.clone(), Vec::new()));
+        let bounds = self.ctor_bounds.borrow();
+        let bound = |p: &str| bounds.get(f).is_some_and(|bs| bs.iter().any(|b| b == p));
         let impls = key.iter().flat_map(|k| self.impls.of_key(k));
-        let hole = impls
+        let hole = (impls.filter(|i| bound(&i.protocol)))
             .filter_map(|i| Ctor::of_head(&i.ty))
             .map(|c| c.hole())
             .next();

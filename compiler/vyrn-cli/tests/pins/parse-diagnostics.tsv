@@ -1339,6 +1339,7 @@ examples/controlflow.vyrn	0	cbf29ce484222325	20	20	df9beb8e0847ea60
 examples/copy.vyrn	0	cbf29ce484222325	20	17	c43c823b09615dc6
 examples/csrcount.vyrn	0	cbf29ce484222325	20	16	ca9179f71bf346d2
 examples/csrpush.vyrn	0	cbf29ce484222325	20	18	854d9e248be83af1
+examples/ctorholes.vyrn	0	cbf29ce484222325	20	17	93d957d0a9da1df7
 examples/ctorprotocols.vyrn	0	cbf29ce484222325	20	19	ac1ad3bbbaf196bf
 examples/derive.vyrn	0	cbf29ce484222325	20	19	44e554ccbf6481ca
 examples/domdemo.vyrn	0	cbf29ce484222325	20	19	c7fb490a7c642c02

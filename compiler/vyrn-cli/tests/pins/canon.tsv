@@ -1,10 +1,10 @@
 census	count
-roots	472
+roots	473
 roots that do not check	32
 members BoolLambda	5
 members Condition	4494
 members KeyBlockLambda	3
-members KeyLambda	58
+members KeyLambda	60
 members MoreStatements	23
 members OneReturn	72
 unfit Bool functions Budget	1
@@ -69,16 +69,16 @@ every predicate, within one file: most atoms at L2	166
 every predicate, within one file: most diagram nodes at L2	61
 every predicate, within one file: decided at L2 by step Partial	6
 every predicate, within one file: decided at L2 by step Whole	94
-key and other lambdas, across the corpus: members	61
+key and other lambdas, across the corpus: members	63
 key and other lambdas, across the corpus: L0 identities	51
-key and other lambdas, across the corpus: L0 pairs	14
+key and other lambdas, across the corpus: L0 pairs	21
 key and other lambdas, across the corpus: L1 identities	51
-key and other lambdas, across the corpus: L1 pairs	14
+key and other lambdas, across the corpus: L1 pairs	21
 key and other lambdas, across the corpus: L2 identities	50
-key and other lambdas, across the corpus: L2 pairs	15
+key and other lambdas, across the corpus: L2 pairs	22
 key and other lambdas, across the corpus: most atoms at L2	0
 key and other lambdas, across the corpus: most diagram nodes at L2	0
-key and other lambdas, across the corpus: decided at L2 by step Whole	61
+key and other lambdas, across the corpus: decided at L2 by step Whole	63
 conditions, within one function: members	4494
 conditions, within one function: L0 identities	4334
 conditions, within one function: L0 pairs	211
