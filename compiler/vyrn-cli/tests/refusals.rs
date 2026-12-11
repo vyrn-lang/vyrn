@@ -3224,6 +3224,100 @@ fn a_std_modules_own_refusal_names_its_file() {
     assert_eq!(err, format!("std/{says}"));
 }
 
+/// A std impl member's body is read only where a root reaches it, as a std
+/// function's is: its refusal stops the roots that call it and no other.
+#[test]
+fn a_std_impl_members_refusal_stops_only_its_callers() {
+    let std = EditedStd::new(
+        "std-member-reach",
+        "http",
+        "out.validator = true",
+        "out.validator = 5",
+    );
+    let import = "import { Route, Policy } from \"std/http\"\n\n";
+    let call = "fn tagged(r: Route) -> Route {\n    return r.etag()\n}\n\n";
+    let main = "fn main() -> Int64 {\n    return 0\n}\n";
+    let quiet = format!("{import}{main}");
+    let calls = format!("{import}{call}{main}");
+    std::fs::write(std.0.join("quiet.vyrn"), quiet).expect("write quiet.vyrn");
+    std::fs::write(std.0.join("calls.vyrn"), calls).expect("write calls.vyrn");
+    let (ok, err) = std.run(&["check", "quiet.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+    let (ok, err) = std.run(&["check", "calls.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/http.vyrn:250:25: field `validator` is Bool but assigned Int64\n"
+    );
+}
+
+#[test]
+fn a_std_rows_constructor_parameter_scopes_its_body() {
+    let dir = common::scratch("std-ctor-row");
+    let std_dir = std_copy(&dir);
+    let module = "export protocol Pointed {\n    fn wrap<A>(x: consume A) -> Self<A>\n}\n\n\
+        impl Pointed for Option<_> {\n    fn wrap<A>(x: consume A) -> Option<A> {\n        return Some(x)\n    }\n}\n\n\
+        export fn twice<F<_>: Pointed>(x: Int64) -> F<Int64> {\n    return F.wrap(x * 2)\n}\n";
+    std::fs::write(std_dir.join("pointed.vyrn"), module).expect("write std/pointed.vyrn");
+    let root = "import { twice } from \"std/pointed\"\n\n\
+        fn main() -> Int64 {\n    let o: Option<Int64> = twice(21)\n    return o ?? 0\n}\n";
+    std::fs::write(dir.join("root.vyrn"), root).expect("write root.vyrn");
+    let (ok, err) = EditedStd(dir, std_dir).run(&["check", "root.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+}
+
+/// A build reaches an impl member by the receiver's type where the syntax
+/// names it, and by the member's name where it does not. A check reports the
+/// module's every body once a root reaches one, so it witnesses nothing here.
+#[test]
+fn a_typed_receiver_reaches_only_its_impls_member() {
+    let dir = common::scratch("std-keyed-reach");
+    let std_dir = std_copy(&dir);
+    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
+        export type Box = { n: Int64 }\n\nexport type Bag = { n: Int64 }\n\n\
+        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
+        impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
+    std::fs::write(std_dir.join("sized.vyrn"), module).expect("write std/sized.vyrn");
+    let std = EditedStd(dir, std_dir);
+    let import = "import { Box, Bag, Sized } from \"std/sized\"\n\n";
+    let main = "fn main() -> Int64 {\n    return 0\n}\n";
+    let roots = [
+        (
+            "param",
+            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}\n\n",
+            true,
+        ),
+        (
+            "lit",
+            "fn of() -> Int64 {\n    let b = Box { n: 3 }\n    return b.heft()\n}\n\n",
+            true,
+        ),
+        (
+            "bag",
+            "fn of() -> Int64 {\n    let b: Bag = Bag { n: 3 }\n    return b.heft()\n}\n\n",
+            false,
+        ),
+        (
+            "index",
+            "fn of(xs: Array<Box>) -> Int64 {\n    return xs[0].heft()\n}\n\n",
+            false,
+        ),
+    ];
+    for (name, call, accepted) in roots {
+        let file = format!("{name}.vyrn");
+        std::fs::write(std.0.join(&file), format!("{import}{call}{main}")).expect("write a root");
+        let wasm = format!("{name}.wasm");
+        let (ok, err) = std.run(&["build", &file, "-o", &wasm]);
+        match accepted {
+            true => assert!(ok, "{name} refused:\n{err}"),
+            false => assert_eq!(
+                err, "std/sized.vyrn:17:13: `wrong` declared Bool but initializer is Int64\n",
+                "{name}"
+            ),
+        }
+    }
+}
+
 /// A copy of the repository's `std/` files in `dir/std`, for a test that
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {
