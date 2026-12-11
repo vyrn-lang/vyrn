@@ -5124,7 +5124,7 @@ impl<'a> Builder<'a> {
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
                 Some((_, size, _)) => {
-                    let solved = self.impl_args(&size, vec![Some(Cow::Borrowed(ity))], None);
+                    let solved = self.impl_args(&size, [Some(Cow::Borrowed(ity))], None);
                     Rhs::Call {
                         kind: (self.fn_id(&size).filter(|_| solved.is_some()))
                             .map_or(Callee::Method, Callee::Fn),
@@ -5181,13 +5181,16 @@ impl<'a> Builder<'a> {
     /// solved against the receiver. Empty for a function with none; `None`
     /// where the program declares no `f` or the receiver leaves a parameter
     /// unsolved.
-    fn impl_args(
+    fn impl_args<'t>(
         &self,
         f: &str,
-        args: Vec<Option<Cow<'_, Type>>>,
+        args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
         ret: Option<&Type>,
     ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
+        if g.type_params.is_empty() {
+            return Some(Vec::new());
+        }
         let subst = crate::member_args(g, args, ret);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
@@ -7527,7 +7530,7 @@ impl<'a> Builder<'a> {
             held,
             Rhs::Call {
                 solved: self
-                    .impl_args(&is_success_name, vec![Some(Cow::Borrowed(&ity))], None)
+                    .impl_args(&is_success_name, [Some(Cow::Borrowed(&ity))], None)
                     .unwrap_or_default(),
                 callee: is_success_name,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -7556,7 +7559,7 @@ impl<'a> Builder<'a> {
         ok.push(St::Let(
             t,
             Rhs::Call {
-                solved: (self.impl_args(&success, vec![Some(Cow::Borrowed(&ity))], None))
+                solved: (self.impl_args(&success, [Some(Cow::Borrowed(&ity))], None))
                     .unwrap_or_default(),
                 callee: success,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -8146,7 +8149,7 @@ impl<'a> Builder<'a> {
         let (callee, kind, solved) = match dispatched {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
             None if named.is_some() => {
-                let tys = args.iter().map(|a| self.ty_of(a).ok()).collect();
+                let tys = args.iter().map(|a| self.ty_of(a).ok());
                 let solved = self.impl_args(name, tys, ret.as_ref()).unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
@@ -8207,7 +8210,7 @@ impl<'a> Builder<'a> {
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
             .filter_map(|i| {
                 let f = vyrn_frontend::types::impl_method_name(&i.protocol, &key, name);
-                let tys = args.iter().map(|a| self.ty_of(a).ok()).collect();
+                let tys = args.iter().map(|a| self.ty_of(a).ok());
                 Some((f.clone(), self.impl_args(&f, tys, ret)?))
             })
             .collect();
@@ -8242,7 +8245,7 @@ impl<'a> Builder<'a> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
         let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
-        let solved = self.impl_args(&f, vec![Some(rty)], None)?;
+        let solved = self.impl_args(&f, [Some(rty)], None)?;
         Some((f, solved))
     }
 
@@ -8269,6 +8272,9 @@ impl<'a> Builder<'a> {
         let Some((_, f)) = self.declared(name) else {
             return Vec::new();
         };
+        if !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..))) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         for (p, a) in f.params.iter().zip(args) {
             if !matches!(p.ty, Type::Fn(..)) {

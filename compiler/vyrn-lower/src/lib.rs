@@ -588,6 +588,11 @@ impl<'a, 'r> Walk<'a, 'r> {
             CallForm::Static(f) => return self.static_call(e, f, name, args),
             CallForm::Plain => return,
         };
+        // Only a generic impl member has an instance to follow.
+        let generic = |m: &Function| m.name == name && !m.type_params.is_empty();
+        if !(self.impls.iter()).any(|i| i.methods.iter().any(generic)) {
+            return;
+        }
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
             return;
         };
