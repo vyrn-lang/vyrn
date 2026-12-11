@@ -483,11 +483,15 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
                 }
                 None => (&mut f.ret, &mut f.ret_clause, f.line),
             };
-            erase_site(ty, clause, line, Some(&before), &decls, &mut refused);
+            let roots = match k {
+                Some(_) => Roots::Param(&before),
+                None => Roots::Result(&before),
+            };
+            erase_site(ty, clause, line, roots, &decls, &mut refused);
         }
     }
     let mut lets = |ty: &mut Type, clause: &mut Option<Expr>, line: usize| {
-        erase_site(ty, clause, line, None, &decls, &mut refused);
+        erase_site(ty, clause, line, Roots::Let, &decls, &mut refused);
     };
     written_types(program, &mut |_, _| {}, Some(&mut lets));
     each_written_type(program, &mut |t, line| {
@@ -535,7 +539,7 @@ fn erase_site(
     ty: &mut Type,
     clause: &mut Option<Expr>,
     line: usize,
-    roots: Option<&[crate::ast::Param]>,
+    roots: Roots<'_>,
     decls: &HashMap<String, TypeDecl>,
     refused: &mut Vec<(usize, Rule)>,
 ) {
@@ -567,19 +571,27 @@ fn erase_site(
     }
 }
 
-/// The base and the rule of `d` applied to `args` on `line`. A value
-/// argument is a name, a field path of one, or its `.length`; the rule
-/// reads it in place of the value parameter. At a parameter or a result,
-/// whose earlier parameters are `roots` (all of them for a result), the
-/// name is a `read` one of them, of the parameter's kind. At a `let`
-/// (`roots` is `None`) it is a local name before it, which the promise's
-/// clause resolves ([`crate::core::check::Promise`]). The error is the rule
-/// the site is refused by.
+/// Where a value type stands, and the names its argument may root at.
+#[derive(Clone, Copy)]
+enum Roots<'a> {
+    /// A parameter, after the parameters given: a `read` or a `modify` one.
+    Param(&'a [crate::ast::Param]),
+    /// The result, of a function with the parameters given: a `read` one.
+    Result(&'a [crate::ast::Param]),
+    /// A `let`: a local name before it, which the promise's clause resolves
+    /// ([`crate::core::check::Promise`]).
+    Let,
+}
+
+/// The base and the rule of `d` applied to `args` at `roots` on `line`. A
+/// value argument is a name, a field path of one, or its `.length`, of the
+/// parameter's kind; the rule reads it in place of the value parameter.
+/// The error is the rule the site is refused by.
 fn value_site(
     d: &TypeDecl,
     args: &[Arg],
     line: usize,
-    roots: Option<&[crate::ast::Param]>,
+    roots: Roots<'_>,
     decls: &dyn Decls,
 ) -> Result<(Type, Option<Expr>), Rule> {
     let ty = Type::App(Head::Decl(d.name.clone()), args.to_vec());
@@ -604,11 +616,14 @@ fn value_site(
             Expr::field(e, *seg, line)
         });
         places.insert(tp.name.as_str(), place);
-        let Some(before) = roots else {
-            continue;
+        use crate::ast::Capability::{Modify, Read};
+        let (before, caps): (_, &[_]) = match roots {
+            Roots::Param(before) => (before, &[Read, Modify]),
+            Roots::Result(before) => (before, &[Read]),
+            Roots::Let => continue,
         };
         let root = (before.iter()).find(|p| p.name == path[0]);
-        let Some(p) = root.filter(|p| p.capability == crate::ast::Capability::Read) else {
+        let Some(p) = root.filter(|p| caps.contains(&p.capability)) else {
             return Err(rule!(ValueArgNotRead, name = path[0], ty));
         };
         let part = |t: Option<Type>, seg: &&str| {

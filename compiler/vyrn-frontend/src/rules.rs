@@ -406,7 +406,8 @@ rules! {
     ValueArgNotName { name, arg }
         "`{name}` depends on the value of a name, and `{arg}` is not a name; bind it first";
     ValueArgNotRead { name, ty }
-        "`{ty}` names `{name}`, and a value type names only a `read` parameter written before it";
+        "`{ty}` names `{name}`; a parameter's value type names a `read` or `modify` parameter \
+        before it, and a result's a `read` one";
     ValueTypePlace { name, ty }
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
     ValueConstruct { name }

@@ -456,9 +456,10 @@ impl Atom {
 
 /// The comparisons the `where` clause of each parameter of `f` states, by
 /// parameter index, over `Val::Name(Name(k))` for parameter `k`
-/// ([`Atom::with`]). The clause holds for the whole call: it reads only
-/// `read` parameters, which the body cannot assign and no write reaches
-/// while the call runs. The error is the parameter and the rule the checker
+/// ([`Atom::with`]). The clause holds where the call starts. It reads
+/// `read` parameters, which no write reaches while the call runs, and
+/// earlier `modify` ones, after whose writes the body proves it again while
+/// the parameter is read later ([`Raises::Depends`]). The error is the parameter and the rule the checker
 /// refuses the first bad clause with.
 pub fn clauses<'f>(
     f: &'f Function,
@@ -2236,6 +2237,11 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
         (Some(j), Of::Result(_))
             if f.is_intrinsic && f.params[j].capability == Capability::Consume =>
         {
+            Ok((j + shift, &f.params[j].ty))
+        }
+        // The body proves the clause again after each write of the
+        // `modify` parameter while the clause's own is read later.
+        (Some(j), Of::Param(..)) if f.params[j].capability == Capability::Modify => {
             Ok((j + shift, &f.params[j].ty))
         }
         (Some(j), _) if f.params[j].capability != Capability::Read => {

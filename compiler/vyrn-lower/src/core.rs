@@ -37,7 +37,7 @@ use crate::fact_flow::Built;
 use crate::kernel::{MissingKind, Root};
 use crate::world::{Fns, Stated};
 use crate::{Instance, NodeTypes, OutsideBody, World};
-use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
+use vyrn_frontend::core::check::{Atom, Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
     Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, Rhs, Said,
@@ -1372,11 +1372,33 @@ fn seeded<'a>(
             let param = |k: usize| params.get(k).map(|n| Val::Name(*n));
             let atoms = vyrn_frontend::core::check::clauses(f, b.proto.types(), &program.orders)
                 .unwrap_or_default();
+            // A clause over a `modify` parameter holds where the call starts,
+            // and the body keeps it as a promise of its own parameter.
+            let modified = |a: &Atom| {
+                let modify = |j: &usize| f.params[*j].capability == Capability::Modify;
+                (0..f.params.len())
+                    .filter(modify)
+                    .any(|j| a.reads(Name(j as u32)))
+            };
+            let kept: Vec<(Name, Promise)> = (atoms.iter())
+                .filter(|(_, atoms)| atoms.iter().any(modified))
+                .map(|(k, atoms)| {
+                    let promise = Promise {
+                        line: f.params[*k].line,
+                        atoms: atoms.iter().filter_map(|a| a.with(&param)).collect(),
+                        facts: Vec::new(),
+                        opaque: Vec::new(),
+                        says: vyrn_frontend::trap::clause(&f.name, &f.params[*k].name).into(),
+                    };
+                    (params[*k], promise)
+                })
+                .collect();
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
                 .chain(refined)
                 .collect();
+            b.body.promises.extend(kept);
             // A clause the checker refused states nothing. Only a function
             // with a clause spells its name, which costs an allocation.
             if f.ret_clause.is_some() {

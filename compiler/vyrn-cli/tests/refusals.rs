@@ -398,9 +398,9 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r54_a_clause_names_a_modify_parameter.vyrn",
-            "a parameter's clause reads only `read` parameters",
-            "the `where` clause of parameter `i` reads `b`, a `modify` parameter the body may change",
+            "r54_a_clause_names_a_consume_parameter.vyrn",
+            "a parameter's clause reads no `consume` parameter",
+            "the `where` clause of parameter `i` reads `b`, a `consume` parameter the body may change",
             Kernel::Elsewhere,
         ),
         row(
@@ -811,10 +811,10 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r126_a_value_type_over_a_modify_parameter.vyrn",
-            "a value type names a `read` parameter written before it",
-            "`Index<xs>` names `xs`, and a value type names only a `read` parameter written \
-             before it",
+            "r126_a_result_value_type_over_a_modify_parameter.vyrn",
+            "a result's value type names a `read` parameter",
+            "`Index<xs>` names `xs`; a parameter's value type names a `read` or `modify` \
+             parameter before it, and a result's a `read` one",
             Kernel::Elsewhere,
         ),
         row(

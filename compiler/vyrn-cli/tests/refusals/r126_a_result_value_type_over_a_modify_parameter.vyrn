@@ -1,4 +1,4 @@
-// A value type names a `read` parameter: the callee writes a `modify` one.
+// A result's value type names only a `read` parameter; `xs` is `modify`.
 type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
 
 fn grow(xs: modify Array<Int64>) -> Index<xs> {
