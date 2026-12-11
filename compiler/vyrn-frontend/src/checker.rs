@@ -4016,11 +4016,7 @@ impl<'a> Checker<'a> {
     /// `FromString` impl, with the call recorded; `None` keeps a `String`.
     fn from_string(&self, ty: &Type) -> Option<Type> {
         let role = crate::prelude::Role::FromString;
-        // `any_of` reads no index: most programs implement no `FromString`,
-        // and `has_member` builds the impls' key index on its first ask.
-        if !self.impls.any_of(role.name())
-            || !self.impls.has_member(role.name(), ty, role.member(0))
-        {
+        if !self.impls.has_member(role.name(), ty, role.member(0)) {
             return None;
         }
         let key = crate::types::type_key(ty)?;
