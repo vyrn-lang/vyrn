@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, Intrinsic, MethodSig,
+    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, Intrinsic, MethodSig, Name,
     ProtocolDecl, Speech, Spellings, Stmt, Type, TypeDecl,
 };
 use crate::checker;
@@ -638,7 +638,7 @@ fn analyze_inner(
                 imp.ty.clone(),
                 imp.protocol.clone(),
                 Completion {
-                    label: m.name.clone(),
+                    label: m.name.to_string(),
                     kind: SymbolKind::Method,
                     detail: function_detail(m, &spellings),
                     doc,
@@ -739,7 +739,7 @@ fn analyze_inner(
         .iter()
         .map(|f| {
             (
-                f.name.clone(),
+                f.name.to_string(),
                 f.params.iter().map(|p| p.ty.clone()).collect(),
             )
         })
@@ -1445,7 +1445,7 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
     // An intrinsic a call names bare (`print`), by its declaration.
     for f in crate::prelude::intrinsics() {
         out.push(Completion {
-            label: f.name.clone(),
+            label: f.name.to_string(),
             kind: SymbolKind::Function,
             detail: function_detail(f, &analysis.spellings),
             doc: f.doc.clone(),
@@ -2593,7 +2593,9 @@ fn index_homes(
         .map(|t| {
             (
                 t.name.clone(),
-                t.module.clone().unwrap_or_else(|| root_key.clone()),
+                t.module
+                    .as_ref()
+                    .map_or_else(|| root_key.clone(), Name::to_string),
                 false,
             )
         });
@@ -2652,13 +2654,26 @@ fn namespace_members(
     let lines = decl_lines(&program);
     let file = gen_source.is_none().then(|| target.to_string());
     let mut real_paths = std::collections::HashMap::new();
-    let qualified = (program.functions.iter().map(|f| (&f.name, &f.export_to)))
-        .chain(program.protocols.iter().map(|p| (&p.name, &p.export_to)))
-        .chain(program.type_decls.iter().map(|t| (&t.name, &t.export_to)));
+    let qualified = (program
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), &f.export_to)))
+    .chain(
+        program
+            .protocols
+            .iter()
+            .map(|p| (p.name.as_str(), &p.export_to)),
+    )
+    .chain(
+        program
+            .type_decls
+            .iter()
+            .map(|t| (t.name.as_str(), &t.export_to)),
+    );
     let judged = || crate::loader::Judged::document(importer);
     let shut_out: std::collections::HashSet<&str> = qualified
         .filter(|(_, to)| !crate::loader::admits(to, target, judged(), opts, &mut real_paths))
-        .map(|(name, _)| name.as_str())
+        .map(|(name, _)| name)
         .collect();
     let exported = |of, name: &str, exported| {
         (exported || (of == Of::Function && ast::owner_of(name).is_some()))
@@ -2805,7 +2820,7 @@ impl OriginIndex {
             for f in &program.functions {
                 if let Some(d) = &f.doc {
                     out.docs
-                        .insert((file.to_string(), f.name.clone()), d.clone());
+                        .insert((file.to_string(), f.name.to_string()), d.clone());
                 }
             }
             for t in &program.type_decls {
@@ -3024,8 +3039,7 @@ fn local_resolution(analysis: &Analysis, b: &LocalBinding) -> Resolution {
 /// with the module's import path where the signature shows two of one
 /// spelling. `types` and `names` are what the signature shows.
 fn signature_speech<'a>(sp: &'a Spellings, types: &[&Type], names: &[&str]) -> Speech<'a> {
-    static ROOT: Option<String> = None;
-    sp.speech(&ROOT).sentence(types, names)
+    sp.speech(None).sentence(types, names)
 }
 
 /// Hover text for a local binding: `name: Type` for a param, `let [mut] name:
@@ -3395,7 +3409,7 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     for f in &program.functions {
         if (f.exported || ast::owner_of(&f.name).is_some()) && f.export_to.is_empty() {
             exports.push(DocExport {
-                name: f.name.clone(),
+                name: f.name.to_string(),
                 kind: SymbolKind::Function,
                 line: f.line,
                 signature: function_detail(f, &Spellings::default()),

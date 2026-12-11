@@ -1,0 +1,11 @@
+type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+
+fn bump(xs: modify Array<Int64>, i: Index<xs>) -> Int64 {
+    xs.push(1)
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let mut b: Array<Int64> = [1, 2]
+    return bump(b, 1)
+}

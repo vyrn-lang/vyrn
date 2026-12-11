@@ -284,7 +284,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Walked {
     /// The frame's name, which keys a lambda frame by its line.
-    pub name: String,
+    pub name: crate::ast::Name,
     /// The atoms of the frame's own statements, calls left out.
     pub own: Effects,
     /// The globals the frame's own statements store into.
@@ -298,7 +298,7 @@ pub struct Walked {
 /// One call a frame makes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
-    pub callee: String,
+    pub callee: crate::ast::Name,
     /// The type of the function value the call runs through; `None` for a
     /// call by name.
     pub through: Option<crate::ast::Type>,

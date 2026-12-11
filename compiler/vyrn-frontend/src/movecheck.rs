@@ -200,14 +200,14 @@ pub struct Judgment {
     pub frames: Vec<crate::effects::Walked>,
     /// Per frame, each callee with the module state a call to it may store
     /// into: the effect judgment's answer that `verdict` read.
-    pub state: Vec<Vec<(String, Vec<String>)>>,
+    pub state: Vec<crate::own::StateRow>,
     /// What a private function's result holds by the fact judgment's
     /// summary: a caller in the same module the placer builds reads it.
     pub summary: Vec<crate::core::check::Fact>,
     /// Each call its walk found, release dispatches included, with the
     /// callee's solved type parameters: what the lowering's worklist follows
     /// out of a given body in place of walking it.
-    pub calls: Vec<(String, Vec<(String, crate::ast::Bound)>)>,
+    pub calls: Vec<(crate::ast::Name, Vec<(String, crate::ast::Bound)>)>,
 }
 
 thread_local! {

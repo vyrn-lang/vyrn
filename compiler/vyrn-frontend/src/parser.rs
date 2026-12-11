@@ -12,7 +12,7 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
-use crate::lexer::{Hole, Name, Tok, Token};
+use crate::lexer::{Hole, Spelling, Tok, Token};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
@@ -352,8 +352,8 @@ fn finish(
         if let Some(key) = crate::types::type_key(&imp.ty) {
             for m in &imp.methods {
                 let mut f = m.clone();
-                f.name = crate::types::impl_method_name(&imp.protocol, &key, &m.name);
-                if !seen.insert(f.name.clone()) {
+                f.name = crate::types::impl_method_name(&imp.protocol, &key, &m.name).into();
+                if !seen.insert(f.name.to_string()) {
                     continue;
                 }
                 flat.push(f);
@@ -994,11 +994,16 @@ impl<'a> Build<'a> {
     }
 
     fn ident(&mut self) -> String {
-        self.name().into()
+        self.spelling().into()
+    }
+
+    /// The name here, for a [`Name`] of the tree.
+    fn name(&mut self) -> Name {
+        self.spelling().into()
     }
 
     /// The name here as the lexer spelled it, for a reader that may drop it.
-    fn name(&mut self) -> Name {
+    fn spelling(&mut self) -> Spelling {
         match self.advance() {
             Tok::Ident(name) => name,
             other => unreachable!("the grammar's name is {other:?}"),
@@ -1678,7 +1683,7 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let col = self.col();
-        let name = self.ident();
+        let name = self.name();
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         self.eat(&Tok::LParen);
@@ -1694,7 +1699,7 @@ impl<'a> Build<'a> {
             };
             params.push(Param {
                 id: Id::started((self_line, self_col)),
-                name: "self".to_string(),
+                name: crate::lexer::shared("self"),
                 capability,
                 ty,
                 line: self_line,
@@ -1705,7 +1710,7 @@ impl<'a> Build<'a> {
         }
         while more {
             let (line, col) = self.binder_pos();
-            let pname = self.ident();
+            let pname = self.name();
             self.eat(&Tok::Colon);
             let capability = self.capability();
             let ty = self.type_();
@@ -1873,6 +1878,7 @@ impl<'a> Build<'a> {
                     .find(|f| f.name == fname)
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
+                    proved: false,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -1891,6 +1897,7 @@ impl<'a> Build<'a> {
         decls.insert(
             0,
             TypeDecl {
+                proved: false,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -2044,7 +2051,14 @@ impl<'a> Build<'a> {
                         }
                     }
                     if self.eat(&Tok::Eq) {
-                        default = Some(self.const_sum());
+                        default = Some(match self.peek() {
+                            Tok::True | Tok::False => {
+                                let b = matches!(self.peek(), Tok::True);
+                                self.at += 1;
+                                Arg::Bool(b)
+                            }
+                            _ => Arg::Const(self.const_sum()),
+                        });
                     }
                 }
                 type_params.push(TypeParam {
@@ -2182,7 +2196,7 @@ impl<'a> Build<'a> {
             if self.eat(&Tok::Vself) {
                 params.push(Param {
                     id: Id::started((line, col)),
-                    name: "self".to_string(),
+                    name: crate::lexer::shared("self"),
                     capability,
                     ty: ty.clone(),
                     line,
@@ -2194,7 +2208,7 @@ impl<'a> Build<'a> {
         }
         self.list_to(&Tok::RParen, |b| {
             let (line, col) = b.binder_pos();
-            let name = b.ident();
+            let name = b.name();
             b.eat(&Tok::Colon);
             let capability = b.capability();
             let ty = b.type_();
@@ -2225,8 +2239,8 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let col = self.col();
-        let name = match (owner, self.advance()) {
-            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f),
+        let name: Name = match (owner, self.advance()) {
+            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f).into(),
             (None, Tok::Ident(f)) => f.into(),
             (_, other) => unreachable!("the grammar's name is {other:?}"),
         };
@@ -2283,8 +2297,8 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 2;
         let col = self.col();
-        let name = match (owner, self.advance()) {
-            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f),
+        let name: Name = match (owner, self.advance()) {
+            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f).into(),
             (None, Tok::Ident(f)) => f.into(),
             (_, other) => unreachable!("the grammar's name is {other:?}"),
         };
@@ -2329,7 +2343,7 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 2;
         let col = self.col();
-        let name = self.ident();
+        let name = self.name();
         // An extern has no generic parameters: the ABI is monomorphic.
         let params = self.params(None);
         let ret = match self.eat(&Tok::Arrow) {
@@ -2432,7 +2446,7 @@ impl<'a> Build<'a> {
             return Type::Fn(params, Box::new(ret));
         }
         if let Event::Word(_) = self.event() {
-            let name = self.name();
+            let name = self.spelling();
             return self.named_type(&name);
         }
         let name = self.ident();

@@ -84,6 +84,6 @@ pub fn exported_names(source: &str) -> Vec<String> {
         .functions
         .iter()
         .filter(|f| f.exported)
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect()
 }

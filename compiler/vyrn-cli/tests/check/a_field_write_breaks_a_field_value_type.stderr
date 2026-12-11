@@ -1,0 +1,1 @@
+a_field_write_breaks_a_field_value_type.vyrn:6:0: `Cursor`'s rule states a field's value type, which no build checks: it needs `c.at < c.xs.length`, and the compiler cannot show that here

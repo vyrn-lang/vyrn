@@ -7,6 +7,7 @@ mod grammar;
 pub(crate) use grammar::punct_tok;
 pub use grammar::{Tok, CONTEXTUAL, KEYWORDS, PUNCT_SPELLINGS};
 
+use crate::ast::Name;
 use crate::diagnostics::Diagnostic;
 use crate::rules::{refuse, rule, Rule};
 
@@ -29,24 +30,13 @@ impl Hole {
     }
 }
 
-/// An identifier's spelling. A name the compiler's own tables hold costs
-/// nothing. A token the parser takes moves any other owned name into the tree;
-/// a shared name serves a module whose parse skips most of its names
-/// ([`lex_imported`]) at one allocation per name a thread has seen.
-#[derive(Debug, Clone)]
-pub enum Name {
-    Own(String),
-    Shared(std::sync::Arc<str>),
-    Static(&'static str),
-}
-
 thread_local! {
     // ponytail: never shrinks; an editor session keeps each name it lexed.
     static NAMES: std::cell::RefCell<std::collections::HashSet<std::sync::Arc<str>>> =
         Default::default();
 }
 
-/// The names the compiler's tables spell: the contextual keywords, the
+/// The names the compiler's tables spell, which every lex shares: the contextual keywords, the
 /// reserved names, the builtins and their method spellings, the protocols and
 /// their members, the built-in impls, the type homes, the layouts' fields and
 /// the runtime calls.
@@ -81,80 +71,100 @@ fn known() -> &'static std::collections::HashSet<&'static str> {
     })
 }
 
-impl Name {
-    /// The thread's one copy of `s`, or the compiler's own where it has one.
-    pub fn shared(s: &str) -> Name {
-        if let Some(k) = known().get(s) {
-            return Name::Static(k);
+/// The thread's one copy of `s`: a name costs one allocation per name a
+/// thread has seen.
+pub fn shared(s: &str) -> Name {
+    NAMES.with(|t| {
+        let mut t = t.borrow_mut();
+        if let Some(n) = t.get(s) {
+            return Name::from(n.clone());
         }
-        NAMES.with(|t| {
-            let mut t = t.borrow_mut();
-            if let Some(n) = t.get(s) {
-                return Name::Shared(n.clone());
-            }
-            let n: std::sync::Arc<str> = s.into();
-            t.insert(n.clone());
-            Name::Shared(n)
-        })
-    }
+        let n: std::sync::Arc<str> = s.into();
+        t.insert(n.clone());
+        Name::from(n)
+    })
+}
 
+/// An identifier's spelling. A token the parser takes moves an owned spelling
+/// into a `String` of the tree and a shared one into a [`Name`]; the other
+/// way costs one allocation. A name the compiler's tables hold is static and
+/// becomes a [`Name`] through [`shared`]. Every other name of a module whose
+/// parse skips most of its names ([`lex_imported`]) is shared.
+#[derive(Debug, Clone)]
+pub enum Spelling {
+    Own(String),
+    Shared(Name),
+    Static(&'static str),
+}
+
+impl Spelling {
     pub fn as_str(&self) -> &str {
         match self {
-            Name::Own(s) => s,
-            Name::Shared(s) => s,
-            Name::Static(s) => s,
+            Spelling::Own(s) => s,
+            Spelling::Shared(s) => s,
+            Spelling::Static(s) => s,
         }
     }
 }
 
-impl From<&str> for Name {
-    fn from(s: &str) -> Name {
-        Name::Own(s.to_string())
+impl From<&str> for Spelling {
+    fn from(s: &str) -> Spelling {
+        Spelling::Own(s.to_string())
     }
 }
 
-impl From<Name> for String {
-    fn from(n: Name) -> String {
+impl From<Spelling> for String {
+    fn from(n: Spelling) -> String {
         match n {
-            Name::Own(s) => s,
-            Name::Shared(s) => s.to_string(),
-            Name::Static(s) => s.to_string(),
+            Spelling::Own(s) => s,
+            Spelling::Shared(s) => s.into(),
+            Spelling::Static(s) => s.to_string(),
         }
     }
 }
 
-impl std::ops::Deref for Name {
+impl From<Spelling> for Name {
+    fn from(n: Spelling) -> Name {
+        match n {
+            Spelling::Own(s) => s.into(),
+            Spelling::Shared(s) => s,
+            Spelling::Static(s) => shared(s),
+        }
+    }
+}
+
+impl std::ops::Deref for Spelling {
     type Target = str;
     fn deref(&self) -> &str {
         self.as_str()
     }
 }
 
-impl std::fmt::Display for Name {
+impl std::fmt::Display for Spelling {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self)
     }
 }
 
-impl PartialEq for Name {
-    fn eq(&self, other: &Name) -> bool {
+impl PartialEq for Spelling {
+    fn eq(&self, other: &Spelling) -> bool {
         self.as_str() == other.as_str()
     }
 }
 
-impl PartialEq<str> for Name {
+impl PartialEq<str> for Spelling {
     fn eq(&self, other: &str) -> bool {
         self.as_str() == other
     }
 }
 
-impl PartialEq<&str> for Name {
+impl PartialEq<&str> for Spelling {
     fn eq(&self, other: &&str) -> bool {
         self.as_str() == *other
     }
 }
 
-impl PartialEq<String> for Name {
+impl PartialEq<String> for Spelling {
     fn eq(&self, other: &String) -> bool {
         self.as_str() == other
     }
@@ -538,7 +548,7 @@ struct Items<'s, I> {
     src: &'s str,
     /// Whether the source is a code quote's text.
     quote: bool,
-    /// Whether a word's name is [`Name::shared`].
+    /// Whether every word's name is [`shared`].
     shared: bool,
     items: Vec<I>,
     /// The escapes of the string literal being scanned, each with its byte
@@ -608,10 +618,10 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn word(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
-        let name = || match (self.shared, known().get(text)) {
-            (_, Some(k)) => Name::Static(k),
-            (true, None) => Name::shared(text),
-            (false, None) => text.into(),
+        let name = || match (known().get(text), self.shared) {
+            (Some(s), _) => Spelling::Static(s),
+            (None, true) => Spelling::Shared(shared(text)),
+            (None, false) => text.into(),
         };
         let tok = grammar::keyword(text).unwrap_or_else(|| Tok::Ident(name()));
         self.push(TrivKind::Tok(tok), at, start..end, end);
@@ -826,10 +836,15 @@ pub fn lex_imported(src: &str) -> Result<Vec<Token>, Diagnostic> {
 
 /// Appends to `out` the [`lex`] of `src`, a piece of a file that starts at
 /// `at`, a line and column: each token and the refusal carry their place in
-/// the file.
-pub fn lex_at(src: &str, at: (usize, usize), out: &mut Vec<Token>) -> Result<(), Diagnostic> {
+/// the file. Its names are shared where `shared` is true.
+pub fn lex_at(
+    src: &str,
+    at: (usize, usize),
+    shared: bool,
+    out: &mut Vec<Token>,
+) -> Result<(), Diagnostic> {
     let from = out.len();
-    let scanned = scan_as(src, false, false, std::mem::take(out)).map_err(|mut d| {
+    let scanned = scan_as(src, false, shared, std::mem::take(out)).map_err(|mut d| {
         (d.line, d.col) = moved((d.line, d.col), at);
         d
     })?;
@@ -908,12 +923,17 @@ mod tests {
 
     #[test]
     fn an_imported_name_the_tables_hold_is_the_tables_own() {
-        let toks = lex_imported("swapRemove payloadOf").unwrap();
+        let toks = lex_imported("swapRemove payloadOf payloadOf").unwrap();
         assert!(matches!(
             &toks[0].tok,
-            Tok::Ident(Name::Static("swapRemove"))
+            Tok::Ident(Spelling::Static("swapRemove"))
         ));
-        assert!(matches!(&toks[1].tok, Tok::Ident(Name::Shared(_))));
+        let (Tok::Ident(Spelling::Shared(a)), Tok::Ident(Spelling::Shared(b))) =
+            (&toks[1].tok, &toks[2].tok)
+        else {
+            panic!("two shared names")
+        };
+        assert!(std::ptr::eq(a.as_str(), b.as_str()));
     }
 
     #[test]

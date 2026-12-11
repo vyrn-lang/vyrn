@@ -648,7 +648,7 @@ fn check_accum_inner(
         // the bodies that name it.
         let rule = if reserved(name) {
             rule!(ReservedName, name)
-        } else if variants.contains_key(name) {
+        } else if variants.contains_key(name.as_str()) {
             rule!(FunctionIsVariant, name)
         } else if fn_decls.contains_key(name.as_str()) {
             rule!(FunctionDefinedTwice, name)
@@ -659,7 +659,7 @@ fn check_accum_inner(
             continue;
         };
         if !fn_decls.contains_key(name.as_str()) {
-            refused.insert(name.clone());
+            refused.insert(name.to_string());
         }
         in_bodies += 1;
         let (col, end_col) = f.name_span();
@@ -671,7 +671,7 @@ fn check_accum_inner(
     }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
-    let mut away: HashSet<(&Option<String>, &str)> = HashSet::new();
+    let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
     for f in &program.functions {
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
             continue;
@@ -679,14 +679,14 @@ fn check_accum_inner(
         let decl = (types.values()).find(|(_, d)| program.spellings.written(&d.name) == ty);
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
         let home = match decl {
-            Some((_, d)) => d.module.clone(),
+            Some((_, d)) => d.module.as_ref().map(Name::to_string),
             None => (program.homes.get(ty).cloned()).or_else(|| Some(spec?.1.to_string())),
         };
         let field =
             |d: &TypeDecl| matches!(&d.base, Type::Record(fs) if fs.iter().any(|x| x.name == name));
         let known = decl.is_some() || spec.is_some();
-        let root = Some(&program.spellings.root);
-        let rule = if !known || home.as_ref().or(root) != f.module.as_ref().or(root) {
+        let root = Some(program.spellings.root.as_str());
+        let rule = if !known || home.as_deref().or(root) != f.module.as_deref().or(root) {
             if !away.insert((&f.module, ty)) {
                 continue;
             }
@@ -1125,15 +1125,15 @@ fn check_accum_inner(
         // A refused impl refuses every method it provides or its protocol
         // declares, under the impl's key.
         for d in &mut out[mark..] {
-            d.file.clone_from(&imp.module);
+            d.file = imp.module.as_ref().map(Name::to_string);
         }
         if out.len() > mark {
             in_bodies += out.len() - mark;
             if let Some(key) = crate::types::type_key(&imp.ty) {
                 let declared = protocol_decl(&imp.protocol)
                     .into_iter()
-                    .flat_map(|p| p.methods.iter().map(|m| &m.name));
-                for m in imp.methods.iter().map(|m| &m.name).chain(declared) {
+                    .flat_map(|p| p.methods.iter().map(|m| m.name.as_str()));
+                for m in imp.methods.iter().map(|m| m.name.as_str()).chain(declared) {
                     refused.insert(crate::types::impl_method_name(&imp.protocol, &key, m));
                 }
             }
@@ -1145,13 +1145,13 @@ fn check_accum_inner(
         .functions
         .iter()
         .filter(|f| f.is_extern)
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect();
     let gen_fns: std::collections::HashSet<String> = program
         .functions
         .iter()
         .filter(|f| f.is_gen)
-        .map(|f| f.name.clone())
+        .map(|f| f.name.to_string())
         .collect();
 
     // Contracts are comptime-only: the checker validates their
@@ -1289,7 +1289,7 @@ fn check_accum_inner(
         });
         // A body whose refusals its trapped statements state is still typed.
         if !t.diags.is_empty() && t.trapped.is_empty() {
-            refused.insert(f.name.clone());
+            refused.insert(f.name.to_string());
         }
         in_bodies += t.diags.len();
         out.extend(checker.absorb(t));
@@ -1618,7 +1618,7 @@ fn rooted_where_the_site_owns<'s>(
     push: &mut impl FnMut(Diagnostic),
 ) {
     let mut roots: std::collections::HashSet<String> =
-        f.params.iter().map(|p| p.name.clone()).collect();
+        f.params.iter().map(|p| p.name.to_string()).collect();
     // A `let` that borrows from no root shadows a root of its name.
     for s in prologue {
         if let Stmt::Let { name, value, .. } = s {
@@ -1718,10 +1718,10 @@ fn check_named_blocks(
                 ..Function::synth(format!("{noun}@{i}"), Vec::new(), Type::Unit, Vec::new())
             };
             if let Err(s) = checker.function_body(&synthetic, &t.body) {
-                out.push(s.in_file(None));
+                out.push(s.in_file(None::<String>));
             }
             for s in checker.errors.borrow_mut().drain(..) {
-                out.push(s.in_file(None));
+                out.push(s.in_file(None::<String>));
             }
         });
     }
@@ -1894,7 +1894,7 @@ struct Cx<'a> {
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
     host: Host,
-    shadows: &'a std::collections::HashSet<(Option<String>, String)>,
+    shadows: &'a std::collections::HashSet<(Option<Name>, String)>,
     /// `extern` functions, which cannot be function values.
     extern_fns: &'a std::collections::HashSet<String>,
     /// `gen fn`s, which cannot be function values.
@@ -2027,6 +2027,10 @@ struct Checker<'a> {
     pending_call: RefCell<Option<CallDecl>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation.
     fresh: std::cell::Cell<u32>,
+    /// The bounds of each renamed-apart constructor parameter of a call:
+    /// inference takes an argument's hole from the impl of one of them.
+    /// Fresh names are never reused, so an entry is never stale.
+    ctor_bounds: RefCell<HashMap<String, Vec<String>>>,
     /// The per-body reuse, on the loading thread's checker when the host
     /// rechecks per function ([`Cx::record_reads`]).
     recheck: Option<recheck::Session<'a>>,
@@ -2044,7 +2048,7 @@ struct Frame {
     /// ([`ast::Program::surface_shadows`], filled by the loader), it decides
     /// whether a surface builtin such as `render` or `lex` is the builtin or a function
     /// this module declares or imports.
-    here: Option<String>,
+    here: Option<Name>,
     /// Whether the module is the root. Only the root is indexed: two modules
     /// share a position.
     in_root: bool,
@@ -2071,7 +2075,7 @@ impl Frame {
             here: f.module.clone(),
             in_root: f.module.is_none(),
             bounds: f.type_bounds.clone(),
-            name: f.name.clone(),
+            name: f.name.to_string(),
             unfixed: (f.type_params.iter())
                 .filter(|p| f.unfixed(&p.name))
                 .map(|p| p.name.clone())
@@ -2232,6 +2236,7 @@ impl<'a> Checker<'a> {
             pending_subst: Default::default(),
             pending_call: Default::default(),
             fresh: Default::default(),
+            ctor_bounds: Default::default(),
             recheck: None,
         }
     }
@@ -2731,7 +2736,7 @@ impl<'a> Checker<'a> {
         if let Some(r) = self.acc.borrow_mut().record.as_mut() {
             let (line, col) = expr.start();
             r.add_site(crate::gen::IslandSite {
-                module: self.frame.borrow().here.clone(),
+                module: self.frame.borrow().here.as_ref().map(Name::to_string),
                 line,
                 col,
                 text: text.clone(),
@@ -3276,19 +3281,30 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses a parameter without a default after one with a default, and
-    /// a default outside its parameter's range. The const parameters are in
-    /// scope. A default over a parameter of another kind is held to the
-    /// range where an instance names it.
-    fn check_type_params(&self, tps: &[TypeParam], line: usize) -> Result<(), Diagnostic> {
+    /// a default outside its parameter's range or of another kind, as the
+    /// argument `i` of `name` would be. The const parameters are in scope. An
+    /// integer default over a parameter of another integer kind is held to
+    /// the range where an instance names it.
+    fn check_type_params(
+        &self,
+        name: &str,
+        tps: &[TypeParam],
+        line: usize,
+    ) -> Result<(), Diagnostic> {
         let mut defaulted = false;
-        for tp in tps {
+        for (i, tp) in tps.iter().enumerate() {
             if let (Kind::Type, Some(kind)) = (&tp.kind, &tp.refined) {
                 return Err(cerr!(line, KindNotInteger, tp = &tp.name, kind));
             }
             match &tp.default {
                 Some(d) => {
                     defaulted = true;
-                    self.check_const(d, tp, line)?;
+                    match d {
+                        Arg::Const(n) if tp.kind.int_type().is_some() => {
+                            self.check_const(n, tp, line)?;
+                        }
+                        d => self.check_kind(&DeclName(name), i, tp, d, line)?,
+                    }
                 }
                 None if defaulted => return Err(cerr!(line, DefaultNotTrailing, tp = &tp.name)),
                 None => {}
@@ -3303,7 +3319,7 @@ impl<'a> Checker<'a> {
             &mut self.frame.borrow_mut().consts,
             consts_of(&t.type_params),
         );
-        let r = (self.check_type_params(&t.type_params, t.line))
+        let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         self.frame.borrow_mut().consts = outer;
         r
@@ -3486,7 +3502,7 @@ impl<'a> Checker<'a> {
         let read = (t.annotations.iter()).any(|g| {
             g.generator
                 .as_ref()
-                .is_some_and(|g| Some(&g.module) == d.module.as_ref())
+                .is_some_and(|g| Some(g.module.as_str()) == d.module.as_deref())
         });
         match read {
             true => Ok(()),
@@ -3561,14 +3577,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether a concrete type satisfies a built-in bound.
+    /// Whether a type satisfies a bound.
     fn type_satisfies(&self, ty: &Type, bound: &str) -> bool {
         let base = self.base(ty);
         let order = self.orders.known(bound) == Some(crate::order::Known::Order);
         match &base {
-            // `print` and `@str` take a parameter with a `Show` bound: the impl
-            // is selected per specialization.
-            Type::Param(p) if order || bound == Role::Show.name() => self.param_has_bound(p, bound),
+            // A parameter satisfies the bounds it carries: the impl is
+            // selected per specialization.
+            Type::Param(p) => self.param_has_bound(p, bound),
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
@@ -3651,18 +3667,18 @@ impl<'a> Checker<'a> {
             .functions
             .iter()
             .filter(|f| f.is_extern || f.is_export_extern)
-            .map(|f| f.name.clone())
+            .map(|f| f.name.to_string())
             .collect();
         for p in &program.protocols {
             for m in &p.methods {
                 forbidden.insert(m.name.clone());
             }
         }
-        let fn_module: HashMap<String, Option<String>> = program
+        let fn_module: HashMap<String, Option<Name>> = program
             .functions
             .iter()
             .filter(|f| !f.is_extern && !f.is_export_extern)
-            .map(|f| (f.name.clone(), f.module.clone()))
+            .map(|f| (f.name.to_string(), f.module.clone()))
             .collect();
         let all_globals: HashSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
         let mut ready: HashSet<String> = HashSet::new();
@@ -3762,7 +3778,7 @@ impl<'a> Checker<'a> {
         // `Code` type in a `gen fn` signature.
         self.enter(Frame::of(f, self.host));
         let r = (|| -> Result<(), Diagnostic> {
-            self.check_type_params(&f.type_params, f.line)?;
+            self.check_type_params(&f.name, &f.type_params, f.line)?;
             self.check_ctor_bounds(&f.type_params, &f.type_bounds, f.line)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
@@ -4101,14 +4117,19 @@ impl<'a> Checker<'a> {
                 value,
                 line,
                 col,
+                clause,
                 ..
             } => {
                 if let Some(declared) = ty {
                     self.ensure_type_exists(declared, *line)?;
                 }
+                let names = clause
+                    .as_ref()
+                    .map_or(Vec::new(), |c| Self::local_names(c, scope));
                 let frame = self.frame.borrow();
+                let bounds = Some(&frame.bounds);
                 let promise =
-                    crate::core::check::Promise::of(stmt, Some(&frame.bounds), self, self.orders)
+                    crate::core::check::Promise::of(stmt, bounds, &names, self, self.orders)
                         .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
                 drop(frame);
                 if let Some(p) = promise {
@@ -4727,14 +4748,18 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(b.ty);
                 }
-                // An integer const parameter is an `Int64` value and a `Bool`
-                // one a `Bool`; each instance reads its constant.
-                if let Some(kind) = self.const_kind(name) {
-                    return match kind {
-                        Kind::Bool => Ok(Type::Bool),
-                        Kind::Enum => Err(cerr!(line, ConstVariantValue, name)),
-                        _ => Ok(Type::Int),
-                    };
+                // An integer const parameter is an `Int64` value, a `Bool` one
+                // a `Bool` and a variant one its enum; each instance reads its
+                // constant.
+                let tp = (self.frame.borrow().consts.iter())
+                    .find(|tp| tp.name == *name)
+                    .cloned();
+                if let Some(tp) = tp {
+                    return Ok(match (tp.kind, tp.refined) {
+                        (Kind::Bool, _) => Type::Bool,
+                        (Kind::Enum, Some(e)) => Type::Named(e),
+                        _ => Type::Int,
+                    });
                 }
                 if let Some(info) = self.resolve_variant(name) {
                     if !info.payload.is_empty() {
@@ -5006,14 +5031,16 @@ impl<'a> Checker<'a> {
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
                 let expected = expected.as_ref();
-                // An empty `[]` takes its element type from the expectation.
+                // An empty `[]` takes its element type from the expectation;
+                // against `Array<T, N>` it is an `Array<T, 0>`.
                 if elems.is_empty() {
                     return match expected {
                         Some(t) if t.array_of().is_some() => Ok(t.clone()),
-                        Some(t @ Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)) => {
-                            Ok(t.clone())
-                        }
-                        Some(_) => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
+                        Some(t) => match t.as_intrinsic() {
+                            Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
+                            Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
+                            None => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
+                        },
                         None => Err(cerr!(line, InferEmptyArray)),
                     };
                 }
@@ -5361,7 +5388,7 @@ impl<'a> Checker<'a> {
         let d = match (hidden, enum_name) {
             (Some((_, m)), Some(n)) => {
                 let here = self.frame.borrow().here.clone();
-                let module = sp.import_path(here.as_ref().unwrap_or(&sp.root), m);
+                let module = sp.import_path(here.as_deref().unwrap_or(&sp.root), m);
                 cerr!(line, VariantNotImported, vname, ty = sp.written(n), module)
             }
             _ => cerr!(line, NotAVariant, vname = DeclName(vname), sty),
@@ -5921,6 +5948,14 @@ impl<'a> Checker<'a> {
             );
         }
         if let CallForm::Static(f) = form {
+            if !self.is_ctor(f) {
+                let callee = self.type_static(f, name, line)?;
+                if let Some(r) = &mut self.acc.borrow_mut().record {
+                    r.owned.insert(node, callee.clone());
+                }
+                let call = (args, false);
+                return self.call_declared(&callee, call, written, line, scope, expected, fn_ret);
+            }
             return self.static_call(f, name, args, scope, expected, fn_ret, line);
         }
         let dot = form.has_receiver();
@@ -6075,6 +6110,28 @@ impl<'a> Checker<'a> {
                     let here = self.frame.borrow();
                     (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
                 })
+    }
+
+    /// The impl member `ty.name(..)` calls: the static member `name` of the
+    /// one impl of `ty` that supplies it. Refused where none does, or two.
+    fn type_static(&self, ty: &str, name: &str, line: usize) -> Result<String, Diagnostic> {
+        let named = Type::Named(ty.to_string());
+        let key = crate::types::type_key(&named).unwrap_or_default();
+        let mut hits = self.impls.statics(&key, name);
+        match (hits.next(), hits.next()) {
+            (Some(i), None) => Ok(crate::types::impl_method_name(&i.protocol, &key, name)),
+            (Some(a), Some(b)) => {
+                let (first, second) = (&a.protocol, &b.protocol);
+                Err(cerr!(line, StaticAmbiguous, ty, name, first, second))
+            }
+            (None, _) => {
+                let module = (self
+                    .home_of(&named)
+                    .and_then(|(_, m)| m.map(str::to_string)))
+                .unwrap_or_else(|| self.spellings.root.clone());
+                Err(cerr!(line, TypeLacksFunction, ty, name, module))
+            }
+        }
     }
 
     /// Types `f.name(args)`, a call of the static member `name` of the
@@ -7129,6 +7186,12 @@ impl<'a> Checker<'a> {
         }
         if let Some(type_params) = d.type_params {
             let (ren, pairs) = self.rename_apart(type_params);
+            for (tp, (_, f)) in type_params.iter().zip(&pairs) {
+                let bs = d.bounds.and_then(|b| b.get(&tp.name));
+                if let (Kind::Ctor, Some(bs)) = (&tp.kind, bs) {
+                    self.ctor_bounds.borrow_mut().insert(f.clone(), bs.clone());
+                }
+            }
             let params: &[Type] = &(params.iter())
                 .map(|p| crate::types::substitute(p, &ren))
                 .collect::<Vec<_>>();
@@ -7263,7 +7326,7 @@ impl<'a> Checker<'a> {
             // A const parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
                 if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(&Arg::Const(d.clone()), &ren);
+                    let d = crate::types::substitute_arg(d, &ren);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }
@@ -7279,8 +7342,18 @@ impl<'a> Checker<'a> {
                 let Some(Bound::Type(t)) = solved else {
                     continue;
                 };
-                if let Some(Ok(v)) = self.impls.assoc_const(t, name) {
-                    let v = Bound::Const(Norm::lit(v));
+                let passed = match t {
+                    Type::Param(c) => Some(format!("{c}.{name}"))
+                        .filter(|n| self.frame.borrow().consts.iter().any(|tp| tp.name == *n))
+                        .map(Norm::param),
+                    _ => self
+                        .impls
+                        .assoc_const(t, name)
+                        .and_then(Result::ok)
+                        .map(Norm::lit),
+                };
+                if let Some(v) = passed {
+                    let v = Bound::Const(v);
                     moved |= subst.get(f).is_some_and(|a| *a != v);
                     subst.insert(f.clone(), v);
                 }
@@ -8002,7 +8075,7 @@ impl<'a> Checker<'a> {
             // one, and its argument binds through the hole.
             Type::App(Head::Param(f), pargs) if !self.is_ctor(f) => {
                 let tp = crate::ast::written_param(f);
-                let Some((ctor, hole)) = self.ctor_of(aty) else {
+                let Some((ctor, hole)) = self.ctor_of(aty, f) else {
                     return Err(cerr!(line, CtorNoHead, ty = aty, tp));
                 };
                 match subst.get(f) {
@@ -8122,15 +8195,18 @@ impl<'a> Checker<'a> {
     }
 
     /// The constructor a value of `ty` carries with one argument left open,
-    /// and that argument: the hole an impl of its head writes, or its last
-    /// argument where none does, so the bound refuses it. `None` for a type
-    /// with no head ([`crate::types::head_of`]).
-    fn ctor_of(&self, ty: &Type) -> Option<(Ctor, Arg)> {
+    /// and that argument, as the constructor parameter `f` takes it: the hole
+    /// the impl of its head for a bound of `f` writes, or its last argument
+    /// where none does, so the bound refuses it. `None` for a type with no
+    /// head ([`crate::types::head_of`]).
+    fn ctor_of(&self, ty: &Type, f: &str) -> Option<(Ctor, Arg)> {
         let (head, args) = crate::types::head_of(ty, self)?;
         let last = args.len().checked_sub(1)?;
         let key = crate::types::type_key(&Type::App(head.clone(), Vec::new()));
+        let bounds = self.ctor_bounds.borrow();
+        let bound = |p: &str| bounds.get(f).is_some_and(|bs| bs.iter().any(|b| b == p));
         let impls = key.iter().flat_map(|k| self.impls.of_key(k));
-        let hole = impls
+        let hole = (impls.filter(|i| bound(&i.protocol)))
             .filter_map(|i| Ctor::of_head(&i.ty))
             .map(|c| c.hole())
             .next();
@@ -8187,29 +8263,39 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         line: usize,
     ) -> Result<Vec<(String, Type)>, Diagnostic> {
-        let mut spelled = Vec::new();
+        let mut bound = std::collections::HashSet::new();
+        crate::ast::each_binding(body, &mut |n| _ = bound.insert(n.to_string()));
+        let mut unbound = None;
         crate::ast::each_expr_in(e, &mut |x| {
             if let Expr::Var { name, .. } = x {
-                spelled.push(name.clone());
+                let local = scope.iter().any(|f| f.get(name).is_some());
+                if !local && bound.contains(name) {
+                    unbound.get_or_insert_with(|| name.clone());
+                }
             }
             true
         });
-        let mut bound = std::collections::HashSet::new();
-        crate::ast::each_binding(body, &mut |n| _ = bound.insert(n.to_string()));
-        let mut names: Vec<(String, Type)> = Vec::new();
-        for name in spelled {
-            let local = scope.iter().rev().find_map(|f| f.get(&name));
-            match local {
-                Some(b) if names.iter().all(|(n, _)| *n != name) => {
-                    names.push((name, b.ty.clone()));
-                }
-                None if bound.contains(&name) => {
-                    return Err(cerr!(line, InvariantBinds, line, name));
-                }
-                _ => {}
-            }
+        match unbound {
+            Some(name) => Err(cerr!(line, InvariantBinds, line, name)),
+            None => Ok(Self::local_names(e, scope)),
         }
-        Ok(names)
+    }
+
+    /// The local names in `scope` that `e` reads, each once, in the order
+    /// `e` first reads them, with their types: what a `let` clause or an
+    /// invariant may name besides `value`.
+    fn local_names(e: &Expr, scope: &Scope) -> Vec<(String, Type)> {
+        let mut names: Vec<(String, Type)> = Vec::new();
+        crate::ast::each_expr_in(e, &mut |x| {
+            if let Expr::Var { name, .. } = x {
+                let local = scope.iter().rev().find_map(|f| f.get(name));
+                if let Some(b) = local.filter(|_| names.iter().all(|(n, _)| n != name)) {
+                    names.push((name.clone(), b.ty.clone()));
+                }
+            }
+            true
+        });
+        names
     }
 
     /// The innermost frame's binding of `name`, else module state when the
@@ -8608,7 +8694,7 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
         record.stored.dispatched.iter(),
     );
     (program.functions.iter())
-        .filter_map(|f| Some((f.name.clone(), cx.row(f, f.body.written()?))))
+        .filter_map(|f| Some((f.name.to_string(), cx.row(f, f.body.written()?))))
         .collect()
 }
 
@@ -8621,7 +8707,7 @@ struct FenceCx<'p> {
     extern_refusals: HashMap<&'p str, String>,
     globals: HashSet<String>,
     through: &'p HashSet<NodeId>,
-    impls_called: HashMap<&'p str, Vec<String>>,
+    impls_called: HashMap<&'p str, Vec<Name>>,
 }
 
 impl<'p> FenceCx<'p> {
@@ -8630,9 +8716,9 @@ impl<'p> FenceCx<'p> {
         through: &'p HashSet<NodeId>,
         dispatched: impl Iterator<Item = &'p (String, String)>,
     ) -> Self {
-        let mut impls_called: HashMap<&str, Vec<String>> = HashMap::new();
+        let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
-            impls_called.entry(from).or_default().push(to.clone());
+            impls_called.entry(from).or_default().push(to.into());
         }
         FenceCx {
             extern_refusals: (program.functions.iter().chain(program.intrinsics()))
@@ -8653,7 +8739,7 @@ impl<'p> FenceCx<'p> {
     /// The fence's row of `f`, whose body is `body`. Its calls are sorted, so
     /// the reason and the chain a sentence prints do not hang on hash order.
     fn row(&self, f: &Function, body: &Block) -> Fenced {
-        let mut calls: Vec<String> = fn_calls(body, self.through).into_iter().collect();
+        let mut calls: Vec<Name> = fn_calls(body, self.through).into_iter().collect();
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
@@ -8681,7 +8767,7 @@ pub struct Fenced {
     /// The sentence's reason, from the first impure call in `calls` order or a
     /// read or write of module state.
     pub impure: Option<String>,
-    pub calls: Vec<String>,
+    pub calls: Vec<Name>,
 }
 
 /// One source of a stored function value: a named function or a lambda
@@ -8789,7 +8875,7 @@ fn touches_globals(params: &[Param], body: &Block, globals: &HashSet<String>) ->
     if globals.is_empty() {
         return false;
     }
-    let params: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+    let params: HashSet<String> = params.iter().map(|p| p.name.to_string()).collect();
     global_ref_block(body, globals, &params)
 }
 
@@ -8853,8 +8939,8 @@ fn global_ref_block(
 /// Holds the first violation of [`init_restrictions`].
 struct InitRules<'a> {
     forbidden: &'a HashSet<String>,
-    fn_module: &'a HashMap<String, Option<String>>,
-    own_module: &'a Option<String>,
+    fn_module: &'a HashMap<String, Option<Name>>,
+    own_module: &'a Option<Name>,
     all_globals: &'a HashSet<&'a str>,
     ready: &'a HashSet<String>,
     own_name: &'a str,
@@ -8918,8 +9004,8 @@ impl BodyVisit<'_> for InitRules<'_> {
 fn init_restrictions(
     e: &Expr,
     forbidden: &HashSet<String>,
-    fn_module: &HashMap<String, Option<String>>,
-    own_module: &Option<String>,
+    fn_module: &HashMap<String, Option<Name>>,
+    own_module: &Option<Name>,
     all_globals: &HashSet<&str>,
     ready: &HashSet<String>,
     own_name: &str,
@@ -8949,7 +9035,7 @@ crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 /// Collects the names a call or a `try`-construct reaches, except each call
 /// node in `.1`. A call inside a lambda counts for the enclosing function, its
 /// monomorphization site.
-struct Calls<'a>(&'a mut HashSet<String>, &'a HashSet<NodeId>);
+struct Calls<'a>(&'a mut HashSet<Name>, &'a HashSet<NodeId>);
 
 impl BodyVisit<'_> for Calls<'_> {
     const SCOPED: bool = false;
@@ -8958,7 +9044,7 @@ impl BodyVisit<'_> for Calls<'_> {
         match e {
             Expr::Call { .. } if self.1.contains(&e.id()) => {}
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } => {
-                self.0.insert(name.clone());
+                self.0.insert(name.into());
             }
             _ => {}
         }
@@ -8970,7 +9056,7 @@ impl BodyVisit<'_> for Calls<'_> {
 /// check's [`StoredFnEffects::through`]: a call the checker resolved through
 /// a binding reaches no function. An empty `through` counts every call by its
 /// name.
-pub fn fn_calls(b: &Block, through: &HashSet<NodeId>) -> HashSet<String> {
+pub fn fn_calls(b: &Block, through: &HashSet<NodeId>) -> HashSet<Name> {
     let mut out = HashSet::new();
     let mut locals = HashSet::new();
     body_block(b, &mut locals, &mut Calls(&mut out, through));
@@ -9007,7 +9093,7 @@ impl BodyVisit<'_> for Refs<'_> {
 /// Returns the functions and module state `f` reaches (see [`Refs`]).
 pub fn fn_refs(f: &Function) -> HashSet<String> {
     let mut out = HashSet::new();
-    let mut locals = f.params.iter().map(|p| p.name.clone()).collect();
+    let mut locals = f.params.iter().map(|p| p.name.to_string()).collect();
     if let Some(b) = f.body.written() {
         body_block(b, &mut locals, &mut Refs(&mut out));
     }

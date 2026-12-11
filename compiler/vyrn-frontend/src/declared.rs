@@ -736,6 +736,7 @@ mod tests {
         types.insert(
             "Tree".to_string(),
             TypeDecl {
+                proved: false,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {

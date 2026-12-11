@@ -1,0 +1,39 @@
+import { print } from "std/io"
+
+type Tree<T> = { items: Array<T> }
+
+impl Mappable for Tree<_> {
+    fn map<A, B>(consume self: Tree<A>, f: fn(A) -> B) -> Tree<B> {
+        let mut out: Array<B> = []
+        for x in self.items {
+            out.push(f(x))
+        }
+        return Tree { items: out }
+    }
+}
+
+fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
+    return xs.map(x -> x * 2)
+}
+
+fn quadruple<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
+    return double(double(xs))
+}
+
+fn apply<F<_>: Mappable, A, B>(xs: consume F<A>, f: fn(A) -> B) -> F<B> {
+    return xs.map(f)
+}
+
+fn lengths<F<_>: Mappable>(xs: consume F<String>) -> F<Int64> {
+    return apply(xs, s -> s.byteLength)
+}
+
+fn main() -> Int64 {
+    match quadruple(Some(3)) {
+        Some(v) => print(v),
+        None => print(0),
+    }
+    let t = lengths(Tree { items: ["a", "bcd"] })
+    print(t.items[1])
+    return 0
+}

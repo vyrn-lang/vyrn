@@ -1097,7 +1097,7 @@ fn why_cmd(call: &Call) -> Outcome {
         return Err(ExitCode::FAILURE);
     };
     // The generator's `contractOf` names the module as its importer wrote it.
-    decl.module = Some(view.module.clone());
+    decl.module = Some(view.module.as_str().into());
     // A `.vyrn` module is reflected linked, as `moduleInterface` reflects it: a
     // page that does not compile has no interface to judge. A generator input is
     // reflected from its view, which no load links.
@@ -1622,7 +1622,7 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
                 (None, _) => String::new(),
                 (Some(sites), _) => {
                     let [blocks, bytes, ..] = sites
-                        .get(&(f.name.clone(), *line, verb.word().to_string()))
+                        .get(&(f.name.to_string(), *line, verb.word().to_string()))
                         .copied()
                         .unwrap_or_default();
                     format!(
@@ -1813,7 +1813,7 @@ fn fn_head(program: &vyrn_frontend::ast::Program, id: vyrn_frontend::ast::FnId) 
     }
     let mut tys: Vec<&vyrn_frontend::ast::Type> = f.params.iter().map(|p| &p.ty).collect();
     tys.push(&f.ret);
-    let sp = program.spellings.speech(&None).sentence(&tys, &[&f.name]);
+    let sp = program.spellings.speech(None).sentence(&tys, &[&f.name]);
     let params: Vec<String> = (f.params.iter())
         .map(|p| format!("{}: {}", p.name, sp.ty(&p.ty)))
         .collect();
@@ -4354,7 +4354,7 @@ fn serve_rewrite(program: &mut vyrn_frontend::ast::Program, handle: &str) {
         .any(|f| f.name == "main" && f.module.is_none());
     for f in &mut program.functions {
         if !has_main && f.name == "vyrnServeMain" {
-            f.name = "main".to_string();
+            f.name = "main".into();
         }
         let shim = f.module.is_none()
             && ["vyrnServePark", "vyrnServeNext", "vyrnServeClose"].contains(&f.name.as_str());
@@ -4510,7 +4510,7 @@ fn served_handle(program: &vyrn_frontend::ast::Program) -> Option<String> {
             && f.params[0].ty == Type::Named("Request".to_string())
             && f.ret == Type::Named("Response".to_string())
     })?;
-    Some(f.name.clone())
+    Some(f.name.to_string())
 }
 
 /// A served root, built: its `main` has run once.

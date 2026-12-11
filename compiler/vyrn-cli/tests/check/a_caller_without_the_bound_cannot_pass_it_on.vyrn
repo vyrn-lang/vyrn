@@ -1,0 +1,25 @@
+// A caller with no `Block` bound on `C` cannot pass `c` on to `B: Block`.
+protocol Block {
+    let SIZE: UInt32
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+}
+
+fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE> {
+    return []
+}
+
+fn outer<C>(c: C) -> Int64 {
+    let xs: SmallArray<UInt8, 16> = pad(c)
+    let n = xs.length
+    drop xs
+    return n
+}
+
+fn main() -> Int64 {
+    return outer(Aes { key: 1 })
+}

@@ -676,7 +676,7 @@ pub fn fn_costs(program: &Program, world: &World) -> Vec<FnCost> {
         .map(|(id, shown)| {
             let f = &program.functions[id.index()];
             FnCost {
-                name: f.name.clone(),
+                name: f.name.to_string(),
                 line: f.line,
                 lines: lines(shown),
             }

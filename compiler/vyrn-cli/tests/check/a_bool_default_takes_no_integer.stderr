@@ -1,0 +1,2 @@
+a_bool_default_takes_no_integer.vyrn:2:0: argument 2 of `Flag` is an integer constant, and the parameter is a `Bool` constant
+a_bool_default_takes_no_integer.vyrn:5:0: argument 2 of `Flag` is an integer constant, and the parameter is a `Bool` constant

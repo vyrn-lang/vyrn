@@ -2059,6 +2059,25 @@ fn main() -> Int64 {
     assert_eq!(audited_run("sharedconst", src), (Some(55), String::new()));
 }
 
+/// A shared body passes its own constant on to another, and to itself.
+#[test]
+fn a_shared_body_passes_its_constant_on() {
+    let src = r#"fn scaled<N: UInt32>(x: Int64) -> Int64 {
+    return x * N
+}
+fn down<N: UInt32>(k: Int64) -> Int64 {
+    if k == 0 {
+        return scaled<N>(1)
+    }
+    return down<N>(k - 1) + 1
+}
+fn main() -> Int64 {
+    return down<4>(3) + down<7>(1)
+}
+"#;
+    assert_eq!(audited_run("passedconst", src), (Some(15), String::new()));
+}
+
 /// Runs the program `src` under the free audit, and returns the exit code and
 /// output.
 fn audited_run(stem: &str, src: &str) -> (Option<i32>, String) {

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
 
-use vyrn_frontend::ast::{FnId, Function, Key, Program, Type};
+use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
@@ -51,7 +51,7 @@ pub struct World {
     /// Per module, the join of the effect judgment's sets for the instances
     /// the placer judged that it declares, a `gen fn` left out: what
     /// [`crate::effects::reaches`] reads.
-    pub(crate) reached: Vec<(Option<String>, vyrn_frontend::effects::Effects)>,
+    pub(crate) reached: Vec<(Option<Name>, vyrn_frontend::effects::Effects)>,
     /// The functions declared outside the root file whose effect set holds `alloc`, as the
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
@@ -70,7 +70,7 @@ pub struct World {
     /// a `proved` module reads in place of `summaries` ([`World::body_at`]).
     declared: OnceLock<crate::elide::Summaries>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
-    proved: std::collections::BTreeSet<Option<String>>,
+    proved: std::collections::BTreeSet<Option<Name>>,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -101,7 +101,7 @@ pub struct World {
 #[derive(Debug)]
 pub struct FnRow {
     /// The name the function is emitted and looked up under ([`crate::spell`]).
-    pub name: String,
+    pub name: vyrn_frontend::ast::Name,
     /// An instance of a generic: the generic's row and the type arguments,
     /// by parameter name in its order, as a call row's `solved` names them.
     pub generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Bound)>)>,
@@ -117,7 +117,7 @@ pub struct Fns {
     rows: Vec<FnRow>,
     /// The first row under each name. A non-generic instance and its frame
     /// are the function's own row.
-    ids: HashMap<String, FnId>,
+    ids: HashMap<vyrn_frontend::ast::Name, FnId>,
     /// The projections' rows ([`crate::Lowered::places`]). Two impls may
     /// declare a projection of one name, so a projection's body carries its
     /// row and no reader asks for one by name.
@@ -186,7 +186,7 @@ impl Fns {
     pub(crate) fn add(&mut self, name: &str) -> FnId {
         match self.id(name) {
             Some(id) => id,
-            None => self.push(name.to_string(), None),
+            None => self.push(name.into(), None),
         }
     }
 
@@ -197,7 +197,7 @@ impl Fns {
             None => {
                 let args = inst.func.type_params.iter().map(|tp| tp.name.clone());
                 let named = args.zip(inst.type_args.iter().cloned()).collect();
-                self.push(inst.spelling().into_owned(), Some((inst.func_id, named)))
+                self.push(inst.spelling().as_ref().into(), Some((inst.func_id, named)))
             }
         }
     }
@@ -234,7 +234,7 @@ impl Fns {
 
     fn push(
         &mut self,
-        name: String,
+        name: vyrn_frontend::ast::Name,
         generic: Option<(FnId, Vec<(String, vyrn_frontend::ast::Bound)>)>,
     ) -> FnId {
         let id = FnId::nth(self.rows.len());
@@ -380,7 +380,7 @@ fn unreached_from(
     let Some(lazy) = &program.lazy else {
         return HashSet::new();
     };
-    let lazy = |m: &Option<String>| m.as_ref().is_some_and(|k| lazy.contains(k));
+    let lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     let fns = program.functions.len();
     let queued = w.waits(program);
     let reserved = |n: &str| n.contains('$') && (queued || !n.starts_with(TASK_PREFIX));

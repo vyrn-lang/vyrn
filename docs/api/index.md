@@ -26,6 +26,7 @@
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
+- [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/int32](std/int32.md) — The home of `Int32`: its builtin methods, which the machine supplies.
 - [std/int64](std/int64.md) — The `impl Int64` block: `Int64.parse(s)` calls its functions with no
 - [std/io](std/io.md) — Standard output: `print` writes a value and a newline to it.

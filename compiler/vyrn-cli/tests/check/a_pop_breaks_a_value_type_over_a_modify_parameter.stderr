@@ -1,0 +1,1 @@
+a_pop_breaks_a_value_type_over_a_modify_parameter.vyrn:4:0: `xs` may break the promise of `i` on line 3, which is read later; prove it or end `i` first: it needs `i < xs.length`, and `i` is a parameter, so the function cannot know what its callers pass
