@@ -2766,7 +2766,8 @@ impl Bodies {
     /// Lexes and parses the body `cut` of the function with `type_params`.
     fn parse(&self, cut: &Cut, type_params: &[TypeParam]) -> Result<Block, Vec<Diagnostic>> {
         let text = &self.source[cut.span.clone()];
-        let tokens = lexer::lex_at(text, cut.open).map_err(|d| vec![d])?;
+        let mut tokens = Vec::new();
+        lexer::lex_at(text, cut.open, &mut tokens).map_err(|d| vec![d])?;
         parser::body(tokens, &self.answers, type_params)
     }
 
@@ -2798,14 +2799,12 @@ impl Bodies {
             if head {
                 let text = &self.source[r.head.clone()];
                 let at = (r.start.0, 1);
-                let mut piece = lexer::lex_at(text, at).map_err(|d| in_key(vec![d]))?;
-                piece.pop();
-                tokens.append(&mut piece);
+                lexer::lex_at(text, at, &mut tokens).map_err(|d| in_key(vec![d]))?;
+                tokens.pop();
             }
             let text = &self.source[r.from..r.cut.span.start];
-            let mut piece = lexer::lex_at(text, r.start).map_err(|d| in_key(vec![d]))?;
-            piece.pop();
-            tokens.append(&mut piece);
+            lexer::lex_at(text, r.start, &mut tokens).map_err(|d| in_key(vec![d]))?;
+            tokens.pop();
             let (line, col) = r.cut.open;
             end = (line, col + 1);
             tokens.push(brace(lexer::Tok::LBrace, r.cut.open));
@@ -7735,16 +7734,20 @@ fn generator_calls(modules: &[Module]) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The rows no spelling reached yet: each name's range of the rows, a module
+/// and a row each, sorted by name.
+type Waiting<'a> = (
+    HashMap<&'a str, std::ops::Range<usize>>,
+    Vec<(usize, usize)>,
+);
+
 /// Moves each function `n` names, or that the builtin `n` routes to, from
 /// `waiting` to `work`.
-fn reach(
-    n: &str,
-    waiting: &mut HashMap<&str, Vec<(usize, usize)>>,
-    work: &mut Vec<(usize, usize)>,
-) {
-    work.extend(waiting.remove(n).into_iter().flatten());
+fn reach(n: &str, (waiting, rows): &mut Waiting, work: &mut Vec<(usize, usize)>) {
+    let mut take = |n: &str| work.extend(waiting.remove(n).map_or(&[][..], |at| &rows[at]));
+    take(n);
     for r in routes_of(n) {
-        work.extend(waiting.remove(unprefixed(r)).into_iter().flatten());
+        take(unprefixed(r));
     }
 }
 
@@ -7779,25 +7782,29 @@ fn parse_reached(
     let bodies: Vec<Option<&Bodies>> = (cuts.iter())
         .map(|p| p.as_deref().and_then(|p| p.bodies.as_ref()))
         .collect();
-    // The rows no spelling reached yet, by name: a module and a row. A
-    // type's own function `T.f` waits under `f`, which its calls spell.
-    let mut waiting: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    // A type's own function `T.f` waits under `f`, which its calls spell.
+    let mut by_name: Vec<(&str, (usize, usize))> = Vec::new();
     for (mi, b) in bodies.iter().enumerate() {
         let Some(b) = b else { continue };
         for (ri, r) in b.rows.iter().enumerate() {
             let n = b.name(r);
             let Some((_, f)) = crate::ast::owner_of(n) else {
-                waiting.entry(n).or_default().push((mi, ri));
+                by_name.push((n, (mi, ri)));
                 continue;
             };
             // `x.f()` spells a method-form builtin's internal name.
             for n in std::iter::once(f).chain(crate::prelude::method_builtin(f)) {
-                waiting.entry(n).or_default().push((mi, ri));
+                by_name.push((n, (mi, ri)));
             }
         }
     }
-    if waiting.is_empty() {
+    if by_name.is_empty() {
         return Ok(());
+    }
+    by_name.sort_by_key(|&(n, _)| n);
+    let mut waiting: Waiting = (HashMap::new(), by_name.iter().map(|&(_, at)| at).collect());
+    for (i, &(n, _)) in by_name.iter().enumerate() {
+        waiting.0.entry(n).or_insert(i..i).end = i + 1;
     }
     let row = |mi: usize, ri: usize| -> (&Bodies, &Row) {
         let b = bodies[mi].expect("a row's module has its cut functions");
@@ -7928,12 +7935,11 @@ fn parse_reached(
                 .filter(|_| runtime_module(&m.key, opts).is_none());
             let kept = spelled.filter(|_| std_given(opts));
             if let Some(g) = gift.or(kept) {
-                let list = if giving { &mut given } else { &mut stored };
-                list.push((mi, ri, g));
-                let names: Vec<&str> = list[list.len() - 1].2.iter().collect();
-                for n in names {
+                for n in g.iter() {
                     reach(n, &mut waiting, &mut work);
                 }
+                let list = if giving { &mut given } else { &mut stored };
+                list.push((mi, ri, g));
                 continue;
             }
             let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
@@ -7967,7 +7973,8 @@ fn parse_reached(
         .chain(generators.iter().map(String::as_str))
         .collect();
     clause_names.sort_unstable();
-    let left = (waiting.into_values().flatten()).filter(|&(mi, ri)| {
+    let (waiting, at) = waiting;
+    let left = (waiting.into_values().flat_map(|r| at[r].iter().copied())).filter(|&(mi, ri)| {
         if !taken.insert((mi, ri)) {
             return false;
         }

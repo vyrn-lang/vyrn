@@ -12,7 +12,7 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
-use crate::lexer::{Hole, Tok, Token};
+use crate::lexer::{Hole, Name, Tok, Token};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
@@ -990,8 +990,13 @@ impl<'a> Build<'a> {
     }
 
     fn ident(&mut self) -> String {
+        self.name().into()
+    }
+
+    /// The name here as the lexer spelled it, for a reader that may drop it.
+    fn name(&mut self) -> Name {
         match self.advance() {
-            Tok::Ident(name) => name.into(),
+            Tok::Ident(name) => name,
             other => unreachable!("the grammar's name is {other:?}"),
         }
     }
@@ -2353,11 +2358,11 @@ impl<'a> Build<'a> {
             };
             return Type::Fn(params, Box::new(ret));
         }
-        let word = matches!(self.event(), Event::Word(_));
-        let name = self.ident();
-        if word {
+        if let Event::Word(_) = self.event() {
+            let name = self.name();
             return self.named_type(&name);
         }
+        let name = self.ident();
         // `ns.User` / `ns.Box<T>`: the loader checks `ns` and rewrites the
         // dotted name to the resolved declaration, so no later pass sees a dot.
         let mut full = name;
