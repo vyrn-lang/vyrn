@@ -177,7 +177,9 @@ pub fn body(
     type_params: &[TypeParam],
 ) -> Result<Block, Vec<Diagnostic>> {
     let scope: Vec<&str> = type_params.iter().map(|tp| tp.name.as_str()).collect();
-    let (events, mut holes) = recognizer::block(&tokens, Cx::plain(answers), &scope)?;
+    let ctor = (type_params.iter()).filter(|tp| tp.kind == crate::ast::Kind::Ctor);
+    let ctors: Vec<&str> = ctor.map(|tp| tp.name.as_str()).collect();
+    let (events, mut holes) = recognizer::block(&tokens, Cx::plain(answers), &scope, &ctors)?;
     let mut b = Build::take(&mut tokens, &mut holes, &events, answers);
     b.scope(type_params);
     Ok(b.block())

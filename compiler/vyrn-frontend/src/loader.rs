@@ -2675,13 +2675,16 @@ impl Bodies {
                 u8::from(f.exported),
                 f.name
             ));
-            // A const parameter is `N:UInt32`, one word, which `params` reads.
+            // A const parameter is `N:UInt32` and a constructor one `G:_`, one
+            // word each, which `params` reads.
             for p in &f.type_params {
                 table.push(' ');
                 table.push_str(&p.name);
                 if let Some(t) = p.kind.int_type() {
                     use std::fmt::Write;
                     let _ = write!(table, ":{t}");
+                } else if p.kind == Kind::Ctor {
+                    table.push_str(":_");
                 }
             }
             table.push('\n');
@@ -2718,7 +2721,10 @@ impl Bodies {
         (names.map(|w| match w.split_once(':') {
             Some((name, bound)) => TypeParam {
                 name: name.to_string(),
-                kind: Kind::of_bound(bound),
+                kind: match bound {
+                    "_" => Kind::Ctor,
+                    b => Kind::of_bound(b),
+                },
                 default: None,
                 refined: None,
             },

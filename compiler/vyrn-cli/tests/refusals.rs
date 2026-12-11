@@ -3251,6 +3251,21 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
     );
 }
 
+#[test]
+fn a_std_rows_constructor_parameter_scopes_its_body() {
+    let dir = common::scratch("std-ctor-row");
+    let std_dir = std_copy(&dir);
+    let module = "export protocol Pointed {\n    fn wrap<A>(x: consume A) -> Self<A>\n}\n\n\
+        impl Pointed for Option<_> {\n    fn wrap<A>(x: consume A) -> Option<A> {\n        return Some(x)\n    }\n}\n\n\
+        export fn twice<F<_>: Pointed>(x: Int64) -> F<Int64> {\n    return F.wrap(x * 2)\n}\n";
+    std::fs::write(std_dir.join("pointed.vyrn"), module).expect("write std/pointed.vyrn");
+    let root = "import { twice } from \"std/pointed\"\n\n\
+        fn main() -> Int64 {\n    let o: Option<Int64> = twice(21)\n    return o ?? 0\n}\n";
+    std::fs::write(dir.join("root.vyrn"), root).expect("write root.vyrn");
+    let (ok, err) = EditedStd(dir, std_dir).run(&["check", "root.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+}
+
 /// A copy of the repository's `std/` files in `dir/std`, for a test that
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {

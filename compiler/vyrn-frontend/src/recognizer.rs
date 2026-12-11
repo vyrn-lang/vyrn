@@ -211,14 +211,17 @@ pub(crate) fn file(tokens: &[Token], cx: Cx<'_>) -> Run {
 }
 
 /// Reads a function body, as [`parser::body`] asks, into its events and holes
-/// unless it holds a refusal. The refusals of its statements come first, in
+/// unless it holds a refusal. `scope` holds the type parameters the body sees
+/// and `ctors` the constructor parameters among them. The refusals of its statements come first, in
 /// the order they arose, and the body's own last.
 pub(crate) fn block(
     tokens: &[Token],
     cx: Cx<'_>,
     scope: &[&str],
+    ctors: &[&str],
 ) -> Result<(Vec<Event>, Vec<HoleRun>), Vec<Diagnostic>> {
     let mut r = Recognizer::over(tokens, cx, scope);
+    r.ctors.extend(ctors);
     let result = r._block();
     let mut errors = std::mem::take(&mut r.errors);
     if !matches!(result, Ok(true)) {
