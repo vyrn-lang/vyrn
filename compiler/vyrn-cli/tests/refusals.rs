@@ -925,9 +925,9 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r172_a_word_that_is_no_tactic.vyrn",
-            "a proof is a list of tactics",
-            "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `induction` or `cases`), found `auto`",
+            "r173_a_run_time_body_holds_a_logic_value.vyrn",
+            "a value of a std/logic type exists only in proofs",
+            "a `Nat` exists only in proofs, and a run-time body cannot hold one",
             Kernel::Elsewhere,
         ),
     ]
@@ -3867,6 +3867,16 @@ fn a_program_impl_of_num_is_refused() {
     assert_eq!(
         refused_src("impl-num", src),
         "main.vyrn:3:1: `impl Num for P` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `P` `+` or `*`\n"
+    );
+}
+
+#[test]
+fn a_program_impl_of_from_nat_is_refused() {
+    let src = "type N = { x: Int64 }\n\nimpl FromNat for N {\n    fn fromNat(n: Nat) -> N {\n        return N { x: 0 }\n    }\n}\n\n\
+               fn main() -> Int64 {\n    return 0\n}\n";
+    assert_eq!(
+        refused_src("impl-from-nat", src),
+        "main.vyrn:3:1: `impl FromNat for N` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, so only std implements it\n"
     );
 }
 

@@ -1,0 +1,12 @@
+/// The logic's own types: a value of a type declared here exists only in
+/// proofs.
+
+/// A natural number: zero, or the successor of one. An integer literal
+/// expected as a `Nat` builds one.
+export type Nat = enum { Zero, Succ(Nat) }
+
+impl FromNat for Nat {
+    fn fromNat(n: Nat) -> Nat {
+        return n
+    }
+}

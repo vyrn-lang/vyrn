@@ -1213,6 +1213,10 @@ rules! {
         "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
     ImplOfNum { ty }
         "`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`";
+    LogicValue { ty }
+        "a `{ty}` exists only in proofs, and a run-time body cannot hold one";
+    ImplOfFromNat { ty }
+        "`impl FromNat for {ty}` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, so only std implements it";
     LengthFieldAndImpl { ty }
         "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }

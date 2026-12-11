@@ -1111,10 +1111,11 @@ fn build<'a>(
     let decls = ownership.proto.types();
 
     // The roots are every non-generic function with a body, given or
-    // written. An `extern` has none.
+    // written. An `extern` has none, and only the logic reads a logic
+    // function's ([`Program::is_logic`]).
     let mut queue: VecDeque<(FnId, &Function, Vec<Bound>)> = (program.functions.iter())
         .enumerate()
-        .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern)
+        .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
     let mut seen: Vec<(vyrn_frontend::ast::Name, String)> = queue
@@ -1594,7 +1595,7 @@ fn follow<'a>(
                 .collect::<Vec<_>>()
                 .join(","),
         );
-        if seen.contains(&key) {
+        if seen.contains(&key) || program.is_logic(target) {
             continue;
         }
         seen.push(key);

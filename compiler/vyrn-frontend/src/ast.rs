@@ -560,6 +560,10 @@ pub struct Program {
     /// The root module's theorems, kept out of `functions`: a theorem emits
     /// no code.
     pub theorems: Vec<Theorem>,
+    /// The module of std/logic where the link holds it, as a declaration's
+    /// `module` spells it: `Some(None)` where it is the root. A type it
+    /// declares exists only in proofs ([`Program::logic_only`]).
+    pub logic: Option<Option<Name>>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,
@@ -3253,6 +3257,38 @@ impl Binder {
 }
 
 impl Program {
+    /// Whether a declaration of `module` is std/logic's, so exists only in
+    /// proofs.
+    pub fn logic_only(&self, module: &Option<Name>) -> bool {
+        self.logic.as_ref() == Some(module)
+    }
+
+    /// The name of the std/logic type `ty` holds, if any: a value of it exists
+    /// only in proofs.
+    pub fn logic_type(&self, ty: &Type) -> Option<String> {
+        self.logic.as_ref()?;
+        let mut found = None;
+        crate::types::walk_type(ty, &mut |t| {
+            if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
+                let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
+                if self.type_decls.iter().any(logic) {
+                    found = Some(k.clone());
+                }
+            }
+        });
+        found
+    }
+
+    /// Whether `f` is a logic function: std/logic's, or one whose signature
+    /// holds a type of it. Only the logic reads its body.
+    pub fn is_logic(&self, f: &Function) -> bool {
+        self.logic.is_some()
+            && (self.logic_only(&f.module)
+                || std::iter::once(&f.ret)
+                    .chain(f.params.iter().map(|p| &p.ty))
+                    .any(|t| self.logic_type(t).is_some()))
+    }
+
     /// The `intrinsic fn` declarations a call resolves to: the ones the link
     /// bound, or for a program no link bound, the std declarations the
     /// compiler embeds ([`crate::prelude::intrinsics`]), so a bare file types

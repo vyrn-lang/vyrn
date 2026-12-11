@@ -4035,6 +4035,13 @@ impl<'a> Checker<'a> {
         Some(ty.clone())
     }
 
+    /// Whether an integer literal expected as `ty` builds it through its
+    /// `FromNat` impl.
+    fn from_nat(&self, ty: &Type) -> bool {
+        let role = crate::prelude::Role::FromNat;
+        self.impls.has_member(role.name(), ty, role.member(0))
+    }
+
     /// Hands out the first recorded error as the `Err`; the rest stay in
     /// `errors`.
     fn first_error(&self) -> Result<(), Diagnostic> {
@@ -4743,11 +4750,16 @@ impl<'a> Checker<'a> {
         match expr {
             // Ownership is movecheck's question.
             Expr::Consume { place, .. } => self.expr(place, scope, expected, fn_ret),
-            // An integer literal takes the expected sized type, else `Int`. The
-            // lexer wraps literals above i64::MAX into the i64 bit pattern, so a
-            // negative `n` here is one, valid only as a `UInt64`.
-            Expr::Int(n, _) => match expected.map(|t| self.base(t)) {
-                Some(t @ Type::IntN { .. }) => Ok(t),
+            // An integer literal takes the expected sized type or type with a
+            // `FromNat` impl, else `Int`. The lexer wraps literals above
+            // i64::MAX into the i64 bit pattern, so a negative `n` here is one,
+            // valid only as a `UInt64`.
+            Expr::Int(n, _) => match (
+                expected.filter(|t| *n >= 0 && self.from_nat(t)),
+                expected.map(|t| self.base(t)),
+            ) {
+                (Some(t), _) => Ok(t.clone()),
+                (_, Some(t @ Type::IntN { .. })) => Ok(t),
                 _ => {
                     if *n < 0 {
                         Err(cerr!(
@@ -4896,8 +4908,14 @@ impl<'a> Checker<'a> {
                 if *op == BinOp::Implies {
                     return Err(cerr!(*line, ImpliesOutside));
                 }
-                let lt = self.expr(lhs, scope, None, fn_ret)?;
-                let rt = self.expr(rhs, scope, None, fn_ret)?;
+                let mut lt = self.expr(lhs, scope, None, fn_ret)?;
+                let mut rt = self.expr(rhs, scope, None, fn_ret)?;
+                // A literal operand builds the other operand's `FromNat` type.
+                if matches!(**lhs, Expr::Int(..)) && self.from_nat(&rt) {
+                    lt = self.expr(lhs, scope, Some(&rt), fn_ret)?;
+                } else if matches!(**rhs, Expr::Int(..)) && self.from_nat(&lt) {
+                    rt = self.expr(rhs, scope, Some(&lt), fn_ret)?;
+                }
                 // An operator on a user type calls its `Eq`, `Ord`, `Add` or
                 // `Mul` member; `add` and `mul` answer the operands' type.
                 if let Some((role, ..)) = crate::prelude::operator_role(*op) {
@@ -5647,7 +5665,7 @@ impl<'a> Checker<'a> {
             Implies => Err(cerr!(line, ImpliesOutside)),
             // `Code + Code` concatenates fragments.
             Add if l == code && r == code => Ok(code.clone()),
-            Add if l == r && has(Role::Concat, &l) => Ok(l),
+            Add if l == r && has(Role::Add, &l) => Ok(l),
             // Lane-wise vector arithmetic. Not in `numeric`, which
             // also gates comparison: a vector comparison yields a mask.
             Add | Sub | Mul | Div if l == Type::F32X4 && r == Type::F32X4 => Ok(l),
@@ -5679,7 +5697,11 @@ impl<'a> Checker<'a> {
             Add | Sub | Mul | Div => {
                 if l == r && l.is_numeric() {
                     Ok(l)
-                } else if op == Add && (has(Role::Concat, &l) || has(Role::Concat, &r)) {
+                } else if op == Add
+                    && [&l, &r]
+                        .iter()
+                        .any(|t| has(Role::Add, t) && !t.is_numeric())
+                {
                     Err(cerr!(line, ConcatOperands, l, r))
                 } else {
                     Err(cerr!(line, ArithOperands, l, r))
@@ -9188,13 +9210,24 @@ mod tests {
         }
     }
 
-    /// The sink is off until [`record`] turns it on.
     #[test]
     fn a_theorem_is_refused_until_it_is_elaborated() {
         let e = check_src("theorem t(n: Int64) where n == n { rfl }").unwrap_err();
         assert!(e.contains("theorem `t` is refused"), "{e}");
     }
 
+    #[test]
+    fn a_literal_builds_a_type_with_a_from_nat_impl() {
+        let nat = "export type Nat = enum { Zero, Succ(Nat) }\n\n\
+                   impl FromNat for Nat {\n    fn fromNat(n: Nat) -> Nat {\n        return Zero\n    }\n}\n\n\
+                   impl Add for Nat {\n    fn add(self, other: Nat) -> Nat {\n        return Zero\n    }\n}\n\n";
+        let two = format!("{nat}fn two() -> Nat {{\n    return 2\n}}\n");
+        assert_eq!(check_src(&two), Ok(()));
+        let next = format!("{nat}fn next(n: Nat) -> Nat {{\n    return 1 + n\n}}\n");
+        assert_eq!(check_src(&next), Ok(()));
+    }
+
+    /// The sink is off until [`record`] turns it on.
     #[test]
     fn recording_keeps_the_type_of_every_node_and_the_type_arguments_of_a_call() {
         let p = parse(
