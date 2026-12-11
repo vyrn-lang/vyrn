@@ -250,19 +250,6 @@ examples/csrcount.vyrn	main	no, it calls `build`, which is not trap-free	no, its
 examples/csrpush.vyrn	build	yes	no, its effect set is alloc
 examples/csrpush.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrpush.vyrn	main	no, it calls `bfs`, which is not trap-free	no, its effect set is alloc, write-output
-examples/ctorholes.vyrn	main	no, it calls `incLeft`, which is not trap-free	no, its effect set is alloc, write-output
-examples/ctorholes.vyrn	MapRight$Pair$mapRight	no, it calls a function value	no, its effect set is alloc
-examples/ctorholes.vyrn	Mappable$Pair$map	no, it calls a function value	no, its effect set is alloc
-examples/ctorholes.vyrn	incLeft	no, it calls `Mappable$Pair$map`, which is not trap-free	no, its effect set is alloc
-examples/ctorholes.vyrn	incRight	no, it calls `MapRight$Pair$mapRight`, which is not trap-free	no, its effect set is alloc
-examples/ctorprotocols.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
-examples/ctorprotocols.vyrn	Mappable$Option$map	no, it calls a function value	no, it is not trap-free
-examples/ctorprotocols.vyrn	Mappable$Result$map	no, it calls a function value	no, its effect set is alloc
-examples/ctorprotocols.vyrn	Mappable$Tree$map	no, it calls a function value	no, its effect set is alloc
-examples/ctorprotocols.vyrn	Pointed$Option$wrap	yes	no, the value of line 42 is Option<Int64>, not an integer, Bool or a read array of one
-examples/ctorprotocols.vyrn	Pointed$Tree$wrap	yes	no, its effect set is alloc
-examples/ctorprotocols.vyrn	double	no, it calls `Mappable$Option$map`, which is not trap-free	no, it is not trap-free
-examples/ctorprotocols.vyrn	doubledOne	no, it calls `double`, which is not trap-free	no, its effect set is alloc
 examples/derive.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/domdemo.vyrn	labelFor	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/domdemo.vyrn	counterView	yes	no, its effect set is alloc, module-state
@@ -547,6 +534,9 @@ examples/indexbuffer.vyrn	addTriangle	yes	no, its effect set is alloc
 examples/indexbuffer.vyrn	weight	yes	no, `m` is Mesh, not an integer, Bool or a read array of one
 examples/indexbuffer.vyrn	weightBare	yes	yes, emulated Int64
 examples/indexbuffer.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/inlineconcat.vyrn	three	yes	no, the value of line 12 is Array<Int64, 3>, not an integer, Bool or a read array of one
+examples/inlineconcat.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/inlineconcat.vyrn	twice	yes	no, its effect set is alloc
 examples/inlinewhere.vyrn	mk	no, it keeps a where rule check	no, its effect set is alloc
 examples/inlinewhere.vyrn	main	no, it calls `mk`, which is not trap-free	no, its effect set is alloc, write-output
 examples/inlinewhere.vyrn	where$pUser	yes	no, `name` is User.name, not an integer, Bool or a read array of one

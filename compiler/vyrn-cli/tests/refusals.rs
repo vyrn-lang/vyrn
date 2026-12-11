@@ -845,6 +845,19 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r131_an_inline_array_used_after_concat.vyrn",
+            "rule 1: `concat` moves both inline arrays into its result",
+            "`a` was moved here into `concat(..)`\nline 8: ... and `a` is used again here",
+            Kernel::Its,
+        ),
+        row(
+            "r132_an_element_used_after_append.vyrn",
+            "rule 1: `append` takes the element it appends",
+            "`s` is used here but was already consumed by `append(..)` on line 7\n  (a `consume` \
+             parameter takes ownership; the value can't be used afterward)",
+            Kernel::Its,
+        ),
+        row(
             "r133_an_impl_that_demands_more_than_its_protocol.vyrn",
             "an impl may demand less of an argument than its protocol, never more",
             "`impl Sink for Bag` demands more of an argument than `Sink.put` does: an impl may read where the protocol consumes, never the reverse",
