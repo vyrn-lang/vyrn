@@ -1,1 +1,1 @@
-a_known_protocols_impl_takes_the_declared_capabilities_1.vyrn:4:22: `impl Show for C` does not match protocol `Show`: it declares `fn toString(self) -> String`, this provides `fn toString(modify self) -> String`
+a_known_protocols_impl_takes_the_declared_capabilities_1.vyrn:4:22: `impl Show for C` demands more of an argument than `Show.toString` does: an impl may read where the protocol consumes, never the reverse

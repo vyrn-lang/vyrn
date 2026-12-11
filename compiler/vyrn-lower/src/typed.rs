@@ -4,7 +4,7 @@
 //! a loop ([`loops`]), the rules the builder met at its construct
 //! ([`refused`]), and a `drop` that cannot release what it names ([`drops`]).
 
-use vyrn_frontend::ast::{NodeId, Type};
+use vyrn_frontend::ast::{Head, NodeId, Type};
 
 use vyrn_frontend::ast::Capability;
 use vyrn_frontend::core::check::Guard;
@@ -529,7 +529,7 @@ pub fn drops(
         for (n, line) in written {
             let info = &f.names[n.index()];
             let t = types::resolve(&info.ty, decls);
-            let param = matches!(t, Type::Param(_));
+            let param = matches!(t, Type::Param(_) | Type::App(Head::Param(_), _));
             let owned = !param && proto.release_kind(&info.ty).is_some();
             // A must-use value's last owner has no other way to discharge
             // it, whatever its representation, and a record that holds one

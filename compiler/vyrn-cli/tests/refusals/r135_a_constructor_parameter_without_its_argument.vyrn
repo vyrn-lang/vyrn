@@ -1,0 +1,11 @@
+protocol Mappable {
+    fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B>
+}
+
+fn count<F<_>: Mappable>(xs: F) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

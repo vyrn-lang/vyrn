@@ -1,0 +1,15 @@
+protocol Sink {
+    fn put(self) -> Int64
+}
+
+type Bag = { xs: Array<Int64> }
+
+impl Sink for Bag {
+    fn put(consume self) -> Int64 {
+        return self.xs.length
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

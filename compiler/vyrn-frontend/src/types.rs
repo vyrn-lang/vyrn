@@ -224,15 +224,32 @@ impl Impls {
     /// Returns the first impl of `ty` that declares the projection `name`, and
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.
+    /// The linked name of the static member `name`, one with no `self`, of
+    /// the impl of the constructor `c`'s head.
+    pub fn static_member(&self, c: &Ctor, name: &str) -> Option<String> {
+        let key = type_key(&Type::App(c.head.clone(), Vec::new()))?;
+        let imp = self.statics(&key, name).next()?;
+        Some(impl_method_name(&imp.protocol, &key, name))
+    }
+
+    /// The impls of the type keyed `key` with a static member `name`, one
+    /// with no `self`.
+    pub fn statics<'s>(&'s self, key: &str, name: &'s str) -> impl Iterator<Item = &'s ImplBlock> {
+        let fixed = |m: &crate::ast::Function| m.params.first().is_none_or(|p| p.name != "self");
+        (self.of_key(key)).filter(move |i| i.methods.iter().any(|m| m.name == name && fixed(m)))
+    }
+
     /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather
     /// than to a function of that name: an impl of `ty` has the method, or `ty`
-    /// is a type parameter, whose bound answers, or an error.
+    /// is a type or constructor parameter, whose bound answers, or an error.
     pub fn answers_dot(&self, ty: &Type, name: &str) -> bool {
-        matches!(ty, Type::Param(_) | Type::Err)
-            || type_key(ty).is_some_and(|k| {
-                self.of_key(&k)
-                    .any(|i| i.methods.iter().any(|m| m.name == name))
-            })
+        matches!(
+            ty,
+            Type::Param(_) | Type::App(Head::Param(_), _) | Type::Err
+        ) || type_key(ty).is_some_and(|k| {
+            self.of_key(&k)
+                .any(|i| i.methods.iter().any(|m| m.name == name))
+        })
     }
 
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
@@ -1141,7 +1158,7 @@ fn size_go(
 pub fn mentions_param(ty: &Type) -> bool {
     let mut found = false;
     walk_type(ty, &mut |t| match t {
-        Type::Param(_) => found = true,
+        Type::Param(_) | Type::App(Head::Param(_), _) => found = true,
         Type::App(_, args) => {
             found |= (args.iter()).any(|a| matches!(a, Arg::Const(n) if n.mentions_param()))
         }
@@ -1159,19 +1176,205 @@ pub fn arg_mentions_param(a: &Arg) -> bool {
     }
 }
 
-/// Replaces type and const parameters in `ty` with their bindings in
-/// `subst`. A binding of the other kind is left unread: a kind mismatch is
-/// the checker's to refuse.
-pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
+/// What a parameter is bound to: a type, a constant, or a constructor.
+/// A substitution and an instance key hold it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Bound {
+    Type(Type),
+    Const(Norm),
+    Bool(bool),
+    /// A fieldless variant: its enum, then its name.
+    Variant(String, String),
+    Ctor(Ctor),
+}
+
+impl From<Arg> for Bound {
+    fn from(a: Arg) -> Bound {
+        match a {
+            Arg::Type(t) => Bound::Type(t),
+            Arg::Const(n) => Bound::Const(n),
+            Arg::Bool(b) => Bound::Bool(b),
+            Arg::Variant(e, v) => Bound::Variant(e, v),
+        }
+    }
+}
+
+impl Bound {
+    /// Returns the constant a const binding holds.
+    pub fn norm(&self) -> Option<&Norm> {
+        match self {
+            Bound::Const(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Returns the type a type binding holds.
+    pub fn ty(&self) -> Option<&Type> {
+        match self {
+            Bound::Type(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Returns the type a type binding holds, to rewrite.
+    pub fn ty_mut(&mut self) -> Option<&mut Type> {
+        match self {
+            Bound::Type(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The type argument a binding of a type or const parameter is. Only a
+    /// constructor parameter (`F<_>`) is bound to a constructor: a
+    /// declaration takes none, and the checker binds a constructor only to
+    /// a parameter of that kind.
+    pub fn of_param(&self) -> Arg {
+        self.arg()
+            .expect("a type or const parameter is bound to a type or a constant")
+    }
+
+    /// The type argument this binding is; `None` for a constructor.
+    pub fn arg(&self) -> Option<Arg> {
+        match self {
+            Bound::Type(t) => Some(Arg::Type(t.clone())),
+            Bound::Const(n) => Some(Arg::Const(n.clone())),
+            Bound::Bool(b) => Some(Arg::Bool(*b)),
+            Bound::Variant(e, v) => Some(Arg::Variant(e.clone(), v.clone())),
+            Bound::Ctor(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Bound::Type(t) => t.fmt(f),
+            Bound::Ctor(c) => c.fmt(f),
+            b => b.of_param().fmt(f),
+        }
+    }
+}
+
+/// A head with one argument left open: `Result<_, E>` is `before` [] and
+/// `after` [E]. A constructor parameter `F` is `Head::Param("F")` with both
+/// empty.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Ctor {
+    pub head: Head,
+    pub before: Vec<Arg>,
+    pub after: Vec<Arg>,
+}
+
+impl Ctor {
+    /// The constructor parameter `name`.
+    pub fn param(name: String) -> Ctor {
+        Ctor {
+            head: Head::Param(name),
+            before: Vec::new(),
+            after: Vec::new(),
+        }
+    }
+
+    /// The type this constructor makes of `args`, the hole's: its head over
+    /// `before ++ args ++ after`, a sum's in its enum form.
+    pub fn apply(&self, args: Vec<Arg>) -> Type {
+        let all: Vec<Arg> = (self.before.iter().cloned())
+            .chain(args)
+            .chain(self.after.iter().cloned())
+            .collect();
+        match &self.head {
+            Head::Decl(n) => match crate::sums::named(n) {
+                Some(sum) if all.iter().all(|a| matches!(a, Arg::Type(_))) => {
+                    sum.of(all.into_iter().filter_map(|a| match a {
+                        Arg::Type(t) => Some(t),
+                        _ => None,
+                    }))
+                }
+                _ => Type::App(self.head.clone(), all),
+            },
+            _ => Type::App(self.head.clone(), all),
+        }
+    }
+}
+
+impl Ctor {
+    /// The constructor an impl head names with its one hole at the top,
+    /// `Result<_, E>`; `None` for a head with no hole there.
+    pub fn of_head(ty: &Type) -> Option<Ctor> {
+        let (head, args) = applied(ty)?;
+        let at = args
+            .iter()
+            .position(|a| matches!(a, Arg::Type(Type::Named(h)) if h == HOLE))?;
+        Some(Ctor::split(head, args, at).0)
+    }
+
+    /// The constructor `head` makes with its argument `at` left open, and
+    /// that argument.
+    pub fn split(head: Head, mut args: Vec<Arg>, at: usize) -> (Ctor, Arg) {
+        let after = args.split_off(at + 1);
+        let hole = args.pop().expect("the hole is one of the arguments");
+        (
+            Ctor {
+                head,
+                before: args,
+                after,
+            },
+            hole,
+        )
+    }
+
+    /// The argument index of the hole: how many arguments come before it.
+    pub fn hole(&self) -> usize {
+        self.before.len()
+    }
+}
+
+impl std::fmt::Display for Ctor {
+    /// Writes the constructor with its hole: `Result<_, E>`, or `F`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Head::Param(_) = self.head {
+            return Type::App(self.head.clone(), Vec::new()).fmt(f);
+        }
+        let hole = Arg::Type(Type::Named("_".to_string()));
+        let mut all = self.before.clone();
+        all.push(hole);
+        all.extend(self.after.iter().cloned());
+        Type::App(self.head.clone(), all).fmt(f)
+    }
+}
+
+/// Whether the binding `b` mentions a type, const or constructor parameter.
+pub fn bound_mentions_param(b: &Bound) -> bool {
+    match b {
+        Bound::Type(t) => mentions_param(t),
+        Bound::Const(n) => n.mentions_param(),
+        Bound::Bool(_) | Bound::Variant(..) => false,
+        Bound::Ctor(c) => {
+            matches!(c.head, Head::Param(_))
+                || c.before.iter().chain(&c.after).any(arg_mentions_param)
+        }
+    }
+}
+
+/// Replaces type, const and constructor parameters in `ty` with their
+/// bindings in `subst`. A binding of another kind is left unread: a kind
+/// mismatch is the checker's to refuse.
+pub fn substitute(ty: &Type, subst: &HashMap<String, Bound>) -> Type {
     match ty {
         Type::Param(t) => match subst.get(t) {
-            Some(Arg::Type(b)) => b.clone(),
+            Some(Bound::Type(b)) => b.clone(),
             _ => ty.clone(),
         },
-        Type::App(head, args) => Type::App(
-            head.clone(),
-            (args.iter()).map(|a| substitute_arg(a, subst)).collect(),
-        ),
+        Type::App(head, args) => {
+            let args = (args.iter()).map(|a| substitute_arg(a, subst)).collect();
+            match head {
+                Head::Param(f) => match subst.get(f) {
+                    Some(Bound::Ctor(c)) => c.apply(args),
+                    _ => Type::App(head.clone(), args),
+                },
+                _ => Type::App(head.clone(), args),
+            }
+        }
         Type::Record(fields) => Type::Record(
             fields
                 .iter()
@@ -1210,15 +1413,17 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Arg>) -> Type {
 }
 
 /// [`substitute`] over a type argument.
-pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Arg>) -> Arg {
+pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Bound>) -> Arg {
     match a {
         Arg::Type(t) => Arg::Type(substitute(t, subst)),
         Arg::Const(n) if !n.mentions_param() => a.clone(),
         // A lone parameter takes a binding of any const kind.
         Arg::Const(n) => match n.as_param().and_then(|p| subst.get(p)) {
-            Some(b @ (Arg::Bool(_) | Arg::Variant(..))) => b.clone(),
+            Some(b @ (Bound::Bool(_) | Bound::Variant(..))) => {
+                b.arg().expect("a const binding is an argument")
+            }
             _ => Arg::Const(n.substitute(&|p| match subst.get(p) {
-                Some(Arg::Const(b)) => Some(b.clone()),
+                Some(Bound::Const(b)) => Some(b.clone()),
                 _ => None,
             })),
         },
@@ -1248,6 +1453,23 @@ pub fn assoc_value(name: &str, ty: &Type, e: &Expr) -> Result<i128, crate::rules
             ty,
             tp = name
         )),
+    }
+}
+
+/// [`substitute`] over a binding. A constructor parameter bound in `subst`
+/// is that binding; it takes one argument, so it has no `before` or `after`.
+pub fn substitute_bound(b: &Bound, subst: &HashMap<String, Bound>) -> Bound {
+    match b {
+        Bound::Type(t) => Bound::Type(substitute(t, subst)),
+        Bound::Ctor(c) => match &c.head {
+            Head::Param(f) if let Some(Bound::Ctor(to)) = subst.get(f) => Bound::Ctor(to.clone()),
+            _ => Bound::Ctor(Ctor {
+                head: c.head.clone(),
+                before: c.before.iter().map(|a| substitute_arg(a, subst)).collect(),
+                after: c.after.iter().map(|a| substitute_arg(a, subst)).collect(),
+            }),
+        },
+        b => substitute_arg(&b.of_param(), subst).into(),
     }
 }
 
@@ -1301,6 +1523,7 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
                 Some(d) => &d.type_params,
                 None => return,
             },
+            Head::Param(_) => return,
         };
         for (tp, a) in params.iter().zip(args) {
             if let (None, Arg::Const(n)) = (&fault, a) {
@@ -1314,19 +1537,22 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
 /// ([`crate::ast::written_param`]), or `None` when it holds none.
 pub fn written_params(ty: &Type) -> Option<Type> {
-    let mut back: HashMap<String, Arg> = HashMap::new();
-    let mut note = |n: &String, arg: fn(String) -> Arg| {
+    let mut back: HashMap<String, Bound> = HashMap::new();
+    let mut note = |n: &String, bound: fn(String) -> Bound| {
         let w = crate::ast::written_param(n);
         if w.len() < n.len() {
-            back.insert(n.clone(), arg(w.to_string()));
+            back.insert(n.clone(), bound(w.to_string()));
         }
     };
     walk_type(ty, &mut |t| match t {
-        Type::Param(n) => note(n, |w| Arg::Type(Type::Param(w))),
-        Type::App(_, args) => {
+        Type::Param(n) => note(n, |w| Bound::Type(Type::Param(w))),
+        Type::App(head, args) => {
+            if let Head::Param(n) = head {
+                note(n, |w| Bound::Ctor(Ctor::param(w)));
+            }
             for a in args {
                 if let Arg::Const(c) = a {
-                    c.each_param(&mut |n| note(n, |w| Arg::Const(Norm::param(w))));
+                    c.each_param(&mut |n| note(n, |w| Bound::Const(Norm::param(w))));
                 }
             }
         }
@@ -1361,6 +1587,48 @@ impl<T: Decls + ?Sized> Decls for &T {
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
     }
+}
+
+/// The constructor `ty` applies and its arguments, as written: an
+/// application's own, or a sum's (`Option<T>` is an enum). `None` for any
+/// other type.
+pub fn applied(ty: &Type) -> Option<(Head, Vec<Arg>)> {
+    match ty {
+        Type::App(h, args) => Some((h.clone(), args.clone())),
+        Type::Enum(vs) => {
+            let s = crate::sums::of_variants(vs)?;
+            let args = s.args(vs).map(|t| Arg::Type(t.clone()));
+            Some((Head::Decl(s.name.to_string()), args.collect()))
+        }
+        _ => None,
+    }
+}
+
+/// The constructor a value of `ty` carries and its arguments: [`applied`]
+/// after a name resolves to its declaration's base. `None` for a record
+/// shape, a scalar, a parameter or a function type.
+pub fn head_of(ty: &Type, types: &dyn Decls) -> Option<(Head, Vec<Arg>)> {
+    let mut ty = ty;
+    for _ in 0..MAX_DEPTH {
+        match ty {
+            Type::Named(n) => ty = &types.decl(n)?.base,
+            _ => return applied(ty),
+        }
+    }
+    None
+}
+
+/// The hole an impl head writes for its constructor's open argument:
+/// `impl Mappable for Result<_, E>`.
+pub const HOLE: &str = "_";
+
+/// How many holes `ty` writes, at any depth.
+pub fn holes(ty: &Type) -> usize {
+    let mut n = 0;
+    walk_type(ty, &mut |t| {
+        n += usize::from(matches!(t, Type::Named(h) if h == HOLE))
+    });
+    n
 }
 
 /// The node record type `ty` is in the coercion graph [`Decls::coerced`]
@@ -1873,9 +2141,9 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         },
         Type::App(Head::Decl(name), args) => match types.decl(name) {
             Some(d) if d.type_params.len() == args.len() => {
-                let s: HashMap<String, Arg> = (d.type_params.iter())
+                let s: HashMap<String, Bound> = (d.type_params.iter())
                     .map(|tp| tp.name.clone())
-                    .zip(args.iter().cloned())
+                    .zip(args.iter().cloned().map(Bound::from))
                     .collect();
                 let based = substitute(&d.base, &s);
                 Owned(resolve_d(&based, types, depth + 1).into_owned())
@@ -2487,12 +2755,12 @@ mod json_schema_tests {
 /// argument type, as the checker's `unify` does without its errors: the same
 /// constructor recurses, a different one binds nothing. The outer match has no
 /// `_` arm, so a new [`Type`] variant must answer.
-pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
+pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
     match pty {
         Type::Param(t) => {
             subst
                 .entry(t.clone())
-                .or_insert_with(|| Arg::Type(aty.clone()));
+                .or_insert_with(|| Bound::Type(aty.clone()));
         }
         // An array literal is a fixed `[N x T]` until `coerce` reshapes it,
         // after this solve, so a growable or small parameter binds its
@@ -2516,7 +2784,7 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Arg>) {
                             (Arg::Type(p), Arg::Type(a)) => solve_param(p, a, subst),
                             (Arg::Const(p), a) if pn == an && a.ty().is_none() => {
                                 let Some(p) = p.as_param() else { continue };
-                                subst.entry(p.clone()).or_insert_with(|| a.clone());
+                                subst.entry(p.clone()).or_insert_with(|| a.clone().into());
                             }
                             _ => {}
                         }

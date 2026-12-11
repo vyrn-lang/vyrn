@@ -6262,6 +6262,12 @@ fn resolve_aliases(
             (!owned.is_empty()).then(|| (m.key.clone(), owned))
         })
         .collect();
+    // The names of protocol members with no receiver: `T.wrap(x)` may call one.
+    let statics: HashSet<String> = (modules.iter())
+        .flat_map(|m| m.program.protocols.iter().flat_map(|p| &p.methods))
+        .filter(|s| s.recv.is_none())
+        .map(|s| s.name.clone())
+        .collect();
     for (m, types) in modules.iter_mut().zip(type_heads) {
         let binds: HashMap<String, String> = match ns_bindings.get(&m.key) {
             Some(b) if !b.is_empty() => b.iter().cloned().collect(),
@@ -6274,6 +6280,7 @@ fn resolve_aliases(
             module_exports: &module_exports,
             module_owned: &module_owned,
             module_variants: &module_variants,
+            statics: &statics,
             types,
             type_calls: HashSet::new(),
             module_key: m.key.clone(),
@@ -6522,6 +6529,9 @@ struct NsResolver<'a> {
     /// Variant names of each exported enum per module, to tell variant
     /// construction from a type-name argument.
     module_variants: &'a HashMap<String, HashMap<String, HashSet<String>>>,
+    /// The names of protocol members with no receiver, which `T.name(..)`
+    /// calls through `T`'s impls ([`CallForm::Static`]).
+    statics: &'a HashSet<String>,
     /// The types the module sees, by linked name, each with its home module
     /// key: `T.f(..)` calls `f` of that module's `impl T { .. }`.
     types: HashMap<String, String>,
@@ -6731,6 +6741,11 @@ impl BodyVisitMut for NsResolver<'_> {
                             self.type_calls.insert(name.clone());
                             args.remove(0);
                             *form = CallForm::Plain;
+                            return true;
+                        }
+                        if self.statics.contains(member) {
+                            *form = CallForm::Static(head.clone());
+                            args.remove(0);
                             return true;
                         }
                         // A variant takes no qualifier, which the checker states.
@@ -8130,7 +8145,10 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, Str
         if let Expr::Call { form, name, id, .. } = e {
             if let Some(callee) = callees.get(&id.0) {
                 name.clone_from(callee);
-                *form = CallForm::Method;
+                *form = match form {
+                    CallForm::Static(_) => CallForm::Plain,
+                    _ => CallForm::Method,
+                };
             }
         }
     };
@@ -8866,11 +8884,8 @@ fn rewrite_module_refs(
         body_expr_mut(&mut g.init, &HashSet::new(), rn);
     }
     for pr in &mut p.protocols {
-        for m in &mut pr.methods {
-            for t in &mut m.params {
-                rewrite_type(t, map);
-            }
-            rewrite_type(&mut m.ret, map);
+        for t in pr.methods.iter_mut().flat_map(MethodSig::types_mut) {
+            rewrite_type(t, map);
         }
     }
     // A contract member's types name declarations too.
