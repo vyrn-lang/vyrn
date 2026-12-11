@@ -14,7 +14,7 @@ pub const CALLER_LINE: &str = "callerLine";
 
 /// A name the tree and the stored rows hold. A clone shares the text, so it
 /// never allocates, and a name moves between threads.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(std::sync::Arc<str>);
 
 impl Name {
