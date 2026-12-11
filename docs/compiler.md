@@ -497,6 +497,18 @@ siblings compute what their names say, as Lean's kernel does.
 Lean 4.36.0) and adds each declaration; it compares each recursor the file
 carries with the one the kernel derived, and never takes one from the file.
 The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
+`Env::check` checks a term against a type and adds nothing; `Env::whnf`
+evaluates a closed term.
+
+`vyrn-logic/logic/Logic.lean` is std/logic until Vyrn has theorem syntax:
+`Int64` over `Int` with wrapping operations, the toy fragment's expressions
+and statements, their run in a state-and-failure monad with fuel (`Run`,
+`Outcome`, `Run.loop`), `Triple`, the reflected certificate check
+`Cert.check` with `check_sound`, and the toy verifier `Toy.check` with
+`toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
+theorem) and `cert.ndjson` (what a certificate check evaluates). The test
+`std_logic_rechecks` re-checks both through the logic kernel, so their
+proofs are trusted only as far as the kernel is.
 
 ## The emitter
 

@@ -139,7 +139,7 @@ struct Meta {
 
 /// The lengths of every arena but the names, taken before a check so the
 /// check's temporary nodes can be released.
-pub(crate) struct Mark([usize; 5]);
+pub struct Mark([usize; 5]);
 
 /// Every name, level and expression of one environment.
 pub struct Store {
@@ -380,7 +380,7 @@ impl Store {
         }
     }
 
-    pub(crate) fn mark(&self) -> Mark {
+    pub fn mark(&self) -> Mark {
         Mark([
             self.levels.items.len(),
             self.lists.items.len(),
@@ -391,7 +391,7 @@ impl Store {
     }
     /// Drops every level, expression and literal made after `m`. No id made
     /// after `m` may be held by the caller.
-    pub(crate) fn release(&mut self, m: Mark) {
+    pub fn release(&mut self, m: Mark) {
         let [l, ls, e, n, s] = m.0;
         self.levels.truncate(l);
         self.level_param.truncate(l);
