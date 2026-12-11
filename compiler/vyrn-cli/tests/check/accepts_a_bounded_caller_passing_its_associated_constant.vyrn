@@ -1,0 +1,25 @@
+// A caller bounded by `C: Block` satisfies `B: Block` and passes `C.SIZE`.
+protocol Block {
+    let SIZE: UInt32
+}
+
+type Aes = { key: Int64 }
+
+impl Block for Aes {
+    let SIZE: UInt32 = 16
+}
+
+fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE> {
+    return []
+}
+
+fn outer<C: Block>(c: C) -> Int64 {
+    let xs: SmallArray<UInt8, C.SIZE> = pad(c)
+    let n = xs.length
+    drop xs
+    return n + C.SIZE
+}
+
+fn main() -> Int64 {
+    return outer(Aes { key: 1 })
+}

@@ -1343,15 +1343,13 @@ fn seeded<'a>(
             // A const parameter an instance leaves open is an `Int64` the
             // caller does not pass: a parameter after the written ones, so a
             // generic body is judged over every constant.
-            // A refined kind's clause holds of the constant. A body never
-            // reads a variant constant, so it takes no parameter.
+            // A refined kind's clause holds of the constant.
             let mut refined = Vec::new();
-            let read =
-                |tp: &&vyrn_frontend::ast::TypeParam| !matches!(tp.kind, Kind::Type | Kind::Enum);
-            for tp in f.type_params.iter().filter(read) {
+            for tp in f.type_params.iter().filter(|tp| tp.kind != Kind::Type) {
                 if !b.consts.contains_key(&tp.name) {
-                    let ty = match tp.kind {
-                        Kind::Bool => Type::Bool,
+                    let ty = match (&tp.kind, &tp.refined) {
+                        (Kind::Bool, _) => Type::Bool,
+                        (Kind::Enum, Some(e)) => Type::Named(e.clone()),
                         _ => Type::Int,
                     };
                     let n = b.name(&tp.name, ty, false, f.line);
@@ -1546,7 +1544,7 @@ struct Builder<'a> {
     solved: &'a HashMap<NodeId, Vec<(String, TyArg)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
-    consts: HashMap<String, Lit>,
+    consts: HashMap<String, TyArg>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1717,11 +1715,13 @@ impl<'a> Builder<'a> {
         );
         let consts = match source {
             Source::Instance(inst) => (inst.subst.iter())
-                .filter_map(|(p, a)| match a {
-                    TyArg::Const(n) => Some((p.clone(), Lit::Int(n.constant()?.try_into().ok()?))),
-                    TyArg::Bool(b) => Some((p.clone(), Lit::Bool(*b))),
-                    _ => None,
+                // A shared constant stays open: the body binds it.
+                .filter(|(_, a)| match a {
+                    TyArg::Type(_) => false,
+                    TyArg::Const(n) => n.constant().is_some(),
+                    TyArg::Bool(_) | TyArg::Variant(..) => true,
                 })
+                .map(|(p, a)| (p.clone(), a.clone()))
                 .collect(),
             _ => HashMap::new(),
         };
@@ -4862,11 +4862,15 @@ impl<'a> Builder<'a> {
         let Expr::Var { name, .. } = e else {
             return None;
         };
-        let c = self
+        match self
             .consts
             .get(name)
-            .filter(|_| self.lookup(name).is_none())?;
-        Some(c.clone())
+            .filter(|_| self.lookup(name).is_none())?
+        {
+            TyArg::Const(n) => Some(Lit::Int(n.constant()?.try_into().ok()?)),
+            TyArg::Bool(b) => Some(Lit::Bool(*b)),
+            _ => None,
+        }
     }
 
     fn answers(&self, name: &str) -> bool {
@@ -6033,6 +6037,11 @@ impl<'a> Builder<'a> {
                     self.spell_take(e, n);
                     Ok(Val::Name(n))
                 }
+                // A variant const parameter reads as its instance's variant.
+                None if let Some(TyArg::Variant(_, v)) = self.consts.get(name) => {
+                    let (v, ty) = (v.clone(), self.ty_of(e)?.into_owned());
+                    self.nullary(&v, ty, *line, out)
+                }
                 // A nullary constructor (`None`, a fieldless variant) parses
                 // as a bare name. Like a literal, it owns and borrows nothing.
                 None if self.is_nullary(name) => {
@@ -7095,8 +7104,20 @@ impl<'a> Builder<'a> {
                                 *a = t;
                             }
                         }
-                        let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
-                        passed.extend(hidden.into_iter().map(lit));
+                        // A constant, or the caller's shared parameter the body binds.
+                        for h in hidden {
+                            let v = match (h.constant(), h.as_param()) {
+                                (Some(c), _) => Val::Lit(Lit::Int(c as i64)),
+                                (None, Some(p)) => match self.lookup(p) {
+                                    Some(n) => Val::Name(n),
+                                    None => {
+                                        return gap_d("an open constant no name binds", p, *line)
+                                    }
+                                },
+                                (None, None) => return gap("an open constant", *line),
+                            };
+                            passed.push((Arg::Val(v), Capability::Read));
+                        }
                     }
                     let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {

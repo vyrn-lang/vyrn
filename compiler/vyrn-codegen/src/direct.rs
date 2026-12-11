@@ -14868,7 +14868,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             (Ctor::Array, t) if let Some(inner) = t.array_of() => Some(vec![inner.clone(); n]),
             (Ctor::Array, t @ Type::App(Head::Intrinsic(_), _)) => match t.as_inline()? {
-                (Intrinsic::ArrayN, inner, k) if k == n && n > 0 => Some(vec![inner.clone(); n]),
+                (Intrinsic::ArrayN, inner, k) if k == n => Some(vec![inner.clone(); n]),
                 (Intrinsic::SmallArray, inner, k) if n <= k => Some(vec![inner.clone(); n]),
                 _ => None,
             },
