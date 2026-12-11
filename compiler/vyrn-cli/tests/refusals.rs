@@ -876,6 +876,30 @@ fn census() -> Vec<Row> {
             "`sized` argument 2 expects String, found Int64",
             Kernel::Elsewhere,
         ),
+        row(
+            "r197_a_map_key_without_has.vyrn",
+            "a map key's let needs the map to hold it",
+            "the promise of `key` on line 7 needs `rows.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
+        row(
+            "r198_a_map_key_of_another_map.vyrn",
+            "a key of one map is no key of another",
+            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
+        row(
+            "r199_a_let_map_key_of_another_type.vyrn",
+            "a let map key takes the map's key type",
+            "the value type's rule takes a value of String here, and this value is Int64",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r200_a_rule_calls_a_builtin_that_is_no_read.vyrn",
+            "a rule calls only a member that reads its receiver",
+            "refinement predicate for `Listed` may call only a `-> Bool` function of its own module, passing its binds",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

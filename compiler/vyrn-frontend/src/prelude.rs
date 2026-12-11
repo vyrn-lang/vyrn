@@ -1526,6 +1526,12 @@ pub fn removes(name: &str) -> bool {
     builtin(name).is_some_and(|b| b.spec == Some(Spec::Removes))
 }
 
+/// Whether `name` reads its receiver and answers a scalar, as `@has` does:
+/// a member a value type's rule and a clause may call.
+pub fn finds(name: &str) -> bool {
+    builtin(name).is_some_and(|b| b.spec == Some(Spec::Finds))
+}
+
 /// A builtin's method as the home of its receiver's type declares it, an
 /// `intrinsic fn` of `impl T { .. }`: a row of the table [`METHODS`], which a
 /// test writes from the declarations, because parsing them would cost every

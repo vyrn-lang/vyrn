@@ -866,6 +866,11 @@ pub fn spelled(e: &Expr) -> String {
         Expr::Call { name, args, .. } if name == AT && args.len() == 2 => {
             format!("{}[{}]", spelled(&args[0]), spelled(&args[1]))
         }
+        Expr::Call { name, args, .. } if crate::prelude::finds(name) && !args.is_empty() => {
+            let rest: Vec<String> = args[1..].iter().map(spelled).collect();
+            let method = crate::prelude::method_surface(name);
+            format!("{}.{method}({})", spelled(&args[0]), rest.join(", "))
+        }
         Expr::Call {
             name,
             type_args,

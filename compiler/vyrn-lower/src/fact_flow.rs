@@ -1088,11 +1088,36 @@ impl<'a> Judge<'a> {
                     }
                     p => {
                         if let Some(r) = p.root() {
+                            // An insert removes no key: what `has` says of
+                            // the map holds after it, and of its key too.
+                            let kept: Vec<Opaque> = match p {
+                                Place::Key(..) => (st.opaque.iter())
+                                    .filter(|o| o.reads(r) && !o.neg && is_has(o))
+                                    .cloned()
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
                             st.lose(r, Write::Store, *line);
-                            if let Place::Elem(xs, i) = p {
-                                if let Place::Name(xs) = &**xs {
-                                    st.state(element(*xs, i, value));
+                            kept.into_iter().for_each(|o| st.state(o));
+                            match p {
+                                Place::Elem(xs, i) => {
+                                    if let Place::Name(xs) = &**xs {
+                                        st.state(element(*xs, i, value));
+                                    }
                                 }
+                                Place::Key(m, k) if self.facts.named.iter().any(|n| n == HAS) => {
+                                    if let Place::Name(m) = &**m {
+                                        st.state(Opaque {
+                                            neg: false,
+                                            head: Head::Call(HAS.into(), Vec::new()),
+                                            args: vec![
+                                                Element::Side(one(Val::Name(*m))),
+                                                Element::Side(one(k.clone())),
+                                            ],
+                                        });
+                                    }
+                                }
+                                _ => {}
                             }
                             self.keeps(&mut st, r, *line);
                         }
@@ -1284,6 +1309,24 @@ impl<'a> Judge<'a> {
                     st.copy(*m, n);
                 }
             }
+            // `n = 3` after `m[3] = v`: what an atom says of the literal it
+            // says of `n`.
+            Rhs::Val(lit @ Val::Lit(_)) => {
+                if let Some(n) = n {
+                    let lit = Element::Side(one(lit.clone()));
+                    let named = Element::Side(one(Val::Name(n)));
+                    let more: Vec<Opaque> = (st.opaque.iter())
+                        .filter(|o| o.args.contains(&lit))
+                        .map(|o| Opaque {
+                            args: (o.args.iter())
+                                .map(|a| if *a == lit { named.clone() } else { a.clone() })
+                                .collect(),
+                            ..o.clone()
+                        })
+                        .collect();
+                    more.into_iter().for_each(|o| st.state(o));
+                }
+            }
             Rhs::Call {
                 callee,
                 args,
@@ -1308,6 +1351,12 @@ impl<'a> Judge<'a> {
                     if !prelude::flows(name).is_empty() =>
                 {
                     self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
+                }
+                // `t = m.has(k)`, which a clause names.
+                (Callee::Builtin | Callee::Reserved, name, _, Some(t))
+                    if prelude::finds(name) && self.facts.named.iter().any(|m| m == name) =>
+                {
+                    self.say(st, Head::Call(name.to_string(), Vec::new()), args, t)
                 }
                 // `t = Some(v)`: what holds of `v` holds of `payload(t)`.
                 (Callee::Ctor, _, _, Some(t)) => {
@@ -1470,7 +1519,18 @@ impl<'a> Judge<'a> {
         line: usize,
     ) {
         if let (Some(n), true) = (n, self.answers(g)) {
-            self.say(st, g, args, solved, n);
+            let f = &self.facts.program.functions[g];
+            let types = (f.type_params.iter())
+                .map(|p| {
+                    solved
+                        .iter()
+                        .find(|(q, _)| *q == p.name)
+                        .map(|(_, t)| t.clone())
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(types) = types {
+                self.say(st, Head::Call(f.name.to_string(), types), args, n);
+            }
         }
         if Some(g) == self.facts.before {
             let order = (solved.iter())
@@ -1768,33 +1828,16 @@ impl<'a> Judge<'a> {
             && f.params.iter().all(|p| p.capability == Capability::Read)
     }
 
-    /// `n = g(args)`, a call of a function that answers `Bool`: `n`'s truth
-    /// states the atom of the call, and its falsehood the atom negated.
-    fn say(
-        &mut self,
-        st: &mut State,
-        g: usize,
-        args: &[(Arg, Capability)],
-        solved: &[(String, TyArg)],
-        n: Name,
-    ) {
-        let f = &self.facts.program.functions[g];
+    /// `n = head(args)`, a call that answers `Bool`: `n`'s truth states the
+    /// atom of the call, and its falsehood the atom negated.
+    fn say(&mut self, st: &mut State, head: Head, args: &[(Arg, Capability)], n: Name) {
         let terms = (args.iter())
             .map(|(a, _)| Some(Element::Side(one(arg_val(a)?))))
             .collect::<Option<Vec<_>>>();
         let Some(args) = terms else { return };
-        let types = (f.type_params.iter())
-            .map(|p| {
-                solved
-                    .iter()
-                    .find(|(q, _)| *q == p.name)
-                    .map(|(_, t)| t.clone())
-            })
-            .collect::<Option<Vec<_>>>();
-        let Some(types) = types else { return };
         let o = Opaque {
             neg: false,
-            head: Head::Call(f.name.to_string(), types),
+            head,
             args,
         };
         let o = self.typed(&o, &[]);
@@ -1909,6 +1952,14 @@ fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, TyArg>) -> bool {
         },
         t => t == u,
     })
+}
+
+/// The builtin `m.has(k)`, whose atom an insert into `m` keeps and states.
+const HAS: &str = "@has";
+
+/// Whether `o` is an atom of [`HAS`].
+fn is_has(o: &Opaque) -> bool {
+    matches!(&o.head, Head::Call(n, _) if n == HAS)
 }
 
 /// The value an argument passes, where it is a name or a literal.

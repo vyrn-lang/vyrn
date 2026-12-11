@@ -413,6 +413,8 @@ rules! {
         "`{ty}` names `{name}`, and a field's value type names another field of its record";
     ValueTypePlace { name, ty }
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
+    LetValueType { want, got }
+        "the value type's rule takes a value of {want} here, and this value is {got}";
     ValueConstruct { name }
         "`{name}` depends on a value and has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";

@@ -524,7 +524,8 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
         }
     }
     // A base the argument's type fixes is unknown before the check, so the
-    // `let` takes its value's type.
+    // `let` takes its value's type, which the rule's calls then type
+    // (`Checker::value_calls`).
     let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Expr>, line: usize| {
         let Some(t) = ty else { return };
         if erase_site(t, clause, line, Roots::Let, &decls, &mut refused) && clause.is_some() {
