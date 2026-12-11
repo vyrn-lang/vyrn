@@ -7832,6 +7832,164 @@ fn reach(n: &str, (waiting, rows): &mut Waiting, work: &mut Vec<(usize, usize)>)
     }
 }
 
+/// Moves to `work` each function `n` names, as [`reach`] does, but an impl
+/// member whose impl key is another nominal type than `key` ([`Keys`]). The
+/// rows stay waiting, because a later spelling may reach the others.
+fn reach_keyed(
+    key: &str,
+    n: &str,
+    (waiting, rows): &Waiting,
+    keys: &Keys,
+    work: &mut Vec<(usize, usize)>,
+) {
+    let mut take = |n: &str| {
+        let at = waiting.get(n).map_or(&[][..], |r| &rows[r.clone()]);
+        work.extend(
+            at.iter()
+                .filter(|at| keys.rows.get(at).is_none_or(|k| *k == key)),
+        );
+    };
+    take(n);
+    for r in routes_of(n) {
+        take(unprefixed(r));
+    }
+}
+
+/// What reaching an impl member by its receiver's type needs. A key is
+/// nominal where it names one type under every spelling: a built-in type, or a
+/// name every module declares only as a record or a sum. An alias, an import's
+/// new name and a type parameter are not, so a call on one reaches by name.
+#[derive(Default)]
+struct Keys<'a> {
+    /// The member names that impls of two nominal keys declare. A call of
+    /// any other name reaches by the name alone.
+    contested: HashSet<&'a str>,
+    /// Each member row of a contested name, by module and row, and its
+    /// nominal impl key.
+    rows: HashMap<(usize, usize), &'a str>,
+    /// Each declared type name, and whether every declaration of it is a
+    /// record or a sum.
+    nominal: HashMap<&'a str, bool>,
+}
+
+impl<'a> Keys<'a> {
+    fn of(modules: &'a [Module], bodies: &[Option<&'a Bodies>]) -> Keys<'a> {
+        let mut keys = Keys::default();
+        let member = |b: &'a Bodies, r: &Row| -> Option<(&'a str, &'a str)> {
+            let (rest, f) = b.name(r).rsplit_once('$')?;
+            Some((rest.rsplit_once('$')?.1, f))
+        };
+        // By member name, the first key a row of it has, and whether a row
+        // has another.
+        let mut first: HashMap<&str, (&str, bool)> = HashMap::new();
+        let note = |first: &mut HashMap<&'a str, (&'a str, bool)>, k: &'a str, f: &'a str| {
+            let seen = first.entry(f).or_insert((k, false));
+            seen.1 |= seen.0 != k;
+        };
+        for b in bodies.iter().flatten() {
+            for (k, f) in b.rows.iter().filter_map(|r| member(b, r)) {
+                note(&mut first, k, f);
+            }
+        }
+        if !first.values().any(|&(_, two)| two) {
+            return keys;
+        }
+        first.clear();
+        let decls = modules.iter().flat_map(|m| &m.program.type_decls);
+        for d in decls.chain(crate::prelude::type_decls()) {
+            let record = d.is_enum || matches!(d.base, Type::Record(_));
+            *keys.nominal.entry(&d.name).or_insert(true) &= record;
+        }
+        for (mi, m) in modules.iter().enumerate() {
+            let Some(b) = bodies[mi] else { continue };
+            for im in &m.program.impls {
+                let Some(k) = keys.key(&im.ty) else { continue };
+                for (ri, r) in b.rows.iter().enumerate() {
+                    let Some((rk, f)) = member(b, r).filter(|&(rk, _)| rk == k) else {
+                        continue;
+                    };
+                    if im.methods.iter().any(|m| m.name == f) {
+                        keys.rows.insert((mi, ri), rk);
+                        note(&mut first, rk, f);
+                    }
+                }
+            }
+        }
+        keys.contested = (first.into_iter())
+            .filter_map(|(f, (_, two))| two.then_some(f))
+            .collect();
+        let contested = &keys.contested;
+        keys.rows.retain(|&(mi, ri), _| {
+            let b = bodies[mi].expect("a keyed row's module has rows");
+            member(b, &b.rows[ri]).is_some_and(|(_, f)| contested.contains(f))
+        });
+        keys
+    }
+
+    /// Spells `f`'s body into `names` as [`Body::spelled`] does, but a method
+    /// call of a contested name on a local of a nominal key goes to `pairs`
+    /// with that key, for [`reach_keyed`].
+    fn spell<'f>(
+        &self,
+        f: &'f Function,
+        names: &mut Vec<&'f str>,
+        pairs: &mut Vec<(String, &'f str)>,
+    ) {
+        let Some(b) = f.body.written().filter(|_| !self.contested.is_empty()) else {
+            return f.body.spelled(names);
+        };
+        crate::ast::spelled_keyed(b, names, &mut |n, recv| {
+            let Expr::Var { name: v, .. } = recv else {
+                return false;
+            };
+            let Some(k) = (self.contested.contains(n))
+                .then(|| self.local(f, v))
+                .flatten()
+            else {
+                return false;
+            };
+            pairs.push((k, n));
+            true
+        });
+    }
+
+    /// The impl key of `ty` where it is nominal.
+    fn key(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => {
+                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.clone())
+            }
+            _ => crate::types::type_key(ty),
+        }
+    }
+
+    /// The nominal key of the type of local `v` in `f`, where every binding of
+    /// `v` names the same one: a parameter's type, a `let`'s annotation or the
+    /// struct literal a `let` holds.
+    fn local(&self, f: &Function, v: &str) -> Option<String> {
+        // `None` before a binding, `Some(None)` after one names no key or
+        // another key.
+        let mut key: Option<Option<String>> = None;
+        let mut saw = |k: Option<String>| {
+            key = Some(match key.take() {
+                None => k,
+                Some(prev) => prev.filter(|p| k.as_ref() == Some(p)),
+            });
+        };
+        for p in f.params.iter().filter(|p| p.name == v) {
+            saw(self.key(&p.ty));
+        }
+        crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, lit| {
+            saw(match (declared, lit) {
+                (Some(t), _) => self.key(t),
+                (None, Some(t)) => self.key(&Type::Named(t.to_string())),
+                (None, None) => None,
+            })
+        });
+        key.flatten()
+    }
+}
+
 /// Parses the declaration and the cut body ([`Parsed::bodies`]) of each
 /// function a root can reach by its spelling, in its module's source order. A
 /// function no spelling reaches is never lexed, so the link spends no work on
@@ -7884,6 +8042,7 @@ fn parse_reached(
         return Ok(());
     }
     by_name.sort_by_key(|&(n, _)| n);
+    let keys = Keys::of(modules, &bodies);
     let mut waiting: Waiting = (HashMap::new(), by_name.iter().map(|&(_, at)| at).collect());
     for (i, &(n, _)) in by_name.iter().enumerate() {
         waiting.0.entry(n).or_insert(i..i).end = i + 1;
@@ -7910,6 +8069,8 @@ fn parse_reached(
     // one: `Some(None)` where the module has no fresh entry.
     let mut closed: Vec<Option<Option<HashSet<&str>>>> = Vec::new();
     let mut names: Vec<&str> = opts.host_calls.to_vec();
+    // The method calls whose receiver's key reaches them ([`Keys::spell`]).
+    let mut pairs: Vec<(String, &str)> = Vec::new();
     // What the gen fn bodies outside a cut spell, under `gives`.
     let mut unrun: Vec<&str> = Vec::new();
     // What the clauses of the functions read spell: a function only they
@@ -7929,21 +8090,17 @@ fn parse_reached(
             None => {}
         }
         for f in &m.program.functions {
-            let to = if gives && f.is_gen {
-                &mut unrun
-            } else {
-                &mut names
-            };
-            f.body.spelled(to);
+            match gives && f.is_gen {
+                true => f.body.spelled(&mut unrun),
+                false => keys.spell(f, &mut names, &mut pairs),
+            }
             let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
             for c in clauses.chain(&f.ret_clause) {
                 crate::ast::expr_spelled(c, &mut clause_names);
             }
         }
         for f in (m.program.impls.iter()).flat_map(|im| im.methods.iter().chain(&im.places)) {
-            if let Some(b) = f.body.written() {
-                crate::ast::spelled(b, &mut names);
-            }
+            keys.spell(f, &mut names, &mut pairs);
         }
         for g in &m.program.globals {
             crate::ast::expr_spelled(&g.init, &mut names);
@@ -7987,6 +8144,9 @@ fn parse_reached(
     let mut deferred: Vec<(usize, usize)> = Vec::new();
     for n in names {
         reach(n, &mut waiting, &mut work);
+    }
+    for (k, n) in &pairs {
+        reach_keyed(k, n, &waiting, &keys, &mut work);
     }
     // A row waits under two names where its short name is a method-form
     // builtin's too (`String.replace` under `replace` and `@replace`).
