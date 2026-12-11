@@ -1621,6 +1621,11 @@ struct Builder<'a> {
     seed: &'a std::collections::HashSet<NodeId>,
     /// A `where` predicate's body: it sees its binds and no module state.
     closed: bool,
+    /// Whether the body's types are the checker's: every body but an instance
+    /// that binds a type parameter to another type, whose slots hold the
+    /// substituted types and whose values hold the checker's. A slot rule that
+    /// compares the two ([`Body::mistyped`]) is judged only where they agree.
+    written: bool,
 }
 
 /// The state of the body a [`Builder`] is building: its scopes, loops,
@@ -1843,6 +1848,11 @@ impl<'a> Builder<'a> {
             temps: 0,
             seed,
             closed: false,
+            written: match source {
+                Source::Instance(inst) => std::iter::zip(&inst.func.type_params, &inst.type_args)
+                    .all(|(tp, a)| tp.bound() == *a),
+                _ => true,
+            },
         }
     }
 
@@ -3742,7 +3752,8 @@ impl<'a> Builder<'a> {
                     Some(n) => Some(self.body.names[n.index()].ty.clone()),
                     None => self.named_place(name, *line).ok().map(|(_, t)| t),
                 };
-                if let (Some(to), Some(vty)) = (&to, node_ty(self.own, value.id())) {
+                let vty = node_ty(self.own, value.id()).filter(|_| self.written);
+                if let (Some(to), Some(vty)) = (&to, vty) {
                     if !vyrn_frontend::types::coercible(vty, to, self.proto.types()) {
                         let ([to, vty], []) = self.body.speech().say([to, vty], []);
                         let name = self.written(name);
@@ -3898,7 +3909,7 @@ impl<'a> Builder<'a> {
                     Some(e) => node_ty(self.own, e.id()),
                     None => Some(&Type::Unit),
                 };
-                if let (Some(vty), Some(ret)) = (vty, &self.frame.ret) {
+                if let (Some(vty), Some(ret), true) = (vty, &self.frame.ret, self.written) {
                     if !vyrn_frontend::types::coercible(vty, ret, self.proto.types()) {
                         let ([ret, vty], []) = self.body.speech().say([ret, vty], []);
                         let refusal = rule!(ReturnMismatch, ret, vty).render();
