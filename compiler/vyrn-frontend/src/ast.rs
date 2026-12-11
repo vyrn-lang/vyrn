@@ -3965,7 +3965,10 @@ impl AstVisit<'_> for Binders<'_> {
     }
 }
 
-struct Spelled<'a, 'o>(&'o mut Vec<&'a str>);
+struct Spelled<'a, 'o>(
+    &'o mut Vec<&'a str>,
+    &'o mut dyn FnMut(&'a str, &'a Expr) -> bool,
+);
 
 impl<'a> AstVisit<'a> for Spelled<'a, '_> {
     const SCOPED: bool = false;
@@ -3978,6 +3981,12 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 
     fn expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) -> bool {
         match e {
+            Expr::Call {
+                name,
+                args,
+                form: CallForm::Method,
+                ..
+            } if args.first().is_some_and(|recv| (self.1)(name, recv)) => {}
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } | Expr::Var { name, .. } => {
                 self.0.push(name)
             }
@@ -3993,12 +4002,71 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 /// function and module state `b` reaches, before the link or after it: a
 /// namespace member `ns.f` is a field until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
-    ast_block(b, &mut std::collections::HashSet::new(), &mut Spelled(out));
+    spelled_keyed(b, out, &mut |_, _| false);
+}
+
+/// [`spelled`], except that a method call `recv.f(..)` for which
+/// `keyed(f, recv)` holds leaves `f` out: the caller reaches it by the
+/// receiver's type.
+pub fn spelled_keyed<'a>(
+    b: &'a Block,
+    out: &mut Vec<&'a str>,
+    keyed: &mut dyn FnMut(&'a str, &'a Expr) -> bool,
+) {
+    ast_block(
+        b,
+        &mut std::collections::HashSet::new(),
+        &mut Spelled(out, keyed),
+    );
 }
 
 /// [`spelled`] for an expression.
 pub fn expr_spelled<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
-    ast_expr(e, &std::collections::HashSet::new(), &mut Spelled(out));
+    ast_expr(
+        e,
+        &std::collections::HashSet::new(),
+        &mut Spelled(out, &mut |_, _| false),
+    );
+}
+
+/// Calls `f` with each binding of the local `v` in `b`: its `let` annotation,
+/// and the type a struct literal names where an unannotated `let` holds one.
+pub fn each_binding_of(b: &Block, v: &str, f: &mut dyn FnMut(Option<&Type>, Option<&str>)) {
+    let mut of = BindingsOf { v, lit: None, f };
+    ast_block(b, &mut std::collections::HashSet::new(), &mut of);
+}
+
+struct BindingsOf<'v, 'f, 'a> {
+    v: &'v str,
+    /// The struct literal the last `let v` holds, at the `let`'s position.
+    lit: Option<((usize, usize), &'a str)>,
+    f: &'f mut dyn FnMut(Option<&Type>, Option<&str>),
+}
+
+impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
+    const SCOPED: bool = false;
+
+    fn stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
+        if let Stmt::Let {
+            name,
+            value: Expr::StructLit { name: t, .. },
+            line,
+            col,
+            ..
+        } = s
+        {
+            if name == self.v {
+                self.lit = Some(((*line, *col), t));
+            }
+        }
+    }
+
+    fn bind(&mut self, name: &str, line: usize, col: usize, _: LocalKind, declared: Option<&Type>) {
+        if name == self.v {
+            let lit = (self.lit.take()).filter(|(at, _)| *at == (line, col));
+            (self.f)(declared, lit.map(|(_, t)| t));
+        }
+    }
 }
 
 /// Calls `f` with every name `b` binds: `let`s, loop variables, pattern binders
