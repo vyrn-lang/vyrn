@@ -1,0 +1,10 @@
+fn set(xs: modify Array<Int64> where value[0] == 3) -> Unit {
+    xs[0] = 4
+}
+
+fn main() -> Int64 {
+    let mut b: Array<Int64> = [0]
+    b[0] = 3
+    set(b)
+    return b[0]
+}

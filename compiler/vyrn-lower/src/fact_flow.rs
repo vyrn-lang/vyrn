@@ -42,9 +42,9 @@
 //!
 //! The walk refuses only where a fact is needed: at a call whose parameter
 //! clause requires it, at a return the result clause guarantees it of, and
-//! at a write of a binding whose `let` promises it ([`Body::promises`]): the
-//! `let` itself, a store into the binding or a place under it, and a call
-//! that modifies it. A binding without a promise loses its facts silently.
+//! at a write of a binding whose `let` or `modify` parameter clause promises
+//! it ([`Body::promises`]): the `let` itself, a store into the binding or a
+//! place under it, and a call that modifies it. A binding without a promise loses its facts silently.
 //! The sentence names the row that dropped the fact, where one did.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -365,12 +365,9 @@ impl<'a> Facts<'a> {
         told: &[Vec<Fact>],
         orders: Option<&[Order]>,
     ) -> (Vec<Order>, Vec<Fact>) {
-        let none = Clauses::default();
-        let c = b.decl.and_then(|d| self.clauses.get(&d.index()));
-        let c = c.unwrap_or(&none);
         let mut j = Judge::new(self, b, b.body, &[], &[], subst, told);
         j.returned = Some(Vec::new());
-        let entry = j.entry(&c.requires, &c.opaque);
+        let entry = j.entry();
         j.list(entry.clone(), &b.body.stmts);
         j.record = true;
         j.list(entry, &b.body.stmts);
@@ -407,22 +404,17 @@ impl<'a> Facts<'a> {
         let first = out.len();
         for (k, body) in top.frames().into_iter().enumerate() {
             // A lambda's parameters and result are no declaration's.
-            let (own, said, assumed, opaque) = match k {
-                0 => (
-                    &c.guarantees[..],
-                    &c.opaque[..],
-                    &c.requires[..],
-                    &c.opaque[..],
-                ),
-                _ => (&[][..], &[][..], &[][..], &[][..]),
+            let (own, said) = match k {
+                0 => (&c.guarantees[..], &c.opaque[..]),
+                _ => (&[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
             j.implied = if k == 0 { &c.implied } else { &[] };
             if k == 0 {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
-                j.pure(opaque, line);
+                j.pure(said, line);
             }
-            let entry = j.entry(assumed, opaque);
+            let entry = j.entry();
             j.list(entry.clone(), &body.stmts);
             j.record = true;
             let end = j.list(entry, &body.stmts);
@@ -907,32 +899,32 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// The state at entry: each parameter holds what its clause requires,
-    /// which every call proved.
-    fn entry(&mut self, assumed: &[Requirement], opaque: &[(Option<usize>, Stated)]) -> State {
+    /// The state at entry: each parameter holds its promise, which every
+    /// call proved.
+    fn entry(&mut self) -> State {
         // The orders the result clause names, met before any row.
         for Guarantee(f) in self.own {
             self.order_of(&f.order, &[]);
         }
         let mut st = State::default();
-        for r in assumed {
-            let (Some(order), Some(p)) = (
-                self.order_of(&r.fact.order, &[]),
-                self.body.params.get(r.param),
-            ) else {
-                continue;
-            };
-            let h = Held {
-                strict: r.fact.word == Word::Strict,
-                order,
-            };
-            st.held.entry(*p).or_default().insert(h);
-        }
-        let params = &self.body.params;
-        let by = |j: usize| params.get(j).map(|n| Val::Name(*n));
-        for (_, s) in opaque.iter().filter(|(k, _)| k.is_some()) {
-            if let Some(o) = s.atom.with(&by) {
-                let o = self.typed(&o, &[]);
+        let body = self.body;
+        for (n, p) in body
+            .promises
+            .iter()
+            .filter(|(n, _)| body.params.contains(n))
+        {
+            for f in &p.facts {
+                let Some(order) = self.order_of(&f.order, &[]) else {
+                    continue;
+                };
+                let strict = f.word == Word::Strict;
+                st.held
+                    .entry(*n)
+                    .or_default()
+                    .insert(Held { strict, order });
+            }
+            for s in &p.opaque {
+                let o = self.typed(&s.atom, &[]);
                 st.state(o);
             }
         }
@@ -1733,6 +1725,10 @@ impl<'a> Judge<'a> {
                 let (name, word) = (body.spoken(n).into_owned(), f.word.spelled());
                 let order = Type::Order(Box::new(self.orders[order].clone()));
                 let rule = match lost {
+                    Some((w, at)) if body.params.contains(&n) => {
+                        let (write, line) = (w.word(), p.line);
+                        rule!(ClauseBroken, write, at, name, line, word, order)
+                    }
                     Some((w, at)) => {
                         let ty = body.names[n.index()].ty.clone();
                         let (write, line) = (w.word(), p.line);

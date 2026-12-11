@@ -24,6 +24,9 @@ const KEPT: &str = "check kept";
 /// Its hover's proof is resolved on demand ([`resolve`]).
 const PROOFS: [&str; 2] = ["check proved", "call erased"];
 
+/// The hover title of a proved check, which [`heading`] words with its count.
+const PROOFS_TITLE: &str = "check proved";
+
 /// The glyph of [`PROOFS`].
 const PROVED: &str = "\u{21d2}";
 
@@ -85,7 +88,7 @@ const GLYPHS: [(&str, &str, &str); 10] = [
     (KEPT, "?", "check kept"),
     ("check refused", "\u{2717}", "check refused"),
     ("call kept", "\u{21ba}", "call kept"),
-    (PROOFS[0], PROVED, "check proved"),
+    (PROOFS[0], PROVED, PROOFS_TITLE),
     (PROOFS[1], PROVED, "call erased"),
     ("backtracks", "\u{21bb}", "backtracks"),
 ];
@@ -165,6 +168,17 @@ fn item_line(item: &CostItem, n: usize) -> String {
     }
 }
 
+/// A hover's bold title: the glyph, its words and the count of its facts. A proved check
+/// counts its checks before the words, and [`resolve`] adds the conjuncts they prove: one
+/// index check proves two.
+fn heading(mark: &str, title: &str, count: usize) -> String {
+    match (title, count) {
+        (PROOFS_TITLE, 1) => format!("**{mark} 1 check proved**"),
+        (PROOFS_TITLE, n) => format!("**{mark} {n} checks proved**"),
+        _ => format!("**{mark} {title} {count}**"),
+    }
+}
+
 /// The note on the loops around a fact and the fixes that close a hover.
 fn tail(depth: u32, fixes: &[&str]) -> String {
     let mut out = match depth {
@@ -209,8 +223,8 @@ fn compact(row: &CostLine, src: &str) -> Row {
         (row.verb == "grows" && row.depth > 0).then_some("`reserve` the capacity before the loop.");
     let lines: String = (items.iter()).map(|(i, r)| item_line(i, r.len())).collect();
     let hover = format!(
-        "**{glyph} {title} {}**\n{lines}{}",
-        row.count,
+        "{}\n{lines}{}",
+        heading(glyph, title, row.count),
         tail(row.depth, fix.as_slice())
     );
     Row {
@@ -280,7 +294,7 @@ pub fn groups(rows: &[Row], src: &str) -> Vec<Group> {
                     continue;
                 }
                 label += &format!("{}{}", row.mark, superscript(count));
-                parts.push(format!("**{} {} {count}**\n{lines}", row.mark, row.title));
+                parts.push(format!("{}\n{lines}", heading(&row.mark, row.title, count)));
                 proof |= row.proof;
                 depth = depth.max(row.depth);
                 fixes.extend(row.fix.filter(|f| !fixes.contains(f)));
@@ -432,7 +446,8 @@ pub fn hints(
 }
 
 /// The proof glyph's hint `hint` with the proofs of its line added to its hover: each removed
-/// check's goal and premises, as `vyrn why --proofs` prints them. `proofs` is the traced
+/// check's goal and premises, as `vyrn why --proofs` prints them, and the count of those goals,
+/// the conjuncts, in its title. `proofs` is the traced
 /// analysis's ([`Analysis::proofs`]), which the server runs only for this request.
 pub fn resolve(mut hint: InlayHint, line: usize, proofs: &[(usize, String)]) -> InlayHint {
     let text: Vec<&str> = (proofs.iter())
@@ -443,8 +458,14 @@ pub fn resolve(mut hint: InlayHint, line: usize, proofs: &[(usize, String)]) -> 
         true => "No check on this line rests on a proof the traced walk found.".to_string(),
         false => format!("```\n{}\n```", text.join("\n")),
     };
+    let conjuncts = match text.len() {
+        0 => " proved**".to_string(),
+        1 => " proved, 1 conjunct**".to_string(),
+        n => format!(" proved, {n} conjuncts**"),
+    };
     if let Some(InlayHintTooltip::MarkupContent(m)) = &mut hint.tooltip {
-        m.value = format!("{proof}\n\n{}", m.value);
+        let value = m.value.replacen(" proved**", &conjuncts, 1);
+        m.value = format!("{proof}\n\n{value}");
     }
     hint
 }
