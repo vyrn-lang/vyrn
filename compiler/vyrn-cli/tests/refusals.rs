@@ -870,6 +870,12 @@ fn census() -> Vec<Row> {
             "`Index<ys>` names `ys`, and a field's value type names another field of its record",
             Kernel::Elsewhere,
         ),
+        row(
+            "r196_a_value_type_base_its_argument_fixes.vyrn",
+            "a value type's base is what its argument's type fixes",
+            "`sized` argument 2 expects String, found Int64",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

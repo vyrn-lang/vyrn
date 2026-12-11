@@ -3957,16 +3957,30 @@ impl<'a> Checker<'a> {
                 let names = clause
                     .as_ref()
                     .map_or(Vec::new(), |c| Self::local_names(c, scope));
+                // A clause on a `let` without a type reads the value's type.
+                let typed = match (ty, clause) {
+                    (None, Some(_)) => Some(self.expr(value, scope, None, Some(ret))?),
+                    _ => None,
+                };
                 let frame = self.frame.borrow();
                 let bounds = Some(&frame.bounds);
-                let promise =
-                    crate::core::check::Promise::of(stmt, bounds, &names, self, self.orders)
-                        .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
+                let promise = crate::core::check::Promise::of(
+                    stmt,
+                    typed.as_ref(),
+                    bounds,
+                    &names,
+                    self,
+                    self.orders,
+                )
+                .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
                 drop(frame);
                 if let Some(p) = promise {
                     self.predicates(&p.opaque, *line)?;
                 }
-                let vty = self.expr(value, scope, ty.as_ref(), Some(ret))?;
+                let vty = match typed {
+                    Some(t) => t,
+                    None => self.expr(value, scope, ty.as_ref(), Some(ret))?,
+                };
                 // The typed judgment refuses a value its slot does not take,
                 // and a Unit bound to a name.
                 if let Some(declared) = ty.as_ref().filter(|d| self.coercible(&vty, d)) {

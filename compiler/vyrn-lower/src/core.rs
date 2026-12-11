@@ -3674,7 +3674,8 @@ impl<'a> Builder<'a> {
                         0 => Some(Val::Name(n)),
                         j => names.get(j - 1).map(|(_, m)| Val::Name(*m)),
                     };
-                    let promise = Promise::of(s, self.bounds, &typed, decls, orders);
+                    let bound = &self.body.names[n.index()].ty;
+                    let promise = Promise::of(s, Some(bound), self.bounds, &typed, decls, orders);
                     if let Some(p) = promise.ok().flatten().and_then(|p| p.with(&at)) {
                         self.body.promises.push((n, p));
                     }

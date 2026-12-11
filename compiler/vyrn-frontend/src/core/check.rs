@@ -625,10 +625,13 @@ pub struct Promise {
 impl Promise {
     /// The promise of the `let` `s`, in a body whose type parameters `bounds`
     /// bounds and whose local names in scope before `s` that the clause reads
-    /// are `names`; `None` for a `let` without a clause. The error is the
+    /// are `names`; `None` for a `let` without a clause. A `let` without a
+    /// type, which a value type whose base its argument's type fixes leaves
+    /// ([`crate::ctor`]), binds a value of type `typed`. The error is the
     /// line and the rule the checker refuses the clause with.
     pub fn of(
         s: &Stmt,
+        typed: Option<&Type>,
         bounds: Option<&Bounds>,
         names: &[(String, Type)],
         decls: &dyn Decls,
@@ -636,12 +639,15 @@ impl Promise {
     ) -> Result<Option<Promise>, (usize, crate::rules::Rule)> {
         let Stmt::Let {
             name,
-            ty: Some(ty),
+            ty,
             clause: Some(e),
             line,
             ..
         } = s
         else {
+            return Ok(None);
+        };
+        let Some(ty) = ty.as_ref().or(typed) else {
             return Ok(None);
         };
         let of = Of::Let {
