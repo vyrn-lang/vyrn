@@ -918,6 +918,12 @@ fn census() -> Vec<Row> {
             "`Index<ys>` names `ys`, and a field's value type names another field of its record",
             Kernel::Elsewhere,
         ),
+        row(
+            "r171_a_built_in_protocol_member_called_by_name.vyrn",
+            "a member a built-in type implements as a language operation has no call",
+            "String implements `Concat` as an operation of the language, so `concat` is reached through its operator or form, never called by name",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -3224,6 +3230,140 @@ fn a_std_modules_own_refusal_names_its_file() {
     assert_eq!(err, format!("std/{says}"));
 }
 
+/// A std impl member's body is read only where a root reaches it, as a std
+/// function's is: its refusal stops the roots that call it and no other.
+#[test]
+fn a_std_impl_members_refusal_stops_only_its_callers() {
+    let std = EditedStd::new(
+        "std-member-reach",
+        "http",
+        "out.validator = true",
+        "out.validator = 5",
+    );
+    let import = "import { Route, Policy } from \"std/http\"\n\n";
+    let call = "fn tagged(r: Route) -> Route {\n    return r.etag()\n}\n\n";
+    let main = "fn main() -> Int64 {\n    return 0\n}\n";
+    let quiet = format!("{import}{main}");
+    let calls = format!("{import}{call}{main}");
+    std::fs::write(std.0.join("quiet.vyrn"), quiet).expect("write quiet.vyrn");
+    std::fs::write(std.0.join("calls.vyrn"), calls).expect("write calls.vyrn");
+    let (ok, err) = std.run(&["check", "quiet.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+    let (ok, err) = std.run(&["check", "calls.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/http.vyrn:250:25: field `validator` is Bool but assigned Int64\n"
+    );
+}
+
+#[test]
+fn a_std_rows_constructor_parameter_scopes_its_body() {
+    let dir = common::scratch("std-ctor-row");
+    let std_dir = std_copy(&dir);
+    let module = "export protocol Pointed {\n    fn wrap<A>(x: consume A) -> Self<A>\n}\n\n\
+        impl Pointed for Option<_> {\n    fn wrap<A>(x: consume A) -> Option<A> {\n        return Some(x)\n    }\n}\n\n\
+        export fn twice<F<_>: Pointed>(x: Int64) -> F<Int64> {\n    return F.wrap(x * 2)\n}\n";
+    std::fs::write(std_dir.join("pointed.vyrn"), module).expect("write std/pointed.vyrn");
+    let root = "import { twice } from \"std/pointed\"\n\n\
+        fn main() -> Int64 {\n    let o: Option<Int64> = twice(21)\n    return o ?? 0\n}\n";
+    std::fs::write(dir.join("root.vyrn"), root).expect("write root.vyrn");
+    let (ok, err) = EditedStd(dir, std_dir).run(&["check", "root.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+}
+
+/// A build reaches an impl member by the receiver's type where the syntax
+/// names it, and by the member's name where it does not. A check reports the
+/// module's every body once a root reaches one, so it witnesses nothing here.
+#[test]
+fn a_typed_receiver_reaches_only_its_impls_member() {
+    let dir = common::scratch("std-keyed-reach");
+    let std_dir = std_copy(&dir);
+    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
+        export type Box = { n: Int64 }\n\nexport type Bag = { n: Int64 }\n\n\
+        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
+        impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
+    std::fs::write(std_dir.join("sized.vyrn"), module).expect("write std/sized.vyrn");
+    let std = EditedStd(dir, std_dir);
+    let import = "import { Box, Bag, Sized } from \"std/sized\"\n\n";
+    let main = "fn main() -> Int64 {\n    return 0\n}\n";
+    let roots = [
+        (
+            "param",
+            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}\n\n",
+            true,
+        ),
+        (
+            "lit",
+            "fn of() -> Int64 {\n    let b = Box { n: 3 }\n    return b.heft()\n}\n\n",
+            true,
+        ),
+        (
+            "bag",
+            "fn of() -> Int64 {\n    let b: Bag = Bag { n: 3 }\n    return b.heft()\n}\n\n",
+            false,
+        ),
+        (
+            "index",
+            "fn of(xs: Array<Box>) -> Int64 {\n    return xs[0].heft()\n}\n\n",
+            false,
+        ),
+    ];
+    for (name, call, accepted) in roots {
+        let file = format!("{name}.vyrn");
+        std::fs::write(std.0.join(&file), format!("{import}{call}{main}")).expect("write a root");
+        let wasm = format!("{name}.wasm");
+        let (ok, err) = std.run(&["build", &file, "-o", &wasm]);
+        match accepted {
+            true => assert!(ok, "{name} refused:\n{err}"),
+            false => assert_eq!(
+                err, "std/sized.vyrn:17:13: `wrong` declared Bool but initializer is Int64\n",
+                "{name}"
+            ),
+        }
+    }
+}
+
+/// A std impl of a protocol the language calls unspelled is read whole: a root
+/// that reaches its member only through `+` runs.
+#[test]
+fn a_std_concat_impl_reached_by_plus_runs() {
+    let lib = "export type Money = { cents: Int64 }\n\nimpl Concat for Money {\n    fn concat(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
+    let root = "import { Money } from \"std/money\"\n\nfn main() -> Int64 {\n    return (Money { cents: 1 } + Money { cents: 2 }).cents\n}\n";
+    assert_eq!(
+        std_module_run("std-concat-reach", "money", lib, root),
+        (3, String::new())
+    );
+}
+
+/// A std `FromString` impl a root reaches only through a literal runs.
+#[test]
+fn a_std_fromstring_impl_reached_by_a_literal_runs() {
+    let lib = "export type Tag = { text: String }\n\nimpl FromString for Tag {\n    fn fromString(s: String) -> Tag {\n        return Tag { text: s + \"!\" }\n    }\n}\n";
+    let root = "import { Tag } from \"std/tag\"\n\nfn main() -> Int64 {\n    let t: Tag = \"hi\"\n    return t.text.byteLength\n}\n";
+    assert_eq!(
+        std_module_run("std-fromstring-reach", "tag", lib, root),
+        (3, String::new())
+    );
+}
+
+/// `vyrn run root` over a std copy that holds `module` as `lib`: its exit code
+/// and standard error.
+fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, String) {
+    let dir = common::scratch(tag);
+    let std_dir = std_copy(&dir);
+    std::fs::write(std_dir.join(format!("{module}.vyrn")), lib).expect("write the std module");
+    std::fs::write(dir.join("root.vyrn"), root).expect("write root.vyrn");
+    let out = vyrn()
+        .current_dir(&*dir)
+        .args(["run", "root.vyrn"])
+        .env("VYRN_STD", &std_dir)
+        .output()
+        .expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    (out.status.code().expect("an exit code"), err)
+}
+
 /// A copy of the repository's `std/` files in `dir/std`, for a test that
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {
@@ -3732,7 +3872,7 @@ fn a_built_in_key_has_no_hash_member() {
                fn main() -> Int64 {\n    let s = \"a\"\n    let h = s.hash()\n    return 0\n}\n";
     assert_eq!(
         refused_src("built-in-hash-member", src),
-        "main.vyrn:5:15: String does not implement protocol `Hashable` (needed for `.hash(..)`)\n"
+        "main.vyrn:5:15: String implements `Hashable` as an operation of the language, so `hash` is reached through its operator or form, never called by name\n"
     );
 }
 

@@ -90,7 +90,8 @@ pub struct Protocol {
 /// One member's signature, as [`crate::ast::MethodSig`] holds it.
 pub struct Member {
     pub name: &'static str,
-    recv: Capability,
+    /// `None` for a static member.
+    recv: Option<Capability>,
     params: &'static [(Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
@@ -103,6 +104,10 @@ pub struct Member {
 enum Ty {
     Of(Type),
     Param(&'static str),
+    /// A bare `Self`: the implementing type.
+    Implementer,
+    /// `Array<T>` of a type with no name in it.
+    Array(Type),
 }
 
 impl Ty {
@@ -110,6 +115,8 @@ impl Ty {
         match self {
             Ty::Of(t) => t.clone(),
             Ty::Param(n) => Type::Param(n.to_string()),
+            Ty::Implementer => Type::Named(crate::ast::SELF.to_string()),
+            Ty::Array(e) => Type::array(e.clone()),
         }
     }
 }
@@ -129,10 +136,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             .map(|m| crate::ast::MethodSig {
                 name: m.name.to_string(),
                 doc: None,
-                recv: Some(crate::ast::Receiver {
-                    cap: m.recv,
-                    ty: None,
-                }),
+                recv: m.recv.map(|cap| crate::ast::Receiver { cap, ty: None }),
                 type_params: Vec::new(),
                 type_bounds: Default::default(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
@@ -273,6 +277,34 @@ pub enum Role {
     Eq,
     Ord,
     Num,
+    Concat,
+    FromString,
+    Bytes,
+}
+
+/// The roles whose members the language calls where no body spells them: a
+/// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
+/// fact, an operator, a literal. `MustUse` and `Num` have no members, and a
+/// program reaches `Bytes`'s members by name.
+const UNSPELLED: [Role; 13] = [
+    Role::Owned,
+    Role::Show,
+    Role::Hashable,
+    Role::Fallible,
+    Role::Copy,
+    Role::Index,
+    Role::IndexStore,
+    Role::Iterate,
+    Role::Length,
+    Role::Eq,
+    Role::Ord,
+    Role::Concat,
+    Role::FromString,
+];
+
+/// Whether `name` is the protocol of a role in [`UNSPELLED`].
+pub fn plays_role(name: &str) -> bool {
+    UNSPELLED.iter().any(|r| r.name() == name)
 }
 
 /// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
@@ -286,9 +318,10 @@ pub fn grants(held: &str, wanted: &str) -> bool {
 /// The protocol and the operands' order an operator on a user type calls,
 /// and whether the call's answer is negated: `a > b` is `less(b, a)` and
 /// `a <= b` is `!less(b, a)`. `None` for any other operator.
-pub fn compared_by(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
+pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
+        Add => (Role::Concat, false, false),
         Eq => (Role::Eq, false, false),
         NotEq => (Role::Eq, false, true),
         Lt => (Role::Ord, false, false),
@@ -302,6 +335,16 @@ pub fn compared_by(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
 /// `Length`'s member, as a constant a pattern can name: the field a fact
 /// about a container's size reads (`x.length`).
 pub const LENGTH: &str = "length";
+
+/// `Bytes`'s `byteLength`, as a constant a pattern can name: a `String`'s
+/// length (`s.byteLength`).
+pub const BYTE_LENGTH: &str = "byteLength";
+
+/// Whether `part` names a length: [`LENGTH`] or [`BYTE_LENGTH`].
+/// A core place and a clause operand carry no type, so the word decides.
+pub fn is_length(part: &str) -> bool {
+    part == LENGTH || part == BYTE_LENGTH
+}
 
 impl Role {
     /// The protocol's name: `Show`.
@@ -1016,6 +1059,8 @@ fn table() -> Vec<Builtin> {
         // offsets change nothing about ownership.
         b("bytes")
             .sig(row("bytes", &[], &[("s", Read, Str)], arr(u8_()), &[]))
+            .spec(Spec::Builds)
+            .hover("bytes(s) -> Array<UInt8> \u{2014} copy the bytes of `s` into a new array, one element per byte; `bytes(s, from, to)` copies a range")
             .takes(&[1, 3], |_, _, got| rule!(BytesArity, got))
             .typed(
                 vec![Str, Int, Int],
@@ -1809,20 +1854,28 @@ mod tests {
                 "SmallArray.pop",
                 "SmallArray.swapRemove",
                 "SmallArray.replace",
-                "ArrayN.replace",
-                "String.bytes"
+                "ArrayN.replace"
             ]
         );
         // A prelude protocol member with a clause, as the function its
         // builtin row calls, with `self` its one parameter.
         let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
         let protocols = crate::parser::parse_bare(tokens).0.protocols;
-        let self_ = || vec![Param::synth("self", Type::Param("Self".into()))];
+        let self_ = |name: &str| {
+            let row = declared_row(name)
+                .and_then(builtin)
+                .and_then(|b| b.sig.as_ref());
+            let ty = row.and_then(|f| f.params.first()).map(|p| p.ty.clone());
+            vec![Param::synth(
+                "self",
+                ty.unwrap_or(Type::Param("Self".into())),
+            )]
+        };
         let members: Vec<Function> = (protocols.iter().flat_map(|p| &p.methods))
             .filter_map(|m| {
                 Some(Function {
                     ret_clause: Some(m.clause.clone()?),
-                    ..Function::synth(&m.name, self_(), m.ret.clone(), Vec::new())
+                    ..Function::synth(&m.name, self_(&m.name), m.ret.clone(), Vec::new())
                 })
             })
             .collect();
@@ -1838,7 +1891,7 @@ mod tests {
             let length = Some(LENGTH);
             // A String receiver's length is its `byteLength`.
             let of = match f.params.first().map(|p| &p.ty) {
-                Some(Type::Str) => Some("byteLength"),
+                Some(Type::Str) => Some(BYTE_LENGTH),
                 _ => length,
             };
             let one = |c: usize| move |d: usize| d == c;
@@ -2224,6 +2277,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     #[test]
     fn the_length_key_is_the_member_of_length() {
         assert_eq!(Role::Length.member(0), LENGTH);
+        assert_eq!(Role::Bytes.member(1), BYTE_LENGTH);
     }
 
     #[test]
@@ -2278,7 +2332,10 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Length",
                 "Eq",
                 "Ord",
-                "Num"
+                "Num",
+                "Concat",
+                "FromString",
+                "Bytes"
             ]
         );
         let p = prelude();
@@ -2301,6 +2358,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let section = PRELUDE_SRC.find("\nprotocol ").expect("a protocol") + 1;
         let ty = |t: &Type| match t {
             Type::Param(n) => format!("Ty::Param({n:?})"),
+            Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
+            t if t.array_of().is_some() => format!("Ty::Array(Type::{:?})", t.array_of().unwrap()),
             t => {
                 assert!(
                     t.children().next().is_none(),
@@ -2319,24 +2378,25 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 p.line
             );
             for m in &p.methods {
-                // A row has no column for a member's binder or a static member.
+                // A row has no column for a member's binder.
                 assert!(
-                    m.recv.is_some() && m.type_params.is_empty(),
-                    "the prelude's `{}` is a constructor protocol member",
+                    m.type_params.is_empty(),
+                    "the prelude's `{}` binds type parameters",
                     m.name
                 );
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
                     .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
                     .collect();
-                let result_cap = m
-                    .result_cap
-                    .map_or("None".into(), |c| format!("Some(Capability::{c:?})"));
+                let cap = |c: Option<Capability>| {
+                    c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
+                };
                 rows += &format!(
-                    "        Member {{ name: {:?}, recv: Capability::{:?}, params: &[{}], ret: {}, result_cap: {result_cap}, line: {} }},\n",
+                    "        Member {{ name: {:?}, recv: {}, params: &[{}], ret: {}, result_cap: {}, line: {} }},\n",
                     m.name,
-                    m.recv_cap(),
+                    cap(m.recv.as_ref().map(|r| r.cap)),
                     params.join(", "),
                     ty(&m.ret),
+                    cap(m.result_cap),
                     m.line
                 );
             }
@@ -2356,7 +2416,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num,
+            Ord, Num, Concat, FromString, Bytes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

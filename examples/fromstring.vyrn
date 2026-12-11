@@ -1,0 +1,45 @@
+import { print } from "std/io"
+
+// A string literal builds a user type through its FromString impl wherever
+// the type is expected; an operand of `+` stays a String.
+
+type Name = { text: String }
+
+impl FromString for Name {
+    fn fromString(s: String) -> Name {
+        return Name { text: s + "!" }
+    }
+}
+
+impl Concat for Name {
+    type Other = Name
+    fn concat(self, other: Name) -> Name {
+        return Name { text: self.text + other.text }
+    }
+}
+
+type Pair = { a: Name, b: Int64 }
+
+let greeting: Name = "global"
+
+fn shown(n: Name) -> String {
+    return n.text.copy()
+}
+
+fn made() -> Name {
+    return "returned"
+}
+
+fn main() -> Int64 {
+    let n: Name = "let"
+    print(n.text)
+    print(shown("argument"))
+    print(made().text)
+    let p = Pair { a: "field", b: 2 }
+    print(p.a.text)
+    let xs: Array<Name> = ["x", "y"]
+    print((n + xs[1]).text)
+    print(greeting.text)
+    print("plain" + "string")
+    return 0
+}

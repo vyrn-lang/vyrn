@@ -366,6 +366,7 @@ mod tests {
             predicate: None,
             members: Vec::new(),
             annotations: Vec::new(),
+            measure: None,
             line: 0,
         };
         let mut m = HashMap::new();
@@ -511,6 +512,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                measure: None,
                 line: 0,
             },
         );
@@ -548,6 +550,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                measure: None,
                 line: 0,
             },
         );

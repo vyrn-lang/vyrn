@@ -871,11 +871,7 @@ fn check_accum_inner(
             // A position naming an associated type is not compared: the impl's
             // methods hold the substituted binding, and `ImplBlock::assoc`
             // keeps only the names, so nothing here can prove them equal.
-            // Nor is a position naming `Self`: the protocol is already refused,
-            // and every impl would repeat it.
-            let opaque = |t: &Type| {
-                mentions_param(t, |n| p.assoc.iter().any(|a| a == n)) || type_mentions_self(t)
-            };
+            let opaque = |t: &Type| mentions_param(t, |n| p.assoc.iter().any(|a| a == n));
             let refused_ctor = p.is_ctor() && ctor.is_none();
             for sig in p.methods.iter().filter(|_| !refused_ctor) {
                 let want = || {
@@ -897,7 +893,9 @@ fn check_accum_inner(
                     if let Some(c) = &ctor {
                         subst.insert(SELF.to_string(), Bound::Ctor(c.clone()));
                     }
-                    let sub = |t: &Type| crate::types::substitute(t, &subst);
+                    let sub = |t: &Type| {
+                        crate::types::with_self(crate::types::substitute(t, &subst), &imp.ty)
+                    };
                     let recv = (sig.recv.as_ref()).map(|r| (r.cap, r.ty.as_ref().map(sub)));
                     let params: Vec<Type> = sig.params.iter().map(sub).collect();
                     (
@@ -3077,6 +3075,15 @@ impl<'a> Checker<'a> {
                 errs.push(e);
             }
             for t in m.types() {
+                // A bare `Self` is the implementing type, which exists.
+                let replaced;
+                let t = match mentions_named(t, SELF) {
+                    true => {
+                        replaced = crate::types::with_self(t.clone(), &Type::Unit);
+                        &replaced
+                    }
+                    false => t,
+                };
                 if let Err(e) = self.ensure_type_exists(t, m.line) {
                     errs.push(e);
                 }
@@ -4012,6 +4019,22 @@ impl<'a> Checker<'a> {
         self.acc.borrow_mut().stored.dispatched.extend(edges);
     }
 
+    /// The type a string literal expected as `ty` builds through its
+    /// `FromString` impl, with the call recorded; `None` keeps a `String`.
+    fn from_string(&self, ty: &Type) -> Option<Type> {
+        let role = crate::prelude::Role::FromString;
+        if !self.impls.has_member(role.name(), ty, role.member(0)) {
+            return None;
+        }
+        let key = crate::types::type_key(ty)?;
+        self.dispatch([crate::types::impl_method_name(
+            role.name(),
+            &key,
+            role.member(0),
+        )]);
+        Some(ty.clone())
+    }
+
     /// Hands out the first recorded error as the `Err`; the rest stay in
     /// `errors`.
     fn first_error(&self) -> Result<(), Diagnostic> {
@@ -4752,7 +4775,9 @@ impl<'a> Checker<'a> {
                 _ => Type::Float,
             }),
             Expr::Bool(_, _) => Ok(Type::Bool),
-            Expr::Str(_, _) => Ok(Type::Str),
+            Expr::Str(_, _) => Ok(expected
+                .and_then(|t| self.from_string(t))
+                .unwrap_or(Type::Str)),
             Expr::Var { name, line, id } => {
                 if name == crate::sums::option().failure() {
                     // The expectation is resolved to find the Option, but the
@@ -4873,10 +4898,11 @@ impl<'a> Checker<'a> {
                 }
                 let lt = self.expr(lhs, scope, None, fn_ret)?;
                 let rt = self.expr(rhs, scope, None, fn_ret)?;
-                // A comparison of a user type calls its `Eq` or `Ord` member.
-                if let Some((role, ..)) = crate::prelude::compared_by(*op) {
+                // An operator on a user type calls its `Eq`, `Ord` or `Concat`
+                // member; `concat` answers the operands' type.
+                if let Some((role, ..)) = crate::prelude::operator_role(*op) {
                     if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
-                        return Ok(Type::Bool);
+                        return Ok(if role == Role::Concat { lt } else { Type::Bool });
                     }
                 }
                 let mut l = self.base(&lt);
@@ -5017,7 +5043,7 @@ impl<'a> Checker<'a> {
                     {
                         Ok(Type::Int)
                     }
-                    Type::Str if field == "byteLength" => Ok(Type::Int),
+                    Type::Str if field == crate::prelude::BYTE_LENGTH => Ok(Type::Int),
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields
                         .iter()
@@ -5595,6 +5621,7 @@ impl<'a> Checker<'a> {
                 Add | Sub | Mul | Div | Rem if self.param_has_bound(t, Role::Num.name()) => {
                     Ok(Type::Param(t.clone()))
                 }
+                Add if self.param_has_bound(t, Role::Concat.name()) => Ok(Type::Param(t.clone())),
                 Lt | LtEq | Gt | GtEq if self.param_has_bound(t, Role::Ord.name()) => {
                     Ok(Type::Bool)
                 }
@@ -6129,8 +6156,12 @@ impl<'a> Checker<'a> {
     /// answers it ([`crate::types::Impls::answers_dot`]); `recv` is `None`
     /// where the receiver is not typed here.
     fn calls_method(&self, name: &str, dot: bool, recv: Option<&Type>) -> bool {
+        // An `intrinsic fn` has no `sig`, but answers its name as a declared
+        // function does: `std/inline`'s `concat` beside `Concat`'s.
+        let declared =
+            self.sig(name).is_some() || self.cx.intrinsics.iter().any(|f| f.name == name);
         self.protocol_methods.contains(name)
-            && (self.sig(name).is_none()
+            && (!declared
                 || dot && recv.is_none_or(|t| self.impls.answers_dot(t, name)) && {
                     let here = self.frame.borrow();
                     (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
@@ -6343,7 +6374,9 @@ impl<'a> Checker<'a> {
                 // applies the receiver's constructor parameter.
                 let selfed: HashMap<String, Bound> =
                     HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(t.clone())))]);
-                let sub = |ty: &Type| crate::types::substitute(ty, &selfed);
+                let sub = |ty: &Type| {
+                    crate::types::with_self(crate::types::substitute(ty, &selfed), &recv)
+                };
                 let recv_ty = (sig.recv.as_ref()).and_then(|r| r.ty.as_ref());
                 let mut params = vec![recv_ty.map_or_else(|| recv.clone(), sub)];
                 params.extend(sig.params.iter().map(sub));
@@ -6426,7 +6459,10 @@ impl<'a> Checker<'a> {
                     line,
                 );
             }
-            _ => return Err(cerr!(line, NotImplemented, recv, proto, name)),
+            _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
+                Err(cerr!(line, LanguageMember, recv, proto, name))
+            }
+            _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
     }
 
@@ -8480,23 +8516,20 @@ pub fn pred_summary(expr: &Expr) -> String {
     }
 }
 
-/// Whether `ty` names `Self`, which is no type in Vyrn. The protocol's line
-/// reports it, so an impl compared against it is not blamed.
+/// Whether `ty` names the declaration `name`, without allocating.
+fn mentions_named(ty: &Type, name: &str) -> bool {
+    let mut found = false;
+    walk_type(ty, &mut |t| {
+        found |= matches!(t, Type::Named(n) if n == name)
+    });
+    found
+}
+
 /// Whether `ty` names a type parameter `is` accepts, without allocating.
 fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
     let mut found = false;
     walk_type(ty, &mut |t| {
         if matches!(t, Type::Param(n) if is(n)) {
-            found = true;
-        }
-    });
-    found
-}
-
-fn type_mentions_self(ty: &Type) -> bool {
-    let mut found = false;
-    walk_type(ty, &mut |t| {
-        if matches!(t, Type::Named(n) if n == "Self") {
             found = true;
         }
     });

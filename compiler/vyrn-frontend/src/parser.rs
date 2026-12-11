@@ -81,13 +81,14 @@ pub fn parse_accum(tokens: Vec<Token>) -> (Program, Vec<Diagnostic>) {
 
 /// [`parse_accum`] for an imported module: its `test` and `bench` blocks are
 /// skipped unparsed and left out of the program. With `skim`, the body of each
-/// top-level function is left unparsed too, in an empty block, and
+/// function and impl member is left unparsed too, in an empty block, but a
+/// projection's and those of an impl the recognizer reads whole; and
 /// [`Skimmed::braces`] says where it stands; [`body`] parses its text.
 pub fn parse_imported(tokens: Vec<Token>, skim: bool) -> (Program, Vec<Diagnostic>, Skimmed) {
     parse_with(tokens, true, skim)
 }
 
-/// The top-level function bodies a skimming [`parse_imported`] left unparsed.
+/// The function bodies a skimming [`parse_imported`] left unparsed.
 pub struct Skimmed {
     /// The module's tokens. The tree holds the payloads of those it read, and a
     /// skimmed body's stay as the lexer wrote them.
@@ -125,7 +126,7 @@ impl Skimmed {
         Some(self.body(f)?.1)
     }
 
-    /// The line and column of the `impl` and of the `{` of the `impl T { .. }`
+    /// The line and column of the `impl` and of the `{` of the impl block
     /// that declares `f`, whose declaration reads only after that head;
     /// `None` for a top-level function or one the parse did not skim.
     pub fn head(&self, f: &Function) -> Option<((usize, usize), (usize, usize))> {
@@ -176,7 +177,9 @@ pub fn body(
     type_params: &[TypeParam],
 ) -> Result<Block, Vec<Diagnostic>> {
     let scope: Vec<&str> = type_params.iter().map(|tp| tp.name.as_str()).collect();
-    let (events, mut holes) = recognizer::block(&tokens, Cx::plain(answers), &scope)?;
+    let ctor = (type_params.iter()).filter(|tp| tp.kind == crate::ast::Kind::Ctor);
+    let ctors: Vec<&str> = ctor.map(|tp| tp.name.as_str()).collect();
+    let (events, mut holes) = recognizer::block(&tokens, Cx::plain(answers), &scope, &ctors)?;
     let mut b = Build::take(&mut tokens, &mut holes, &events, answers);
     b.scope(type_params);
     Ok(b.block())
@@ -294,18 +297,20 @@ pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
         .collect()
 }
 
-/// [`parse_imported`], without its skim, of declarations cut from a module
-/// that answers to the method-form names `answers` ([`Skimmed::into_answers`]):
-/// the module's other declarations, which may not declare those names, read
-/// as they read in the whole module.
+/// [`parse_imported`] of declarations cut from a module that answers to the
+/// method-form names `answers` ([`Skimmed::into_answers`]): the module's other
+/// declarations, which may not declare those names, read as they read in the
+/// whole module. With `skim`, each body [`parse_imported`] would skim is left
+/// an empty block.
 pub fn parse_answered(
     mut tokens: Vec<Token>,
     answers: &HashSet<String>,
+    skim: bool,
 ) -> (Program, Vec<Diagnostic>) {
     let cx = Cx {
         answers,
         imported: true,
-        skim: false,
+        skim,
     };
     let run = recognizer::file(&tokens, cx);
     let (program, errors, _) = finish(&mut tokens, run, answers, true);
@@ -779,7 +784,7 @@ fn build(
 
 /// A body a skim left unread: its function's line and column, the line and
 /// column of its declaration's first token, its tokens, and the head of the
-/// `impl T { .. }` that declares it ([`Skimmed::head`]).
+/// impl block that declares it ([`Skimmed::head`]).
 type SkimmedBody = (
     (usize, usize),
     (usize, usize),
@@ -1587,12 +1592,14 @@ impl<'a> Build<'a> {
         let protocol = self.ident();
         self.eat(&Tok::For);
         let ty = self.type_();
+        let head = Some(((line, col), (self.line(), self.col())));
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut places = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
         loop {
+            let start = (self.line(), self.col());
             self.take_docs(); // Method-level docs are discarded.
             if self.eat(&Tok::RBrace) {
                 break;
@@ -1617,7 +1624,11 @@ impl<'a> Build<'a> {
             }
             let intrinsic = self.at_word("intrinsic");
             self.at += intrinsic as usize;
-            let (mut m, place_cap) = self.impl_method(&ty, intrinsic);
+            let skimmed = bodies.len();
+            let (mut m, place_cap) = self.impl_method(&ty, intrinsic, start, skips, bodies);
+            if let Some(b) = bodies.get_mut(skimmed) {
+                b.3 = head;
+            }
             let own = std::mem::replace(&mut m.type_params, type_params.clone());
             m.type_params.extend(own);
             for (p, bs) in &type_bounds {
@@ -1681,7 +1692,14 @@ impl<'a> Build<'a> {
     /// [`Function`] whose first parameter is `self`, typed to the implementing type
     /// and carrying the receiver's capability. A bare `self` is `read`. An
     /// `intrinsic` member has no body.
-    fn impl_method(&mut self, self_ty: &Type, intrinsic: bool) -> (Function, Option<Capability>) {
+    fn impl_method(
+        &mut self,
+        self_ty: &Type,
+        intrinsic: bool,
+        start: (usize, usize),
+        skips: &[std::ops::Range<usize>],
+        bodies: &mut Vec<SkimmedBody>,
+    ) -> (Function, Option<Capability>) {
         let line = self.line();
         self.at += 1;
         let col = self.col();
@@ -1743,7 +1761,7 @@ impl<'a> Build<'a> {
                     stmts: Vec::new(),
                 }
             }
-            false => self.block(),
+            false => self.skimmable_block((line, col), start, skips, bodies),
         };
         self.consts.truncate(mark);
         (
@@ -1995,6 +2013,7 @@ impl<'a> Build<'a> {
                     predicate: Some(pred),
                     members: Vec::new(),
                     annotations: Vec::new(),
+                    measure: None,
                     line,
                 });
             }
@@ -2014,6 +2033,7 @@ impl<'a> Build<'a> {
                 predicate: t.predicate,
                 members: Vec::new(),
                 annotations: std::mem::take(&mut self.member_anns),
+                measure: None,
                 line,
             },
         );
@@ -2331,6 +2351,27 @@ impl<'a> Build<'a> {
         params
     }
 
+    /// The body of the function named at `at`, whose declaration starts at
+    /// `start`: the empty block where the run skimmed it, its range of `skips`
+    /// recorded in `bodies`.
+    fn skimmable_block(
+        &mut self,
+        at: (usize, usize),
+        start: (usize, usize),
+        skips: &[std::ops::Range<usize>],
+        bodies: &mut Vec<SkimmedBody>,
+    ) -> Block {
+        let Event::Skipped(k) = self.event() else {
+            return self.block();
+        };
+        self.at += 1;
+        bodies.push((at, start, skips[k as usize].clone(), None));
+        Block {
+            id: Id::NEW,
+            stmts: Vec::new(),
+        }
+    }
+
     /// `fn name<...>(params) -> Ret { body }`, of `impl owner { .. }` where
     /// `owner` is given with its home key, which names the function
     /// ([`owned_name`]). With `skipped`, the recognizer skimmed the body.
@@ -2358,17 +2399,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
-        let body = match self.event() {
-            Event::Skipped(k) => {
-                self.at += 1;
-                bodies.push(((line, col), start, skips[k as usize].clone(), None));
-                Block {
-                    id: Id::NEW,
-                    stmts: Vec::new(),
-                }
-            }
-            _ => self.block(),
-        };
+        let body = self.skimmable_block((line, col), start, skips, bodies);
         self.consts.truncate(mark);
         Function {
             name,

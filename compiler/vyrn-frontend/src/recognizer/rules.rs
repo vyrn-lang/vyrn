@@ -34,6 +34,7 @@ pub enum Hook {
     Recv,
     RCap,
     IMethod,
+    IProto,
     PName,
     MName,
     PMethod,
@@ -1682,7 +1683,7 @@ impl Recognizer<'_> {
                 ({
                     let p0 = me.save();
                     ((matches!(me.peek(), Tok::Ident(_)) && matches!(me.ahead(1), Tok::For))
-                        && ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_proto = Capture { from, to: me.cur };
+                        && ({ let from = me.cur; (me._i_proto()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_proto = Capture { from, to: me.cur };
                         (me.eat(&Tok::For) || (me.committed(p0) && me.expected("For")?))
                         && ({ let from = me.cur; (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_ty = Capture { from, to: me.cur };
                         (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
@@ -1702,6 +1703,17 @@ impl Recognizer<'_> {
             ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
             || { me.back(p0); false }
         });
+        Ok(hit)
+    }
+
+    fn _i_proto(&mut self) -> R {
+        let me = self;
+        let open = me.mark();
+        let start = me.cur;
+        let hit = me._ident()?;
+        if hit {
+            me.closed(Hook::IProto, open, start)?;
+        }
         Ok(hit)
     }
 
@@ -1821,7 +1833,7 @@ impl Recognizer<'_> {
             || ({
                 let p0 = me.save();
                 (me._i_sig()?
-                    && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
+                    && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?)))
                 || { me.back(p0); false }
             });
         if hit {
