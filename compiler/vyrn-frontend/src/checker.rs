@@ -8311,7 +8311,7 @@ struct FenceCx<'p> {
     extern_refusals: HashMap<&'p str, String>,
     globals: HashSet<String>,
     through: &'p HashSet<NodeId>,
-    impls_called: HashMap<&'p str, Vec<String>>,
+    impls_called: HashMap<&'p str, Vec<Name>>,
 }
 
 impl<'p> FenceCx<'p> {
@@ -8320,9 +8320,9 @@ impl<'p> FenceCx<'p> {
         through: &'p HashSet<NodeId>,
         dispatched: impl Iterator<Item = &'p (String, String)>,
     ) -> Self {
-        let mut impls_called: HashMap<&str, Vec<String>> = HashMap::new();
+        let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
-            impls_called.entry(from).or_default().push(to.clone());
+            impls_called.entry(from).or_default().push(to.into());
         }
         FenceCx {
             extern_refusals: (program.functions.iter().chain(program.intrinsics()))
@@ -8343,7 +8343,7 @@ impl<'p> FenceCx<'p> {
     /// The fence's row of `f`, whose body is `body`. Its calls are sorted, so
     /// the reason and the chain a sentence prints do not hang on hash order.
     fn row(&self, f: &Function, body: &Block) -> Fenced {
-        let mut calls: Vec<String> = fn_calls(body, self.through).into_iter().collect();
+        let mut calls: Vec<Name> = fn_calls(body, self.through).into_iter().collect();
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
@@ -8371,7 +8371,7 @@ pub struct Fenced {
     /// The sentence's reason, from the first impure call in `calls` order or a
     /// read or write of module state.
     pub impure: Option<String>,
-    pub calls: Vec<String>,
+    pub calls: Vec<Name>,
 }
 
 /// One source of a stored function value: a named function or a lambda
@@ -8639,7 +8639,7 @@ crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 /// Collects the names a call or a `try`-construct reaches, except each call
 /// node in `.1`. A call inside a lambda counts for the enclosing function, its
 /// monomorphization site.
-struct Calls<'a>(&'a mut HashSet<String>, &'a HashSet<NodeId>);
+struct Calls<'a>(&'a mut HashSet<Name>, &'a HashSet<NodeId>);
 
 impl BodyVisit<'_> for Calls<'_> {
     const SCOPED: bool = false;
@@ -8648,7 +8648,7 @@ impl BodyVisit<'_> for Calls<'_> {
         match e {
             Expr::Call { .. } if self.1.contains(&e.id()) => {}
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } => {
-                self.0.insert(name.clone());
+                self.0.insert(name.into());
             }
             _ => {}
         }
@@ -8660,7 +8660,7 @@ impl BodyVisit<'_> for Calls<'_> {
 /// check's [`StoredFnEffects::through`]: a call the checker resolved through
 /// a binding reaches no function. An empty `through` counts every call by its
 /// name.
-pub fn fn_calls(b: &Block, through: &HashSet<NodeId>) -> HashSet<String> {
+pub fn fn_calls(b: &Block, through: &HashSet<NodeId>) -> HashSet<Name> {
     let mut out = HashSet::new();
     let mut locals = HashSet::new();
     body_block(b, &mut locals, &mut Calls(&mut out, through));
