@@ -6,3 +6,12 @@
 
 /// A `T`, or an `E` that says why there is none.
 export type Result<T, E> = enum { Err(E), Ok(T) }
+
+/// `r?` reads the value `Ok` holds, or returns `Err` with the same error from
+/// a function whose result fails with an `E`.
+impl<T, E> Fallible for Result<T, E> {
+    intrinsic fn isSuccess(self) -> Bool
+    intrinsic fn success(self) -> T
+    intrinsic fn failure(self) -> E
+    intrinsic fn fail(f: consume E) -> Result<T, E>
+}

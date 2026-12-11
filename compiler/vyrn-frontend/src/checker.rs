@@ -5305,11 +5305,10 @@ impl<'a> Checker<'a> {
         Ok(Type::App(Head::Decl(name.to_string()), args))
     }
 
-    /// Checks `expr?` and returns the payload type. `expr` is an `Option`, a
-    /// `Result` or a `Fallible` type, and the function returns one
-    /// that can take the failure. `Option` and `Result` do not route through
-    /// `Fallible`: `?` on a `Result` must check the error type, which the
-    /// protocol cannot state, and they lower to an inline tag test.
+    /// Checks `expr?` and returns the payload type. `expr`'s type implements
+    /// `Fallible`, and so does the function's result, with a `Failure` the
+    /// operand's is assignable to. An impl in std is intrinsic: the sum's tag 1
+    /// succeeds with its payload and tag 0 fails with its payload, or `Unit`.
     fn check_try(
         &self,
         expr: &Expr,
@@ -5319,45 +5318,57 @@ impl<'a> Checker<'a> {
     ) -> Result<Type, Diagnostic> {
         let ety = self.expr(expr, scope, None, fn_ret)?;
         let ret = fn_ret.ok_or_else(|| cerr!(line, TryOutsideFn))?;
-        // Order is the rule: the built-in sums first, then `Fallible`, because
-        // all of them are variant lists.
-        if let Some(t) = crate::types::option_payload(&ety) {
-            return match crate::types::option_payload(ret) {
-                Some(_) => Ok(t.clone()),
-                None => Err(cerr!(line, TryOptionReturn, ret)),
-            };
+        let failure = self
+            .failure_of(&ety)
+            .ok_or_else(|| cerr!(line, TryOperand, other = ety))?;
+        let rf = self
+            .failure_of(ret)
+            .ok_or_else(|| cerr!(line, TryReturn, ret))?;
+        if !self.assignable(&failure, &rf) {
+            return Err(cerr!(line, TryFailureMismatch, failure, ret, rf));
         }
-        if let Some((t, e)) = crate::types::result_payloads(&ety) {
-            return match crate::types::result_payloads(ret) {
-                Some((_, re)) if self.assignable(e, re) => Ok(t.clone()),
-                Some((_, re)) => Err(cerr!(line, TryErrorMismatch, e, re)),
-                None => Err(cerr!(line, TryResultReturn, ret)),
-            };
+        let fallible = Role::Fallible;
+        // A `Unit` has no value to hand to `fail`, so only a result whose
+        // failing variant carries nothing takes it.
+        let fails_bare = matches!(ret, Type::Enum(vs)
+            if crate::prelude::built_in(fallible.name(), ret) && vs[0].payload.is_empty());
+        if failure == Type::Unit && !fails_bare {
+            return Err(cerr!(line, TryUnitFailure, ret));
         }
-        match &ety {
-            other => {
-                let fallible = Role::Fallible.name();
-                let key = crate::types::type_key(other).filter(|k| self.implements(fallible, k));
-                let Some(key) = key else {
-                    return Err(cerr!(line, TryOperand, other));
-                };
-                // Propagation copies the whole value, so the types must match.
-                if !self.assignable(other, ret) {
-                    return Err(cerr!(line, TryFallibleReturn, other, ret));
-                }
-                // `Output` is the type of the `success` call the backends emit,
-                // so a generic impl solves through the ordinary call path.
-                self.call_declared(
-                    &crate::types::impl_method_name(fallible, &key, Role::Fallible.member(1)),
-                    (std::slice::from_ref(expr), false),
-                    &[],
-                    line,
-                    scope,
-                    None,
-                    fn_ret,
-                )
+        if let Type::Enum(vs) = &ety {
+            if crate::prelude::built_in(fallible.name(), &ety) {
+                return Ok(vs[1].payload.first().cloned().unwrap_or(Type::Unit));
             }
         }
+        // `Output` is the type of the `success` call the backends emit, so a
+        // generic impl solves through the ordinary call path.
+        let key = crate::types::type_key(&ety).expect("failure_of found an impl by its key");
+        self.call_declared(
+            &crate::types::impl_method_name(fallible.name(), &key, fallible.member(1)),
+            (std::slice::from_ref(expr), false),
+            &[],
+            line,
+            scope,
+            None,
+            fn_ret,
+        )
+    }
+
+    /// The `Failure` of `ty`'s `Fallible` impl: the parameter of its `fail`,
+    /// solved where `fail` returns `ty`. `None` where `ty` implements none.
+    fn failure_of(&self, ty: &Type) -> Option<Type> {
+        let fallible = Role::Fallible;
+        if let Type::Enum(vs) = ty {
+            if crate::prelude::built_in(fallible.name(), ty) {
+                return Some(vs[0].payload.first().cloned().unwrap_or(Type::Unit));
+            }
+        }
+        let key = crate::types::type_key(ty).filter(|k| self.implements(fallible.name(), k))?;
+        let fail = crate::types::impl_method_name(fallible.name(), &key, fallible.member(3));
+        let f = &self.functions[self.resolve_fn(&fail)?.index()];
+        let mut solved = HashMap::new();
+        crate::types::solve_param(&f.ret, ty, &mut solved);
+        Some(crate::types::substitute(&f.params.first()?.ty, &solved))
     }
 
     /// Checks a `match` over a sum type (an `Option`, a `Result` or an enum).

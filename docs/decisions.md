@@ -112,7 +112,7 @@ pull request.
 - A shift by the bit width or more, or by a negative amount, traps, and is a compile error when the amount is constant. C's undefined behaviour and x86's masking are both rejected.
 - `%` is truncated remainder on integers only. `a % 0` traps; `INT_MIN % -1` is 0.
 - `??` is handle-or-default on `Option` and `Result`, desugared to `match`. It binds tighter than comparison and is right-associative.
-- `?` propagates the whole failure unchanged; it never converts error types. On a user type it goes through `Fallible`'s `isSuccess` and `success`, never through variant order.
+- `?` reads its operand through the operand type's `Fallible` impl and returns the failure through the `fail` of the function result's impl. The two `Failure` types agree, so `?` never converts an error. `std/option` and `std/result` implement `Fallible` with intrinsic members: tag 1 succeeds and tag 0 fails with its payload or `Unit`, as `prelude::built_in` states; no rule of `?` names either type (decided 2026-12-11 by the lead, BREAKING: a user impl writes `type Failure`, `failure` and `fail`).
 - `a[i]` traps out of bounds rather than returning a `Result`. An operator in a hot path does not return its failure.
 - `panic(msg)` has type `Never`, prints `error: msg (file:line)` for the line where it is written, and exits 1. Only user code panics; std returns `Result`.
 - No `==` on a `Map`.

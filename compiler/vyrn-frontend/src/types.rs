@@ -136,6 +136,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
+        Type::Enum(vs) => return crate::sums::of_variants(vs).map(|s| s.name),
         Type::IntN { bits, signed } => match (bits, signed) {
             (8, true) => "Int8",
             (16, true) => "Int16",

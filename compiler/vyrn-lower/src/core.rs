@@ -7492,14 +7492,9 @@ impl<'a> Builder<'a> {
                 let (sv, consuming) = self.scrutinee(expr, tid, None, out)?;
                 let owns = self.owns_boxes(expr, consuming);
                 let decls = self.proto.types();
-                // A declared `Fallible` enum asks its impl. `Option`
-                // and `Result` resolve to variant lists too, so they are
-                // excluded by name.
+                // An intrinsic impl tests the tag; any other asks its own.
                 let r = vyrn_frontend::types::resolve(&ity, &decls);
-                if matches!(r, Type::Enum(_))
-                    && vyrn_frontend::types::option_payload(&r).is_none()
-                    && vyrn_frontend::types::result_payloads(&r).is_none()
-                {
+                if !prelude::built_in(Role::Fallible.name(), &r) {
                     return self.fallible_try(ity, sv, owns, res, tid, out);
                 }
                 // Failure: the exit's drops, then the propagated value leaves.
@@ -7520,33 +7515,9 @@ impl<'a> Builder<'a> {
                     &mut fail,
                 )?;
                 self.leave_try(tid, &mut fail)?;
-                // An `Option` fails with `None` of the frame's result; a
-                // `Result` with its error binder taken into `Err`.
-                let value = match (fb.first(), self.frame.ret.clone()) {
-                    (Some(n), Some(rt)) => {
-                        let t = self.temp(rt.clone(), *line);
-                        fail.push(St::Let(
-                            t,
-                            Rhs::Call {
-                                callee: vyrn_frontend::sums::result().failure().into(),
-                                args: vec![(Arg::Val(Val::Name(*n)), Capability::Consume)],
-                                write_back: false,
-                                kind: Callee::Ctor,
-                                ret: Some(rt),
-                                solved: Vec::new(),
-                                targets: Vec::new(),
-                                awaits: None,
-                            },
-                        ));
-                        Some(Val::Name(t))
-                    }
-                    (Some(n), None) => Some(Val::Name(*n)),
-                    (None, Some(rt)) => {
-                        let none = vyrn_frontend::sums::option().failure();
-                        Some(self.nullary(none, rt, *line, &mut fail)?)
-                    }
-                    (None, None) => None,
-                };
+                let failure =
+                    (fb.first()).map(|n| (Val::Name(*n), self.body.names[n.index()].ty.clone()));
+                let value = self.fail_value(failure, *line, &mut fail)?;
                 fail.push(St::Return {
                     value,
                     site: tid,
@@ -7622,10 +7593,79 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `?` on a declared `Fallible` type: the failing path returns
-    /// the whole value; the succeeding path hands it to the impl's `success`,
-    /// which reads it and answers a value of its own, then releases it. Each
-    /// arm accounts for the value exactly once.
+    /// The frame's result that `?` returns for the failure `failure`, with its
+    /// type; `None` is a failure of `Unit`. An intrinsic impl builds the tag-0
+    /// variant, which carries the failure where it has a payload; any other
+    /// impl's `fail` takes it.
+    fn fail_value(
+        &mut self,
+        failure: Option<(Val, Type)>,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Option<Val>, Gap> {
+        let Some(rt) = self.frame.ret.clone() else {
+            return Ok(failure.map(|(v, _)| v));
+        };
+        let (v, fty) = failure.unwrap_or((Val::Lit(Lit::Opaque(Opaque::Unbound)), Type::Unit));
+        let decls = self.proto.types();
+        let r = vyrn_frontend::types::resolve(&rt, &decls);
+        let fallible = Role::Fallible;
+        let built_in = prelude::built_in(fallible.name(), &r);
+        if let (true, Type::Enum(vs)) = (built_in, &r) {
+            let ctor = vs[0].name.clone();
+            return match vs[0].payload.is_empty() {
+                true => Ok(Some(self.nullary(&ctor, rt, line, out)?)),
+                false => {
+                    let t = self.temp(rt.clone(), line);
+                    out.push(St::Let(
+                        t,
+                        Rhs::Call {
+                            callee: ctor,
+                            args: vec![(Arg::Val(v), Capability::Consume)],
+                            write_back: false,
+                            kind: Callee::Ctor,
+                            ret: Some(rt),
+                            solved: Vec::new(),
+                            targets: Vec::new(),
+                            awaits: None,
+                        },
+                    ));
+                    Ok(Some(Val::Name(t)))
+                }
+            };
+        }
+        let Some(key) = vyrn_frontend::types::type_key(&rt) else {
+            return gap("a `?` into a result with no impl key", line);
+        };
+        let fail =
+            vyrn_frontend::types::impl_method_name(fallible.name(), &key, fallible.member(3));
+        let Some(id) = self.fn_id(&fail) else {
+            return gap(
+                "a `?` into a result with no `fail` to take its failure",
+                line,
+            );
+        };
+        let t = self.temp(rt.clone(), line);
+        out.push(St::Let(
+            t,
+            Rhs::Call {
+                solved: (self.impl_args(&fail, [Some(Cow::Owned(fty))], Some(&rt)))
+                    .unwrap_or_default(),
+                callee: fail,
+                args: vec![(Arg::Val(v), Capability::Consume)],
+                write_back: false,
+                kind: Callee::Fn(id),
+                ret: Some(rt),
+                targets: Vec::new(),
+                awaits: None,
+            },
+        ));
+        Ok(Some(Val::Name(t)))
+    }
+
+    /// `?` on a type whose `Fallible` impl is declared: the impl's `isSuccess`
+    /// chooses the arm, `success` or `failure` reads the operand, and each arm
+    /// then releases it, so each accounts for the value exactly once.
     fn fallible_try(
         &mut self,
         ity: Type,
@@ -7674,10 +7714,42 @@ impl<'a> Builder<'a> {
             failed,
             Rhs::Prim(Op::Un(UnOp::Not), vec![Val::Name(held)], Some(Type::Bool)),
         ));
+        // The failing arm reads the failure out, releases the operand as the
+        // succeeding arm does, and returns the failure in the frame's result.
         let mut fail = Vec::new();
+        let (failure_name, failure_id) = (method(2), self.fn_id(&method(2)));
+        let Some(failure_id) = failure_id else {
+            return gap("a `?` on a type with no `Fallible` impl", line);
+        };
+        let failure_ty = self.declared(&failure_name).map(|(_, g)| {
+            let solved = crate::member_args(g, [Some(Cow::Borrowed(&ity))], None);
+            vyrn_frontend::types::substitute(&g.ret, &solved)
+        });
+        let failure_ty = failure_ty.unwrap_or(Type::Unit);
+        let f = self.temp(failure_ty.clone(), line);
+        fail.push(St::Let(
+            f,
+            Rhs::Call {
+                solved: (self.impl_args(&failure_name, [Some(Cow::Borrowed(&ity))], None))
+                    .unwrap_or_default(),
+                callee: failure_name,
+                args: vec![(Arg::Val(sv.clone()), Capability::Read)],
+                write_back: false,
+                kind: Callee::Fn(failure_id),
+                ret: Some(failure_ty.clone()),
+                targets: Vec::new(),
+                awaits: None,
+            },
+        ));
+        if let Val::Name(n) = sv {
+            if owns && self.body.names[n.index()].releases {
+                fail.push(St::Drop(n, Site::None, 0, None));
+            }
+        }
         self.leave_try(tid, &mut fail)?;
+        let value = self.fail_value(Some((Val::Name(f), failure_ty)), line, &mut fail)?;
         fail.push(St::Return {
-            value: Some(sv.clone()),
+            value,
             site: tid,
             is_try: true,
             line,

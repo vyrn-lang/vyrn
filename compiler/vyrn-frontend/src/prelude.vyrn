@@ -286,11 +286,11 @@ type CodeRun = {
 // canonical field bytes itself, without calling the impl, and compares keys
 // field-wise, never padding.
 //
-// `Fallible` is what `?` resolves through for a type that is neither `Option`
-// nor `Result`. `x?` returns the whole value it was given into a function of
-// the same type, so the protocol answers only which side a value is on and how
-// to read the success payload. `?` calls `success` only after `isSuccess`
-// answered true.
+// `Fallible` is what `?` resolves through. `x?` reads the success payload, or
+// returns the failure into the function's own result type, which implements
+// `Fallible` with the same `Failure`: `fail` builds it. `?` calls `success`
+// only after `isSuccess` answered true, and `failure` only after it answered
+// false.
 protocol Owned {
     fn release(consume self)
 }
@@ -309,8 +309,11 @@ protocol Hashable {
 
 protocol Fallible {
     type Output
+    type Failure
     fn isSuccess(self) -> Bool
     fn success(self) -> Output
+    fn failure(self) -> Failure
+    fn fail(f: consume Failure) -> Self
 }
 
 protocol Copy {

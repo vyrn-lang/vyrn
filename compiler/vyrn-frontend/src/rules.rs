@@ -552,21 +552,16 @@ rules! {
         value determines it, so annotate the binding (e.g. `let x: {name}<{shape}> = \
         {name} {{ .. }}`)";
     TryOutsideFn {} "`?` can only be used inside a function";
-    TryOptionReturn { ret }
-        "`?` on an Option requires the function to return Option, \
-        but it returns {ret}";
-    TryErrorMismatch { e, re }
-        "`?` propagates error {e}, but the function returns \
-        Result<_, {re}>";
-    TryResultReturn { ret }
-        "`?` on a Result requires the function to return Result, \
-        but it returns {ret}";
-    TryOperand { other }
-        "`?` needs an Option, a Result, or a type that implements \
-        `Fallible`, found {other}";
-    TryFallibleReturn { other, ret }
-        "`?` propagates the whole {other}, but the function \
-        returns {ret}";
+    TryReturn { ret }
+        "`?` needs the function to return a type that implements \
+        `Fallible`, but it returns {ret}";
+    TryFailureMismatch { failure, ret, rf }
+        "`?` propagates the failure {failure}, but the function returns \
+        {ret}, whose failure is {rf}";
+    TryOperand { other } "`?` needs a type that implements `Fallible`, found {other}";
+    TryUnitFailure { ret }
+        "`?` propagates a failure of `Unit`, which has no value to hand on, but \
+        the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
         "`{form}` scrutinee must be an Option, Result, or enum, found {sty}";
     BlockArmAsValue {}
