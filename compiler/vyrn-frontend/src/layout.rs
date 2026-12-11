@@ -152,6 +152,15 @@ fn fits(bytes: u128, what: &str) -> Result<u32, String> {
 /// The shape of a Vyrn type: the one match from a type to a memory layout.
 /// `ty` is resolved here but not substituted; a caller inside a monomorphized
 /// body substitutes first.
+/// Spike switch: lay a `String` out as `Array<UInt8>`'s three-word header.
+pub static STR_BYTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn str_bytes() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    STR_BYTES.load(std::sync::atomic::Ordering::Relaxed)
+        || *ENV.get_or_init(|| std::env::var_os("VYRN_SPIKE_STRBYTES").is_some())
+}
+
 pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
@@ -172,6 +181,8 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => leaf(Leaf::V128),
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
+        // Spike: a String laid out as `Array<UInt8>`'s header.
+        Type::Str if str_bytes() => header(layouts::array::PARTS, Shape::Void),
         Type::Str | Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
             leaf(Leaf::Ptr)
         }
