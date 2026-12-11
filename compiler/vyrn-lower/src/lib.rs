@@ -588,7 +588,18 @@ impl<'a, 'r> Walk<'a, 'r> {
             CallForm::Static(f) => return self.static_call(e, f, name, args),
             CallForm::Plain => return,
         };
-        // Only a generic impl member has an instance to follow.
+        // The core build follows a call on a type parameter; only one on
+        // `F<A>` waits for the walk, and only a generic impl member has an
+        // instance to follow.
+        let written = args
+            .first()
+            .and_then(|r| self.recorded.node_types.get(&r.id()));
+        if !matches!(
+            written,
+            Some(Type::App(vyrn_frontend::ast::Head::Param(_), _))
+        ) {
+            return;
+        }
         let generic = |m: &Function| m.name == name && !m.type_params.is_empty();
         if !(self.impls.iter()).any(|i| i.methods.iter().any(generic)) {
             return;

@@ -8011,10 +8011,7 @@ impl<'a> Builder<'a> {
             (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
             _ => Vec::new(),
         };
-        let param_tys: Vec<Type> = match (callee_fn, dest) {
-            (Some(id), _) => (self.program.functions[id.index()].params.iter())
-                .map(|p| p.ty.clone())
-                .collect(),
+        let payload: Vec<Type> = match (callee_fn, dest) {
             (None, Some(dest)) if kind == Callee::Ctor => {
                 let dest = self.ty_of(dest).ok();
                 let decls = self.proto.types();
@@ -8030,6 +8027,12 @@ impl<'a> Builder<'a> {
                 .unwrap_or_default()
             }
             _ => Vec::new(),
+        };
+        let program = self.program;
+        let params = callee_fn.map(|id| &program.functions[id.index()].params);
+        let param_ty = |k: usize| match params {
+            Some(ps) => ps.get(k).map(|p| &p.ty),
+            None => payload.get(k),
         };
         let mut targets = Vec::new();
         // A lambda target's captures and a stored value follow the call's own
@@ -8070,7 +8073,7 @@ impl<'a> Builder<'a> {
                 vs.push((Arg::Place(at.0), *cap));
                 continue;
             }
-            let proven = param_tys.get(k).and_then(|to| self.proven_crossing(a, to));
+            let proven = param_ty(k).and_then(|to| self.proven_crossing(a, to));
             let v = if let Some(to) = proven {
                 // A proven crossing is the constructor row, so no reader
                 // checks it again.
@@ -8091,7 +8094,7 @@ impl<'a> Builder<'a> {
                     self.take_place(a, out)?
                 } else {
                     let v = self.val(a, out)?;
-                    match param_tys.get(k) {
+                    match param_ty(k) {
                         Some(t) => self.fit(v, Some(t), line, out)?,
                         None => {
                             let slot = self.builtin_slot(name, args, k, &v);
