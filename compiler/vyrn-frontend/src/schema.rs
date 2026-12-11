@@ -374,6 +374,7 @@ pub fn synthesize(
             predicate,
             members: Vec::new(),
             annotations: Vec::new(),
+            measure: None,
             line: 1, // line 0 means "parser-injected" and is deduplicated away
         });
         // The `Parent.field` helpers for constrained inline fields and elements.
@@ -661,6 +662,7 @@ fn convert(
                     predicate: pred,
                     members: Vec::new(),
                     annotations: Vec::new(),
+                    measure: None,
                     line: 1,
                 });
                 Type::Named(format!("{name}.item"))
@@ -696,6 +698,7 @@ fn convert(
                         predicate: pred,
                         members: Vec::new(),
                         annotations: Vec::new(),
+                        measure: None,
                         line: 1,
                     });
                     Type::Named(format!("{name}.value"))
@@ -765,6 +768,7 @@ fn convert(
                         predicate: fpred,
                         members: Vec::new(),
                         annotations: Vec::new(),
+                        measure: None,
                         line: 1,
                     });
                     Type::Named(sub_name)
@@ -904,6 +908,7 @@ fn convert_payload_type(
             predicate: ppred,
             members: Vec::new(),
             annotations: Vec::new(),
+            measure: None,
             line: 1,
         });
         Ok(Type::Named(sub_name.to_string()))

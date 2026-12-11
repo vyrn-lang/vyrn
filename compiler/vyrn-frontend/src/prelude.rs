@@ -303,6 +303,12 @@ pub fn compared_by(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
 /// about a container's size reads (`x.length`).
 pub const LENGTH: &str = "length";
 
+/// Whether `part` names a length: [`LENGTH`] or a `String`'s `byteLength`.
+/// A core place and a clause operand carry no type, so the word decides.
+pub fn is_length(part: &str) -> bool {
+    part == LENGTH || part == "byteLength"
+}
+
 impl Role {
     /// The protocol's name: `Show`.
     pub fn name(self) -> &'static str {

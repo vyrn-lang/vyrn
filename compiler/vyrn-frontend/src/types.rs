@@ -108,6 +108,19 @@ pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     }
 }
 
+/// The part `x.length` reads in a clause over a value of `ty`: `length` on a
+/// type `std/builtins` implements `Length` for, the declaration's
+/// [`TypeDecl::measure`] on a user type. `None` where no `Length` answers.
+pub fn length_part<'d>(ty: &Type, decls: &'d dyn Decls) -> Option<&'d str> {
+    let length = crate::prelude::Role::Length;
+    if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
+        if let Some(m) = decls.decl(n).and_then(|d| d.measure.as_deref()) {
+            return Some(m);
+        }
+    }
+    crate::prelude::built_in(length.name(), &resolve(ty, decls)).then_some(length.member(0))
+}
+
 /// The [`home_key`] of a built-in type, without allocating.
 pub fn built_in_key(ty: &Type) -> Option<&'static str> {
     Some(match ty {
@@ -471,12 +484,10 @@ pub fn predicate_equal_lengths(pred: &Expr) -> Vec<(String, String)> {
         return Vec::new();
     };
     let length_of = |e: &Expr| match e {
-        Expr::Field { expr, field, .. } if field == "length" || field == "byteLength" => {
-            match &**expr {
-                Expr::Var { name, .. } => Some(name.clone()),
-                _ => None,
-            }
-        }
+        Expr::Field { expr, field, .. } if crate::prelude::is_length(field) => match &**expr {
+            Expr::Var { name, .. } => Some(name.clone()),
+            _ => None,
+        },
         _ => None,
     };
     match op {

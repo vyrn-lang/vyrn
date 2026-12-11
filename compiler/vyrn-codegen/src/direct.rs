@@ -13542,7 +13542,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
             }
             if let Some(walk) =
-                core_header(&self.core_w, base).filter(|_| f == "length" || f == "byteLength")
+                core_header(&self.core_w, base).filter(|_| vyrn_frontend::prelude::is_length(f))
             {
                 b.ins(&Instruction::LocalGet(walk.len));
                 return Ok(Type::Int);

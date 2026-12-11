@@ -8841,7 +8841,7 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
     fn place(p: &mut Place, rebase: Option<(&Place, Name)>, out: &mut Vec<Place>) {
         let header = match p {
             Place::Elem(b, _) => Some(b),
-            Place::Field(b, f) if f == prelude::LENGTH || f == "byteLength" => Some(b),
+            Place::Field(b, f) if prelude::is_length(f) => Some(b),
             _ => None,
         };
         if let Some(b) = header.filter(|b| fixed(b)) {

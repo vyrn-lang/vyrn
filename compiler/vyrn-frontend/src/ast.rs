@@ -785,6 +785,11 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    /// The part of a value that `x.length` reads in a clause: the one its
+    /// `impl Length` member's result clause states the length equals, so
+    /// `where value == self.data.length` gives `data.length`. `None` without
+    /// such a clause. Only [`crate::ctor::measures`] sets it.
+    pub measure: Option<String>,
     pub line: usize,
 }
 

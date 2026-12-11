@@ -168,6 +168,7 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
         predicate,
         members,
         annotations: Vec::new(),
+        measure: None,
         line: 0,
     }
 }
@@ -434,8 +435,56 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     fill_defaults(program);
     let refused = erase_values(program);
     name_unions(program);
+    measures(program);
     let refusal = |(line, r)| crate::diagnostics::Diagnostic::refusal(line, 0, "check", r);
     refused.into_iter().map(refusal).collect()
+}
+
+/// Sets [`TypeDecl::measure`] on each type whose `impl Length` member states
+/// `where value == self.part`.
+pub fn measures(program: &mut Program) {
+    let length = crate::prelude::Role::Length;
+    let parts: HashMap<String, String> = (program.impls.iter())
+        .filter(|b| b.protocol == length.name())
+        .filter_map(|b| {
+            let m = b.methods.iter().find(|m| m.name == length.member(0))?;
+            Some((
+                crate::types::type_key(&b.ty)?,
+                self_part(m.ret_clause.as_ref()?)?,
+            ))
+        })
+        .collect();
+    for d in program.type_decls.iter_mut() {
+        if let Some(p) = parts.get(&d.name) {
+            d.measure = Some(p.clone());
+        }
+    }
+}
+
+/// The field path `p` of `value == self.p`, either side first.
+fn self_part(clause: &Expr) -> Option<String> {
+    fn path(e: &Expr) -> Option<String> {
+        let Expr::Field { expr, field, .. } = e else {
+            return None;
+        };
+        match &**expr {
+            Expr::Var { name, .. } if name == "self" => Some(field.clone()),
+            inner => Some(format!("{}.{field}", path(inner)?)),
+        }
+    }
+    let Expr::Binary {
+        op: BinOp::Eq,
+        lhs,
+        rhs,
+        ..
+    } = clause
+    else {
+        return None;
+    };
+    match (&**lhs, &**rhs) {
+        (Expr::Var { name, .. }, e) | (e, Expr::Var { name, .. }) if name == "value" => path(e),
+        _ => None,
+    }
 }
 
 /// Whether `d` takes a value parameter: whether its applications are value
@@ -585,11 +634,12 @@ fn value_site(
             return Err(rule!(ValueArgNotRead, name = path[0], ty));
         };
         let part = |t: Option<Type>, seg: &&str| {
-            let fields = crate::types::record_fields(t.as_ref()?, decls);
-            match fields {
-                Some(fs) => fs.iter().find(|f| f.name == *seg).map(|f| f.ty.clone()),
-                None => (*seg == "length").then_some(Type::Int),
+            let t = t?;
+            if *seg == crate::prelude::LENGTH && crate::types::length_part(&t, decls).is_some() {
+                return Some(Type::Int);
             }
+            let fs = crate::types::record_fields(&t, decls)?;
+            fs.iter().find(|f| f.name == *seg).map(|f| f.ty.clone())
         };
         // A part the type does not have is the clause's to refuse.
         if let Some(aty) = path[1..].iter().fold(Some(p.ty.clone()), part) {

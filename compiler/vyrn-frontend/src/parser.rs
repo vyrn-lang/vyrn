@@ -1879,6 +1879,7 @@ impl<'a> Build<'a> {
                     predicate: Some(pred),
                     members: Vec::new(),
                     annotations: Vec::new(),
+                    measure: None,
                     line,
                 });
             }
@@ -1897,6 +1898,7 @@ impl<'a> Build<'a> {
                 predicate: t.predicate,
                 members: Vec::new(),
                 annotations: std::mem::take(&mut self.member_anns),
+                measure: None,
                 line,
             },
         );

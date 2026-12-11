@@ -185,8 +185,7 @@ impl BodyVisit<'_> for Whole {
     fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
         match e {
             Expr::Field { expr, field, .. }
-                if matches!(&**expr, Expr::Var { .. })
-                    && (field == "length" || field == "byteLength") =>
+                if matches!(&**expr, Expr::Var { .. }) && crate::prelude::is_length(field) =>
             {
                 false
             }
