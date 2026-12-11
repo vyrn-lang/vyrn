@@ -710,8 +710,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r107_a_fork_of_a_call_that_answers_a_task.vyrn",
-            "a task's result holds no task",
-            "`fork` cannot start a call that answers `Task<Int64>`, which holds a task",
+            "a task's result holds no scoped value",
+            "`fork` cannot start a call that answers `Task<Int64>`, which holds a `Scoped` value",
             Kernel::Elsewhere,
         ),
         row(

@@ -1,0 +1,2 @@
+a_fork_of_a_call_that_answers_a_stream_is_refused.vyrn:11:29: `fork` cannot start a call that answers `Stream<Int64>`, which holds a `Scoped` value
+  fix: discharge the scoped value inside the call, and return what it gave

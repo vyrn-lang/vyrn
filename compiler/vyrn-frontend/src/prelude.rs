@@ -302,6 +302,7 @@ pub fn by_entry(ty: &Type) -> bool {
 pub enum Role {
     Owned,
     MustUse,
+    Scoped,
     Show,
     Hashable,
     Fallible,
@@ -320,8 +321,8 @@ pub enum Role {
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
-/// fact, an operator, a literal. `MustUse` and `Num` have no members, and a
-/// program reaches `Bytes`'s members by name.
+/// fact, an operator, a literal. `MustUse`, `Scoped` and `Num` have no
+/// members, and a program reaches `Bytes`'s members by name.
 const UNSPELLED: [Role; 13] = [
     Role::Owned,
     Role::Show,
@@ -2378,7 +2379,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_twenty_two_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_twenty_three_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2419,6 +2420,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             [
                 "Owned",
                 "MustUse",
+                "Scoped",
                 "Show",
                 "Hashable",
                 "Fallible",
@@ -2547,8 +2549,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         use Role::*;
         let roles = [
-            Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num, Concat, FromString, Bytes,
+            Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
+            Length, Eq, Ord, Num, Concat, FromString, Bytes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
