@@ -437,3 +437,74 @@ fn nat_literals_compute() {
     assert_eq!(t.by_rfl("big", lhs, sum), Ok(()));
     assert!(t.by_rfl("bigWrong", lhs, wrong).is_err());
 }
+
+/// `slow n x` recurses on `n` one step at a time, so unfolding it on a large
+/// literal never ends. Compared with `inst.1 n x`, where `inst := S.mk slow`,
+/// the kernel reduces the projection first, as Lean does, and never unfolds
+/// `slow`.
+#[test]
+fn a_projection_reduces_before_the_other_side_unfolds() {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut t = T::new();
+        t.nat_eq();
+        let nat = t.c("Nat", &[]);
+        let nat2 = {
+            let inner = t.pi(nat, nat);
+            t.pi(nat, inner)
+        };
+        let one = t.env.store.succ(t.env.store.zero());
+        let rec = t.c("Nat.rec", &[one]);
+        let motive = t.lam(nat, nat);
+        let step = {
+            let ih = t.b(0);
+            let inner = t.lam(nat, ih);
+            t.lam(nat, inner)
+        };
+        let body = {
+            let (n, x) = (t.b(1), t.b(0));
+            t.app(rec, &[motive, x, step, n])
+        };
+        let value = {
+            let inner = t.lam(nat, body);
+            t.lam(nat, inner)
+        };
+        let def = |t: &mut T, name: &str, ty, value| {
+            let name = t.n(name);
+            t.env.add(Decl::Def {
+                name,
+                params: vec![],
+                ty,
+                value,
+                hint: Hint::Regular(1),
+            })
+        };
+        def(&mut t, "slow", nat2, value).unwrap();
+        let s = t.c("S", &[]);
+        let mk_ty = t.pi(nat2, s);
+        let ty1 = t.sort(1);
+        let d = Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType {
+                name: t.n("S"),
+                ty: ty1,
+                ctors: vec![(t.n("S.mk"), mk_ty)],
+            }],
+        };
+        t.env.add(Decl::Inductive(d)).unwrap();
+        let (mk, slow) = (t.c("S.mk", &[]), t.c("slow", &[]));
+        let inst_value = t.app(mk, &[slow]);
+        def(&mut t, "inst", s, inst_value).unwrap();
+        let big = t.env.store.nat_lit(1u64.wrapping_shl(40).into());
+        let zero = t.c("Nat.zero", &[]);
+        let lhs = t.app(slow, &[big, zero]);
+        let inst = t.c("inst", &[]);
+        let s_name = t.n("S");
+        let field = t.env.store.mk(vyrn_logic::Expr::Proj(s_name, 0, inst));
+        let rhs = t.app(field, &[big, zero]);
+        done.send(t.by_rfl("viaProjection", rhs, lhs)).unwrap();
+    });
+    let r = wait.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(r, Ok(Ok(())));
+}
