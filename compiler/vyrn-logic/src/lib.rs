@@ -29,7 +29,8 @@
 //!
 //! # Entry points
 //!
-//! `Env::add` checks a declaration and adds it, or adds nothing.
+//! `Env::add` checks a declaration and adds it. `export::check` reads Lean's
+//! NDJSON export format and adds each declaration it holds.
 //!
 //! # Trusted beyond the rules
 //!
@@ -39,6 +40,7 @@
 //! `Nat.pow` and `Nat.log2` compute what their names say, as Lean's kernel
 //! does; Lean's `Init` defines them so.
 
+pub mod export;
 mod expr;
 mod inductive;
 mod level;

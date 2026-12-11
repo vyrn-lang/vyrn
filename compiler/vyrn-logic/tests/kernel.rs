@@ -1,7 +1,10 @@
 //! One fact per test: each rule of the logic kernel, accepted and refused.
 //! Terms are built by hand with de Bruijn indices; `#0` is the nearest binder.
 
-use vyrn_logic::{Decl, Env, ExprId, Hint, IndType, Inductive, KernelError, Level, LevelId, Name};
+use std::io::BufReader;
+use vyrn_logic::{
+    export, Decl, Env, ExprId, Hint, IndType, Inductive, KernelError, Level, LevelId, Name,
+};
 
 struct T {
     env: Env,
@@ -392,4 +395,45 @@ fn level_order_reads_imax() {
     assert!(s.level_leq(imax_uv, max_uv));
     assert!(!s.level_leq(max_uv, imax_uv));
     assert!(!s.level_leq(su, u));
+}
+
+const NAT_COMM: &str = include_str!("natcomm.ndjson");
+
+#[test]
+fn lean_export_of_nat_add_comm_checks() {
+    let mut env = Env::default();
+    let r = export::check(&mut env, BufReader::new(NAT_COMM.as_bytes())).unwrap();
+    assert_eq!((r.accepted, r.refused.len()), (37, 0));
+}
+
+#[test]
+fn a_wrong_recursor_in_an_export_is_refused() {
+    let at = NAT_COMM.find("\"rhs\":").expect("a recursor rule") + "\"rhs\":".len();
+    let end = at + NAT_COMM[at..].find(|c: char| !c.is_ascii_digit()).unwrap();
+    let tampered = format!("{}0{}", &NAT_COMM[..at], &NAT_COMM[end..]);
+    let mut env = Env::default();
+    let r = export::check(&mut env, BufReader::new(tampered.as_bytes())).unwrap();
+    let (_, e) = &r.refused[0];
+    assert!(matches!(
+        e,
+        KernelError::Inductive {
+            reason: "the export's recursor differs from the kernel's",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn nat_literals_compute() {
+    let mut env = Env::default();
+    export::check(&mut env, BufReader::new(NAT_COMM.as_bytes())).unwrap();
+    let mut t = T::with(env);
+    let add = t.c("Nat.add", &[]);
+    let big = |t: &mut T, s: &str| t.env.store.nat_lit(s.parse().unwrap());
+    let a = big(&mut t, "340282366920938463463374607431768211456");
+    let sum = big(&mut t, "680564733841876926926749214863536422912");
+    let wrong = big(&mut t, "680564733841876926926749214863536422913");
+    let lhs = t.app(add, &[a, a]);
+    assert_eq!(t.by_rfl("big", lhs, sum), Ok(()));
+    assert!(t.by_rfl("bigWrong", lhs, wrong).is_err());
 }
