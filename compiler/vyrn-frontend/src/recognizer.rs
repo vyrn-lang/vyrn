@@ -323,6 +323,9 @@ struct Recognizer<'t> {
     /// The names a type reads as bound here: the type parameters and the associated
     /// types of the declaration running, which a hole inherits.
     scope: Vec<&'t str>,
+    /// The names of `scope` that are constructor parameters, `F` of `F<_>`:
+    /// the only bound names that take type arguments.
+    ctors: Vec<&'t str>,
     /// How many of `scope` are type parameters: the rest are associated types.
     params: usize,
     /// The tokens an `@e` split: they stay split when the `@e` fails, as the first
@@ -378,6 +381,7 @@ impl<'t> Recognizer<'t> {
             skips: Vec::new(),
             answered: Vec::new(),
             scope: scope.to_vec(),
+            ctors: Vec::new(),
             params: scope.len(),
             kept_splits: Vec::new(),
             receiver: Capability::Read,
@@ -619,8 +623,11 @@ impl<'t> Recognizer<'t> {
                 }
             }
             Hook::IBind => self.bind(name(start.at + 1)),
+            Hook::CtorHole => self.ctors.extend(self.scope.last()),
             Hook::TypeName => {
-                if self.scope.contains(&name(start.at)) && self.looking == 0 {
+                let bound = self.scope.contains(&name(start.at));
+                self.flags.scoped = bound && !self.ctors.contains(&name(start.at));
+                if bound && self.looking == 0 {
                     self.events[open] = Event::Bound(start.at);
                 }
             }
@@ -770,6 +777,7 @@ impl<'t> Recognizer<'t> {
     fn close_member(&mut self) {
         let (scope, params) = self.opened;
         self.scope.truncate(scope);
+        self.ctors.retain(|c| self.scope.contains(c));
         self.params = params;
     }
 
@@ -991,6 +999,7 @@ impl<'t> Recognizer<'t> {
             }
             if decl.is_some() {
                 self.scope.clear();
+                self.ctors.clear();
                 self.params = 0;
                 self.projection = false;
             }

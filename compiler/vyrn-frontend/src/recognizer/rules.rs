@@ -27,6 +27,7 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hook {
     TName,
+    CtorHole,
     TypeName,
     IHead,
     IBind,
@@ -74,6 +75,7 @@ pub(super) struct Flags {
     pub(super) collect: bool,
     pub(super) nostruct: bool,
     pub(super) methods: bool,
+    pub(super) scoped: bool,
     pub(super) named: bool,
     pub(super) place: bool,
 }
@@ -708,13 +710,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me._t_name()?
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.eat(&Tok::Lt)
-                    && (me.word("_") || (me.committed(p0) && me.expected("\"_\"")?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            }); true })
+                && ({ let _ = me._ctor_hole()?; true })
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Colon)
@@ -746,6 +742,23 @@ impl Recognizer<'_> {
             }); true }))
             || { me.back(p0); false }
         });
+        Ok(hit)
+    }
+
+    fn _ctor_hole(&mut self) -> R {
+        let me = self;
+        let open = me.mark();
+        let start = me.cur;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::Lt)
+                && (me.word("_") || (me.committed(p0) && me.expected("\"_\"")?))
+                && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
+            || { me.back(p0); false }
+        });
+        if hit {
+            me.closed(Hook::CtorHole, open, start)?;
+        }
         Ok(hit)
     }
 
@@ -2058,13 +2071,16 @@ impl Recognizer<'_> {
             || ({
                 let p0 = me.save();
                 (me._type_name()?
-                    && ({ let _ = ({
-                    let p0 = me.save();
-                    (me.eat(&Tok::Lt)
-                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
-                        && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                    || { me.back(p0); false }
-                }); true }))
+                    && ({ let _ = (
+                    me.flags.scoped
+                    || ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Lt)
+                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                            && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
+                        || { me.back(p0); false }
+                    })
+                ); true }))
                 || { me.back(p0); false }
             });
         Ok(hit)
