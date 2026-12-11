@@ -1415,10 +1415,10 @@ runtime_calls! {
     arr_push = "arrPush" (I32; 2) -> (I32);
     // `SmallArray` `push`: the header, the stride, `N` and the inline slots' offset.
     sa_push = "saPush" (I32, I32, I64, I32) -> (I32);
-    arr_reserve = "arrReserve" (I32, I32, I32, I64) -> ();
-    arr_append = "arrAppend" (I32; 4) -> ();
-    arr_copy_from = "arrCopyFrom" (I32; 4) -> ();
-    arr_clear = "arrClear" (I32; 2) -> ();
+    arr_reserve = "arrReserve" (I32, I32, I64) -> ();
+    arr_append = "arrAppend" (I32; 3) -> ();
+    arr_copy_from = "arrCopyFrom" (I32; 3) -> ();
+    arr_clear = "arrClear" (I32; 1) -> ();
     // `bytes(s, from, to)`: the triple's slot leads.
     bytes_of = "bytesOf" (I32, I32, I64, I64) -> ();
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.

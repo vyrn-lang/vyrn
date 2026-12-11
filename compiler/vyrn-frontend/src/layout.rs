@@ -177,7 +177,8 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         }
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
-        ref arr_ty if let Some(_) = arr_ty.array_of() => header(layouts::array::PARTS, Shape::Void),
+        // The address of its heap block ([`array_block`]); 0 is the empty array.
+        ref arr_ty if let Some(_) = arr_ty.array_of() => st(vec![leaf(Leaf::Ptr)]),
         // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
         // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
         // read position. Otherwise it is a step: `tag`/`pay` are a `fn` value,
@@ -350,6 +351,17 @@ pub fn header_part(path: &str) -> Option<(i64, u32)> {
     let past = if ty == "String" { l.size } else { 0 };
     let size = part(parts[i]).layout().ok()?.size;
     Some((i64::from(l.fields[i]) - i64::from(past), size))
+}
+
+/// The header of an `Array`'s heap block: `len` and `cap` at the offsets
+/// [`layouts::array`] indexes. The elements start at the header's size.
+pub fn array_block() -> &'static Layout {
+    static BLOCK: OnceLock<Layout> = OnceLock::new();
+    BLOCK.get_or_init(|| {
+        header(layouts::array::PARTS, Shape::Void)
+            .layout()
+            .expect("two words fit in a u32")
+    })
 }
 
 /// A record's fields with their shapes, in memory order: descending alignment, then name.

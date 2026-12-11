@@ -995,6 +995,11 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
     out
 }
 
+/// The bytes from address 0 that stay zero: an `Array` of address 0 reads them
+/// as its empty header (`layout::array_block`). A frame begins its slots past
+/// them, so the deepest frame of a full shadow stack cannot write them.
+pub const ZERO_PAGE: u32 = 16;
+
 /// The global index of the module's `__stack_pointer`.
 pub const SP: u32 = 0;
 
@@ -1166,7 +1171,7 @@ impl Frame {
     /// slot goes back at the end of its extent ([`Frame::give_back`]).
     pub fn alloc(&mut self, size: u32, align: u32) -> u32 {
         debug_assert!(align.is_power_of_two());
-        let at = round_up(self.frame, align.max(1));
+        let at = round_up(self.frame.max(ZERO_PAGE), align.max(1));
         self.frame = at.saturating_add(size);
         self.high = self.high.max(self.frame);
         at
