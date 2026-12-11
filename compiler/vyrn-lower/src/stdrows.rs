@@ -1202,7 +1202,8 @@ impl<'t> Dec<'t> {
                 order: d.ty()?,
             })
         })?;
-        let calls = self.list(|d| Some((d.name()?, d.list(|d| Some((d.s()?, d.arg()?.into())))?)))?;
+        let calls =
+            self.list(|d| Some((d.name()?, d.list(|d| Some((d.s()?, d.arg()?.into())))?)))?;
         let judgment = Judgment {
             verdict: Vec::new(),
             frames,
