@@ -834,7 +834,7 @@ fn census() -> Vec<Row> {
         row(
             "r129_a_construction_of_a_value_type.vyrn",
             "a value type has no constructor",
-            "`Index` depends on a value and has no constructor: write it as a parameter's type",
+            "`Index` depends on a value and has no constructor: a `let` of the type checks a value",
             Kernel::Elsewhere,
         ),
         row(

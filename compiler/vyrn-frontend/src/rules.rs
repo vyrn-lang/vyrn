@@ -411,7 +411,7 @@ rules! {
     ValueTypePlace { name, ty }
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
     ValueConstruct { name }
-        "`{name}` depends on a value and has no constructor: write it as a parameter's type";
+        "`{name}` depends on a value and has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
