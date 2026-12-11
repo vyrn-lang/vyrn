@@ -157,6 +157,7 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
             id: Id::NEW,
         });
     TypeDecl {
+        proved: false,
         name,
         exported: false,
         export_to: Vec::new(),
@@ -490,6 +491,15 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             erase_site(ty, clause, line, roots, &decls, &mut refused);
         }
     }
+    for d in &mut program.type_decls {
+        erase_fields(d, &decls, &mut refused);
+        // The checker records a type for each node of a rule, so a rule this
+        // grew is numbered again, as a unit of its own.
+        if let (true, Some(e)) = (d.proved, &mut d.predicate) {
+            crate::ast::Numbering::unit(program.units).expr(e);
+            program.units += 1;
+        }
+    }
     let mut lets = |ty: &mut Type, clause: &mut Option<Expr>, line: usize| {
         erase_site(ty, clause, line, Roots::Let, &decls, &mut refused);
     };
@@ -571,6 +581,55 @@ fn erase_site(
     }
 }
 
+/// Erases each field of the record `d` whose type is a value type over
+/// another field, as `at: Index<xs>`, to its base, and joins its rule, with
+/// the field in place of `value`, to `d`'s rule, which no build then checks
+/// ([`TypeDecl::proved`]).
+fn erase_fields(
+    d: &mut TypeDecl,
+    decls: &HashMap<String, TypeDecl>,
+    refused: &mut Vec<(usize, Rule)>,
+) {
+    let Type::Record(fields) = &d.base else {
+        return;
+    };
+    let mut fields = fields.clone();
+    for k in 0..fields.len() {
+        let mut clause = None;
+        let others: Vec<_> = (fields.iter().enumerate())
+            .filter(|(j, _)| *j != k)
+            .map(|(_, f)| f.clone())
+            .collect();
+        erase_site(
+            &mut fields[k].ty,
+            &mut clause,
+            d.line,
+            Roots::Field(&others),
+            decls,
+            refused,
+        );
+        let Some(mut rule) = clause else { continue };
+        let field = fields[k].name.clone();
+        crate::project::walk_bare(&mut rule, &mut |e| {
+            if matches!(e, Expr::Var { name, .. } if name == "value") {
+                *e = Expr::var(&field, d.line);
+            }
+        });
+        d.proved = true;
+        d.predicate = Some(match d.predicate.take() {
+            Some(p) => Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(p),
+                rhs: Box::new(rule),
+                line: d.line,
+                id: Id::NEW,
+            },
+            None => rule,
+        });
+    }
+    d.base = Type::Record(fields);
+}
+
 /// Where a value type stands, and the names its argument may root at.
 #[derive(Clone, Copy)]
 enum Roots<'a> {
@@ -581,6 +640,8 @@ enum Roots<'a> {
     /// A `let`: a local name before it, which the promise's clause resolves
     /// ([`crate::core::check::Promise`]).
     Let,
+    /// A record field, beside the other fields given.
+    Field(&'a [crate::ast::Field]),
 }
 
 /// The base and the rule of `d` applied to `args` at `roots` on `line`. A
@@ -617,14 +678,19 @@ fn value_site(
         });
         places.insert(tp.name.as_str(), place);
         use crate::ast::Capability::{Modify, Read};
-        let (before, caps): (_, &[_]) = match roots {
-            Roots::Param(before) => (before, &[Read, Modify]),
-            Roots::Result(before) => (before, &[Read]),
-            Roots::Let => continue,
+        let root = |before: &[crate::ast::Param], caps: &[crate::ast::Capability]| {
+            let p = (before.iter()).find(|p| p.name == path[0] && caps.contains(&p.capability));
+            p.map(|p| p.ty.clone())
+                .ok_or_else(|| rule!(ValueArgNotRead, name = path[0], ty))
         };
-        let root = (before.iter()).find(|p| p.name == path[0]);
-        let Some(p) = root.filter(|p| caps.contains(&p.capability)) else {
-            return Err(rule!(ValueArgNotRead, name = path[0], ty));
+        let root_ty = match roots {
+            Roots::Param(before) => root(before, &[Read, Modify])?,
+            Roots::Result(before) => root(before, &[Read])?,
+            Roots::Let => continue,
+            Roots::Field(fields) => match fields.iter().find(|f| f.name == path[0]) {
+                Some(f) => f.ty.clone(),
+                None => return Err(rule!(ValueArgNotField, name = path[0], ty)),
+            },
         };
         let part = |t: Option<Type>, seg: &&str| {
             let fields = crate::types::record_fields(t.as_ref()?, decls);
@@ -634,7 +700,7 @@ fn value_site(
             }
         };
         // A part the type does not have is the clause's to refuse.
-        if let Some(aty) = path[1..].iter().fold(Some(p.ty.clone()), part) {
+        if let Some(aty) = path[1..].iter().fold(Some(root_ty), part) {
             let kind = crate::types::substitute(kind, &subst);
             let mut free = HashMap::new();
             crate::types::solve_param(&kind, &aty, &mut free);

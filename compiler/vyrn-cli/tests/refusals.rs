@@ -857,6 +857,19 @@ fn census() -> Vec<Row> {
              parameter takes ownership; the value can't be used afterward)",
             Kernel::Its,
         ),
+        row(
+            "r151_a_record_field_value_type_not_proved.vyrn",
+            "a record's field value type is proved, never checked",
+            "`Cursor`'s rule states a field's value type, which no build checks: it needs `k >= \
+             0`, and the compiler cannot show that here",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r152_a_field_value_type_names_no_field.vyrn",
+            "a field's value type names another field",
+            "`Index<ys>` names `ys`, and a field's value type names another field of its record",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

@@ -1393,10 +1393,27 @@ fn seeded<'a>(
                     (params[*k], promise)
                 })
                 .collect();
+            // A record whose rule no build checks holds it wherever a body
+            // receives one: each literal proved it.
+            let ruled = (params.iter()).flat_map(|n| {
+                let ty = &b.body.names[n.index()].ty;
+                let d = match ty {
+                    Type::Named(t) => b.proto.types().get(t).filter(|d| d.proved),
+                    _ => None,
+                };
+                let atoms = d.and_then(|d| {
+                    vyrn_frontend::core::check::record_atoms(d, b.proto.types(), &program.orders)
+                        .ok()
+                });
+                let at = |_: usize| Some(Val::Name(*n));
+                atoms.into_iter().flatten().filter_map(move |a| a.with(&at))
+            });
+            let ruled: Vec<Atom> = ruled.collect();
             b.body.assumes = (atoms.iter())
                 .flat_map(|(_, atoms)| atoms)
                 .filter_map(|a| a.with(&param))
                 .chain(refined)
+                .chain(ruled)
                 .collect();
             b.body.promises.extend(kept);
             // A clause the checker refused states nothing. Only a function
@@ -9116,23 +9133,32 @@ pub fn refuses() -> bool {
     !std::env::var("VYRN_NO_KERNEL").is_ok_and(|v| v == "1")
 }
 
-/// Whether `b` or a lambda in it states a proof row: a loop's clause, or a
-/// promise over another name than its binding ([`Raises::Depends`]). It
+/// Whether `b` or a lambda in it states a proof row: a loop's clause, a
+/// promise over another name than its binding ([`Raises::Depends`]), or the
+/// rule of a record type `proved` answers for ([`Raises::Fields`]). It
 /// allocates nothing: it runs for every body the typed judgment judges.
-fn proves(b: &Body) -> bool {
-    fn any(ss: &[St]) -> bool {
-        (ss.iter()).any(|s| {
-            matches!(
-                s,
-                St::Loop {
-                    invariant: Some(_),
-                    ..
-                }
-            ) || s.lists().any(|l| any(l))
-        })
-    }
+fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
+    let any = |ss: &[St]| {
+        fn any(ss: &[St], b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
+            (ss.iter()).any(|s| {
+                let ruled = match s {
+                    St::Let(_, rhs) | St::Do { rhs, .. } => rhs.checks_rule(&b.names),
+                    _ => None,
+                };
+                matches!(
+                    s,
+                    St::Loop {
+                        invariant: Some(_),
+                        ..
+                    }
+                ) || ruled.is_some_and(|r| proved(&b.names[r.index()].ty))
+                    || s.lists().any(|l| any(l, b, proved))
+            })
+        }
+        any(ss, b, proved)
+    };
     let other = |(n, p): &(Name, Promise)| p.reaches(*n);
-    any(&b.stmts) || b.promises.iter().any(other) || b.lambdas.iter().any(proves)
+    any(&b.stmts) || b.promises.iter().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
 }
 
 /// Judges one built body with the typed judgment and answers whether it
@@ -9170,7 +9196,9 @@ fn typed(
     // states, so a body with a group or a loop invariant, or of a module the
     // manifest proves, states its own copy and decides it by the demanded walk.
     let proved = program.proved.contains(file);
-    let clause = proves(top);
+    let types = own.proto.types();
+    let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
+    let clause = proves(top, &ruled);
     let mut unshown = Vec::new();
     if ended || proved || clause {
         let mut body = stated(program, own, top);
@@ -9215,6 +9243,10 @@ fn typed(
                         let (binding, write) =
                             (f.spoken(binding).into_owned(), f.spoken(write).into_owned());
                         rule!(ValueWriteBreaks, write, binding, line, why)
+                    }
+                    Raises::Fields { record } => {
+                        let ty = &f.names[record.index()].ty;
+                        rule!(ValueFieldUnproved, ty, why)
                     }
                     _ => rule!(ProvedKept, what = crate::insight::guarded(&c.guard), why),
                 };

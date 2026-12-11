@@ -408,6 +408,10 @@ rules! {
     ValueArgNotRead { name, ty }
         "`{ty}` names `{name}`; a parameter's value type names a `read` or `modify` parameter \
         before it, and a result's a `read` one";
+    ValueFieldUnproved { ty, why }
+        "`{ty}`'s rule states a field's value type, which no build checks: {why}";
+    ValueArgNotField { name, ty }
+        "`{ty}` names `{name}`, and a field's value type names another field of its record";
     ValueTypePlace { name, ty }
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
     ValueConstruct { name }

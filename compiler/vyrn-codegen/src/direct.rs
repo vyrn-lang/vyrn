@@ -7823,7 +7823,8 @@ impl<'p> Fn_<'_, 'p> {
                 | Raises::Let
                 | Raises::Invariant { .. }
                 | Raises::Measure { .. }
-                | Raises::Depends { .. } => {
+                | Raises::Depends { .. }
+                | Raises::Fields { .. } => {
                     b.ins(&Instruction::Unreachable);
                 }
             },

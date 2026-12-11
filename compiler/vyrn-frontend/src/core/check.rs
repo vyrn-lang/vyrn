@@ -97,6 +97,11 @@ pub enum Raises {
         binding: crate::core::Name,
         write: crate::core::Name,
     },
+    /// The rule of a record whose field has a value type over another field
+    /// ([`crate::ast::TypeDecl::proved`]) of the name `record`, which
+    /// [`Guard::Rule`] carries. No build runs it: a program that keeps one is
+    /// refused.
+    Fields { record: crate::core::Name },
 }
 
 impl Raises {
@@ -111,6 +116,7 @@ impl Raises {
             Raises::Invariant { .. } => "invariant",
             Raises::Measure { .. } => "measure",
             Raises::Depends { .. } => "depends",
+            Raises::Fields { .. } => "fields",
         }
     }
 
@@ -119,7 +125,10 @@ impl Raises {
     pub fn proof(self) -> bool {
         matches!(
             self,
-            Raises::Invariant { .. } | Raises::Measure { .. } | Raises::Depends { .. }
+            Raises::Invariant { .. }
+                | Raises::Measure { .. }
+                | Raises::Depends { .. }
+                | Raises::Fields { .. }
         )
     }
 }
@@ -515,6 +524,36 @@ pub fn value_atoms(
     };
     let mut atoms = Vec::new();
     conjuncts(of, e, decls, &mut atoms, &mut Rest::of(orders))?;
+    Ok(atoms)
+}
+
+/// The comparisons the rule of the record declaration `d` states, over
+/// `Val::Name(Name(0))` for the record and its fields as parts
+/// ([`Atom::with`]). The error is the rule a part outside the comparisons
+/// the clause of a record parameter states is refused by.
+pub fn record_atoms(
+    d: &TypeDecl,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Vec<Atom>, crate::rules::Rule> {
+    let (Type::Record(fields), Some(e)) = (&d.base, &d.predicate) else {
+        return Ok(Vec::new());
+    };
+    let mut e = e.clone();
+    crate::project::walk_bare(&mut e, &mut |e| match e {
+        Expr::Var { name, line, .. } if fields.iter().any(|f| f.name == *name) => {
+            *e = Expr::field(Expr::var("value", *line), name.as_str(), *line);
+        }
+        _ => {}
+    });
+    let of = Of::Let {
+        name: "value",
+        ty: &d.base,
+        bounds: None,
+        names: &[],
+    };
+    let mut atoms = Vec::new();
+    conjuncts(of, &e, decls, &mut atoms, &mut Rest::of(orders))?;
     Ok(atoms)
 }
 

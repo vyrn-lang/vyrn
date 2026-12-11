@@ -160,7 +160,7 @@ fn list(
         };
         let guards = (guards.into_iter())
             .map(|(r, g)| (Raises::Row(r), g))
-            .chain(ruled.map(|g| (Raises::Where, g)))
+            .chain(ruled.map(|g| (ruling(body, tys, &g), g)))
             .chain(clauses.into_iter().map(|g| (Raises::Clause, g)))
             .chain(returned.map(|g| (Raises::Result, g)));
         let span = s.span(&body.names);
@@ -228,6 +228,19 @@ fn list(
         }
     }
     *ss = out;
+}
+
+/// What a failure of the rule check `g` raises: the record's rule, or a
+/// proof where a field's value type stated it.
+fn ruling(body: &Body, tys: &Types<'_>, g: &Guard) -> Raises {
+    let proved = |n: &Name| match &body.names[n.index()].ty {
+        Type::Named(t) => tys.decls.get(t).is_some_and(|d| d.proved),
+        _ => false,
+    };
+    match g {
+        Guard::Rule(n) if proved(n) => Raises::Fields { record: *n },
+        _ => Raises::Where,
+    }
 }
 
 /// A set of live names.

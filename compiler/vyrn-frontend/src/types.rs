@@ -1455,6 +1455,7 @@ pub fn union_of<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a [Type]> {
         Type::Named(n) => match types.decl(n)? {
             d if !d.members.is_empty() => Some(&d.members),
             TypeDecl {
+                proved: false,
                 base: Type::Union(ms),
                 predicate: None,
                 ..
@@ -1718,7 +1719,8 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
     }
     if let Type::Named(n) = to {
         if let Some(d) = types.decl(n) {
-            if d.predicate.is_some() {
+            // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
+            if d.predicate.is_some() && !d.proved {
                 return assignable(from, &d.base, types);
             }
         }

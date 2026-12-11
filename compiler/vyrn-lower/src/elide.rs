@@ -48,8 +48,8 @@ use vyrn_frontend::prim::Cmp;
 use crate::effects::StateUse;
 use crate::facts::{Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, EXACT};
 use vyrn_frontend::core::check::{
-    scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand, Raises, Side, Site,
-    Verdict, Why,
+    record_atoms, scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand, Raises,
+    Side, Site, Verdict, Why,
 };
 use vyrn_frontend::core::{
     rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, Op, Place, Rhs, St,
@@ -4795,6 +4795,12 @@ impl<'a> Walk<'a> {
         Some(Term::Field(*r, u32::try_from(at).ok()?))
     }
 
+    /// Whether the rule of record name `r` is one no build checks
+    /// ([`TypeDecl::proved`]).
+    fn proved(&self, r: Name) -> bool {
+        matches!(&self.body.names[r.index()].ty, Type::Named(n) if self.decls.get(n).is_some_and(|d| d.proved))
+    }
+
     fn rule(&self, r: Name) -> Option<&vyrn_frontend::ast::Expr> {
         match &self.body.names[r.index()].ty {
             Type::Named(n) => self.decls.get(n)?.predicate.as_ref(),
@@ -5429,6 +5435,19 @@ impl<'a> Walk<'a> {
                 let (a, b) = (self.lin(a)?, self.lin(b)?);
                 vec![a.clone(), b.sub(&a)?, len(&Place::Name(*s))?.sub(&b)?]
             }
+            // A rule no build checks states comparisons over the fields: no
+            // `std/order` name is among them.
+            Guard::Rule(r) if self.proved(*r) => {
+                let Type::Named(t) = &self.body.names[r.index()].ty else {
+                    return None;
+                };
+                let d = self.decls.get(t)?;
+                let atoms = record_atoms(d, self.decls, &Default::default()).ok()?;
+                let atoms: Vec<Atom> = (atoms.iter())
+                    .map(|a| a.with(&|_| Some(Val::Name(*r))))
+                    .collect::<Option<_>>()?;
+                self.atom_goals(st, &atoms)?
+            }
             // Only where each field's length is its own term: elsewhere one
             // term stands for a whole class, and the goal holds by itself.
             Guard::Rule(r) if self.open.contains(r) => {
@@ -5633,14 +5652,19 @@ impl<'a> Walk<'a> {
             Rhs::Read(Place::Elem(base, _)) if self.kind(n).is_int() => {
                 self.element_read(st, n, base);
             }
-            Rhs::Make(Ctor::Record(_, fields), parts) if self.rule(n).is_none() => {
+            // A rule no build checks is proved from the parts; a field whose
+            // length term stands for a class of equal fields keeps it.
+            Rhs::Make(Ctor::Record(_, fields), parts)
+                if self.rule(n).is_none() || self.proved(n) =>
+            {
                 for (f, v) in fields.iter().zip(parts) {
                     let len = match v {
                         Val::Name(m) => self.length(&Place::Name(*m)).map(Lin::of),
                         Val::Lit(Lit::Str(x)) => Some(Lin::k(x.len() as i64)),
                         Val::Lit(_) => None,
                     };
-                    if let (Some(t), Some(len)) = (self.col_term(n, f), len) {
+                    let own = self.col(n, f).is_some_and(|(own, least)| own == least);
+                    if let (Some(t), Some(len), true) = (self.col_term(n, f), len, own) {
                         st.define(t, &len, self.src(Premise::Let(n)));
                     }
                     if let (Some(t), Some(x)) = (self.field(&Place::Name(n), f), self.lin(v)) {
