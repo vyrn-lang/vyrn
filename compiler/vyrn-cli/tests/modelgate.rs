@@ -394,7 +394,10 @@ fn refl_true(lg: &mut Logic) -> ExprId {
 /// in slot `r`: `0 <= n <= 999` and `r == 2 * n`.
 fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, ExprId, ExprId) {
     let r = body.names.len();
-    let pre: Vec<model::Lin> = (body.assumes.iter())
+    let promised = (body.promises.iter())
+        .filter(|(n, _)| body.params.contains(n))
+        .flat_map(|(_, p)| &p.atoms);
+    let pre: Vec<model::Lin> = (body.assumes.iter().chain(promised))
         .flat_map(|a| model::atom_lins(a).expect("a toy clause"))
         .collect();
     let n = slot(body, "n").index();
