@@ -94,6 +94,7 @@ compiler/vyrn-cli/tests/check/a_fn_field_reads_the_same_solve_in_either_literal_
 compiler/vyrn-cli/tests/check/a_fn_value_parameter_takes_a_wider_record.vyrn	0	cbf29ce484222325	20	17	3fab3b44ab8f16d5
 compiler/vyrn-cli/tests/check/a_for_loop_types_over_a_user_container.vyrn	0	cbf29ce484222325	20	19	7d9fbc55ce4bf293
 compiler/vyrn-cli/tests/check/a_fork_before_no_call_is_refused.vyrn	1	a75aa2934e17afba	20	20	4ba9343430562ce2
+compiler/vyrn-cli/tests/check/a_fork_of_a_call_that_answers_a_stream_is_refused.vyrn	0	cbf29ce484222325	20	15	bee7323a00cbd112
 compiler/vyrn-cli/tests/check/a_free_function_cannot_return_a_capability.vyrn	1	a498ffb8008f6925	20	20	be8d0e27756f1a0f
 compiler/vyrn-cli/tests/check/a_function_a_predicate_calls_is_comptime_pure.vyrn	0	cbf29ce484222325	20	17	937ab9627bf0f7c5
 compiler/vyrn-cli/tests/check/a_function_may_be_named_parse.vyrn	0	cbf29ce484222325	20	18	fc2ee5679f14070a
@@ -335,6 +336,7 @@ compiler/vyrn-cli/tests/check/a_union_flattens_and_keeps_each_member_once_in_sou
 compiler/vyrn-cli/tests/check/a_union_has_no_constructor.vyrn	0	cbf29ce484222325	20	20	34362b2cb021a9e9
 compiler/vyrn-cli/tests/check/a_union_written_in_every_type_position_checks.vyrn	0	cbf29ce484222325	20	18	f86beefb7f8ae529
 compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn	0	cbf29ce484222325	20	16	066e968c7486723a
+compiler/vyrn-cli/tests/check/a_user_scoped_type_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	18	1d9bb0d76f0c5fde
 compiler/vyrn-cli/tests/check/a_validated_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	17	83ca03e6d6fecbe1
 compiler/vyrn-cli/tests/check/a_value_in_a_nested_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	16	28a7e057b5a354e0
 compiler/vyrn-cli/tests/check/a_value_in_an_element_field_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	18	f57440c03e986bf6
@@ -1724,7 +1726,7 @@ std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arrays.vyrn	0	cbf29ce484222325	20	18	809cedbeec4a1b48
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	18	5ee458c340499c69
+std/builtins.vyrn	0	cbf29ce484222325	20	16	c365ded574c5b333
 std/cli.vyrn	0	cbf29ce484222325	20	18	a66a9485652fa284
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
