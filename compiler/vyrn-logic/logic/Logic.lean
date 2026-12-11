@@ -985,4 +985,12 @@ theorem ring_eq (ctx : Lean.RArray Nat) (a b : SOM.Expr)
   toNat_inj (by rw [toNat_denote, toNat_denote]; exact SOM.Expr.eq_of_toPoly_eq _ a b h)
 
 end Nat
+
+universe u
+
+/-- Vyrn's `enum List<T> { Nil, Cons(T, List<T>) }` of std/logic. -/
+inductive List (T : Type u) where
+  | Nil
+  | Cons (head : T) (tail : List T)
+
 end std.logic

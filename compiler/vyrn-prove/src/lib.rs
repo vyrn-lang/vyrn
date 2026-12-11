@@ -19,7 +19,110 @@
 //! [`prove`] answers the closed proof of a closed statement, or the first
 //! goal no tactic closed.
 
-use vyrn_logic::{Env, Expr, ExprId, Kind, LevelId, Name, NamePart, Session};
+use vyrn_logic::{Env, Expr, ExprId, Kind, Level, LevelId, Name, NamePart, Session, Store};
+
+/// Metavariables of first-order matching: locals that stand for terms and
+/// universe parameters that stand for levels, each assigned at most once.
+/// The tactics match a lemma's conclusion with it, and the elaborator a
+/// generic call's parameter types.
+#[derive(Clone, Default)]
+pub struct Metas {
+    vars: Vec<(ExprId, Option<ExprId>)>,
+    levels: Vec<(Name, Option<LevelId>)>,
+}
+
+impl Metas {
+    pub fn var(&mut self, x: ExprId) {
+        self.vars.push((x, None));
+    }
+
+    pub fn level(&mut self, n: Name) {
+        self.levels.push((n, None));
+    }
+
+    /// The value assigned to the variable `x`.
+    pub fn get(&self, x: ExprId) -> Option<ExprId> {
+        self.vars
+            .iter()
+            .find(|(m, _)| *m == x)
+            .and_then(|(_, v)| *v)
+    }
+
+    /// Whether every variable and level has a value.
+    pub fn solved(&self) -> bool {
+        self.vars.iter().all(|v| v.1.is_some()) && self.levels.iter().all(|l| l.1.is_some())
+    }
+
+    /// Whether `pat` matches `t` up to the metavariables, which it assigns;
+    /// where it does not, the assignment is as before.
+    pub fn matches(&mut self, st: &Store, pat: ExprId, t: ExprId) -> bool {
+        let saved = self.clone();
+        let hit = self.go(st, pat, t);
+        if !hit {
+            *self = saved;
+        }
+        hit
+    }
+
+    fn go(&mut self, st: &Store, pat: ExprId, t: ExprId) -> bool {
+        if let Some(i) = self.vars.iter().position(|(m, _)| *m == pat) {
+            return match self.vars[i].1 {
+                Some(v) => v == t,
+                None => {
+                    self.vars[i].1 = Some(t);
+                    true
+                }
+            };
+        }
+        match (st.node(pat), st.node(t)) {
+            _ if pat == t => true,
+            (Expr::App(f, a), Expr::App(g, b)) => self.go(st, f, g) && self.go(st, a, b),
+            (Expr::Sort(l), Expr::Sort(m)) => self.level_go(st, l, m),
+            (Expr::Const(n, ls), Expr::Const(m, ms)) if n == m => {
+                let (ls, ms) = (st.levels(ls), st.levels(ms));
+                ls.len() == ms.len() && ls.iter().zip(ms).all(|(l, m)| self.level_go(st, *l, *m))
+            }
+            _ => false,
+        }
+    }
+
+    fn level_go(&mut self, st: &Store, l: LevelId, m: LevelId) -> bool {
+        let at = match st.level_node(l) {
+            Level::Param(n) => self.levels.iter().position(|(k, _)| *k == n),
+            _ => None,
+        };
+        match (
+            at.map(|i| (i, self.levels[i].1)),
+            st.level_node(l),
+            st.level_node(m),
+        ) {
+            (Some((_, Some(v))), ..) => v == m,
+            (Some((i, None)), ..) => {
+                self.levels[i].1 = Some(m);
+                true
+            }
+            (None, Level::Succ(a), Level::Succ(b)) => self.level_go(st, a, b),
+            _ => l == m,
+        }
+    }
+
+    /// `e` with each assigned metavariable replaced by its value.
+    pub fn subst(&self, st: &mut Store, e: ExprId) -> ExprId {
+        let e = st.replace(e, &mut |s, y, _| {
+            if !s.has_fvar(y) {
+                return Some(y);
+            }
+            self.vars
+                .iter()
+                .find(|(m, _)| *m == y)
+                .and_then(|(_, v)| *v)
+        });
+        let (names, levels): (Vec<Name>, Vec<LevelId>) = (self.levels.iter())
+            .filter_map(|(n, v)| Some((*n, (*v)?)))
+            .unzip();
+        st.inst_params(e, &names, &levels)
+    }
+}
 
 /// One step of a script.
 pub enum Tactic {
@@ -96,6 +199,8 @@ struct Prover<'a> {
     s: Session<'a>,
     /// The builder of each hole and the holes it reads; `None` while open.
     fills: Vec<Option<(Vec<usize>, Builder)>>,
+    /// The universe parameters made for the lemmas named so far.
+    fresh: u64,
 }
 
 /// The closed proof of the closed statement `ty` by `script`.
@@ -108,6 +213,7 @@ pub fn prove(env: &mut Env, ty: ExprId, script: &[Tactic]) -> Res<ExprId> {
     let mut p = Prover {
         s: env.session(),
         fills: Vec::new(),
+        fresh: 0,
     };
     let root = p.hole();
     let goal = Goal {
@@ -172,7 +278,7 @@ impl Prover<'_> {
         match t {
             Tactic::Intro(names) => self.intro(h, g, names),
             Tactic::Exact(term) => {
-                let e = self.term(g, term)?;
+                let (e, _) = self.term(g, term)?;
                 let ty = self.s.infer(e);
                 let ty = self.kernel(g, ty)?;
                 let eq = self.s.is_def_eq(ty, g.target);
@@ -189,7 +295,7 @@ impl Prover<'_> {
                 let mut target = g.target;
                 for t in eqs {
                     let e = self.term(g, t)?;
-                    match self.rewrite(g, target, e)? {
+                    match self.rewrite(g, target, &e)? {
                         Some((next, head)) => {
                             heads.push(head);
                             target = next;
@@ -247,24 +353,29 @@ impl Prover<'_> {
         Ok(vec![(sub, next)])
     }
 
-    fn term(&mut self, g: &Goal, t: &Term) -> Res<ExprId> {
+    /// The term `t` names, and the universe parameters made for a
+    /// constant's own, which a match of its type assigns.
+    fn term(&mut self, g: &Goal, t: &Term) -> Res<(ExprId, Vec<Name>)> {
         let name = match t {
-            Term::Expr(e) => return Ok(*e),
+            Term::Expr(e) => return Ok((*e, Vec::new())),
             Term::Name(n) => n,
         };
         if let Some((_, x)) = g.hyps.iter().rev().find(|(n, _)| n == name) {
-            return Ok(*x);
+            return Ok((*x, Vec::new()));
         }
         let n = self.s.store().name(name);
         let params = match self.s.env().get(n) {
             Some(c) => c.params.len(),
             None => return Err(self.fail(g, &format!("`{name}` names no hypothesis or constant"))),
         };
-        if params > 0 {
-            let why = format!("`{name}` has universe parameters, which a tactic does not infer");
-            return Err(self.fail(g, &why));
-        }
-        Ok(self.s.store().cnst(n, &[]))
+        let st = self.s.store();
+        let root = st.name("_u");
+        let fresh: Vec<Name> = (0..params as u64)
+            .map(|i| st.name_num(root, self.fresh + i))
+            .collect();
+        self.fresh += params as u64;
+        let levels: Vec<LevelId> = fresh.iter().map(|n| st.param(*n)).collect();
+        Ok((st.cnst(n, &levels), fresh))
     }
 
     fn intro(&mut self, h: usize, g: &Goal, names: &[String]) -> Res<Vec<(usize, Goal)>> {
@@ -303,29 +414,30 @@ impl Prover<'_> {
     }
 
     fn apply(&mut self, h: usize, g: &Goal, t: &Term) -> Res<Vec<(usize, Goal)>> {
-        let e = self.term(g, t)?;
+        let (e, levels) = self.term(g, t)?;
         let ty = self.s.infer(e);
         let ty = self.kernel(g, ty)?;
         let (all, _) = self.open_pis(ty, usize::MAX);
         for k in (0..=all.len()).rev() {
             let (mv, concl) = self.open_pis(ty, k);
-            let mut asg = vec![None; mv.len()];
-            if !self.matches(concl, g.target, &mv, &mut asg) {
+            let mut m = self.metas(&mv, &levels);
+            if !m.matches(self.s.store(), concl, g.target) {
                 continue;
             }
-            let concl = self.subst(concl, &mv, &asg);
+            let concl = m.subst(self.s.store(), concl);
             let ok = self.s.is_def_eq(concl, g.target);
             if !self.kernel(g, ok)? {
                 continue;
             }
+            let e = m.subst(self.s.store(), e);
             let mut opened = Vec::new();
             let mut args = Vec::new();
-            for (i, a) in asg.iter().enumerate() {
-                match a {
-                    Some(v) => args.push(Ok(*v)),
+            for &x in &mv {
+                match m.get(x) {
+                    Some(v) => args.push(Ok(v)),
                     None => {
-                        let at = self.s.local_type(mv[i]);
-                        let at = self.subst(at, &mv, &asg);
+                        let at = self.s.local_type(x);
+                        let at = m.subst(self.s.store(), at);
                         if mv.iter().any(|m| self.mentions(at, *m)) {
                             return Err(
                                 self.fail(g, "`apply` leaves an argument a later one depends on")
@@ -371,43 +483,11 @@ impl Prover<'_> {
         found
     }
 
-    /// `e` with each assigned metavariable of `mv` replaced by its value.
-    fn subst(&mut self, e: ExprId, mv: &[ExprId], asg: &[Option<ExprId>]) -> ExprId {
-        let pairs: Vec<(ExprId, ExprId)> = (mv.iter().zip(asg))
-            .filter_map(|(m, a)| a.map(|v| (*m, v)))
-            .collect();
-        self.s.store().replace(e, &mut |s, y, _| {
-            if !s.has_fvar(y) {
-                return Some(y);
-            }
-            pairs.iter().find(|(m, _)| *m == y).map(|(_, v)| *v)
-        })
-    }
-
-    /// First-order matching of `pat` against `t`, assigning `mv`.
-    fn matches(
-        &mut self,
-        pat: ExprId,
-        t: ExprId,
-        mv: &[ExprId],
-        asg: &mut [Option<ExprId>],
-    ) -> bool {
-        if let Some(i) = mv.iter().position(|m| *m == pat) {
-            return match asg[i] {
-                Some(v) => v == t,
-                None => {
-                    asg[i] = Some(t);
-                    true
-                }
-            };
-        }
-        let st = self.s.store();
-        match (st.node(pat), st.node(t)) {
-            (Expr::App(f, a), Expr::App(f2, a2)) => {
-                self.matches(f, f2, mv, asg) && self.matches(a, a2, mv, asg)
-            }
-            _ => pat == t,
-        }
+    fn metas(&mut self, vars: &[ExprId], levels: &[Name]) -> Metas {
+        let mut m = Metas::default();
+        vars.iter().for_each(|x| m.var(*x));
+        levels.iter().for_each(|n| m.level(*n));
+        m
     }
 
     /// `@Eq.{u} ty a b` as `(u, ty, a, b)`.
@@ -453,23 +533,29 @@ impl Prover<'_> {
     /// `target`, and every copy of that instance: the next target, and the
     /// head that proves `target` from a proof of it. `None` where no
     /// instance occurs.
-    fn rewrite(&mut self, g: &Goal, target: ExprId, e: ExprId) -> Res<Option<(ExprId, ExprId)>> {
+    fn rewrite(
+        &mut self,
+        g: &Goal,
+        target: ExprId,
+        &(e, ref levels): &(ExprId, Vec<Name>),
+    ) -> Res<Option<(ExprId, ExprId)>> {
         let ty = self.s.infer(e);
         let ty = self.kernel(g, ty)?;
         let (mv, concl) = self.open_pis(ty, usize::MAX);
         let Some((_, _, l, _)) = self.eq_sides(concl) else {
             return Err(self.fail(g, "`rw` needs an equation"));
         };
-        let mut asg = vec![None; mv.len()];
-        let Some(found) = self.find(target, l, &mv, &mut asg) else {
+        let mut m = self.metas(&mv, levels);
+        let Some(found) = self.find(target, l, &mut m) else {
             return Ok(None);
         };
-        if asg.iter().any(Option::is_none) {
+        if !m.solved() {
             return Err(self.fail(g, "`rw` leaves an argument of the equation unknown"));
         }
-        let concl = self.subst(concl, &mv, &asg);
+        let concl = m.subst(self.s.store(), concl);
         let (_, ty, _, r) = self.eq_sides(concl).expect("an instance of an equation");
-        let args: Vec<ExprId> = asg.into_iter().flatten().collect();
+        let args: Vec<ExprId> = mv.iter().filter_map(|x| m.get(*x)).collect();
+        let e = m.subst(self.s.store(), e);
         let proof = self.s.store().apps(e, &args);
         let u = self.sort_of(g, ty)?;
         let x = self.s.local(ty);
@@ -496,19 +582,9 @@ impl Prover<'_> {
 
     /// The first subterm of `t`, outermost and leftmost first, that `pat`
     /// matches, with no loose bound variable.
-    fn find(
-        &mut self,
-        t: ExprId,
-        pat: ExprId,
-        mv: &[ExprId],
-        asg: &mut [Option<ExprId>],
-    ) -> Option<ExprId> {
-        if self.s.store().bvars(t) == 0 {
-            let mut trial = asg.to_vec();
-            if self.matches(pat, t, mv, &mut trial) {
-                asg.copy_from_slice(&trial);
-                return Some(t);
-            }
+    fn find(&mut self, t: ExprId, pat: ExprId, m: &mut Metas) -> Option<ExprId> {
+        if self.s.store().bvars(t) == 0 && m.matches(self.s.store(), pat, t) {
+            return Some(t);
         }
         let kids = match self.s.store().node(t) {
             Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
@@ -516,14 +592,15 @@ impl Prover<'_> {
             Expr::Proj(_, _, a) => vec![a],
             _ => Vec::new(),
         };
-        kids.into_iter().find_map(|k| self.find(k, pat, mv, asg))
+        kids.into_iter().find_map(|k| self.find(k, pat, m))
     }
 
     fn simp(&mut self, h: usize, g: &Goal, items: &[Term]) -> Res<Vec<(usize, Goal)>> {
         let mut defs = Vec::new();
         let mut eqs = Vec::new();
         for t in items {
-            let e = self.term(g, t)?;
+            let te = self.term(g, t)?;
+            let e = te.0;
             let st = self.s.store();
             let def = match st.node(e) {
                 Expr::Const(n, _) => (st.head_const(e))
@@ -535,7 +612,7 @@ impl Prover<'_> {
             };
             match def {
                 Some(n) => defs.push(n),
-                None => eqs.push(e),
+                None => eqs.push(te),
             }
         }
         let mut heads = Vec::new();
@@ -546,7 +623,7 @@ impl Prover<'_> {
             for &f in &defs {
                 target = self.unfold(g, target, f)?;
             }
-            for &e in &eqs {
+            for e in &eqs {
                 if let Some((next, head)) = self.rewrite(g, target, e)? {
                     heads.push(head);
                     target = next;
@@ -568,8 +645,18 @@ impl Prover<'_> {
     fn unfold(&mut self, g: &Goal, t: ExprId, f: Name) -> Res<ExprId> {
         let mut calls = Vec::new();
         self.calls(t, f, &mut calls);
-        let mut map = Vec::new();
-        for c in calls {
+        let mut map: Vec<(ExprId, ExprId)> = Vec::new();
+        // Innermost first: a call around one that unfolds waits a round, so
+        // its own unfolding folds back to `f` with its argument in view.
+        for c in calls.into_iter().rev() {
+            let mut around = false;
+            self.s.store().replace(c, &mut |_, y, _| {
+                around |= map.iter().any(|(inner, _)| *inner == y);
+                around.then_some(y)
+            });
+            if around {
+                continue;
+            }
             if let Some(r) = self.unfold_call(g, c, f)? {
                 map.push((c, r));
             }
@@ -579,14 +666,20 @@ impl Prover<'_> {
         }))
     }
 
+    /// Each application of `f` in `t`, an outer one before those in its
+    /// arguments; never a partial application inside a fuller one.
     fn calls(&mut self, t: ExprId, f: Name, out: &mut Vec<ExprId>) {
         let st = self.s.store();
-        if st.bvars(t) == 0 && matches!(st.head_const(t), Some((n, _)) if n == f) {
-            out.push(t);
-            return;
-        }
+        let (head, args) = st.spine(t);
         let kids = match st.node(t) {
-            Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
+            Expr::App(..) if matches!(st.head_const(head), Some((n, _)) if n == f) => {
+                if st.bvars(t) == 0 {
+                    out.push(t);
+                }
+                args
+            }
+            Expr::App(..) => std::iter::once(head).chain(args).collect(),
+            Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
             Expr::Let(a, b, c) => vec![a, b, c],
             Expr::Proj(_, _, a) => vec![a],
             _ => Vec::new(),

@@ -428,9 +428,12 @@ impl Env {
 
     /// A checker whose local context starts as `lctx`: `FVar(i)` has type
     /// `lctx[i]`. A client that adds declarations between sessions keeps its
-    /// locals so.
+    /// locals so. A session's terms may name any universe parameter: those
+    /// of the declaration the client builds, which [`Env::add`] checks, and
+    /// those its matching stands in for.
     pub fn session_in(&mut self, lctx: &[ExprId]) -> Session<'_> {
         let mut tc = Tc::new(self, Vec::new());
+        tc.params = None;
         tc.lctx = lctx.to_vec();
         Session(tc)
     }

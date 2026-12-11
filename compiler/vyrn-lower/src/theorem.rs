@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::prelude::Role;
-use vyrn_logic::{export, Decl, Env, ExprId, Hint, Kind, Name, Session};
+use vyrn_logic::{export, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
+use vyrn_prove::Metas;
 
 /// std/logic's export: the inductives, definitions and theorems the tactics
 /// read. Loaded only for a program with a theorem.
@@ -44,6 +45,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         fns: HashMap::new(),
         types: HashMap::new(),
         lctx: Vec::new(),
+        fresh: 0,
     };
     (program.theorems.iter())
         .filter_map(|t| {
@@ -89,13 +91,23 @@ const OPS: [BinOp; 2] = [BinOp::Add, BinOp::Mul];
 struct Elab<'a> {
     program: &'a Program,
     env: Env,
-    /// Each logic function elaborated, by its linked name: its constant.
-    fns: HashMap<String, ExprId>,
+    /// Each logic function elaborated, by its linked name.
+    fns: HashMap<String, Sig>,
     /// Each std/logic type elaborated, by its inductive: its linked name.
     types: HashMap<Name, String>,
     /// The type of each local the elaboration made: `FVar(i)` has type
     /// `lctx[i]`, in every session, across the declarations added between.
     lctx: Vec<ExprId>,
+    /// The universe parameters made for the constants instantiated so far.
+    fresh: u64,
+}
+
+/// A logic function's constant at its own universe parameters, one per type
+/// parameter, and how many type parameters lead its parameters.
+#[derive(Clone, Copy)]
+struct Sig {
+    c: ExprId,
+    types: usize,
 }
 
 /// The names in scope of an expression: each local and its term, and the
@@ -103,6 +115,8 @@ struct Elab<'a> {
 #[derive(Clone, Default)]
 struct Scope<'s> {
     locals: Vec<(String, ExprId)>,
+    /// Each type parameter and its local, of type `Type u`.
+    types: Vec<(String, ExprId)>,
     rec: Option<&'s Rec>,
 }
 
@@ -127,16 +141,34 @@ impl<'a> Elab<'a> {
         x
     }
 
-    fn theorem(&mut self, t: &ast::Theorem) -> Result<(), Fail> {
-        if !t.type_params.is_empty() {
-            return Err(Fail::Elab(
-                "a theorem over a type parameter is not elaborated".into(),
-            ));
-        }
-        let mut scope = Scope::default();
+    /// A universe parameter and a local of type `Type u` for each of
+    /// `tps`, into `scope`.
+    fn open_types(
+        &mut self,
+        tps: &[ast::TypeParam],
+        scope: &mut Scope,
+    ) -> (Vec<Name>, Vec<ExprId>) {
+        let mut levels = Vec::new();
         let mut xs = Vec::new();
+        for tp in tps {
+            let st = &mut self.env.store;
+            let u = st.name(&format!("u_{}", tp.name));
+            let l = st.param(u);
+            let l = st.succ(l);
+            let sort = st.sort(l);
+            let x = self.local(sort);
+            scope.types.push((tp.name.clone(), x));
+            levels.push(u);
+            xs.push(x);
+        }
+        (levels, xs)
+    }
+
+    fn theorem(&mut self, t: &ast::Theorem) -> Result<(), Fail> {
+        let mut scope = Scope::default();
+        let (levels, mut xs) = self.open_types(&t.type_params, &mut scope);
         for p in &t.params {
-            let ty = self.ty(&p.ty)?;
+            let ty = self.ty(&p.ty, &scope)?;
             let x = self.local(ty);
             scope.locals.push((p.name.as_str().to_string(), x));
             xs.push(x);
@@ -144,12 +176,9 @@ impl<'a> Elab<'a> {
         let prop = self.env.store.sort(self.env.store.zero());
         let claim = self.expr(&t.claim, Some(prop), &scope)?;
         let ty = self.s().bind(true, &xs, claim);
-        let mut script = vec![vyrn_prove::Tactic::Intro(
-            t.params
-                .iter()
-                .map(|p| p.name.as_str().to_string())
-                .collect(),
-        )];
+        let names = (t.type_params.iter().map(|tp| tp.name.clone()))
+            .chain(t.params.iter().map(|p| p.name.as_str().to_string()));
+        let mut script = vec![vyrn_prove::Tactic::Intro(names.collect())];
         for tac in &t.tactics {
             script.push(self.tactic(tac)?);
         }
@@ -157,7 +186,7 @@ impl<'a> Elab<'a> {
         let name = self.env.store.name(t.name.as_str());
         let decl = Decl::Theorem {
             name,
-            params: Vec::new(),
+            params: levels,
             ty,
             value,
         };
@@ -192,8 +221,10 @@ impl<'a> Elab<'a> {
         if let Some((_, n)) = names.iter().find(|(x, _)| *x == e) {
             return Expr::var(n.clone(), 0);
         }
-        if let vyrn_logic::Expr::Nat(i) = st.node(e) {
-            return Expr::var(st.nat_value(i).to_string(), 0);
+        match st.node(e) {
+            vyrn_logic::Expr::Nat(i) => return Expr::var(st.nat_value(i).to_string(), 0),
+            vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
+            _ => {}
         }
         let (head, args) = st.spine(e);
         let Some((n, _)) = st.head_const(head) else {
@@ -215,47 +246,57 @@ impl<'a> Elab<'a> {
             vyrn_logic::NamePart::Str(p, s) => (*p, s.to_string()),
             _ => return Expr::var(format!("({})", st.show(e)), 0),
         };
-        let spelled = if let Some(ty) = self.types.get(&n) {
-            Some(written(ty))
-        } else if let (Some(_), true, [x]) = (self.types.get(&prefix), last == "ofNat", &args[..]) {
-            if let vyrn_logic::Expr::Nat(i) = st.node(*x) {
-                return Expr::var(st.nat_value(i).to_string(), 0);
-            }
-            None
-        } else if self.types.contains_key(&prefix)
-            && matches!(self.env.get(n).map(|c| &c.kind), Some(Kind::Ctor { .. }))
-        {
-            Some(last)
-        } else {
-            let linked = (self.fns.iter())
-                .find(|(_, c)| **c == head)
-                .map(|(l, _)| l.clone());
-            match linked {
-                Some(l) => {
-                    let op = OPS.into_iter().find(|op| {
-                        let (role, member) = op_member(*op).expect("an operator of the table");
-                        (self.types.values()).any(|key| {
-                            l == vyrn_frontend::types::impl_method_name(role, key, &member)
-                        })
-                    });
-                    if let (Some(op), [a, b]) = (op, &args[..]) {
-                        let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
-                        return binary(op, a, b);
-                    }
-                    Some(written(&l))
-                }
-                None => None,
-            }
+        let shown = |args: &[ExprId]| -> Vec<Expr> {
+            args.iter().map(|a| self.unelab(*a, names)).collect()
         };
-        let Some(name) = spelled else {
+        if let Some(ty) = self.types.get(&n) {
+            let args: Vec<String> = shown(&args)
+                .iter()
+                .map(vyrn_frontend::core::check::spelled)
+                .collect();
+            return match args.is_empty() {
+                true => Expr::var(written(ty), 0),
+                false => Expr::var(format!("{}<{}>", written(ty), args.join(", ")), 0),
+            };
+        }
+        let spelled =
+            if let (Some(_), true, [x]) = (self.types.get(&prefix), last == "ofNat", &args[..]) {
+                if let vyrn_logic::Expr::Nat(i) = st.node(*x) {
+                    return Expr::var(st.nat_value(i).to_string(), 0);
+                }
+                None
+            } else if let (true, Some(Kind::Ctor { num_params, .. })) = (
+                self.types.contains_key(&prefix),
+                self.env.get(n).map(|c| &c.kind),
+            ) {
+                Some((last, *num_params as usize))
+            } else {
+                let linked = (self.fns.iter())
+                    .find(|(_, sig)| st.head_const(sig.c).map(|h| h.0) == Some(n))
+                    .map(|(l, sig)| (l.clone(), sig.types));
+                match linked {
+                    Some((l, types)) => {
+                        let op = OPS.into_iter().find(|op| {
+                            let (role, member) = op_member(*op).expect("an operator of the table");
+                            (self.types.values()).any(|key| {
+                                l == vyrn_frontend::types::impl_method_name(role, key, &member)
+                            })
+                        });
+                        if let (Some(op), [a, b]) = (op, &args[..]) {
+                            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+                            return binary(op, a, b);
+                        }
+                        Some((written(&l), types))
+                    }
+                    None => None,
+                }
+            };
+        let Some((name, types)) = spelled.filter(|(_, types)| *types <= args.len()) else {
             return Expr::var(format!("({})", self.env.store.show(e)), 0);
         };
-        match args.is_empty() {
+        match args.len() == types {
             true => Expr::var(name, 0),
-            false => {
-                let args = args.iter().map(|a| self.unelab(*a, names)).collect();
-                Expr::call(name, args, 0)
-            }
+            false => Expr::call(name, shown(&args[types..]), 0),
         }
     }
 
@@ -296,9 +337,14 @@ impl<'a> Elab<'a> {
         let Expr::Var { name, .. } = e else {
             return Err("a tactic's argument is a name".into());
         };
+        if let Some(t) = (self.program.theorems.iter())
+            .find(|t| self.program.spellings.written(t.name.as_str()) == name)
+        {
+            return Ok(vyrn_prove::Term::Name(t.name.as_str().to_string()));
+        }
         match self.function(name) {
             Some(f) => {
-                let c = self.func(f)?;
+                let c = self.func(f)?.c;
                 let (n, _) = self
                     .env
                     .store
@@ -324,60 +370,85 @@ impl<'a> Elab<'a> {
         format!("{spec}.{}", self.program.spellings.written(linked))
     }
 
-    fn ty(&mut self, t: &Type) -> Res<ExprId> {
-        let Type::Named(k) = t else {
-            return Err(format!("`{t}` has no meaning in the logic"));
+    /// The logic's type for `t`: a type parameter's local, or a std/logic
+    /// type's inductive applied to its arguments.
+    fn ty(&mut self, t: &Type, scope: &Scope) -> Res<ExprId> {
+        let (k, args): (&str, &[ast::Arg]) = match t {
+            Type::Named(k) | Type::Param(k) => (k, &[]),
+            Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
+            _ => return Err(format!("`{t}` has no meaning in the logic")),
         };
+        if let Some((_, x)) = scope.types.iter().find(|(n, _)| n == k) {
+            return Ok(*x);
+        }
         let d = (self.program.type_decls.iter())
-            .find(|d| &d.name == k)
+            .find(|d| d.name == k)
             .ok_or_else(|| format!("`{k}` names no declared type"))?;
         if !d.is_enum || !self.program.logic_only(&d.module) {
             return Err(format!("`{k}` is no type of the logic"));
         }
         let name = self.logic_name(&d.name);
         let n = self.env.store.name(&name);
-        match self.env.get(n).map(|c| &c.kind) {
-            Some(Kind::Inductive { .. }) => {
-                self.types.insert(n, d.name.clone());
-                Ok(self.env.store.cnst(n, &[]))
-            }
-            _ => Err(format!("the logic's export has no inductive `{name}`")),
+        if !matches!(
+            self.env.get(n).map(|c| &c.kind),
+            Some(Kind::Inductive { .. })
+        ) {
+            return Err(format!("the logic's export has no inductive `{name}`"));
+        }
+        self.types.insert(n, d.name.clone());
+        let mut targs = Vec::new();
+        let mut levels = Vec::new();
+        for a in args {
+            let ast::Arg::Type(a) = a else {
+                return Err(format!(
+                    "`{t}` has an argument no type, which the logic has not"
+                ));
+            };
+            let a = self.ty(a, scope)?;
+            levels.push(self.universe(a)?);
+            targs.push(a);
+        }
+        let c = self.env.store.cnst(n, &levels);
+        Ok(self.env.store.apps(c, &targs))
+    }
+
+    /// The level `u` of the type `ty : Type u`.
+    fn universe(&mut self, ty: ExprId) -> Res<LevelId> {
+        let l = self.sort_level(ty)?;
+        match self.env.store.level_node(l) {
+            Level::Succ(u) => Ok(u),
+            _ => Err("a type argument that is a proposition".into()),
         }
     }
 
     /// The constant of the logic function `f`, elaborated once.
-    fn func(&mut self, f: &Function) -> Res<ExprId> {
-        if let Some(c) = self.fns.get(f.name.as_str()) {
-            return Ok(*c);
+    fn func(&mut self, f: &Function) -> Res<Sig> {
+        if let Some(sig) = self.fns.get(f.name.as_str()) {
+            return Ok(*sig);
         }
         let shown = f.name.as_str();
         let body = match f.body.written().map(|b| &b.stmts[..]) {
             Some([Stmt::Return { value: Some(e), .. }]) => e,
             _ => return Err(format!("`{shown}`'s body is no single `return`")),
         };
-        if !f.type_params.is_empty() {
-            return Err(format!(
-                "`{shown}` has type parameters, which the logic reads not yet"
-            ));
-        }
         let mut scope = Scope::default();
-        let mut xs = Vec::new();
-        let mut tys = Vec::new();
+        let (levels, mut xs) = self.open_types(&f.type_params, &mut scope);
         for p in &f.params {
-            let ty = self.ty(&p.ty)?;
+            let ty = self.ty(&p.ty, &scope)?;
             let x = self.local(ty);
             scope.locals.push((p.name.as_str().to_string(), x));
             xs.push(x);
-            tys.push(ty);
         }
-        let ret = self.ty(&f.ret)?;
+        let ret = self.ty(&f.ret, &scope)?;
         let value = self.body(f, body, ret, &scope)?;
         let mut s = self.s();
         let value = s.bind(false, &xs, value);
         let ty = s.bind(true, &xs, ret);
         let name = self.linked_name(f);
-        let n = self.env.store.name(&name);
-        let c = self.env.store.cnst(n, &[]);
+        let st = &mut self.env.store;
+        let n = st.name(&name);
+        let ls: Vec<LevelId> = levels.iter().map(|u| st.param(*u)).collect();
+        let c = st.cnst(n, &ls);
         match self.env.get(n) {
             // The export defines it: the Vyrn body must be that definition.
             Some(_) => {
@@ -392,7 +463,7 @@ impl<'a> Elab<'a> {
             None => {
                 let decl = Decl::Def {
                     name: n,
-                    params: Vec::new(),
+                    params: levels,
                     ty,
                     value,
                     hint: Hint::Regular(0),
@@ -401,20 +472,26 @@ impl<'a> Elab<'a> {
                     .map_err(|e| format!("the logic kernel refuses `{shown}`: {e:?}"))?;
             }
         }
-        self.fns.insert(f.name.as_str().to_string(), c);
-        Ok(c)
+        let sig = Sig {
+            c,
+            types: f.type_params.len(),
+        };
+        self.fns.insert(f.name.as_str().to_string(), sig);
+        Ok(sig)
     }
 
     /// `f`'s kernel name: a std/logic impl member's is its type's, then the
-    /// member; any other function's is its linked name.
+    /// member, and any other std/logic function's is its logic name; any
+    /// other function's is its linked name.
     fn linked_name(&self, f: &Function) -> String {
         let name = f.name.as_str();
         match (name.split_once('$'), name.rsplit_once('$')) {
-            (Some((_, rest)), Some((_, member))) if self.program.logic_only(&f.module) => {
+            _ if !self.program.logic_only(&f.module) => name.to_string(),
+            (Some((_, rest)), Some((_, member))) => {
                 let ty = &rest[..rest.len() - member.len() - 1];
                 format!("{}.{member}", self.logic_name(ty))
             }
-            _ => name.to_string(),
+            _ => self.logic_name(name),
         }
     }
 
@@ -435,15 +512,17 @@ impl<'a> Elab<'a> {
             .ok_or_else(|| format!("`{x}` is no parameter of `{}`", f.name.as_str()))?;
         let major = scope.locals[on].1;
         let ind_ty = self.s().local_type(major);
-        let (ind, _) =
-            (self.env.store.head_const(ind_ty)).expect("a parameter's type is a constant");
+        let (head, params) = self.env.store.spine(ind_ty);
+        let (ind, ils) =
+            (self.env.store.head_const(head)).expect("a parameter's type is a constant");
         let Some(Kind::Inductive { ctors, .. }) = self.env.get(ind).map(|c| &c.kind) else {
             return Err(format!("`{x}`'s type is no inductive"));
         };
         let ctors = ctors.to_vec();
+        let ils = self.env.store.levels(ils).to_vec();
         let level = self.sort_level(ret)?;
         let rec = self.env.store.name_str(ind, "rec");
-        let rec = self.env.store.cnst(rec, &[level]);
+        let rec = self.env.store.cnst(rec, &[&[level][..], &ils].concat());
         let motive = self.env.store.lam(ind_ty, ret);
         let mut minors = Vec::new();
         for k in ctors {
@@ -457,11 +536,17 @@ impl<'a> Elab<'a> {
             let Some(arm_body) = arm.body.as_expr() else {
                 return Err("an arm in the logic is an expression".into());
             };
-            // The constructor's fields, then an induction hypothesis for each
-            // field of the matched type.
-            let mut ctor_ty = (self.env.get(k))
-                .map(|c| c.ty)
-                .expect("a constructor has a type");
+            // The constructor's fields after the type's parameters, then an
+            // induction hypothesis for each field of the matched type.
+            let ctor = self.env.store.cnst(k, &ils);
+            let mut ctor_ty = self.s().infer(ctor).map_err(|e| format!("{e:?}"))?;
+            for p in &params {
+                let ctor_whnf = self.s().whnf(ctor_ty).map_err(|e| format!("{e:?}"))?;
+                let vyrn_logic::Expr::Pi(_, body) = self.env.store.node(ctor_whnf) else {
+                    return Err(format!("`{short}` takes fewer parameters than its type"));
+                };
+                ctor_ty = self.env.store.instantiate(body, &[*p]);
+            }
             let mut fields = Vec::new();
             let mut inner = scope.clone();
             for b in binders {
@@ -503,7 +588,8 @@ impl<'a> Elab<'a> {
                 .collect();
             minors.push(self.s().bind(false, &bound, v));
         }
-        let mut args = vec![motive];
+        let mut args = params;
+        args.push(motive);
         args.extend(minors);
         args.push(major);
         Ok(self.env.store.apps(rec, &args))
@@ -593,7 +679,8 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// `name(args)`: a constructor of the wanted type, or a logic function.
+    /// `name(args)`: the induction hypothesis of the recursion being
+    /// elaborated, a logic function, or a constructor of a logic type.
     fn call(
         &mut self,
         name: &str,
@@ -601,69 +688,158 @@ impl<'a> Elab<'a> {
         want: Option<ExprId>,
         scope: &Scope,
     ) -> Res<ExprId> {
-        if self.function(name).is_none() {
-            let ctor = self.ctor(name)?;
-            let mut s = self.s();
-            let mut ty = s.infer(ctor).map_err(|e| format!("{e:?}"))?;
-            let mut out = ctor;
-            for a in args {
-                let ty_whnf = self.s().whnf(ty).map_err(|e| format!("{e:?}"))?;
-                let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(ty_whnf) else {
-                    return Err(format!("`{name}` takes fewer arguments"));
-                };
-                let x = self.expr(a, Some(d), scope)?;
-                ty = self.env.store.instantiate(b, &[x]);
-                out = self.env.store.app(out, x);
-            }
-            let _ = want;
-            return Ok(out);
+        if let Some(r) = scope.rec.filter(|r| r.name == name) {
+            let xs = (args.iter())
+                .map(|a| self.expr(a, None, scope))
+                .collect::<Res<Vec<_>>>()?;
+            return self.ih(r, &xs, scope);
         }
-        let xs = (args.iter())
-            .map(|a| self.expr(a, None, scope))
-            .collect::<Res<Vec<_>>>()?;
-        self.apply(name, &xs, scope)
+        let (head, types) = match self.function(name) {
+            Some(f) => {
+                let sig = self.func(f)?;
+                (sig.c, sig.types)
+            }
+            None => self.ctor(name)?,
+        };
+        self.instance(name, head, types, args, want, scope)
     }
 
-    /// The logic function `name` applied to `xs`; the function being
-    /// elaborated, called on a field with its other parameters unchanged, is
-    /// the field's induction hypothesis.
+    /// The function being elaborated applied to `xs`: called on a field
+    /// with its other parameters unchanged, it is the field's induction
+    /// hypothesis.
+    fn ih(&self, r: &Rec, xs: &[ExprId], scope: &Scope) -> Res<ExprId> {
+        let own = |i: usize| {
+            (scope.locals.iter())
+                .find(|(n, _)| *n == r.params[i])
+                .map(|p| p.1)
+        };
+        let fixed = (0..xs.len()).all(|i| i == r.on || own(i) == Some(xs[i]));
+        match (fixed, r.ihs.iter().find(|(x, _)| xs.get(r.on) == Some(x))) {
+            (true, Some((_, ih))) => Ok(*ih),
+            _ => Err(format!(
+                "`{}` recurses on no field of its matched parameter",
+                r.name
+            )),
+        }
+    }
+
+    /// The logic function `name`, which has no type parameter, applied to
+    /// `xs`.
     fn apply(&mut self, name: &str, xs: &[ExprId], scope: &Scope) -> Res<ExprId> {
         if let Some(r) = scope.rec.filter(|r| r.name == name) {
-            let own = |i: usize| {
-                scope
-                    .locals
-                    .iter()
-                    .find(|(n, _)| *n == r.params[i])
-                    .map(|p| p.1)
-            };
-            let fixed = (0..xs.len()).all(|i| i == r.on || own(i) == Some(xs[i]));
-            let ih = r.ihs.iter().find(|(x, _)| xs.get(r.on) == Some(x));
-            return match (fixed, ih) {
-                (true, Some((_, ih))) => Ok(*ih),
-                _ => Err(format!(
-                    "`{name}` recurses on no field of its matched parameter"
-                )),
-            };
+            return self.ih(r, xs, scope);
         }
         let f = self
             .function(name)
             .ok_or_else(|| format!("`{name}` names no function"))?;
-        let c = self.func(f)?;
-        Ok(self.env.store.apps(c, xs))
+        match self.func(f)? {
+            Sig { c, types: 0 } => Ok(self.env.store.apps(c, xs)),
+            _ => Err(format!(
+                "`{name}` has type parameters, which an operator does not infer"
+            )),
+        }
     }
 
-    /// The constructor `name` of a logic-only enum.
-    fn ctor(&mut self, name: &str) -> Res<ExprId> {
+    /// `head` applied to `args`, its first `types` parameters inferred: its
+    /// universe parameters and those arguments are metavariables, matched
+    /// against each argument's type and then against `want`.
+    fn instance(
+        &mut self,
+        name: &str,
+        head: ExprId,
+        types: usize,
+        args: &[Expr],
+        want: Option<ExprId>,
+        scope: &Scope,
+    ) -> Res<ExprId> {
+        let kernel = |e: vyrn_logic::KernelError| format!("{e:?}");
+        let mut m = Metas::default();
+        let (n, _) = self.env.store.head_const(head).expect("a constant");
+        let own = self
+            .env
+            .get(n)
+            .map(|c| c.params.to_vec())
+            .unwrap_or_default();
+        let st = &mut self.env.store;
+        let root = st.name("_v");
+        let fresh: Vec<Name> = (0..own.len() as u64)
+            .map(|i| st.name_num(root, self.fresh + i))
+            .collect();
+        self.fresh += own.len() as u64;
+        let levels: Vec<LevelId> = fresh.iter().map(|u| st.param(*u)).collect();
+        fresh.iter().for_each(|u| m.level(*u));
+        let head = st.inst_params(head, &own, &levels);
+        let mut ty = self.s().infer(head).map_err(kernel)?;
+        let mut vars = Vec::new();
+        for _ in 0..types {
+            let (d, b) = self.pi(ty, name)?;
+            let x = self.local(d);
+            m.var(x);
+            vars.push(x);
+            ty = self.env.store.instantiate(b, &[x]);
+        }
+        let mut xs = Vec::new();
+        for a in args {
+            let (d, b) = self.pi(ty, name)?;
+            let solved = m.solved();
+            let known = m.subst(&mut self.env.store, d);
+            let x = self.expr(a, solved.then_some(known), scope)?;
+            let xt = self.type_of(x)?;
+            if !m.matches(&self.env.store, d, xt)
+                && !(solved && self.s().is_def_eq(known, xt).map_err(kernel)?)
+            {
+                return Err(format!("an argument of `{name}` has another type"));
+            }
+            // A type argument's universe is the one its value's type is in.
+            for &v in &vars {
+                if let Some(val) = m.get(v) {
+                    let (vt, at) = (self.s().local_type(v), self.type_of(val)?);
+                    m.matches(&self.env.store, vt, at);
+                }
+            }
+            xs.push(x);
+            ty = self.env.store.instantiate(b, &[x]);
+        }
+        if let Some(w) = want {
+            m.matches(&self.env.store, ty, w);
+        }
+        if !m.solved() {
+            return Err(format!("the type arguments of `{name}` are not known here"));
+        }
+        let head = m.subst(&mut self.env.store, head);
+        let targs: Vec<ExprId> = vars.iter().filter_map(|v| m.get(*v)).collect();
+        let out = self.env.store.apps(head, &targs);
+        Ok(self.env.store.apps(out, &xs))
+    }
+
+    /// The binder of the function type `ty`: its domain and body.
+    fn pi(&mut self, ty: ExprId, name: &str) -> Res<(ExprId, ExprId)> {
+        let whnf = self.s().whnf(ty).map_err(|e| format!("{e:?}"))?;
+        match self.env.store.node(whnf) {
+            vyrn_logic::Expr::Pi(d, b) => Ok((d, b)),
+            _ => Err(format!("`{name}` takes fewer arguments")),
+        }
+    }
+
+    /// The constructor `name` of a logic-only enum, at its own universe
+    /// parameters, and how many parameters of its type it takes first.
+    fn ctor(&mut self, name: &str) -> Res<(ExprId, usize)> {
         let d = (self.program.type_decls.iter())
             .filter(|d| d.is_enum && self.program.logic_only(&d.module))
             .find(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == name)))
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
         let k = format!("{}.{name}", self.logic_name(&d.name));
         let n = self.env.store.name(&k);
-        match self.env.get(n).map(|c| &c.kind) {
-            Some(Kind::Ctor { .. }) => Ok(self.env.store.cnst(n, &[])),
-            _ => Err(format!("the logic's export has no constructor `{k}`")),
-        }
+        let (params, kind) = match self.env.get(n) {
+            Some(c) => (c.params.to_vec(), &c.kind),
+            None => return Err(format!("the logic's export has no constructor `{k}`")),
+        };
+        let &Kind::Ctor { num_params, .. } = kind else {
+            return Err(format!("the logic's export has no constructor `{k}`"));
+        };
+        let st = &mut self.env.store;
+        let levels: Vec<LevelId> = params.iter().map(|u| st.param(*u)).collect();
+        Ok((st.cnst(n, &levels), num_params as usize))
     }
 
     fn type_of(&mut self, e: ExprId) -> Res<ExprId> {

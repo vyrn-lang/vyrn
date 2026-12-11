@@ -537,6 +537,14 @@ design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
 `theorem::Elab::unelab` turns a term back into the Vyrn expression the
 elaborator maps to it, so `check::spelled` prints the goal as source.
 
+A type parameter `T` of a logic function or a theorem is a binder
+`T : Type u_T` over the universe parameter `u_T`. A named constant's
+universe parameters, and a generic call's type arguments, are
+metavariables (`vyrn_prove::Metas`) that first-order matching assigns: a
+tactic matches a cited theorem's conclusion with the goal, and the
+elaborator matches a callee's parameter types with its arguments' types,
+then its result type with the expected one.
+
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
 `Stmt.run` in std/logic. The fragment is every body whose names are `Int64`

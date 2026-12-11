@@ -35,3 +35,22 @@ impl Mul for Nat {
         }
     }
 }
+
+/// A list: empty, or a head before a list.
+export type List<T> = enum { Nil, Cons(T, List<T>) }
+
+/// The elements of `xs`, then those of `ys`.
+export fn append<T>(xs: List<T>, ys: List<T>) -> List<T> {
+    return match xs {
+        Nil => ys,
+        Cons(h, t) => Cons(h, append(t, ys)),
+    }
+}
+
+/// The elements of `xs` in reverse order.
+export fn reverse<T>(xs: List<T>) -> List<T> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => append(reverse(t), Cons(h, Nil)),
+    }
+}

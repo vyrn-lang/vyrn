@@ -91,6 +91,7 @@ const LOGIC: [(&str, &[&str]); 3] = [
         &[
             "std.logic.Nat.ring_eq",
             "std.logic.Nat.ofNat",
+            "std.logic.List",
             "Eq.mpr",
             "congrArg",
         ],

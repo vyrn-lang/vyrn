@@ -1079,6 +1079,7 @@ examples/revcomp.vyrn	writeReverseComplement	yes	no, its effect set is alloc, wr
 examples/revcomp.vyrn	run	yes	no, its effect set is alloc, read-input, write-output
 examples/revcomp.vyrn	syntheticSequence	no, it keeps an index check	no, its effect set is alloc
 examples/revcomp.vyrn	main	yes	no, its effect set is alloc, read-input, write-output
+examples/reverse.vyrn	main	yes	yes, emulated Int64
 examples/rpc.vyrn	onGetUser	yes	no, its effect set is alloc, module-state
 examples/rpc.vyrn	onCreateUser	yes	no, its effect set is alloc, module-state
 examples/rpc.vyrn	onDeleteUser	yes	no, its effect set is alloc, module-state
