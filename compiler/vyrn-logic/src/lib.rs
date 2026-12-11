@@ -47,6 +47,7 @@ mod level;
 mod tc;
 
 pub use expr::{Expr, ExprId, Level, LevelId, LevelsId, Mark, Name, NamePart, Store};
+pub use num_bigint::BigUint;
 
 use expr::FxSet;
 use std::fmt;
@@ -108,6 +109,7 @@ pub struct IndType {
 }
 
 /// An accepted constant.
+#[derive(Clone)]
 pub struct Const {
     pub name: Name,
     pub params: Box<[Name]>,
@@ -123,6 +125,7 @@ pub enum QuotKind {
     Ind,
 }
 
+#[derive(Clone)]
 pub enum Kind {
     Axiom,
     /// `height` orders lazy unfolding; a theorem unfolds with height 0.
@@ -153,6 +156,7 @@ pub enum Kind {
     Rec(Rec),
 }
 
+#[derive(Clone)]
 pub struct Rec {
     pub all: Box<[Name]>,
     /// The inductive type of the major premise.
@@ -168,6 +172,7 @@ pub struct Rec {
 }
 
 /// `rhs` is closed over the parameters, motives, minor premises and fields.
+#[derive(Clone)]
 pub struct Rule {
     pub ctor: Name,
     pub num_fields: u32,
@@ -248,6 +253,7 @@ impl fmt::Display for KernelError {
 pub type Res<T> = Result<T, KernelError>;
 
 /// The names the kernel's rules refer to.
+#[derive(Clone)]
 pub(crate) struct Known {
     pub nat: Name,
     pub nat_zero: Name,
@@ -273,6 +279,7 @@ pub(crate) struct Known {
 }
 
 /// The accepted constants and the store their terms live in.
+#[derive(Clone)]
 pub struct Env {
     pub store: Store,
     index: Vec<u32>,

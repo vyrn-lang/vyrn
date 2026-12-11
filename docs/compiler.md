@@ -42,7 +42,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | Crate | Owns | Depends on |
 |---|---|---|
 | `vyrn-frontend` | lexer, parser, AST, loader, checker, the ownership vocabulary, the core's data types (`core`), the editor queries, the formatter, the manifest and lock reader | nothing |
-| `vyrn-lower` | the lowered form, the builder of the named core, the placer, the three judgments | `vyrn-frontend` |
+| `vyrn-lower` | the lowered form, the builder of the named core, the placer, the three judgments, the model of the toy fragment | `vyrn-frontend`, `vyrn-logic` |
 | `vyrn-codegen` | the wasm emitter, layout, the module encoder, the toolchain finder, the WASI host in C for the native route | `vyrn-frontend`, `vyrn-lower`, `wasm-encoder`, `wasmprinter` |
 | `vyrn-cli` | the `vyrn` driver and the in-process WASI host | all of the above, `vyrn-genwasm`, `wasmtime` |
 | `vyrn-genwasm` | runs a `gen fn` as compiled wasm inside a load; without its `host` feature, builds the module a host runs (`run_pure`) | `vyrn-frontend`, `vyrn-codegen`, `wasmtime` (feature `host`) |
@@ -509,6 +509,21 @@ and statements, their run in a state-and-failure monad with fuel (`Run`,
 theorem) and `cert.ndjson` (what a certificate check evaluates). The test
 `std_logic_rechecks` re-checks both through the logic kernel, so their
 proofs are trusted only as far as the kernel is.
+
+`vyrn_lower::model` is the model: `model::stmt` writes a core body of the
+toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
+`Stmt.run` in std/logic. The fragment is every body whose names are `Int64`
+or `Bool` (a `Bool` is an `Int64` holding 0 or 1), with lets, stores,
+integer and Boolean operators, `if`, loops, `break`, `continue`, `return`,
+traps and clause checks. A clause atom becomes the facts `0 <= l` that make
+it hold, with each product and partial sum of a side within `Int64`, as the
+emitted check requires. `model::Logic` holds the logic kernel with an export
+of std/logic loaded and evaluates terms in it.
+
+The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/modelgate.rs`)
+runs each toy-fragment function of the corpus on sampled arguments twice: its
+model, evaluated by the kernel, and its wasm. A difference in value, or a trap
+on one side only, fails it.
 
 ## The emitter
 
