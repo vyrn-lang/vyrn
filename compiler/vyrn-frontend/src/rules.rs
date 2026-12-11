@@ -46,7 +46,7 @@ macro_rules! rules {
             /// Renders the sentence by linked names, then one fix line per way
             /// out.
             pub fn render(&self) -> String {
-                self.render_in(&Spellings::default().speech(&None))
+                self.render_in(&Spellings::default().speech(None))
             }
 
             /// Renders the sentence as `speech` spells it, then one fix line
@@ -133,7 +133,8 @@ text_holes!(
     crate::consteval::ConstVal,
     crate::artifacts::Target,
     crate::ast::Intrinsic,
-    crate::ast::Kind
+    crate::ast::Kind,
+    crate::ast::Name
 );
 
 impl<T: IntoHole + ?Sized> IntoHole for &T {

@@ -100,13 +100,11 @@ enum EngineError {
 /// speed, a false accept would run a generator outside its sandbox.
 fn reaches_unserved(program: &Program, extra: &[&str]) -> Option<String> {
     program.functions.iter().find_map(|f| {
-        let mut hits: Vec<String> =
-            vyrn_frontend::checker::fn_calls(f.block(), &Default::default())
-                .into_iter()
-                .filter(|c| UNSERVED.contains(&c.as_str()) || extra.contains(&c.as_str()))
-                .collect();
-        hits.sort();
-        hits.into_iter().next()
+        let calls = vyrn_frontend::checker::fn_calls(f.block(), &Default::default());
+        (calls.iter())
+            .filter(|c| UNSERVED.contains(&c.as_str()) || extra.contains(&c.as_str()))
+            .min()
+            .map(|c| c.to_string())
     })
 }
 

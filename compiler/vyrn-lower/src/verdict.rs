@@ -650,7 +650,7 @@ fn unfit_param(program: &Program, world: &World, id: FnId) -> Option<Unfit> {
     let params = &program.functions.get(f.index())?.params;
     (params.iter())
         .find(|p| p.capability != vyrn_frontend::ast::Capability::Read)
-        .map(|p| Unfit::Param(p.name.clone(), p.capability.word()))
+        .map(|p| Unfit::Param(p.name.to_string(), p.capability.word()))
 }
 
 /// The source line of the row `s` of `b`; `None` for a row without one.
