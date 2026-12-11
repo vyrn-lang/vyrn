@@ -11,6 +11,7 @@
 use crate::expr::{Expr, ExprId, Level, LevelId, Name};
 use crate::{Decl, Env, Hint, IndType, Inductive, KernelError, Kind};
 use num_bigint::BigUint;
+use std::borrow::Cow;
 use std::io::BufRead;
 
 /// What `check` did with each declaration line, in file order.
@@ -24,23 +25,24 @@ pub struct Report {
     pub refused: Vec<(String, KernelError)>,
 }
 
-enum J {
+/// A JSON value, its strings borrowed from the line where they hold no escape.
+enum J<'a> {
     Null,
     Bool(bool),
     Num(u64),
-    Str(String),
-    Arr(Vec<J>),
-    Obj(Vec<(String, J)>),
+    Str(Cow<'a, str>),
+    Arr(Vec<J<'a>>),
+    Obj(Vec<(Cow<'a, str>, J<'a>)>),
 }
 
-impl J {
-    fn get(&self, k: &str) -> Option<&J> {
+impl<'a> J<'a> {
+    fn get(&self, k: &str) -> Option<&J<'a>> {
         match self {
             J::Obj(fields) => fields.iter().find(|f| f.0 == k).map(|f| &f.1),
             _ => None,
         }
     }
-    fn at(&self, k: &str) -> Result<&J, String> {
+    fn at(&self, k: &str) -> Result<&J<'a>, String> {
         self.get(k).ok_or_else(|| format!("missing field `{k}`"))
     }
     fn num(&self) -> Result<u64, String> {
@@ -55,7 +57,7 @@ impl J {
             _ => Err("a string was expected".into()),
         }
     }
-    fn arr(&self) -> Result<&[J], String> {
+    fn arr(&self) -> Result<&[J<'a>], String> {
         match self {
             J::Arr(a) => Ok(a),
             _ => Err("an array was expected".into()),
@@ -71,7 +73,7 @@ struct Parser<'a> {
     i: usize,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
     fn ws(&mut self) {
         while self.b.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
             self.i += 1;
@@ -85,7 +87,7 @@ impl Parser<'_> {
         self.i += 1;
         Ok(())
     }
-    fn value(&mut self) -> Result<J, String> {
+    fn value(&mut self) -> Result<J<'a>, String> {
         self.ws();
         match self.b.get(self.i) {
             Some(b'{') => {
@@ -166,14 +168,27 @@ impl Parser<'_> {
         u32::from_str_radix(std::str::from_utf8(h).map_err(|e| e.to_string())?, 16)
             .map_err(|e| e.to_string())
     }
-    fn string(&mut self) -> Result<String, String> {
+    fn string(&mut self) -> Result<Cow<'a, str>, String> {
         self.eat(b'"')?;
+        let start = self.i;
+        let plain = self.b[start..]
+            .iter()
+            .position(|&c| c == b'"' || c == b'\\');
+        if let Some(n) = plain.filter(|&n| self.b[start + n] == b'"') {
+            self.i = start + n + 1;
+            let s = std::str::from_utf8(&self.b[start..start + n]).map_err(|e| e.to_string())?;
+            return Ok(Cow::Borrowed(s));
+        }
         let mut out = Vec::new();
         loop {
             let c = *self.b.get(self.i).ok_or("an unterminated string")?;
             self.i += 1;
             match c {
-                b'"' => return String::from_utf8(out).map_err(|e| e.to_string()),
+                b'"' => {
+                    return String::from_utf8(out)
+                        .map(Cow::Owned)
+                        .map_err(|e| e.to_string())
+                }
                 b'\\' => {
                     let e = *self.b.get(self.i).ok_or("an unterminated escape")?;
                     self.i += 1;
@@ -233,8 +248,13 @@ pub fn check(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
         report: Report::default(),
         quot_added: false,
     };
-    for (no, line) in input.lines().enumerate() {
-        let line = line.map_err(|e| e.to_string())?;
+    let mut input = input;
+    let mut line = String::new();
+    for no in 0.. {
+        line.clear();
+        if input.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
         if line.trim().is_empty() {
             continue;
         }
@@ -374,7 +394,7 @@ impl Reader<'_> {
 
     fn decl(&mut self, j: &J) -> Result<(), String> {
         let (kind, o) = match j {
-            J::Obj(fields) if fields.len() == 1 => (fields[0].0.as_str(), &fields[0].1),
+            J::Obj(fields) if fields.len() == 1 => (&*fields[0].0, &fields[0].1),
             _ => return Err("an unknown line".into()),
         };
         let name = o.get("name").map(|n| self.name(n)).transpose()?;

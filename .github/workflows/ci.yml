@@ -972,7 +972,7 @@ jobs:
         working-directory: compiler
         run: |
           cargo nextest run --release -p vyrn-cli --no-fail-fast --status-level fail --run-ignored only \
-            -E 'binary(kernel) | binary(effects) | binary(typed) | binary(coretables) | binary(coredrive) | binary(wasmhash) | binary(parallel) | binary(recheck) | binary(testsweep) | binary(shapesweep) | binary(verdicts) | binary(fnverdicts) | binary(given) | binary(canon) | binary(syntaxgate) | binary(fixtures) | binary(fuel) | binary(whyproofs)'
+            -E 'binary(kernel) | binary(effects) | binary(typed) | binary(coretables) | binary(coredrive) | binary(wasmhash) | binary(parallel) | binary(recheck) | binary(testsweep) | binary(shapesweep) | binary(verdicts) | binary(fnverdicts) | binary(given) | binary(canon) | binary(syntaxgate) | binary(fixtures) | binary(fuel) | binary(whyproofs) | binary(modelgate)'
       - name: LSP tests (excluded crate)
         if: success() || failure()
         working-directory: compiler
