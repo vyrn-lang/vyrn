@@ -1,8 +1,8 @@
 stream_abandoned.vyrn:19:9: `events` is a `Stream<Int64>` and is never disposed
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(events)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop events`
 stream_abandoned.vyrn:22:9: `conditional` is a `Stream<Int64>` and is never disposed
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(conditional)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop conditional`
 stream_abandoned.vyrn:27:9: `early` is a `Stream<Int64>` and is never disposed
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(early)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop early`
 stream_abandoned.vyrn:33:9: `armed` is a `Stream<Int64>` and is never disposed
-  note: a stream must be consumed with `for .. in`, passed to a `consume` parameter, forwarded by returning it, or released with `close(armed)`, on every path
+  note: `Stream<Int64>` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop armed`

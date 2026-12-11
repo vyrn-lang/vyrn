@@ -214,9 +214,11 @@ would release it by calling this release. The caller frees the boxes of
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or
 `drop`. A `read` or `modify` parameter borrows the value, so the caller keeps
-the obligation and the callee may not dispose of it. `Stream<T>` carries the
-same obligation, and `for .. in` and `close(s)` take it as a `consume`
-parameter does. A must-use temporary fills only a position that takes it. A
+the obligation and the callee may not dispose of it. `std/builtins` declares
+`impl MustUse` for `Stream<T>`, whose release closes it, so `drop s` and
+`close(s)` both dispose of a stream, and `for .. in` takes it as a `consume`
+parameter does. A must-use type with a release and no `impl Copy` has no
+copy. A must-use temporary fills only a position that takes it. A
 store over a must-use value still held is refused: dispose of the old value
 first. A name bound to a value with no parts, such as `None` or `[]`, holds
 nothing to dispose of. `for t in consume xs` over a must-use element owns
