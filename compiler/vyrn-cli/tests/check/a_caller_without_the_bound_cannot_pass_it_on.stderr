@@ -1,0 +1,1 @@
+a_caller_without_the_bound_cannot_pass_it_on.vyrn:17:37: `pad` requires `B: Block`, but C does not satisfy `Block`

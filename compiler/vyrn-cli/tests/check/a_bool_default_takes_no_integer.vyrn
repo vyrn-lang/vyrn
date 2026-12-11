@@ -1,0 +1,7 @@
+// A Bool parameter takes no integer default.
+type Flag<T, B: Bool = 1> = { n: T }
+
+fn main() -> Int64 {
+    let f: Flag<Int64> = Flag { n: 1 }
+    return f.n
+}

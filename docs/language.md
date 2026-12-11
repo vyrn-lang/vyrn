@@ -171,7 +171,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 | Type | Storage |
 |---|---|
 | `Array<T>` | Growable, on the heap. |
-| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal. |
+| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal; `[]` is an `Array<T, 0>`. |
 | `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline. Spills to the heap past `N` and stays spilled; with `N` of 0 the first `push` spills. A local whose inline elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). |
 
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
@@ -599,7 +599,7 @@ A constant argument is arithmetic over literals, const parameters and module `le
 
 A literal outside the bound's range is refused, a type where a constant belongs is refused and so is a constant where a type belongs, and each instance a constant builds is checked as if written: `make<1100>()` of a `SmallArray<Int64, N>` is refused as a local `SmallArray<Int64, 1100>` is, because no frame holds it. A body reads `N` as an `Int64` value, `while i < N`. Where no type of the function names `N`, one body serves every constant and the call passes `N` as a hidden argument; otherwise each instance reads its constant.
 
-A parameter bounded by `Bool` or by an enum whose variants carry no fields is a constant of that kind: `type Codec<E: Endian>`, `fn pick<B: Bool>(..)`, written `Codec<Big>` and `pick<true>(..)`. Such a constant takes no arithmetic, and an integer in its slot is refused. A body reads a `Bool` parameter as a `Bool`; reading a variant parameter as a value is refused.
+A parameter bounded by `Bool` or by an enum whose variants carry no fields is a constant of that kind: `type Codec<E: Endian>`, `fn pick<B: Bool>(..)`, written `Codec<Big>` and `pick<true>(..)`. Such a constant takes no arithmetic, and an integer in its slot is refused. A body reads a `Bool` parameter as a `Bool` and a variant parameter as its variant, `match E { .. }`. A type declaration's `Bool` or variant parameter may take a default of its kind, `type Flag<T, B: Bool = false>` or `type Codec<T, E: Endian = Big>`.
 
 A refined integer type is a kind too, in a function's, a declaration's or an impl's binder: with `type Positive = UInt32 where value >= 1`, `type Pool<T, N: Positive>` takes `UInt32` constants that satisfy the clause. A type declaration's refined parameter may take a default, `N: Positive = 4`. Each instance's constant is checked against it at compile time, so `Pool<String, 0>` is refused, and so is a constant whose clause the compiler cannot evaluate. A generic body assumes the clause of `N`, so `let mut k = N` starts a loop whose invariant is `k >= 1`.
 
@@ -630,7 +630,7 @@ fn label<T: Pretty>(x: T) -> String {
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
 - A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
-- A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`.
+- A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`. A caller with its own parameter `C: Block` satisfies the bound and passes `C.SIZE` on: `fn outer<C: Block>(c: C)` may call `pad(c)` and name `SmallArray<UInt8, C.SIZE>`.
 - An impl for a scalar refinement type is refused. Give the type a record shape instead.
 - A protocol member in a program may not carry a `where` clause: an impl is checked against the member's signature only. Only the prelude's `Copy` states one.
 
