@@ -7898,11 +7898,15 @@ fn link(
 
 /// The [`crate::prelude::TYPE_HOMES`] type names `modules` write as the head of a
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
-/// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A home's
+/// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
+/// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
+/// only that home, because a home implements only its own types. A home's
 /// protocol member ([`crate::prelude::TYPE_HOME_BUILT_FNS`]) links it only
 /// where some module also calls a builtin that builds its type.
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
+    let keys = Keys::declared(modules);
+    let homed = |k: &str| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k);
     // The homes some builtin call builds a value of, and those whose
     // protocol member a dot call spells.
     let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
@@ -7935,15 +7939,15 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     };
     for m in modules {
         let p = &m.program;
-        let bodies = (p.functions.iter())
+        let fns = (p.functions.iter())
             .chain(
                 p.impls
                     .iter()
                     .flat_map(|i| i.methods.iter().chain(&i.places)),
             )
-            .filter_map(|f| f.body.written())
-            .chain(p.tests.iter().chain(&p.benches).map(|t| &t.body));
-        for b in bodies {
+            .filter_map(|f| Some((Some(f), f.body.written()?)));
+        let tests = (p.tests.iter().chain(&p.benches)).map(|t| (None, &t.body));
+        for (f, b) in fns.chain(tests) {
             crate::ast::each_expr(b, &mut |e| {
                 if let Expr::Call {
                     form: CallForm::Plain,
@@ -7974,11 +7978,25 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                 if head.is_some_and(namespace) {
                     return true;
                 }
+                // `Some(None)` where no home answers the receiver, `Some(k)`
+                // where its syntax fixes home `k`.
+                let key = std::cell::OnceCell::new();
+                let other = |t: &str| {
+                    let k = key.get_or_init(|| {
+                        let (f, recv) = (f?, args.first()?);
+                        match own_bound(m, f, recv) {
+                            true => Some(None),
+                            false => keys.receiver(f, recv).filter(|k| homed(k)).map(Some),
+                        }
+                    });
+                    k.as_ref().map(|k| k.as_deref() != Some(t))
+                };
                 for (t, _) in crate::prelude::TYPE_HOMES {
                     let owns = || {
                         crate::prelude::TYPE_HOME_FNS
                             .binary_search(&(t, name))
                             .is_ok()
+                            && other(t) != Some(true)
                     };
                     if !heads.contains(t) && (head == Some(*t) || owns()) {
                         heads.push(*t);
@@ -8011,6 +8029,29 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         }
     }
     heads
+}
+
+/// Whether `recv`, in `f` of `m`, a module no interface cuts, is a parameter
+/// of a type parameter every bound of which `m` declares (`F<_>: Mappable`
+/// under the program's own `Mappable`). No home implements such a protocol,
+/// because std imports no program module, so no home answers a call on it.
+fn own_bound(m: &Module, f: &Function, recv: &Expr) -> bool {
+    let Expr::Var { name: v, .. } = recv else {
+        return false;
+    };
+    let Some(p) = f.params.iter().find(|p| p.name == *v) else {
+        return false;
+    };
+    let (Type::Param(tp) | Type::App(Head::Param(tp), _)) = &p.ty else {
+        return false;
+    };
+    let mut rebound = false;
+    if let Some(b) = f.body.written() {
+        crate::ast::each_binding_of(b, v, &mut |_, _| rebound = true);
+    }
+    let declared = |b: &String| m.program.protocols.iter().any(|d| d.name == *b);
+    let bounds = f.type_bounds.get(tp).filter(|bs| !bs.is_empty());
+    m.cut.is_none() && !rebound && bounds.is_some_and(|bs| bs.iter().all(declared))
 }
 
 /// Whether a skimmed body's tokens can mention a builtin whose mention links a
@@ -8120,6 +8161,28 @@ struct Keys<'a> {
 }
 
 impl<'a> Keys<'a> {
+    /// The keys `modules` and the prelude declare: [`Keys::nominal`] and
+    /// [`Keys::variants`], all [`Keys::receiver`] reads.
+    fn declared(modules: &'a [Module]) -> Keys<'a> {
+        let mut keys = Keys::default();
+        keys.declare(modules);
+        keys
+    }
+
+    fn declare(&mut self, modules: &'a [Module]) {
+        let decls = modules.iter().flat_map(|m| &m.program.type_decls);
+        for d in decls.chain(crate::prelude::type_decls()) {
+            let record = d.is_enum || matches!(d.base, Type::Record(_));
+            *self.nominal.entry(&d.name).or_insert(true) &= record;
+            if let Type::Enum(vs) = &d.base {
+                for v in vs {
+                    let sum = self.variants.entry(&v.name).or_insert(Some(&d.name));
+                    *sum = sum.filter(|s| *s == d.name);
+                }
+            }
+        }
+    }
+
     fn of(modules: &'a [Module], bodies: &[Option<&'a Bodies>]) -> Keys<'a> {
         let mut keys = Keys::default();
         let member = |b: &'a Bodies, r: &Row| -> Option<(&'a str, &'a str)> {
@@ -8142,17 +8205,7 @@ impl<'a> Keys<'a> {
             return keys;
         }
         first.clear();
-        let decls = modules.iter().flat_map(|m| &m.program.type_decls);
-        for d in decls.chain(crate::prelude::type_decls()) {
-            let record = d.is_enum || matches!(d.base, Type::Record(_));
-            *keys.nominal.entry(&d.name).or_insert(true) &= record;
-            if let Type::Enum(vs) = &d.base {
-                for v in vs {
-                    let sum = keys.variants.entry(&v.name).or_insert(Some(&d.name));
-                    *sum = sum.filter(|s| *s == d.name);
-                }
-            }
-        }
+        keys.declare(modules);
         for (mi, m) in modules.iter().enumerate() {
             let Some(b) = bodies[mi] else { continue };
             for im in &m.program.impls {

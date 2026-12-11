@@ -2166,7 +2166,14 @@ mod tests {
                 for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
                     let key = crate::types::type_key(&imp.ty).expect("an impl head has a key");
                     let spec = format!("std/{stem}");
-                    if !TYPE_HOMES.iter().any(|(t, s)| *t == key && *s == spec) {
+                    // `loader::home_mentions` links only the home of a
+                    // receiver's type, so a home implements only its own.
+                    let home = TYPE_HOMES.iter().find(|(t, _)| *t == key);
+                    assert!(
+                        home.is_none_or(|(_, s)| *s == spec),
+                        "{spec} implements {key}, another home's type"
+                    );
+                    if home.is_none() {
                         continue;
                     }
                     // A member without `self` is reached as `Array.wrap` alone.

@@ -135,10 +135,13 @@ impl Skimmed {
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
     /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
-    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it spells after a `.`, as a
-    /// dot call or a `T.f` call does.
+    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
+    /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
+    /// call, so it is no `.f`.
     pub fn idents(&self) -> HashSet<String> {
-        let tokens = (self.bodies.iter()).flat_map(|(_, _, range, _)| &self.tokens[range.clone()]);
+        let mut tokens = (self.bodies.iter())
+            .flat_map(|(_, _, range, _)| &self.tokens[range.clone()])
+            .peekable();
         let homes = crate::prelude::TYPE_HOME_FNS
             .iter()
             .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
@@ -146,9 +149,12 @@ impl Skimmed {
         let mut dot = false;
         let mut out = HashSet::new();
         let mut buf = String::new();
-        for t in tokens {
+        while let Some(t) = tokens.next() {
             if let Tok::Ident(s) = &t.tok {
-                if dot && home_fn(s) {
+                let call = tokens
+                    .peek()
+                    .is_some_and(|n| matches!(n.tok, Tok::LParen | Tok::Lt));
+                if dot && call && home_fn(s) {
                     buf.clear();
                     buf.push('.');
                     buf.push_str(s);
