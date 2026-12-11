@@ -218,7 +218,7 @@ impl Owned {
     /// [`Owned::release_kind`] being `Some` where a type owns heap but has no
     /// release row, such as a `Stream`.
     pub fn owns_heap(&self, ty: &Type) -> bool {
-        owns_heap(&self.standing(ty), &*self.types)
+        owns_heap_as(ty, &*self.types, self.params_own)
     }
 
     /// Whether `name` is a declared `release` body. A consume-match inside one
@@ -442,7 +442,13 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
 /// Whether a value of `ty` transitively owns heap, so it
 /// moves rather than copies.
 pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
-    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>) -> bool {
+    owns_heap_as(ty, types, false)
+}
+
+/// [`owns_heap`], with each type parameter owning heap where `params_own`,
+/// as the `String` [`Owned::standing`] puts in its place would.
+fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
+    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>, params_own: bool) -> bool {
         // A name that reaches itself owns heap: the recursive field must be
         // boxed. A depth limit here answered `false` for `type Tree` and leaked
         // every tree's boxes; do not bring one back.
@@ -456,12 +462,12 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
                 return false;
             }
             seen.push(n.clone());
-            let r = go(&crate::types::resolved(ty, types), types, seen);
+            let r = go(&crate::types::resolved(ty, types), types, seen, params_own);
             seen.pop();
             return r;
         }
         // `go` pops what it pushes, so the children share one `seen`.
-        let mut deeper = |t: &Type| go(t, types, seen);
+        let mut deeper = |t: &Type| go(t, types, seen, params_own);
         match &*crate::types::resolved(ty, types) {
             Type::Str
             | Type::App(Head::Intrinsic(Intrinsic::Array), _)
@@ -483,10 +489,11 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             // copied freely the block would be released twice. Its copy is
             // `@__vyrn_fnval_copy`, a switch on the tag's block size.
             Type::Fn(..) => true,
+            Type::Param(_) | Type::App(Head::Param(_), _) => params_own,
             _ => false,
         }
     }
-    go(ty, types, &mut Vec::new())
+    go(ty, types, &mut Vec::new(), params_own)
 }
 
 /// Whether the release walk of `ty` can skip every one of `paths` (the holes
