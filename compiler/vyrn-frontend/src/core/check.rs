@@ -609,7 +609,7 @@ pub struct Requirement {
 /// refuses a write that may break one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Promise {
-    /// The `let`'s line.
+    /// The line of the `let` or the parameter.
     pub line: usize,
     /// The comparisons, over `Val::Name(Name(0))` for `value` and
     /// `Val::Name(Name(j))` for the name `names[j - 1]` of [`Promise::of`]

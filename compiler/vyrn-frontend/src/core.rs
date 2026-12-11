@@ -1322,8 +1322,8 @@ pub struct Body {
     pub export: bool,
     pub names: Vec<NameInfo>,
     pub params: Vec<Name>,
-    /// What every entry guarantees: the parameters' `where` clauses over
-    /// their names. Each call row checks them ([`check::Guard::Clause`]).
+    /// What every entry guarantees besides the parameters' promises: a
+    /// const parameter's refined kind and a proved record parameter's rule.
     pub assumes: Vec<check::Atom>,
     /// The receiver of a declared release, `impl Owned`'s `self`. The body
     /// owes it no release: the caller frees its payload boxes after the call.
@@ -1338,8 +1338,8 @@ pub struct Body {
     /// The name bound where the body starts to each `old(..)` operand of
     /// `ensures`, in [`check::Ensures::olds`] order.
     pub olds: Vec<Name>,
-    /// Each `let` binding with a `where` clause, in source order, and its
-    /// promise.
+    /// Each parameter with a `where` clause, whose promise holds at entry,
+    /// then each `let` binding with one, in source order, and its promise.
     pub promises: Vec<(Name, check::Promise)>,
     pub stmts: Vec<St>,
     /// The bodies of the lambdas this body holds, each its own frame: its
@@ -1431,6 +1431,16 @@ impl Body {
             false => !i.borrow && (i.bound_by_let || (i.releases && (i.is_temp() || i.owns_part))),
         };
         i.linear.as_ref().filter(|_| owner)
+    }
+
+    /// The promises a row proves again: each `let`'s, and each parameter's
+    /// that reads a `modify` parameter, the only parameter a body writes.
+    pub fn rechecked(&self) -> impl Iterator<Item = &(Name, check::Promise)> {
+        let written = |a: &check::Atom| {
+            (self.params.iter()).any(|m| self.names[m.index()].mutable && a.reads(*m))
+        };
+        (self.promises.iter())
+            .filter(move |(n, p)| !self.params.contains(n) || p.atoms.iter().any(written))
     }
 
     /// This body and every lambda body under it, outermost first.
