@@ -1336,13 +1336,14 @@ impl<'a> Build<'a> {
                 crate::ast::Receiver { cap, ty }
             });
             let mut params = Vec::new();
+            let mut names = Vec::new();
             let mut param_caps = Vec::new();
             let mut more = match recv {
                 Some(_) => self.eat(&Tok::Comma),
                 None => !matches!(self.peek(), Tok::RParen),
             };
             while more {
-                self.at += 1; // The parameter's name is not kept.
+                names.push(self.ident());
                 self.eat(&Tok::Colon);
                 param_caps.push(self.capability());
                 params.push(self.type_());
@@ -1366,6 +1367,7 @@ impl<'a> Build<'a> {
                 type_params,
                 type_bounds,
                 params,
+                names,
                 param_caps,
                 ret,
                 result_cap,

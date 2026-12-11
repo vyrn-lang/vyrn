@@ -1121,9 +1121,6 @@ rules! {
     LazyWhere {}
         "a `lazy` field may not carry an inline `where`: name the \
         refinement type and defer that (`field: lazy Body`)";
-    ProtocolClause {}
-        "a protocol member may not carry a `where` clause: an impl is \
-        checked against the member's signature only";
     FreeFnCapability { name }
         "`fn {name}` cannot return a capability: a projection's result \
         is a place inside its receiver, and a free function has none. \

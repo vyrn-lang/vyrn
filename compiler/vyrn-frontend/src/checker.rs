@@ -3121,9 +3121,6 @@ impl<'a> Checker<'a> {
                 }
             }
             self.frame.borrow_mut().ctors = outer;
-            if m.clause.is_some() {
-                errs.push(cerr!(m.line, ProtocolClause));
-            }
         }
         errs
     }

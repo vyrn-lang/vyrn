@@ -136,6 +136,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                 type_params: Vec::new(),
                 type_bounds: Default::default(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
+                names: Vec::new(),
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
@@ -2365,7 +2366,9 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         // The table holds no clause: [`flows`] holds what one states.
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
-            p.methods.iter_mut().for_each(|m| m.clause = None);
+            p.methods
+                .iter_mut()
+                .for_each(|m| (m.clause, m.names) = (None, Vec::new()));
             assert_eq!(protocol(i), &p);
         }
         use Role::*;

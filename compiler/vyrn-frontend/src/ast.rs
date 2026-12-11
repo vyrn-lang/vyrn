@@ -1010,6 +1010,9 @@ pub struct MethodSig {
     pub type_params: Vec<TypeParam>,
     pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub params: Vec<Type>,
+    /// Parallel to `params`: the names the clause reads. Empty in the
+    /// prelude's tables, which hold no clause.
+    pub names: Vec<String>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
     pub param_caps: Vec<Capability>,
@@ -1017,9 +1020,10 @@ pub struct MethodSig {
     /// `Some` for a projection requirement, satisfied by an impl's `places`
     /// member. The parser makes it equal to `recv`.
     pub result_cap: Option<Capability>,
-    /// `where ..` after the result type, over `value` and `self`. Only a
-    /// prelude protocol states one, and only the prelude's tables read it
-    /// ([`crate::prelude::flows`]); the checker refuses one in a program.
+    /// `where ..` after the result type, over `value`, `self` and the
+    /// parameters. A prelude protocol's is read by the prelude's tables
+    /// ([`crate::prelude::flows`]); a program protocol's becomes each impl
+    /// member's result clause ([`crate::loader`]'s `member_clauses`).
     pub clause: Option<Expr>,
     pub line: usize,
 }
