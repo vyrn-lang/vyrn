@@ -97,7 +97,7 @@ fn instances(path: &str, e: &Edit, session: &Arc<Session>) -> Vec<String> {
     let world = vyrn_lower::refusals(&p, record).1;
     (world.fn_rows().iter())
         .filter(|r| r.generic.is_some())
-        .map(|r| r.name.clone())
+        .map(|r| r.name.to_string())
         .collect()
 }
 

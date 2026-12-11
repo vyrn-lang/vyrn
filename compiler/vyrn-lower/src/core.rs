@@ -9501,7 +9501,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         &late,
         &alone,
         |judged, reach, refs, top, served_at| {
-            let rows = |at: usize, n: usize| -> Vec<Vec<(String, Vec<String>)>> {
+            let rows = |at: usize, n: usize| -> Vec<vyrn_frontend::own::StateRow> {
                 (at..at + n).map(|i| judged.state_callees(i)).collect()
             };
             // What the memo keeps of each body built with a key.
@@ -10182,7 +10182,7 @@ enum Made<'l> {
 
 /// What the memo keeps of a built body besides its refusals: its frames as
 /// the effect judgment read them, and the judgment's answer for each.
-type Kept = (Vec<Walked>, Vec<Vec<(String, Vec<String>)>>);
+type Kept = (Vec<Walked>, Vec<vyrn_frontend::own::StateRow>);
 
 /// One body's entry out of the judgment memo, with its key. `Some` means the
 /// body is neither built nor judged, unless the effect judgment answers its
