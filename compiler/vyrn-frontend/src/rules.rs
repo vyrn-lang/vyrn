@@ -1212,7 +1212,7 @@ rules! {
     ImplAwayFromPackages { protocol, ty }
         "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
     ImplOfNum { ty }
-        "`impl Num for {ty}` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies";
+        "`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`";
     LengthFieldAndImpl { ty }
         "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }

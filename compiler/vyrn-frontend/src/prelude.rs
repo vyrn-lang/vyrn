@@ -277,7 +277,8 @@ pub enum Role {
     Eq,
     Ord,
     Num,
-    Concat,
+    Add,
+    Mul,
     FromString,
     Bytes,
 }
@@ -286,7 +287,7 @@ pub enum Role {
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, an operator, a literal. `MustUse` and `Num` have no members, and a
 /// program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 13] = [
+const UNSPELLED: [Role; 14] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -298,7 +299,8 @@ const UNSPELLED: [Role; 13] = [
     Role::Length,
     Role::Eq,
     Role::Ord,
-    Role::Concat,
+    Role::Add,
+    Role::Mul,
     Role::FromString,
 ];
 
@@ -321,7 +323,8 @@ pub fn grants(held: &str, wanted: &str) -> bool {
 pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
-        Add => (Role::Concat, false, false),
+        Add => (Role::Add, false, false),
+        Mul => (Role::Mul, false, false),
         Eq => (Role::Eq, false, false),
         NotEq => (Role::Eq, false, true),
         Lt => (Role::Ord, false, false),
@@ -2333,7 +2336,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Eq",
                 "Ord",
                 "Num",
-                "Concat",
+                "Add",
+                "Mul",
                 "FromString",
                 "Bytes"
             ]
@@ -2416,7 +2420,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate, Length, Eq,
-            Ord, Num, Concat, FromString, Bytes,
+            Ord, Num, Add, Mul, FromString, Bytes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

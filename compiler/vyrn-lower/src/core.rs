@@ -5900,7 +5900,7 @@ impl<'a> Builder<'a> {
         vyrn_frontend::types::deferred(&f.ty).cloned()
     }
 
-    /// How `op` on `lhs` calls an `Eq`, `Ord` or `Concat` member, as
+    /// How `op` on `lhs` calls an `Eq`, `Ord`, `Add` or `Mul` member, as
     /// `prelude::operator_role` says, where the type of `lhs` has the impl.
     fn operator_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
         let by @ (role, ..) = prelude::operator_role(op)?;

@@ -1,7 +1,7 @@
-// `==`, `<` and `+` on a user type call its `impl Eq`, `impl Ord` and
-// `impl Concat` members. `!=` negates `eq`; `>`, `<=` and `>=` follow from
-// `less`. A bound `T: Eq`, `T: Ord` or `T: Concat` admits such a type, and
-// a String, which orders by its bytes and concatenates them.
+// `==`, `<`, `+` and `*` on a user type call its `impl Eq`, `impl Ord`,
+// `impl Add` and `impl Mul` members. `!=` negates `eq`; `>`, `<=` and `>=`
+// follow from `less`. A bound `T: Eq`, `T: Ord` or `T: Add` admits such a
+// type, and a String, which orders by its bytes and concatenates them.
 
 import { print } from "std/io"
 
@@ -19,9 +19,17 @@ impl Ord for Money {
     }
 }
 
-impl Concat for Money {
-    fn concat(self, other: Money) -> Money {
+impl Add for Money {
+    fn add(self, other: Money) -> Money {
         return Money { cents: self.cents + other.cents, note: self.note + "+" + other.note }
+    }
+}
+
+type Ratio = { num: Int64, den: Int64 }
+
+impl Mul for Ratio {
+    fn mul(self, other: Ratio) -> Ratio {
+        return Ratio { num: self.num * other.num, den: self.den * other.den }
     }
 }
 
@@ -41,7 +49,7 @@ fn above<T: Ord>(a: T, b: T) -> Bool {
     return a > b
 }
 
-fn joined<T: Concat>(a: T, b: T) -> T {
+fn joined<T: Add>(a: T, b: T) -> T {
     return a + b
 }
 
@@ -66,5 +74,8 @@ fn main() -> Int64 {
     print(d.note)
     print(joined(b, c).note)
     print(joined("con", "cat"))
+    let r = Ratio { num: 2, den: 3 } * Ratio { num: 3, den: 5 }
+    print(r.num)
+    print(r.den)
     return 0
 }

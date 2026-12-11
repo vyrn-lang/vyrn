@@ -4898,11 +4898,15 @@ impl<'a> Checker<'a> {
                 }
                 let lt = self.expr(lhs, scope, None, fn_ret)?;
                 let rt = self.expr(rhs, scope, None, fn_ret)?;
-                // An operator on a user type calls its `Eq`, `Ord` or `Concat`
-                // member; `concat` answers the operands' type.
+                // An operator on a user type calls its `Eq`, `Ord`, `Add` or
+                // `Mul` member; `add` and `mul` answer the operands' type.
                 if let Some((role, ..)) = crate::prelude::operator_role(*op) {
                     if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
-                        return Ok(if role == Role::Concat { lt } else { Type::Bool });
+                        return Ok(if matches!(role, Role::Add | Role::Mul) {
+                            lt
+                        } else {
+                            Type::Bool
+                        });
                     }
                 }
                 let mut l = self.base(&lt);
@@ -5621,7 +5625,8 @@ impl<'a> Checker<'a> {
                 Add | Sub | Mul | Div | Rem if self.param_has_bound(t, Role::Num.name()) => {
                     Ok(Type::Param(t.clone()))
                 }
-                Add if self.param_has_bound(t, Role::Concat.name()) => Ok(Type::Param(t.clone())),
+                Add if self.param_has_bound(t, Role::Add.name()) => Ok(Type::Param(t.clone())),
+                Mul if self.param_has_bound(t, Role::Mul.name()) => Ok(Type::Param(t.clone())),
                 Lt | LtEq | Gt | GtEq if self.param_has_bound(t, Role::Ord.name()) => {
                     Ok(Type::Bool)
                 }
@@ -6157,7 +6162,7 @@ impl<'a> Checker<'a> {
     /// where the receiver is not typed here.
     fn calls_method(&self, name: &str, dot: bool, recv: Option<&Type>) -> bool {
         // An `intrinsic fn` has no `sig`, but answers its name as a declared
-        // function does: `std/inline`'s `concat` beside `Concat`'s.
+        // function does.
         let declared =
             self.sig(name).is_some() || self.cx.intrinsics.iter().any(|f| f.name == name);
         self.protocol_methods.contains(name)

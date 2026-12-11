@@ -1035,7 +1035,8 @@ compiler/vyrn-cli/tests/refusals/r151_a_record_field_value_type_not_proved.vyrn	
 compiler/vyrn-cli/tests/refusals/r152_a_field_value_type_names_no_field.vyrn	0	cbf29ce484222325	20	19	c3fdf16a2f476c2b
 compiler/vyrn-cli/tests/refusals/r15_return_module_state.vyrn	0	cbf29ce484222325	20	19	f803c58ad26149df
 compiler/vyrn-cli/tests/refusals/r16_return_a_field_of_a_read_parameter.vyrn	0	cbf29ce484222325	20	19	da839f5d1582545c
-compiler/vyrn-cli/tests/refusals/r171_a_built_in_protocol_member_called_by_name.vyrn	0	cbf29ce484222325	20	19	02064402f1022bc9
+compiler/vyrn-cli/tests/refusals/r171_a_built_in_protocol_member_called_by_name.vyrn	0	cbf29ce484222325	20	19	1205cfed753ab6c8
+compiler/vyrn-cli/tests/refusals/r172_a_word_that_is_no_tactic.vyrn	1	ba99d5ff58e95c50	20	20	8c6afb157afc8aa7
 compiler/vyrn-cli/tests/refusals/r17_export_returns_a_borrow.vyrn	0	cbf29ce484222325	20	18	070d2865d70419c7
 compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn	0	cbf29ce484222325	20	17	5a4fe42622585545
 compiler/vyrn-cli/tests/refusals/r19_read_parameter_wrapped_in_the_result.vyrn	0	cbf29ce484222325	20	17	aec419e6deb088a0
@@ -1362,7 +1363,7 @@ examples/clockorder.vyrn	0	cbf29ce484222325	20	15	36ea6f2f4c8c9f73
 examples/closures2.vyrn	0	cbf29ce484222325	20	18	dd8fe71d5933e331
 examples/codecbytes.vyrn	0	cbf29ce484222325	20	17	b69a6b8dcb113e7a
 examples/columns.vyrn	0	cbf29ce484222325	20	15	00108fd4b652c469
-examples/compare.vyrn	0	cbf29ce484222325	20	17	4f861162547ce06d
+examples/compare.vyrn	0	cbf29ce484222325	20	19	5a638ceb937e97e3
 examples/concurrent.vyrn	0	cbf29ce484222325	20	16	b99c1d8b23a4b64b
 examples/consume.vyrn	0	cbf29ce484222325	20	18	168cfbe7d3a32f43
 examples/consume_borrowed.vyrn	0	cbf29ce484222325	20	18	deb8c4e9c0ed7c13
@@ -1418,7 +1419,7 @@ examples/fnvalstore.vyrn	0	cbf29ce484222325	20	19	71ab4f3cf617195f
 examples/foreach.vyrn	0	cbf29ce484222325	20	17	50ba2dd8b7adaabe
 examples/freednames.vyrn	0	cbf29ce484222325	20	20	449564a4f773f536
 examples/freelist.vyrn	0	cbf29ce484222325	20	20	9187e652cc8990f4
-examples/fromstring.vyrn	0	cbf29ce484222325	20	18	27c69f283a467842
+examples/fromstring.vyrn	0	cbf29ce484222325	20	18	f79d6caa815206bd
 examples/fullstack/client/boot.vyrn	0	cbf29ce484222325	20	17	191bf3aa22b3c4fc
 examples/fullstack/server/api/users.http.vyrn	0	cbf29ce484222325	20	16	440fc510c682641a
 examples/fullstack/server/api/users.vyrn	0	cbf29ce484222325	20	17	ffb1d6dfaba9e87b
@@ -1724,7 +1725,7 @@ std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arrays.vyrn	0	cbf29ce484222325	20	18	55a9c2a45825d9f9
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	18	5ee458c340499c69
+std/builtins.vyrn	0	cbf29ce484222325	20	20	40b0605ae27d9067
 std/cli.vyrn	0	cbf29ce484222325	20	18	a66a9485652fa284
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247

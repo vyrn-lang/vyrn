@@ -8,9 +8,9 @@ use crate::ast::{Capability, Type};
 /// The byte offset of the prelude's first protocol: a compile parses the text
 /// before it.
 #[rustfmt::skip]
-pub const SECTION: usize = 13839;
+pub const SECTION: usize = 13849;
 
-pub const COUNT: usize = 16;
+pub const COUNT: usize = 17;
 
 #[rustfmt::skip]
 pub static PROTOCOLS: [Protocol; COUNT] = [
@@ -53,14 +53,17 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
     ] },
     Protocol { name: "Num", assoc: &[], line: 348, members: &[
     ] },
-    Protocol { name: "Concat", assoc: &["Other"], line: 350, members: &[
-        Member { name: "concat", recv: Some(Capability::Read), params: &[(Ty::Param("Other"), Capability::Read)], ret: Ty::Param("Other"), result_cap: None, line: 352 },
+    Protocol { name: "Add", assoc: &["Other"], line: 350, members: &[
+        Member { name: "add", recv: Some(Capability::Read), params: &[(Ty::Param("Other"), Capability::Read)], ret: Ty::Param("Other"), result_cap: None, line: 352 },
     ] },
-    Protocol { name: "FromString", assoc: &[], line: 355, members: &[
-        Member { name: "fromString", recv: None, params: &[(Ty::Of(Type::Str), Capability::Read)], ret: Ty::Implementer, result_cap: None, line: 356 },
+    Protocol { name: "Mul", assoc: &["Other"], line: 355, members: &[
+        Member { name: "mul", recv: Some(Capability::Read), params: &[(Ty::Param("Other"), Capability::Read)], ret: Ty::Param("Other"), result_cap: None, line: 357 },
     ] },
-    Protocol { name: "Bytes", assoc: &[], line: 359, members: &[
-        Member { name: "bytes", recv: Some(Capability::Read), params: &[], ret: Ty::Array(Type::IntN { bits: 8, signed: false }), result_cap: None, line: 360 },
-        Member { name: "byteLength", recv: Some(Capability::Read), params: &[], ret: Ty::Of(Type::Int), result_cap: None, line: 361 },
+    Protocol { name: "FromString", assoc: &[], line: 360, members: &[
+        Member { name: "fromString", recv: None, params: &[(Ty::Of(Type::Str), Capability::Read)], ret: Ty::Implementer, result_cap: None, line: 361 },
+    ] },
+    Protocol { name: "Bytes", assoc: &[], line: 364, members: &[
+        Member { name: "bytes", recv: Some(Capability::Read), params: &[], ret: Ty::Array(Type::IntN { bits: 8, signed: false }), result_cap: None, line: 365 },
+        Member { name: "byteLength", recv: Some(Capability::Read), params: &[], ret: Ty::Of(Type::Int), result_cap: None, line: 366 },
     ] },
 ];

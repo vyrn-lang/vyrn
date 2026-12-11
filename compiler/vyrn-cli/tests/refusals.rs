@@ -921,7 +921,13 @@ fn census() -> Vec<Row> {
         row(
             "r171_a_built_in_protocol_member_called_by_name.vyrn",
             "a member a built-in type implements as a language operation has no call",
-            "String implements `Concat` as an operation of the language, so `concat` is reached through its operator or form, never called by name",
+            "String implements `Add` as an operation of the language, so `add` is reached through its operator or form, never called by name",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r172_a_word_that_is_no_tactic.vyrn",
+            "a proof is a list of tactics",
+            "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `induction` or `cases`), found `auto`",
             Kernel::Elsewhere,
         ),
     ]
@@ -3327,11 +3333,11 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
 /// A std impl of a protocol the language calls unspelled is read whole: a root
 /// that reaches its member only through `+` runs.
 #[test]
-fn a_std_concat_impl_reached_by_plus_runs() {
-    let lib = "export type Money = { cents: Int64 }\n\nimpl Concat for Money {\n    fn concat(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
+fn a_std_add_impl_reached_by_plus_runs() {
+    let lib = "export type Money = { cents: Int64 }\n\nimpl Add for Money {\n    fn add(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
     let root = "import { Money } from \"std/money\"\n\nfn main() -> Int64 {\n    return (Money { cents: 1 } + Money { cents: 2 }).cents\n}\n";
     assert_eq!(
-        std_module_run("std-concat-reach", "money", lib, root),
+        std_module_run("std-add-reach", "money", lib, root),
         (3, String::new())
     );
 }
@@ -3860,7 +3866,7 @@ fn a_program_impl_of_num_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("impl-num", src),
-        "main.vyrn:3:1: `impl Num for P` is refused: only std implements `Num`, for the numeric types, whose operators the language supplies\n"
+        "main.vyrn:3:1: `impl Num for P` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `P` `+` or `*`\n"
     );
 }
 
