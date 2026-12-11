@@ -2076,6 +2076,7 @@ fn load_modules(
                     globals: Vec::new(),
                     tests: Vec::new(),
                     benches: Vec::new(),
+                    theorems: Vec::new(),
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     log_sink: LogSink::Stderr,

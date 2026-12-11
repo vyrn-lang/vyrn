@@ -1259,6 +1259,7 @@ fn check_accum_inner(
         || program.contracts.iter().any(|c| c.exported)
         || !program.tests.is_empty()
         || !program.benches.is_empty()
+        || !program.theorems.is_empty()
         || has_served_handle;
     match sig("main") {
         None if !is_library => out.push(cerr!(0, NoMain)),
@@ -1267,6 +1268,12 @@ fn check_accum_inner(
             out.push(cerr!(0, MainSignature))
         }
         _ => {}
+    }
+
+    // 4b. No pass elaborates a theorem's statement or tactics, so each is
+    //     refused: accepting one would accept a false statement.
+    for t in &program.theorems {
+        out.push(cerr!(t.line, TheoremUnchecked, name = t.name).at(t.col, t.col + t.name.len()));
     }
 
     // 5. Check functions, each independently, on every thread. A body reads
@@ -9144,6 +9151,12 @@ mod tests {
     }
 
     /// The sink is off until [`record`] turns it on.
+    #[test]
+    fn a_theorem_is_refused_until_it_is_elaborated() {
+        let e = check_src("theorem t(n: Int64) where n == n { rfl }").unwrap_err();
+        assert!(e.contains("theorem `t` is refused"), "{e}");
+    }
+
     #[test]
     fn recording_keeps_the_type_of_every_node_and_the_type_arguments_of_a_call() {
         let p = parse(

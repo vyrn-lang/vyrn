@@ -557,6 +557,9 @@ pub struct Program {
     /// Kept out of `functions`, like [`Program::tests`]. `vyrn bench` lowers
     /// them to functions and a synthesized harness `main`.
     pub benches: Vec<NamedBlock>,
+    /// The root module's theorems, kept out of `functions`: a theorem emits
+    /// no code.
+    pub theorems: Vec<Theorem>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,
@@ -639,6 +642,44 @@ pub struct NamedBlock {
     pub body: Block,
     pub doc: Option<String>,
     pub line: usize,
+}
+
+/// `theorem name<T>(params) where claim { tactics }`: a statement over the
+/// parameters, proved in the logic by its tactics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theorem {
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    pub claim: Expr,
+    pub tactics: Vec<Tactic>,
+    pub doc: Option<String>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// One tactic of a theorem; each names the logic's step of the same name
+/// (`vyrn_prove::Tactic`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tactic {
+    Intro(Vec<String>),
+    Exact(Expr),
+    Apply(Expr),
+    Rw(Vec<Expr>),
+    Simp(Vec<Expr>),
+    Ring,
+    Rfl,
+    Induction(String, Vec<TacticArm>),
+    Cases(String, Vec<TacticArm>),
+}
+
+/// `Ctor(fields), hyps => tactics`: one constructor's arm of `induction` or
+/// `cases`, its fields' names and then its induction hypotheses'.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TacticArm {
+    pub ctor: String,
+    pub names: Vec<String>,
+    pub tactics: Vec<Tactic>,
 }
 
 /// A logging destination.

@@ -314,6 +314,20 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0 && value < xs.length, hi: In
 - `half` bounds half a width by the array's length, and `lo` states that it is in range, so `lo + q` is a sum the compiler shows stays within `-2^62..=2^62`. In `mid`, every clause check and the result clause are proved, and a binary search that calls `mid` runs no index check (`examples/bsearch.vyrn`).
 - A sum or difference states a fact only where the compiler shows it exact. Elsewhere it may wrap, and `vyrn why --cost` says ``the sum `a + b` may wrap``.
 
+A `theorem` states a proposition over its parameters and proves it with tactics, in the logic, which is Lean 4's type theory. It emits no code.
+
+```vyrn
+theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum, ih) ring,
+    }
+}
+```
+
+- The tactics are `intro(a, b)`, `exact e`, `apply e`, `rw(equations)`, `simp`, `simp(definitions and equations)`, `ring`, `rfl`, `induction x { arms }` and `cases x { arms }`. Each is a word only at the start of a tactic. An arm names a constructor, its fields, and then its induction hypotheses. `;` may separate two tactics.
+- `vyrn check` refuses every theorem: ``theorem `oddSumSquare` is refused: the compiler elaborates no theorem for the logic kernel, so it cannot check the proof``.
+
 A project demands a proof of every check in a module by naming it in the `proved` key of `vyrn.json`: `{ "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }`. Each entry is a glob relative to the manifest's directory: `*` and `?` match within one name, and `**` matches any number of directories.
 
 - A check that a body of such a module keeps is refused with its reason and the fix, if one exists: ``` the index check stays at run time, and this module is in `proved` (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it ```.
