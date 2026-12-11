@@ -7102,8 +7102,20 @@ impl<'a> Builder<'a> {
                                 *a = t;
                             }
                         }
-                        let lit = |c| (Arg::Val(Val::Lit(Lit::Int(c))), Capability::Read);
-                        passed.extend(hidden.into_iter().map(lit));
+                        // A constant, or the caller's shared parameter the body binds.
+                        for h in hidden {
+                            let v = match (h.constant(), h.as_param()) {
+                                (Some(c), _) => Val::Lit(Lit::Int(c as i64)),
+                                (None, Some(p)) => match self.lookup(p) {
+                                    Some(n) => Val::Name(n),
+                                    None => {
+                                        return gap_d("an open constant no name binds", p, *line)
+                                    }
+                                },
+                                (None, None) => return gap("an open constant", *line),
+                            };
+                            passed.push((Arg::Val(v), Capability::Read));
+                        }
                     }
                     let subst: HashMap<String, TyArg> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
