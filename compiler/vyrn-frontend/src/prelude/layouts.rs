@@ -9,10 +9,9 @@ pub use super::LayoutPart;
 /// `Array`.
 pub mod array {
     use super::LayoutPart;
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::Ptr, LayoutPart::I64, LayoutPart::I64];
-    pub const DATA: usize = 0;
-    pub const LEN: usize = 1;
-    pub const CAP: usize = 2;
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::I64, LayoutPart::I64];
+    pub const LEN: usize = 0;
+    pub const CAP: usize = 1;
 }
 
 /// `Map`.
@@ -46,7 +45,7 @@ pub mod string {
 
 /// Each type by name, with its fields' names and parts in declared order.
 pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
-    ("Array", &["data", "len", "cap"], array::PARTS),
+    ("Array", &["len", "cap"], array::PARTS),
     ("Map", &["keys", "vals", "len", "cap", "idx"], map::PARTS),
     ("SmallArray", &["len", "cap", "data", "inline"], small_array::PARTS),
     ("String", &["len", "cap"], string::PARTS),
