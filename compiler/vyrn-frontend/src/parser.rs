@@ -1883,38 +1883,51 @@ impl<'a> Build<'a> {
             "rfl" => Tactic::Rfl,
             "omega" => Tactic::Omega,
             "decide" => Tactic::Decide,
-            "induction" | "cases" => {
+            "induction" => {
                 let on = self.ident();
-                self.eat(&Tok::LBrace);
-                let mut arms = Vec::new();
-                while !self.eat(&Tok::RBrace) {
-                    let ctor = self.ident();
-                    let mut names = Vec::new();
-                    if self.eat(&Tok::LParen) {
-                        while !self.eat(&Tok::RParen) {
-                            names.push(self.ident());
-                            self.eat(&Tok::Comma);
-                        }
-                    }
-                    while self.eat(&Tok::Comma) {
-                        names.push(self.ident());
-                    }
-                    self.eat(&Tok::FatArrow);
-                    let tactics = self.tactics(&Tok::RBrace);
-                    self.eat(&Tok::Comma);
-                    arms.push(TacticArm {
-                        ctor,
-                        names,
-                        tactics,
-                    });
-                }
-                match &*word {
-                    "induction" => Tactic::Induction(on, arms),
-                    _ => Tactic::Cases(on, arms),
-                }
+                Tactic::Induction(on, self.tactic_arms())
+            }
+            "cases" => {
+                let on = self.expr();
+                Tactic::Cases(on, self.tactic_arms())
             }
             other => unreachable!("the grammar's tactic is {other}"),
         }
+    }
+
+    /// The arms of `induction` or `cases`, in braces.
+    fn tactic_arms(&mut self) -> Vec<TacticArm> {
+        self.eat(&Tok::LBrace);
+        let mut arms = Vec::new();
+        while !self.eat(&Tok::RBrace) {
+            let ctor = match self.peek() {
+                Tok::True | Tok::False => {
+                    let b = matches!(self.peek(), Tok::True);
+                    self.advance();
+                    b.to_string()
+                }
+                _ => self.ident(),
+            };
+            let mut names = Vec::new();
+            if self.eat(&Tok::LParen) {
+                while !self.eat(&Tok::RParen) {
+                    names.push(self.ident());
+                    self.eat(&Tok::Comma);
+                }
+            }
+            while self.eat(&Tok::Comma) {
+                names.push(self.ident());
+            }
+            self.eat(&Tok::FatArrow);
+            let tactics = self.tactics(&Tok::RBrace);
+            self.eat(&Tok::Comma);
+            arms.push(TacticArm {
+                ctor,
+                names,
+                tactics,
+            });
+        }
+        arms
     }
 
     /// `(e, ..)`, or nothing.
