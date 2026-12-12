@@ -400,6 +400,16 @@ pub fn unplaced(x: &impl std::fmt::Debug) -> String {
     w.out
 }
 
+/// [`unplaced`] with every `line` number written less `base` and every `col`
+/// number kept: two trees that differ only in which line they start on,
+/// `base`, write alike.
+pub(crate) fn unplaced_under(x: &impl std::fmt::Debug, base: usize) -> String {
+    use std::fmt::Write as _;
+    let mut w = Unplaced::new(String::new(), Some(base));
+    let _ = write!(w, "{x:?}");
+    w.out
+}
+
 /// A writer that passes the `{:?}` text of a tree to `out` with the value of
 /// every `doc` field outside a string literal left out, and the number of
 /// every `line` field written less `base`, or with `base` `None` left out

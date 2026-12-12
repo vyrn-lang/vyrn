@@ -454,7 +454,11 @@ No later pass reads a fact, and the check prover takes none as a premise.
 
 `movecheck.rs` states no rule. It orders refusals by source
 (`movecheck::in_source_order`) and memoizes per-body judgments for the editor (`movecheck::Judgments`), so a
-keystroke re-judges only the bodies whose key changed.
+keystroke re-judges only the bodies whose key changed. The memo keeps each root
+theorem's refusal and goals too, by its key (`movecheck::proof_keys`): its statement
+and tactics under its own first line, the root functions they unfold, the keys of the
+theorems it cites and every module hash. `theorem::check` loads the logic only for a
+theorem the memo does not serve, and judges again every theorem one of those cites.
 
 A load reads a stored row for each given std function
 (`vyrn_lower::stdrows`), written by its module's own load into the generator

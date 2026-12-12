@@ -19,6 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::movecheck;
 use vyrn_frontend::prelude::Role;
 use vyrn_frontend::symbols::{After, ShownGoal, TacticGoals};
 use vyrn_logic::{image, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
@@ -31,15 +32,53 @@ static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name, and where `traced`, the goals at each tactic and arm.
+///
+/// The editor's judgment memo serves a traced theorem whose key it holds
+/// ([`movecheck::proof_keys`]), unless a theorem it does not hold cites it:
+/// the citing proof reads the cited theorem's declaration in the logic.
 pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoals>) {
     if program.theorems.is_empty() {
         return Default::default();
     }
     let _p = vyrn_frontend::prof::phase("theorems");
-    let mut e = Elab::new(program);
-    let (mut diags, mut goals) = (Vec::new(), Vec::new());
-    for t in &program.theorems {
-        diags.extend(e.judge(t, traced, &mut goals));
+    let memo = traced
+        .then(|| movecheck::Judgments::open(program))
+        .flatten();
+    let keys = memo.as_ref().map(|_| movecheck::proof_keys(program));
+    let mut held = memo.as_ref().map(|m| m.take_proofs()).unwrap_or_default();
+    let mut served: Vec<Option<movecheck::Proved>> = (0..program.theorems.len())
+        .map(|i| held.remove(keys.as_ref()?.get(i)?))
+        .collect();
+    for i in (0..served.len()).rev() {
+        if served[i].is_none() {
+            for j in movecheck::cited(program, i) {
+                served[j] = None;
+            }
+        }
+    }
+    let mut e = None;
+    let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
+    for (i, t) in program.theorems.iter().enumerate() {
+        let by = t.line as isize;
+        let was_served = served[i].is_some();
+        let proved = match served[i].take() {
+            Some(p) => p.moved(by),
+            None => {
+                let e = e.get_or_insert_with(|| Elab::new(program));
+                let mut goals = Vec::new();
+                let refusal = e.judge(t, traced, &mut goals);
+                movecheck::Proved { refusal, goals }
+            }
+        };
+        if let (Some(m), Some(ks)) = (&memo, &keys) {
+            m.tally(was_served);
+            kept.insert(ks[i], proved.clone().moved(-by));
+        }
+        diags.extend(proved.refusal);
+        goals.extend(proved.goals);
+    }
+    if let Some(m) = memo {
+        m.put_proofs(kept);
     }
     (diags, goals)
 }
