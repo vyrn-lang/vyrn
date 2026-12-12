@@ -585,8 +585,8 @@ A refutable `let` binds a variant's payloads in the enclosing scope, and traps w
 
 ## Failure
 
-- `expr?` on an `Option` or `Result` yields the success payload, or returns the `None` or `Err` from the enclosing function. The function must return the same kind: `?` on a `Result` in a function that returns `Option` is refused. The failure is returned whole, so there is no error conversion.
-- `?` on any other enum resolves through `Fallible`: the impl says whether a value is a success and how to read the success payload. The failing value reaches the caller unchanged.
+- `expr?` resolves through `Fallible`: it yields the operand's success payload, or returns its failure from the enclosing function. The function's result type implements `Fallible` too, with a `Failure` the operand's is assignable to, and its `fail` builds the returned value. The failure itself is never converted.
+- `Option` and `Result` implement `Fallible` in `std/option` and `std/result`: `Some` and `Ok` succeed, `None` fails with `Unit` and `Err(e)` with `e`. So `?` on a `Result<T, E>` in a function that returns `Result<U, E>` returns its `Err`, and `?` on an `Option` in a function that returns `Result` is refused. A `Unit` failure has no value to hand on, so it goes only into a result whose failing variant carries nothing.
 - `a ?? b` yields `a`'s success payload, or `b`. It works on `Option` and `Result`, and `b` may be `panic(..)`.
 - `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
@@ -699,7 +699,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know, `where value == self.data.length`, and is what a clause's `x.length` reads. |
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
 | `Contains` | `fn has(self, k: Key) -> Bool` | `x.has(k)` on a user type, and the call a key type's rule makes. `std/builtins` implements it for `Map`. |
-| `Fallible` | `type Output`, `isSuccess`, `success` | `?` on a user enum. |
+| `Fallible` | `type Output`, `type Failure`, `isSuccess`, `success`, `failure`, `fn fail(f: consume Failure) -> Self` | `?` on a value of the type, and its failure returned in a function result of the type. `std/option` and `std/result` implement it. |
 | `Num` | none | Every arithmetic operator on a parameter bounded by it. Only std implements it, for the numeric types; a program implements `Add` and `Mul` instead. |
 
 ## Projections
@@ -979,7 +979,7 @@ Each line is a program the compiler refuses, and the reason.
 - A write that may break a fact a `let` promises: the promise holds at every write, and nothing checks a fact at run time.
 - A check kept in a module the `proved` key of `vyrn.json` names: the project asked for none at run time there.
 - Assignment to a binding without `mut`.
-- `?` in a function whose return kind differs from the operand's.
+- `?` in a function whose result type does not implement `Fallible`, fails with a type the operand's failure is not assignable to, or must carry a `Unit` failure as a value.
 - A `Stream` or `MustUse` value that is not disposed on every path.
 - A heap value stored out of a `region`: it would dangle.
 - A float or heap-owning `Map` key, or a user key type without `impl Hashable`.

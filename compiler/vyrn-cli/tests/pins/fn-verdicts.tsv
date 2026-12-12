@@ -345,16 +345,21 @@ examples/externdemo2.vyrn	vyrnAdd	yes	yes, emulated Int64
 examples/externdemo2.vyrn	greet	yes	no, its effect set is alloc
 examples/externdemo2.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/fallible.vyrn	fetch	yes	no, its effect set is alloc
-examples/fallible.vyrn	greet	no, it calls `Fallible$Http$success`, which is not trap-free	no, its effect set is alloc, trap
+examples/fallible.vyrn	greet	no, it calls `Fallible$Http$failure`, which is not trap-free	no, its effect set is alloc, trap
 examples/fallible.vyrn	describe	yes	no, its effect set is alloc
+examples/fallible.vyrn	describeError	yes	no, its effect set is alloc
 examples/fallible.vyrn	main	no, it calls `greet`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/fallible.vyrn	Fallible$Http$isSuccess	yes	no, `self` is Http, not an integer, Bool or a read array of one
 examples/fallible.vyrn	Fallible$Http$success	no, it calls `panic`	no, its effect set is alloc, trap
-examples/falliblegeneric.vyrn	twice	no, it calls `Fallible$Slot$success`, which is not trap-free	no, its effect set is alloc, trap
-examples/falliblegeneric.vyrn	shout	no, it calls `Fallible$Slot$success`, which is not trap-free	no, its effect set is alloc, trap
+examples/fallible.vyrn	Fallible$Http$failure	no, it calls `panic`	no, its effect set is alloc, trap
+examples/fallible.vyrn	Fallible$Http$fail	yes	no, its effect set is alloc
+examples/falliblegeneric.vyrn	twice	no, it calls `Fallible$Slot$failure`, which is not trap-free	no, its effect set is alloc, trap
+examples/falliblegeneric.vyrn	shout	no, it calls `Fallible$Slot$failure`, which is not trap-free	no, its effect set is alloc, trap
 examples/falliblegeneric.vyrn	describeInt	yes	no, its effect set is alloc
 examples/falliblegeneric.vyrn	describeStr	yes	no, its effect set is alloc
 examples/falliblegeneric.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/falliblegeneric.vyrn	Fallible$Slot$fail	yes	no, its effect set is alloc
+examples/falliblegeneric.vyrn	Fallible$Slot$failure	no, it calls `panic`	no, its effect set is alloc, trap
 examples/falliblegeneric.vyrn	Fallible$Slot$isSuccess	yes	no, `self` is Slot<Int64>, not an integer, Bool or a read array of one
 examples/falliblegeneric.vyrn	Fallible$Slot$success	no, it calls `panic`	no, its effect set is trap
 examples/fannkuch.vyrn	flip	yes	no, `p` is Array<Int64>, not an integer, Bool or a read array of one
@@ -1937,11 +1942,14 @@ site/guide/closures.vyrn	demo	no, it calls a function value	no, its effect set i
 site/guide/enums.vyrn	describeShape	yes	no, its effect set is alloc
 site/guide/enums.vyrn	demo	yes	no, its effect set is alloc
 site/guide/fallible.vyrn	fetch	yes	no, its effect set is alloc
-site/guide/fallible.vyrn	shout	no, it calls `Fallible$Http$success`, which is not trap-free	no, its effect set is alloc, trap
+site/guide/fallible.vyrn	shout	no, it calls `Fallible$Http$failure`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/fallible.vyrn	describeHttp	yes	no, its effect set is alloc
+site/guide/fallible.vyrn	describeError	yes	no, its effect set is alloc
 site/guide/fallible.vyrn	demo	no, it calls `shout`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/fallible.vyrn	Fallible$Http$isSuccess	yes	no, `self` is Http, not an integer, Bool or a read array of one
 site/guide/fallible.vyrn	Fallible$Http$success	no, it calls `panic`	no, its effect set is alloc, trap
+site/guide/fallible.vyrn	Fallible$Http$failure	no, it calls `panic`	no, its effect set is alloc, trap
+site/guide/fallible.vyrn	Fallible$Http$fail	yes	no, its effect set is alloc
 site/guide/firstfn.vyrn	area	yes	yes, emulated Int64
 site/guide/firstfn.vyrn	demo	yes	no, its effect set is alloc
 site/guide/gentiny.vyrn	squares	yes	no, its effect set is alloc, gen-only
