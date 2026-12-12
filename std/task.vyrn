@@ -103,29 +103,22 @@ export fn cancel<T>(t: consume Task<T>) {
 /// A handle the scheduler gives for a forked call, whose result `join` takes.
 export intrinsic type Task<T>
 
-/// The release of a handle gives up the right to the task's result.
+/// The release of a handle gives up the right to the task's result. A task
+/// that runs goes on without an owner, and its root frees its block when it
+/// ends; a task that ended is forgotten, with its result.
 impl<T> Owned for Task<T> {
     fn release(consume self) {
-        leave(self)
+        let id = taskId(self)
+        let i = taskAt(id)
+        if i < runs.length && runs[i].state == 2 {
+            runs[i].owned = false
+            taskLeave(self)
+            return
+        }
+        let returned = stateOf(id) == 0
+        forget(id)
+        taskFree(self, returned)
     }
-}
-
-/// Gives up the right to `t`'s result. A task that runs goes on without an
-/// owner, and its root frees its block when it ends; a task that ended is
-/// forgotten, with its result. It is a function of the module, not the body
-/// of the release, because a frame of `std/task` is the scheduler's and
-/// reaches no module state a `--workers` handler shares.
-fn leave<T>(t: Task<T>) {
-    let id = taskId(t)
-    let i = taskAt(id)
-    if i < runs.length && runs[i].state == 2 {
-        runs[i].owned = false
-        taskLeave(t)
-        return
-    }
-    let returned = stateOf(id) == 0
-    forget(id)
-    taskFree(t, returned)
 }
 
 /// Waits for both tasks: their results, in argument order. If one is
