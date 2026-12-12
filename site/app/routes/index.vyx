@@ -63,14 +63,13 @@ fn installLabel() -> String {
             <div class="vx-line" v-html="props(1)"></div>
             <div class="vx-line" v-html="props(2)"></div>
             <div class="vx-line" v-html="props(3)"></div>
-            <div class="vx-line" v-html="props(4)"></div>
-            <div class="vx-line vx-op" data-g="p" data-op="sort" v-html="props(5)"></div>
-            <div class="vx-line vx-op" data-g="p" data-op="insert" v-html="props(6)"></div>
-            <div class="vx-line vx-op" data-g="p" data-op="filter" v-html="props(7)"></div>
-            <div class="vx-line vx-op" data-g="p" data-op="map" v-html="props(8)"></div>
-            <div class="vx-line vx-op" data-g="p" data-op="push" v-html="props(9)"></div>
+            <div class="vx-line vx-op" data-g="p" data-op="sort" v-html="props(4)"></div>
+            <div class="vx-line vx-op" data-g="p" data-op="insert" v-html="props(5)"></div>
+            <div class="vx-line vx-op" data-g="p" data-op="filter" v-html="props(6)"></div>
+            <div class="vx-line vx-op" data-g="p" data-op="map" v-html="props(7)"></div>
+            <div class="vx-line vx-op" data-g="p" data-op="push" v-html="props(8)"></div>
+            <div class="vx-line" v-html="props(9)"></div>
             <div class="vx-line" v-html="props(10)"></div>
-            <div class="vx-line" v-html="props(11)"></div>
             <div class="vx-line c vx-js">// click lines 6 to 10 to comment one out</div>
             <p class="vx-diag" data-vx="props-diag" aria-live="polite"></p>
         </div>

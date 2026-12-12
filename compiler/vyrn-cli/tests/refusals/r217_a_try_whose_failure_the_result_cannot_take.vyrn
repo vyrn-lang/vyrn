@@ -1,0 +1,8 @@
+fn f(o: Option<Int64>) -> Result<Int64, String> {
+    let v = o?
+    return Ok(v)
+}
+
+fn main() -> Int64 {
+    return 0
+}

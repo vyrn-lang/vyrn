@@ -227,7 +227,7 @@ log	Logger.error
 logic	append
 logic	reverse
 map	Map.has
-map	Map.remove
+map	Map.remove	-> !self.has(k)	-> ..
 map	Map.keys
 map	Map.tally
 map	Map.tallyBytes
@@ -449,8 +449,6 @@ storage	writeAtomic
 stream	cursorGet
 stream	cursorSet
 stream	unfold
-stream	map
-stream	filter
 stream	take
 stream	merge
 stream	Stream.close

@@ -1,5 +1,5 @@
 // The pull representation of a stream.
-import { Cursor, cursorGet, cursorSet, unfold, map, filter, take } from "std/stream"
+import { Cursor, cursorGet, cursorSet, unfold, take } from "std/stream"
 import { print } from "std/io"
 
 let mut steps = 0
@@ -76,10 +76,10 @@ fn main() -> Int64 {
         print(v) // 1 2 4 8 16 32 64
     }
 
-    for v in map(take(unfold(0, naturals), 4), double) {
+    for v in take(unfold(0, naturals), 4).map(double) {
         print(v) // 0 2 4 6
     }
-    for v in filter(unfold(0, upToThree), odd) {
+    for v in unfold(0, upToThree).filter(odd) {
         print(v) // (nothing — every element is even)
     }
     print(-1)

@@ -356,6 +356,13 @@ fn the_postulate_census_only_shrinks() {
         let tokens = vyrn_frontend::lexer::lex(&src)
             .unwrap_or_else(|e| panic!("{} lexes: {}", f.display(), e.render()));
         let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
+        // A built-in type's protocol member, as `Map`'s `atSet`, is no
+        // function of the module.
+        let members = (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+        for func in members.filter(|f| f.is_intrinsic && !program.functions.contains(f)) {
+            let params = func.params.iter().filter(|p| p.clause.is_some()).count();
+            clauses += params + usize::from(func.ret_clause.is_some());
+        }
         for func in &program.functions {
             let vyrn_frontend::ast::Body::Written(block) = &func.body else {
                 continue;

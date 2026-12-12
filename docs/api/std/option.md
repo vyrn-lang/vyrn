@@ -68,3 +68,57 @@ fn update<T>(xs: Array<T>, i: Int64, v: T) -> Array<T>
 `xs` with element `i` replaced by `v`, for a clause only:
 `xs == update(old(xs), i, v)`. An `i` out of range replaces nothing. No
 run calls it.
+
+## Mappable for Option<_>
+
+```vyrn
+impl Mappable for Option<_>
+```
+
+### `fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B>`
+
+`Some(f(x))` for `Some(x)`, and `None` for `None`.
+
+## Filterable for Option<_>
+
+```vyrn
+impl Filterable for Option<_>
+```
+
+### `fn filter<A>(consume self: Option<A>, keep: fn(A) -> Bool) -> Option<A>`
+
+`self` where its value passes `keep`, and `None` otherwise.
+
+## Foldable for Option<_>
+
+```vyrn
+impl Foldable for Option<_>
+```
+
+### `fn fold<A, B>(consume self: Option<A>, init: consume B, f: fn(B, A) -> B) -> B`
+
+`f(init, x)` for `Some(x)`, and `init` for `None`.
+
+## Zip for Option<_>
+
+```vyrn
+impl Zip for Option<_>
+```
+
+### `fn wrap<A>(x: consume A) -> Option<A>`
+
+`Some(x)`.
+
+### `fn zipWith<A, B, C>(consume self: Option<A>, other: consume Option<B>, f: fn(A, B) -> C) -> Option<C>`
+
+`Some(f(a, b))` where both are `Some`, and `None` otherwise.
+
+## Chain for Option<_>
+
+```vyrn
+impl Chain for Option<_>
+```
+
+### `fn andThen<A, B>(consume self: Option<A>, f: fn(A) -> Option<B>) -> Option<B>`
+
+`f(x)` for `Some(x)`, and `None` for `None`.

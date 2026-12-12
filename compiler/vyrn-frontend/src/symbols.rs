@@ -3390,7 +3390,8 @@ fn module_header_doc(tokens: &[lexer::Token]) -> Option<String> {
 }
 
 /// Builds the documentation model for one module's source: every
-/// exported function, protocol and type, with its hover signature and `///`
+/// exported function, protocol and type and every impl of a prelude
+/// constructor protocol, with its hover signature and `///`
 /// block, sorted by declaration line. An `export to` declaration is not on the
 /// page: only the modules it names may import it. The parse recovers, as in
 /// the LSP.
@@ -3436,6 +3437,28 @@ pub fn module_doc(source: &str) -> ModuleDoc {
                     .collect(),
             });
         }
+    }
+    // An impl of a prelude constructor protocol (`impl Mappable for Array<_>`)
+    // is one entry, its members' signatures and docs under it.
+    let ctor = |p: &str| {
+        crate::prelude::protocol_named(&[], p).is_some_and(|i| crate::prelude::PROTOCOLS[i].ctor)
+    };
+    for imp in program.impls.iter().filter(|i| ctor(&i.protocol)) {
+        let binder: Vec<String> = imp.type_params.iter().map(|tp| tp.to_string()).collect();
+        let binder = match binder.is_empty() {
+            true => String::new(),
+            false => format!("<{}>", binder.join(", ")),
+        };
+        let members = (imp.methods.iter())
+            .filter_map(|m| Some((function_detail(m, &Spellings::default()), m.doc.clone()?)));
+        exports.push(DocExport {
+            name: format!("{} for {}", imp.protocol, imp.ty),
+            kind: SymbolKind::Type,
+            line: imp.line,
+            signature: format!("impl{binder} {} for {}", imp.protocol, imp.ty),
+            doc: None,
+            members: members.collect(),
+        });
     }
     for t in &program.type_decls {
         // Skip synthetic decls: line-0 records and dotted inline-refinement types.

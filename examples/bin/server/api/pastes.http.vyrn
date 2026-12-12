@@ -48,11 +48,7 @@ fn tailStep(c: stream.Cursor) -> Option<String> {
     return Some(event("\{i + 1}", "paste", toJson(store.pasteAt(i))))
 }
 
-/// `stream.unfold` and not a bare `unfold`, because `std/arrays` and
-/// `std/stream` both export a `map` and a `filter` and a top-level name is
-/// program-wide. A namespace import keeps the second module's names
-/// out of the flat one, which is what the diagnostic for the collision says to
-/// do. The cursor is `std/stream`'s to mint, so the module is imported rather
+/// The cursor is `std/stream`'s to mint, so the module is imported rather
 /// than avoided.
 fn tail(req: Request, ps: Map<String, String>, since: Int64) -> Stream<String> {
     return stream.unfold(since, tailStep)

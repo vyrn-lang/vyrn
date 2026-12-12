@@ -1,0 +1,8 @@
+fn f(r: consume Result<Int64, String>) -> Int64 {
+    let v = r?
+    return v
+}
+
+fn main() -> Int64 {
+    return 0
+}

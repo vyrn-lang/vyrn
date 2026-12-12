@@ -1,5 +1,5 @@
 // Refused on purpose: a stream passed through a combinator and never disposed.
-import { map, filter, take } from "std/stream"
+import { take } from "std/stream"
 import { print } from "std/io"
 
 fn feed() -> Stream<Int64> {
@@ -16,13 +16,13 @@ fn odd(n: Int64) -> Bool {
 }
 
 fn main() -> Int64 {
-    let mapped = map(feed(), double)
+    let mapped = feed().map(double)
     print(0)
 
-    let chained = take(filter(feed(), odd), 2)
+    let chained = take(feed().filter(odd), 2)
     print(1)
 
-    let twice = map(feed(), double)
+    let twice = feed().map(double)
     for v in twice {
         print(v)
     }

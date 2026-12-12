@@ -7,6 +7,7 @@ type Slot<T> = enum { Full(T), Gone(String) }
 
 impl<T> Fallible for Slot<T> {
     type Output = T
+    type Failure = String
 
     fn isSuccess(self) -> Bool {
         return match self {
@@ -21,15 +22,26 @@ impl<T> Fallible for Slot<T> {
             Gone(m) => panic("Fallible.success on Gone"),
         }
     }
+
+    fn failure(self) -> Failure {
+        return match self {
+            Full(v) => panic("Fallible.failure on Full"),
+            Gone(m) => m.copy(),
+        }
+    }
+
+    fn fail(f: consume Failure) -> Slot<T> {
+        return Gone(f)
+    }
 }
 
 fn twice(s: Slot<Int64>) -> Slot<Int64> {
-    let v = s.copy()?
+    let v = s?
     return Full(v * 2)
 }
 
 fn shout(s: Slot<String>) -> Slot<String> {
-    let v = s.copy()?
+    let v = s?
     return Full(v + "!")
 }
 

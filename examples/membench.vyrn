@@ -292,7 +292,7 @@ fn streamPull(n: Int64) -> Int64 {
 
 fn streamMapped(n: Int64) -> Int64 {
     let mut t = 0
-    for v in stream.take(stream.map(stream.unfold(0, naturals), double), n) {
+    for v in stream.take(stream.unfold(0, naturals).map(double), n) {
         t = t + v
     }
     return t

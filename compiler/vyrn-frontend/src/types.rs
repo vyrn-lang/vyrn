@@ -86,14 +86,15 @@ pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
 /// instance and two impls for one constructor collide.
-pub fn type_key(ty: &Type) -> Option<String> {
+pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow::Borrowed;
     match ty {
-        Type::Int => Some("Int64".to_string()),
-        Type::Bool => Some("Bool".to_string()),
-        Type::Str => Some("String".to_string()),
-        Type::Named(n) => Some(n.clone()),
-        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string()),
-        Type::App(Head::Decl(n), _) => Some(n.clone()),
+        Type::Int => Some(Borrowed("Int64")),
+        Type::Bool => Some(Borrowed("Bool")),
+        Type::Str => Some(Borrowed("String")),
+        Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
+        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string().into()),
+        Type::App(Head::Intrinsic(k), _) if k.is_container() => Some(Borrowed(k.name())),
         _ => None,
     }
 }
@@ -104,7 +105,7 @@ pub fn type_key(ty: &Type) -> Option<String> {
 pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     match built_in_key(ty) {
         Some(k) => Some(k.into()),
-        None => type_key(ty).map(Into::into),
+        None => type_key(ty).map(|k| k.into_owned().into()),
     }
 }
 
@@ -136,6 +137,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
+        Type::Enum(vs) => return crate::sums::of_variants(vs).map(|s| s.name),
         Type::IntN { bits, signed } => match (bits, signed) {
             (8, true) => "Int8",
             (16, true) => "Int16",
@@ -188,7 +190,7 @@ impl Impls {
             let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
             for (i, b) in self.blocks.iter().enumerate() {
                 if let Some(k) = type_key(&b.ty) {
-                    by_key.entry(k).or_default().push(i);
+                    by_key.entry(k.into_owned()).or_default().push(i);
                 }
             }
             by_key
@@ -241,7 +243,8 @@ impl Impls {
     /// The linked name of the static member `name`, one with no `self`, of
     /// the impl of the constructor `c`'s head.
     pub fn static_member(&self, c: &Ctor, name: &str) -> Option<String> {
-        let key = type_key(&Type::App(c.head.clone(), Vec::new()))?;
+        let bare = Type::App(c.head.clone(), Vec::new());
+        let key = type_key(&bare)?;
         let imp = self.statics(&key, name).next()?;
         Some(impl_method_name(&imp.protocol, &key, name))
     }
@@ -362,7 +365,9 @@ pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
 /// The type key a refusal names in its `impl Show` hint. A module-prefixed
 /// type has no spelling at the call site, so it gets no hint.
 pub fn show_key(t: &Type) -> Option<String> {
-    type_key(t).filter(|k| !k.contains('$'))
+    type_key(t)
+        .filter(|k| !k.contains('$'))
+        .map(std::borrow::Cow::into_owned)
 }
 
 /// The `impl Show` method a value renders through, or `None` where the
@@ -1379,19 +1384,33 @@ pub fn bound_mentions_param(b: &Bound) -> bool {
     }
 }
 
+/// What [`substitute`] reads for a parameter: a solve's bindings, or a
+/// renaming that builds each fresh parameter where it is read.
+pub trait Solution {
+    /// The binding of the parameter `name`, if any.
+    fn bound(&self, name: &str) -> Option<Cow<'_, Bound>>;
+}
+
+impl Solution for HashMap<String, Bound> {
+    fn bound(&self, name: &str) -> Option<Cow<'_, Bound>> {
+        self.get(name).map(Cow::Borrowed)
+    }
+}
+
 /// Replaces type, const and constructor parameters in `ty` with their
 /// bindings in `subst`. A binding of another kind is left unread: a kind
 /// mismatch is the checker's to refuse.
-pub fn substitute(ty: &Type, subst: &HashMap<String, Bound>) -> Type {
+pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
     match ty {
-        Type::Param(t) => match subst.get(t) {
-            Some(Bound::Type(b)) => b.clone(),
+        Type::Param(t) => match subst.bound(t) {
+            Some(Cow::Owned(Bound::Type(b))) => b,
+            Some(Cow::Borrowed(Bound::Type(b))) => b.clone(),
             _ => ty.clone(),
         },
         Type::App(head, args) => {
             let args = (args.iter()).map(|a| substitute_arg(a, subst)).collect();
             match head {
-                Head::Param(f) => match subst.get(f) {
+                Head::Param(f) => match subst.bound(f).as_deref() {
                     Some(Bound::Ctor(c)) => c.apply(args),
                     _ => Type::App(head.clone(), args),
                 },
@@ -1436,16 +1455,16 @@ pub fn substitute(ty: &Type, subst: &HashMap<String, Bound>) -> Type {
 }
 
 /// [`substitute`] over a type argument.
-pub fn substitute_arg(a: &Arg, subst: &HashMap<String, Bound>) -> Arg {
+pub fn substitute_arg(a: &Arg, subst: &(impl Solution + ?Sized)) -> Arg {
     match a {
         Arg::Type(t) => Arg::Type(substitute(t, subst)),
         Arg::Const(n) if !n.mentions_param() => a.clone(),
         // A lone parameter takes a binding of any const kind.
-        Arg::Const(n) => match n.as_param().and_then(|p| subst.get(p)) {
+        Arg::Const(n) => match n.as_param().and_then(|p| subst.bound(p)).as_deref() {
             Some(b @ (Bound::Bool(_) | Bound::Variant(..))) => {
                 b.arg().expect("a const binding is an argument")
             }
-            _ => Arg::Const(n.substitute(&|p| match subst.get(p) {
+            _ => Arg::Const(n.substitute(&|p| match subst.bound(p).as_deref() {
                 Some(Bound::Const(b)) => Some(b.clone()),
                 _ => None,
             })),

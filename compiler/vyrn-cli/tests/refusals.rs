@@ -1070,6 +1070,24 @@ fn census() -> Vec<Row> {
             "the `forall` frame of `put` needs an `intrinsic` declaration: the prover cannot show a body keeps it, and it is no run-time check",
             Kernel::Elsewhere,
         ),
+        row(
+            "r216_a_try_in_a_function_whose_result_is_not_fallible.vyrn",
+            "`?` returns its failure in a result type that implements `Fallible`",
+            "`?` needs the function to return a type that implements `Fallible`, but it returns Int64",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r217_a_try_whose_failure_the_result_cannot_take.vyrn",
+            "`?` returns a failure the result's `fail` takes",
+            "`?` propagates the failure Unit, but the function returns Result<Int64, String>, whose failure is String",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r218_a_try_whose_unit_failure_the_result_cannot_carry.vyrn",
+            "`?` hands a `Unit` failure only to a result that fails with nothing",
+            "`?` propagates a failure of `Unit`, which has no value to hand on, but the function returns Result<Int64, Unit>, whose failure carries one",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -3400,6 +3418,33 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
     assert_eq!(
         err,
         "std/http.vyrn:250:25: field `validator` is Bool but assigned Int64\n"
+    );
+}
+
+/// A std impl block of a protocol no root reaches is read only where one
+/// does: its conformance refusal stops the roots that call its member.
+#[test]
+fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
+    let std = EditedStd::new(
+        "std-block-reach",
+        "option",
+        "fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {",
+        "fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<Int64> {",
+    );
+    let main = "fn main() -> Int64 {\n    let xs = [1, 2]\n    return xs.length\n}\n";
+    let calls = "fn main() -> Int64 {\n    return Some(1).map(x -> x + 1) ?? 0\n}\n";
+    std::fs::write(std.0.join("quiet.vyrn"), main).expect("write quiet.vyrn");
+    std::fs::write(std.0.join("calls.vyrn"), calls).expect("write calls.vyrn");
+    let (ok, err) = std.run(&["check", "quiet.vyrn"]);
+    assert!(ok, "refused:\n{err}");
+    let (ok, err) = std.run(&["check", "calls.vyrn"]);
+    assert!(!ok, "accepted");
+    assert_eq!(
+        err,
+        "std/option.vyrn:56:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+         it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
+         this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
+         std/option.vyrn:58:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 

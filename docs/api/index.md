@@ -1,7 +1,7 @@
 # API Reference
 
 - [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
-- [std/arrays](std/arrays.md) — Higher-order array helpers such as `map`, `filter` and `fold`, in Vyrn.
+- [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.

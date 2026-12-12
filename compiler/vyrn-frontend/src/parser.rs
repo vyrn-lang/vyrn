@@ -134,17 +134,27 @@ impl Skimmed {
     }
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
-    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it
-    /// spells after a `.`, as a dot call or a `T.f` call does.
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
+    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
+    /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
+    /// call, so it is no `.f`.
     pub fn idents(&self) -> HashSet<String> {
-        let tokens = (self.bodies.iter()).flat_map(|(_, _, range, _)| &self.tokens[range.clone()]);
-        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
+        let mut tokens = (self.bodies.iter())
+            .flat_map(|(_, _, range, _)| &self.tokens[range.clone()])
+            .peekable();
+        let homes = crate::prelude::TYPE_HOME_FNS
+            .iter()
+            .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
+        let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
         let mut dot = false;
         let mut out = HashSet::new();
         let mut buf = String::new();
-        for t in tokens {
+        while let Some(t) = tokens.next() {
             if let Tok::Ident(s) = &t.tok {
-                if dot && home_fn(s) {
+                let call = tokens
+                    .peek()
+                    .is_some_and(|n| matches!(n.tok, Tok::LParen | Tok::Lt));
+                if dot && call && home_fn(s) {
                     buf.clear();
                     buf.push('.');
                     buf.push_str(s);
@@ -1603,7 +1613,7 @@ impl<'a> Build<'a> {
         let mut consts = Vec::new();
         loop {
             let start = (self.line(), self.col());
-            self.take_docs(); // Method-level docs are discarded.
+            let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
                 break;
             }
@@ -1629,6 +1639,7 @@ impl<'a> Build<'a> {
             self.at += intrinsic as usize;
             let skimmed = bodies.len();
             let (mut m, place_cap) = self.impl_method(&ty, intrinsic, start, skips, bodies);
+            m.doc = doc;
             if let Some(b) = bodies.get_mut(skimmed) {
                 b.3 = head;
             }

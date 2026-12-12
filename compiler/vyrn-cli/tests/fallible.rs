@@ -24,34 +24,51 @@ fn write(name: &str, src: &str) -> (common::Scratch, PathBuf) {
     (dir, path)
 }
 
-/// Two successes sharing one `Output`, and two failures, one carrying a payload the
-/// protocol never mentions.
-const PRELUDE: &str = "\
+/// The protocol as the prelude declares it.
+const PROTOCOL: &str = "\
 protocol Fallible {
     type Output
+    type Failure
     fn isSuccess(self) -> Bool
     fn success(self) -> Output
+    fn failure(self) -> Failure
+    fn fail(f: consume Failure) -> Self
 }
+";
 
-type Http = enum { Body(String), Created(String), NotFound, ServerError(String) }
+/// Two successes sharing one `Output`, and one failure whose `Failure` is a sum
+/// of two, one carrying a payload.
+const PRELUDE: &str = "\
+type Why = enum { NotFound, ServerError(String) }
+
+type Http = enum { Body(String), Created(String), Failed(Why) }
 
 impl Fallible for Http {
     type Output = String
+    type Failure = Why
     fn isSuccess(self) -> Bool {
         return match self {
             Body(b) => true,
             Created(b) => true,
-            NotFound => false,
-            ServerError(m) => false,
+            Failed(w) => false,
         }
     }
     fn success(self) -> Output {
         return match self {
             Body(b) => b.copy(),
             Created(b) => b.copy(),
-            NotFound => panic(\"unreachable\"),
-            ServerError(m) => panic(\"unreachable\"),
+            Failed(w) => panic(\"unreachable\"),
         }
+    }
+    fn failure(self) -> Failure {
+        return match self {
+            Body(b) => panic(\"unreachable\"),
+            Created(b) => panic(\"unreachable\"),
+            Failed(w) => w.copy(),
+        }
+    }
+    fn fail(f: consume Failure) -> Http {
+        return Failed(f)
     }
 }
 
@@ -59,8 +76,10 @@ fn say(h: Http) -> String {
     return match h {
         Body(b) => \"body \" + b,
         Created(b) => \"created \" + b,
-        NotFound => \"not found\",
-        ServerError(m) => \"server error: \" + m,
+        Failed(w) => match w {
+            NotFound => \"not found\",
+            ServerError(m) => \"server error: \" + m,
+        },
     }
 }
 import { panic } from \"std/assert\"\n";
@@ -89,23 +108,22 @@ fn rejects(name: &str, src: &str, needle: &str) {
     );
 }
 
-/// `?` copies the whole sum, so Vyrn needs no residual type (Rust's `FromResidual`).
-/// The failing path returns the operand and `h` is a `read` parameter, so the
-/// ownership rules require `consume h` or `h.copy()`.
+/// `?` reads the failure out of a `read` parameter and `fail` rebuilds it, so
+/// the payload reaches the caller intact and the operand needs no copy.
 #[test]
 fn a_failing_variant_propagates_with_its_payload_intact() {
     let src = format!(
-        "{PRELUDE}
+        "{PROTOCOL}{PRELUDE}
 fn pass(h: Http) -> Http {{
-    let b = h.copy()?
+    let b = h?
     return Body(\"[\" + b + \"]\")
 }}
 
 fn main() -> Int64 {{
     print(say(pass(Body(\"one\"))))
     print(say(pass(Created(\"two\"))))
-    print(say(pass(NotFound)))
-    print(say(pass(ServerError(\"upstream\"))))
+    print(say(pass(Failed(NotFound))))
+    print(say(pass(Failed(ServerError(\"upstream\")))))
     return 0
 }}
 import {{ print }} from \"std/io\"\n"
@@ -117,73 +135,85 @@ import {{ print }} from \"std/io\"\n"
     );
 }
 
-/// `Output` is the impl head's `T`, and `?` monomorphizes per payload type. Rule 3
-/// asks for `s.copy()` at both types because it asks of the parameter, not the
-/// payload. `success` takes `read self`, so `Full(v) => v.copy()`: a generic impl
-/// reached from `?` alone is judged too.
+/// `Output` is the impl head's `T`, and `?` monomorphizes per payload type.
+/// `success` takes `read self`, so `Full(v) => v.copy()`: a generic impl reached
+/// from `?` alone is judged too. `fail` is instantiated at the function's result,
+/// so `count` returns a `Slot<String>` failure as a `Slot<Int64>`.
 #[test]
 fn a_generic_impl_serves_every_payload_type() {
-    let src = "\
-protocol Fallible {
-    type Output
-    fn isSuccess(self) -> Bool
-    fn success(self) -> Output
-}
-
-type Slot<T> = enum { Full(T), Gone(String) }
-
-impl<T> Fallible for Slot<T> {
-    type Output = T
-    fn isSuccess(self) -> Bool {
-        return match self { Full(v) => true, Gone(m) => false }
-    }
-    fn success(self) -> Output {
-        return match self { Full(v) => v.copy(), Gone(m) => panic(\"unreachable\") }
-    }
-}
-
-fn twice(s: Slot<Int64>) -> Slot<Int64> {
-    let v = s.copy()?
-    return Full(v * 2)
-}
-
-fn shout(s: Slot<String>) -> Slot<String> {
-    let v = s.copy()?
-    return Full(v + \"!\")
-}
-
-fn main() -> Int64 {
-    print(match twice(Full(21)) { Full(v) => v.toString(), Gone(m) => \"gone \" + m })
-    print(match twice(Gone(\"nope\")) { Full(v) => v.toString(), Gone(m) => \"gone \" + m })
-    print(match shout(Full(\"hi\")) { Full(v) => v, Gone(m) => \"gone \" + m })
-    print(match shout(Gone(\"bye\")) { Full(v) => v, Gone(m) => \"gone \" + m })
-    return 0
-}
-import { print } from \"std/io\"\nimport { panic } from \"std/assert\"\n";
-    assert_eq!(run("generic", src), "42\ngone nope\nhi!\ngone bye\n");
-}
-
-/// There is no error half to check separately, as `Result`'s is, so the two types
-/// must be equal.
-#[test]
-fn the_whole_value_is_propagated_so_the_return_type_must_be_the_same_one() {
     let src = format!(
-        "{PRELUDE}
+        "{PROTOCOL}
+type Slot<T> = enum {{ Full(T), Gone(String) }}
+
+impl<T> Fallible for Slot<T> {{
+    type Output = T
+    type Failure = String
+    fn isSuccess(self) -> Bool {{
+        return match self {{ Full(v) => true, Gone(m) => false }}
+    }}
+    fn success(self) -> Output {{
+        return match self {{ Full(v) => v.copy(), Gone(m) => panic(\"unreachable\") }}
+    }}
+    fn failure(self) -> Failure {{
+        return match self {{ Full(v) => panic(\"unreachable\"), Gone(m) => m.copy() }}
+    }}
+    fn fail(f: consume Failure) -> Slot<T> {{
+        return Gone(f)
+    }}
+}}
+
+fn twice(s: Slot<Int64>) -> Slot<Int64> {{
+    let v = s?
+    return Full(v * 2)
+}}
+
+fn shout(s: Slot<String>) -> Slot<String> {{
+    let v = s?
+    return Full(v + \"!\")
+}}
+
+fn count(s: Slot<String>) -> Slot<Int64> {{
+    let v = s?
+    return Full(v.byteLength)
+}}
+
+fn main() -> Int64 {{
+    print(match twice(Full(21)) {{ Full(v) => v.toString(), Gone(m) => \"gone \" + m }})
+    print(match twice(Gone(\"nope\")) {{ Full(v) => v.toString(), Gone(m) => \"gone \" + m }})
+    print(match shout(Full(\"hi\")) {{ Full(v) => v, Gone(m) => \"gone \" + m }})
+    print(match shout(Gone(\"bye\")) {{ Full(v) => v, Gone(m) => \"gone \" + m }})
+    print(match count(Gone(\"none\")) {{ Full(v) => v.toString(), Gone(m) => \"gone \" + m }})
+    return 0
+}}
+import {{ print }} from \"std/io\"\nimport {{ panic }} from \"std/assert\"\n"
+    );
+    assert_eq!(
+        run("generic", &src),
+        "42\ngone nope\nhi!\ngone bye\ngone none\n"
+    );
+}
+
+/// The failure is returned through the result's own `fail`, so a result type
+/// with no `Fallible` impl cannot take it.
+#[test]
+fn the_result_type_must_implement_fallible() {
+    let src = format!(
+        "{PROTOCOL}{PRELUDE}
 fn takes(h: Http) -> String {{
     let b = h?
     return b
 }}
 
 fn main() -> Int64 {{
-    print(takes(NotFound))
+    print(takes(Failed(NotFound)))
     return 0
 }}
 import {{ print }} from \"std/io\"\n"
     );
     rejects(
-        "same_type",
+        "result_type",
         &src,
-        "`?` propagates the whole Http, but the function returns String",
+        "`?` needs the function to return a type that implements `Fallible`, but it returns String",
     );
 }
 
@@ -201,7 +231,7 @@ fn pass(h: Http) -> Http {
 
 fn main() -> Int64 { return 0 }
 ",
-        "`?` needs an Option, a Result, or a type that implements `Fallible`, found Http",
+        "`?` needs a type that implements `Fallible`, found Http",
     );
 }
 
@@ -211,9 +241,9 @@ fn main() -> Int64 { return 0 }
 #[test]
 fn nullish_does_not_follow_and_says_so_in_the_sources_own_words() {
     let src = format!(
-        "{PRELUDE}
+        "{PROTOCOL}{PRELUDE}
 fn main() -> Int64 {{
-    let h: Http = NotFound
+    let h: Http = Failed(NotFound)
     print(h ?? \"fallback\")
     return 0
 }}

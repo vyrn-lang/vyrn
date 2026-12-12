@@ -1,8 +1,9 @@
 /// What the built-in types can do: each protocol impl the compiler supplies,
 /// whose members are intrinsic. The compiler reads them from a table written
-/// from this module (`prelude::BUILT_IN`), and no module imports it, so no
-/// compile lexes it. A program may not implement these protocols for these
-/// types again.
+/// from this module (`prelude::BUILT_IN`), and no module imports it. Only
+/// a compile whose clauses state an opaque atom lexes it, for the clause of
+/// a member no call spells (`prelude::built_in_member`). A program may not
+/// implement these protocols for these types again.
 
 /// `xs[i]` reads the element at `i`. `Array<T, N>` and `SmallArray<T, N>`
 /// have the home and the impls of `Array<T>`.
@@ -54,9 +55,10 @@ impl<K, V> Index for Map<K, V> {
     intrinsic fn at(read self, k: K) -> read Option<V>
 }
 
-/// `m[k] = v` inserts or updates the value at `k`.
+/// `m[k] = v` inserts or updates the value at `k`. Afterwards the map holds
+/// `k`, and holds every other key exactly where it held it before.
 impl<K, V> IndexStore for Map<K, V> {
-    intrinsic fn atSet(modify self, k: K) -> modify V
+    intrinsic fn atSet(modify self, k: K) -> modify V where self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 }
 
 /// `for k in m` walks a snapshot of the keys in the map's order, as

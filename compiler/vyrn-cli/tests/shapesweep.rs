@@ -1876,7 +1876,7 @@ const FN_USES: [FnUse; 16] = [
     FnUse { id: "hof", sig: Sig::Plain, decl: "fn each{i}(f: fn(Int64) -> Unit) {\n    {a}f(1)\n}\n\n",
         body: "{a}each{i}(x -> {a}p())", later: "", calls: 1, waits: None },
     FnUse { id: "filter", sig: Sig::Plain, decl: "fn yes{i}(f: fn() -> Unit) -> Bool {\n    {a}f()\n    return true\n}\n\n",
-        body: "let r = {a}Array.filter([1], x -> {a}yes{i}(p))", later: "", calls: 1, waits: None },
+        body: "let r = {a}[1].filter(x -> {a}yes{i}(p))", later: "", calls: 1, waits: None },
     FnUse { id: "timeout", sig: Sig::Plain, decl: "fn one{i}(f: fn() -> Unit) -> Int64 {\n    {a}f()\n    return 1\n}\n\n",
         body: "let r = await timeout(1000, () -> {a}one{i}(p))", later: "", calls: 1, waits: Some(true) },
     FnUse { id: "return", sig: Sig::Ret, decl: "", body: "return p", later: "", calls: 1, waits: Some(false) },

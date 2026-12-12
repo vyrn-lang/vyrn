@@ -2296,11 +2296,11 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        (self.program.protocols.iter().enumerate()).find_map(|(i, p)| {
-            let j = (bound.contains(&p.name) && via.is_none_or(|v| v == p.name))
-                .then(|| p.methods.iter().position(|m| m.name == name))??;
+        let named = |p: &str| bound.iter().any(|b| b == p) && via.is_none_or(|v| v == p);
+        self.program.every_protocol(named).find_map(|(i, p)| {
+            let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
             let id = MethodId {
-                protocol: i as u32,
+                protocol: i,
                 member: j as u32,
             };
             Some((id, &p.methods[j]))
@@ -5217,7 +5217,7 @@ impl<'a> Builder<'a> {
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
                 Some((_, size, _)) => {
-                    let solved = self.impl_args(&size, [Some(Cow::Borrowed(ity))], None);
+                    let solved = self.impl_args(&size, [Some(Cow::Borrowed(ity))], None, &[]);
                     Rhs::Call {
                         kind: (self.fn_id(&size).filter(|_| solved.is_some()))
                             .map_or(Callee::Method, Callee::Fn),
@@ -5279,12 +5279,13 @@ impl<'a> Builder<'a> {
         f: &str,
         args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
         ret: Option<&Type>,
+        checked: &[(String, Bound)],
     ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
         if g.type_params.is_empty() {
             return Some(Vec::new());
         }
-        let subst = crate::member_args(g, args, ret);
+        let subst = crate::member_args(g, args, ret, checked);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -5954,7 +5955,8 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
         [x, y]: [Val; 2],
     ) -> Result<Rhs, Gap> {
-        let Some((f, solved)) = self.dispatched(name, std::slice::from_ref(recv), via, None) else {
+        let Some((f, solved)) = self.dispatched(name, std::slice::from_ref(recv), via, None, &[])
+        else {
             return gap_d("a comparison no impl member answers", name, recv.line());
         };
         let Some(id) = self.fn_id(&f) else {
@@ -7004,7 +7006,7 @@ impl<'a> Builder<'a> {
             Expr::Str(s, _) if self.literal_impl(e).is_some() => {
                 let f = self.literal_impl(e).unwrap_or_default();
                 let ty = self.ty_of(e)?.into_owned();
-                let solved = self.impl_args(&f, vec![Some(Cow::Owned(Type::Str))], Some(&ty));
+                let solved = self.impl_args(&f, vec![Some(Cow::Owned(Type::Str))], Some(&ty), &[]);
                 let (Some(id), Some(solved)) = (self.fn_id(&f), solved) else {
                     return gap_d(
                         "a string literal whose `FromString` member has no body",
@@ -7514,14 +7516,9 @@ impl<'a> Builder<'a> {
                 let (sv, consuming) = self.scrutinee(expr, tid, None, out)?;
                 let owns = self.owns_boxes(expr, consuming);
                 let decls = self.proto.types();
-                // A declared `Fallible` enum asks its impl. `Option`
-                // and `Result` resolve to variant lists too, so they are
-                // excluded by name.
+                // An intrinsic impl tests the tag; any other asks its own.
                 let r = vyrn_frontend::types::resolve(&ity, &decls);
-                if matches!(r, Type::Enum(_))
-                    && vyrn_frontend::types::option_payload(&r).is_none()
-                    && vyrn_frontend::types::result_payloads(&r).is_none()
-                {
+                if !prelude::built_in(Role::Fallible.name(), &r) {
                     return self.fallible_try(ity, sv, owns, res, tid, out);
                 }
                 // Failure: the exit's drops, then the propagated value leaves.
@@ -7542,33 +7539,7 @@ impl<'a> Builder<'a> {
                     &mut fail,
                 )?;
                 self.leave_try(tid, &mut fail)?;
-                // An `Option` fails with `None` of the frame's result; a
-                // `Result` with its error binder taken into `Err`.
-                let value = match (fb.first(), self.frame.ret.clone()) {
-                    (Some(n), Some(rt)) => {
-                        let t = self.temp(rt.clone(), *line);
-                        fail.push(St::Let(
-                            t,
-                            Rhs::Call {
-                                callee: vyrn_frontend::sums::result().failure().into(),
-                                args: vec![(Arg::Val(Val::Name(*n)), Capability::Consume)],
-                                write_back: false,
-                                kind: Callee::Ctor,
-                                ret: Some(rt),
-                                solved: Vec::new(),
-                                targets: Vec::new(),
-                                awaits: None,
-                            },
-                        ));
-                        Some(Val::Name(t))
-                    }
-                    (Some(n), None) => Some(Val::Name(*n)),
-                    (None, Some(rt)) => {
-                        let none = vyrn_frontend::sums::option().failure();
-                        Some(self.nullary(none, rt, *line, &mut fail)?)
-                    }
-                    (None, None) => None,
-                };
+                let value = self.fail_value(fb.first().copied(), *line, &mut fail)?;
                 fail.push(St::Return {
                     value,
                     site: tid,
@@ -7644,10 +7615,81 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `?` on a declared `Fallible` type: the failing path returns
-    /// the whole value; the succeeding path hands it to the impl's `success`,
-    /// which reads it and answers a value of its own, then releases it. Each
-    /// arm accounts for the value exactly once.
+    /// The frame's result that `?` returns for the failure the name `failure`
+    /// holds; `None` is a failure of `Unit`. An intrinsic impl builds the tag-0
+    /// variant, which carries the failure where it has a payload; any other
+    /// impl's `fail` takes it.
+    fn fail_value(
+        &mut self,
+        failure: Option<Name>,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Option<Val>, Gap> {
+        let Some(rt) = self.frame.ret.clone() else {
+            return Ok(failure.map(Val::Name));
+        };
+        let v = failure.map_or(Val::Lit(Lit::Opaque(Opaque::Unbound)), Val::Name);
+        let fallible = Role::Fallible;
+        let decls = self.proto.types();
+        let sum = match &*vyrn_frontend::types::resolved(&rt, &decls) {
+            r @ Type::Enum(vs) if prelude::built_in(fallible.name(), r) => {
+                vyrn_frontend::sums::of_variants(vs)
+            }
+            _ => None,
+        };
+        if let Some(sum) = sum {
+            if sum.variants[0].1.is_empty() {
+                return Ok(Some(self.nullary(sum.failure(), rt, line, out)?));
+            }
+            let t = self.temp(rt.clone(), line);
+            out.push(St::Let(
+                t,
+                Rhs::Call {
+                    callee: sum.failure().into(),
+                    args: vec![(Arg::Val(v), Capability::Consume)],
+                    write_back: false,
+                    kind: Callee::Ctor,
+                    ret: Some(rt),
+                    solved: Vec::new(),
+                    targets: Vec::new(),
+                    awaits: None,
+                },
+            ));
+            return Ok(Some(Val::Name(t)));
+        }
+        let Some(key) = vyrn_frontend::types::type_key(&rt) else {
+            return gap("a `?` into a result with no impl key", line);
+        };
+        let fail =
+            vyrn_frontend::types::impl_method_name(fallible.name(), &key, fallible.member(3));
+        let Some(id) = self.fn_id(&fail) else {
+            return gap(
+                "a `?` into a result with no `fail` to take its failure",
+                line,
+            );
+        };
+        let fty = failure.map_or(Type::Unit, |n| self.body.names[n.index()].ty.clone());
+        let t = self.temp(rt.clone(), line);
+        out.push(St::Let(
+            t,
+            Rhs::Call {
+                solved: (self.impl_args(&fail, [Some(Cow::Owned(fty))], Some(&rt), &[]))
+                    .unwrap_or_default(),
+                callee: fail,
+                args: vec![(Arg::Val(v), Capability::Consume)],
+                write_back: false,
+                kind: Callee::Fn(id),
+                ret: Some(rt),
+                targets: Vec::new(),
+                awaits: None,
+            },
+        ));
+        Ok(Some(Val::Name(t)))
+    }
+
+    /// `?` on a type whose `Fallible` impl is declared: the impl's `isSuccess`
+    /// chooses the arm, `success` or `failure` reads the operand, and each arm
+    /// then releases it, so each accounts for the value exactly once.
     fn fallible_try(
         &mut self,
         ity: Type,
@@ -7680,7 +7722,7 @@ impl<'a> Builder<'a> {
             held,
             Rhs::Call {
                 solved: self
-                    .impl_args(&is_success_name, [Some(Cow::Borrowed(&ity))], None)
+                    .impl_args(&is_success_name, [Some(Cow::Borrowed(&ity))], None, &[])
                     .unwrap_or_default(),
                 callee: is_success_name,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -7696,10 +7738,42 @@ impl<'a> Builder<'a> {
             failed,
             Rhs::Prim(Op::Un(UnOp::Not), vec![Val::Name(held)], Some(Type::Bool)),
         ));
+        // The failing arm reads the failure out, releases the operand as the
+        // succeeding arm does, and returns the failure in the frame's result.
         let mut fail = Vec::new();
+        let (failure_name, failure_id) = (method(2), self.fn_id(&method(2)));
+        let Some(failure_id) = failure_id else {
+            return gap("a `?` on a type with no `Fallible` impl", line);
+        };
+        let failure_ty = self.declared(&failure_name).map(|(_, g)| {
+            let solved = crate::member_args(g, [Some(Cow::Borrowed(&ity))], None, &[]);
+            vyrn_frontend::types::substitute(&g.ret, &solved)
+        });
+        let failure_ty = failure_ty.unwrap_or(Type::Unit);
+        let f = self.temp(failure_ty.clone(), line);
+        fail.push(St::Let(
+            f,
+            Rhs::Call {
+                solved: (self.impl_args(&failure_name, [Some(Cow::Borrowed(&ity))], None, &[]))
+                    .unwrap_or_default(),
+                callee: failure_name,
+                args: vec![(Arg::Val(sv.clone()), Capability::Read)],
+                write_back: false,
+                kind: Callee::Fn(failure_id),
+                ret: Some(failure_ty),
+                targets: Vec::new(),
+                awaits: None,
+            },
+        ));
+        if let Val::Name(n) = sv {
+            if owns && self.body.names[n.index()].releases {
+                fail.push(St::Drop(n, Site::None, 0, None));
+            }
+        }
         self.leave_try(tid, &mut fail)?;
+        let value = self.fail_value(Some(f), line, &mut fail)?;
         fail.push(St::Return {
-            value: Some(sv.clone()),
+            value,
             site: tid,
             is_try: true,
             line,
@@ -7709,7 +7783,7 @@ impl<'a> Builder<'a> {
         ok.push(St::Let(
             t,
             Rhs::Call {
-                solved: (self.impl_args(&success, [Some(Cow::Borrowed(&ity))], None))
+                solved: (self.impl_args(&success, [Some(Cow::Borrowed(&ity))], None, &[]))
                     .unwrap_or_default(),
                 callee: success,
                 args: vec![(Arg::Val(sv.clone()), Capability::Read)],
@@ -7956,7 +8030,10 @@ impl<'a> Builder<'a> {
         // two protocols may declare one method name with different ones.
         let method = (self.program.impls.iter())
             .any(|i| i.methods.iter().any(|m| m.name == name))
-            .then(|| self.dispatched(name, args, via, ret.as_ref()))
+            .then(|| {
+                let checked = dest.and_then(|d| self.solved.get(&d.id()));
+                self.dispatched(name, args, via, ret.as_ref(), checked.map_or(&[], |c| c))
+            })
             .flatten()
             .and_then(|(f, solved)| Some((self.fn_id(&f)?, f, solved)));
         // A seeded row whose result is its receiver's own type hands the
@@ -8303,7 +8380,9 @@ impl<'a> Builder<'a> {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
             None if named.is_some() => {
                 let tys = args.iter().map(|a| self.ty_of(a).ok());
-                let solved = self.impl_args(name, tys, ret.as_ref()).unwrap_or_default();
+                let solved = self
+                    .impl_args(name, tys, ret.as_ref(), &[])
+                    .unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
             None => (name.to_string(), kind, Vec::new()),
@@ -8350,12 +8429,13 @@ impl<'a> Builder<'a> {
         args: &[Expr],
         via: Option<&str>,
         ret: Option<&Type>,
+        checked: &[(String, Bound)],
     ) -> Option<(String, Vec<(String, Bound)>)> {
         let recv = args.first()?;
         let rty = self.ty_of(recv).ok()?;
         let key = vyrn_frontend::types::type_key(&rty)?;
         let bound = (self.protocol_member(name, recv, via))
-            .map(|(id, _)| self.program.protocols[id.protocol as usize].name.as_str())
+            .map(|(id, _)| self.program.protocol_of(id).name.as_str())
             .or(via);
         let fs: std::collections::BTreeMap<String, Vec<(String, Bound)>> = (self.program.impls)
             .of_key(&key)
@@ -8364,7 +8444,7 @@ impl<'a> Builder<'a> {
             .filter_map(|i| {
                 let f = vyrn_frontend::types::impl_method_name(&i.protocol, &key, name);
                 let tys = args.iter().map(|a| self.ty_of(a).ok());
-                Some((f.clone(), self.impl_args(&f, tys, ret)?))
+                Some((f.clone(), self.impl_args(&f, tys, ret, checked)?))
             })
             .collect();
         let mut fs = fs.into_iter();
@@ -8398,7 +8478,7 @@ impl<'a> Builder<'a> {
         let rty = self.ty_of(recv).ok()?;
         let impls = &self.program.impls;
         let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
-        let solved = self.impl_args(&f, [Some(rty)], None)?;
+        let solved = self.impl_args(&f, [Some(rty)], None, &[])?;
         Some((f, solved))
     }
 

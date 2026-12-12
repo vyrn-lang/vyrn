@@ -1,5 +1,5 @@
 // The `std/stream` combinators.
-import { map, filter, take, merge } from "std/stream"
+import { take, merge } from "std/stream"
 import { print } from "std/io"
 
 fn feed(from: Int64, count: Int64) -> Stream<Int64> {
@@ -21,17 +21,17 @@ fn odd(n: Int64) -> Bool {
 }
 
 fn pipeline(n: Int64) -> Stream<Int64> {
-    return take(map(filter(feed(1, n), odd), double), 3)
+    return take(feed(1, n).filter(odd).map(double), 3)
 }
 
 fn discard(n: Int64) -> Int64 {
-    let m = map(feed(0, n), double)
+    let m = feed(0, n).map(double)
     close(m)
     return n
 }
 
 fn firstOver(limit: Int64) -> Int64 {
-    for v in map(feed(1, 20), double) {
+    for v in feed(1, 20).map(double) {
         if v > limit {
             return v
         }
@@ -40,11 +40,11 @@ fn firstOver(limit: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    for v in map(feed(1, 4), double) {
+    for v in feed(1, 4).map(double) {
         print(v) // 2 4 6 8
     }
 
-    for v in filter(feed(1, 7), odd) {
+    for v in feed(1, 7).filter(odd) {
         print(v) // 1 3 5 7
     }
 

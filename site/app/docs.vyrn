@@ -151,7 +151,7 @@ test "a member of an inherent impl block is an entry named T.f" {
             names.push(e.name.copy())
         }
     }
-    for want in ["String.toHex", "String.join", "String.trim", "Array.map", "Array.includes", "Int64.parse"] {
+    for want in ["String.toHex", "String.join", "String.trim", "Array.any", "Array.includes", "Int64.parse"] {
         assert(names.includes(want))
     }
 }

@@ -1,5 +1,5 @@
-// No import names `norm`, `origin`, `trim` or `map`: `T.f(..)` and `x.f()`
-// reach the functions of `T`'s impl blocks.
+// No import names `norm`, `origin`, `trim`, `map` or `any`: `T.f(..)` and
+// `x.f()` reach the functions of `T`'s impl blocks.
 import { Point } from "./a_module_that_declares_a_point.vyrn"
 
 fn twice(x: Int64) -> Int64 {
@@ -15,7 +15,7 @@ fn main() -> Int64 {
     print(String.trim("  b  "))
     let xs: Array<Int64> = [1, 2, 3]
     print(xs.map(twice)[2])
-    print(Array.map(xs, twice)[0])
+    print(Array.any(xs, x -> x > 2))
     return 0
 }
 import { print } from "std/io"

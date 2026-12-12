@@ -296,17 +296,13 @@ impl<'w> Graph<'w> {
         };
         let mut last = 0;
         // A call into a row with a body is an edge; any other is a cause.
-        let mut into = |name: &str,
-                        id: Option<FnId>,
-                        line: usize,
-                        cause: &mut dyn FnMut(Trap, usize)| {
-            match id.and_then(|id| Some((id, world.body_at(id)?))) {
-                Some((id, callee)) => {
-                    calls.push(Call(name.to_string(), line, self.node(id, callee)))
+        let mut into =
+            |name: String, id: Option<FnId>, line: usize, cause: &mut dyn FnMut(Trap, usize)| {
+                match id.and_then(|id| Some((id, world.body_at(id)?))) {
+                    Some((id, callee)) => calls.push(Call(name, line, self.node(id, callee))),
+                    None => cause(Trap::Unbuilt(name), line),
                 }
-                None => cause(Trap::Unbuilt(name.to_string()), line),
-            }
-        };
+            };
         for (s, _) in rows(&b.stmts) {
             last = line_of(s, b).unwrap_or(last);
             let rhs = match s {
@@ -328,11 +324,10 @@ impl<'w> Graph<'w> {
             let Rhs::Call { callee, .. } = rhs else {
                 continue;
             };
-            let name = b.spelled(callee);
             match reach(program, world, b, rhs) {
                 Reach::Free => {}
                 Reach::Traps(t) => cause(t, last),
-                Reach::Runs(id) => into(name, id, last, &mut cause),
+                Reach::Runs(id) => into(b.speech().name(callee), id, last, &mut cause),
             }
         }
         // A name's declared releases run where it is released. A generic
@@ -344,8 +339,8 @@ impl<'w> Graph<'w> {
                 let generic = f.and_then(|f| program.functions.get(f.index()));
                 match generic.filter(|d| !d.type_params.is_empty()) {
                     Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
-                        .for_each(|i| into(b.spelled(r), Some(i), info.line, &mut cause)),
-                    None => into(b.spelled(r), f, info.line, &mut cause),
+                        .for_each(|i| into(b.speech().name(r), Some(i), info.line, &mut cause)),
+                    None => into(b.speech().name(r), f, info.line, &mut cause),
                 }
             }
         }
@@ -417,26 +412,26 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
     let Rhs::Call { callee, kind, .. } = rhs else {
         return Reach::Free;
     };
-    let name = b.spelled(callee);
+    let name = || b.speech().name(callee);
     let intrinsic = (program.intrinsics().iter()).find(|f| f.name == *callee);
     let traps = intrinsic.and_then(crate::effects::declared);
     if atom(callee) == Some(Effect::Trap) || traps.is_some_and(|e| e.has(Effect::Trap)) {
         // The loader stamps each `panic`, which no source spells so.
         let said = if vyrn_frontend::ast::is_panic(callee) {
-            "panic"
+            "panic".to_string()
         } else {
-            name
+            name()
         };
-        return Reach::Traps(Trap::Explicit(Some(said.to_string())));
+        return Reach::Traps(Trap::Explicit(Some(said)));
     }
     match kind {
         Callee::Value(_) | Callee::Bound => Reach::Traps(Trap::Value),
         // A task runs its call, which no one body states.
         Callee::Method | Callee::Projection | Callee::Fork(_) => {
-            Reach::Traps(Trap::Unbuilt(name.into()))
+            Reach::Traps(Trap::Unbuilt(name()))
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
-            Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name.into())),
+            Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name())),
             _ => Reach::Runs(world.summaries().runs(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {

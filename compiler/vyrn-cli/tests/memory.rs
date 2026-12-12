@@ -2440,7 +2440,7 @@ fn a_capturing_lambda_read_through_an_alias_or_a_capture_is_freed() {
 fn a_lambda_handing_on_a_captured_fn_value_is_freed() {
     let src = "fn yes(f: fn() -> Unit) -> Bool { f()\n return true }\n\
                fn take(p: consume fn() -> Unit) -> Int64 {\n\
-                 return Array.filter([1, 2], x -> yes(p)).length\n\
+                 return [1, 2].filter(x -> yes(p)).length\n\
                }\n\
                fn vyrnTestMain() -> Int64 {\n\
                  let s = \"s\".copy()\n\
@@ -2728,7 +2728,7 @@ fn an_array_of_unit_builds_and_runs() {
 }
 
 fn take(p: fn() -> Unit) {
-    let r = Array.map([1], x -> p())
+    let r = [1].map(x -> p())
     print(r.length.toString())
 }
 
