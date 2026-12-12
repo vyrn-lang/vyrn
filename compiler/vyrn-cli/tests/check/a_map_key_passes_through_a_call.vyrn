@@ -1,0 +1,16 @@
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn keyOf(rows: Map<Int64, String>, k: Key<rows>) -> Int64 {
+    return k
+}
+
+fn twice(rows: Map<Int64, String>, k: Key<rows>) -> Int64 {
+    return keyOf(rows, k) * 2
+}
+
+fn main() -> Int64 {
+    let mut rows: Map<Int64, String> = [:]
+    let k = 3
+    rows[k] = "x"
+    return twice(rows, k)
+}

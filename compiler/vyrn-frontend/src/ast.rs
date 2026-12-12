@@ -1060,6 +1060,9 @@ pub struct MethodSig {
     pub type_params: Vec<TypeParam>,
     pub type_bounds: std::collections::HashMap<String, Vec<String>>,
     pub params: Vec<Type>,
+    /// Parallel to `params`: the names the clause reads. Empty in the
+    /// prelude's tables, which hold no clause.
+    pub names: Vec<String>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
     pub param_caps: Vec<Capability>,
@@ -1067,9 +1070,10 @@ pub struct MethodSig {
     /// `Some` for a projection requirement, satisfied by an impl's `places`
     /// member. The parser makes it equal to `recv`.
     pub result_cap: Option<Capability>,
-    /// `where ..` after the result type, over `value` and `self`. Only a
-    /// prelude protocol states one, and only the prelude's tables read it
-    /// ([`crate::prelude::flows`]); the checker refuses one in a program.
+    /// `where ..` after the result type, over `value`, `self` and the
+    /// parameters. A prelude protocol's is read by the prelude's tables
+    /// ([`crate::prelude::flows`]); a program protocol's becomes each impl
+    /// member's result clause ([`crate::loader`]'s `member_clauses`).
     pub clause: Option<Expr>,
     pub line: usize,
 }
@@ -2928,6 +2932,15 @@ pub enum Expr {
         col: usize,
         id: Id,
     },
+    /// `forall var: ty, body`, in a result clause only: `body` holds for every
+    /// `var` of `ty`. The checker admits the frame form `fact_flow` reads.
+    Forall {
+        var: String,
+        ty: Type,
+        body: Box<Expr>,
+        line: usize,
+        id: Id,
+    },
     /// `consume place`: moves the value out; the place is dead from here.
     /// `movecheck` refuses a `place` that is not a `Var` or a
     /// `Field` chain. Backends lower it as its operand, without a copy.
@@ -3039,6 +3052,7 @@ macro_rules! slot {
             | Expr::ArrayLit { id, .. }
             | Expr::MapLit { id, .. }
             | Expr::Lambda { id, .. }
+            | Expr::Forall { id, .. }
             | Expr::Consume { id, .. } => $($ref_)+ *id,
         }
     };
@@ -3524,6 +3538,7 @@ impl Numbering {
                 self.expr(expr)
             }
             Expr::Consume { place, .. } => self.expr(place),
+            Expr::Forall { body, .. } => self.expr(body),
             Expr::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
@@ -3628,6 +3643,7 @@ impl Expr {
             | Expr::ArrayLit { line, .. }
             | Expr::MapLit { line, .. }
             | Expr::Consume { line, .. }
+            | Expr::Forall { line, .. }
             | Expr::Lambda { line, .. } => *line,
         }
     }
@@ -3935,6 +3951,14 @@ macro_rules! body_scope_descent {
                         LambdaBody::Expr(e2) => $ex(e2, &inner, v),
                         LambdaBody::Block(b2) => $blk(b2, &mut inner, v),
                     }
+                }
+                // The bound name shadows a declaration as a lambda's does.
+                Expr::Forall { var, body, .. } => {
+                    let mut inner = locals.clone();
+                    if V::SCOPED && v.shadows(var) {
+                        inner.insert(var.clone());
+                    }
+                    $ex(body, &inner, v);
                 }
                 Expr::Var { .. }
                 | Expr::Int(_, _)
