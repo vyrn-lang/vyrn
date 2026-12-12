@@ -5,7 +5,7 @@
 use std::io::BufReader;
 use std::path::PathBuf;
 use vyrn_logic::{export, Decl, Env, ExprId, Hint};
-use vyrn_prove::{prove, Case, Tactic, Term, Unsolved};
+use vyrn_prove::{prove, Case, Seen, Tactic, Term, Unsolved};
 
 fn env() -> Env {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vyrn-logic/logic/prove.ndjson");
@@ -108,7 +108,7 @@ fn the_kernel_accepts_the_proof_of_odd_sum_square() {
     let mut env = env();
     let odd = add_odd_sum(&mut env);
     let ty = statement(&mut env, odd, |env, n| op(env, "mul", &[n, n]));
-    let proof = prove(&mut env, ty, &script()).expect("the script closes every goal");
+    let proof = prove(&mut env, ty, &script(), None).expect("the script closes every goal");
     let name = env.store.name("oddSumSquare");
     let theorem = Decl::Theorem {
         name,
@@ -131,11 +131,38 @@ fn a_false_statement_leaves_the_zero_case_open() {
     let Err(Unsolved {
         goal: Some(goal),
         reason,
-    }) = prove(&mut env, ty, &script())
+    }) = prove(&mut env, ty, &script(), None)
     else {
         panic!("a false statement has no proof");
     };
     assert_eq!(reason, "no tactic closes the goal");
     let target = env.store.show(goal.target);
     assert!(target.contains("std.logic.Nat.Zero"), "{target}");
+}
+
+#[test]
+fn a_trace_names_each_tactic_by_its_preorder_index() {
+    let mut env = env();
+    let odd = add_odd_sum(&mut env);
+    let ty = statement(&mut env, odd, |env, n| op(env, "mul", &[n, n]));
+    let mut trace = Vec::new();
+    prove(&mut env, ty, &script(), Some(&mut trace)).expect("the script closes every goal");
+    let seen: Vec<(usize, Option<usize>, usize, Option<usize>)> = (trace.iter())
+        .map(|s| match s {
+            Seen::Step { at, before, after } => {
+                (*at, None, before.len(), after.as_ref().map(Vec::len))
+            }
+            Seen::Arm { at, arm, .. } => (*at, Some(*arm), 1, None),
+        })
+        .collect();
+    let expected = [
+        (0, None, 1, Some(1)),
+        (1, None, 1, Some(0)),
+        (1, Some(0), 1, None),
+        (2, None, 1, Some(0)),
+        (1, Some(1), 1, None),
+        (3, None, 1, Some(1)),
+        (4, None, 1, Some(0)),
+    ];
+    assert_eq!(seen, expected);
 }

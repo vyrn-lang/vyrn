@@ -93,33 +93,31 @@ fn unescaped(text: String) -> String {
     if !text.contains("\\") {
         return text.copy()
     }
+    // Every slice ends at a backslash, so none splits a character.
     let raw = bytes(text)
     let mut out = ""
+    let mut start = 0
     let mut i = 0
     while i < raw.length {
         if raw[i] != '\\' || i + 1 >= raw.length {
-            out = out + text.substring(i, i + 1)
             i = i + 1
             continue
         }
+        out = out + text.substring(start, i)
         let c = raw[i + 1]
         if c == 'u' && i + 5 < raw.length {
             out = out + charOf(hexAt(text, i + 2))
             i = i + 6
+            start = i
             continue
         }
-        if c == 'n' {
-            out = out + "\n"
-        } else if c == 't' {
-            out = out + "\t"
-        } else if c == 'r' {
-            out = out + "\r"
-        } else {
-            out = out + text.substring(i + 1, i + 2)
-        }
+        let named = if c == 'n' { "\n" } else if c == 't' { "\t" } else if c == 'r' { "\r" } else { "" }
+        out = out + named
+        // Any other escaped character opens the next slice as itself.
+        start = if named.byteLength > 0 { i + 2 } else { i + 1 }
         i = i + 2
     }
-    return out
+    return out + text.substring(start, raw.length)
 }
 
 fn hexAt(text: String, at: Int64) -> Int64 {
@@ -1018,6 +1016,8 @@ test "no escape survives into the page" {
     assertEq(unescaped("\\\\w+"), "\\w+")
     assertEq(unescaped("line\\nbreak"), "line\nbreak")
     assertEq(unescaped("nothing to undo"), "nothing to undo")
+    assertEq(unescaped("caf\u{E9} \\u2014 na\u{EF}ve\\n"), "caf\u{E9} \u{2014} na\u{EF}ve\n")
+    assertEq(unescaped("\\\u{E9}\u{2014}"), "\u{E9}\u{2014}")
     assertEq(charOf(65), "A")
     assertEq(charOf(233), "\u{E9}")
     assertEq(charOf(8212), "\u{2014}")
