@@ -944,6 +944,18 @@ fn census() -> Vec<Row> {
              oddSum(k) == k * k |- oddSum(k) + 2 * k + 1 == Succ(k) * Succ(k)`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r227_omega_refuses_a_claim_with_no_linear_proof.vyrn",
+            "omega proves only what follows linearly from the equations among the hypotheses",
+            "theorem `wrong` is not proved: `omega` finds no linear proof, at the goal `a: Nat, b: Nat, h: a + b == b + 2 |- a == 3`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
+            "decide closes only a proposition the kernel evaluates to true",
+            "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

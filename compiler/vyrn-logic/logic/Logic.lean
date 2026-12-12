@@ -902,6 +902,39 @@ theorem Toy.refute (R : Nat) (p : Stmt) (pre : List Lin) (post : F) (s : Env) (f
 
 end Vyrn
 
+/-! `omega`'s certificates over a type's linear expressions: the data each
+type's `omega_eq` reads, with no type in it. -/
+
+namespace Vyrn
+open _root_.Nat.Internal
+
+def toLin : Linear.Expr -> Lin
+  | .num n => Lin.const n
+  | .var v => Lin.var v
+  | .add a b => (toLin a).add (toLin b)
+  | .mulL k a => (toLin a).scale k
+  | .mulR a k => (toLin a).scale k
+
+def diff (a b : Linear.Expr) : Lin := (toLin a).add ((toLin b).scale (-1))
+
+/-- Each equation's two differences, which are never negative where it holds. -/
+def hypLins : List (Prod Linear.Expr Linear.Expr) -> List Lin
+  | [] => []
+  | (a, b) :: r => diff a b :: diff b a :: hypLins r
+
+/-- A premise a certificate may use: an atom, which is never negative, or a
+difference of an equation. -/
+def allowed (hs : List (Prod Linear.Expr Linear.Expr)) (l : Lin) : Bool :=
+  l == Lin.var (l.ts.length - 1) || memB l (hypLins hs)
+
+/-- `0 <= g` scaled by `mu`: `mu * g + (mu - 1)`, which implies it over the integers. -/
+def scaled (mu : Nat) (g : Lin) : Lin := (g.scale mu).add (Lin.const ((mu : Int) - 1))
+
+def certOk (hs : List (Prod Linear.Expr Linear.Expr)) (mu : Nat) (g : Lin) (c : Cert) : Bool :=
+  decide (0 < mu) && c.check (scaled mu g) && c.hyps.all (allowed hs)
+
+end Vyrn
+
 namespace std.logic
 
 /-- Vyrn's `enum Nat { Zero, Succ(Nat) }` of std/logic. Each operation is
@@ -984,6 +1017,82 @@ theorem ring_eq (ctx : Lean.RArray Nat) (a b : SOM.Expr)
     (h : (a.toPoly == b.toPoly) = true) : denote ctx a = denote ctx b :=
   toNat_inj (by rw [toNat_denote, toNat_denote]; exact SOM.Expr.eq_of_toPoly_eq _ a b h)
 
+/-- A linear expression read over `Nat`, the atoms from `ctx`. -/
+noncomputable def ldenote (ctx : Lean.RArray Nat) : Linear.Expr -> Nat
+  | .num n => ofNat n
+  | .var v => ctx.get v
+  | .add a b => add (ldenote ctx a) (ldenote ctx b)
+  | .mulL k a => mul (ofNat k) (ldenote ctx a)
+  | .mulR a k => mul (ldenote ctx a) (ofNat k)
+
+/-- The atoms of `ctx` as integers. -/
+noncomputable def rho (ctx : Lean.RArray Nat) : _root_.Nat -> Int := fun i => ((ctx.get i).toNat : Int)
+
+theorem toLin_eval (ctx : Lean.RArray Nat) (e : Linear.Expr) :
+    (Vyrn.toLin e).eval (rho ctx) = ((ldenote ctx e).toNat : Int) := by
+  induction e with
+  | num n => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_const, toNat_ofNat]
+  | var v => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_var, rho]
+  | add a b iha ihb => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_add, iha, ihb, toNat_add, Int.natCast_add]
+  | mulL k a ih => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_scale, ih, toNat_mul, toNat_ofNat, Int.natCast_mul]
+  | mulR a k ih =>
+    simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_scale, ih, toNat_mul, toNat_ofNat, Int.natCast_mul]
+    exact Int.mul_comm _ _
+
+/-- Each equation's sides denote one number. -/
+def Holds (ctx : Lean.RArray Nat) : _root_.List (Prod Linear.Expr Linear.Expr) -> Prop
+  | [] => True
+  | (a, b) :: r => ldenote ctx a = ldenote ctx b /\ Holds ctx r
+
+theorem diff_eval (ctx : Lean.RArray Nat) (a b : Linear.Expr) :
+    (Vyrn.diff a b).eval (rho ctx) = ((ldenote ctx a).toNat : Int) - ((ldenote ctx b).toNat : Int) := by
+  simp only [Vyrn.diff, Vyrn.Lin.eval_add, Vyrn.Lin.eval_scale, toLin_eval]; omega
+
+theorem hypLins_nonneg (ctx : Lean.RArray Nat) : forall (hs : _root_.List (Prod Linear.Expr Linear.Expr)),
+    Holds ctx hs -> forall l, l ∈ Vyrn.hypLins hs -> 0 <= l.eval (rho ctx)
+  | [], _, l, h => by simp [Vyrn.hypLins] at h
+  | (a, b) :: r, h, l, hl => by
+    simp only [Vyrn.hypLins, _root_.List.mem_cons] at hl
+    have e := h.1
+    rcases hl with hl | hl | hl
+    . subst hl; rw [diff_eval, e]; omega
+    . subst hl; rw [diff_eval, e]; omega
+    . exact hypLins_nonneg ctx r h.2 l hl
+
+theorem le_of_cert (ctx : Lean.RArray Nat) (hs : _root_.List (Prod Linear.Expr Linear.Expr)) (mu : _root_.Nat)
+    (g : Vyrn.Lin) (c : Vyrn.Cert) (h : Vyrn.certOk hs mu g c = true) (hh : Holds ctx hs) :
+    0 <= g.eval (rho ctx) := by
+  simp only [Vyrn.certOk, Bool.and_eq_true, decide_eq_true_eq, _root_.List.all_eq_true] at h
+  have v := Vyrn.check_sound c _ h.1.2 (rho ctx) (fun l hl => by
+    have a := h.2 l hl
+    simp only [Vyrn.allowed, Bool.or_eq_true, beq_iff_eq] at a
+    rcases a with a | a
+    . rw [a, Vyrn.Lin.eval_var]; simp [rho]
+    . exact hypLins_nonneg ctx hs hh l (Vyrn.memB_mem a))
+  simp only [Vyrn.scaled, Vyrn.Lin.eval_add, Vyrn.Lin.eval_scale, Vyrn.Lin.eval_const] at v
+  have mu0 := h.1.1
+  apply Classical.byContradiction
+  intro hn
+  have : (mu : Int) * g.eval (rho ctx) <= (mu : Int) * (-1) :=
+    Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
+  omega
+
+/-- `omega`'s certificate: two refutations prove `a == b` from the equations `hs`. -/
+theorem omega_eq (ctx : Lean.RArray Nat) (hs : _root_.List (Prod Linear.Expr Linear.Expr)) (a b : Linear.Expr)
+    (mu1 mu2 : _root_.Nat) (c1 c2 : Vyrn.Cert)
+    (h : (Vyrn.certOk hs mu1 (Vyrn.diff b a) c1 && Vyrn.certOk hs mu2 (Vyrn.diff a b) c2) = true)
+    (hh : Holds ctx hs) : ldenote ctx a = ldenote ctx b := by
+  simp only [Bool.and_eq_true] at h
+  have l1 := le_of_cert ctx hs mu1 _ c1 h.1 hh
+  have l2 := le_of_cert ctx hs mu2 _ c2 h.2 hh
+  rw [diff_eval] at l1 l2
+  exact toNat_inj (by omega)
+
+deriving instance DecidableEq for Nat
+
+/-- The decision of `a == b`, which `decide` evaluates. -/
+def decEq (a b : Nat) : Decidable (a = b) := inferInstance
+
 end Nat
 
 universe u
@@ -992,5 +1101,11 @@ universe u
 inductive List (T : Type u) where
   | Nil
   | Cons (head : T) (tail : List T)
+
+/-- The decision of each connective from its operands', which `decide` builds. -/
+def decNot (p : Prop) (dp : Decidable p) : Decidable (Not p) := inferInstance
+def decAnd (p q : Prop) (dp : Decidable p) (dq : Decidable q) : Decidable (p /\ q) := inferInstance
+def decOr (p q : Prop) (dp : Decidable p) (dq : Decidable q) : Decidable (p \/ q) := inferInstance
+def decImp (p q : Prop) (dp : Decidable p) (dq : Decidable q) : Decidable (p -> q) := inferInstance
 
 end std.logic

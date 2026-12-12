@@ -531,7 +531,17 @@ back to the definition, and rewriting with equations), `ring` and `rfl`.
 `ring` reads each side of an equation over `T` as a `Nat.Internal.SOM.Expr`
 from `T.add`, `T.mul` and `T.ofNat` and closes it with `T.ring_eq`, so the
 kernel evaluates the `==` of the two normal forms; a constructor that is
-definitionally `x + 1` or `0` reads as that. The test `b1.rs` proves the
+definitionally `x + 1` or `0` reads as that. `omega` reads each side of an
+equation over `T`, and of each hypothesis that is one, as a
+`Nat.Internal.Linear.Expr`, and searches by Fourier-Motzkin elimination
+over the rationals (`omega::refute`) for multipliers that refute each
+negated half of the goal, `y - x - 1 >= 0`. Each refutation becomes a
+`Vyrn.Cert`, and `T.omega_eq` holds the goal once the kernel evaluates
+the certificates' check; the search is complete over the rationals only.
+`decide` builds the goal's `Decidable` instance from `T.decEq` and one
+decision per connective (`std.logic.decNot` and its siblings), and the
+kernel evaluates `decide` to `true` in `of_decide_eq_true`.
+The test `b1.rs` proves the
 design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
 `Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and
 `theorem::Elab::unelab` turns a term back into the Vyrn expression the

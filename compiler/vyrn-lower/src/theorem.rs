@@ -85,6 +85,21 @@ fn op_member(op: BinOp) -> Option<(&'static str, String)> {
     }
 }
 
+/// The logic's constant for a connective of propositions; `""` for `==>`,
+/// which is a function type. The elaborator and the printer read this one
+/// table.
+fn connective(op: BinOp) -> Option<&'static str> {
+    match op {
+        BinOp::And => Some("And"),
+        BinOp::Or => Some("Or"),
+        BinOp::Implies => Some(""),
+        _ => None,
+    }
+}
+
+/// The connectives [`connective`] answers.
+const CONNECTIVES: [BinOp; 3] = [BinOp::And, BinOp::Or, BinOp::Implies];
+
 /// The operators [`op_member`] answers.
 const OPS: [BinOp; 2] = [BinOp::Add, BinOp::Mul];
 
@@ -226,10 +241,6 @@ impl<'a> Elab<'a> {
             vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
             _ => {}
         }
-        let (head, args) = st.spine(e);
-        let Some((n, _)) = st.head_const(head) else {
-            return Expr::var(format!("({})", st.show(e)), 0);
-        };
         let binary = |op, l, r| Expr::Binary {
             op,
             lhs: Box::new(l),
@@ -237,6 +248,44 @@ impl<'a> Elab<'a> {
             line: 0,
             id: ast::Id::NEW,
         };
+        if let vyrn_logic::Expr::Pi(d, b) = st.node(e) {
+            if st.bvars(b) == 0 {
+                let (d, b) = (self.unelab(d, names), self.unelab(b, names));
+                return binary(BinOp::Implies, d, b);
+            }
+        }
+        let (head, args) = st.spine(e);
+        let Some((n, _)) = st.head_const(head) else {
+            return Expr::var(format!("({})", st.show(e)), 0);
+        };
+        let shown_name = st.show_name(n);
+        if let [p] = &args[..] {
+            if shown_name == "Not" {
+                return match self.unelab(*p, names) {
+                    Expr::Binary {
+                        op: BinOp::Eq,
+                        lhs,
+                        rhs,
+                        ..
+                    } => binary(BinOp::NotEq, *lhs, *rhs),
+                    p => Expr::Unary {
+                        op: ast::UnOp::Not,
+                        expr: Box::new(p),
+                        line: 0,
+                        id: ast::Id::NEW,
+                    },
+                };
+            }
+        }
+        if let [a, b] = &args[..] {
+            if let Some(op) = CONNECTIVES
+                .into_iter()
+                .find(|op| connective(*op) == Some(&shown_name))
+            {
+                let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+                return binary(op, a, b);
+            }
+        }
         if let (true, [_, a, b]) = (n == self.env.eq(), &args[..]) {
             let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
             return binary(BinOp::Eq, a, b);
@@ -310,6 +359,8 @@ impl<'a> Elab<'a> {
             ast::Tactic::Simp(es) => T::Simp(es.iter().map(|e| self.term(e)).collect::<Res<_>>()?),
             ast::Tactic::Ring => T::Ring,
             ast::Tactic::Rfl => T::Rfl,
+            ast::Tactic::Omega => T::Omega,
+            ast::Tactic::Decide => T::Decide,
             ast::Tactic::Induction(x, arms) => T::Induction(x.clone(), self.arms(arms)?),
             ast::Tactic::Cases(x, arms) => T::Cases(x.clone(), self.arms(arms)?),
         })
@@ -639,6 +690,28 @@ impl<'a> Elab<'a> {
                 self.call(name, &[], want, scope)
             }
             Expr::Call { name, args, .. } => self.call(name, args, want, scope),
+            Expr::Binary { op, lhs, rhs, .. } if connective(*op).is_some() => {
+                let prop = self.env.store.sort(self.env.store.zero());
+                let l = self.expr(lhs, Some(prop), scope)?;
+                let r = self.expr(rhs, Some(prop), scope)?;
+                Ok(match connective(*op).expect("a connective") {
+                    "" => self.env.store.pi(l, r),
+                    c => {
+                        let c = self.env.store.name(c);
+                        let c = self.env.store.cnst(c, &[]);
+                        self.env.store.apps(c, &[l, r])
+                    }
+                })
+            }
+            Expr::Unary {
+                op: ast::UnOp::Not,
+                expr,
+                ..
+            } => {
+                let prop = self.env.store.sort(self.env.store.zero());
+                let p = self.expr(expr, Some(prop), scope)?;
+                Ok(self.not(p))
+            }
             Expr::Binary { op, lhs, rhs, .. } => {
                 // A literal operand takes the other operand's type.
                 let (l, r) = if matches!(**lhs, Expr::Int(..)) {
@@ -646,17 +719,25 @@ impl<'a> Elab<'a> {
                     let t = self.type_of(r)?;
                     (self.expr(lhs, Some(t), scope)?, r)
                 } else {
-                    let l = self.expr(lhs, want.filter(|_| *op != BinOp::Eq), scope)?;
+                    let l = self.expr(
+                        lhs,
+                        want.filter(|_| !matches!(op, BinOp::Eq | BinOp::NotEq)),
+                        scope,
+                    )?;
                     let t = self.type_of(l)?;
                     (l, self.expr(rhs, Some(t), scope)?)
                 };
                 match op {
-                    BinOp::Eq => {
+                    BinOp::Eq | BinOp::NotEq => {
                         let t = self.type_of(l)?;
                         let level = self.sort_level(t)?;
                         let eq = self.env.eq();
                         let eq = self.env.store.cnst(eq, &[level]);
-                        Ok(self.env.store.apps(eq, &[t, l, r]))
+                        let eq = self.env.store.apps(eq, &[t, l, r]);
+                        Ok(match op {
+                            BinOp::Eq => eq,
+                            _ => self.not(eq),
+                        })
                     }
                     op if op_member(*op).is_some() => {
                         let (role, member) = op_member(*op).expect("an operator of the table");
@@ -810,6 +891,12 @@ impl<'a> Elab<'a> {
         let targs: Vec<ExprId> = vars.iter().filter_map(|v| m.get(*v)).collect();
         let out = self.env.store.apps(head, &targs);
         Ok(self.env.store.apps(out, &xs))
+    }
+
+    fn not(&mut self, p: ExprId) -> ExprId {
+        let not = self.env.store.name("Not");
+        let not = self.env.store.cnst(not, &[]);
+        self.env.store.app(not, p)
     }
 
     /// The binder of the function type `ty`: its domain and body.

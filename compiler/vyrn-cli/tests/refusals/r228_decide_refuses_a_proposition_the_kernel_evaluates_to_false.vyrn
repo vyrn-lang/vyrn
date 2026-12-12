@@ -1,0 +1,14 @@
+// double(2) is 4, so the kernel evaluates the proposition to false.
+import { Nat } from "std/logic"
+
+fn double(n: Nat) -> Nat {
+    return n + n
+}
+
+theorem wrong() where double(2) != 4 {
+    decide
+}
+
+fn main() -> Int64 {
+    return 0
+}

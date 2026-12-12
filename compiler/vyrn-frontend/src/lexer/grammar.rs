@@ -359,6 +359,8 @@ pub const CONTEXTUAL: &[&str] = &[
     "simp",
     "ring",
     "rfl",
+    "omega",
+    "decide",
     "induction",
     "cases",
     "level",
