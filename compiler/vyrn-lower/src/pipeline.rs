@@ -66,7 +66,7 @@ pub fn load_admitting(
     };
     let rooted = loader::WithRoot::new(root_path, root_source, resolver);
     let linker = (root_path, opts, &rooted as &dyn loader::ModuleResolver);
-    let (judged, world) = check(&mut program, engine, pending, Some(linker));
+    let (judged, world) = check(&mut program, engine, pending, Some(linker), false);
     let mut diags = judged.diagnostics;
     if let (true, Some(world)) = (diags.iter().all(admitted), world) {
         (Ok((program, world)), warnings)
@@ -91,17 +91,18 @@ pub fn check_and_synthesize(
     program: &mut ast::Program,
     engine: Option<&GenEngine>,
 ) -> Vec<Diagnostic> {
-    check(program, engine, None, None).0.diagnostics
+    check(program, engine, None, None, false).0.diagnostics
 }
 
 /// [`check_and_synthesize`] with the floor decision the load returned, if any,
 /// and the load that linked `program`, and the World the kernel judged, for a
-/// program that type-checks.
+/// program that type-checks. Where `goals`, the theorems' goals are traced.
 fn check(
     program: &mut ast::Program,
     engine: Option<&GenEngine>,
     pending: Option<floor::Pending>,
     linker: Option<symbols::Linker<'_>>,
+    goals: bool,
 ) -> (symbols::Judged, Option<Arc<crate::World>>) {
     // A load that gave std bodies reads each given body's row before the
     // check: the generation fence reads it. A program checked again without
@@ -125,6 +126,7 @@ fn check(
                     memory: Default::default(),
                     cost: Vec::new(),
                     proofs: Vec::new(),
+                    goals: Vec::new(),
                     waits: Vec::new(),
                     islands: Vec::new(),
                 };
@@ -180,8 +182,11 @@ fn check(
         diags.extend(floor::decide(p, Some(&reached)));
     }
     // A theorem is proved over a program the rest accepts.
+    let mut seen = Vec::new();
     if diags.is_empty() {
-        diags.extend(crate::theorem::check(program));
+        let (found, traced) = crate::theorem::check(program, goals);
+        diags.extend(found);
+        seen = traced;
     }
     let linked = diags
         .iter()
@@ -193,6 +198,7 @@ fn check(
         memory,
         cost: Vec::new(),
         proofs: Vec::new(),
+        goals: seen,
         waits: Vec::new(),
         islands,
     };
@@ -287,7 +293,7 @@ fn for_editor(
     linker: Option<symbols::Linker<'_>>,
     shows: Shows,
 ) -> symbols::Judged {
-    let (mut judged, world) = check(program, engine, pending, linker);
+    let (mut judged, world) = check(program, engine, pending, linker, true);
     if let Some(world) = world {
         judged.waits = world
             .waiting(program)

@@ -657,10 +657,19 @@ pub struct Theorem {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub claim: Expr,
-    pub tactics: Vec<Tactic>,
+    pub tactics: Vec<TacticAt>,
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,
+}
+
+/// A tactic and where it is written: from its word to its last token's end,
+/// as the lexer places tokens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TacticAt {
+    pub tactic: Tactic,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
 }
 
 /// One tactic of a theorem; each names the logic's step of the same name
@@ -682,12 +691,15 @@ pub enum Tactic {
 }
 
 /// `Ctor(fields), hyps => tactics`: one constructor's arm of `induction` or
-/// `cases`, its fields' names and then its induction hypotheses'.
+/// `cases`, its fields' names and then its induction hypotheses', written
+/// from `from` to `to` as a [`TacticAt`] is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TacticArm {
     pub ctor: String,
     pub names: Vec<String>,
-    pub tactics: Vec<Tactic>,
+    pub tactics: Vec<TacticAt>,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
 }
 
 /// A logging destination.

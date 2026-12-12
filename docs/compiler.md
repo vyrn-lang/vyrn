@@ -556,6 +556,10 @@ design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
 `Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and
 `theorem::Elab::unelab` turns a term back into the Vyrn expression the
 elaborator maps to it, so `check::spelled` prints the goal as source.
+Given a trace, `prove` also records the goals before and after each tactic
+and the goal of each `case` arm (`Seen`), a tactic named by its index in the
+script's preorder. The editor's check traces, and `theorem::check` places
+each record at the tactic's span with the same printer (`TacticGoals`).
 
 A type parameter `T` of a logic function or a theorem is a binder
 `T : Type u_T` over the universe parameter `u_T`. A named constant's

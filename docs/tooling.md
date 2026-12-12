@@ -662,6 +662,16 @@ stays.
 A move of a `let` name ends in a hint naming what took the value, such as
 `moved into take(..)`. A move the source writes as `consume x` has none.
 
+The request `vyrn/goals` takes `{ textDocument, position }`, as Lean's
+`$/lean/plainGoal` does, and answers the goals of the innermost tactic or
+`case` arm of a theorem under the position: `{ before, after }`, each a list
+of `{ hyps, target }` printed in Vyrn, a hypothesis as `name: Type`.
+`before` holds the goals the tactic acts on, its own first, or an arm's one
+goal. `after` holds the goals the tactic leaves; it is `null` for an arm and
+for a tactic that fails. Off every tactic the answer is `null`. The goals
+come from the proof run that decides the theorem's diagnostic, so the two
+cannot disagree. The hover on a tactic or an arm shows its first goal.
+
 A namespace that names a generated module, such as
 `import * as reported from syntaxReport("./calc.syntax")`, has no file to
 jump to. The definition of the namespace's name, or of a member such as
@@ -711,6 +721,10 @@ so the explorer shows the icon before a file is opened. VS Code matches a glob
 without a `/` against the file name anywhere, so a root manifest's `*.calc`
 associates every `.calc` file of the folder. The extension writes nothing until
 the command runs.
+
+The command "Vyrn: Show Goals" opens a panel beside the editor, as Lean's
+infoview, that shows what `vyrn/goals` answers at the cursor and follows the
+cursor as it moves.
 
 CodeLenses: Run and Profile over `fn main`; Run test over each `test` block
 and Run all tests over the first; the same pair for `bench` blocks; Run dev
