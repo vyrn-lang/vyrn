@@ -236,11 +236,13 @@ TacItem = ';' / Tactic
 Tactic = 'intro' '(' list Ident sep ',' until ')' ')'
        / ('exact' / 'apply') +nostruct(Expr)
        / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl' / 'omega' / 'decide'
-       / ('induction' / 'cases') Ident '{' list TacArm sep ',' until '}' '}'
+       / 'induction' Ident TacArms / 'cases' +nostruct(Expr) TacArms
        / ^TacticExpected(found=found)
 Lemmas = '(' list Expr sep ',' until ')' ')'
-// An arm names a constructor, its fields and then its induction hypotheses.
-TacArm = Ident ('(' list Ident sep ',' until ')' ')')? (',' Ident)* '=>' many TacItem until (',' / '}')
+TacArms = '{' list TacArm sep ',' until '}' '}'
+// An arm names a constructor, its fields and then its induction hypotheses. A split
+// on a proposition or a Bool names `true` or `false`.
+TacArm = (Ident / 'true' / 'false') ('(' list Ident sep ',' until ')' ')')? (',' Ident)* '=>' many TacItem until (',' / '}')
 
 // The host refuses a second block as this closes.
 LogHead = 'logging'

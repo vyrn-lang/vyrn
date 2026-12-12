@@ -1042,6 +1042,13 @@ noncomputable def le.dec (a b : Nat) : Decidable (le a b) :=
 /-- The decision of `a < b`. -/
 noncomputable def lt.dec (a b : Nat) : Decidable (lt a b) := le.dec (Succ a) b
 
+/-- A refuted order is the other order: `omega` reads `!(a <= b)` as `b < a`. -/
+theorem lt_of_not_le (a b : Nat) (h : Not (le a b)) : lt b a :=
+  le_of_toNat (_root_.Nat.lt_of_not_le (fun h' => h (le_of_toNat h')))
+
+theorem le_of_not_lt (a b : Nat) (h : Not (lt a b)) : le b a :=
+  le_of_toNat (_root_.Nat.le_of_not_lt (fun h' => h (le_of_toNat h')))
+
 open _root_.Nat.Internal
 
 /-- The values of `ctx` read through `toNat`. -/

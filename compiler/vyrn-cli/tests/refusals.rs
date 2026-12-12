@@ -957,6 +957,18 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r230_cases_reads_only_the_theorems_parameters.vyrn",
+            "a proposition cases splits on reads only the theorem's parameters",
+            "theorem `wrong` is not proved: `cases` reads only the theorem's parameters, and `k` is none",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r231_a_logic_body_reads_only_if_and_return.vyrn",
+            "a logic function's body is if statements and a return",
+            "theorem `wrong` is not proved: `spin`'s body holds a statement at line 5 the logic has no meaning for: it reads `if` and `return`",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
             "decide closes only a proposition the kernel evaluates to true",
             "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",

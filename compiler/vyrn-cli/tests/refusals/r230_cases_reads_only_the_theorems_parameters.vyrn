@@ -1,0 +1,17 @@
+// `k` is bound by the induction's arm, which the elaborator has not seen
+// when it builds the proposition `cases` splits on.
+import { Nat } from "std/logic"
+
+theorem wrong(n: Nat) where n + 0 == n {
+    induction n {
+        Zero => rfl,
+        Succ(k), ih => cases k <= 2 {
+            true, h => rfl,
+            false, h => rfl,
+        },
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

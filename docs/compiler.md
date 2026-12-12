@@ -526,7 +526,9 @@ checks as a theorem. A goal is a hole with hypotheses and a target; a
 tactic fills one hole with a builder over the holes it opens, and the script
 works on the first open hole, as a Lean tactic block does. The tactics are
 `intro`, `exact`, `apply` (first-order matching), `induction` and `cases`
-(the recursor with a motive), `rw` (`Eq.mpr` over `congrArg`), `simp` (the
+(the recursor with a motive; `cases` on a proposition is `dite` on its
+decision, `vyrn_prove::decision`, each arm's goal taking the branch of each
+`ite` on it by `if_pos` or `if_neg`), `rw` (`Eq.mpr` over `congrArg`), `simp` (the
 unfolding of a structural definition where its recursion reduces, folded
 back to the definition, and rewriting with equations), `ring` and `rfl`.
 `ring` reads each side of an equation over `T` as a `Nat.Internal.SOM.Expr`
