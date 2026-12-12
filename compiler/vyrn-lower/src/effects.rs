@@ -261,8 +261,8 @@ impl Judged<'_> {
 
     /// [`StateUse`] of every frame of `refs` with a row, by frame id. It takes the
     /// judgment so the write sets move rather than copy.
-    fn into_state_uses(self, refs: &[&Body]) -> HashMap<FnId, StateUse> {
-        let steps = self.state_steps();
+    fn into_state_uses(self, refs: &[&Body], queue: Option<&str>) -> HashMap<FnId, StateUse> {
+        let steps = self.state_steps(refs, queue);
         let mut out: HashMap<FnId, StateUse> = HashMap::with_capacity(refs.len());
         for ((((b, e), Fact(_, mut writes, opens)), step), f) in (refs.iter().zip(&self.effects))
             .zip(self.solved)
@@ -287,11 +287,13 @@ impl Judged<'_> {
     /// Per body, the body it reaches module state through on a shortest call
     /// path to a body whose own statements touch it. `None` for such a body
     /// and for one that reaches no module state. The path passes no frame of
-    /// `std/task`: the run queue is each instance's scheduler, and a handler
-    /// that joins a task still runs under `--workers`.
-    fn state_steps(&self) -> Vec<Option<usize>> {
+    /// the run queue's module, `queue` ([`vyrn_frontend::ast::Program::run_queue`]):
+    /// the run queue is each instance's scheduler, and a handler that joins a
+    /// task still runs under `--workers`.
+    fn state_steps(&self, refs: &[&Body], queue: Option<&str>) -> Vec<Option<usize>> {
+        // A served frame past `refs` has no body to name its module, so it is not the queue.
         let queue =
-            |i: usize| (self.frames[i].name).starts_with(vyrn_frontend::loader::TASK_PREFIX);
+            |i: usize| queue.is_some() && refs.get(i).is_some_and(|b| b.file.as_deref() == queue);
         let touches = |i: usize| self.effects[i].has(Effect::ModuleState) && !queue(i);
         let mut depth: Vec<Option<usize>> = (0..self.frames.len())
             .map(|i| (self.frames[i].own.has(Effect::ModuleState) && !queue(i)).then_some(0))
@@ -936,10 +938,7 @@ pub(crate) fn judge_built<R>(
     };
     if program.functions.iter().any(generic_release) {
         let written = own.proto.as_written();
-        for inst in crate::as_written(program, own) {
-            if !generic_release(inst.func) {
-                continue;
-            }
+        for inst in crate::as_written(program, own, |_, f| generic_release(f)) {
             let built =
                 crate::core::build_in(program, &inst, own, &written, fns, &mut Default::default());
             if let Ok(mut b) = built {
@@ -1114,7 +1113,11 @@ pub(crate) fn judge_built<R>(
         &top,
         &served_at,
     );
-    (r, judged.into_state_uses(&refs), Ran(()))
+    (
+        r,
+        judged.into_state_uses(&refs, program.run_queue.as_deref()),
+        Ran(()),
+    )
 }
 
 /// Shows that [`judge_built`] judged the bodies being placed: only it makes
