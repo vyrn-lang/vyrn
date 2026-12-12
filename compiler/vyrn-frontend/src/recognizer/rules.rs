@@ -1125,14 +1125,16 @@ impl Recognizer<'_> {
             || me.word("decide")
             || ({
                 let p0 = me.save();
-                ((
-                    me.word("induction")
-                    || me.word("cases")
-                )
+                (me.word("induction")
                     && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._tac_arm()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
-                    && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
+                    && (me._tac_arms()? || (me.committed(p0) && me.expected("LBrace")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                (me.word("cases")
+                    && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                    && (me._tac_arms()? || (me.committed(p0) && me.expected("LBrace")?)))
                 || { me.back(p0); false }
             })
             || me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?;
@@ -1151,11 +1153,27 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
+    fn _tac_arms(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::LBrace)
+                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._tac_arm()? { me.expected("False")?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
     fn _tac_arm(&mut self) -> R {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (me._ident()?
+            ((
+                me._ident()?
+                || me.eat(&Tok::True)
+                || me.eat(&Tok::False)
+            )
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::LParen)
