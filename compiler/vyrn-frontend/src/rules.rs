@@ -1039,8 +1039,8 @@ rules! {
     DuplicateLogging {} "duplicate `logging` config block";
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     TacticExpected { found }
-        "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, \
-        `induction` or `cases`), found {found}";
+        "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omega`, \
+        `decide`, `induction` or `cases`), found {found}";
     TopLevelExpected { found }
         "expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or \
         `logging` at top level, found {found}";

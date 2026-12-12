@@ -512,12 +512,13 @@ elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
 `cert.ndjson` (what a certificate check evaluates) and `prove.ndjson` (what
 the tactics name). The test `std_logic_rechecks` re-checks each through the
 logic kernel, so their proofs are trusted only as far as the kernel is. The
-test `cert_image_is_the_checked_export` checks `cert.ndjson` and writes what
-its constants reach as `cert.image` (`vyrn_logic::image`), a pin that
-`VYRN_PIN=write` rewrites and a stale copy fails. The compiler loads that
-image without checking it, so trust moves to the test, as Lean trusts an
-`.olean` it checked. It embeds `prove.ndjson` and checks it on the first
-theorem of a run. `Env::check` still checks every term the prover builds.
+test `each_image_is_the_checked_export` checks `cert.ndjson` and
+`prove.ndjson` and writes what their constants reach as `cert.image` and
+`prove.image` (`vyrn_logic::image`), pins that `VYRN_PIN=write` rewrites and
+a stale copy fails. The compiler loads an image without checking it, so
+trust moves to the test, as Lean trusts an `.olean` it checked: `prove.image`
+on the first theorem of a run. `Env::check` still checks every term the
+prover builds.
 
 `vyrn-prove` builds proof terms and trusts none of them: `prove` runs a
 tactic script over a statement and answers a term, which `Env::add` then
@@ -531,9 +532,29 @@ back to the definition, and rewriting with equations), `ring` and `rfl`.
 `ring` reads each side of an equation over `T` as a `Nat.Internal.SOM.Expr`
 from `T.add`, `T.mul` and `T.ofNat` and closes it with `T.ring_eq`, so the
 kernel evaluates the `==` of the two normal forms; a constructor that is
-definitionally `x + 1` or `0` reads as that. The test `b1.rs` proves the
+definitionally `x + 1` or `0` reads as that. `omega` reads each side of an
+equation over `T`, and of each hypothesis that is one, as a
+`Nat.Internal.Linear.Expr`, and searches by Fourier-Motzkin elimination
+over the rationals (`omega::refute`) for multipliers that refute each
+negated half of the goal, `y - x - 1 >= 0`. Each refutation becomes a
+`Vyrn.Cert`, and `T.omega_eq` holds the goal once the kernel evaluates
+the certificates' check; the search is complete over the rationals only.
+`decide` builds the goal's `Decidable` instance from `T.decEq` and one
+decision per connective (`std.logic.decNot` and its siblings), and the
+kernel evaluates `decide` to `true` in `of_decide_eq_true`.
+The test `b1.rs` proves the
 design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
-`Zero` case open.
+`Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and
+`theorem::Elab::unelab` turns a term back into the Vyrn expression the
+elaborator maps to it, so `check::spelled` prints the goal as source.
+
+A type parameter `T` of a logic function or a theorem is a binder
+`T : Type u_T` over the universe parameter `u_T`. A named constant's
+universe parameters, and a generic call's type arguments, are
+metavariables (`vyrn_prove::Metas`) that first-order matching assigns: a
+tactic matches a cited theorem's conclusion with the goal, and the
+elaborator matches a callee's parameter types with its arguments' types,
+then its result type with the expected one.
 
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is

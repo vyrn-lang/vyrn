@@ -47,6 +47,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "join",
         "std/code joins pieces and std/task joins a task; a program that needs both renames one",
     ),
+    (
+        "append",
+        "std/inline appends an element to an inline array and std/logic appends two lists in proofs",
+    ),
 ];
 
 #[test]

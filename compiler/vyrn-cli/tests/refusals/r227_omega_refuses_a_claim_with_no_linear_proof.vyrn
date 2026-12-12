@@ -1,0 +1,11 @@
+// a + b == b + 2 gives a == 2, so a == 3 has no linear proof.
+import { Nat } from "std/logic"
+
+theorem wrong(a: Nat, b: Nat) where a + b == b + 2 ==> a == 3 {
+    intro(h)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

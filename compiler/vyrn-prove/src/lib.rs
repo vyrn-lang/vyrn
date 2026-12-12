@@ -19,8 +19,112 @@
 //! [`prove`] answers the closed proof of a closed statement, or the first
 //! goal no tactic closed.
 
-use std::fmt;
-use vyrn_logic::{Env, Expr, ExprId, Kind, LevelId, Name, NamePart, Session};
+mod omega;
+
+use vyrn_logic::{Env, Expr, ExprId, Kind, Level, LevelId, Name, NamePart, Session, Store};
+
+/// Metavariables of first-order matching: locals that stand for terms and
+/// universe parameters that stand for levels, each assigned at most once.
+/// The tactics match a lemma's conclusion with it, and the elaborator a
+/// generic call's parameter types.
+#[derive(Clone, Default)]
+pub struct Metas {
+    vars: Vec<(ExprId, Option<ExprId>)>,
+    levels: Vec<(Name, Option<LevelId>)>,
+}
+
+impl Metas {
+    pub fn var(&mut self, x: ExprId) {
+        self.vars.push((x, None));
+    }
+
+    pub fn level(&mut self, n: Name) {
+        self.levels.push((n, None));
+    }
+
+    /// The value assigned to the variable `x`.
+    pub fn get(&self, x: ExprId) -> Option<ExprId> {
+        self.vars
+            .iter()
+            .find(|(m, _)| *m == x)
+            .and_then(|(_, v)| *v)
+    }
+
+    /// Whether every variable and level has a value.
+    pub fn solved(&self) -> bool {
+        self.vars.iter().all(|v| v.1.is_some()) && self.levels.iter().all(|l| l.1.is_some())
+    }
+
+    /// Whether `pat` matches `t` up to the metavariables, which it assigns;
+    /// where it does not, the assignment is as before.
+    pub fn matches(&mut self, st: &Store, pat: ExprId, t: ExprId) -> bool {
+        let saved = self.clone();
+        let hit = self.go(st, pat, t);
+        if !hit {
+            *self = saved;
+        }
+        hit
+    }
+
+    fn go(&mut self, st: &Store, pat: ExprId, t: ExprId) -> bool {
+        if let Some(i) = self.vars.iter().position(|(m, _)| *m == pat) {
+            return match self.vars[i].1 {
+                Some(v) => v == t,
+                None => {
+                    self.vars[i].1 = Some(t);
+                    true
+                }
+            };
+        }
+        match (st.node(pat), st.node(t)) {
+            _ if pat == t => true,
+            (Expr::App(f, a), Expr::App(g, b)) => self.go(st, f, g) && self.go(st, a, b),
+            (Expr::Sort(l), Expr::Sort(m)) => self.level_go(st, l, m),
+            (Expr::Const(n, ls), Expr::Const(m, ms)) if n == m => {
+                let (ls, ms) = (st.levels(ls), st.levels(ms));
+                ls.len() == ms.len() && ls.iter().zip(ms).all(|(l, m)| self.level_go(st, *l, *m))
+            }
+            _ => false,
+        }
+    }
+
+    fn level_go(&mut self, st: &Store, l: LevelId, m: LevelId) -> bool {
+        let at = match st.level_node(l) {
+            Level::Param(n) => self.levels.iter().position(|(k, _)| *k == n),
+            _ => None,
+        };
+        match (
+            at.map(|i| (i, self.levels[i].1)),
+            st.level_node(l),
+            st.level_node(m),
+        ) {
+            (Some((_, Some(v))), ..) => v == m,
+            (Some((i, None)), ..) => {
+                self.levels[i].1 = Some(m);
+                true
+            }
+            (None, Level::Succ(a), Level::Succ(b)) => self.level_go(st, a, b),
+            _ => l == m,
+        }
+    }
+
+    /// `e` with each assigned metavariable replaced by its value.
+    pub fn subst(&self, st: &mut Store, e: ExprId) -> ExprId {
+        let e = st.replace(e, &mut |s, y, _| {
+            if !s.has_fvar(y) {
+                return Some(y);
+            }
+            self.vars
+                .iter()
+                .find(|(m, _)| *m == y)
+                .and_then(|(_, v)| *v)
+        });
+        let (names, levels): (Vec<Name>, Vec<LevelId>) = (self.levels.iter())
+            .filter_map(|(n, v)| Some((*n, (*v)?)))
+            .unzip();
+        st.inst_params(e, &names, &levels)
+    }
+}
 
 /// One step of a script.
 pub enum Tactic {
@@ -47,6 +151,13 @@ pub enum Tactic {
     Ring,
     /// Closes an equation whose sides are definitionally equal.
     Rfl,
+    /// Closes an equation of linear arithmetic over `T` that follows from
+    /// the equations among the hypotheses, by the theorem `T.omega_eq` and
+    /// a certificate the kernel checks.
+    Omega,
+    /// Closes a proposition the kernel evaluates to true by the decision
+    /// each connective and each `T.decEq` gives.
+    Decide,
 }
 
 /// A term a tactic names: a hypothesis or a constant by name, or a term the
@@ -72,26 +183,74 @@ pub struct Goal {
     pub target: ExprId,
 }
 
-/// The first goal a script did not close, printed, and why.
+/// The first goal a script did not close, and why. The caller prints it:
+/// each term is in the environment's store.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unsolved {
-    pub goal: String,
+    /// `None` where a tactic follows the last closed goal.
+    pub goal: Option<Open>,
     pub reason: String,
 }
 
-impl fmt::Display for Unsolved {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}, at the goal {}", self.reason, self.goal)
-    }
+/// An open goal: each hypothesis's name, its local and its type, in the
+/// order introduced, then the target. A hypothesis's type and the target
+/// read earlier hypotheses as their locals.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Open {
+    pub hyps: Vec<(String, ExprId, ExprId)>,
+    pub target: ExprId,
 }
 
 type Builder = Box<dyn FnOnce(&mut Session, &[ExprId]) -> ExprId>;
+
+/// A linear sum over atoms: a coefficient per atom and a constant.
+#[derive(Clone)]
+struct Sum(omega::Row);
+
+impl Sum {
+    fn constant(c: i128) -> Sum {
+        Sum(omega::Row { ts: Vec::new(), c })
+    }
+
+    fn atom(i: usize) -> Sum {
+        let mut ts = vec![0; i + 1];
+        ts[i] = 1;
+        Sum(omega::Row { ts, c: 0 })
+    }
+
+    /// `None` where a coefficient leaves `i128`.
+    fn plus(&self, o: &Sum) -> Option<Sum> {
+        let n = self.0.ts.len().max(o.0.ts.len());
+        let at = |r: &omega::Row, i: usize| r.ts.get(i).copied().unwrap_or(0);
+        let ts = (0..n).map(|i| at(&self.0, i).checked_add(at(&o.0, i)));
+        Some(Sum(omega::Row {
+            ts: ts.collect::<Option<_>>()?,
+            c: self.0.c.checked_add(o.0.c)?,
+        }))
+    }
+
+    /// `None` where a coefficient leaves `i128`.
+    fn times(&self, k: i128) -> Option<Sum> {
+        let ts = self.0.ts.iter().map(|t| t.checked_mul(k));
+        Some(Sum(omega::Row {
+            ts: ts.collect::<Option<_>>()?,
+            c: self.0.c.checked_mul(k)?,
+        }))
+    }
+
+    /// `self - o` as a row; `None` where a coefficient leaves `i128`.
+    fn minus(&self, o: &Sum) -> Option<omega::Row> {
+        Some(self.plus(&o.times(-1)?)?.0)
+    }
+}
 type Res<T> = Result<T, Unsolved>;
 
 struct Prover<'a> {
     s: Session<'a>,
     /// The builder of each hole and the holes it reads; `None` while open.
     fills: Vec<Option<(Vec<usize>, Builder)>>,
+    /// The universe parameters made for the lemmas named so far.
+    fresh: u64,
 }
 
 /// The closed proof of the closed statement `ty` by `script`.
@@ -104,6 +263,7 @@ pub fn prove(env: &mut Env, ty: ExprId, script: &[Tactic]) -> Res<ExprId> {
     let mut p = Prover {
         s: env.session(),
         fills: Vec::new(),
+        fresh: 0,
     };
     let root = p.hole();
     let goal = Goal {
@@ -132,7 +292,7 @@ impl Prover<'_> {
         for t in script {
             if goals.is_empty() {
                 return Err(Unsolved {
-                    goal: "none".into(),
+                    goal: None,
                     reason: "a tactic follows the last closed goal".into(),
                 });
             }
@@ -146,19 +306,15 @@ impl Prover<'_> {
         }
     }
 
-    fn show(&mut self, e: ExprId) -> String {
-        self.s.store().show(e)
-    }
-
     fn fail(&mut self, g: &Goal, reason: &str) -> Unsolved {
-        let mut goal = String::new();
-        for (n, x) in &g.hyps {
-            let (x, ty) = (self.show(*x), self.s.local_type(*x));
-            goal += &format!("{n} ({x}) : {}, ", self.show(ty));
-        }
-        goal += &format!("|- {}", self.show(g.target));
+        let hyps = (g.hyps.iter())
+            .map(|(n, x)| (n.clone(), *x, self.s.local_type(*x)))
+            .collect();
         Unsolved {
-            goal,
+            goal: Some(Open {
+                hyps,
+                target: g.target,
+            }),
             reason: reason.into(),
         }
     }
@@ -172,16 +328,13 @@ impl Prover<'_> {
         match t {
             Tactic::Intro(names) => self.intro(h, g, names),
             Tactic::Exact(term) => {
-                let e = self.term(g, term)?;
+                let (e, _) = self.term(g, term)?;
                 let ty = self.s.infer(e);
                 let ty = self.kernel(g, ty)?;
                 let eq = self.s.is_def_eq(ty, g.target);
                 match self.kernel(g, eq)? {
                     true => self.close(h, e),
-                    false => {
-                        let why = format!("`exact` gives a term of type {}", self.show(ty));
-                        Err(self.fail(g, &why))
-                    }
+                    false => Err(self.fail(g, "`exact` gives a term of another type")),
                 }
             }
             Tactic::Apply(term) => self.apply(h, g, term),
@@ -192,7 +345,7 @@ impl Prover<'_> {
                 let mut target = g.target;
                 for t in eqs {
                     let e = self.term(g, t)?;
-                    match self.rewrite(g, target, e)? {
+                    match self.rewrite(g, target, &e)? {
                         Some((next, head)) => {
                             heads.push(head);
                             target = next;
@@ -204,6 +357,8 @@ impl Prover<'_> {
             }
             Tactic::Simp(items) => self.simp(h, g, items),
             Tactic::Ring => self.ring(h, g),
+            Tactic::Omega => self.omega(h, g),
+            Tactic::Decide => self.decide(h, g),
             Tactic::Rfl => match self.refl(g, g.target)? {
                 Some(p) => self.close(h, p),
                 None => Err(self.fail(g, "the two sides differ")),
@@ -250,24 +405,29 @@ impl Prover<'_> {
         Ok(vec![(sub, next)])
     }
 
-    fn term(&mut self, g: &Goal, t: &Term) -> Res<ExprId> {
+    /// The term `t` names, and the universe parameters made for a
+    /// constant's own, which a match of its type assigns.
+    fn term(&mut self, g: &Goal, t: &Term) -> Res<(ExprId, Vec<Name>)> {
         let name = match t {
-            Term::Expr(e) => return Ok(*e),
+            Term::Expr(e) => return Ok((*e, Vec::new())),
             Term::Name(n) => n,
         };
         if let Some((_, x)) = g.hyps.iter().rev().find(|(n, _)| n == name) {
-            return Ok(*x);
+            return Ok((*x, Vec::new()));
         }
         let n = self.s.store().name(name);
         let params = match self.s.env().get(n) {
             Some(c) => c.params.len(),
             None => return Err(self.fail(g, &format!("`{name}` names no hypothesis or constant"))),
         };
-        if params > 0 {
-            let why = format!("`{name}` has universe parameters, which a tactic does not infer");
-            return Err(self.fail(g, &why));
-        }
-        Ok(self.s.store().cnst(n, &[]))
+        let st = self.s.store();
+        let root = st.name("_u");
+        let fresh: Vec<Name> = (0..params as u64)
+            .map(|i| st.name_num(root, self.fresh + i))
+            .collect();
+        self.fresh += params as u64;
+        let levels: Vec<LevelId> = fresh.iter().map(|n| st.param(*n)).collect();
+        Ok((st.cnst(n, &levels), fresh))
     }
 
     fn intro(&mut self, h: usize, g: &Goal, names: &[String]) -> Res<Vec<(usize, Goal)>> {
@@ -306,29 +466,30 @@ impl Prover<'_> {
     }
 
     fn apply(&mut self, h: usize, g: &Goal, t: &Term) -> Res<Vec<(usize, Goal)>> {
-        let e = self.term(g, t)?;
+        let (e, levels) = self.term(g, t)?;
         let ty = self.s.infer(e);
         let ty = self.kernel(g, ty)?;
         let (all, _) = self.open_pis(ty, usize::MAX);
         for k in (0..=all.len()).rev() {
             let (mv, concl) = self.open_pis(ty, k);
-            let mut asg = vec![None; mv.len()];
-            if !self.matches(concl, g.target, &mv, &mut asg) {
+            let mut m = self.metas(&mv, &levels);
+            if !m.matches(self.s.store(), concl, g.target) {
                 continue;
             }
-            let concl = self.subst(concl, &mv, &asg);
+            let concl = m.subst(self.s.store(), concl);
             let ok = self.s.is_def_eq(concl, g.target);
             if !self.kernel(g, ok)? {
                 continue;
             }
+            let e = m.subst(self.s.store(), e);
             let mut opened = Vec::new();
             let mut args = Vec::new();
-            for (i, a) in asg.iter().enumerate() {
-                match a {
-                    Some(v) => args.push(Ok(*v)),
+            for &x in &mv {
+                match m.get(x) {
+                    Some(v) => args.push(Ok(v)),
                     None => {
-                        let at = self.s.local_type(mv[i]);
-                        let at = self.subst(at, &mv, &asg);
+                        let at = self.s.local_type(x);
+                        let at = m.subst(self.s.store(), at);
                         if mv.iter().any(|m| self.mentions(at, *m)) {
                             return Err(
                                 self.fail(g, "`apply` leaves an argument a later one depends on")
@@ -374,43 +535,11 @@ impl Prover<'_> {
         found
     }
 
-    /// `e` with each assigned metavariable of `mv` replaced by its value.
-    fn subst(&mut self, e: ExprId, mv: &[ExprId], asg: &[Option<ExprId>]) -> ExprId {
-        let pairs: Vec<(ExprId, ExprId)> = (mv.iter().zip(asg))
-            .filter_map(|(m, a)| a.map(|v| (*m, v)))
-            .collect();
-        self.s.store().replace(e, &mut |s, y, _| {
-            if !s.has_fvar(y) {
-                return Some(y);
-            }
-            pairs.iter().find(|(m, _)| *m == y).map(|(_, v)| *v)
-        })
-    }
-
-    /// First-order matching of `pat` against `t`, assigning `mv`.
-    fn matches(
-        &mut self,
-        pat: ExprId,
-        t: ExprId,
-        mv: &[ExprId],
-        asg: &mut [Option<ExprId>],
-    ) -> bool {
-        if let Some(i) = mv.iter().position(|m| *m == pat) {
-            return match asg[i] {
-                Some(v) => v == t,
-                None => {
-                    asg[i] = Some(t);
-                    true
-                }
-            };
-        }
-        let st = self.s.store();
-        match (st.node(pat), st.node(t)) {
-            (Expr::App(f, a), Expr::App(f2, a2)) => {
-                self.matches(f, f2, mv, asg) && self.matches(a, a2, mv, asg)
-            }
-            _ => pat == t,
-        }
+    fn metas(&mut self, vars: &[ExprId], levels: &[Name]) -> Metas {
+        let mut m = Metas::default();
+        vars.iter().for_each(|x| m.var(*x));
+        levels.iter().for_each(|n| m.level(*n));
+        m
     }
 
     /// `@Eq.{u} ty a b` as `(u, ty, a, b)`.
@@ -456,24 +585,29 @@ impl Prover<'_> {
     /// `target`, and every copy of that instance: the next target, and the
     /// head that proves `target` from a proof of it. `None` where no
     /// instance occurs.
-    fn rewrite(&mut self, g: &Goal, target: ExprId, e: ExprId) -> Res<Option<(ExprId, ExprId)>> {
+    fn rewrite(
+        &mut self,
+        g: &Goal,
+        target: ExprId,
+        &(e, ref levels): &(ExprId, Vec<Name>),
+    ) -> Res<Option<(ExprId, ExprId)>> {
         let ty = self.s.infer(e);
         let ty = self.kernel(g, ty)?;
         let (mv, concl) = self.open_pis(ty, usize::MAX);
         let Some((_, _, l, _)) = self.eq_sides(concl) else {
-            let why = format!("`rw` needs an equation, not {}", self.show(concl));
-            return Err(self.fail(g, &why));
+            return Err(self.fail(g, "`rw` needs an equation"));
         };
-        let mut asg = vec![None; mv.len()];
-        let Some(found) = self.find(target, l, &mv, &mut asg) else {
+        let mut m = self.metas(&mv, levels);
+        let Some(found) = self.find(target, l, &mut m) else {
             return Ok(None);
         };
-        if asg.iter().any(Option::is_none) {
+        if !m.solved() {
             return Err(self.fail(g, "`rw` leaves an argument of the equation unknown"));
         }
-        let concl = self.subst(concl, &mv, &asg);
+        let concl = m.subst(self.s.store(), concl);
         let (_, ty, _, r) = self.eq_sides(concl).expect("an instance of an equation");
-        let args: Vec<ExprId> = asg.into_iter().flatten().collect();
+        let args: Vec<ExprId> = mv.iter().filter_map(|x| m.get(*x)).collect();
+        let e = m.subst(self.s.store(), e);
         let proof = self.s.store().apps(e, &args);
         let u = self.sort_of(g, ty)?;
         let x = self.s.local(ty);
@@ -500,19 +634,9 @@ impl Prover<'_> {
 
     /// The first subterm of `t`, outermost and leftmost first, that `pat`
     /// matches, with no loose bound variable.
-    fn find(
-        &mut self,
-        t: ExprId,
-        pat: ExprId,
-        mv: &[ExprId],
-        asg: &mut [Option<ExprId>],
-    ) -> Option<ExprId> {
-        if self.s.store().bvars(t) == 0 {
-            let mut trial = asg.to_vec();
-            if self.matches(pat, t, mv, &mut trial) {
-                asg.copy_from_slice(&trial);
-                return Some(t);
-            }
+    fn find(&mut self, t: ExprId, pat: ExprId, m: &mut Metas) -> Option<ExprId> {
+        if self.s.store().bvars(t) == 0 && m.matches(self.s.store(), pat, t) {
+            return Some(t);
         }
         let kids = match self.s.store().node(t) {
             Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
@@ -520,14 +644,15 @@ impl Prover<'_> {
             Expr::Proj(_, _, a) => vec![a],
             _ => Vec::new(),
         };
-        kids.into_iter().find_map(|k| self.find(k, pat, mv, asg))
+        kids.into_iter().find_map(|k| self.find(k, pat, m))
     }
 
     fn simp(&mut self, h: usize, g: &Goal, items: &[Term]) -> Res<Vec<(usize, Goal)>> {
         let mut defs = Vec::new();
         let mut eqs = Vec::new();
         for t in items {
-            let e = self.term(g, t)?;
+            let te = self.term(g, t)?;
+            let e = te.0;
             let st = self.s.store();
             let def = match st.node(e) {
                 Expr::Const(n, _) => (st.head_const(e))
@@ -539,7 +664,7 @@ impl Prover<'_> {
             };
             match def {
                 Some(n) => defs.push(n),
-                None => eqs.push(e),
+                None => eqs.push(te),
             }
         }
         let mut heads = Vec::new();
@@ -550,7 +675,7 @@ impl Prover<'_> {
             for &f in &defs {
                 target = self.unfold(g, target, f)?;
             }
-            for &e in &eqs {
+            for e in &eqs {
                 if let Some((next, head)) = self.rewrite(g, target, e)? {
                     heads.push(head);
                     target = next;
@@ -572,8 +697,18 @@ impl Prover<'_> {
     fn unfold(&mut self, g: &Goal, t: ExprId, f: Name) -> Res<ExprId> {
         let mut calls = Vec::new();
         self.calls(t, f, &mut calls);
-        let mut map = Vec::new();
-        for c in calls {
+        let mut map: Vec<(ExprId, ExprId)> = Vec::new();
+        // Innermost first: a call around one that unfolds waits a round, so
+        // its own unfolding folds back to `f` with its argument in view.
+        for c in calls.into_iter().rev() {
+            let mut around = false;
+            self.s.store().replace(c, &mut |_, y, _| {
+                around |= map.iter().any(|(inner, _)| *inner == y);
+                around.then_some(y)
+            });
+            if around {
+                continue;
+            }
             if let Some(r) = self.unfold_call(g, c, f)? {
                 map.push((c, r));
             }
@@ -583,14 +718,20 @@ impl Prover<'_> {
         }))
     }
 
+    /// Each application of `f` in `t`, an outer one before those in its
+    /// arguments; never a partial application inside a fuller one.
     fn calls(&mut self, t: ExprId, f: Name, out: &mut Vec<ExprId>) {
         let st = self.s.store();
-        if st.bvars(t) == 0 && matches!(st.head_const(t), Some((n, _)) if n == f) {
-            out.push(t);
-            return;
-        }
+        let (head, args) = st.spine(t);
         let kids = match st.node(t) {
-            Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
+            Expr::App(..) if matches!(st.head_const(head), Some((n, _)) if n == f) => {
+                if st.bvars(t) == 0 {
+                    out.push(t);
+                }
+                args
+            }
+            Expr::App(..) => std::iter::once(head).chain(args).collect(),
+            Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
             Expr::Let(a, b, c) => vec![a, b, c],
             Expr::Proj(_, _, a) => vec![a],
             _ => Vec::new(),
@@ -657,12 +798,7 @@ impl Prover<'_> {
             return Err(self.fail(g, "`ring` needs an equation over a named type"));
         };
         let tn = st.show_name(tn);
-        let k = |s: &mut Session, n: &str| {
-            let n = s.store().name(n);
-            s.env().get(n).is_some().then(|| s.store().cnst(n, &[]))
-        };
-        let ops =
-            [".ring_eq", ".add", ".mul", ".ofNat"].map(|o| k(&mut self.s, &format!("{tn}{o}")));
+        let ops = [".ring_eq", ".add", ".mul", ".ofNat"].map(|o| self.known(&format!("{tn}{o}")));
         let [Some(eq), Some(add), Some(mul), Some(of_nat)] = ops else {
             let why = format!("`ring` needs `{tn}.ring_eq`, `.add`, `.mul` and `.ofNat`");
             return Err(self.fail(g, &why));
@@ -670,32 +806,9 @@ impl Prover<'_> {
         let mut atoms = Vec::new();
         let ra = self.reflect(g, a, [add, mul, of_nat], &mut atoms)?;
         let rb = self.reflect(g, b, [add, mul, of_nat], &mut atoms)?;
-        let zero = self.lit(0);
-        let mut ctx = match atoms.last() {
-            Some(&x) => x,
-            None => self.s.store().app(of_nat, zero),
-        };
-        let st = self.s.store();
-        let z = st.zero();
-        let leaf = st.name("Lean.RArray.leaf");
-        let leaf = st.cnst(leaf, &[z]);
-        let branch = st.name("Lean.RArray.branch");
-        let branch = st.cnst(branch, &[z]);
-        ctx = st.apps(leaf, &[ty, ctx]);
-        for (i, x) in atoms.iter().enumerate().rev().skip(1) {
-            let p = st.nat_lit((i as u64 + 1).into());
-            let l = st.apps(leaf, &[ty, *x]);
-            ctx = st.apps(branch, &[ty, p, l, ctx]);
-        }
-        let one = st.succ(z);
-        let bool_ty = st.name("Bool");
-        let bool_ty = st.cnst(bool_ty, &[]);
-        let tt = st.name("Bool.true");
-        let tt = st.cnst(tt, &[]);
-        let refl = st.name("Eq.refl");
-        let refl = st.cnst(refl, &[one]);
-        let refl = st.apps(refl, &[bool_ty, tt]);
-        let proof = st.apps(eq, &[ctx, ra, rb, refl]);
+        let ctx = self.context(ty, &atoms, of_nat);
+        let refl = self.is_true();
+        let proof = self.s.store().apps(eq, &[ctx, ra, rb, refl]);
         let found = self.s.infer(proof);
         let Ok(found) = found else {
             return Err(self.fail(g, "the two sides have different normal forms"));
@@ -705,6 +818,55 @@ impl Prover<'_> {
             true => self.close(h, proof),
             false => Err(self.fail(g, "`ring` reads the goal other than the kernel does")),
         }
+    }
+
+    /// `atoms` as a `Lean.RArray` over `ty`, the variable `i` reading
+    /// `atoms[i]`; one `ofNat 0` where there is none.
+    fn context(&mut self, ty: ExprId, atoms: &[ExprId], of_nat: ExprId) -> ExprId {
+        let zero = self.lit(0);
+        let st = self.s.store();
+        let last = match atoms.last() {
+            Some(&x) => x,
+            None => st.app(of_nat, zero),
+        };
+        let z = st.zero();
+        let leaf = st.name("Lean.RArray.leaf");
+        let leaf = st.cnst(leaf, &[z]);
+        let branch = st.name("Lean.RArray.branch");
+        let branch = st.cnst(branch, &[z]);
+        let mut ctx = st.apps(leaf, &[ty, last]);
+        for (i, x) in atoms.iter().enumerate().rev().skip(1) {
+            let p = st.nat_lit((i as u64 + 1).into());
+            let l = st.apps(leaf, &[ty, *x]);
+            ctx = st.apps(branch, &[ty, p, l, ctx]);
+        }
+        ctx
+    }
+
+    /// `Eq.refl true`, the proof a reflection theorem's check takes.
+    fn is_true(&mut self) -> ExprId {
+        let st = self.s.store();
+        let one = st.succ(st.zero());
+        let tt = self.cnst("Bool.true", &[]);
+        let bool_ty = self.cnst("Bool", &[]);
+        let refl = self.cnst("Eq.refl", &[one]);
+        self.s.store().apps(refl, &[bool_ty, tt])
+    }
+
+    fn cnst(&mut self, name: &str, levels: &[LevelId]) -> ExprId {
+        let st = self.s.store();
+        let n = st.name(name);
+        st.cnst(n, levels)
+    }
+
+    /// The constant `name` where the environment has it.
+    fn known(&mut self, name: &str) -> Option<ExprId> {
+        let n = self.s.store().name(name);
+        self.s
+            .env()
+            .get(n)
+            .is_some()
+            .then(|| self.s.store().cnst(n, &[]))
     }
 
     fn lit(&mut self, n: u64) -> ExprId {
@@ -771,6 +933,296 @@ impl Prover<'_> {
         };
         let i = self.lit(i as u64);
         Ok(self.som("var", &[i]))
+    }
+
+    fn omega(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {
+        let Some((_, ty, a, b)) = self.eq_sides(g.target) else {
+            return Err(self.fail(g, "`omega` needs an equation"));
+        };
+        let Some((tn, _)) = self.s.store().head_const(ty) else {
+            return Err(self.fail(g, "`omega` needs an equation over a named type"));
+        };
+        let tn = self.s.store().show_name(tn);
+        let ops = [".omega_eq", ".add", ".mul", ".ofNat"].map(|o| self.known(&format!("{tn}{o}")));
+        let [Some(eq), Some(add), Some(mul), Some(of_nat)] = ops else {
+            let why = format!("`omega` needs `{tn}.omega_eq`, `.add`, `.mul` and `.ofNat`");
+            return Err(self.fail(g, &why));
+        };
+        let ops = [add, mul, of_nat];
+        // Each hypothesis that equates two values of `ty`, by its proof.
+        let mut eqs = Vec::new();
+        for &(_, x) in &g.hyps {
+            let t = self.s.local_type(x);
+            if let Some((_, _, l, r)) = self.eq_sides(t).filter(|e| e.1 == ty) {
+                eqs.push((x, l, r));
+            }
+        }
+        let mut atoms = Vec::new();
+        let mut sides = Vec::new();
+        for &(_, l, r) in &eqs {
+            let l = self.linear(g, l, ops, &mut atoms)?;
+            let r = self.linear(g, r, ops, &mut atoms)?;
+            sides.push((l, r));
+        }
+        let ga = self.linear(g, a, ops, &mut atoms)?;
+        let gb = self.linear(g, b, ops, &mut atoms)?;
+        // The rows a certificate may use, with their terms: each atom is
+        // never negative, and each equation holds both ways.
+        let mut rows = Vec::new();
+        let mut terms = Vec::new();
+        for i in 0..atoms.len() {
+            let mut ts = vec![0; i + 1];
+            ts[i] = 1;
+            rows.push(omega::Row { ts, c: 0 });
+            let n = self.lit(i as u64);
+            let var = self.cnst("Vyrn.Lin.var", &[]);
+            terms.push(self.s.store().app(var, n));
+        }
+        for (l, r) in &sides {
+            for (x, y) in [(l, r), (r, l)] {
+                let row = x.1.minus(&y.1);
+                rows.push(
+                    row.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?,
+                );
+                let diff = self.cnst("Vyrn.diff", &[]);
+                terms.push(self.s.store().apps(diff, &[x.0, y.0]));
+            }
+        }
+        let mut certs = Vec::new();
+        for (x, y) in [(&gb, &ga), (&ga, &gb)] {
+            // The goal `x - y >= 0` fails only where `y - x - 1 >= 0` holds.
+            let negated = y.1.minus(&x.1).and_then(|r| {
+                let c = r.c.checked_sub(1)?;
+                Some(omega::Row { c, ..r })
+            });
+            let negated =
+                negated.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
+            let mut all = rows.clone();
+            all.push(negated);
+            let why = match omega::refute(&all) {
+                Some(why) if why[rows.len()] > 0 => why,
+                _ => return Err(self.fail(g, "`omega` finds no linear proof")),
+            };
+            let mu = why[rows.len()];
+            let uses: Vec<(i128, ExprId)> = (why.iter().zip(&terms))
+                .filter(|(k, _)| **k > 0)
+                .map(|(k, t)| (*k, *t))
+                .collect();
+            certs.push((mu, self.cert(&uses)));
+        }
+        let lin_expr = self.cnst("Nat.Internal.Linear.Expr", &[]);
+        let pair = self.pair_ty(lin_expr, lin_expr);
+        let hs: Vec<ExprId> = (sides.iter())
+            .map(|(l, r)| self.pair(lin_expr, lin_expr, l.0, r.0))
+            .collect();
+        let hs = self.list(pair, &hs);
+        let ctx = self.context(ty, &atoms, of_nat);
+        let refl = self.is_true();
+        let holds = self.holds(&eqs);
+        let mu = |s: &mut Self, k: i128| s.s.store().nat_lit(k.unsigned_abs().into());
+        let (mu1, mu2) = (mu(self, certs[0].0), mu(self, certs[1].0));
+        let proof = (self.s.store()).apps(
+            eq,
+            &[
+                ctx, hs, ga.0, gb.0, mu1, mu2, certs[0].1, certs[1].1, refl, holds,
+            ],
+        );
+        let found = self.s.infer(proof);
+        let Ok(found) = found else {
+            return Err(self.fail(g, "the kernel refuses the certificate `omega` found"));
+        };
+        let same = self.s.is_def_eq(found, g.target);
+        match self.kernel(g, same)? {
+            true => self.close(h, proof),
+            false => Err(self.fail(g, "`omega` reads the goal other than the kernel does")),
+        }
+    }
+
+    /// `e` as a `Nat.Internal.Linear.Expr` over `atoms`, and the same sum as
+    /// a row: a product needs a literal factor, and anything else is an atom.
+    fn linear(
+        &mut self,
+        g: &Goal,
+        e: ExprId,
+        ops @ [add, mul, of_nat]: [ExprId; 3],
+        atoms: &mut Vec<ExprId>,
+    ) -> Res<(ExprId, Sum)> {
+        let (head, args) = self.s.store().spine(e);
+        let lit = |s: &mut Self, x: ExprId| -> Option<u64> {
+            let (h, a) = s.s.store().spine(x);
+            match (h == of_nat, &a[..]) {
+                (true, &[n]) => match s.s.store().node(n) {
+                    Expr::Nat(i) => match s.s.store().nat_value(i).to_u64_digits()[..] {
+                        [] => Some(0),
+                        [d] => Some(d),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        if let (true, &[x, y]) = (head == add, &args[..]) {
+            let (x, y) = (
+                self.linear(g, x, ops, atoms)?,
+                self.linear(g, y, ops, atoms)?,
+            );
+            let t = self.lin("add", &[x.0, y.0]);
+            let sum =
+                x.1.plus(&y.1)
+                    .ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
+            return Ok((t, sum));
+        }
+        if let (true, &[x, y]) = (head == mul, &args[..]) {
+            if let Some(k) = lit(self, x) {
+                let y = self.linear(g, y, ops, atoms)?;
+                let n = self.lit(k);
+                let sum =
+                    y.1.times(k as i128)
+                        .ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
+                return Ok((self.lin("mulL", &[n, y.0]), sum));
+            }
+            if let Some(k) = lit(self, y) {
+                let x = self.linear(g, x, ops, atoms)?;
+                let n = self.lit(k);
+                let sum =
+                    x.1.times(k as i128)
+                        .ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
+                return Ok((self.lin("mulR", &[x.0, n]), sum));
+            }
+        }
+        if let Some(k) = lit(self, e) {
+            let n = self.lit(k);
+            return Ok((self.lin("num", &[n]), Sum::constant(k as i128)));
+        }
+        let i = match atoms.iter().position(|x| *x == e) {
+            Some(i) => i,
+            None => {
+                atoms.push(e);
+                atoms.len() - 1
+            }
+        };
+        let n = self.lit(i as u64);
+        Ok((self.lin("var", &[n]), Sum::atom(i)))
+    }
+
+    fn lin(&mut self, ctor: &str, args: &[ExprId]) -> ExprId {
+        let c = self.cnst(&format!("Nat.Internal.Linear.Expr.{ctor}"), &[]);
+        self.s.store().apps(c, args)
+    }
+
+    /// `Vyrn.Cert.sum uses`, each use a multiplier and a premise of type
+    /// `Vyrn.Lin`. Every multiplier is positive, as [`omega::refute`] answers.
+    fn cert(&mut self, uses: &[(i128, ExprId)]) -> ExprId {
+        let int = self.cnst("Int", &[]);
+        let lin = self.cnst("Vyrn.Lin", &[]);
+        let pair = self.pair_ty(int, lin);
+        let of = self.cnst("Int.ofNat", &[]);
+        let items: Vec<ExprId> = (uses.iter())
+            .map(|&(k, t)| {
+                let n = self.s.store().nat_lit(k.unsigned_abs().into());
+                let k = self.s.store().app(of, n);
+                self.pair(int, lin, k, t)
+            })
+            .collect();
+        let list = self.list(pair, &items);
+        let sum = self.cnst("Vyrn.Cert.sum", &[]);
+        self.s.store().app(sum, list)
+    }
+
+    fn pair_ty(&mut self, a: ExprId, b: ExprId) -> ExprId {
+        let z = self.s.store().zero();
+        let p = self.cnst("Prod", &[z, z]);
+        self.s.store().apps(p, &[a, b])
+    }
+
+    fn pair(&mut self, a: ExprId, b: ExprId, x: ExprId, y: ExprId) -> ExprId {
+        let z = self.s.store().zero();
+        let mk = self.cnst("Prod.mk", &[z, z]);
+        self.s.store().apps(mk, &[a, b, x, y])
+    }
+
+    fn list(&mut self, ty: ExprId, items: &[ExprId]) -> ExprId {
+        let z = self.s.store().zero();
+        let nil = self.cnst("List.nil", &[z]);
+        let cons = self.cnst("List.cons", &[z]);
+        let nil = self.s.store().app(nil, ty);
+        (items.iter().rev()).fold(nil, |l, x| self.s.store().apps(cons, &[ty, *x, l]))
+    }
+
+    /// The proof of `Holds ctx hs` from each equation's proof: their
+    /// conjunction, ending in `True`.
+    fn holds(&mut self, eqs: &[(ExprId, ExprId, ExprId)]) -> ExprId {
+        let tru = self.cnst("True", &[]);
+        let intro = self.cnst("True.intro", &[]);
+        let and = self.cnst("And", &[]);
+        let and_intro = self.cnst("And.intro", &[]);
+        let mut prop = tru;
+        let mut proof = intro;
+        for &(x, _, _) in eqs.iter().rev() {
+            let p = self.s.local_type(x);
+            proof = self.s.store().apps(and_intro, &[p, prop, x, proof]);
+            prop = self.s.store().apps(and, &[p, prop]);
+        }
+        proof
+    }
+
+    fn decide(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {
+        let Some(inst) = self.decision(g.target) else {
+            return Err(self.fail(g, "`decide` finds no decision for the proposition"));
+        };
+        let decide = self.cnst("Decidable.decide", &[]);
+        let decide = self.s.store().apps(decide, &[g.target, inst]);
+        let value = self.s.whnf(decide);
+        let value = self.kernel(g, value)?;
+        let truth = ["Bool.true", "Bool.false"].map(|b| self.cnst(b, &[]));
+        if value != truth[0] {
+            let why = match value == truth[1] {
+                true => "the kernel evaluates the proposition to false",
+                false => "the kernel cannot evaluate the proposition",
+            };
+            return Err(self.fail(g, why));
+        }
+        let of = self.cnst("of_decide_eq_true", &[]);
+        let refl = self.is_true();
+        let proof = self.s.store().apps(of, &[g.target, inst, refl]);
+        self.close(h, proof)
+    }
+
+    /// The `Decidable p` instance of `p`: each connective's from its
+    /// operands', and an equation over `T` by `T.decEq`.
+    fn decision(&mut self, p: ExprId) -> Option<ExprId> {
+        if let Some((_, ty, a, b)) = self.eq_sides(p) {
+            let (tn, _) = self.s.store().head_const(ty)?;
+            let tn = self.s.store().show_name(tn);
+            let dec = self.known(&format!("{tn}.decEq"))?;
+            return Some(self.s.store().apps(dec, &[a, b]));
+        }
+        let st = self.s.store();
+        let (head, args) = st.spine(p);
+        let name = match st.node(p) {
+            Expr::Pi(d, b) if st.bvars(b) == 0 => {
+                return self.connective("std.logic.decImp", &[d, b])
+            }
+            _ => st.show_name(st.head_const(head)?.0),
+        };
+        let dec = match name.as_str() {
+            "Not" => "std.logic.decNot",
+            "And" => "std.logic.decAnd",
+            "Or" => "std.logic.decOr",
+            _ => return None,
+        };
+        self.connective(dec, &args)
+    }
+
+    /// `dec` applied to each operand and then to each operand's decision.
+    fn connective(&mut self, dec: &str, ops: &[ExprId]) -> Option<ExprId> {
+        let decs = (ops.iter())
+            .map(|q| self.decision(*q))
+            .collect::<Option<Vec<_>>>()?;
+        let dec = self.known(dec)?;
+        let dec = self.s.store().apps(dec, ops);
+        Some(self.s.store().apps(dec, &decs))
     }
 
     fn split(

@@ -1,1 +1,1 @@
-a_word_that_is_no_tactic_is_refused.vyrn:3:5: expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `induction` or `cases`), found `auto`
+a_word_that_is_no_tactic_is_refused.vyrn:3:5: expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omega`, `decide`, `induction` or `cases`), found `auto`
