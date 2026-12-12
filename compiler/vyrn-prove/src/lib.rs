@@ -206,6 +206,36 @@ pub struct Open {
     pub target: ExprId,
 }
 
+/// What a traced proof saw. A tactic is named by its index in the script's
+/// preorder: each `induction` or `cases` is followed by its arms' tactics,
+/// arm by arm in the order written ([`size`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// The goals before tactic `at` and after it; `None` after a tactic that
+    /// fails.
+    Step {
+        at: usize,
+        before: Vec<Open>,
+        after: Option<Vec<Open>>,
+    },
+    /// The goal that arm `arm` of the split at `at` opens.
+    Arm { at: usize, arm: usize, goal: Open },
+}
+
+/// The number of tactics `t` holds, itself included.
+pub fn size(t: &Tactic) -> usize {
+    match t {
+        Tactic::Induction(_, cases) | Tactic::Cases(_, cases) => {
+            1 + cases
+                .iter()
+                .flat_map(|c| &c.tactics)
+                .map(size)
+                .sum::<usize>()
+        }
+        _ => 1,
+    }
+}
+
 type Builder = Box<dyn FnOnce(&mut Session, &[ExprId]) -> ExprId>;
 
 /// A linear sum over atoms: a coefficient per atom and a constant.
@@ -321,26 +351,36 @@ struct Prover<'a> {
     fills: Vec<Option<(Vec<usize>, Builder)>>,
     /// The universe parameters made for the lemmas named so far.
     fresh: u64,
+    /// What the proof saw, where the caller traces it.
+    trace: Option<&'a mut Vec<Seen>>,
 }
 
-/// The closed proof of the closed statement `ty` by `script`.
+/// The closed proof of the closed statement `ty` by `script`. Where `trace`
+/// is given, each tactic run and each arm opened is appended to it, the
+/// failing tactic included.
 ///
 /// # Errors
 ///
 /// The first goal the script leaves open or a tactic fails on. A term the
 /// kernel would refuse is no error here: the caller adds the theorem.
-pub fn prove(env: &mut Env, ty: ExprId, script: &[Tactic]) -> Res<ExprId> {
+pub fn prove(
+    env: &mut Env,
+    ty: ExprId,
+    script: &[Tactic],
+    trace: Option<&mut Vec<Seen>>,
+) -> Res<ExprId> {
     let mut p = Prover {
         s: env.session(),
         fills: Vec::new(),
         fresh: 0,
+        trace,
     };
     let root = p.hole();
     let goal = Goal {
         hyps: Vec::new(),
         target: ty,
     };
-    p.run(vec![(root, goal)], script)?;
+    p.run(vec![(root, goal)], script, 0)?;
     Ok(p.build(root))
 }
 
@@ -358,7 +398,9 @@ impl Prover<'_> {
         f(&mut self.s, &ps)
     }
 
-    fn run(&mut self, mut goals: Vec<(usize, Goal)>, script: &[Tactic]) -> Res<()> {
+    /// Runs `script`, whose first tactic is the `at`th of the whole script's
+    /// preorder, on `goals`.
+    fn run(&mut self, mut goals: Vec<(usize, Goal)>, script: &[Tactic], mut at: usize) -> Res<()> {
         for t in script {
             if goals.is_empty() {
                 return Err(Unsolved {
@@ -366,9 +408,27 @@ impl Prover<'_> {
                     reason: "a tactic follows the last closed goal".into(),
                 });
             }
+            let traced = self.seen(&goals).map(|before| {
+                let trace = self
+                    .trace
+                    .as_mut()
+                    .expect("seen answers only a traced proof");
+                trace.push(Seen::Step {
+                    at,
+                    before,
+                    after: None,
+                });
+                trace.len() - 1
+            });
             let (h, g) = goals.remove(0);
-            let opened = self.step(h, &g, t)?;
+            let opened = self.step(h, &g, t, at)?;
             goals.splice(0..0, opened);
+            if let (Some(i), Some(now)) = (traced, self.seen(&goals)) {
+                if let Some(Seen::Step { after, .. }) = self.trace.as_mut().map(|t| &mut t[i]) {
+                    *after = Some(now);
+                }
+            }
+            at += size(t);
         }
         match goals.first() {
             Some((_, g)) => Err(self.fail(g, "no tactic closes the goal")),
@@ -376,15 +436,25 @@ impl Prover<'_> {
         }
     }
 
-    fn fail(&mut self, g: &Goal, reason: &str) -> Unsolved {
+    /// Each of `goals` as [`Open`], where the proof is traced.
+    fn seen(&mut self, goals: &[(usize, Goal)]) -> Option<Vec<Open>> {
+        self.trace.as_ref()?;
+        Some(goals.iter().map(|(_, g)| self.open(g)).collect())
+    }
+
+    fn open(&mut self, g: &Goal) -> Open {
         let hyps = (g.hyps.iter())
             .map(|(n, x)| (n.clone(), *x, self.s.local_type(*x)))
             .collect();
+        Open {
+            hyps,
+            target: g.target,
+        }
+    }
+
+    fn fail(&mut self, g: &Goal, reason: &str) -> Unsolved {
         Unsolved {
-            goal: Some(Open {
-                hyps,
-                target: g.target,
-            }),
+            goal: Some(self.open(g)),
             reason: reason.into(),
         }
     }
@@ -393,8 +463,9 @@ impl Prover<'_> {
         r.map_err(|e| self.fail(g, &e.to_string()))
     }
 
-    /// Fills hole `h` by tactic `t` and answers the holes it opens.
-    fn step(&mut self, h: usize, g: &Goal, t: &Tactic) -> Res<Vec<(usize, Goal)>> {
+    /// Fills hole `h` by tactic `t`, the `at`th of the preorder, and answers
+    /// the holes it opens.
+    fn step(&mut self, h: usize, g: &Goal, t: &Tactic, at: usize) -> Res<Vec<(usize, Goal)>> {
         match t {
             Tactic::Intro(names) => self.intro(h, g, names),
             Tactic::Exact(term) => {
@@ -408,13 +479,13 @@ impl Prover<'_> {
                 }
             }
             Tactic::Apply(term) => self.apply(h, g, term),
-            Tactic::Induction(x, cases) => self.split(h, g, x, cases, true),
+            Tactic::Induction(x, cases) => self.split(h, g, x, cases, true, at),
             Tactic::Cases(Term::Name(x), cases) if g.hyps.iter().any(|(n, _)| n == x) => {
-                self.split(h, g, x, cases, false)
+                self.split(h, g, x, cases, false, at)
             }
             Tactic::Cases(t, cases) => {
                 let (p, _) = self.term(g, t)?;
-                self.split_prop(h, g, p, cases)
+                self.split_prop(h, g, p, cases, at)
             }
             Tactic::Rw(eqs) => {
                 let mut heads = Vec::new();
@@ -1441,6 +1512,7 @@ impl Prover<'_> {
         g: &Goal,
         p: ExprId,
         cases: &[Case],
+        at: usize,
     ) -> Res<Vec<(usize, Goal)>> {
         let ty = self.s.infer(p);
         let ty = self.kernel(g, ty)?;
@@ -1467,9 +1539,10 @@ impl Prover<'_> {
         let mut arms = Vec::new();
         for (arm, holds, lemma, taken) in [("true", p, "if_pos", 3), ("false", not_p, "if_neg", 4)]
         {
-            let Some(case) = cases.iter().find(|c| c.ctor == arm) else {
+            let Some(i) = cases.iter().position(|c| c.ctor == arm) else {
                 return Err(self.fail(g, &format!("no case for `{arm}`")));
             };
+            let case = &cases[i];
             let name = match &case.names[..] {
                 [] => "_".to_string(),
                 [n] => n.clone(),
@@ -1491,7 +1564,7 @@ impl Prover<'_> {
             let mut hyps = g.hyps.clone();
             hyps.push((name, x));
             let sub = self.hole();
-            self.run(vec![(sub, Goal { hyps, target })], &case.tactics)?;
+            self.arm(sub, Goal { hyps, target }, cases, i, at)?;
             opened.push(sub);
             arms.push((x, heads));
         }
@@ -1544,6 +1617,7 @@ impl Prover<'_> {
         x: &str,
         cases: &[Case],
         with_ih: bool,
+        at: usize,
     ) -> Res<Vec<(usize, Goal)>> {
         let Some(&(_, xv)) = g.hyps.iter().rev().find(|(n, _)| n == x) else {
             return Err(self.fail(g, &format!("`{x}` names no hypothesis")));
@@ -1607,9 +1681,10 @@ impl Prover<'_> {
             let dummy = self.s.local(minor);
             rty = self.s.store().instantiate(b, &[dummy]);
             let short = self.short(ctors[i]);
-            let Some(case) = cases.iter().find(|c| c.ctor == short) else {
+            let Some(arm) = cases.iter().position(|c| c.ctor == short) else {
                 return Err(self.fail(g, &format!("no case for `{short}`")));
             };
+            let case = &cases[arm];
             let fields = match self.s.env().get(ctors[i]).map(|c| &c.kind) {
                 Some(Kind::Ctor { num_fields, .. }) => *num_fields as usize,
                 _ => 0,
@@ -1627,9 +1702,12 @@ impl Prover<'_> {
             if named.next().is_some() {
                 return Err(self.fail(g, &format!("the case `{short}` names more than it binds")));
             }
-            let target = self.beta(concl);
+            let goal = Goal {
+                hyps,
+                target: self.beta(concl),
+            };
             let sub = self.hole();
-            self.run(vec![(sub, Goal { hyps, target })], &case.tactics)?;
+            self.arm(sub, goal, cases, arm, at)?;
             opened.push(sub);
             binders.push(xs);
         }
@@ -1652,6 +1730,27 @@ impl Prover<'_> {
             }),
         ));
         Ok(Vec::new())
+    }
+
+    /// Fills hole `sub` by arm `arm` of the split at `at` over `goal`,
+    /// recording the arm where the proof is traced. The arm's tactics follow
+    /// the split's and those of the arms written before it.
+    fn arm(&mut self, sub: usize, goal: Goal, cases: &[Case], arm: usize, at: usize) -> Res<()> {
+        let first = at
+            + 1
+            + (cases[..arm].iter())
+                .flat_map(|c| &c.tactics)
+                .map(size)
+                .sum::<usize>();
+        if self.trace.is_some() {
+            let seen = Seen::Arm {
+                at,
+                arm,
+                goal: self.open(&goal),
+            };
+            self.trace.as_mut().expect("traced").push(seen);
+        }
+        self.run(vec![(sub, goal)], &cases[arm].tactics, first)
     }
 
     fn short(&mut self, n: Name) -> String {

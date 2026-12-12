@@ -33,6 +33,7 @@ function activate(context) {
   // binary is missing below); the "▶ Run dev server" lens additionally consults
   // `lspState.client` and simply stays hidden until the server is up.
   registerRun(context, vsc, lspState);
+  registerGoals(context, vsc, lspState);
   context.subscriptions.push(
     vsc.commands.registerCommand("vyrn.associateLanguages", () => associateLanguages(vsc))
   );
@@ -407,6 +408,67 @@ function registerRun(context, vsc, lspState) {
 }
 
 /**
+ * The goal panel beside the editor, as Lean's infoview: `vyrn.goals` opens it,
+ * and each cursor move in a Vyrn document asks the server's `vyrn/goals` for
+ * the goals before and after the tactic under the cursor.
+ */
+function registerGoals(context, vsc, lspState) {
+  let panel = null;
+  const show = async (editor) => {
+    if (!panel || !editor || editor.document.languageId !== "vyrn" || !lspState.client) return;
+    let answer = null;
+    try {
+      answer = await lspState.client.sendRequest("vyrn/goals", {
+        textDocument: { uri: editor.document.uri.toString() },
+        position: editor.selection.active,
+      });
+    } catch (_e) {
+      answer = null; // server down / not ready: the panel says there is nothing here.
+    }
+    if (panel) panel.webview.html = goalsHtml(answer);
+  };
+  context.subscriptions.push(
+    vsc.commands.registerCommand("vyrn.goals", () => {
+      if (!panel) {
+        panel = vsc.window.createWebviewPanel(
+          "vyrn.goals",
+          "Vyrn Goals",
+          { viewColumn: vsc.ViewColumn.Beside, preserveFocus: true },
+          {}
+        );
+        panel.onDidDispose(() => (panel = null));
+      }
+      show(vsc.window.activeTextEditor);
+    }),
+    vsc.window.onDidChangeTextEditorSelection((e) => show(e.textEditor))
+  );
+}
+
+/**
+ * The goal panel's page for an answer of `vyrn/goals`: `{ before, after }`,
+ * each goal `{ hyps, target }`, `after` null for an arm or a failed tactic;
+ * or null where the cursor is on no tactic.
+ *
+ * @param {{ before: {hyps: string[], target: string}[], after: ({hyps: string[], target: string}[] | null) } | null} answer
+ * @returns {string}
+ */
+function goalsHtml(answer) {
+  const esc = (t) =>
+    String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const goals = (gs) =>
+    gs.length === 0
+      ? "<p>no goals</p>"
+      : gs
+          .map((g) => `<pre>${[...g.hyps, `|- ${g.target}`].map(esc).join("\n")}</pre>`)
+          .join("");
+  const body = !answer
+    ? "<p>The cursor is on no tactic.</p>"
+    : `<h3>Before</h3>${goals(answer.before)}` +
+      (answer.after ? `<h3>After</h3>${goals(answer.after)}` : "");
+  return `<!DOCTYPE html><html><body>${body}</body></html>`;
+}
+
+/**
  * Turn the source spelling of a test name (the characters between the quotes,
  * with `\"`/`\\` escapes) into its runtime value, so `--name` matches.
  *
@@ -738,7 +800,7 @@ async function associateLanguages(vsc) {
 
 function deactivate() {}
 
-// `onPath`, `beside` and `languageAssociations` are exported for the tests under
+// `onPath`, `beside`, `languageAssociations` and `goalsHtml` are exported for the tests under
 // `test/`. VS Code reads `activate`/`deactivate` and ignores the rest.
 module.exports = {
   activate,
@@ -746,4 +808,5 @@ module.exports = {
   onPath,
   beside,
   languageAssociations,
+  goalsHtml,
 };

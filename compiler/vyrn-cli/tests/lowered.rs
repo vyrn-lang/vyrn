@@ -9,11 +9,12 @@
 
 use vyrn_frontend::loader::DiskResolver;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use vyrn_codegen::observe;
 use vyrn_frontend::ast::{Arg, Bound, Head, Program, Type, TypeDecl};
+use vyrn_frontend::layout::Rung;
 use vyrn_frontend::types::{decl_map, mentions_param, resolve};
 
 /// Not `canonicalize`: on Windows that returns a `\\?\` verbatim path, which the
@@ -122,6 +123,72 @@ struct Tally {
     /// ...and of those, a pair the plan refuses that an engine walked past, or the
     /// reverse: a compile error on one target and a bit reinterpretation on another.
     rungs_terminal: usize,
+}
+
+/// What the gate saw: one root's, or the corpus's merged in source order, so a
+/// map that keeps the first example names the first root in source order.
+#[derive(Default)]
+struct Seen {
+    t: Tally,
+    lint_failures: Vec<String>,
+    /// A call the worklist stopped following for a reason other than the bound.
+    stopped: Vec<String>,
+    rules: BTreeMap<Rule, usize>,
+    /// Release steps placed inside a lambda body: a fact about the placement no
+    /// engine reports. At zero, a lifted lambda's shell has nothing to unwind.
+    rel_lambda: usize,
+    inst_rules: BTreeMap<InstRule, usize>,
+    /// (planned rung, rung taken) -> count, and the ones no rule explains.
+    ladder: BTreeMap<(Rung, Rung), usize>,
+    unruled: BTreeMap<(Rung, Rung), BTreeSet<String>>,
+    /// Spelled instance -> example.
+    missing: BTreeMap<String, String>,
+    /// An instance the lowering has that no rule explains away -> example.
+    extra: BTreeMap<String, String>,
+    /// (kind, callee or operator, checker's type, emitter's type) -> (count, example).
+    typing_diffs: BTreeMap<(&'static str, String, String, String), (usize, String)>,
+}
+
+impl Seen {
+    /// Adds `o`, a root later in source order than every root already merged.
+    fn merge(&mut self, o: Seen) {
+        let (t, u) = (&mut self.t, o.t);
+        t.examples += u.examples;
+        t.unloadable += u.unloadable;
+        t.instances += u.instances;
+        t.typed += u.typed;
+        t.typed_ruled += u.typed_ruled;
+        t.missing += u.missing;
+        t.extra += u.extra;
+        t.unresolved += u.unresolved;
+        t.rungs_planned += u.rungs_planned;
+        t.rungs_unruled += u.rungs_unruled;
+        t.rungs_terminal += u.rungs_terminal;
+        self.lint_failures.extend(o.lint_failures);
+        self.stopped.extend(o.stopped);
+        for (k, n) in o.rules {
+            *self.rules.entry(k).or_insert(0) += n;
+        }
+        self.rel_lambda += o.rel_lambda;
+        for (k, n) in o.inst_rules {
+            *self.inst_rules.entry(k).or_insert(0) += n;
+        }
+        for (k, n) in o.ladder {
+            *self.ladder.entry(k).or_insert(0) += n;
+        }
+        for (k, v) in o.unruled {
+            self.unruled.entry(k).or_default().extend(v);
+        }
+        for (k, v) in o.missing {
+            self.missing.entry(k).or_insert(v);
+        }
+        for (k, v) in o.extra {
+            self.extra.entry(k).or_insert(v);
+        }
+        for (k, (n, first)) in o.typing_diffs {
+            self.typing_diffs.entry(k).or_insert((0, first)).0 += n;
+        }
+    }
 }
 
 /// Why the lowering's instance list and a backend's differ. A difference that fits
@@ -270,183 +337,175 @@ fn defaulted(a: &Type, b: &Type) -> bool {
 
 #[test]
 fn the_backend_agrees_with_the_lowering_and_the_checker() {
-    // Every walk here recurses over the AST, and a test thread gets 2 MiB.
+    // Every walk here recurses over the AST, and a test thread gets 2 MiB. With
+    // VYRN_THREADS=1, in_parallel walks every root on this thread.
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
-        .spawn(gate)
+        .spawn(|| {
+            let roots = corpus();
+            let weight = |p: &PathBuf| std::fs::metadata(p).map_or(0, |m| m.len() as usize);
+            let mut all = Seen::default();
+            // The emitter's own in_parallel nests inside each root's walk.
+            for s in vyrn_frontend::par::in_parallel(&roots, weight, || (), |_, p| walk(p)) {
+                all.merge(s);
+            }
+            gate(all)
+        })
         .unwrap()
         .join()
         .unwrap();
 }
 
-fn gate() {
-    // Without this every generator example fails to link and the gate silently
-    // measures a smaller corpus.
-    let mut t = Tally::default();
-    let mut lint_failures: Vec<String> = Vec::new();
-    let mut rules: std::collections::BTreeMap<Rule, usize> = Default::default();
-    // Release steps placed inside a lambda body: a fact about the placement no
-    // engine reports. At zero, a lifted lambda's shell has nothing to unwind.
-    let mut rel_lambda = 0usize;
-    let mut inst_rules: std::collections::BTreeMap<InstRule, usize> = Default::default();
-    // (planned rung, rung taken) -> count, and the ones no rule explains.
-    let mut ladder: std::collections::BTreeMap<
-        (vyrn_frontend::layout::Rung, vyrn_frontend::layout::Rung),
-        usize,
-    > = Default::default();
-    let mut unruled: std::collections::BTreeMap<
-        (vyrn_frontend::layout::Rung, vyrn_frontend::layout::Rung),
-        std::collections::BTreeSet<String>,
-    > = Default::default();
-    // Spelled instance -> example.
-    let mut missing: std::collections::BTreeMap<String, String> = Default::default();
-    // An instance the lowering has that no rule explains away -> example.
-    let mut extra: std::collections::BTreeMap<String, String> = Default::default();
-    // (kind, callee or operator, checker's type, emitter's type) -> (count, example).
-    #[allow(clippy::type_complexity)]
-    let mut typing_diffs: std::collections::BTreeMap<
-        (&'static str, String, String, String),
-        (usize, String),
-    > = Default::default();
+/// What the gate sees of one root. The observe hooks are thread-local, so a
+/// root's recording starts and ends on the thread that walks it.
+fn walk(path: &std::path::Path) -> Seen {
+    let mut s = Seen::default();
+    let name = path.file_name().unwrap().to_string_lossy().to_string();
+    s.t.examples += 1;
+    // `memo` holds one expansion per access site, shared by the lowering and
+    // the backend; without it each walk lands on its own addresses.
+    let Ok(program) = load(path) else {
+        // An expected check failure or a generator needing a cache.
+        s.t.unloadable += 1;
+        return s;
+    };
 
-    for path in corpus() {
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        t.examples += 1;
-        // `memo` holds one expansion per access site, shared by the lowering and
-        // the backend; without it each walk lands on its own addresses.
-        let Ok(program) = load(&path) else {
-            // An expected check failure or a generator needing a cache.
-            t.unloadable += 1;
-            continue;
-        };
-
-        let decls = decl_map(&program);
-        let lowered = vyrn_lower::lower(&program);
-        for problem in vyrn_lower::lint(&lowered) {
-            lint_failures.push(format!("{name}: {problem}"));
-        }
-        t.instances += lowered.instances.len();
-        // The only legal reason the worklist stops following a call is the
-        // monomorphization bound (`examples/polyrecursion.vyrn` needs it).
-        for u in &lowered.unresolved {
-            t.unresolved += 1;
-            assert_eq!(
-                u.why,
-                vyrn_lower::Why::PastTheLimit,
+    let decls = decl_map(&program);
+    let lowered = vyrn_lower::lower(&program);
+    for problem in vyrn_lower::lint(&lowered) {
+        s.lint_failures.push(format!("{name}: {problem}"));
+    }
+    s.t.instances += lowered.instances.len();
+    // The only legal reason the worklist stops following a call is the
+    // monomorphization bound (`examples/polyrecursion.vyrn` needs it).
+    for u in &lowered.unresolved {
+        s.t.unresolved += 1;
+        if u.why != vyrn_lower::Why::PastTheLimit {
+            (s.stopped).push(format!(
                 "{name}: the worklist stopped at `{}` -> `{}`: {}",
-                u.caller,
-                u.callee,
-                u.why
-            );
+                u.caller, u.callee, u.why
+            ));
         }
+    }
 
-        let mut lowering: std::collections::BTreeSet<String> = Default::default();
-        for inst in &lowered.instances {
-            lowering.insert(inst_key(&inst.func.name, &inst.type_args, &decls));
-        }
+    let mut lowering: BTreeSet<String> = Default::default();
+    for inst in &lowered.instances {
+        lowering.insert(inst_key(&inst.func.name, &inst.type_args, &decls));
+    }
 
-        for inst in &lowered.instances {
-            for rel in &inst.releases {
-                if lowered.lambda_bodies.contains(&rel.site) {
-                    rel_lambda += 1;
-                }
-            }
-        }
-
-        observe::start();
-        let world = vyrn_lower::analyze(&program);
-        let runs = |f: &str| world.runs(f);
-        let wasm = vyrn_codegen::direct::compile(&program, world.clone());
-        observe::stop();
-        let insts = observe::take_insts();
-        let crossings = observe::take_crossings();
-        let typings = observe::take_typings();
-        if wasm.is_err() {
-            continue;
-        }
-
-        // Every boundary crossing against the plan, keyed by the type pair
-        // because `coerce` is reached from call sites no node identifies.
-        for c in &crossings {
-            let planned = vyrn_frontend::layout::coerce_plan(&c.from, &c.to, &decls);
-            *ladder.entry((planned, c.rung)).or_insert(0) += 1;
-            if planned == c.rung {
-                t.rungs_planned += 1;
-                continue;
-            }
-            t.rungs_unruled += 1;
-            if planned == vyrn_frontend::layout::Rung::Refuse
-                || c.rung == vyrn_frontend::layout::Rung::Refuse
-            {
-                t.rungs_terminal += 1;
-            }
-            unruled
-                .entry((planned, c.rung))
-                .or_default()
-                .insert(format!("`{}` -> `{}` ({name})", c.from, c.to));
-        }
-
-        // The emitter's own typing of each core right-hand side against the
-        // checker's producer type on the row.
-        for ty in &typings {
-            t.typed += 1;
-            if ty.got == ty.checker {
-                continue;
-            }
-            if let Some(r) = rule(&ty.checker, &ty.got, &decls) {
-                t.typed_ruled += 1;
-                *rules.entry(r).or_insert(0) += 1;
-                continue;
-            }
-            typing_diffs
-                .entry((
-                    ty.kind,
-                    ty.what.clone(),
-                    ty.checker.to_string(),
-                    ty.got.to_string(),
-                ))
-                .or_insert_with(|| (0, name.clone()))
-                .0 += 1;
-        }
-
-        // The lowering's worklist against the backend's. A body only the backend
-        // has is a hole in the lowering; a body only the lowering has is a
-        // target fact and must name its rule.
-        let mut backend: std::collections::BTreeSet<String> = Default::default();
-        for i in &insts {
-            let k = inst_key(&i.name, &i.args, &decls);
-            if !lowering.contains(&k) {
-                t.missing += 1;
-                missing.entry(k.clone()).or_insert(name.clone());
-            }
-            backend.insert(k);
-        }
-        let by_name: HashMap<&str, &vyrn_frontend::ast::Function> = program
-            .functions
-            .iter()
-            .map(|f| (f.name.as_str(), f))
-            .collect();
-        for k in &lowering {
-            if backend.contains(k) {
-                continue;
-            }
-            t.extra += 1;
-            let f = k.split('<').next().unwrap_or(k);
-            // No rule for the higher-order shell on purpose: a specialization
-            // keys back to the same (callee, type arguments) the lowering built,
-            // so a shell that shows up here is a real difference.
-            match by_name.get(f) {
-                Some(f) if f.is_gen => *inst_rules.entry(InstRule::GenFn).or_insert(0) += 1,
-                Some(f) if !runs(&f.name) => {
-                    *inst_rules.entry(InstRule::Unreached).or_insert(0) += 1
-                }
-                _ => {
-                    extra.entry(k.clone()).or_insert(name.clone());
-                }
+    for inst in &lowered.instances {
+        for rel in &inst.releases {
+            if lowered.lambda_bodies.contains(&rel.site) {
+                s.rel_lambda += 1;
             }
         }
     }
 
+    observe::start();
+    let world = vyrn_lower::analyze(&program);
+    let runs = |f: &str| world.runs(f);
+    let wasm = vyrn_codegen::direct::compile(&program, world.clone());
+    observe::stop();
+    let insts = observe::take_insts();
+    let crossings = observe::take_crossings();
+    let typings = observe::take_typings();
+    if wasm.is_err() {
+        return s;
+    }
+
+    // Every boundary crossing against the plan, keyed by the type pair
+    // because `coerce` is reached from call sites no node identifies.
+    for c in &crossings {
+        let planned = vyrn_frontend::layout::coerce_plan(&c.from, &c.to, &decls);
+        *s.ladder.entry((planned, c.rung)).or_insert(0) += 1;
+        if planned == c.rung {
+            s.t.rungs_planned += 1;
+            continue;
+        }
+        s.t.rungs_unruled += 1;
+        if planned == Rung::Refuse || c.rung == Rung::Refuse {
+            s.t.rungs_terminal += 1;
+        }
+        s.unruled
+            .entry((planned, c.rung))
+            .or_default()
+            .insert(format!("`{}` -> `{}` ({name})", c.from, c.to));
+    }
+
+    // The emitter's own typing of each core right-hand side against the
+    // checker's producer type on the row.
+    for ty in &typings {
+        s.t.typed += 1;
+        if ty.got == ty.checker {
+            continue;
+        }
+        if let Some(r) = rule(&ty.checker, &ty.got, &decls) {
+            s.t.typed_ruled += 1;
+            *s.rules.entry(r).or_insert(0) += 1;
+            continue;
+        }
+        s.typing_diffs
+            .entry((
+                ty.kind,
+                ty.what.clone(),
+                ty.checker.to_string(),
+                ty.got.to_string(),
+            ))
+            .or_insert_with(|| (0, name.clone()))
+            .0 += 1;
+    }
+
+    // The lowering's worklist against the backend's. A body only the backend
+    // has is a hole in the lowering; a body only the lowering has is a
+    // target fact and must name its rule.
+    let mut backend: BTreeSet<String> = Default::default();
+    for i in &insts {
+        let k = inst_key(&i.name, &i.args, &decls);
+        if !lowering.contains(&k) {
+            s.t.missing += 1;
+            s.missing.entry(k.clone()).or_insert(name.clone());
+        }
+        backend.insert(k);
+    }
+    let by_name: HashMap<&str, &vyrn_frontend::ast::Function> = program
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    for k in &lowering {
+        if backend.contains(k) {
+            continue;
+        }
+        s.t.extra += 1;
+        let f = k.split('<').next().unwrap_or(k);
+        // No rule for the higher-order shell on purpose: a specialization
+        // keys back to the same (callee, type arguments) the lowering built,
+        // so a shell that shows up here is a real difference.
+        match by_name.get(f) {
+            Some(f) if f.is_gen => *s.inst_rules.entry(InstRule::GenFn).or_insert(0) += 1,
+            Some(f) if !runs(&f.name) => *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1,
+            _ => {
+                s.extra.entry(k.clone()).or_insert(name.clone());
+            }
+        }
+    }
+    s
+}
+
+fn gate(s: Seen) {
+    let Seen {
+        t,
+        mut lint_failures,
+        stopped,
+        rules,
+        rel_lambda,
+        inst_rules,
+        ladder,
+        unruled,
+        missing,
+        extra,
+        typing_diffs,
+    } = s;
     eprintln!(
         "corpus gate: {} examples ({} did not link), {} instances, {} calls the worklist stopped following",
         t.examples, t.unloadable, t.instances, t.unresolved
@@ -523,6 +582,12 @@ note: the lowering is the worklist now. A body only a              backend knows
              rule explains them:\n{}\n",
             lines.len(),
             lines.join("\n")
+        ));
+    }
+    if !stopped.is_empty() {
+        report.push_str(&format!(
+            "the worklist stopped short of the bound:\n  {}\n",
+            stopped.join("\n  ")
         ));
     }
     if !lint_failures.is_empty() {

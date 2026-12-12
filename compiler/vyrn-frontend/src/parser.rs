@@ -1048,6 +1048,18 @@ impl<'a> Build<'a> {
         })
     }
 
+    /// Where the token here is spelled, as [`Build::binder_pos`] says.
+    fn pos(&self) -> crate::gen::Pos {
+        let (line, col) = self.binder_pos();
+        crate::gen::Pos { line, col }
+    }
+
+    /// Where [`Build::last_token`] ends, as [`Build::last_end`] says.
+    fn end_pos(&self) -> crate::gen::Pos {
+        let (line, col) = self.last_end();
+        crate::gen::Pos { line, col }
+    }
+
     /// Where [`Build::last_token`] ends; `(0, 0)` before the first.
     fn last_end(&self) -> (usize, usize) {
         self.last_token().map_or((0, 0), |t| t.end)
@@ -1853,13 +1865,18 @@ impl<'a> Build<'a> {
     }
 
     /// The tactics before `end` or a `,`, with the `;` between them dropped.
-    fn tactics(&mut self, end: &Tok) -> Vec<Tactic> {
+    fn tactics(&mut self, end: &Tok) -> Vec<TacticAt> {
         let mut out = Vec::new();
         loop {
             match self.peek() {
                 Tok::Semi => self.at += 1,
                 t if t == end || *t == Tok::Comma || *t == Tok::Eof => return out,
-                _ => out.push(self.tactic()),
+                _ => {
+                    let from = self.pos();
+                    let tactic = self.tactic();
+                    let to = self.end_pos();
+                    out.push(TacticAt { tactic, from, to });
+                }
             }
         }
     }
@@ -1901,6 +1918,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut arms = Vec::new();
         while !self.eat(&Tok::RBrace) {
+            let from = self.pos();
             let ctor = match self.peek() {
                 Tok::True | Tok::False => {
                     let b = matches!(self.peek(), Tok::True);
@@ -1921,11 +1939,14 @@ impl<'a> Build<'a> {
             }
             self.eat(&Tok::FatArrow);
             let tactics = self.tactics(&Tok::RBrace);
+            let to = self.end_pos();
             self.eat(&Tok::Comma);
             arms.push(TacticArm {
                 ctor,
                 names,
                 tactics,
+                from,
+                to,
             });
         }
         arms
@@ -4437,13 +4458,32 @@ test \"t\" {{ assert(c(1) == 1) }}"
         let p = parse_src(B1);
         let t = &p.theorems[0];
         assert_eq!(t.name, "oddSumSquare");
-        let [Tactic::Induction(on, arms)] = &t.tactics[..] else {
+        let [TacticAt {
+            tactic: Tactic::Induction(on, arms),
+            ..
+        }] = &t.tactics[..]
+        else {
             panic!("one induction, found {:?}", t.tactics);
         };
         assert_eq!(on, "n");
         assert_eq!((arms[0].ctor.as_str(), arms[0].names.len()), ("Zero", 0));
         assert_eq!(arms[1].names, ["k", "ih"]);
-        assert!(matches!(&arms[1].tactics[..], [Tactic::Simp(es), Tactic::Ring] if es.len() == 2));
+        let tactics: Vec<&Tactic> = arms[1].tactics.iter().map(|s| &s.tactic).collect();
+        assert!(matches!(&tactics[..], [Tactic::Simp(es), Tactic::Ring] if es.len() == 2));
+    }
+
+    #[test]
+    fn a_tactic_spans_its_word_to_its_last_token() {
+        let p = parse_src(B1);
+        let induction = &p.theorems[0].tactics[0];
+        let at = |line, col| crate::gen::Pos { line, col };
+        assert_eq!((induction.from, induction.to), (at(2, 5), at(5, 6)));
+        let Tactic::Induction(_, arms) = &induction.tactic else {
+            panic!("an induction");
+        };
+        let simp = &arms[1].tactics[0];
+        assert_eq!((arms[1].from, arms[1].to), (at(4, 9), at(4, 45)));
+        assert_eq!((simp.from, simp.to), (at(4, 24), at(4, 40)));
     }
 
     #[test]

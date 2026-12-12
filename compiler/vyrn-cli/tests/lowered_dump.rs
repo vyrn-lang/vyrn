@@ -193,34 +193,60 @@ fn the_pinned_lowering_over_the_corpus() {
 /// reordering.
 #[test]
 fn the_lowering_is_the_same_bytes_on_every_run() {
-    for root in [
+    let roots = [
         "std/von.vyrn",
         "std/vyx.vyrn",
         "site/app/docs.vyrn",
         "examples/regexredux.vyrn",
-    ] {
-        let first = dump(root);
-        assert!(
-            first.lines().any(|l| l.trim_start().starts_with("drop ")),
-            "{root} places no release, so it gates nothing"
-        );
-        for run in 2..=10 {
-            let again = dump(root);
-            if again == first {
-                continue;
-            }
-            let (a, b): (Vec<&str>, Vec<&str>) = (again.lines().collect(), first.lines().collect());
-            let at = a
-                .iter()
-                .zip(&b)
-                .position(|(x, y)| x != y)
-                .unwrap_or(a.len().min(b.len()));
-            panic!(
-                "{root}: run {run} differs from run 1 at line {}\n  run 1: {}\n  run {run}: {}",
-                at + 1,
-                b.get(at).unwrap_or(&"<end of file>"),
-                a.get(at).unwrap_or(&"<end of file>"),
-            );
+    ];
+    // The roots run in parallel; each root's ten runs stay on one worker, in order.
+    let size =
+        |root: &&str| std::fs::metadata(repo_root().join(root)).map_or(0, |m| m.len() as usize);
+    let faults: Vec<String> = vyrn_frontend::par::in_parallel(
+        &roots,
+        size,
+        || (),
+        |_, root| {
+            std::panic::catch_unwind(|| ten_runs(root)).err().map(|e| {
+                match e.downcast::<String>() {
+                    Ok(s) => *s,
+                    Err(e) => e
+                        .downcast_ref::<&str>()
+                        .map_or("a run panicked".into(), |s| s.to_string()),
+                }
+            })
+        },
+    )
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Dumps `root` ten times, each in its own process, and panics where a run
+/// differs from the first.
+fn ten_runs(root: &str) {
+    let first = dump(root);
+    assert!(
+        first.lines().any(|l| l.trim_start().starts_with("drop ")),
+        "{root} places no release, so it gates nothing"
+    );
+    for run in 2..=10 {
+        let again = dump(root);
+        if again == first {
+            continue;
         }
+        let (a, b): (Vec<&str>, Vec<&str>) = (again.lines().collect(), first.lines().collect());
+        let at = a
+            .iter()
+            .zip(&b)
+            .position(|(x, y)| x != y)
+            .unwrap_or(a.len().min(b.len()));
+        panic!(
+            "{root}: run {run} differs from run 1 at line {}\n  run 1: {}\n  run {run}: {}",
+            at + 1,
+            b.get(at).unwrap_or(&"<end of file>"),
+            a.get(at).unwrap_or(&"<end of file>"),
+        );
     }
 }
