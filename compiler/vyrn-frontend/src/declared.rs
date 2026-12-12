@@ -19,8 +19,9 @@ use crate::types::Decls;
 pub struct Owned {
     /// Type key to its flattened `release`, one per `impl Owned for T`.
     impls: HashMap<String, String>,
-    /// Type keys with `impl MustUse for T`.
-    linear: std::collections::HashSet<String>,
+    /// Type keys with `impl MustUse for T`, each with whether it copies
+    /// ([`Linear::copies`]).
+    linear: HashMap<String, bool>,
     /// Shared with each [`Owned::as_written`] copy; fixed by [`Owned::new`].
     types: std::sync::Arc<HashMap<String, TypeDecl>>,
     /// Whether a type parameter answers as a String does ([`Owned::as_written`]).
@@ -57,11 +58,19 @@ impl Owned {
             impls,
             // Keyed by constructor, so `impl<T> MustUse for Pool<T>` obliges
             // every instance.
-            linear: program
-                .impls
-                .iter()
+            linear: (program.impls.iter())
                 .filter(|i| i.protocol == Role::MustUse.name())
                 .filter_map(|i| crate::types::type_key(&i.ty))
+                .map(|k| {
+                    let has = |p: Role| {
+                        (program.impls.iter()).any(|i| {
+                            i.protocol == p.name()
+                                && crate::types::type_key(&i.ty).as_deref() == Some(k.as_str())
+                        })
+                    };
+                    let copies = !has(Role::Owned) || has(Role::Copy);
+                    (k, copies)
+                })
                 .collect(),
             types: std::sync::Arc::new(crate::types::decl_map(program)),
             params_own: false,
@@ -133,8 +142,8 @@ impl Owned {
     }
 
     /// Returns the row that gives `ty` a must-use obligation, if any: a linear
-    /// type, whose release does not discharge it. A declared row wins;
-    /// otherwise the resolved type answers, seeded by `Stream`.
+    /// type. A declared row wins; otherwise the resolved type answers, a
+    /// built-in type by its home's impl ([`crate::prelude::BUILT_IN`]).
     pub fn linear_kind(&self, ty: &Type) -> Option<Linear> {
         self.linear_within(ty, None, false)
     }
@@ -152,10 +161,12 @@ impl Owned {
     fn linear_within(&self, ty: &Type, up: Option<&Walked<'_>>, fields: bool) -> Option<Linear> {
         let here;
         let up = match ty {
-            // A built-in type takes no impl, so only a declared name has a row.
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
-                if self.linear.contains(n) {
-                    return Some(Linear::Declared(n.clone()));
+                if let Some(&copies) = self.linear.get(n) {
+                    return Some(Linear {
+                        by: n.clone().into(),
+                        copies,
+                    });
                 }
                 if std::iter::successors(up, |w| w.up).any(|w| w.name == n.as_str()) {
                     return None;
@@ -178,7 +189,14 @@ impl Owned {
             None
         };
         match &*crate::types::resolved(ty, &*self.types) {
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(Linear::Stream),
+            t @ Type::App(Head::Intrinsic(_), _)
+                if crate::prelude::built_in(Role::MustUse.name(), t) =>
+            {
+                let by = crate::types::built_in_key(t)?.into();
+                let copies = !crate::prelude::built_in(Role::Owned.name(), t)
+                    || crate::prelude::built_in(Role::Copy.name(), t);
+                Some(Linear { by, copies })
+            }
             t @ Type::App(Head::Intrinsic(_), _) => any(&mut t.children()),
             Type::Record(fs) if fields => any(&mut fs.iter().map(|f| &f.ty)),
             Type::Enum(vs) => any(&mut vs.iter().flat_map(|v| &v.payload)),
@@ -218,7 +236,7 @@ impl Owned {
     /// [`Owned::release_kind`] being `Some` where a type owns heap but has no
     /// release row, such as a `Stream`.
     pub fn owns_heap(&self, ty: &Type) -> bool {
-        owns_heap(&self.standing(ty), &*self.types)
+        owns_heap_as(ty, &*self.types, self.params_own)
     }
 
     /// Whether `name` is a declared `release` body. A consume-match inside one
@@ -442,7 +460,13 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
 /// Whether a value of `ty` transitively owns heap, so it
 /// moves rather than copies.
 pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
-    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>) -> bool {
+    owns_heap_as(ty, types, false)
+}
+
+/// [`owns_heap`], with each type parameter owning heap where `params_own`,
+/// as the `String` [`Owned::standing`] puts in its place would.
+fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
+    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>, params_own: bool) -> bool {
         // A name that reaches itself owns heap: the recursive field must be
         // boxed. A depth limit here answered `false` for `type Tree` and leaked
         // every tree's boxes; do not bring one back.
@@ -456,12 +480,12 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
                 return false;
             }
             seen.push(n.clone());
-            let r = go(&crate::types::resolved(ty, types), types, seen);
+            let r = go(&crate::types::resolved(ty, types), types, seen, params_own);
             seen.pop();
             return r;
         }
         // `go` pops what it pushes, so the children share one `seen`.
-        let mut deeper = |t: &Type| go(t, types, seen);
+        let mut deeper = |t: &Type| go(t, types, seen, params_own);
         match &*crate::types::resolved(ty, types) {
             Type::Str
             | Type::App(Head::Intrinsic(Intrinsic::Array), _)
@@ -483,10 +507,11 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
             // copied freely the block would be released twice. Its copy is
             // `@__vyrn_fnval_copy`, a switch on the tag's block size.
             Type::Fn(..) => true,
+            Type::Param(_) | Type::App(Head::Param(_), _) => params_own,
             _ => false,
         }
     }
-    go(ty, types, &mut Vec::new())
+    go(ty, types, &mut Vec::new(), params_own)
 }
 
 /// Whether the release walk of `ty` can skip every one of `paths` (the holes
@@ -666,17 +691,26 @@ mod tests {
         let txn = Type::Named("Txn".into());
         assert_eq!(
             owned.linear_kind(&txn),
-            Some(Linear::Declared("Txn".into()))
+            Some(Linear {
+                by: "Txn".into(),
+                copies: true
+            })
         );
         assert_eq!(owned.linear_kind(&Type::Named("Plain".into())), None);
         // A container answers with the row of the type that declared it.
         assert_eq!(
             owned.linear_kind(&Type::array(txn.clone())),
-            Some(Linear::Declared("Txn".into()))
+            Some(Linear {
+                by: "Txn".into(),
+                copies: true
+            })
         );
         assert_eq!(
             owned.linear_kind(&Type::option(Type::map(Type::Str, txn))),
-            Some(Linear::Declared("Txn".into()))
+            Some(Linear {
+                by: "Txn".into(),
+                copies: true
+            })
         );
         assert_eq!(
             owned.linear_kind(&Type::array(Type::Named("Plain".into()))),
@@ -686,10 +720,13 @@ mod tests {
             owned.linear_kind(&Type::array(Type::Param("T".into()))),
             None
         );
-        // The seeded row needs no declarations.
+        // A built-in type's row is its home's impl, which needs no declarations.
         assert_eq!(
             Owned::default().linear_kind(&Type::stream(Type::Int)),
-            Some(Linear::Stream)
+            Some(Linear {
+                by: "Stream".into(),
+                copies: false
+            })
         );
     }
 
@@ -707,7 +744,10 @@ mod tests {
                    fn main() -> Int64 { return 0 }";
         let p = parse(lex(src).unwrap()).unwrap();
         let owned = Owned::new(&p);
-        let txn = Some(Linear::Declared("Txn".into()));
+        let txn = Some(Linear {
+            by: "Txn".into(),
+            copies: true,
+        });
         assert_eq!(owned.linear_kind(&Type::Named("Slot".into())), txn);
         for t in ["Pool", "Node", "Plain"] {
             assert_eq!(owned.linear_kind(&Type::Named(t.into())), None, "{t}");

@@ -2538,16 +2538,12 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses a structural copy of `t`: a type with a release inside (a field
-    /// copy would run it twice), a `Stream` (two consumers, one cursor) and a
-    /// self-referring type, whose copy never bottoms out (the backends
-    /// overflowed the stack).
+    /// copy would run it twice) and a self-referring type, whose copy never
+    /// bottoms out (the backends overflowed the stack).
     fn structural_copy(&self, t: &Type, line: usize) -> Result<(), Diagnostic> {
         let mut owned_seen = std::collections::HashSet::new();
         if let Some(owned) = self.declared_owned_in(t, &mut owned_seen) {
             return Err(cerr!(line, CopyOwned, owned = &owned));
-        }
-        if self.base(t).stream_of().is_some() {
-            return Err(cerr!(line, CopyStream));
         }
         if let Some(name) = crate::declared::self_referring(t, self) {
             return Err(cerr!(line, CopyRecursive, name));
@@ -2555,9 +2551,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The first type in `ty`, itself or a part, that has a release: it
-    /// declares `impl Owned`, or it is built in with one
-    /// ([`crate::declared::builtin_release`]). A record holding one cannot be
+    /// The first type in `ty`, itself or a part, that has a release and no
+    /// copy: it declares `impl Owned`, or its home does without `impl Copy`. A record holding one cannot be
     /// copied field by field: the release would run over both copies. Do not
     /// bound the depth; `copy`'s refusal has no bound. A declared type answers
     /// its key as a named type, so a sentence spells it as its module wrote it.
@@ -2579,11 +2574,12 @@ impl<'a> Checker<'a> {
             return None;
         }
         let base = self.base(ty);
-        if crate::declared::builtin_release(&base).is_some() {
+        let home = |r: Role| crate::prelude::built_in(r.name(), &base);
+        if home(Role::Owned) && !home(Role::Copy) {
             return Some(ty.clone());
         }
         let mut deeper = |t: &Type| self.declared_owned_in(t, seen);
-        if let Some(t) = base.elem().or(base.stream_of()) {
+        if let Some(t) = base.elem() {
             return deeper(t);
         }
         match base {
@@ -2637,14 +2633,24 @@ impl<'a> Checker<'a> {
         if !self.region_floor.borrow().is_empty() {
             return Err(cerr!(line, ForkInRegion));
         }
-        if self.contains_task(ret) {
-            return Err(cerr!(line, ForkTaskResult, ty = ret));
+        if self.contains_scoped(ret) {
+            return Err(cerr!(line, ForkScopedResult, ty = ret));
         }
         Ok(())
     }
 
-    fn contains_task(&self, ty: &Type) -> bool {
-        crate::types::contains_task(ty, self)
+    /// Whether `ty` holds a `Scoped` value anywhere, through named types and
+    /// type arguments. A `fn` type holds none.
+    fn contains_scoped(&self, ty: &Type) -> bool {
+        let scoped = Role::Scoped.name();
+        self.reaches(ty, &|t| match t {
+            Type::Fn(_, _) => Reach::No,
+            t if crate::prelude::built_in(scoped, t) => Reach::Yes,
+            Type::Named(k) | Type::App(Head::Decl(k), _) if self.implements(scoped, k) => {
+                Reach::Yes
+            }
+            _ => Reach::Parts,
+        })
     }
 
     /// Whether `ty` contains a function-value type anywhere, for
@@ -3733,12 +3739,9 @@ impl<'a> Checker<'a> {
                 if self.base(&vty) == Type::Unit {
                     return Err(cerr!(g.line, GlobalUnit, name = DeclName(&g.name)));
                 }
-                if self.base(&vty).stream_of().is_some() {
-                    return Err(cerr!(g.line, GlobalStream, name = DeclName(&g.name)));
-                }
                 let held = g.ty.as_ref().unwrap_or(&vty);
-                if self.contains_task(held) {
-                    return Err(cerr!(g.line, TaskState, ty = held));
+                if self.contains_scoped(held) {
+                    return Err(cerr!(g.line, ScopedState, ty = held));
                 }
                 if let Some(declared) = &g.ty {
                     if !self.coercible(&vty, declared) {
@@ -4727,7 +4730,7 @@ impl<'a> Checker<'a> {
         // A lambda or bare function name there is a
         // defunctionalization source; a binding (`let g = h`) falls through.
         if let Some(exp) = expected {
-            if matches!(self.base(exp), Type::Fn(..)) {
+            if matches!(*crate::types::resolved(exp, self), Type::Fn(..)) {
                 match expr {
                     Expr::Lambda { .. } => return self.stored_fn_lambda(expr, exp, scope, fn_ret),
                     Expr::Var { name, line, id }
@@ -6558,7 +6561,7 @@ impl<'a> Checker<'a> {
                     .and_then(|r| r.arity.as_ref())
                     .is_some_and(|a| !a.counts.contains(&args.len())));
         let surface = crate::ast::is_surface_builtin(name) && !word_miss;
-        let unshadowed = !self.shadows_here(name) && self.lookup(scope, name).is_none();
+        let unshadowed = surface && !self.shadows_here(name) && self.lookup(scope, name).is_none();
         if name == crate::ast::QUOTE || (surface && unshadowed) {
             if !self.frame.borrow().in_gen {
                 let surface = match name {
@@ -7179,17 +7182,15 @@ impl<'a> Checker<'a> {
         let seeded_sig = seeded.map(|f| {
             (
                 f.params.iter().map(|p| p.ty.clone()).collect::<Vec<Type>>(),
-                f.ret.clone(),
+                &f.ret,
             )
         });
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
-            (None, Some((params, ret))) => (params.as_slice(), ret),
+            (None, Some((params, ret))) => (params.as_slice(), *ret),
             (None, None) => return Err(cerr!(line, UnknownFunction, name = DeclName(name))),
         };
-        let seeded_generics = seeded
-            .map(|f| f.type_params.clone())
-            .filter(|tps| !tps.is_empty());
+        let seeded_generics = seeded.map(|f| &f.type_params).filter(|tps| !tps.is_empty());
         let seeded_caps = seeded.map(|f| {
             f.params
                 .iter()
@@ -7207,7 +7208,7 @@ impl<'a> Checker<'a> {
                 shown,
                 params,
                 ret,
-                type_params: self.type_params(name).or(seeded_generics.as_ref()),
+                type_params: self.type_params(name).or(seeded_generics),
                 caps: caps.as_ref().or(seeded_caps.as_ref()),
                 // A seeded row's bounds are the typed judgment's.
                 bounds: self.all_bounds.get(name).copied(),

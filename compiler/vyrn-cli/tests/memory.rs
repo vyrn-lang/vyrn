@@ -252,7 +252,7 @@ fn a_memory_row_names_the_reason_a_binding_is_not_reclaimed() {
 fn a_linear_value_is_discharged_and_not_called_a_leak() {
     let text = memory_rows(WHY_FIXTURE);
     assert!(
-        text.contains("discharged, not leaked — a stream is consumed, forwarded or closed"),
+        text.contains("discharged, not leaked — `Stream` declares `impl MustUse`"),
         "{text}"
     );
 }
