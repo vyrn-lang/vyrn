@@ -5,8 +5,9 @@
 //! [`Module::finish`] alone writes sections, in the order the format fixes.
 //! The memory map: a [`STACK_BYTES`] shadow stack growing down from
 //! [`STACK_TOP`], then data from [`DATA_BASE`] up, ending below
-//! [`STATICS_LIMIT`], then the heap. A frame push past address 0 wraps and
-//! the first access traps, instead of walking into the data. The wrap leaves
+//! [`STATICS_LIMIT`], then the heap. A frame push below [`ZERO_PAGE`] wraps
+//! and traps at its first folded access or its floor probe, instead of
+//! walking into the data or the floor. The wrap leaves
 //! [`SP`] past the end of memory, which is how a host tells this overflow from
 //! another out-of-bounds trap.
 
@@ -646,7 +647,7 @@ impl Module {
                 mutable: true,
                 shared: false,
             },
-            &ConstExpr::i32_const(STACK_TOP as i32),
+            &ConstExpr::i32_const((STACK_TOP - ZERO_PAGE) as i32),
         );
         for _ in 0..u32::from(self.site) + u32::from(self.ops) {
             globals.global(
@@ -840,7 +841,8 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
     }
     // A heap frame has no shadow-stack prologue or epilogue to price.
     let framed = f.bytes() != 0 && !f.heap;
-    let (mut pending, mut live) = (1 + 5 * u64::from(framed), true);
+    let push = 5 + f.probe().iter().map(fuel).sum::<u64>();
+    let (mut pending, mut live) = (1 + push * u64::from(framed), true);
     let mut open: Vec<Open> = Vec::new();
     for (k, ins) in body.into_iter().enumerate() {
         if quiet(k) {
@@ -971,15 +973,22 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
     decl.extend(f.locals.iter().copied());
     let mut out = Function::new_with_locals_types(decl);
     let frame = f.bytes();
-    // Claim the frame. Subtracting past 0 wraps, and every access then traps
-    // instead of overwriting the data above. Only a hand-built `Frame` reaches
-    // the wrap (`tests/wasm_runs.rs`); [`STACK_BYTES`] covers accepted code.
+    // Claim the frame. Subtracting past 0 wraps the base, and a load or store
+    // that folds its slot's offset then traps: wasm adds a memarg offset without
+    // wrapping. A slot's address is an `i32.add`, which wraps, so a base in
+    // `[-ZERO_PAGE, 0)` would hand out addresses in the floor. A frame that
+    // takes one ([`Frame::slot`]) probes its lowest slot with a folded load,
+    // which traps on any wrapped base with `SP` already past memory, the
+    // overflow both hosts word (`wasmrun::settle`, `web/wasi-min.js`).
     if frame != 0 && !f.heap {
         out.instruction(&Instruction::GlobalGet(SP))
             .instruction(&Instruction::I32Const(frame as i32))
             .instruction(&Instruction::I32Sub)
             .instruction(&Instruction::LocalTee(f.base))
             .instruction(&Instruction::GlobalSet(SP));
+        for i in f.probe() {
+            out.instruction(&i);
+        }
     }
     for i in &body {
         out.instruction(i);
@@ -994,6 +1003,15 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
     out.instruction(&Instruction::End);
     out
 }
+
+/// The stack's floor: the bytes from address 0 that stay zero, which an `Array`
+/// of address 0 reads as its empty header (`layout::array_block`). [`SP`] holds
+/// the address this many bytes below the lowest byte in use, and a frame's
+/// slots start this far past its base. So a frame that would reach below the
+/// floor wraps its base past 0. An access that folds its slot's offset then
+/// traps by itself; a frame that also takes a slot's address, which wraps,
+/// probes the floor at its push ([`encode`]).
+pub const ZERO_PAGE: u32 = 16;
 
 /// The global index of the module's `__stack_pointer`.
 pub const SP: u32 = 0;
@@ -1054,6 +1072,9 @@ pub struct Frame {
     holes: Vec<(usize, u32)>,
     /// The frame is a heap block ([`Frame::heap_prologue`]), not shadow stack.
     heap: bool,
+    /// The body adds a slot's offset to the base ([`Frame::slot`]), so its push
+    /// probes the floor ([`ZERO_PAGE`]).
+    addressed: bool,
 }
 
 impl Frame {
@@ -1076,6 +1097,7 @@ impl Frame {
             copy_tmp: None,
             holes: Vec::new(),
             heap: false,
+            addressed: false,
         }
     }
 
@@ -1166,7 +1188,7 @@ impl Frame {
     /// slot goes back at the end of its extent ([`Frame::give_back`]).
     pub fn alloc(&mut self, size: u32, align: u32) -> u32 {
         debug_assert!(align.is_power_of_two());
-        let at = round_up(self.frame, align.max(1));
+        let at = round_up(self.frame.max(ZERO_PAGE), align.max(1));
         self.frame = at.saturating_add(size);
         self.high = self.high.max(self.frame);
         at
@@ -1201,6 +1223,7 @@ impl Frame {
     pub fn slot(&mut self, off: u32) -> &mut Self {
         self.body.push(Instruction::LocalGet(self.base));
         if off != 0 {
+            self.addressed = true;
             self.body.push(Instruction::I32Const(off as i32));
             self.body.push(Instruction::I32Add);
         }
@@ -1261,7 +1284,7 @@ impl Frame {
         let params = self.params.len() as u32;
         let locals = (0..params.saturating_sub(1)).map(|i| (i, self.params[i as usize]));
         let declared = (self.base + 1..).zip(self.locals.iter().copied());
-        let mut at = self.bytes();
+        let mut at = self.extent();
         let mut out = Vec::new();
         for (i, t) in locals.chain(declared) {
             let size = if t == ValType::V128 { 16 } else { 8 };
@@ -1331,9 +1354,28 @@ impl Frame {
         self.heap = true;
     }
 
+    /// The floor probe [`encode`] puts after the push: a folded load of the
+    /// lowest slot, which traps on a wrapped base. Empty for a frame that takes
+    /// no slot's address.
+    fn probe(&self) -> Vec<Instruction<'static>> {
+        if !self.addressed {
+            return Vec::new();
+        }
+        vec![
+            Instruction::LocalGet(self.base),
+            Instruction::I32Load8U(mem_arg(ZERO_PAGE, 0)),
+            Instruction::Drop,
+        ]
+    }
+
     /// Returns the bytes of shadow stack the prologue claims, rounded as
-    /// [`encode`] rounds them.
+    /// [`encode`] rounds them: the slots, without the [`ZERO_PAGE`] below them.
     pub fn bytes(&self) -> u32 {
+        self.extent().saturating_sub(ZERO_PAGE)
+    }
+
+    /// The offset past the last slot.
+    fn extent(&self) -> u32 {
         round_up(self.high, FRAME_ALIGN)
     }
 }
@@ -1512,9 +1554,10 @@ mod tests {
             // params 0, the frame base 1, the pre-declared local 2, then ours.
             assert_eq!(b.local(ValType::I64), 3);
             assert_eq!(b.local(ValType::I32), 4);
-            assert_eq!(b.alloc(4, 4), 0);
-            assert_eq!(b.alloc(8, 8), 8);
-            assert_eq!(b.alloc(1, 1), 16);
+            // Slots start past the zero page.
+            assert_eq!(b.alloc(4, 4), ZERO_PAGE);
+            assert_eq!(b.alloc(8, 8), ZERO_PAGE + 8);
+            assert_eq!(b.alloc(1, 1), ZERO_PAGE + 16);
         });
     }
 

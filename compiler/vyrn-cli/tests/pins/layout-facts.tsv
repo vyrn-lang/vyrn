@@ -10,10 +10,10 @@ R5 sum tag word	20
 R6 literal block bytes	12
 R7 runtime heap map in Rust	2
 R8 map key column	6
-V Array	1
+V Array	0
 V String	4
 V Map	0
 V SmallArray	0
 V map key column	3
 V heap map	2
-M std/mem calls in std/runtime	432
+M std/mem calls in std/runtime	412

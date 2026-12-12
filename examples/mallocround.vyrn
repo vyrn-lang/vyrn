@@ -1,9 +1,10 @@
 import { print } from "std/io"
 
-// A request just under 2^31 bytes rounds past an `Int32`, so the run is out of memory.
+// A request just under 2^31 bytes, with the block's 16-byte header, rounds past an `Int32`,
+// so the run is out of memory.
 fn main() -> Int64 {
     let mut a: Array<UInt8> = []
-    a.reserve(2147483644)
+    a.reserve(2147483628)
     let mut b: Array<UInt8> = [1, 2, 3, 4, 5, 6, 7, 8]
     let mut i = 0
     while i < 64 {
@@ -12,7 +13,7 @@ fn main() -> Int64 {
     }
     print("b[0] \{Int64(b[0])}")
     let mut c: Array<UInt8> = []
-    c.reserve(2147483644)
+    c.reserve(2147483628)
     print("unreached")
     return 0
 }

@@ -280,10 +280,12 @@ fn swapDown<T>(xs: modify Array<T>, j: Int64) {
     xs.push(last)
 }
 
-// `data` is the address of `cap` elements, of which the first `len` are live.
+// An `Array` is one word: the address of a heap block holding this header and
+// then `cap` elements, of which the first `len` are live. Address 0 is the
+// empty array: the lowest 16 bytes of memory are zero and no frame writes them.
 
 /// A growable sequence of `T`, whose operations are the compiler's.
-export intrinsic type Array<T> { data: Int32, len: Int64, cap: Int64 }
+export intrinsic type Array<T> { len: Int64, cap: Int64 }
 
 // `inline` is the first of `N` elements stored in place. `cap == N` means the
 // elements are the inline ones; past that they live at `data`. Its home is
