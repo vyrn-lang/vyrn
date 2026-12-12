@@ -1036,6 +1036,9 @@ fn unbound(
             };
             let intrinsic = program.intrinsics().iter().find(|f| f.name == *name);
             let bounds = &intrinsic.or_else(|| signature(name))?.type_bounds;
+            if bounds.is_empty() {
+                return None;
+            }
             let written = node_solved(own, e.id()).unwrap_or_default();
             let shown = prelude::method_surface(name).trim_start_matches('@');
             let solved = facts.solved.get(&e.id())?;
@@ -1618,6 +1621,11 @@ struct Builder<'a> {
     seed: &'a std::collections::HashSet<NodeId>,
     /// A `where` predicate's body: it sees its binds and no module state.
     closed: bool,
+    /// Whether the body's types are the checker's: every body but an instance
+    /// that binds a type parameter to another type, whose slots hold the
+    /// substituted types and whose values hold the checker's. A slot rule that
+    /// compares the two ([`Body::mistyped`]) is judged only where they agree.
+    written: bool,
 }
 
 /// The state of the body a [`Builder`] is building: its scopes, loops,
@@ -1840,6 +1848,11 @@ impl<'a> Builder<'a> {
             temps: 0,
             seed,
             closed: false,
+            written: match source {
+                Source::Instance(inst) => std::iter::zip(&inst.func.type_params, &inst.type_args)
+                    .all(|(tp, a)| tp.bound() == *a),
+                _ => true,
+            },
         }
     }
 
@@ -1855,10 +1868,10 @@ impl<'a> Builder<'a> {
         info.releases || (info.is_modify_param() && self.owns(&info.ty))
     }
 
-    fn name(&mut self, source: &str, ty: Type, releases: bool, line: usize) -> Name {
+    fn name(&mut self, source: impl Into<String>, ty: Type, releases: bool, line: usize) -> Name {
         let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
-            source: source.to_string(),
+            source: source.into(),
             ty,
             releases,
             heap,
@@ -2464,7 +2477,7 @@ impl<'a> Builder<'a> {
                 }
                 let ty = self.ty_of(&p.place)?.into_owned();
                 let place = self.place(&p.place, &mut hit)?;
-                let n = self.name(bind, ty, false, line);
+                let n = self.name(bind.name.as_str(), ty, false, line);
                 hit.push(St::Let(n, Rhs::Read(place)));
                 self.frame.scope.push((bind.name.clone(), n));
             }
@@ -2719,8 +2732,7 @@ impl<'a> Builder<'a> {
     fn temp(&mut self, ty: Type, line: usize) -> Name {
         self.temps += 1;
         let owned = self.owns(&ty);
-        let src = format!("@t{}", self.temps);
-        self.name(&src, ty, owned, line)
+        self.name(format!("@t{}", self.temps), ty, owned, line)
     }
 
     /// Binds `n` to `rhs`, then releases the temporaries `rhs`'s reads queued:
@@ -3740,9 +3752,10 @@ impl<'a> Builder<'a> {
                     Some(n) => Some(self.body.names[n.index()].ty.clone()),
                     None => self.named_place(name, *line).ok().map(|(_, t)| t),
                 };
-                if let (Some(to), Some(vty)) = (&to, node_ty(self.own, value.id())) {
-                    if !vyrn_frontend::types::coercible(&vty, to, self.proto.types()) {
-                        let ([to, vty], []) = self.body.speech().say([to, &vty], []);
+                let vty = node_ty(self.own, value.id()).filter(|_| self.written);
+                if let (Some(to), Some(vty)) = (&to, vty) {
+                    if !vyrn_frontend::types::coercible(vty, to, self.proto.types()) {
+                        let ([to, vty], []) = self.body.speech().say([to, vty], []);
                         let name = self.written(name);
                         let refusal = rule!(AssignMismatch, name, to, vty).render();
                         self.body.mistyped.push(Said::at(*line, id.col(), refusal));
@@ -3751,7 +3764,7 @@ impl<'a> Builder<'a> {
                 let n = self.lookup(name);
                 // A crossing into a validated type is its constructor.
                 let check = match &to {
-                    Some(to) => self.checked(&self.ty_of(value)?.into_owned(), to, value),
+                    Some(to) => self.checked(&*self.ty_of(value)?, to, value),
                     None => None,
                 };
                 let grown = match (n, &check) {
@@ -3766,7 +3779,7 @@ impl<'a> Builder<'a> {
                         if self.frame.region == 0
                             && self.own.accumulators.contains(name)
                             && *vyrn_frontend::types::resolved(
-                                &self.ty_of(value)?.into_owned(),
+                                &*self.ty_of(value)?,
                                 self.proto.types(),
                             ) == Type::Str =>
                     {
@@ -3797,9 +3810,10 @@ impl<'a> Builder<'a> {
                 };
                 self.frame.rebinding = false;
                 let mut v = v?;
-                let ty = match n {
-                    Some(n) => self.body.names[n.index()].ty.clone(),
-                    None => self.ty_of(value)?.into_owned(),
+                // `to` is the type of `n`'s slot, where `n` is a name.
+                let ty = match (n, to) {
+                    (Some(_), Some(to)) => to,
+                    _ => self.ty_of(value)?.into_owned(),
                 };
                 // A slot that owns its value keeps owning: a borrow stored
                 // into it is copied, as `let mut` binds one (`copies`), and
@@ -3893,11 +3907,11 @@ impl<'a> Builder<'a> {
             Stmt::Return { value, line, id: _ } => {
                 let vty = match value {
                     Some(e) => node_ty(self.own, e.id()),
-                    None => Some(Type::Unit),
+                    None => Some(&Type::Unit),
                 };
-                if let (Some(vty), Some(ret)) = (vty, &self.frame.ret) {
-                    if !vyrn_frontend::types::coercible(&vty, ret, self.proto.types()) {
-                        let ([ret, vty], []) = self.body.speech().say([ret, &vty], []);
+                if let (Some(vty), Some(ret), true) = (vty, &self.frame.ret, self.written) {
+                    if !vyrn_frontend::types::coercible(vty, ret, self.proto.types()) {
+                        let ([ret, vty], []) = self.body.speech().say([ret, vty], []);
                         let refusal = rule!(ReturnMismatch, ret, vty).render();
                         self.body.mistyped.push(match value {
                             Some(e) => Said::of(*line, e, refusal),
@@ -5046,7 +5060,11 @@ impl<'a> Builder<'a> {
             return Ok((Place::Name(n), self.body.names[n.index()].ty.clone()));
         }
         match self.program.globals.iter().find(|g| &g.name == name) {
-            Some(g) => match g.ty.clone().or_else(|| node_ty(self.own, g.init.id())) {
+            Some(g) => match g
+                .ty
+                .clone()
+                .or_else(|| node_ty(self.own, g.init.id()).cloned())
+            {
                 Some(t) => Ok((Place::Global(name.to_string()), t)),
                 None => gap_d("a global the checker did not type", name, line),
             },
@@ -8362,7 +8380,7 @@ impl<'a> Builder<'a> {
             return false;
         };
         if let Some(Type::Param(t)) = node_ty(self.own, recv.id()) {
-            let bounds = self.bounds.and_then(|b| b.get(&t));
+            let bounds = self.bounds.and_then(|b| b.get(t));
             return bounds.is_some_and(|bs| bs.iter().any(|b| b == show));
         }
         let decls = self.proto.types();
@@ -8578,8 +8596,8 @@ fn mentions_in_lambda(body: &LambdaBody) -> Vec<&Expr> {
 
 /// The checker's type for the expression at `node`, off the record `own` is
 /// lowered against. `None` for a node the checker never typed.
-fn node_ty(own: &Ownership, node: NodeId) -> Option<Type> {
-    own.record.node_types.get(&node).cloned()
+fn node_ty(own: &Ownership, node: NodeId) -> Option<&Type> {
+    own.record.node_types.get(&node)
 }
 
 /// The type arguments the checker solved at the call `node`, as the body
@@ -9153,7 +9171,7 @@ fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
 /// its initializer.
 fn global_ty(program: &Program, own: &Ownership, g: &str) -> Option<Type> {
     let d = program.globals.iter().find(|d| d.name == g)?;
-    d.ty.clone().or_else(|| node_ty(own, d.init.id()))
+    d.ty.clone().or_else(|| node_ty(own, d.init.id()).cloned())
 }
 
 pub(crate) fn decides() -> bool {
@@ -9470,9 +9488,9 @@ fn group_of(own: &Owned, names: &[NameInfo], place: &Place) -> Option<(Name, Str
 fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> {
     let decls = own.types();
     let mut out = Vec::new();
-    let mut at = ty.clone();
+    let mut at = Cow::Borrowed(ty);
     for (k, step) in path.iter().enumerate() {
-        if let Type::Named(n) = &at {
+        if let Type::Named(n) = &*at {
             let pred = decls.get(n).and_then(|d| d.predicate.as_ref());
             if let (Some(pred), Some(fields)) =
                 (pred, vyrn_frontend::types::record_fields(&at, decls))
@@ -9499,7 +9517,7 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
             _ => None,
         };
         let Some(next) = next else { break };
-        at = next;
+        at = Cow::Owned(next);
     }
     out
 }
