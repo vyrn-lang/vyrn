@@ -922,16 +922,51 @@ def hypLins : List (Prod Linear.Expr Linear.Expr) -> List Lin
   | [] => []
   | (a, b) :: r => diff a b :: diff b a :: hypLins r
 
-/-- A premise a certificate may use: an atom, which is never negative, or a
-difference of an equation. -/
-def allowed (hs : List (Prod Linear.Expr Linear.Expr)) (l : Lin) : Bool :=
-  l == Lin.var (l.ts.length - 1) || memB l (hypLins hs)
+/-- Each order `a <= b`'s difference `b - a`, which is never negative where it holds. -/
+def leLins : List (Prod Linear.Expr Linear.Expr) -> List Lin
+  | [] => []
+  | (a, b) :: r => diff b a :: leLins r
 
-/-- `0 <= g` scaled by `mu`: `mu * g + (mu - 1)`, which implies it over the integers. -/
+/-- The greatest common divisor of `l`'s coefficients. -/
+def Lin.gcd (l : Lin) : Int := (l.ts.foldl (fun g k => Nat.gcd g k.natAbs) 0 : Nat)
+
+/-- `l` with its coefficients divided by their greatest common divisor and its
+constant floored. Over the integers `0 <= l` gives `0 <= l.tight`, which the
+rationals do not: `2x - 1 >= 0` tightens to `x - 1 >= 0`. -/
+def Lin.tight (l : Lin) : Lin :=
+  if 0 < l.gcd && l.ts.all (fun k => decide (k % l.gcd = 0)) then
+    ⟨l.c / l.gcd, l.ts.map (fun x => x / l.gcd)⟩
+  else l
+
+theorem Lin.tight_eval (rho : Nat -> Int) (l : Lin) (h : 0 <= l.eval rho) : 0 <= l.tight.eval rho := by
+  unfold Lin.tight
+  split
+  next hd =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hd
+    simp only [Lin.eval] at h |-
+    rw [dot_div rho l.gcd 0 l.ts hd.2] at h
+    have h1 : l.c < (l.c / l.gcd + 1) * l.gcd := Int.lt_ediv_add_one_mul_self _ hd.1
+    have h2 : l.gcd * (-1) < l.gcd * (l.c / l.gcd + dot rho 0 (l.ts.map (fun x => x / l.gcd))) := by
+      rw [Int.add_mul, Int.one_mul, Int.mul_comm] at h1
+      rw [Int.mul_add]; omega
+    have := Int.lt_of_mul_lt_mul_left h2 (Int.le_of_lt hd.1)
+    omega
+  next => exact h
+
+/-- The premises the facts give: each equation's two differences, then each order's. -/
+def premises (hs ls : List (Prod Linear.Expr Linear.Expr)) : List Lin := hypLins hs ++ leLins ls
+
+/-- A premise a certificate may use: an atom, which is never negative, a
+difference of a fact, or that difference tightened. -/
+def allowed (hs ls : List (Prod Linear.Expr Linear.Expr)) (l : Lin) : Bool :=
+  l == Lin.var (l.ts.length - 1) || memB l (premises hs ls) || memB l ((premises hs ls).map Lin.tight)
+
+/-- `0 <= g` scaled by `mu`: `mu * g + (mu - 1)`, which implies it over the
+integers. At `mu = 0` it is `-1`, which only contradictory premises imply. -/
 def scaled (mu : Nat) (g : Lin) : Lin := (g.scale mu).add (Lin.const ((mu : Int) - 1))
 
-def certOk (hs : List (Prod Linear.Expr Linear.Expr)) (mu : Nat) (g : Lin) (c : Cert) : Bool :=
-  decide (0 < mu) && c.check (scaled mu g) && c.hyps.all (allowed hs)
+def certOk (hs ls : List (Prod Linear.Expr Linear.Expr)) (mu : Nat) (g : Lin) (c : Cert) : Bool :=
+  c.check (scaled mu g) && c.hyps.all (allowed hs ls)
 
 end Vyrn
 
@@ -976,6 +1011,36 @@ theorem toNat_inj : forall {a b : Nat}, toNat a = toNat b -> a = b
   | Succ _, Succ _, h => congrArg Succ (toNat_inj (_root_.Nat.succ.inj h))
   | Zero, Succ _, h => _root_.Nat.noConfusion h
   | Succ _, Zero, h => _root_.Nat.noConfusion h
+
+/-- `a <= b`, in the shape of Lean's `Nat.le`: `b` is `a` after some successors. -/
+inductive le (n : Nat) : Nat -> Prop
+  | refl : le n n
+  | step {m : Nat} : le n m -> le n (Succ m)
+
+/-- `a < b`, in the shape of Lean's `Nat.lt`. -/
+def lt (n m : Nat) : Prop := le (Succ n) m
+
+theorem toNat_le {a b : Nat} (h : le a b) : toNat a <= toNat b := by
+  induction h with
+  | refl => exact _root_.Nat.le_refl _
+  | step _ ih => exact _root_.Nat.le_succ_of_le ih
+
+theorem le_of_toNat : forall {a b : Nat}, toNat a <= toNat b -> le a b
+  | a, Zero, h => by
+    have : a = Zero := toNat_inj (_root_.Nat.le_zero.mp h)
+    subst this; exact .refl
+  | a, Succ b, h => by
+    rcases _root_.Nat.lt_or_eq_of_le h with h | h
+    . exact .step (le_of_toNat (_root_.Nat.le_of_lt_succ h))
+    . have : a = Succ b := toNat_inj h
+      subst this; exact .refl
+
+/-- The decision of `a <= b`, which `decide` evaluates and an `if` reads. -/
+noncomputable def le.dec (a b : Nat) : Decidable (le a b) :=
+  decidable_of_iff (toNat a <= toNat b) ⟨le_of_toNat, toNat_le⟩
+
+/-- The decision of `a < b`. -/
+noncomputable def lt.dec (a b : Nat) : Decidable (lt a b) := le.dec (Succ a) b
 
 open _root_.Nat.Internal
 
@@ -1044,6 +1109,11 @@ def Holds (ctx : Lean.RArray Nat) : _root_.List (Prod Linear.Expr Linear.Expr) -
   | [] => True
   | (a, b) :: r => ldenote ctx a = ldenote ctx b /\ Holds ctx r
 
+/-- Each order's left side is at most its right. -/
+def HoldsLe (ctx : Lean.RArray Nat) : _root_.List (Prod Linear.Expr Linear.Expr) -> Prop
+  | [] => True
+  | (a, b) :: r => le (ldenote ctx a) (ldenote ctx b) /\ HoldsLe ctx r
+
 theorem diff_eval (ctx : Lean.RArray Nat) (a b : Linear.Expr) :
     (Vyrn.diff a b).eval (rho ctx) = ((ldenote ctx a).toNat : Int) - ((ldenote ctx b).toNat : Int) := by
   simp only [Vyrn.diff, Vyrn.Lin.eval_add, Vyrn.Lin.eval_scale, toLin_eval]; omega
@@ -1059,34 +1129,66 @@ theorem hypLins_nonneg (ctx : Lean.RArray Nat) : forall (hs : _root_.List (Prod 
     . subst hl; rw [diff_eval, e]; omega
     . exact hypLins_nonneg ctx r h.2 l hl
 
-theorem le_of_cert (ctx : Lean.RArray Nat) (hs : _root_.List (Prod Linear.Expr Linear.Expr)) (mu : _root_.Nat)
-    (g : Vyrn.Lin) (c : Vyrn.Cert) (h : Vyrn.certOk hs mu g c = true) (hh : Holds ctx hs) :
-    0 <= g.eval (rho ctx) := by
-  simp only [Vyrn.certOk, Bool.and_eq_true, decide_eq_true_eq, _root_.List.all_eq_true] at h
-  have v := Vyrn.check_sound c _ h.1.2 (rho ctx) (fun l hl => by
-    have a := h.2 l hl
+theorem leLins_nonneg (ctx : Lean.RArray Nat) : forall (ls : _root_.List (Prod Linear.Expr Linear.Expr)),
+    HoldsLe ctx ls -> forall l, l ∈ Vyrn.leLins ls -> 0 <= l.eval (rho ctx)
+  | [], _, l, h => by simp [Vyrn.leLins] at h
+  | (a, b) :: r, h, l, hl => by
+    simp only [Vyrn.leLins, _root_.List.mem_cons] at hl
+    have e := toNat_le h.1
+    rcases hl with hl | hl
+    . subst hl; rw [diff_eval]; omega
+    . exact leLins_nonneg ctx r h.2 l hl
+
+theorem premises_nonneg (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr Linear.Expr))
+    (hh : Holds ctx hs) (hl : HoldsLe ctx ls) : forall l, l ∈ Vyrn.premises hs ls -> 0 <= l.eval (rho ctx) := by
+  intro l h
+  simp only [Vyrn.premises, _root_.List.mem_append] at h
+  rcases h with h | h
+  . exact hypLins_nonneg ctx hs hh l h
+  . exact leLins_nonneg ctx ls hl l h
+
+theorem le_of_cert (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr Linear.Expr)) (mu : _root_.Nat)
+    (g : Vyrn.Lin) (c : Vyrn.Cert) (h : Vyrn.certOk hs ls mu g c = true) (hh : Holds ctx hs)
+    (hl : HoldsLe ctx ls) : 0 <= g.eval (rho ctx) := by
+  simp only [Vyrn.certOk, Bool.and_eq_true, _root_.List.all_eq_true] at h
+  have v := Vyrn.check_sound c _ h.1 (rho ctx) (fun l hl' => by
+    have a := h.2 l hl'
     simp only [Vyrn.allowed, Bool.or_eq_true, beq_iff_eq] at a
-    rcases a with a | a
+    rcases a with (a | a) | a
     . rw [a, Vyrn.Lin.eval_var]; simp [rho]
-    . exact hypLins_nonneg ctx hs hh l (Vyrn.memB_mem a))
+    . exact premises_nonneg ctx hs ls hh hl l (Vyrn.memB_mem a)
+    . have m := Vyrn.memB_mem a
+      simp only [_root_.List.mem_map] at m
+      obtain ⟨p, hp, e⟩ := m
+      rw [<- e]
+      exact Vyrn.Lin.tight_eval _ p (premises_nonneg ctx hs ls hh hl p hp))
   simp only [Vyrn.scaled, Vyrn.Lin.eval_add, Vyrn.Lin.eval_scale, Vyrn.Lin.eval_const] at v
-  have mu0 := h.1.1
   apply Classical.byContradiction
   intro hn
   have : (mu : Int) * g.eval (rho ctx) <= (mu : Int) * (-1) :=
     Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
   omega
 
-/-- `omega`'s certificate: two refutations prove `a == b` from the equations `hs`. -/
-theorem omega_eq (ctx : Lean.RArray Nat) (hs : _root_.List (Prod Linear.Expr Linear.Expr)) (a b : Linear.Expr)
-    (mu1 mu2 : _root_.Nat) (c1 c2 : Vyrn.Cert)
-    (h : (Vyrn.certOk hs mu1 (Vyrn.diff b a) c1 && Vyrn.certOk hs mu2 (Vyrn.diff a b) c2) = true)
-    (hh : Holds ctx hs) : ldenote ctx a = ldenote ctx b := by
+/-- `omega`'s certificate for an equation: two refutations prove `a == b` from
+the equations `hs` and the orders `ls`. -/
+theorem omega_eq (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr Linear.Expr))
+    (a b : Linear.Expr) (mu1 mu2 : _root_.Nat) (c1 c2 : Vyrn.Cert)
+    (h : (Vyrn.certOk hs ls mu1 (Vyrn.diff b a) c1 && Vyrn.certOk hs ls mu2 (Vyrn.diff a b) c2) = true)
+    (hh : Holds ctx hs) (hl : HoldsLe ctx ls) : ldenote ctx a = ldenote ctx b := by
   simp only [Bool.and_eq_true] at h
-  have l1 := le_of_cert ctx hs mu1 _ c1 h.1 hh
-  have l2 := le_of_cert ctx hs mu2 _ c2 h.2 hh
+  have l1 := le_of_cert ctx hs ls mu1 _ c1 h.1 hh hl
+  have l2 := le_of_cert ctx hs ls mu2 _ c2 h.2 hh hl
   rw [diff_eval] at l1 l2
   exact toNat_inj (by omega)
+
+/-- `omega`'s certificate for an order: one refutation proves `a <= b`. -/
+theorem omega_le (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr Linear.Expr))
+    (a b : Linear.Expr) (mu : _root_.Nat) (c : Vyrn.Cert)
+    (h : Vyrn.certOk hs ls mu (Vyrn.diff b a) c = true)
+    (hh : Holds ctx hs) (hl : HoldsLe ctx ls) : le (ldenote ctx a) (ldenote ctx b) := by
+  have l := le_of_cert ctx hs ls mu _ c h hh hl
+  rw [diff_eval] at l
+  exact le_of_toNat (by omega)
 
 deriving instance DecidableEq for Nat
 

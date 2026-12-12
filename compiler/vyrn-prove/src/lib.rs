@@ -151,9 +151,10 @@ pub enum Tactic {
     Ring,
     /// Closes an equation whose sides are definitionally equal.
     Rfl,
-    /// Closes an equation of linear arithmetic over `T` that follows from
-    /// the equations among the hypotheses, by the theorem `T.omega_eq` and
-    /// a certificate the kernel checks.
+    /// Closes an equation or an order (`T.le`, `T.lt`) of linear arithmetic
+    /// over `T` that follows from the equations and orders among the
+    /// hypotheses, by the theorem `T.omega_eq` or `T.omega_le` and a
+    /// certificate the kernel checks.
     Omega,
     /// Closes a proposition the kernel evaluates to true by the decision
     /// each connective and each `T.decEq` gives.
@@ -244,6 +245,14 @@ impl Sum {
     }
 }
 type Res<T> = Result<T, Unsolved>;
+
+/// The relation of a fact `omega` reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rel {
+    Eq,
+    Le,
+    Lt,
+}
 
 struct Prover<'a> {
     s: Session<'a>,
@@ -902,27 +911,18 @@ impl Prover<'_> {
             }
             _ => {}
         }
-        let ctor = (self.s.store().head_const(head)).is_some_and(|(n, _)| {
-            matches!(
-                self.s.env().get(n).map(|c| &c.kind),
-                Some(Kind::Ctor { .. })
-            )
-        });
-        if ctor {
-            let (zero, one) = (self.lit(0), self.lit(1));
-            let z = self.s.store().app(of_nat, zero);
-            if args.is_empty() && self.s.is_def_eq(e, z).unwrap_or(false) {
+        match self.peano(e, add, of_nat) {
+            Some(None) => {
+                let zero = self.lit(0);
                 return Ok(self.som("num", &[zero]));
             }
-            if let [x] = args[..] {
-                let o = self.s.store().app(of_nat, one);
-                let succ = self.s.store().apps(add, &[x, o]);
-                if self.s.is_def_eq(e, succ).unwrap_or(false) {
-                    let x = self.reflect(g, x, ops, atoms)?;
-                    let o = self.som("num", &[one]);
-                    return Ok(self.som("add", &[x, o]));
-                }
+            Some(Some(x)) => {
+                let x = self.reflect(g, x, ops, atoms)?;
+                let one = self.lit(1);
+                let o = self.som("num", &[one]);
+                return Ok(self.som("add", &[x, o]));
             }
+            None => {}
         }
         let i = match atoms.iter().position(|a| *a == e) {
             Some(i) => i,
@@ -935,39 +935,90 @@ impl Prover<'_> {
         Ok(self.som("var", &[i]))
     }
 
+    /// `e` read as a numeral: `Some(None)` for a constructor application
+    /// that is definitionally `ofNat 0`, `Some(Some(x))` for one that is
+    /// definitionally `x + 1`.
+    fn peano(&mut self, e: ExprId, add: ExprId, of_nat: ExprId) -> Option<Option<ExprId>> {
+        let (head, args) = self.s.store().spine(e);
+        let (n, _) = self.s.store().head_const(head)?;
+        if !matches!(
+            self.s.env().get(n).map(|c| &c.kind),
+            Some(Kind::Ctor { .. })
+        ) {
+            return None;
+        }
+        let (zero, one) = (self.lit(0), self.lit(1));
+        let z = self.s.store().app(of_nat, zero);
+        if args.is_empty() && self.s.is_def_eq(e, z).unwrap_or(false) {
+            return Some(None);
+        }
+        let &[x] = &args[..] else {
+            return None;
+        };
+        let o = self.s.store().app(of_nat, one);
+        let succ = self.s.store().apps(add, &[x, o]);
+        self.s
+            .is_def_eq(e, succ)
+            .unwrap_or(false)
+            .then_some(Some(x))
+    }
+
+    /// `p` as `a rel b` over the type `ty`: an equation, or an application
+    /// of the export's `ty.le` or `ty.lt`.
+    fn relation(&mut self, p: ExprId) -> Option<(Rel, ExprId, ExprId, ExprId)> {
+        if let Some((_, ty, a, b)) = self.eq_sides(p) {
+            return Some((Rel::Eq, ty, a, b));
+        }
+        let st = self.s.store();
+        let (head, args) = st.spine(p);
+        let (n, _) = st.head_const(head)?;
+        let &[a, b] = &args[..] else {
+            return None;
+        };
+        let (prefix, rel) = match st.name_part(n) {
+            NamePart::Str(prefix, s) if &**s == "le" => (*prefix, Rel::Le),
+            NamePart::Str(prefix, s) if &**s == "lt" => (*prefix, Rel::Lt),
+            _ => return None,
+        };
+        let ty = self.s.infer(a).ok()?;
+        let ty = self.s.whnf(ty).ok()?;
+        (self.s.store().head_const(ty)?.0 == prefix).then_some((rel, ty, a, b))
+    }
+
     fn omega(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {
-        let Some((_, ty, a, b)) = self.eq_sides(g.target) else {
-            return Err(self.fail(g, "`omega` needs an equation"));
+        let Some((rel, ty, a, b)) = self.relation(g.target) else {
+            return Err(self.fail(g, "`omega` needs an equation or an order"));
         };
         let Some((tn, _)) = self.s.store().head_const(ty) else {
             return Err(self.fail(g, "`omega` needs an equation over a named type"));
         };
         let tn = self.s.store().show_name(tn);
-        let ops = [".omega_eq", ".add", ".mul", ".ofNat"].map(|o| self.known(&format!("{tn}{o}")));
-        let [Some(eq), Some(add), Some(mul), Some(of_nat)] = ops else {
-            let why = format!("`omega` needs `{tn}.omega_eq`, `.add`, `.mul` and `.ofNat`");
+        let ops = [".omega_eq", ".omega_le", ".add", ".mul", ".ofNat"]
+            .map(|o| self.known(&format!("{tn}{o}")));
+        let [Some(omega_eq), Some(omega_le), Some(add), Some(mul), Some(of_nat)] = ops else {
+            let why =
+                format!("`omega` needs `{tn}.omega_eq`, `.omega_le`, `.add`, `.mul` and `.ofNat`");
             return Err(self.fail(g, &why));
         };
         let ops = [add, mul, of_nat];
-        // Each hypothesis that equates two values of `ty`, by its proof.
-        let mut eqs = Vec::new();
+        let overflow = |s: &mut Self| s.fail(g, "`omega` meets a coefficient past 2^127");
+        // Each hypothesis that relates two values of `ty`, by its proof, its
+        // sides read linearly, and whether it is an equation. `a < b` reads
+        // as `a + 1 <= b`.
+        let mut atoms = Vec::new();
+        let mut facts = Vec::new();
         for &(_, x) in &g.hyps {
             let t = self.s.local_type(x);
-            if let Some((_, _, l, r)) = self.eq_sides(t).filter(|e| e.1 == ty) {
-                eqs.push((x, l, r));
-            }
+            let Some((r, _, l, rr)) = self.relation(t).filter(|f| f.1 == ty) else {
+                continue;
+            };
+            let (l, rr) = self.sides(g, r, l, rr, ops, &mut atoms)?;
+            facts.push((x, r == Rel::Eq, l, rr));
         }
-        let mut atoms = Vec::new();
-        let mut sides = Vec::new();
-        for &(_, l, r) in &eqs {
-            let l = self.linear(g, l, ops, &mut atoms)?;
-            let r = self.linear(g, r, ops, &mut atoms)?;
-            sides.push((l, r));
-        }
-        let ga = self.linear(g, a, ops, &mut atoms)?;
-        let gb = self.linear(g, b, ops, &mut atoms)?;
+        let (ga, gb) = self.sides(g, rel, a, b, ops, &mut atoms)?;
         // The rows a certificate may use, with their terms: each atom is
-        // never negative, and each equation holds both ways.
+        // never negative, each equation holds both ways, each order `x <= y`
+        // gives `y - x`, and each of those differences tightened.
         let mut rows = Vec::new();
         let mut terms = Vec::new();
         for i in 0..atoms.len() {
@@ -978,32 +1029,48 @@ impl Prover<'_> {
             let var = self.cnst("Vyrn.Lin.var", &[]);
             terms.push(self.s.store().app(var, n));
         }
-        for (l, r) in &sides {
-            for (x, y) in [(l, r), (r, l)] {
-                let row = x.1.minus(&y.1);
-                rows.push(
-                    row.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?,
-                );
-                let diff = self.cnst("Vyrn.diff", &[]);
-                terms.push(self.s.store().apps(diff, &[x.0, y.0]));
+        let mut diffs = Vec::new();
+        for (_, eq, l, r) in &facts {
+            if *eq {
+                diffs.push((l, r));
             }
+            diffs.push((r, l));
         }
+        let tight = self.cnst("Vyrn.Lin.tight", &[]);
+        for (x, y) in diffs {
+            let row = x.1.minus(&y.1).ok_or_else(|| overflow(self))?;
+            let diff = self.cnst("Vyrn.diff", &[]);
+            let term = self.s.store().apps(diff, &[x.0, y.0]);
+            if let Some(t) = omega::tighten(&row) {
+                rows.push(t);
+                terms.push(self.s.store().app(tight, term));
+            }
+            rows.push(row);
+            terms.push(term);
+        }
+        // An equation needs both `b - a >= 0` and `a - b >= 0`; an order the first.
+        let goals = match rel {
+            Rel::Eq => vec![(&gb, &ga), (&ga, &gb)],
+            Rel::Le | Rel::Lt => vec![(&gb, &ga)],
+        };
         let mut certs = Vec::new();
-        for (x, y) in [(&gb, &ga), (&ga, &gb)] {
+        for (x, y) in goals {
             // The goal `x - y >= 0` fails only where `y - x - 1 >= 0` holds.
             let negated = y.1.minus(&x.1).and_then(|r| {
                 let c = r.c.checked_sub(1)?;
                 Some(omega::Row { c, ..r })
             });
-            let negated =
-                negated.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
+            let negated = negated.ok_or_else(|| overflow(self))?;
             let mut all = rows.clone();
             all.push(negated);
-            let why = match omega::refute(&all) {
-                Some(why) if why[rows.len()] > 0 => why,
-                _ => return Err(self.fail(g, "`omega` finds no linear proof")),
+            // A multiplier of 0 on the negated goal: the premises contradict.
+            let Some(why) = omega::refute(&all) else {
+                return Err(self.fail(g, "`omega` finds no linear proof"));
             };
-            let mu = why[rows.len()];
+            let mu = self
+                .s
+                .store()
+                .nat_lit(why[rows.len()].unsigned_abs().into());
             let uses: Vec<(i128, ExprId)> = (why.iter().zip(&terms))
                 .filter(|(k, _)| **k > 0)
                 .map(|(k, t)| (*k, *t))
@@ -1012,21 +1079,28 @@ impl Prover<'_> {
         }
         let lin_expr = self.cnst("Nat.Internal.Linear.Expr", &[]);
         let pair = self.pair_ty(lin_expr, lin_expr);
-        let hs: Vec<ExprId> = (sides.iter())
-            .map(|(l, r)| self.pair(lin_expr, lin_expr, l.0, r.0))
-            .collect();
-        let hs = self.list(pair, &hs);
+        let mut lists = Vec::new();
+        let mut holds = Vec::new();
+        for eq in [true, false] {
+            let of_kind: Vec<_> = facts.iter().filter(|f| f.1 == eq).collect();
+            let items: Vec<ExprId> = (of_kind.iter())
+                .map(|(_, _, l, r)| self.pair(lin_expr, lin_expr, l.0, r.0))
+                .collect();
+            lists.push(self.list(pair, &items));
+            let proofs: Vec<ExprId> = of_kind.iter().map(|f| f.0).collect();
+            holds.push(self.holds(&proofs));
+        }
         let ctx = self.context(ty, &atoms, of_nat);
         let refl = self.is_true();
-        let holds = self.holds(&eqs);
-        let mu = |s: &mut Self, k: i128| s.s.store().nat_lit(k.unsigned_abs().into());
-        let (mu1, mu2) = (mu(self, certs[0].0), mu(self, certs[1].0));
-        let proof = (self.s.store()).apps(
-            eq,
-            &[
-                ctx, hs, ga.0, gb.0, mu1, mu2, certs[0].1, certs[1].1, refl, holds,
-            ],
-        );
+        let mut args = vec![ctx, lists[0], lists[1], ga.0, gb.0];
+        args.extend(certs.iter().map(|c| c.0));
+        args.extend(certs.iter().map(|c| c.1));
+        args.extend([refl, holds[0], holds[1]]);
+        let head = match rel {
+            Rel::Eq => omega_eq,
+            Rel::Le | Rel::Lt => omega_le,
+        };
+        let proof = self.s.store().apps(head, &args);
         let found = self.s.infer(proof);
         let Ok(found) = found else {
             return Err(self.fail(g, "the kernel refuses the certificate `omega` found"));
@@ -1036,6 +1110,32 @@ impl Prover<'_> {
             true => self.close(h, proof),
             false => Err(self.fail(g, "`omega` reads the goal other than the kernel does")),
         }
+    }
+
+    /// The sides of `a rel b` read linearly; `a < b` as `a + 1 <= b`.
+    fn sides(
+        &mut self,
+        g: &Goal,
+        rel: Rel,
+        a: ExprId,
+        b: ExprId,
+        ops: [ExprId; 3],
+        atoms: &mut Vec<ExprId>,
+    ) -> Res<((ExprId, Sum), (ExprId, Sum))> {
+        let mut a = self.linear(g, a, ops, atoms)?;
+        if rel == Rel::Lt {
+            a = self.succ(g, a)?;
+        }
+        Ok((a, self.linear(g, b, ops, atoms)?))
+    }
+
+    /// `x + 1` as a linear expression and its sum.
+    fn succ(&mut self, g: &Goal, (t, sum): (ExprId, Sum)) -> Res<(ExprId, Sum)> {
+        let one = self.lit(1);
+        let one = self.lin("num", &[one]);
+        let sum = sum.plus(&Sum::constant(1));
+        let sum = sum.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
+        Ok((self.lin("add", &[t, one]), sum))
     }
 
     /// `e` as a `Nat.Internal.Linear.Expr` over `atoms`, and the same sum as
@@ -1095,6 +1195,17 @@ impl Prover<'_> {
             let n = self.lit(k);
             return Ok((self.lin("num", &[n]), Sum::constant(k as i128)));
         }
+        match self.peano(e, add, of_nat) {
+            Some(None) => {
+                let n = self.lit(0);
+                return Ok((self.lin("num", &[n]), Sum::constant(0)));
+            }
+            Some(Some(x)) => {
+                let x = self.linear(g, x, ops, atoms)?;
+                return self.succ(g, x);
+            }
+            None => {}
+        }
         let i = match atoms.iter().position(|x| *x == e) {
             Some(i) => i,
             None => {
@@ -1150,16 +1261,16 @@ impl Prover<'_> {
         (items.iter().rev()).fold(nil, |l, x| self.s.store().apps(cons, &[ty, *x, l]))
     }
 
-    /// The proof of `Holds ctx hs` from each equation's proof: their
-    /// conjunction, ending in `True`.
-    fn holds(&mut self, eqs: &[(ExprId, ExprId, ExprId)]) -> ExprId {
+    /// The conjunction of `proofs`, ending in `True`: the proof of `Holds`
+    /// or `HoldsLe` from each fact's.
+    fn holds(&mut self, proofs: &[ExprId]) -> ExprId {
         let tru = self.cnst("True", &[]);
         let intro = self.cnst("True.intro", &[]);
         let and = self.cnst("And", &[]);
         let and_intro = self.cnst("And.intro", &[]);
         let mut prop = tru;
         let mut proof = intro;
-        for &(x, _, _) in eqs.iter().rev() {
+        for &x in proofs.iter().rev() {
             let p = self.s.local_type(x);
             proof = self.s.store().apps(and_intro, &[p, prop, x, proof]);
             prop = self.s.store().apps(and, &[p, prop]);
@@ -1190,7 +1301,8 @@ impl Prover<'_> {
     }
 
     /// The `Decidable p` instance of `p`: each connective's from its
-    /// operands', and an equation over `T` by `T.decEq`.
+    /// operands', an equation over `T` by `T.decEq`, and any other `r xs`
+    /// by the export's `r.dec xs`.
     fn decision(&mut self, p: ExprId) -> Option<ExprId> {
         if let Some((_, ty, a, b)) = self.eq_sides(p) {
             let (tn, _) = self.s.store().head_const(ty)?;
@@ -1210,7 +1322,10 @@ impl Prover<'_> {
             "Not" => "std.logic.decNot",
             "And" => "std.logic.decAnd",
             "Or" => "std.logic.decOr",
-            _ => return None,
+            _ => {
+                let dec = self.known(&format!("{name}.dec"))?;
+                return Some(self.s.store().apps(dec, &args));
+            }
         };
         self.connective(dec, &args)
     }

@@ -12,7 +12,8 @@
 //! export (`prove.ndjson`), and an impl member over it is the export's
 //! definition of the same name: the kernel decides that the Vyrn body is
 //! definitionally that definition, so the export's theorems about it hold.
-//! A literal `n` at type `T` is `T.ofNat n`.
+//! A literal `n` at type `T` is `T.ofNat n`, and an order operator on `T`
+//! is the export's relation `T.lt` or `T.le` ([`order`]).
 
 use std::collections::HashMap;
 
@@ -92,6 +93,21 @@ fn connective(op: BinOp) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// The export's relation an order operator on a logic type `T` names,
+/// `T.lt` or `T.le`, and whether it takes the operands swapped. It reads
+/// the operator's call of `Ord` (`operator_role`): a negated `less(x, y)`
+/// is `y <= x`. The elaborator and the printer read this one table.
+fn order(op: BinOp) -> Option<(&'static str, bool)> {
+    match vyrn_frontend::prelude::operator_role(op)? {
+        (Role::Ord, swap, false) => Some(("lt", swap)),
+        (Role::Ord, swap, true) => Some(("le", !swap)),
+        _ => None,
+    }
+}
+
+/// The operators [`order`] answers.
+const ORDERS: [BinOp; 4] = [BinOp::Lt, BinOp::LtEq, BinOp::Gt, BinOp::GtEq];
 
 /// The connectives [`connective`] answers.
 const CONNECTIVES: [BinOp; 3] = [BinOp::And, BinOp::Or, BinOp::Implies];
@@ -291,6 +307,12 @@ impl<'a> Elab<'a> {
             vyrn_logic::NamePart::Str(p, s) => (*p, s.to_string()),
             _ => return Expr::var(format!("({})", st.show(e)), 0),
         };
+        let unswapped = (ORDERS.into_iter())
+            .find(|op| order(*op).is_some_and(|(rel, swap)| rel == last && !swap));
+        if let (true, Some(op), [a, b]) = (self.types.contains_key(&prefix), unswapped, &args[..]) {
+            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+            return binary(op, a, b);
+        }
         let shown = |args: &[ExprId]| -> Vec<Expr> {
             args.iter().map(|a| self.unelab(*a, names)).collect()
         };
@@ -715,11 +737,8 @@ impl<'a> Elab<'a> {
                     let t = self.type_of(r)?;
                     (self.expr(lhs, Some(t), scope)?, r)
                 } else {
-                    let l = self.expr(
-                        lhs,
-                        want.filter(|_| !matches!(op, BinOp::Eq | BinOp::NotEq)),
-                        scope,
-                    )?;
+                    let relation = matches!(op, BinOp::Eq | BinOp::NotEq) || order(*op).is_some();
+                    let l = self.expr(lhs, want.filter(|_| !relation), scope)?;
                     let t = self.type_of(l)?;
                     (l, self.expr(rhs, Some(t), scope)?)
                 };
@@ -734,6 +753,20 @@ impl<'a> Elab<'a> {
                             BinOp::Eq => eq,
                             _ => self.not(eq),
                         })
+                    }
+                    op if order(*op).is_some() => {
+                        let (rel, swap) = order(*op).expect("an operator of the table");
+                        let t = self.type_of(l)?;
+                        let (tn, _) =
+                            (self.env.store.head_const(t)).ok_or("an operand of no named type")?;
+                        let rel = self.env.store.name_str(tn, rel);
+                        if self.env.get(rel).is_none() {
+                            let shown = self.env.store.show_name(rel);
+                            return Err(format!("the logic's export has no `{shown}`"));
+                        }
+                        let rel = self.env.store.cnst(rel, &[]);
+                        let (x, y) = if swap { (r, l) } else { (l, r) };
+                        Ok(self.env.store.apps(rel, &[x, y]))
                     }
                     op if op_member(*op).is_some() => {
                         let (role, member) = op_member(*op).expect("an operator of the table");

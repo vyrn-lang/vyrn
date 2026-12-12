@@ -532,16 +532,23 @@ back to the definition, and rewriting with equations), `ring` and `rfl`.
 `ring` reads each side of an equation over `T` as a `Nat.Internal.SOM.Expr`
 from `T.add`, `T.mul` and `T.ofNat` and closes it with `T.ring_eq`, so the
 kernel evaluates the `==` of the two normal forms; a constructor that is
-definitionally `x + 1` or `0` reads as that. `omega` reads each side of an
-equation over `T`, and of each hypothesis that is one, as a
-`Nat.Internal.Linear.Expr`, and searches by Fourier-Motzkin elimination
-over the rationals (`omega::refute`) for multipliers that refute each
-negated half of the goal, `y - x - 1 >= 0`. Each refutation becomes a
-`Vyrn.Cert`, and `T.omega_eq` holds the goal once the kernel evaluates
-the certificates' check; the search is complete over the rationals only.
-`decide` builds the goal's `Decidable` instance from `T.decEq` and one
-decision per connective (`std.logic.decNot` and its siblings), and the
-kernel evaluates `decide` to `true` in `of_decide_eq_true`.
+definitionally `x + 1` or `0` reads as that. `omega` reads each side of a
+goal over `T` that is an equation or an order (`T.le`, `T.lt`, with
+`a < b` as `a + 1 <= b`), and of each hypothesis that is one, as a
+`Nat.Internal.Linear.Expr`. Each fact gives premises `y - x >= 0`, and
+each premise also tightened over the integers (`Vyrn.Lin.tight`: the
+coefficients divided by their greatest common divisor, the constant
+floored). Fourier-Motzkin elimination over the rationals
+(`omega::refute`) searches the premises for multipliers that refute each
+negated half of the goal, `y - x - 1 >= 0`, or the premises alone. Each
+refutation becomes a `Vyrn.Cert`, and `T.omega_eq` or `T.omega_le` holds
+the goal once the kernel evaluates the certificates' check. The search is
+complete over the rationals with tightened premises, not over the
+integers: Pugh's dark and grey shadows are not built. `decide` builds the
+goal's `Decidable` instance from `T.decEq`, one decision per connective
+(`std.logic.decNot` and its siblings), and the export's `r.dec` for any
+other relation `r`, and the kernel evaluates `decide` to `true` in
+`of_decide_eq_true`.
 The test `b1.rs` proves the
 design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
 `Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and

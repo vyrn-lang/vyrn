@@ -946,8 +946,14 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r227_omega_refuses_a_claim_with_no_linear_proof.vyrn",
-            "omega proves only what follows linearly from the equations among the hypotheses",
+            "omega proves only what follows linearly from the facts among the hypotheses",
             "theorem `wrong` is not proved: `omega` finds no linear proof, at the goal `a: Nat, b: Nat, h: a + b == b + 2 |- a == 3`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r229_omega_refuses_an_order_with_no_linear_proof.vyrn",
+            "omega proves an order only where it follows linearly from the equations and orders among the hypotheses",
+            "theorem `wrong` is not proved: `omega` finds no linear proof, at the goal `a: Nat, b: Nat, h: a <= b |- b <= a`",
             Kernel::Elsewhere,
         ),
         row(

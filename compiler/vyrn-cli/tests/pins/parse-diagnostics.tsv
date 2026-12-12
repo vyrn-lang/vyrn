@@ -1067,6 +1067,7 @@ compiler/vyrn-cli/tests/refusals/r21_drop_a_borrow.vyrn	0	cbf29ce484222325	20	19
 compiler/vyrn-cli/tests/refusals/r226_an_open_goal_names_its_hypotheses_as_written.vyrn	0	cbf29ce484222325	20	19	6793f45f6dced073
 compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn	0	cbf29ce484222325	20	20	8d0c97af22b5a615
 compiler/vyrn-cli/tests/refusals/r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn	0	cbf29ce484222325	20	19	78045f66be910ead
+compiler/vyrn-cli/tests/refusals/r229_omega_refuses_an_order_with_no_linear_proof.vyrn	0	cbf29ce484222325	20	19	33b47fbca1d76c02
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	2fa9dd9914a299e6
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
@@ -1516,7 +1517,7 @@ examples/lib/renamed_helper_a.vyrn	0	cbf29ce484222325	20	18	34106706565140be
 examples/lib/renamed_helper_b.vyrn	0	cbf29ce484222325	20	18	0d291f336fd2d488
 examples/lib/serve.vyrn	0	cbf29ce484222325	20	19	1e4498d612861376
 examples/lib/shapes.vyrn	0	cbf29ce484222325	20	19	a5cf3ac06cf39c6f
-examples/linear.vyrn	0	cbf29ce484222325	20	16	f2653b74c6910766
+examples/linear.vyrn	0	cbf29ce484222325	20	19	ca22115af1363028
 examples/linkedlist.vyrn	0	cbf29ce484222325	20	18	938c8031fcc52931
 examples/listdir.vyrn	0	cbf29ce484222325	20	18	a0ee5d9dd39482a4
 examples/listing/client/boot.vyrn	0	cbf29ce484222325	20	19	e020ac622fd9a7da
