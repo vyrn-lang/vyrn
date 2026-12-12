@@ -1315,6 +1315,8 @@ examples/spectralnorm.vyrn	multiplyAtv	yes	no, `v` is Array<Float64>, and WGSL h
 examples/spectralnorm.vyrn	filled	yes	no, its effect set is alloc
 examples/spectralnorm.vyrn	spectralNorm	yes	no, its effect set is alloc
 examples/spectralnorm.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/squarefits.vyrn	square	no, it keeps a where clause check	no, it is not trap-free
+examples/squarefits.vyrn	main	no, it calls `square`, which is not trap-free	no, its effect set is alloc, write-output
 examples/statemod.vyrn	main	yes	no, its effect set is write-output, module-state
 examples/statemod/left.vyrn	bumpFromLeft	yes	no, its effect set is module-state
 examples/statemod/right.vyrn	bumpFromRight	yes	no, its effect set is module-state
