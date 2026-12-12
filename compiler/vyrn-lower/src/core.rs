@@ -6714,7 +6714,8 @@ impl<'a> Builder<'a> {
     /// one, `@copy` otherwise.
     fn copy_rhs(&mut self, v: Val, e: &Expr) -> Result<Rhs, Gap> {
         self.frame.pending_copy = true;
-        let copied = (self.copied(e)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)));
+        let copied =
+            (self.answered(Role::Copy, e)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)));
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
             None => ("@copy".to_string(), Callee::Reserved, Vec::new()),
@@ -8290,12 +8291,13 @@ impl<'a> Builder<'a> {
         ) {
             return Ok(Rhs::Prim(Op::Conv(to), vec![v.clone()], ret));
         }
-        // A method is a call after dispatch, and so is `x.copy()` of a type
-        // with `impl Copy`.
-        let dispatched = match (kind, args.first()) {
-            (Callee::Method, _) => method,
-            (Callee::Reserved, Some(r)) if name == "@copy" => {
-                (self.copied(r)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)))
+        // A method is a call after dispatch, and so is a role's row on a type
+        // that declares the role: `x.copy()` of a type with `impl Copy`.
+        let role = vyrn_frontend::prelude::row_role(name);
+        let dispatched = match (kind, args.first(), role) {
+            (Callee::Method, ..) => method,
+            (Callee::Reserved, Some(r), Some(role)) => {
+                (self.answered(role, r)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)))
             }
             _ => None,
         };
@@ -8392,12 +8394,15 @@ impl<'a> Builder<'a> {
             .is_ok_and(|t| renders(&resolved(&t, decls)))
     }
 
-    /// The `impl Copy` function `x.copy()` calls on `recv`'s type, and its
-    /// type arguments.
-    fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, Bound)>)> {
-        let rty = self.ty_of(recv).ok()?;
+    /// The member of `role` that `recv`'s type declares an impl of, and its
+    /// type arguments: the `impl Copy` function `x.copy()` calls.
+    fn answered(&self, role: Role, recv: &Expr) -> Option<(String, Vec<(String, Bound)>)> {
         let impls = &self.program.impls;
-        let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
+        if !impls.any_of(role.name()) {
+            return None;
+        }
+        let rty = self.ty_of(recv).ok()?;
+        let f = impls.method(role.name(), &rty, role.member(0))?;
         let solved = self.impl_args(&f, [Some(rty)], None)?;
         Some((f, solved))
     }

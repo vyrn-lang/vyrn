@@ -269,8 +269,9 @@ type CodeRun = {
 // `x[k]` reads (`Index`) and stores through (`IndexStore`), what `for`
 // visits (`Iterate`), what `x.length` reads (`Length`), what `==`
 // (`Eq`), `<` (`Ord`), `+` (`Add`) and `*` (`Mul`) call on a user type,
-// that the arithmetic operators apply (`Num`), and what an integer literal
-// builds in the logic (`FromNat`, over std/logic's `Nat`). An impl of one
+// that the arithmetic operators apply (`Num`), what an integer literal
+// builds in the logic (`FromNat`, over std/logic's `Nat`), and which keys a
+// container holds (`Contains`), which a key type `Key<m>` reads. An impl of one
 // is checked as any impl is, against the declaration here or the program's
 // own of that name. The compiler reads each by its place in this section
 // (`prelude::Role`), so the order is fixed.
@@ -374,4 +375,9 @@ protocol Bytes {
 
 protocol FromNat {
     fn fromNat(n: Nat) -> Self
+}
+
+protocol Contains {
+    type Key
+    fn has(self, k: Key) -> Bool
 }

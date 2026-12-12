@@ -286,13 +286,14 @@ pub enum Role {
     FromString,
     Bytes,
     FromNat,
+    Contains,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
-/// fact, an operator, a literal. `MustUse`, `Scoped` and `Num` have no
-/// members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 15] = [
+/// fact, an operator, a literal, a key probe. `MustUse`, `Scoped` and `Num`
+/// have no members, and a program reaches `Bytes`'s members by name.
+const UNSPELLED: [Role; 16] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -308,6 +309,7 @@ const UNSPELLED: [Role; 15] = [
     Role::Mul,
     Role::FromString,
     Role::FromNat,
+    Role::Contains,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`].
@@ -940,7 +942,10 @@ fn table() -> Vec<Builtin> {
                 &[],
             )),
         b("@toArray").takes(&[1], takes_none),
-        b("@has"),
+        b("@has")
+            .on(&[Map])
+            .spec(Spec::Finds)
+            .hover("m.has(k) -> Bool \u{2014} whether the map holds an entry for `k`; `Contains`'s member"),
         // Shrinks the map in place, as `@pop` does an array.
         b("@remove")
             .sig(row(
@@ -1416,16 +1421,28 @@ pub fn methods() -> impl Iterator<Item = &'static Function> {
 }
 
 /// The declaration in its home of the builtin method whose calls are the row
-/// `internal` (`@has` is `Map.has`): the callee a checker and a judgment
-/// read, as they read a declared function. `None` for a row no home
-/// declares, or that two homes declare.
+/// `internal` (`@remove` is `Map.remove`), or of a role's row the member of
+/// the one impl of the role std/builtins declares (`@has` is `Contains.has`
+/// on `Map`): the callee a checker and a judgment read, as they read a
+/// declared function. `None` for a row no home declares, or that two homes
+/// or two impls declare.
 pub fn method_decl(internal: &str) -> Option<&'static Function> {
     let mut rows = METHODS.iter().filter(|m| m.internal() == internal);
-    let (Some(m), None) = (rows.next(), rows.next()) else {
-        return None;
-    };
-    let name = crate::ast::owned_name(m.owner, m.name);
-    methods().find(|f| f.name == name)
+    match (rows.next(), rows.next()) {
+        (Some(m), None) => {
+            let name = crate::ast::owned_name(m.owner, m.name);
+            methods().find(|f| f.name == name)
+        }
+        (None, _) => {
+            let role = row_role(internal)?;
+            let mut impls = BUILT_IN.iter().filter(|(p, _)| *p == role.name());
+            let (Some((_, key)), None) = (impls.next(), impls.next()) else {
+                return None;
+            };
+            built_in_member(role.name(), key, role.member(0))
+        }
+        _ => None,
+    }
 }
 
 /// The impls of std/builtins, parsed once from the copy the compiler embeds.
@@ -1685,8 +1702,13 @@ pub fn method_surface(internal: &str) -> &str {
         .iter()
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
-    let member = ROLE_ROWS.iter().find(|(_, row)| *row == internal);
-    (declared.or_else(|| member.map(|(role, _)| role.member(0)))).unwrap_or(internal)
+    (declared.or_else(|| row_role(internal).map(|role| role.member(0)))).unwrap_or(internal)
+}
+
+/// The role whose member the row `internal` answers for a type with no impl
+/// of its own: `@copy` answers `Copy`'s.
+pub fn row_role(internal: &str) -> Option<Role> {
+    (ROLE_ROWS.iter().find(|(_, row)| *row == internal)).map(|&(role, _)| role)
 }
 
 /// The row that answers a prelude protocol's member for a type with no impl
@@ -1694,10 +1716,11 @@ pub fn method_surface(internal: &str) -> &str {
 /// copies it structurally and `xs.at(i)` on an array reads the element. The
 /// parser writes the member's call as the row's unless the module answers to
 /// the spelling.
-const ROLE_ROWS: [(Role, &str); 3] = [
+const ROLE_ROWS: [(Role, &str); 4] = [
     (Role::Show, "@str"),
     (Role::Copy, "@copy"),
     (Role::Index, crate::project::AT),
+    (Role::Contains, "@has"),
 ];
 
 /// Every builtin's contract, in the table's order.
@@ -2341,7 +2364,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_seventeen_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_twenty_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2398,7 +2421,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Mul",
                 "FromString",
                 "Bytes",
-                "FromNat"
+                "FromNat",
+                "Contains"
             ]
         );
         let p = prelude();
@@ -2482,7 +2506,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Num, Add, Mul, FromString, Bytes, FromNat,
+            Length, Eq, Ord, Num, Add, Mul, FromString, Bytes, FromNat, Contains,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

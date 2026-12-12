@@ -2537,6 +2537,20 @@ impl<'a> Checker<'a> {
         (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
     }
 
+    /// The impl member that answers the row `name` for a receiver of type
+    /// `t` whose type declares an impl of the row's role
+    /// ([`crate::prelude::row_role`]): `x.copy()` calls the type's `impl
+    /// Copy`. `None` where the type declares none.
+    fn declared_role(&self, name: &str, t: &Type) -> Option<String> {
+        let role = crate::prelude::row_role(name)?;
+        if crate::types::built_in_key(t).is_some() || !self.impls.any_of(role.name()) {
+            return None;
+        }
+        let key = crate::types::type_key(t)?;
+        (self.implements(role.name(), &key))
+            .then(|| crate::types::impl_method_name(role.name(), &key, role.member(0)))
+    }
+
     /// Refuses a structural copy of `t`: a type with a release inside (a field
     /// copy would run it twice) and a self-referring type, whose copy never
     /// bottoms out (the backends overflowed the stack).
@@ -6871,23 +6885,16 @@ impl<'a> Checker<'a> {
             }
             // A declared `impl Copy` answers first and overrides every refusal
             // below.
-            if let Some(key) = crate::types::type_key(&t) {
-                if self.implements(Role::Copy.name(), &key) {
-                    let mangled = crate::types::impl_method_name(
-                        Role::Copy.name(),
-                        &key,
-                        Role::Copy.member(0),
-                    );
-                    return self.call_declared(
-                        &mangled,
-                        (args, false),
-                        &[],
-                        line,
-                        scope,
-                        expected,
-                        fn_ret,
-                    );
-                }
+            if let Some(callee) = self.declared_role(name, &t) {
+                return self.call_declared(
+                    &callee,
+                    (args, false),
+                    &[],
+                    line,
+                    scope,
+                    expected,
+                    fn_ret,
+                );
             }
             self.structural_copy(&t, line)?;
             return Ok(t);
@@ -6902,6 +6909,17 @@ impl<'a> Checker<'a> {
         if name == "@has" || name == "@remove" {
             let op = &name[1..];
             let mt = self.expr(&args[0], scope, None, fn_ret)?;
+            if let Some(callee) = self.declared_role(name, &mt) {
+                return self.call_declared(
+                    &callee,
+                    (args, false),
+                    &[],
+                    line,
+                    scope,
+                    expected,
+                    fn_ret,
+                );
+            }
             let key_ty = match self.base(&mt) {
                 ref map_ty if let Some((k, _)) = map_ty.map_of() => k.clone(),
                 Type::Err => return Ok(Type::Err),

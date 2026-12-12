@@ -11,9 +11,6 @@ export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int
 // The map builtins. The machine supplies each body; a module that imports
 // this one skips the blocks unread.
 impl<K, V> Map<K, V> {
-    /// Whether the map holds an entry for `k`.
-    intrinsic fn has(self, k: K) -> Bool
-
     /// Removes the entry for `k`, keeping the order of the rest, and returns
     /// whether it was present. Afterwards the map holds no `k`, and holds
     /// every other key exactly where it held it before.
