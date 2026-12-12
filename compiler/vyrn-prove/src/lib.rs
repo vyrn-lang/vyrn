@@ -849,13 +849,19 @@ impl Prover<'_> {
         let unfolded = self.s.store().apps(value, &args);
         let r = self.s.whnf_core(unfolded);
         let r = self.kernel(g, r)?;
+        let r = self.fold(value, head, &args, r);
+        // The unfolding is stuck where a recursor heads it, the call itself
+        // included once folded back.
         let st = self.s.store();
         let stuck = (st.head_const(r)).is_some_and(|(n, _)| {
             matches!(self.s.env().get(n).map(|k| &k.kind), Some(Kind::Rec(_)))
         });
-        if stuck || r == unfolded {
-            return Ok(None);
-        }
+        Ok((!stuck && r != unfolded && r != c).then_some(r))
+    }
+
+    /// `r`, an unfolding of `head` applied to `args` whose definition is
+    /// `value`, with each recursive call left in it folded back to `head`.
+    fn fold(&mut self, value: ExprId, head: ExprId, args: &[ExprId], r: ExprId) -> ExprId {
         let st = self.s.store();
         let mut lams = 0;
         let mut body = value;
@@ -863,28 +869,47 @@ impl Prover<'_> {
             body = b;
             lams += 1;
         }
+        // The recursor's major premise and the generalized parameters after
+        // it are bound variables; each recursive call left in `r` is the
+        // recursor up to its minors applied to them.
         let (rec, rargs) = st.spine(body);
         let rec_head = st.head_const(rec).map(|h| h.0);
-        let by_recursor = rec_head
-            .is_some_and(|n| matches!(self.s.env().get(n).map(|k| &k.kind), Some(Kind::Rec(_))));
-        let st = self.s.store();
-        let (Some((&last, fixed)), true) = (rargs.split_last(), by_recursor) else {
-            return Ok(Some(r));
-        };
-        let Expr::BVar(k) = st.node(last) else {
-            return Ok(Some(r));
-        };
-        let j = lams - 1 - k as usize;
-        let rhead = st.apps(rec, fixed);
-        let rhead = st.instantiate(rhead, &args[..lams]);
-        Ok(Some(st.replace(r, &mut |s, y, _| match s.node(y) {
-            Expr::App(h, z) if h == rhead => {
-                let mut call = args.clone();
-                call[j] = z;
-                Some(s.apps(head, &call))
+        let major = rec_head.and_then(|n| match self.s.env().get(n).map(|k| &k.kind) {
+            Some(Kind::Rec(i)) => {
+                Some((i.num_params + i.num_motives + i.num_minors + i.num_indices) as usize)
             }
             _ => None,
-        })))
+        });
+        let st = self.s.store();
+        let Some((fixed, rest)) = major.and_then(|m| rargs.split_at_checked(m)) else {
+            return r;
+        };
+        let js: Option<Vec<usize>> = (rest.iter())
+            .map(|&x| match st.node(x) {
+                Expr::BVar(k) => Some(lams - 1 - k as usize),
+                _ => None,
+            })
+            .collect();
+        let (Some(js), false) = (js, rest.is_empty()) else {
+            return r;
+        };
+        let rhead = st.apps(rec, fixed);
+        let rhead = st.instantiate(rhead, &args[..lams]);
+        let pre = st.spine(rhead);
+        st.replace(r, &mut |s, y, _| {
+            let (h, ys) = s.spine(y);
+            let (true, Some(zs)) = (h == pre.0 && ys.starts_with(&pre.1), ys.get(pre.1.len()..))
+            else {
+                return None;
+            };
+            (zs.len() == js.len()).then(|| {
+                let mut call = args.to_vec();
+                for (&j, &z) in js.iter().zip(zs) {
+                    call[j] = z;
+                }
+                s.apps(head, &call)
+            })
+        })
     }
 
     fn ring(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {

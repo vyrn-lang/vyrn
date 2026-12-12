@@ -1,0 +1,19 @@
+// A logic function recurses only through a `match` on a parameter that is
+// its whole body.
+import { Nat } from "std/logic"
+
+fn again(a: Nat) -> Nat {
+    let b = a
+    return match b {
+        Zero => 0,
+        Succ(n) => again(n),
+    }
+}
+
+theorem wrong(a: Nat) where again(a) == 0 {
+    simp(again)
+}
+
+fn main() -> Int64 {
+    return 0
+}

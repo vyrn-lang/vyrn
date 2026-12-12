@@ -1363,6 +1363,7 @@ examples/strpredbytes.vyrn	preds	yes	no, its effect set is alloc
 examples/strpredbytes.vyrn	sl	yes	no, its effect set is alloc
 examples/strpredbytes.vyrn	bl	yes	no, its effect set is alloc
 examples/strpredbytes.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/structural.vyrn	main	yes	yes, emulated Int64
 examples/sugarnames.vyrn	at	yes	yes, emulated Int64
 examples/sugarnames.vyrn	toString	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/sugarnames.vyrn	main	yes	no, its effect set is alloc, write-output

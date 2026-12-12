@@ -975,6 +975,18 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r233_a_logic_function_recurses_on_a_field_of_its_matched_parameter.vyrn",
+            "a logic function recurses on a field of the parameter its whole-body match reads",
+            "theorem `wrong` is not proved: `swap` recurses on no field of its matched parameter",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r234_a_logic_function_recurses_only_in_its_whole_body_match.vyrn",
+            "a logic function recurses only through the match that is its whole body",
+            "theorem `wrong` is not proved: `again` calls itself outside a `match` on a parameter that is its whole body",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
             "decide closes only a proposition the kernel evaluates to true",
             "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",

@@ -1072,6 +1072,8 @@ compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20
 compiler/vyrn-cli/tests/refusals/r230_cases_reads_only_the_theorems_parameters.vyrn	0	cbf29ce484222325	20	18	e7da53b62643f30d
 compiler/vyrn-cli/tests/refusals/r231_a_logic_body_reads_only_let_if_and_return.vyrn	0	cbf29ce484222325	20	17	8d2248b11f1241b2
 compiler/vyrn-cli/tests/refusals/r232_a_logic_body_binds_each_name_once.vyrn	0	cbf29ce484222325	20	17	dae2c3fbcfc5e227
+compiler/vyrn-cli/tests/refusals/r233_a_logic_function_recurses_on_a_field_of_its_matched_parameter.vyrn	0	cbf29ce484222325	20	19	8d0db7e8b27c2125
+compiler/vyrn-cli/tests/refusals/r234_a_logic_function_recurses_only_in_its_whole_body_match.vyrn	0	cbf29ce484222325	20	18	5be697c6043eda11
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
 compiler/vyrn-cli/tests/refusals/r25_consume_inside_a_loop.vyrn	0	cbf29ce484222325	20	13	4ace628b68fd5aa2
@@ -1664,6 +1666,7 @@ examples/streamunfold.vyrn	0	cbf29ce484222325	20	17	470c7d2fc3fba6af
 examples/stringops.vyrn	0	cbf29ce484222325	20	14	d7a243cdc047b5a9
 examples/strings.vyrn	0	cbf29ce484222325	20	18	dc52b7cb7f525d60
 examples/strpredbytes.vyrn	0	cbf29ce484222325	20	19	d509375567f081f4
+examples/structural.vyrn	0	cbf29ce484222325	20	19	294df19635dfa4bf
 examples/sugarnames.vyrn	0	cbf29ce484222325	20	17	635fe6aeac69cf76
 examples/syntaxcalc.vyrn	0	cbf29ce484222325	20	17	1b0c26670ce4dafc
 examples/syntaxisland.vyrn	0	cbf29ce484222325	20	17	b21126f052353b4b

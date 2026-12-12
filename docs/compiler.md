@@ -565,6 +565,16 @@ tactic matches a cited theorem's conclusion with the goal, and the
 elaborator matches a callee's parameter types with its arguments' types,
 then its result type with the expected one.
 
+A logic function's `match` is the recursor of its scrutinee's type, and in
+each arm the scrutinee is the arm's pattern. A `match` on a parameter that
+is the function's whole body is its structural recursion, built as Lean's
+equation compiler builds it: a parameter that some recursive call changes
+is generalized in the motive, and a call on a field of the matched
+constructor is the field's induction hypothesis applied to the changed
+arguments. `simp` folds such a call back to the function, matching the
+recursor up to its minor premises. Any other `match` splits without
+recursing, and a call of a function from its own elaboration is refused.
+
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
 `Stmt.run` in std/logic. The fragment is every body whose names are `Int64`
