@@ -12,7 +12,8 @@
 //! export (`prove.ndjson`), and an impl member over it is the export's
 //! definition of the same name: the kernel decides that the Vyrn body is
 //! definitionally that definition, so the export's theorems about it hold.
-//! A literal `n` at type `T` is `T.ofNat n`.
+//! A literal `n` at type `T` is `T.ofNat n`, and an order operator on `T`
+//! is the export's relation `T.lt` or `T.le` ([`order`]).
 
 use std::collections::HashMap;
 
@@ -42,6 +43,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         types: HashMap::new(),
         lctx: Vec::new(),
         fresh: 0,
+        open: Vec::new(),
     };
     (program.theorems.iter())
         .filter_map(|t| {
@@ -93,6 +95,21 @@ fn connective(op: BinOp) -> Option<&'static str> {
     }
 }
 
+/// The export's relation an order operator on a logic type `T` names,
+/// `T.lt` or `T.le`, and whether it takes the operands swapped. It reads
+/// the operator's call of `Ord` (`operator_role`): a negated `less(x, y)`
+/// is `y <= x`. The elaborator and the printer read this one table.
+fn order(op: BinOp) -> Option<(&'static str, bool)> {
+    match vyrn_frontend::prelude::operator_role(op)? {
+        (Role::Ord, swap, false) => Some(("lt", swap)),
+        (Role::Ord, swap, true) => Some(("le", !swap)),
+        _ => None,
+    }
+}
+
+/// The operators [`order`] answers.
+const ORDERS: [BinOp; 4] = [BinOp::Lt, BinOp::LtEq, BinOp::Gt, BinOp::GtEq];
+
 /// The connectives [`connective`] answers.
 const CONNECTIVES: [BinOp; 3] = [BinOp::And, BinOp::Or, BinOp::Implies];
 
@@ -111,6 +128,9 @@ struct Elab<'a> {
     lctx: Vec<ExprId>,
     /// The universe parameters made for the constants instantiated so far.
     fresh: u64,
+    /// The logic functions being elaborated, outermost first. A call of one
+    /// is a recursion outside its structural `match`.
+    open: Vec<String>,
 }
 
 /// A logic function's constant at its own universe parameters, one per type
@@ -132,12 +152,14 @@ struct Scope<'s> {
 }
 
 /// A structural recursion: the function's name, its parameters' names, the
-/// one it recurses on, and each field local of the matched constructor with
-/// its induction hypothesis.
+/// one it recurses on, those some recursive call changes, which the motive
+/// generalizes, and each field local of the matched constructor with its
+/// induction hypothesis.
 struct Rec {
     name: String,
     params: Vec<String>,
     on: usize,
+    general: Vec<usize>,
     ihs: Vec<(ExprId, ExprId)>,
 }
 
@@ -184,14 +206,13 @@ impl<'a> Elab<'a> {
             scope.locals.push((p.name.as_str().to_string(), x));
             xs.push(x);
         }
-        let prop = self.env.store.sort(self.env.store.zero());
-        let claim = self.expr(&t.claim, Some(prop), &scope)?;
+        let claim = self.prop(&t.claim, &scope)?;
         let ty = self.s().bind(true, &xs, claim);
         let names = (t.type_params.iter().map(|tp| tp.name.clone()))
             .chain(t.params.iter().map(|p| p.name.as_str().to_string()));
         let mut script = vec![vyrn_prove::Tactic::Intro(names.collect())];
         for tac in &t.tactics {
-            script.push(self.tactic(tac)?);
+            script.push(self.tactic(tac, &scope)?);
         }
         let value = vyrn_prove::prove(&mut self.env, ty, &script).map_err(Fail::Open)?;
         let name = self.env.store.name(t.name.as_str());
@@ -291,6 +312,12 @@ impl<'a> Elab<'a> {
             vyrn_logic::NamePart::Str(p, s) => (*p, s.to_string()),
             _ => return Expr::var(format!("({})", st.show(e)), 0),
         };
+        let unswapped = (ORDERS.into_iter())
+            .find(|op| order(*op).is_some_and(|(rel, swap)| rel == last && !swap));
+        if let (true, Some(op), [a, b]) = (self.types.contains_key(&prefix), unswapped, &args[..]) {
+            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+            return binary(op, a, b);
+        }
         let shown = |args: &[ExprId]| -> Vec<Expr> {
             args.iter().map(|a| self.unelab(*a, names)).collect()
         };
@@ -345,7 +372,7 @@ impl<'a> Elab<'a> {
         }
     }
 
-    fn tactic(&mut self, t: &ast::Tactic) -> Res<vyrn_prove::Tactic> {
+    fn tactic(&mut self, t: &ast::Tactic, scope: &Scope) -> Res<vyrn_prove::Tactic> {
         use vyrn_prove::Tactic as T;
         Ok(match t {
             ast::Tactic::Intro(xs) => T::Intro(xs.clone()),
@@ -357,12 +384,16 @@ impl<'a> Elab<'a> {
             ast::Tactic::Rfl => T::Rfl,
             ast::Tactic::Omega => T::Omega,
             ast::Tactic::Decide => T::Decide,
-            ast::Tactic::Induction(x, arms) => T::Induction(x.clone(), self.arms(arms)?),
-            ast::Tactic::Cases(x, arms) => T::Cases(x.clone(), self.arms(arms)?),
+            ast::Tactic::Induction(x, arms) => T::Induction(x.clone(), self.arms(arms, scope)?),
+            ast::Tactic::Cases(Expr::Var { name, .. }, arms) => T::Cases(
+                vyrn_prove::Term::Name(name.clone()),
+                self.arms(arms, scope)?,
+            ),
+            ast::Tactic::Cases(e, arms) => T::Cases(self.open(e, scope)?, self.arms(arms, scope)?),
         })
     }
 
-    fn arms(&mut self, arms: &[ast::TacticArm]) -> Res<Vec<vyrn_prove::Case>> {
+    fn arms(&mut self, arms: &[ast::TacticArm], scope: &Scope) -> Res<Vec<vyrn_prove::Case>> {
         (arms.iter())
             .map(|a| {
                 Ok(vyrn_prove::Case {
@@ -371,11 +402,53 @@ impl<'a> Elab<'a> {
                     tactics: a
                         .tactics
                         .iter()
-                        .map(|t| self.tactic(t))
+                        .map(|t| self.tactic(t, scope))
                         .collect::<Res<_>>()?,
                 })
             })
             .collect()
+    }
+
+    /// The proposition `e` as a closed function of the theorem's parameters
+    /// it reads, which the prover applies to the hypotheses of their names.
+    /// A name an arm binds has no type here, so `e` reads parameters only.
+    fn open(&mut self, e: &Expr, scope: &Scope) -> Res<vyrn_prove::Term> {
+        let mut free = Vec::new();
+        walk(e, &mut |e| match e {
+            Expr::Var { name, .. } | Expr::Call { name, .. } => free.push(name.clone()),
+            _ => {}
+        });
+        let params = scope.types.iter().chain(&scope.locals);
+        let known = |n: &String| params.clone().any(|(p, _)| p == n);
+        if let Some(n) = free.iter().find(|n| !known(n) && !self.names_logic(n)) {
+            return Err(format!(
+                "`cases` reads only the theorem's parameters, and `{n}` is none"
+            ));
+        }
+        let p = self.prop(e, scope)?;
+        let (mut xs, mut names) = (Vec::new(), Vec::new());
+        for (n, x) in scope.types.iter().chain(&scope.locals) {
+            let mut found = false;
+            self.env.store.replace(p, &mut |s, y, _| {
+                found |= y == *x;
+                (found || !s.has_fvar(y)).then_some(y)
+            });
+            if found {
+                xs.push(*x);
+                names.push(n.clone());
+            }
+        }
+        let f = self.s().bind(false, &xs, p);
+        Ok(vyrn_prove::Term::Open(f, names))
+    }
+
+    /// Whether `n` names a logic function, a theorem or a constructor.
+    fn names_logic(&self, n: &str) -> bool {
+        self.function(n).is_some()
+            || (self.program.theorems.iter())
+                .any(|t| self.program.spellings.written(t.name.as_str()) == n)
+            || (self.program.type_decls.iter())
+                .any(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == n)))
     }
 
     /// A tactic's argument: a hypothesis by its name, or a logic function,
@@ -421,6 +494,10 @@ impl<'a> Elab<'a> {
     /// type's inductive applied to its arguments.
     fn ty(&mut self, t: &Type, scope: &Scope) -> Res<ExprId> {
         let (k, args): (&str, &[ast::Arg]) = match t {
+            Type::Bool => {
+                let b = self.env.store.name("Bool");
+                return Ok(self.env.store.cnst(b, &[]));
+            }
             Type::Named(k) | Type::Param(k) => (k, &[]),
             Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
             _ => return Err(format!("`{t}` has no meaning in the logic")),
@@ -474,10 +551,12 @@ impl<'a> Elab<'a> {
             return Ok(*sig);
         }
         let shown = f.name.as_str();
-        let body = match f.body.written().map(|b| &b.stmts[..]) {
-            Some([Stmt::Return { value: Some(e), .. }]) => e,
-            _ => return Err(format!("`{shown}`'s body is no single `return`")),
-        };
+        if self.open.iter().any(|n| n == shown) {
+            return Err(format!(
+                "`{shown}` calls itself outside a `match` on a parameter that is its whole body"
+            ));
+        }
+        let stmts = f.body.written().map(|b| &b.stmts[..]).unwrap_or_default();
         let mut scope = Scope::default();
         let (levels, mut xs) = self.open_types(&f.type_params, &mut scope);
         for p in &f.params {
@@ -487,7 +566,18 @@ impl<'a> Elab<'a> {
             xs.push(x);
         }
         let ret = self.ty(&f.ret, &scope)?;
-        let value = self.body(f, body, ret, &scope)?;
+        self.open.push(shown.to_string());
+        let value = match stmts {
+            [Stmt::Return {
+                value: Some(Expr::Match {
+                    scrutinee, arms, ..
+                }),
+                ..
+            }] => self.matched(f, scrutinee, arms, ret, &scope, true),
+            _ => self.block(f, stmts, ret, &scope),
+        };
+        self.open.pop();
+        let value = value?;
         let mut s = self.s();
         let value = s.bind(false, &xs, value);
         let ty = s.bind(true, &xs, ret);
@@ -542,22 +632,63 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// The body `e` of `f`, of type `ret`: a `match` on a parameter is the
-    /// recursor of its type; anything else is an expression.
+    /// The value `e` of a statement or an arm of `f`, of type `ret`: a
+    /// `match` splits on a local without recursing ([`Self::matched`]);
+    /// anything else is an expression.
     fn body(&mut self, f: &Function, e: &Expr, ret: ExprId, scope: &Scope) -> Res<ExprId> {
-        let Expr::Match {
-            scrutinee, arms, ..
-        } = e
-        else {
-            return self.expr(e, Some(ret), scope);
+        match e {
+            Expr::Match {
+                scrutinee, arms, ..
+            } => self.matched(f, scrutinee, arms, ret, scope, false),
+            _ => self.expr(e, Some(ret), scope),
+        }
+    }
+
+    /// `match x { arms }` of type `ret`, `x` a local: the recursor of its
+    /// type. If `recursive`, the `match` is `f`'s whole body, `x` is one of
+    /// its parameters, and the recursor is `f`'s structural recursion as
+    /// Lean's equation compiler builds it: each parameter some recursive
+    /// call changes is generalized in the motive, and a call on a field of
+    /// `x` is that field's induction hypothesis applied to the changed
+    /// arguments.
+    fn matched(
+        &mut self,
+        f: &Function,
+        scrutinee: &Expr,
+        arms: &[ast::MatchArm],
+        ret: ExprId,
+        scope: &Scope,
+        recursive: bool,
+    ) -> Res<ExprId> {
+        let Expr::Var { name: x, .. } = scrutinee else {
+            return Err("a `match` in the logic is on a local".into());
         };
-        let Expr::Var { name: x, .. } = &**scrutinee else {
-            return Err("a `match` in the logic is on a parameter".into());
+        let major = (scope.locals.iter().rev())
+            .find(|(n, _)| n == x)
+            .map(|p| p.1)
+            .ok_or_else(|| format!("`{x}` is no local of `{}`", f.name.as_str()))?;
+        let names: Vec<String> = (f.params.iter())
+            .map(|p| p.name.as_str().to_string())
+            .collect();
+        let on = (names.iter().position(|p| p == x)).filter(|_| recursive);
+        let mut changed = vec![false; names.len()];
+        for e in arms.iter().filter_map(|a| a.body.as_expr()) {
+            walk(e, &mut |e| match e {
+                Expr::Call { name, args, .. } if name == f.name.as_str() => {
+                    for (i, (a, p)) in args.iter().zip(&names).enumerate() {
+                        changed[i] |= !matches!(a, Expr::Var { name, .. } if name == p);
+                    }
+                }
+                _ => {}
+            });
+        }
+        let general: Vec<usize> = match on {
+            Some(on) => (0..names.len())
+                .filter(|&i| i != on && changed[i])
+                .collect(),
+            None => Vec::new(),
         };
-        let on = (f.params.iter())
-            .position(|p| p.name.as_str() == x)
-            .ok_or_else(|| format!("`{x}` is no parameter of `{}`", f.name.as_str()))?;
-        let major = scope.locals[on].1;
+        let gen: Vec<ExprId> = general.iter().map(|&i| scope.locals[i].1).collect();
         let ind_ty = self.s().local_type(major);
         let (head, params) = self.env.store.spine(ind_ty);
         let (ind, ils) =
@@ -567,10 +698,11 @@ impl<'a> Elab<'a> {
         };
         let ctors = ctors.to_vec();
         let ils = self.env.store.levels(ils).to_vec();
-        let level = self.sort_level(ret)?;
+        let target = self.s().bind(true, &gen, ret);
+        let level = self.sort_level(target)?;
         let rec = self.env.store.name_str(ind, "rec");
         let rec = self.env.store.cnst(rec, &[&[level][..], &ils].concat());
-        let motive = self.env.store.lam(ind_ty, ret);
+        let motive = self.env.store.lam(ind_ty, target);
         let mut minors = Vec::new();
         for k in ctors {
             let short = self.short(k);
@@ -594,6 +726,7 @@ impl<'a> Elab<'a> {
                 };
                 ctor_ty = self.env.store.instantiate(body, &[*p]);
             }
+            let r: Rec;
             let mut fields = Vec::new();
             let mut inner = scope.clone();
             for b in binders {
@@ -606,6 +739,12 @@ impl<'a> Elab<'a> {
                 inner.locals.push((b.name.clone(), x));
                 fields.push(x);
             }
+            // In the arm the matched local is its pattern, as Lean's match
+            // generalizes its discriminant: a minor premise that read the
+            // local itself would differ at each step of the recursion.
+            let pattern = self.env.store.apps(ctor, &params);
+            let pattern = self.env.store.apps(pattern, &fields);
+            inner.locals.push((x.clone(), pattern));
             let mut ihs = Vec::new();
             for &x in &fields {
                 let t = self.s().local_type(x);
@@ -616,22 +755,27 @@ impl<'a> Elab<'a> {
                     ihs.push((x, ih));
                 }
             }
-            let r = Rec {
-                name: f.name.as_str().to_string(),
-                params: f
-                    .params
-                    .iter()
-                    .map(|p| p.name.as_str().to_string())
-                    .collect(),
-                on,
-                ihs: ihs.clone(),
-            };
-            inner.rec = Some(&r);
-            let v = self.expr(arm_body, Some(ret), &inner)?;
-            let bound: Vec<ExprId> = fields
-                .iter()
-                .copied()
+            let mut ys = Vec::new();
+            for &i in &general {
+                let t = self.s().local_type(scope.locals[i].1);
+                let y = self.local(t);
+                inner.locals.push((names[i].clone(), y));
+                ys.push(y);
+            }
+            if let Some(on) = on {
+                r = Rec {
+                    name: f.name.as_str().to_string(),
+                    params: names.clone(),
+                    on,
+                    general: general.clone(),
+                    ihs: ihs.clone(),
+                };
+                inner.rec = Some(&r);
+            }
+            let v = self.body(f, arm_body, ret, &inner)?;
+            let bound: Vec<ExprId> = (fields.iter().copied())
                 .chain(ihs.iter().map(|p| p.1))
+                .chain(ys)
                 .collect();
             minors.push(self.s().bind(false, &bound, v));
         }
@@ -639,7 +783,85 @@ impl<'a> Elab<'a> {
         args.push(motive);
         args.extend(minors);
         args.push(major);
+        args.extend(gen);
         Ok(self.env.store.apps(rec, &args))
+    }
+
+    /// The value of `f`'s statements `stmts`, of type `ret`: `return e`
+    /// ends it, `let` puts its value in place of its name in the statements
+    /// after it, and `if` is the logic's `ite` on its condition's decision,
+    /// each branch followed by the statements after the `if`.
+    fn block(&mut self, f: &Function, stmts: &[Stmt], ret: ExprId, scope: &Scope) -> Res<ExprId> {
+        match stmts {
+            [Stmt::Return { value: Some(e), .. }, ..] => self.body(f, e, ret, scope),
+            [Stmt::If {
+                cond,
+                then_block,
+                else_block,
+                ..
+            }, rest @ ..] => {
+                let then: Vec<Stmt> = then_block.stmts.iter().chain(rest).cloned().collect();
+                let other = else_block.iter().flat_map(|b| &b.stmts);
+                let other: Vec<Stmt> = other.chain(rest).cloned().collect();
+                let x = self.block(f, &then, ret, scope)?;
+                let y = self.block(f, &other, ret, scope)?;
+                self.ite(cond, x, y, ret, scope)
+            }
+            [Stmt::Let {
+                name,
+                mutable: false,
+                ty,
+                value,
+                ..
+            }, rest @ ..] => {
+                let want = ty.as_ref().map(|t| self.ty(t, scope)).transpose()?;
+                let x = self.expr(value, want, scope)?;
+                let mut inner = scope.clone();
+                inner.locals.push((name.clone(), x));
+                self.block(f, rest, ret, &inner)
+            }
+            [Stmt::Let { name, line, .. }, ..] => Err(format!(
+                "`{}` binds `{name}` with `let mut` at line {line}, and the logic binds each name once",
+                f.name.as_str()
+            )),
+            [s, ..] => Err(format!(
+                "`{}`'s body holds a statement at line {} the logic has no meaning for: it reads `let`, `if` and `return`",
+                f.name.as_str(),
+                s.line()
+            )),
+            [] => Err(format!("`{}`'s body ends in no `return`", f.name.as_str())),
+        }
+    }
+
+    /// `if cond { x } else { y }` of type `ty`: `ite` on the condition and
+    /// its decision ([`vyrn_prove::decision`]).
+    fn ite(&mut self, cond: &Expr, x: ExprId, y: ExprId, ty: ExprId, scope: &Scope) -> Res<ExprId> {
+        let c = self.prop(cond, scope)?;
+        let inst = vyrn_prove::decision(&mut self.s(), c).ok_or_else(|| {
+            let shown = vyrn_frontend::core::check::spelled(cond);
+            format!("the condition `{shown}` has no decision in the logic")
+        })?;
+        let u = self.sort_level(ty)?;
+        let ite = self.env.store.name("ite");
+        let ite = self.env.store.cnst(ite, &[u]);
+        Ok(self.env.store.apps(ite, &[ty, c, inst, x, y]))
+    }
+
+    /// `e` as a proposition: a `Bool` value `b` is `b == true`.
+    fn prop(&mut self, e: &Expr, scope: &Scope) -> Res<ExprId> {
+        let prop = self.env.store.sort(self.env.store.zero());
+        let p = self.expr(e, Some(prop), scope)?;
+        let t = self.type_of(p)?;
+        let boolean = self.env.store.name("Bool");
+        if self.env.store.head_const(t).map(|h| h.0) != Some(boolean) {
+            return Ok(p);
+        }
+        let tt = self.env.store.name("Bool.true");
+        let tt = self.env.store.cnst(tt, &[]);
+        let one = self.env.store.succ(self.env.store.zero());
+        let eq = self.env.eq();
+        let eq = self.env.store.cnst(eq, &[one]);
+        Ok(self.env.store.apps(eq, &[t, p, tt]))
     }
 
     fn short(&self, n: Name) -> String {
@@ -679,6 +901,24 @@ impl<'a> Elab<'a> {
                 let lit = self.env.store.nat_lit((*n as u64).into());
                 Ok(self.env.store.app(of, lit))
             }
+            Expr::Bool(b, _) => {
+                let b = self
+                    .env
+                    .store
+                    .name(if *b { "Bool.true" } else { "Bool.false" });
+                Ok(self.env.store.cnst(b, &[]))
+            }
+            Expr::IfExpr {
+                cond,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            } => {
+                let x = self.expr(then_branch, want, scope)?;
+                let t = self.type_of(x)?;
+                let y = self.expr(other, Some(t), scope)?;
+                self.ite(cond, x, y, t, scope)
+            }
             Expr::Var { name, .. } => {
                 if let Some((_, x)) = scope.locals.iter().rev().find(|(n, _)| n == name) {
                     return Ok(*x);
@@ -715,11 +955,8 @@ impl<'a> Elab<'a> {
                     let t = self.type_of(r)?;
                     (self.expr(lhs, Some(t), scope)?, r)
                 } else {
-                    let l = self.expr(
-                        lhs,
-                        want.filter(|_| !matches!(op, BinOp::Eq | BinOp::NotEq)),
-                        scope,
-                    )?;
+                    let relation = matches!(op, BinOp::Eq | BinOp::NotEq) || order(*op).is_some();
+                    let l = self.expr(lhs, want.filter(|_| !relation), scope)?;
                     let t = self.type_of(l)?;
                     (l, self.expr(rhs, Some(t), scope)?)
                 };
@@ -734,6 +971,20 @@ impl<'a> Elab<'a> {
                             BinOp::Eq => eq,
                             _ => self.not(eq),
                         })
+                    }
+                    op if order(*op).is_some() => {
+                        let (rel, swap) = order(*op).expect("an operator of the table");
+                        let t = self.type_of(l)?;
+                        let (tn, _) =
+                            (self.env.store.head_const(t)).ok_or("an operand of no named type")?;
+                        let rel = self.env.store.name_str(tn, rel);
+                        if self.env.get(rel).is_none() {
+                            let shown = self.env.store.show_name(rel);
+                            return Err(format!("the logic's export has no `{shown}`"));
+                        }
+                        let rel = self.env.store.cnst(rel, &[]);
+                        let (x, y) = if swap { (r, l) } else { (l, r) };
+                        Ok(self.env.store.apps(rel, &[x, y]))
                     }
                     op if op_member(*op).is_some() => {
                         let (role, member) = op_member(*op).expect("an operator of the table");
@@ -782,17 +1033,21 @@ impl<'a> Elab<'a> {
     }
 
     /// The function being elaborated applied to `xs`: called on a field
-    /// with its other parameters unchanged, it is the field's induction
-    /// hypothesis.
-    fn ih(&self, r: &Rec, xs: &[ExprId], scope: &Scope) -> Res<ExprId> {
+    /// with its fixed parameters unchanged, it is the field's induction
+    /// hypothesis applied to the generalized arguments.
+    fn ih(&mut self, r: &Rec, xs: &[ExprId], scope: &Scope) -> Res<ExprId> {
         let own = |i: usize| {
-            (scope.locals.iter())
+            (scope.locals.iter().rev())
                 .find(|(n, _)| *n == r.params[i])
                 .map(|p| p.1)
         };
-        let fixed = (0..xs.len()).all(|i| i == r.on || own(i) == Some(xs[i]));
+        let fixed = xs.len() == r.params.len()
+            && (0..xs.len()).all(|i| i == r.on || r.general.contains(&i) || own(i) == Some(xs[i]));
         match (fixed, r.ihs.iter().find(|(x, _)| xs.get(r.on) == Some(x))) {
-            (true, Some((_, ih))) => Ok(*ih),
+            (true, Some(&(_, ih))) => {
+                let ys: Vec<ExprId> = r.general.iter().map(|&i| xs[i]).collect();
+                Ok(self.env.store.apps(ih, &ys))
+            }
             _ => Err(format!(
                 "`{}` recurses on no field of its matched parameter",
                 r.name
@@ -929,5 +1184,35 @@ impl<'a> Elab<'a> {
         let mut s = self.s();
         let t = s.infer(e).map_err(|e| format!("{e:?}"))?;
         s.whnf(t).map_err(|e| format!("{e:?}"))
+    }
+}
+
+/// Calls `visit` on `e` and on each expression inside it the logic reads.
+fn walk<'e>(e: &'e Expr, visit: &mut impl FnMut(&'e Expr)) {
+    visit(e);
+    match e {
+        Expr::Call { args, .. } => args.iter().for_each(|a| walk(a, visit)),
+        Expr::Binary { lhs, rhs, .. } => {
+            walk(lhs, visit);
+            walk(rhs, visit);
+        }
+        Expr::Unary { expr, .. } => walk(expr, visit),
+        Expr::IfExpr {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            walk(cond, visit);
+            walk(then_branch, visit);
+            else_branch.iter().for_each(|e| walk(e, visit));
+        }
+        Expr::Match {
+            scrutinee, arms, ..
+        } => {
+            walk(scrutinee, visit);
+            (arms.iter().filter_map(|a| a.body.as_expr())).for_each(|e| walk(e, visit));
+        }
+        _ => {}
     }
 }

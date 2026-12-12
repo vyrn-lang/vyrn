@@ -1,0 +1,17 @@
+// A loop has no meaning in the logic.
+import { Nat } from "std/logic"
+
+fn spin(a: Nat) -> Nat {
+    while true {
+        return a
+    }
+    return a
+}
+
+theorem wrong(a: Nat) where spin(a) == a {
+    simp(spin)
+}
+
+fn main() -> Int64 {
+    return 0
+}

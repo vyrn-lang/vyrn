@@ -677,7 +677,8 @@ pub enum Tactic {
     Omega,
     Decide,
     Induction(String, Vec<TacticArm>),
-    Cases(String, Vec<TacticArm>),
+    /// Splits on a hypothesis by its name, or on a proposition.
+    Cases(Expr, Vec<TacticArm>),
 }
 
 /// `Ctor(fields), hyps => tactics`: one constructor's arm of `induction` or
