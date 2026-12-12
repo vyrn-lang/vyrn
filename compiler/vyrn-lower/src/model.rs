@@ -505,17 +505,15 @@ impl Logic {
         self.app("Vyrn.Lin.mk", 0, &[c, ts])
     }
 
-    /// The `List Nat` of a monomial.
+    /// The `Vyrn.Mono` of a monomial, a list of slots.
     fn mono(&mut self, m: &[usize]) -> ExprId {
         let nat = self.k("Nat", 0);
         let xs: Vec<ExprId> = m.iter().map(|x| self.nat(*x as u64)).collect();
         self.list(nat, &xs)
     }
 
-    /// The type `List Nat`.
     fn mono_ty(&mut self) -> ExprId {
-        let nat = self.k("Nat", 0);
-        self.app("List", 1, &[nat])
+        self.k("Vyrn.Mono", 0)
     }
 
     pub fn poly(&mut self, p: &Poly) -> ExprId {
