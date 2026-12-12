@@ -1121,6 +1121,8 @@ impl Recognizer<'_> {
             })
             || me.word("ring")
             || me.word("rfl")
+            || me.word("omega")
+            || me.word("decide")
             || ({
                 let p0 = me.save();
                 ((

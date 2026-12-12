@@ -1,0 +1,27 @@
+// Two theorems only a decision procedure closes. `omega` proves a linear
+// equation from the hypotheses with a certificate the logic kernel checks;
+// `decide` has the kernel evaluate a closed proposition.
+
+import { Nat } from "std/logic"
+
+fn double(n: Nat) -> Nat {
+    return n + n
+}
+
+theorem cancel(a: Nat, b: Nat) where a + 2 == b + 2 ==> a == b {
+    intro(h)
+    omega
+}
+
+theorem shift(a: Nat, b: Nat, c: Nat) where a == b + 1 ==> b == c + 1 ==> a == c + 2 {
+    intro(h, k)
+    omega
+}
+
+theorem fourIsNotFive() where double(2) != 5 {
+    decide
+}
+
+fn main() -> Int64 {
+    return 0
+}
