@@ -3,21 +3,24 @@
 import { print } from "std/io"
 import { panic } from "std/assert"
 
-type Http = enum {
-    Body(String),
-    Created(String),
+type HttpError = enum {
     NotFound,
     ServerError(String) }
 
+type Http = enum {
+    Body(String),
+    Created(String),
+    Failed(HttpError) }
+
 impl Fallible for Http {
     type Output = String
+    type Failure = HttpError
 
     fn isSuccess(self) -> Bool {
         return match self {
             Body(b) => true,
             Created(b) => true,
-            NotFound => false,
-            ServerError(m) => false,
+            Failed(e) => false,
         }
     }
 
@@ -25,9 +28,20 @@ impl Fallible for Http {
         return match self {
             Body(b) => b.copy(),
             Created(b) => b.copy(),
-            NotFound => panic("Fallible.success on NotFound"),
-            ServerError(m) => panic("Fallible.success on ServerError"),
+            Failed(e) => panic("Fallible.success on Failed"),
         }
+    }
+
+    fn failure(self) -> Failure {
+        return match self {
+            Body(b) => panic("Fallible.failure on Body"),
+            Created(b) => panic("Fallible.failure on Created"),
+            Failed(e) => e.copy(),
+        }
+    }
+
+    fn fail(f: consume Failure) -> Http {
+        return Failed(f)
     }
 }
 
@@ -39,9 +53,9 @@ fn fetch(code: Int64) -> Http {
         return Created("made")
     }
     if code == 404 {
-        return NotFound
+        return Failed(NotFound)
     }
-    return ServerError("upstream timed out")
+    return Failed(ServerError("upstream timed out"))
 }
 
 fn greet(code: Int64) -> Http {
@@ -53,6 +67,12 @@ fn describe(h: Http) -> String {
     return match h {
         Body(b) => "body " + b,
         Created(b) => "created " + b,
+        Failed(e) => describeError(e),
+    }
+}
+
+fn describeError(e: HttpError) -> String {
+    return match e {
         NotFound => "not found",
         ServerError(m) => "server error: " + m,
     }
