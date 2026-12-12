@@ -3,7 +3,7 @@
 The linear `Stream<T>` combinators, written in Vyrn.
 
 Every combinator takes a `Stream` parameter, so it inherits the linearity
-rule: an abandoned `map(...)` result fails to compile for the same reason an
+rule: an abandoned `s.map(f)` result fails to compile for the same reason an
 abandoned `fromArray(...)` does. `map`, `filter` and `take` are lazy wrappers:
 a wrapper's cursor holds its source, its step pulls one element at a time, and
 its close releases the source, one release per stream down the chain. A cursor
@@ -49,29 +49,29 @@ never answers `None` is an endless feed. The cursor is an `Int64` because a
 seed type in the step's signature would be a type parameter of `Stream<T>`;
 other producer state goes in a second cursor the step closes over.
 
-## map
+## Mappable for Stream<_>
 
 ```vyrn
-fn map<T, U>(s: consume Stream<T>, f: fn(T) -> U) -> Stream<U>
+impl Mappable for Stream<_>
 ```
 
-Applies `f` to every element the consumer asks for. `s` is consumed; the
-result is a new obligation.
+### `fn map<A, B>(consume self: Stream<A>, f: fn(A) -> B) -> Stream<B>`
 
-The three wrappers repeat one shape by hand. A shared `wrap(s, step)` compiles
-and agrees on every engine, but it adds one indirect call per element per
-layer (`map` over `unfold` under `take`: +24%) and saves no lines.
+Applies `f` to every element the consumer asks for. `self` is
+consumed; the result is a new obligation.
 
-## filter
+## Filterable for Stream<_>
 
 ```vyrn
-fn filter<T>(s: consume Stream<T>, pred: fn(T) -> Bool) -> Stream<T>
+impl Filterable for Stream<_>
 ```
 
-Keeps only the elements for which `pred` holds.
+### `fn filter<A>(consume self: Stream<A>, keep: fn(A) -> Bool) -> Stream<A>`
 
-A predicate that admits one in k asks its source about kn times to yield n;
-over an endless source where nothing passes, it asks forever.
+Keeps only the elements for which `keep` holds.
+
+A predicate that admits one in k asks its source about kn times to
+yield n; over an endless source where nothing passes, it asks forever.
 
 ## take
 

@@ -290,7 +290,7 @@ IHead = 'type' Ident
 IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / IMethod )
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
-ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Expr)?)?
+ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / OIntrinsic / OFn)
 // A builtin's declaration: as an Intrinsic's, its name is no DeclName.

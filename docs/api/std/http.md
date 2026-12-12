@@ -166,7 +166,7 @@ type Feed = fn(Request, Map<String, String>, Int64) -> Stream<String>
 
 What a mounted stream runs: the request, the bindings, and the cursor, which
 is the client's `Last-Event-ID` when the route is `resumable` and `0`
-otherwise. It yields encoded frames (see `event`): `std/stream`'s `map` is
+otherwise. It yields encoded frames (see `event`): a `Stream`'s `map` is
 eager, so mapping records to frames would buffer the whole feed.
 
 ## Live

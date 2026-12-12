@@ -1,10 +1,7 @@
 // Constructor protocols: one generic body over a user container, Option
-// and Result, each call dispatched to its impl by the constructor.
+// and Result, each call dispatched to its impl by the constructor. The
+// prelude declares Mappable, and std implements it for Option and Result.
 import { print } from "std/io"
-
-protocol Mappable {
-    fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B>
-}
 
 protocol Pointed {
     fn wrap<A>(x: consume A) -> Self<A>
@@ -28,27 +25,9 @@ impl Pointed for Tree<_> {
     }
 }
 
-impl Mappable for Option<_> {
-    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
-        return match self {
-            None => None,
-            Some(x) => Some(f(x)),
-        }
-    }
-}
-
 impl Pointed for Option<_> {
     fn wrap<A>(x: consume A) -> Option<A> {
         return Some(x)
-    }
-}
-
-impl<E> Mappable for Result<_, E> {
-    fn map<A, B>(consume self: Result<A, E>, f: fn(A) -> B) -> Result<B, E> {
-        return match self {
-            Ok(x) => Ok(f(x)),
-            Err(e) => Err(e),
-        }
     }
 }
 

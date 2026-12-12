@@ -378,3 +378,37 @@ protocol Bytes {
 protocol FromNat {
     fn fromNat(n: Nat) -> Self
 }
+
+// The constructor protocols: one vocabulary over every container of std, so
+// generic code is written once (`fn double<F<_>: Mappable>`). `Mappable`
+// maps each element, `Filterable` keeps some, `Foldable` threads an
+// accumulator through them, `Zip` wraps one value and pairs two containers,
+// `Chain` feeds each element to a function that builds a container, and
+// `Traverse` maps into a `Zip` constructor and turns the result inside out.
+// `Zip` with `Mappable` is an applicative, with `Chain` a monad; `Validation`
+// is `Zip` and not `Chain`, so a traverse into it collects every `Issue`. No
+// protocol implies another: a body names each it needs.
+protocol Mappable {
+    fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B>
+}
+
+protocol Filterable {
+    fn filter<A>(consume self: Self<A>, keep: fn(A) -> Bool) -> Self<A>
+}
+
+protocol Foldable {
+    fn fold<A, B>(consume self: Self<A>, init: consume B, f: fn(B, A) -> B) -> B
+}
+
+protocol Zip {
+    fn wrap<A>(x: consume A) -> Self<A>
+    fn zipWith<A, B, C>(consume self: Self<A>, other: consume Self<B>, f: fn(A, B) -> C) -> Self<C>
+}
+
+protocol Chain {
+    fn andThen<A, B>(consume self: Self<A>, f: fn(A) -> Self<B>) -> Self<B>
+}
+
+protocol Traverse {
+    fn traverse<G<_>: Zip, A, B>(consume self: Self<A>, f: fn(A) -> G<B>) -> G<Self<B>>
+}

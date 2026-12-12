@@ -1,5 +1,5 @@
 // The stream combinators are lazy.
-import { Cursor, cursorGet, cursorSet, unfold, map, filter, take } from "std/stream"
+import { Cursor, cursorGet, cursorSet, unfold, take } from "std/stream"
 import { print } from "std/io"
 
 let mut steps = 0
@@ -26,7 +26,7 @@ fn small(n: Int64) -> Bool {
 fn mapCost(n: Int64) -> Int64 {
     steps = 0
     let mut seen = 0
-    for v in take(map(unfold(0, naturals), double), n) {
+    for v in take(unfold(0, naturals).map(double), n) {
         seen = seen + v
     }
     return steps
@@ -35,7 +35,7 @@ fn mapCost(n: Int64) -> Int64 {
 fn filterCost(n: Int64) -> Int64 {
     steps = 0
     let mut seen = 0
-    for v in take(filter(unfold(0, naturals), byThree), n) {
+    for v in take(unfold(0, naturals).filter(byThree), n) {
         seen = seen + v
     }
     return steps
@@ -44,7 +44,7 @@ fn filterCost(n: Int64) -> Int64 {
 fn chainCycles(n: Int64) -> Int64 {
     let mut i = 0
     while i < n {
-        let s = take(filter(map(unfold(i, naturals), double), small), 2)
+        let s = take(unfold(i, naturals).map(double).filter(small), 2)
         close(s)
         i = i + 1
     }
@@ -52,7 +52,7 @@ fn chainCycles(n: Int64) -> Int64 {
 }
 
 fn firstOver(limit: Int64) -> Int64 {
-    for v in map(unfold(0, naturals), double) {
+    for v in unfold(0, naturals).map(double) {
         if v > limit {
             return v
         }
@@ -61,24 +61,24 @@ fn firstOver(limit: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    for v in take(map(unfold(0, naturals), double), 5) {
+    for v in take(unfold(0, naturals).map(double), 5) {
         print(v) // 0 2 4 6 8
     }
     print(mapCost(5)) // 5 — one ask per element, and no more
     print(mapCost(1000)) // 1000
     print(mapCost(20000)) // 20000
 
-    for v in take(filter(unfold(0, naturals), byThree), 4) {
+    for v in take(unfold(0, naturals).filter(byThree), 4) {
         print(v)
     }
     print(filterCost(4)) // 10
     print(filterCost(100)) // 298
 
-    for v in take(map(filter(unfold(1, naturals), byThree), double), 3) {
+    for v in take(unfold(1, naturals).filter(byThree).map(double), 3) {
         print(v) // 6 12 18
     }
 
-    for v in map(unfold(0, naturals), double) {
+    for v in unfold(0, naturals).map(double) {
         if v == 6 {
             break
         }
@@ -87,7 +87,7 @@ fn main() -> Int64 {
 
     print(firstOver(7)) // 8
 
-    for v in map(filter(unfold(0, upToFive), small), double) {
+    for v in unfold(0, upToFive).filter(small).map(double) {
         print(v) // 0 2 4 6
     }
 

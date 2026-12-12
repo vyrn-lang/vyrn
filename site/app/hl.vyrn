@@ -69,14 +69,13 @@ match seat(t) {
         Piece {
             id: "cardProps",
             src: "import { Asc, sort, insertSorted, lowerBound } from \"std/order\"
-import { filter, map } from \"std/arrays\"
 
 fn main() -> Int64 {
     let mut ages: Array<Int64> = [41, 17, 30]
     ages = sort<Asc<Int64>>(ages)
     ages = insertSorted<Asc<Int64>>(ages, 25)
-    ages = filter(ages, a -> a >= 18)
-    ages = map(ages, a -> a + 1)
+    ages = ages.filter(a -> a >= 18)
+    ages = ages.map(a -> a + 1)
     ages.push(17)
     return lowerBound<Asc<Int64>>(ages, 30)
 }

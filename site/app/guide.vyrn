@@ -868,7 +868,6 @@ test "an export a program in the book imports or calls carries that program" {
     assert(d.section.byteLength > 0)
     assert(d.play.startsWith("/play.html#c="))
     assert(demoFor("strings", "String.join").block.byteLength > 0)
-    assert(demoFor("arrays", "Array.map").block.byteLength > 0)
     assertEq(demoFor("strings", "String.editDistance").block, "")
     assertEq(demoFor("graphql", "graphqlSdl").block, "")
 }
