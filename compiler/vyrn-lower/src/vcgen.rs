@@ -116,9 +116,12 @@ impl F {
     fn subst(&self, x: usize, e: &Poly) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
-            F::Atom(l, ob) => F::Atom(l.subst(x, e)?, *ob),
+            F::Atom(l, ob) if x < model::ATOMS && l.clean(x) => F::Atom(l.subst(x, e)?, *ob),
             F::And(a, b) => and(a.subst(x, e)?, b.subst(x, e)?),
-            F::Imp(h, b) => F::Imp(h.subst(x, e)?, Box::new(b.subst(x, e)?)),
+            F::Imp(h, b) if x < model::ATOMS && h.clean(x) => {
+                F::Imp(h.subst(x, e)?, Box::new(b.subst(x, e)?))
+            }
+            F::Atom(..) | F::Imp(..) => return None,
             F::Tru(y, _, _) if *y == x => return None,
             F::Tru(y, a, b) => F::Tru(*y, Box::new(a.subst(x, e)?), Box::new(b.subst(x, e)?)),
         })
@@ -173,8 +176,14 @@ impl F {
 fn ex_poly(e: &Ex) -> Option<Poly> {
     let at = |i: usize, a: &[Ex]| ex_poly(&a[i]);
     match e {
-        Ex::Var(x) => Some(Poly::var(*x, 1)),
+        Ex::Var(x) => (*x < model::ATOMS).then(|| Poly::var(*x, 1)),
         Ex::Lit(v) => Some(Poly::constant(*v)),
+        Ex::Len(a) => Some(Poly::var(model::len_at(*a)?, 1)),
+        Ex::Get(a, i) => match **i {
+            Ex::Var(x) => Some(Poly::var(model::get_at(*a, x)?, 1)),
+            Ex::Lit(j) => Some(Poly::var(model::lit_at(*a, j)?, 1)),
+            _ => None,
+        },
         Ex::Op("Vyrn.Ex.add", a) => Some(at(0, a)?.plus(&at(1, a)?, 1)),
         Ex::Op("Vyrn.Ex.sub", a) => Some(at(0, a)?.plus(&at(1, a)?, -1)),
         Ex::Op("Vyrn.Ex.neg", a) => Some(at(0, a)?.scale(-1)),
@@ -197,8 +206,9 @@ fn range(l: &Poly) -> F {
 /// `Ex.fits`.
 fn fits(e: &Ex) -> F {
     match e {
-        Ex::Var(_) => F::Tt,
+        Ex::Var(_) | Ex::Len(_) => F::Tt,
         Ex::Lit(v) => range(&Poly::constant(*v)),
+        Ex::Get(_, i) => fits(i),
         Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg"), a) => {
             let inner = match &a[..] {
                 [x] => fits(x),
@@ -664,9 +674,15 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
 /// `g` in Vyrn: its premises, then `|-` and its conclusion, each `l >= 0`
 /// over the body's names.
 fn said(g: &Goal, body: &Body) -> String {
-    let name = |x: usize| match body.names.get(x) {
+    let local = |x: usize| match body.names.get(x) {
         Some(_) => (body.spoken(vyrn_frontend::core::Name(x as u32))).into_owned(),
         None => "value".to_string(),
+    };
+    let name = |c: usize| match model::atomic(c) {
+        model::Atomic::Local(x) => local(x),
+        model::Atomic::Read { a, r: 0, .. } => format!("{}.length", local(a)),
+        model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
+        model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
     };
     let lin = |l: &Poly| {
         let mut out = String::new();
@@ -720,7 +736,16 @@ fn precondition(body: &Body) -> Option<Vec<Poly>> {
     let lins = (body.assumes.iter().chain(promised))
         .map(model::atom_polys)
         .collect::<Option<Vec<_>>>()?;
-    Some(lins.concat())
+    // A model array is a list, which may be longer than `Int64` counts; a
+    // Vyrn array is not, so every entry holds each length in `0..=MAX`.
+    let lengths = (body.params.iter())
+        .filter(|p| body.names[p.index()].ty.array_of().is_some())
+        .map(|p| {
+            let len = Poly::var(model::len_at(p.index())?, 1);
+            Some([len.clone(), len.scale(-1).shift(MAX)])
+        });
+    let lengths = lengths.collect::<Option<Vec<_>>>()?;
+    Some([lins.concat(), lengths.concat()].concat())
 }
 
 /// Each loop's candidates, in source order: the precondition, and the bound
@@ -838,12 +863,15 @@ enum End {
     Out,
 }
 
+/// The value of `e` at the locals `env` with every array empty, as
+/// `Vyrn.Env.zero` holds them.
 fn eval(e: &Ex, env: &[i64]) -> i64 {
     let at = |i: usize, a: &[Ex]| eval(&a[i], env);
     let truth = |v: i64| v != 0;
     match e {
         Ex::Var(x) => env[*x],
         Ex::Lit(v) => *v as i64,
+        Ex::Len(_) | Ex::Get(..) => 0,
         Ex::Op(op, a) => match *op {
             "Vyrn.Ex.add" => at(0, a).wrapping_add(at(1, a)),
             "Vyrn.Ex.sub" => at(0, a).wrapping_sub(at(1, a)),

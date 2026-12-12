@@ -8349,6 +8349,23 @@ fn a_proved_module_refuses_a_product_clause_a_call_breaks() {
     assert!(err.ends_with(says), "{err}");
 }
 
+/// An array read the model reaches is an index goal of the proof, so a read
+/// one past the end is refused with the goal.
+#[test]
+fn a_proved_module_refuses_a_read_past_the_end() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/belowbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `countBelow` does not hold: `omega` finds no linear proof of \
+                `index`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(err.contains("|- -i + xs.length >= 1\n"), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]

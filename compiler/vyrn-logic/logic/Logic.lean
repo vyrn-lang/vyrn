@@ -47,12 +47,38 @@ theorem truth_ofBool (b : Bool) : (ofBool b).truth = b := by
 
 end Int64
 
-/-- The locals of one body, by number. -/
-abbrev Env := Nat -> Int64
+/-- The locals of one body, by number: each an `Int64` (`v`), or an array of
+them (`a`), which no statement of the fragment writes. -/
+structure Env where
+  v : Nat -> Int64
+  a : Nat -> List Int64
 
-def Env.set (rho : Env) (x : Nat) (v : Int64) : Env := fun y => cond (Nat.beq y x) v (rho y)
-def Env.vals (rho : Env) : Nat -> Int := fun k => (rho k).val
-def Env.zero : Env := fun _ => Int64.wrap 0
+def Env.set (rho : Env) (x : Nat) (w : Int64) : Env := ⟨fun y => cond (Nat.beq y x) w (rho.v y), rho.a⟩
+def Env.zero : Env := ⟨fun _ => Int64.wrap 0, fun _ => []⟩
+
+/-- Element `j` of array `a`; 0 past its end. -/
+def Env.read (rho : Env) (a j : Nat) : Int := ((rho.a a).getD j (Int64.wrap 0)).val
+
+/-- A clause's atoms are numbered: a local below `atoms`; above, by the
+remainder of `atoms + 3 * (a * wide + j) + r` by 3, the length of array `a`
+(`r = 0`), its element at local `j` (`r = 1`), or its element `j` (`r = 2`). -/
+def atoms : Nat := 1048576
+def wide : Nat := 1024
+
+def lenAt (a : Nat) : Nat := atoms + 3 * (a * wide)
+def getAt (a x : Nat) : Nat := atoms + 3 * (a * wide + x) + 1
+def litAt (a j : Nat) : Nat := atoms + 3 * (a * wide + j) + 2
+
+/-- The value of atom `c`. -/
+def Env.vals (rho : Env) (c : Nat) : Int :=
+  if c < atoms then (rho.v c).val
+  else match (c - atoms) % 3 with
+    | 0 => (Int64.wrap (rho.a ((c - atoms) / 3 / wide)).length).val
+    | 1 => rho.read ((c - atoms) / 3 / wide) (rho.v ((c - atoms) / 3 % wide)).val.toNat
+    | _ => rho.read ((c - atoms) / 3 / wide) ((c - atoms) / 3 % wide)
+
+/-- Whether atom `c` is an element at local `x`, whose value a write of `x` moves. -/
+def dep (x c : Nat) : Bool := decide (atoms <= c) && decide ((c - atoms) % 3 = 1) && decide ((c - atoms) / 3 % wide = x)
 
 /-- `c + sum ts[i] * x_i`, dense in the locals' numbers. -/
 structure Lin where
@@ -241,8 +267,13 @@ def Poly.subst (p : Poly) (x : Nat) (e : Poly) : Poly :=
   p.ts.foldr (fun t acc => acc.add (cond (t.1.reads x) ((Mono.subst x e t.1).scale t.2) ⟨0, [t]⟩))
     (Poly.const p.c)
 
-/-- No term with a nonzero coefficient reads local `x`. -/
-def Poly.free (x : Nat) (p : Poly) : Bool := p.ts.all (fun t => decide (t.2 = 0) || !t.1.reads x)
+/-- No term with a nonzero coefficient reads local `x` or an element at it. -/
+def Poly.free (x : Nat) (p : Poly) : Bool :=
+  p.ts.all (fun t => decide (t.2 = 0) || t.1.all (fun c => !Nat.beq c x && !dep x c))
+
+/-- No term with a nonzero coefficient reads an element at local `x`. -/
+def Poly.clean (x : Nat) (p : Poly) : Bool :=
+  p.ts.all (fun t => decide (t.2 = 0) || t.1.all (fun c => Nat.beq c x || !dep x c))
 
 /-- Every coefficient is zero and the constant is not negative. -/
 def Poly.nonneg (p : Poly) : Bool := p.ts.all (fun t => decide (t.2 = 0)) && decide (0 <= p.c)
@@ -352,20 +383,25 @@ theorem Poly.eval_subst (rho : Nat -> Int) (x : Nat) (e p : Poly) :
       . simp only [cond, Poly.eval_scale, Mono.eval_subst]; omega
   exact h p.ts
 
-theorem tsum_upd_free (rho : Nat -> Int) (x : Nat) (w : Int) : forall (ts : List (Prod Mono Int)),
-    ts.all (fun t => decide (t.2 = 0) || !t.1.reads x) = true -> tsum (upd rho x w) ts = tsum rho ts
+theorem Mono.eval_congr (f g : Nat -> Int) : forall (m : Mono), (∀ c ∈ m, f c = g c) -> m.eval f = m.eval g
+  | [], _ => rfl
+  | c :: r, h => by
+    simp only [Mono.eval, h c (List.mem_cons_self ..),
+      Mono.eval_congr f g r (fun d hd => h d (List.mem_cons_of_mem _ hd))]
+
+theorem tsum_congr (f g : Nat -> Int) : forall (ts : List (Prod Mono Int)),
+    (∀ t ∈ ts, t.2 = 0 \/ ∀ c ∈ t.1, f c = g c) -> tsum f ts = tsum g ts
   | [], _ => rfl
   | t :: r, h => by
-    simp only [List.all_cons, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
-      Bool.not_eq_true'] at h
-    simp only [tsum, tsum_upd_free rho x w r h.2]
-    rcases h.1 with h0 | hf
+    simp only [tsum, tsum_congr f g r (fun u hu => h u (List.mem_cons_of_mem _ hu))]
+    rcases h t (List.mem_cons_self ..) with h0 | hc
     . simp [h0]
-    . rw [Mono.eval_free rho x w t.1 hf]
+    . rw [Mono.eval_congr f g t.1 hc]
 
-theorem Poly.eval_upd_free (rho : Nat -> Int) (x : Nat) (w : Int) (p : Poly)
-    (h : p.free x = true) : p.eval (upd rho x w) = p.eval rho := by
-  simp only [Poly.eval, tsum_upd_free rho x w p.ts h]
+/-- A polynomial reads its valuation only at the atoms of its terms. -/
+theorem Poly.eval_congr (f g : Nat -> Int) (p : Poly)
+    (h : ∀ t ∈ p.ts, t.2 = 0 \/ ∀ c ∈ t.1, f c = g c) : p.eval f = p.eval g := by
+  simp only [Poly.eval, tsum_congr f g p.ts h]
 
 theorem tsum_zeros (rho : Nat -> Int) : forall (ts : List (Prod Mono Int)),
     ts.all (fun t => decide (t.2 = 0)) = true -> tsum rho ts = 0
@@ -458,9 +494,11 @@ inductive Ex where
   | and (a b : Ex)
   | or (a b : Ex)
   | not (a : Ex)
+  | len (a : Nat)
+  | get (a : Nat) (i : Ex)
 
 def Ex.eval (rho : Env) : Ex -> Int64
-  | .var k => rho k
+  | .var k => rho.v k
   | .lit v => Int64.wrap v
   | .add a b => (a.eval rho).add (b.eval rho)
   | .sub a b => (a.eval rho).sub (b.eval rho)
@@ -473,6 +511,8 @@ def Ex.eval (rho : Env) : Ex -> Int64
   | .and a b => Int64.ofBool ((a.eval rho).truth && (b.eval rho).truth)
   | .or a b => Int64.ofBool ((a.eval rho).truth || (b.eval rho).truth)
   | .not a => Int64.ofBool (!(a.eval rho).truth)
+  | .len a => Int64.wrap (rho.a a).length
+  | .get a i => (rho.a a).getD (i.eval rho).val.toNat (Int64.wrap 0)
 
 /-- A statement of the toy fragment. A `check` holds when each `Poly` is
 `>= 0` over the locals' integer values; a loop carries its invariant, which
@@ -580,7 +620,7 @@ def F.holds (rho : Env) : F -> Prop
   | .atom l => 0 <= l.eval rho.vals
   | .and a b => a.holds rho /\ b.holds rho
   | .imp h b => 0 <= h.eval rho.vals -> b.holds rho
-  | .tru x a b => ((rho x).truth = true -> a.holds rho) /\ ((rho x).truth = false -> b.holds rho)
+  | .tru x a b => ((rho.v x).truth = true -> a.holds rho) /\ ((rho.v x).truth = false -> b.holds rho)
 
 def F.ff : F := .atom (Poly.const (-1))
 
@@ -594,14 +634,18 @@ def F.imps : List Poly -> F -> F
 
 def F.subst (x : Nat) (e : Poly) : F -> Option F
   | .tt => some .tt
-  | .atom l => some (.atom (l.subst x e))
+  | .atom l => if decide (x < atoms) && l.clean x then some (.atom (l.subst x e)) else none
   | .and a b => do some (.and (<- a.subst x e) (<- b.subst x e))
-  | .imp h b => do some (.imp (h.subst x e) (<- b.subst x e))
+  | .imp h b => if decide (x < atoms) && h.clean x then do some (.imp (h.subst x e) (<- b.subst x e)) else none
   | .tru y a b => if y = x then none else do some (.tru y (<- a.subst x e) (<- b.subst x e))
 
-/-- The polynomial of an expression of `+`, `-`, `*` and negation. -/
+/-- The polynomial of an expression of `+`, `-`, `*` and negation over locals
+and reads of arrays. -/
 def Ex.poly : Ex -> Option Poly
-  | .var k => some (Poly.var k)
+  | .var k => if k < atoms then some (Poly.var k) else none
+  | .len a => some (Poly.var (lenAt a))
+  | .get a (.var x) => if x < wide then some (Poly.var (getAt a x)) else none
+  | .get a (.lit n) => if 0 <= n /\ n < (wide : Int) then some (Poly.var (litAt a n.toNat)) else none
   | .lit v => some (Poly.const v)
   | .add a b => do some ((<- a.poly).add (<- b.poly))
   | .sub a b => do some ((<- a.poly).add ((<- b.poly).scale (-1)))
@@ -621,6 +665,8 @@ def Ex.fits : Ex -> F
   | .sub a b => .and (.and a.fits b.fits) (match (Ex.sub a b).poly with | some l => range l | none => F.ff)
   | .neg a => .and a.fits (match (Ex.neg a).poly with | some l => range l | none => F.ff)
   | .mul a b => .and (.and a.fits b.fits) (match (Ex.mul a b).poly with | some l => range l | none => F.ff)
+  | .len _ => .tt
+  | .get _ i => i.fits
   | _ => F.ff
 
 /-- `q` with each `tru x` resolved by the comparison `0 <= t` (true) or `0 <= f`
@@ -733,37 +779,88 @@ def Toy.check (R : Nat) (p : Stmt) (pre : List Poly) (post : F) (certs : List PC
 
 /-! Soundness of the toy verifier. -/
 
-theorem vals_set (rho : Env) (x : Nat) (v : Int64) : (rho.set x v).vals = upd rho.vals x v.val := by
-  funext y
-  simp only [Env.vals, Env.set, upd]
-  by_cases h : y = x
-  . subst h; simp [Nat.beq_refl]
-  . simp [beq_false h, h]
+theorem set_other (rho : Env) (x y : Nat) (v : Int64) (h : Ne y x) : (rho.set x v).v y = rho.v y := by
+  show cond (Nat.beq y x) v (rho.v y) = rho.v y; rw [beq_false h]; rfl
 
-theorem set_other (rho : Env) (x y : Nat) (v : Int64) (h : Ne y x) : (rho.set x v) y = rho y := by
-  simp [Env.set, beq_false h]
+theorem set_same (rho : Env) (x : Nat) (v : Int64) : (rho.set x v).v x = v := by
+  show cond (Nat.beq x x) v (rho.v x) = v; rw [Nat.beq_refl]; rfl
 
-theorem set_same (rho : Env) (x : Nat) (v : Int64) : (rho.set x v) x = v := by
-  simp [Env.set, Nat.beq_refl]
+theorem vals_set_other (rho : Env) (x c : Nat) (v : Int64) (h1 : Ne c x) (h2 : dep x c = false) :
+    (rho.set x v).vals c = rho.vals c := by
+  unfold Env.vals
+  by_cases hc : c < atoms
+  . simp only [hc, ite_true]; rw [set_other rho x c v h1]
+  . simp only [hc, ite_false]
+    split
+    . rfl
+    . rename_i hr
+      have hx : Ne ((c - atoms) / 3 % wide) x := fun e => by
+        have : dep x c = true := by
+          simp only [dep, Bool.and_eq_true, decide_eq_true_eq]; exact ⟨⟨by omega, hr⟩, e⟩
+        rw [h2] at this; exact Bool.false_ne_true this
+      simp only [Env.read, set_other rho x _ v hx]; rfl
+    . rfl
+
+theorem vals_set_same (rho : Env) (x : Nat) (v : Int64) (h : x < atoms) : (rho.set x v).vals x = v.val := by
+  simp [Env.vals, h, set_same]
+
+/-- A write of local `x` moves no term of a polynomial free of `x`. -/
+theorem Poly.eval_set_free (rho : Env) (x : Nat) (v : Int64) (p : Poly) (h : p.free x = true) :
+    p.eval (rho.set x v).vals = p.eval rho.vals := by
+  apply Poly.eval_congr
+  intro t ht
+  simp only [Poly.free, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true,
+    Bool.not_eq_true'] at h
+  rcases h t ht with h0 | hc
+  . exact Or.inl h0
+  . exact Or.inr fun c hm => vals_set_other rho x c v
+      (fun e => by have := (hc c hm).1; subst e; simp [Nat.beq_refl] at this) (hc c hm).2
+
+/-- A write of local `x` is a substitution for `x` in a polynomial clean of `x`. -/
+theorem Poly.eval_set_clean (rho : Env) (x : Nat) (v : Int64) (p : Poly) (hx : x < atoms)
+    (h : p.clean x = true) : p.eval (rho.set x v).vals = p.eval (upd rho.vals x v.val) := by
+  apply Poly.eval_congr
+  intro t ht
+  simp only [Poly.clean, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq,
+    Bool.not_eq_true'] at h
+  rcases h t ht with h0 | hc
+  . exact Or.inl h0
+  . refine Or.inr fun c hm => ?_
+    by_cases e : c = x
+    . subst e; simp [upd, vals_set_same rho c v hx]
+    . rcases hc c hm with hb | hd
+      . exact absurd (Nat.eq_of_beq_eq_true hb) e
+      . simp [upd, e, vals_set_other rho x c v e hd]
 
 theorem F.subst_sound (x : Nat) (e : Poly) (rho : Env) (v : Int64) (hv : v.val = e.eval rho.vals) :
     forall (q q' : F), q.subst x e = some q' -> q'.holds rho -> q.holds (rho.set x v)
   | .tt, _, _, _ => trivial
   | .atom l, q', h, hq => by
-    simp only [F.subst, Option.some.injEq] at h; subst h
-    simp only [F.holds, Poly.eval_subst] at hq |-; rw [vals_set, hv]; exact hq
+    simp only [F.subst] at h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      simp only [Option.some.injEq] at h; subst h
+      simp only [F.holds, Poly.eval_subst] at hq |-
+      rw [Poly.eval_set_clean rho x v l hc.1 hc.2, hv]; exact hq
+    . exact absurd h (by simp)
   | .and a b, q', h, hq => by
     simp only [F.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨a', ha, b', hb, rfl⟩ := h
     exact ⟨F.subst_sound x e rho v hv a a' ha hq.1, F.subst_sound x e rho v hv b b' hb hq.2⟩
   | .imp l b, q', h, hq => by
-    simp only [F.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-    obtain ⟨b', hb, rfl⟩ := h
-    intro hl
-    apply F.subst_sound x e rho v hv b b' hb
-    simp only [F.holds] at hq hl
-    apply hq
-    rw [Poly.eval_subst, <- hv, <- vals_set]; exact hl
+    simp only [F.subst] at h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      intro hl
+      apply F.subst_sound x e rho v hv b b' hb
+      simp only [F.holds] at hq hl
+      apply hq
+      rw [Poly.eval_subst, <- hv, <- Poly.eval_set_clean rho x v l hc.1 hc.2]; exact hl
+    . exact absurd h (by simp)
   | .tru y a b, q', h, hq => by
     simp only [F.subst] at h
     split at h
@@ -784,7 +881,7 @@ theorem F.resolve_sound (x : Nat) (t f : Poly) (rho : Env) (v : Int64)
     split at h
     . rename_i hl
       simp only [Option.some.injEq] at h; subst h
-      simp only [F.holds] at hq |-; rw [vals_set, Poly.eval_upd_free _ _ _ _ hl]; exact hq
+      simp only [F.holds] at hq |-; rw [Poly.eval_set_free rho x v l hl]; exact hq
     . exact absurd h (by simp)
   | .and a b, q', h, hq => by
     simp only [F.resolve, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
@@ -797,7 +894,7 @@ theorem F.resolve_sound (x : Nat) (t f : Poly) (rho : Env) (v : Int64)
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨b', hb, rfl⟩ := h
       intro h'
-      rw [vals_set, Poly.eval_upd_free _ _ _ _ hl] at h'
+      rw [Poly.eval_set_free rho x v l hl] at h'
       exact F.resolve_sound x t f rho v hv b b' hb (hq h')
     . exact absurd h (by simp)
   | .tru y a b, q', h, hq => by
@@ -823,7 +920,41 @@ theorem range_val {l : Poly} {rho : Env} (h : (range l).holds rho) :
 theorem Ex.poly_sound (rho : Env) : forall (e : Ex) (l : Poly), e.poly = some l -> e.fits.holds rho ->
     (e.eval rho).val = l.eval rho.vals
   | .var k, l, h, _ => by
-    simp only [Ex.poly, Option.some.injEq] at h; subst h; simp [Ex.eval, Poly.eval_var, Env.vals]
+    simp only [Ex.poly] at h
+    split at h
+    . rename_i hk; simp only [Option.some.injEq] at h; subst h
+      simp [Ex.eval, Poly.eval_var, Env.vals, hk]
+    . exact absurd h (by simp)
+  | .len a, l, h, _ => by
+    simp only [Ex.poly, Option.some.injEq] at h; subst h
+    have h1 : Not (lenAt a < atoms) := by simp only [lenAt]; omega
+    have h2 : (lenAt a - atoms) % 3 = 0 := by simp only [lenAt]; omega
+    have h3 : (lenAt a - atoms) / 3 / wide = a := by simp only [lenAt, wide]; omega
+    simp only [Ex.eval, Poly.eval_var, Env.vals, h1, ite_false, h2, h3]
+  | .get a i, l, h, hf => by
+    cases i
+    case var x =>
+      simp only [Ex.poly] at h
+      split at h
+      . rename_i hx; simp only [Option.some.injEq] at h; subst h
+        have h1 : Not (getAt a x < atoms) := by simp only [getAt]; omega
+        have h2 : (getAt a x - atoms) % 3 = 1 := by simp only [getAt]; omega
+        have h3 : (getAt a x - atoms) / 3 / wide = a := by simp only [getAt, wide] at hx |-; omega
+        have h4 : (getAt a x - atoms) / 3 % wide = x := by simp only [getAt, wide] at hx |-; omega
+        simp only [Ex.eval, Poly.eval_var, Env.vals, h1, ite_false, h2, h3, h4, Env.read]
+      . exact absurd h (by simp)
+    case lit n =>
+      simp only [Ex.poly] at h
+      split at h
+      . rename_i hn; simp only [Option.some.injEq] at h; subst h
+        have h1 : Not (litAt a n.toNat < atoms) := by simp only [litAt]; omega
+        have h2 : (litAt a n.toNat - atoms) % 3 = 2 := by simp only [litAt]; omega
+        have h3 : (litAt a n.toNat - atoms) / 3 / wide = a := by simp only [litAt, wide] at hn |-; omega
+        have h4 : (litAt a n.toNat - atoms) / 3 % wide = n.toNat := by simp only [litAt, wide] at hn |-; omega
+        have h5 : (Int64.wrap n).val = n := Int64.wrap_val (by simp only [wide] at hn; omega) (by simp only [wide] at hn; omega)
+        simp only [Ex.eval, Poly.eval_var, Env.vals, h1, ite_false, h2, h3, h4, Env.read, h5]
+      . exact absurd h (by simp)
+    all_goals simp [Ex.poly] at h
   | .lit v, l, h, hf => by
     simp only [Ex.poly, Option.some.injEq] at h; subst h
     have := range_val hf; rw [Poly.eval_const] at this |-
@@ -956,7 +1087,7 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
       simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
       simp only [Stmt.run, Ex.eval]
       simp only [F.holds] at hq
-      cases ht : (s x).truth
+      cases ht : (s.v x).truth
       . exact wp_sound R b Q qb ob hb (fun o ho => hos o (List.mem_append_right _ ho)) f s (hq.2 ht)
       . exact wp_sound R a Q qa oa ha (fun o ho => hos o (List.mem_append_left _ ho)) f s (hq.1 ht)
     | _ => simp [wp] at h

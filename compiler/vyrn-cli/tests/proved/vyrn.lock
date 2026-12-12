@@ -5,3 +5,4 @@ law:core/scan	at	i: value >= 0	i: value < xs.length
 law:core/scan	total
 law:core/countbad	countUp	n: value >= 0	n: value < 1000	-> value == 2 * n
 law:core/sumoddbad	sumOdd	n: value >= 0	n: value < 1000	-> value == n * n
+law:core/belowbad	countBelow	-> value >= 0	-> value <= xs.length
