@@ -8,6 +8,15 @@
 /// A `T`, or nothing.
 export type Option<T> = enum { None, Some(T) }
 
+/// `o?` reads the value `Some` holds, or returns `None` from a function whose
+/// result fails with nothing.
+impl<T> Fallible for Option<T> {
+    intrinsic fn isSuccess(self) -> Bool
+    intrinsic fn success(self) -> T
+    intrinsic fn failure(self) -> Unit
+    intrinsic fn fail(f: consume Unit) -> Option<T>
+}
+
 /// Whether `o` is `Some`.
 export fn isSome<T>(o: Option<T>) -> Bool {
     return match o {

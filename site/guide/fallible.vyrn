@@ -1,32 +1,47 @@
 // `?` works on your own type too: implement `Fallible`, say which side of the
-// sum a value is on and how to read the success, and the operator resolves
-// through it. The failure reaches the caller with its payload intact.
+// sum a value is on, how to read the success and the failure, and how to build
+// a failed value. The operator resolves through it, and the failure reaches
+// the caller with its payload intact.
 import { panic } from "std/assert"
 
-type Http = enum {
-    Body(String),
+type HttpError = enum {
     NotFound,
     ServerError(String) }
 
+type Http = enum {
+    Body(String),
+    Failed(HttpError) }
+
 impl Fallible for Http {
     type Output = String
+    type Failure = HttpError
 
     fn isSuccess(self) -> Bool {
         return match self {
             Body(b) => true,
-            NotFound => false,
-            ServerError(m) => false,
+            Failed(e) => false,
         }
     }
 
+    // `?` calls `success` only after `isSuccess` answered true, and `failure`
+    // only after it answered false, so the `panic` arms are unreachable.
+    // `panic` is how an arm says it has no value.
     fn success(self) -> Output {
         return match self {
             Body(b) => b.copy(),
-            // `?` calls this only after `isSuccess` answered true, so these arms
-            // are unreachable. `panic` is how an arm says it has no value.
-            NotFound => panic("success on NotFound"),
-            ServerError(m) => panic("success on ServerError"),
+            Failed(e) => panic("success on Failed"),
         }
+    }
+
+    fn failure(self) -> Failure {
+        return match self {
+            Body(b) => panic("failure on Body"),
+            Failed(e) => e.copy(),
+        }
+    }
+
+    fn fail(f: consume Failure) -> Http {
+        return Failed(f)
     }
 }
 
@@ -35,9 +50,9 @@ fn fetch(code: Int64) -> Http {
         return Body("hello")
     }
     if code == 404 {
-        return NotFound
+        return Failed(NotFound)
     }
-    return ServerError("upstream timed out")
+    return Failed(ServerError("upstream timed out"))
 }
 
 fn shout(code: Int64) -> Http {
@@ -48,6 +63,12 @@ fn shout(code: Int64) -> Http {
 fn describeHttp(h: Http) -> String {
     return match h {
         Body(b) => "body " + b,
+        Failed(e) => describeError(e),
+    }
+}
+
+fn describeError(e: HttpError) -> String {
+    return match e {
         NotFound => "not found",
         ServerError(m) => "server error: " + m,
     }

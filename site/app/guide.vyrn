@@ -302,7 +302,7 @@ export fn chapters() -> Array<Chapter> {
                 section("protocols", "Protocols and bounds", [
                     "<code>protocol</code> declares the methods. <code>impl P for T</code> supplies them for one type, including a built-in type such as <code>Int64</code>.",
                     "A generic function takes a bound: <code>fn label&lt;T: Show&gt;(x: T)</code>. The compiler generates one <code>label</code> per concrete type and calls the implementation directly. There is no table and no dynamic lookup: the choice is made once, while compiling.",
-                    "A protocol can also declare an associated type. <a href=\"/guide/errors.html#fallible\">Chapter 11</a> uses one: <code>Fallible</code> owes an <code>Output</code>, which is what <code>?</code> hands back.",
+                    "A protocol can also declare an associated type. <a href=\"/guide/errors.html#fallible\">Chapter 11</a> uses one: <code>Fallible</code> owes an <code>Output</code>, which is what <code>?</code> hands back, and a <code>Failure</code>, which it returns.",
                 ], ["protocols"]),
             ],
         },
@@ -369,11 +369,11 @@ export fn chapters() -> Array<Chapter> {
             sections: [
                 section("option", "Option, Result, and ?", [
                     "<code>Option&lt;T&gt;</code> is <code>Some</code> or <code>None</code>. <code>Result&lt;T, E&gt;</code> is <code>Ok</code> or <code>Err</code>. Both are ordinary enums, so <code>match</code> covers them and the compiler counts the arms.",
-                    "<code>?</code> after an expression unwraps the success and returns the failure to the caller. It changes no types on the way out: the whole value is copied into a function that returns the same type, so there is no residual type to convert.",
+                    "<code>?</code> after an expression unwraps the success and returns the failure to the caller. The function's result must fail with the same type: a <code>Result&lt;T, E&gt;</code> may go into any <code>Result&lt;U, E&gt;</code>, and no error is converted on the way out.",
                 ], ["options"]),
                 section("fallible", "Fallible", [
-                    "<code>?</code> also works on a type you declare. Implement <code>Fallible</code>: say whether a value is a success, and how to read the success payload. The operator resolves through the protocol.",
-                    "The failing value reaches the caller with its payload intact, because nothing looked inside it.",
+                    "<code>?</code> works through the <code>Fallible</code> protocol, which <code>Option</code> and <code>Result</code> implement in std. Implement it for a type you declare: say whether a value is a success, how to read the success and the failure, and how <code>fail</code> builds a failed value.",
+                    "The failure reaches the caller with its payload intact: <code>failure</code> reads it out of the operand, and the result type's <code>fail</code> takes it.",
                     "<code>panic(msg)</code> ends the program with a message. It is for a case that cannot happen — an arm the operator never calls — and not for a failure a caller could handle. There is no unwinding anywhere in the language, so a panic does not become a catch somewhere up the stack.",
                 ], ["fallible"]),
             ],
