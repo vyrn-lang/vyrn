@@ -120,29 +120,43 @@ fn std_logic_rechecks() {
     }
 }
 
-/// The checked `cert.ndjson`, as the image the compiler embeds. With
-/// `VYRN_PIN=write` it rewrites `cert.image`; otherwise a stale image fails.
+/// Each export the compiler embeds, and the image of it checked that it
+/// embeds instead.
+const IMAGES: [(&str, &str); 2] = [
+    ("cert.ndjson", "cert.image"),
+    ("prove.ndjson", "prove.image"),
+];
+
+/// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
+/// image; otherwise a stale image fails.
 #[test]
-fn cert_image_is_the_checked_export() {
-    let mut env = Env::default();
-    let input = std::fs::File::open(logic_dir().join("cert.ndjson")).expect("the export file");
-    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
-    assert!(report.refused.is_empty(), "cert.ndjson checks");
-    let made = image::write(&env);
-    let path = logic_dir().join("cert.image");
-    if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
-        std::fs::write(&path, &made).expect("a writable logic directory");
+fn each_image_is_the_checked_export() {
+    for (file, image_file) in IMAGES {
+        let mut env = Env::default();
+        let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
+        let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
+        assert!(report.refused.is_empty(), "{file} checks");
+        let made = image::write(&env);
+        let path = logic_dir().join(image_file);
+        if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
+            std::fs::write(&path, &made).expect("a writable logic directory");
+        }
+        let kept = std::fs::read(&path).expect("the committed image");
+        assert!(
+            made == kept,
+            "{image_file} is stale: run with VYRN_PIN=write"
+        );
     }
-    let kept = std::fs::read(&path).expect("the committed image");
-    assert!(made == kept, "cert.image is stale: run with VYRN_PIN=write");
 }
 
 /// Loading an image and writing it again gives the same bytes.
 #[test]
 fn an_image_loads_to_itself() {
-    let kept = std::fs::read(logic_dir().join("cert.image")).expect("the committed image");
-    let env = image::load(&kept).expect("the committed image loads");
-    assert!(image::write(&env) == kept);
+    for (_, image_file) in IMAGES {
+        let kept = std::fs::read(logic_dir().join(image_file)).expect("the committed image");
+        let env = image::load(&kept).expect("the committed image loads");
+        assert!(image::write(&env) == kept, "{image_file}");
+    }
 }
 
 /// Elaborates `Logic.lean` with `lean` and exports it again: the committed

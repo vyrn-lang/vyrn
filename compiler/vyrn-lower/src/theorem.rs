@@ -19,12 +19,13 @@ use std::collections::HashMap;
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::prelude::Role;
-use vyrn_logic::{export, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
+use vyrn_logic::{image, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
 use vyrn_prove::Metas;
 
-/// std/logic's export: the inductives, definitions and theorems the tactics
-/// read. Loaded only for a program with a theorem.
-static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.ndjson");
+/// std/logic's export, as the image of it the kernel checked: the
+/// inductives, definitions and theorems the tactics read. Loaded only for a
+/// program with a theorem.
+static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name.
@@ -33,12 +34,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         return Vec::new();
     }
     let _p = vyrn_frontend::prof::phase("theorems");
-    let mut env = Env::default();
-    let report = export::check(&mut env, PROVE).expect("the logic's export is well formed");
-    debug_assert!(
-        report.refused.is_empty(),
-        "the kernel accepts the logic's export"
-    );
+    let env = image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote");
     let mut e = Elab {
         program,
         env,
