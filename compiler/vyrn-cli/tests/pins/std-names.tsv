@@ -3,7 +3,7 @@ vyrn-cli	21	10
 vyrn-codegen	46	8
 vyrn-frontend	184	56
 vyrn-genwasm	9	0
-vyrn-lower	30	2
+vyrn-lower	31	2
 vyrn-lsp	3	0
 vyrn-play	4	2
 vyrn-syntax	13	5
