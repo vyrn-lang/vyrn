@@ -464,12 +464,21 @@ pub type Appended = (
     Option<HashSet<String>>,
 );
 
+/// The growable array an array literal is where it meets no element count:
+/// as a receiver, or against an unsolved constructor.
+fn growable() -> &'static Type {
+    static GROWABLE: std::sync::LazyLock<Type> =
+        std::sync::LazyLock::new(|| Type::array(Type::Param("_".to_string())));
+    &GROWABLE
+}
+
 /// Whether an impl for `ty` can dispatch: a value of `ty` carries the name
 /// the impl is keyed by. A validated scalar erases to its base, so it carries
 /// none.
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
+        Type::App(Head::Intrinsic(k), _) => k.is_container(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         Type::Named(n) | Type::App(Head::Decl(n), _) => matches!(
@@ -2589,7 +2598,7 @@ impl<'a> Checker<'a> {
     ) -> Option<Type> {
         if let Some(k) = crate::types::type_key(ty) {
             if self.implements(Role::Owned.name(), &k) {
-                return Some(Type::Named(k));
+                return Some(Type::Named(k.into_owned()));
             }
         }
         // Only a declaration head can close a cycle. Key it by its full shape:
@@ -6449,8 +6458,10 @@ impl<'a> Checker<'a> {
         if args.is_empty() {
             return Err(cerr!(line, NeedsReceiver, name));
         }
-        // The raw receiver type, so an enum keeps its name.
-        let recv = self.expr(&args[0], scope, None, fn_ret)?;
+        // The raw receiver type, so an enum keeps its name. A literal
+        // receiver is the growable array, as against an `Array<T>` parameter.
+        let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
+        let recv = self.expr(&args[0], scope, hint, fn_ret)?;
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -7456,7 +7467,12 @@ impl<'a> Checker<'a> {
                 // An unsolved bare parameter is no expectation: a `match`
                 // would unify its arms against `T`. Other shapes still name
                 // their constructor.
+                // A literal against an unsolved constructor is the growable
+                // array, as a literal receiver is (`Checker::method_call`).
                 let want_hint = match want {
+                    Type::App(Head::Param(_), _) if matches!(arg, Expr::ArrayLit { .. }) => {
+                        Some(growable())
+                    }
                     Type::Param(_) | Type::App(Head::Param(_), _) => None,
                     ref w => Some(w),
                 };
@@ -8087,7 +8103,7 @@ impl<'a> Checker<'a> {
                 }
                 let key = match args.first() {
                     Some(Expr::Var { name: r, .. }) => {
-                        typed(r).and_then(|t| crate::types::type_key(&t))
+                        typed(r).and_then(|t| Some(crate::types::type_key(&t)?.into_owned()))
                     }
                     _ => None,
                 };
@@ -8418,7 +8434,8 @@ impl<'a> Checker<'a> {
     fn ctor_of(&self, ty: &Type, f: &str) -> Option<(Ctor, Arg)> {
         let (head, args) = crate::types::head_of(ty, self)?;
         let last = args.len().checked_sub(1)?;
-        let key = crate::types::type_key(&Type::App(head.clone(), Vec::new()));
+        let bare = Type::App(head.clone(), Vec::new());
+        let key = crate::types::type_key(&bare);
         let bounds = self.ctor_bounds.borrow();
         let bound = |p: &str| bounds.get(f).is_some_and(|bs| bs.iter().any(|b| b == p));
         let impls = key.iter().flat_map(|k| self.impls.of_key(k));

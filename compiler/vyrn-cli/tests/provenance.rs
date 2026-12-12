@@ -113,9 +113,11 @@ fn rows_of(root: &str) -> Vec<(usize, String)> {
             let source = rows[k].generic.as_ref().map_or(id, |g| g.0);
             // A std module's declaration takes its reserved spelling (`json$`), and a
             // root's is renamed apart from a std one (`fill__from0`).
-            let f = &program.functions.get(source.index())?.name;
-            let f = f.rsplit_once('$').map_or(f.as_str(), |(_, f)| f);
-            if f != *name
+            // An impl member reads as a diagnostic spells it (`Array.map`).
+            let full = &program.functions.get(source.index())?.name;
+            let f = full.rsplit_once('$').map_or(full.as_str(), |(_, f)| f);
+            if program.spellings.speech(None).name(full) != *name
+                && f != *name
                 && !f
                     .strip_prefix(*name)
                     .is_some_and(|r| r.starts_with("__from"))

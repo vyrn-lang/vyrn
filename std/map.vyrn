@@ -31,3 +31,44 @@ impl Map<String, Int64> {
     /// place, and a miss builds the `String` key once and traps on invalid UTF-8.
     intrinsic fn tallyBytes(self, w: Array<UInt8>, n: Int64) -> Map<String, Int64>
 }
+
+impl<K: Hashable> Mappable for Map<K, _> {
+    /// Applies `f` to every value, keeping each key and the map's order.
+    fn map<A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> {
+        let mut out: Map<K, B> = [:]
+        for k in self {
+            if let Some(v) = self[k] {
+                out[k] = f(v)
+            }
+        }
+        return out
+    }
+}
+
+impl<K: Hashable> Filterable for Map<K, _> {
+    /// Keeps only the entries whose value `keep` admits, in the map's order.
+    fn filter<A>(self: Map<K, A>, keep: fn(A) -> Bool) -> Map<K, A> {
+        let mut out: Map<K, A> = [:]
+        for k in self {
+            if let Some(v) = self[k] {
+                if keep(v) {
+                    out[k] = v.copy()
+                }
+            }
+        }
+        return out
+    }
+}
+
+impl<K: Hashable> Foldable for Map<K, _> {
+    /// Left fold over the values, in the map's order.
+    fn fold<A, B>(self: Map<K, A>, init: B, f: fn(B, A) -> B) -> B {
+        let mut acc = init
+        for k in self {
+            if let Some(v) = self[k] {
+                acc = f(acc, v)
+            }
+        }
+        return acc
+    }
+}

@@ -448,8 +448,6 @@ storage	writeAtomic
 stream	cursorGet
 stream	cursorSet
 stream	unfold
-stream	map
-stream	filter
 stream	take
 stream	merge
 stream	Stream.close

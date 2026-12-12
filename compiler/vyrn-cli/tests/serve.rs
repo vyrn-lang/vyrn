@@ -549,7 +549,7 @@ fn request_raw(port: u16, raw: &str) -> (String, String) {
 // the stream's cursor cell through the `Ref` the step parked, and traps
 // ("slots: handle is not alive") once the release has freed it.
 const SSE_SRC: &str = r#"
-import { Cursor, cursorGet, cursorSet, unfold, map } from "std/stream"
+import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
 
 let mut steps: Int64 = 0
 let mut saved: Cursor = Cursor { slot: 0 - 1, gen: 0 }
@@ -592,7 +592,7 @@ fn handle(req: Request) -> Response {
         return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
     }
     if req.path == "/mapped" {
-        serveStream(map(unfold(0, nums), frame))
+        serveStream(unfold(0, nums).map(frame))
         return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
     }
     if req.path == "/empty" {

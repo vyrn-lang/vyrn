@@ -1,10 +1,12 @@
-// Imports `map` from std/stream; a sibling module imports std/arrays's `map`.
-import { map } from "std/stream"
+// Maps a stream through its `Mappable` impl; a sibling module maps an array.
+// The module builds no stream, so the import links `std/stream`, which
+// holds that impl.
+import { take } from "std/stream"
 
 fn twice(x: Int64) -> Int64 {
     return x * 2
 }
 
 export fn doubledAll(s: consume Stream<Int64>) -> Stream<Int64> {
-    return map(s, twice)
+    return s.map(twice)
 }

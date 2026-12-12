@@ -53,7 +53,7 @@ fn rows_of(rel: &str) -> Vec<Row> {
     };
     (vyrn_lower::verdict::table(&program, &world).into_iter())
         .map(|v| {
-            let name = &program.functions[v.id.index()].name;
+            let name = (program.spellings.speech(None)).name(&program.functions[v.id.index()].name);
             let trap = (v.trap.as_ref()).map_or("yes".into(), |c| format!("no, {}", c.text(false)));
             let kernel = match &v.kernel {
                 Ok(form) => format!("yes, {}", form.text()),
