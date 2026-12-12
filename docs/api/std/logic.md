@@ -14,3 +14,27 @@ type Nat = enum { Zero, Succ(Nat) }
 
 A natural number: zero, or the successor of one. An integer literal
 expected as a `Nat` builds one.
+
+## List
+
+```vyrn
+type List = enum { Nil, Cons(T, List<T>) }
+```
+
+A list: empty, or a head before a list.
+
+## append
+
+```vyrn
+fn append<T>(xs: List<T>, ys: List<T>) -> List<T>
+```
+
+The elements of `xs`, then those of `ys`.
+
+## reverse
+
+```vyrn
+fn reverse<T>(xs: List<T>) -> List<T>
+```
+
+The elements of `xs` in reverse order.

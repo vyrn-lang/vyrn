@@ -224,6 +224,8 @@ log	Logger.debug
 log	Logger.info
 log	Logger.warn
 log	Logger.error
+logic	append
+logic	reverse
 map	Map.has
 map	Map.remove	-> !self.has(k)	-> ..
 map	Map.keys

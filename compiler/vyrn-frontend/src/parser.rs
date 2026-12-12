@@ -1870,6 +1870,8 @@ impl<'a> Build<'a> {
             "simp" => Tactic::Simp(self.lemmas()),
             "ring" => Tactic::Ring,
             "rfl" => Tactic::Rfl,
+            "omega" => Tactic::Omega,
+            "decide" => Tactic::Decide,
             "induction" | "cases" => {
                 let on = self.ident();
                 self.eat(&Tok::LBrace);

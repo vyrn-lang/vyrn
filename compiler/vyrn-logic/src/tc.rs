@@ -15,8 +15,9 @@ use num_bigint::BigUint;
 
 pub(crate) struct Tc<'a> {
     pub env: &'a mut Env,
-    /// The universe parameters in scope.
-    params: Vec<Name>,
+    /// The universe parameters in scope; `None` in a client's session, which
+    /// checks no parameter's declaration.
+    pub(crate) params: Option<Vec<Name>>,
     /// The type of each local, by `FVar` index.
     pub(crate) lctx: Vec<ExprId>,
     infer_cache: FxMap<(ExprId, bool), ExprId>,
@@ -36,7 +37,7 @@ impl<'a> Tc<'a> {
     pub fn new(env: &'a mut Env, params: Vec<Name>) -> Self {
         Tc {
             env,
-            params,
+            params: Some(params),
             lctx: Vec::new(),
             infer_cache: FxMap::default(),
             whnf_cache: FxMap::default(),
@@ -131,7 +132,7 @@ impl<'a> Tc<'a> {
                 self.check_level(a)?;
                 self.check_level(b)
             }
-            crate::Level::Param(n) if self.params.contains(&n) => Ok(()),
+            crate::Level::Param(n) if self.params.as_ref().is_none_or(|p| p.contains(&n)) => Ok(()),
             crate::Level::Param(n) => Err(KernelError::UnknownLevel(self.env.store.show_name(n))),
         }
     }

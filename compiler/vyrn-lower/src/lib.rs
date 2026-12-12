@@ -1419,7 +1419,7 @@ pub(crate) fn by_name(program: &Program) -> HashMap<&str, (FnId, &Function)> {
         .collect()
 }
 
-/// Every generic function as one instance whose type parameters stand for
+/// Every generic function but a logic one, as one instance whose type parameters stand for
 /// themselves, as the checker typed it. The typed judgment reads these; no
 /// emitter does.
 pub fn as_written<'a>(
@@ -1428,7 +1428,7 @@ pub fn as_written<'a>(
 ) -> Vec<Instance<'a>> {
     let recorded = &ownership.record;
     (program.functions.iter().enumerate())
-        .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern)
+        .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .map(|(i, func)| {
             let func_id = FnId::nth(i);
             let type_args: Vec<Bound> = func.type_params.iter().map(|tp| tp.bound()).collect();

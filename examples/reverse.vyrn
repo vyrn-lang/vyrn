@@ -1,0 +1,39 @@
+// Reversing a list twice gives it back (benchmark B2 of the proofs design),
+// over std/logic's List. A theorem cites an earlier one by its name, as
+// `simp` and `rw` cite a hypothesis; the logic kernel checks every proof.
+
+import { List, append, reverse } from "std/logic"
+
+theorem appendNil<T>(xs: List<T>) where append(xs, Nil) == xs {
+    induction xs {
+        Nil => simp(append),
+        Cons(h, t), ih => simp(append, ih),
+    }
+}
+
+theorem appendAssoc<T>(xs: List<T>, ys: List<T>, zs: List<T>)
+where append(append(xs, ys), zs) == append(xs, append(ys, zs)) {
+    induction xs {
+        Nil => simp(append),
+        Cons(h, t), ih => simp(append, ih),
+    }
+}
+
+theorem reverseAppend<T>(xs: List<T>, ys: List<T>)
+where reverse(append(xs, ys)) == append(reverse(ys), reverse(xs)) {
+    induction xs {
+        Nil => simp(append, reverse, appendNil),
+        Cons(h, t), ih => simp(append, reverse, ih, appendAssoc),
+    }
+}
+
+theorem reverseReverse<T>(xs: List<T>) where reverse(reverse(xs)) == xs {
+    induction xs {
+        Nil => simp(reverse),
+        Cons(h, t), ih => simp(reverse, reverseAppend, ih, append),
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}
