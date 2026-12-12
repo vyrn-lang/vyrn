@@ -74,19 +74,6 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
     })
 }
 
-/// The base and offset of a `std/mem` `fieldAt(base, "T.f")` whose field
-/// [`layout::header_part`] states. The core builder lowers it to `base`
-/// plus the offset, so its row holds no name; a name no layout states stays a
-/// call the emitter refuses.
-fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
-    let ("fieldAt", [base, Expr::Str(field, _)]) =
-        (name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?, args)
-    else {
-        return None;
-    };
-    Some((base, layout::header_part(field)?.0))
-}
-
 /// A `std/mem` header load `load32At(base, "T.f")` or store
 /// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
@@ -6167,10 +6154,6 @@ impl<'a> Builder<'a> {
             return Ok(Val::Lit(l));
         }
         match e {
-            // The field at offset 0 is the base itself, and takes no name.
-            Expr::Call { name, args, .. } if field_at(name, args).is_some_and(|(_, o)| o == 0) => {
-                self.read_val(&args[0], out)
-            }
             Expr::Var { name, line, id: _ } => match self.lookup(name) {
                 Some(n) => {
                     self.spell_take(e, n);
@@ -7949,15 +7932,6 @@ impl<'a> Builder<'a> {
                 targets: Vec::new(),
                 awaits: None,
             });
-        }
-        if let Some((base, off)) = field_at(name, args) {
-            let base = self.read_val(base, out)?;
-            if off == 0 {
-                return Ok(Rhs::Val(base));
-            }
-            let op = if off < 0 { BinOp::Sub } else { BinOp::Add };
-            let k = Val::Lit(Lit::Int(off.abs()));
-            return Ok(Rhs::Prim(Op::Bin(op), vec![base, k], ret));
         }
         // `a[i]` asks the receiver's type for `at` before any builtin row, as
         // `Checker::call` dispatches it.
