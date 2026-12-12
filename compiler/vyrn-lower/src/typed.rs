@@ -5,6 +5,7 @@
 //! ([`refused`]), a `drop` that cannot release what it names ([`drops`]),
 //! and a value that exists only in proofs ([`logic_values`]).
 
+use std::borrow::Cow;
 use vyrn_frontend::ast::{Head, NodeId, Type};
 
 use vyrn_frontend::ast::Capability;
@@ -60,9 +61,9 @@ pub fn stores(
             let (source, ty) = match at {
                 Place::Name(n) => {
                     let info = &f.names[n.index()];
-                    (info.source.as_str(), Some(info.ty.clone()))
+                    (info.source.as_str(), Some(Cow::Borrowed(&info.ty)))
                 }
-                Place::Global(g) => (f.spelled(g), (rules.global_ty)(g)),
+                Place::Global(g) => (f.spelled(g), (rules.global_ty)(g).map(Cow::Owned)),
                 _ => return,
             };
             let ruled = ty.as_ref().and_then(|t| (rules.ruled_within)(t, &path));

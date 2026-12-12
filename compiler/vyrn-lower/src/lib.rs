@@ -459,7 +459,21 @@ pub(crate) fn lowered<'a>(
 type Chain = Vec<HashMap<String, Bound>>;
 
 fn apply(ty: &Type, chain: &Chain) -> Type {
-    chain.iter().fold(ty.clone(), |t, s| substitute(&t, s))
+    // A substitution rewrites a parameter it binds and resolves an `Elem`, so
+    // a type with no `Elem` passes an empty one unchanged, and a type with
+    // neither passes every one.
+    let moves = |t: &Type, s: &HashMap<String, Bound>| {
+        let mut elem = false;
+        vyrn_frontend::types::walk_type(t, &mut |x| elem |= matches!(x, Type::Elem(_)));
+        elem || !s.is_empty() && vyrn_frontend::types::mentions_param(t)
+    };
+    let mut t = Cow::Borrowed(ty);
+    for s in chain {
+        if moves(&t, s) {
+            t = Cow::Owned(substitute(&t, s));
+        }
+    }
+    t.into_owned()
 }
 
 /// [`apply`] over a type argument.
