@@ -1,30 +1,132 @@
 # std/arrays
 
-Higher-order array helpers such as `map`, `filter` and `fold`, in Vyrn.
+Higher-order array helpers such as `any` and `sortBy`, and std's impls of
+the prelude's constructor protocols (`Mappable`, `Filterable`, `Foldable`,
+`Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray` and `Validation`,
+in Vyrn.
 
-## Array.map
+## Mappable for Array<_>
 
 ```vyrn
-fn Array.map<T, U>(self: Array<T>, f: fn(T) -> U) -> Array<U> where value.length == self.length
+impl Mappable for Array<_>
 ```
+
+### `fn map<A, B>(self: Array<A>, f: fn(A) -> B) -> Array<B> where value.length == self.length`
 
 Applies `f` to every element, collecting the results into a new array.
 
-## Array.filter
+## Filterable for Array<_>
 
 ```vyrn
-fn Array.filter<T>(self: Array<T>, pred: fn(T) -> Bool) -> Array<T>
+impl Filterable for Array<_>
 ```
 
-Keeps only the elements for which `pred` returns `true`.
+### `fn filter<A>(self: Array<A>, keep: fn(A) -> Bool) -> Array<A>`
 
-## Array.fold
+Keeps only the elements for which `keep` returns `true`.
+
+## Foldable for Array<_>
 
 ```vyrn
-fn Array.fold<T, A>(self: Array<T>, init: A, f: fn(A, T) -> A) -> A
+impl Foldable for Array<_>
 ```
+
+### `fn fold<A, B>(self: Array<A>, init: B, f: fn(B, A) -> B) -> B`
 
 Left fold: threads `acc` through `f` for every element, starting from `init`.
+
+## Zip for Array<_>
+
+```vyrn
+impl Zip for Array<_>
+```
+
+### `fn wrap<A>(x: consume A) -> Array<A>`
+
+The one-element array `[x]`.
+
+### `fn zipWith<A, B, C>(self: Array<A>, other: Array<B>, f: fn(A, B) -> C) -> Array<C>`
+
+Pairs the elements at each index with `f`, up to the shorter length.
+
+## Chain for Array<_>
+
+```vyrn
+impl Chain for Array<_>
+```
+
+### `fn andThen<A, B>(self: Array<A>, f: fn(A) -> Array<B>) -> Array<B>`
+
+Concatenates the arrays `f` builds from each element, in order.
+
+## Traverse for Array<_>
+
+```vyrn
+impl Traverse for Array<_>
+```
+
+### `fn traverse<G<_>, A, B>(self: Array<A>, f: fn(A) -> G<B>) -> G<Array<B>>`
+
+Applies `f` to every element and collects the results inside `G`:
+`G.zipWith` decides how two results combine, so a traverse into
+`Option` yields `None` where any result is `None`, and one into
+`Validation` gathers every `Issue`. A lambda reads its arguments, so
+each step copies the results so far: quadratic in the length.
+
+## Mappable for SmallArray<_, N>
+
+```vyrn
+impl<N: UInt32> Mappable for SmallArray<_, N>
+```
+
+### `fn map<N: UInt32, A, B>(self: SmallArray<A, N>, f: fn(A) -> B) -> SmallArray<B, N> where value.length == self.length`
+
+Applies `f` to every element, collecting the results into a new array.
+
+## Filterable for SmallArray<_, N>
+
+```vyrn
+impl<N: UInt32> Filterable for SmallArray<_, N>
+```
+
+### `fn filter<N: UInt32, A>(self: SmallArray<A, N>, keep: fn(A) -> Bool) -> SmallArray<A, N>`
+
+Keeps only the elements for which `keep` returns `true`.
+
+## Foldable for SmallArray<_, N>
+
+```vyrn
+impl<N: UInt32> Foldable for SmallArray<_, N>
+```
+
+### `fn fold<N: UInt32, A, B>(self: SmallArray<A, N>, init: B, f: fn(B, A) -> B) -> B`
+
+Left fold: threads `acc` through `f` for every element, starting from `init`.
+
+## Mappable for Validation<_>
+
+```vyrn
+impl Mappable for Validation<_>
+```
+
+### `fn map<A, B>(consume self: Validation<A>, f: fn(A) -> B) -> Validation<B>`
+
+`Valid(f(x))` for `Valid(x)`; the issues of `Invalid` pass through.
+
+## Zip for Validation<_>
+
+```vyrn
+impl Zip for Validation<_>
+```
+
+### `fn wrap<A>(x: consume A) -> Validation<A>`
+
+`Valid(x)`.
+
+### `fn zipWith<A, B, C>(consume self: Validation<A>, other: consume Validation<B>, f: fn(A, B) -> C) -> Validation<C>`
+
+`Valid(f(a, b))` where both are `Valid`; otherwise every issue of
+both, `self`'s first.
 
 ## Array.any
 

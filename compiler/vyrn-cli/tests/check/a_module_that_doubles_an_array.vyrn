@@ -1,4 +1,4 @@
-// Imports `map` from std/arrays; a sibling module imports std/stream's `map`.
+// Maps an array through its `Mappable` impl; a sibling module maps a stream.
 
 fn twice(x: Int64) -> Int64 {
     return x * 2

@@ -509,7 +509,7 @@ fn member<'a>(
     method: &str,
 ) -> Option<(String, &'a Function)> {
     let (_, f) = impls.place(recv?, method)?;
-    Some((crate::types::type_key(recv?)?, f))
+    Some((crate::types::type_key(recv?)?.into_owned(), f))
 }
 
 /// Inlines `f` at an access site. An argument used exactly once is substituted

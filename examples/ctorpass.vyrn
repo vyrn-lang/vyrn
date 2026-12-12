@@ -1,9 +1,5 @@
 import { print } from "std/io"
 
-protocol Mappable {
-    fn map<A, B>(consume self: Self<A>, f: fn(A) -> B) -> Self<B>
-}
-
 type Tree<T> = { items: Array<T> }
 
 impl Mappable for Tree<_> {
@@ -13,15 +9,6 @@ impl Mappable for Tree<_> {
             out.push(f(x))
         }
         return Tree { items: out }
-    }
-}
-
-impl Mappable for Option<_> {
-    fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {
-        return match self {
-            None => None,
-            Some(x) => Some(f(x)),
-        }
     }
 }
 

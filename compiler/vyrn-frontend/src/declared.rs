@@ -51,7 +51,7 @@ impl Owned {
             .map(|k| {
                 let m =
                     crate::types::impl_method_name(Role::Owned.name(), &k, Role::Owned.member(0));
-                (k, m)
+                (k.into_owned(), m)
             })
             .collect();
         Owned {
@@ -60,7 +60,7 @@ impl Owned {
             // every instance.
             linear: (program.impls.iter())
                 .filter(|i| i.protocol == Role::MustUse.name())
-                .filter_map(|i| crate::types::type_key(&i.ty))
+                .filter_map(|i| Some(crate::types::type_key(&i.ty)?.into_owned()))
                 .map(|k| {
                     let has = |p: Role| {
                         (program.impls.iter()).any(|i| {
@@ -76,7 +76,7 @@ impl Owned {
             params_own: false,
             generic: (program.impls.iter())
                 .filter(|i| i.protocol == Role::Owned.name() && crate::types::mentions_param(&i.ty))
-                .filter_map(|i| crate::types::type_key(&i.ty))
+                .filter_map(|i| Some(crate::types::type_key(&i.ty)?.into_owned()))
                 .collect(),
         }
     }
@@ -252,7 +252,7 @@ impl Owned {
     /// each answers every row.
     pub fn declared_releases(&self, ty: &Type) -> Vec<String> {
         fn go(o: &Owned, ty: &Type, seen: &mut Vec<String>, out: &mut Vec<String>) {
-            if let Some(f) = crate::types::type_key(ty).and_then(|k| o.impls.get(&k)) {
+            if let Some(f) = crate::types::type_key(ty).and_then(|k| o.impls.get(&*k)) {
                 out.push(f.clone());
                 return;
             }
@@ -305,7 +305,7 @@ impl Owned {
     /// Returns the declared `release` row of `ty`, which [`Owned::release_kind`]
     /// tries first. It resolves nothing, so its cost does not grow with `ty`.
     fn declared_release(&self, ty: &Type) -> Option<DropKind> {
-        let f = crate::types::type_key(ty).and_then(|k| self.impls.get(&k))?;
+        let f = crate::types::type_key(ty).and_then(|k| self.impls.get(&*k))?;
         Some(DropKind::Release(f.clone(), ty.clone()))
     }
 
@@ -657,7 +657,20 @@ impl ArgCaps {
         let row = match of {
             CapsOf::Fn(id) => id.index(),
             CapsOf::Intrinsic(i) => self.intrinsics + i,
-            CapsOf::Method(m) => self.protocols[m.protocol as usize] as usize + m.member as usize,
+            // A prelude protocol's member past the program's protocols
+            // (`ast::MethodId`) is read from its static declaration.
+            CapsOf::Method(m) => match self.protocols.get(m.protocol as usize) {
+                Some(&first) => first as usize + m.member as usize,
+                None => {
+                    let p = crate::prelude::protocol(m.protocol as usize - self.protocols.len());
+                    let sig = &p.methods[m.member as usize];
+                    return match (&sig.recv, ix) {
+                        (Some(r), 0) => Some(r.cap),
+                        (Some(_), i) => sig.param_caps.get(i - 1).copied(),
+                        (None, i) => sig.param_caps.get(i).copied(),
+                    };
+                }
+            },
             CapsOf::Builtin(f) => return f.params.get(ix).map(|p| p.capability),
             CapsOf::None => return None,
         };
