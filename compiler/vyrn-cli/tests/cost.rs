@@ -165,7 +165,7 @@ fn an_edited_source_makes_the_last_run_stale() {
         .expect("vyrn run --profile");
     assert!(run.status.success(), "{}", norm(&run.stderr));
     let fresh = cost(&file, &dir);
-    assert!(fresh.contains("last run: 3 blocks, 40 bytes"), "{fresh}");
+    assert!(fresh.contains("last run: 3 blocks, 56 bytes"), "{fresh}");
     std::fs::write(&src, format!("{text}\n")).unwrap();
     let stale = cost(&file, &dir);
     assert!(stale.contains("profile: stale"), "{stale}");
