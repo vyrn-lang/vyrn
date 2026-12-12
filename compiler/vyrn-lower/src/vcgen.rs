@@ -384,15 +384,17 @@ pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
     if linear && !g.linear() {
         return None;
     }
+    // A premise stated twice adds only rows to the elimination.
+    let first = |i: usize| !hs[..i].contains(&hs[i]);
     let mut ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
-        .filter(|(_, h)| !linear || h.linear())
+        .filter(|(i, h)| first(*i) && (!linear || h.linear()))
         .map(|(i, h)| (vec![i], h.clone()))
         .collect();
     if reach == Reach::Bounds {
         // A range's constant near 2^63 squared passes `i128`, and bounds
         // nothing a smaller premise does not.
         let small: Vec<usize> = (0..hs.len())
-            .filter(|&i| hs[i].linear() && hs[i].c.abs() < 1 << 62)
+            .filter(|&i| first(i) && hs[i].linear() && hs[i].c.abs() < 1 << 62)
             .collect();
         for (a, &i) in small.iter().enumerate() {
             for &j in &small[a..] {
@@ -448,7 +450,7 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
         let mut negated = row(g, -1)?;
         negated.c = negated.c.checked_sub(1)?;
         rows.push(negated);
-        let why = omega::refute(&rows)?;
+        let why = omega::refute_fewest(&rows)?;
         let mu = *why.last()?;
         if mu <= 0 || why.iter().any(|k| k % mu != 0) {
             return None;
@@ -638,7 +640,9 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
                 )
             })?;
         let reach = reaches.iter().copied().max().unwrap_or(Reach::Linear);
-        let tried = reaches.iter().find_map(|r| certificate(&g.hyps, &g.goal, *r));
+        let tried = reaches
+            .iter()
+            .find_map(|r| certificate(&g.hyps, &g.goal, *r));
         tried.ok_or_else(|| {
             let words: Vec<&str> = reaches.iter().map(|r| r.word()).collect();
             format!(
@@ -1075,5 +1079,25 @@ mod tests {
         let hs = [s.plus(&sq, -1), sq.plus(&s, -1)];
         assert_eq!(certificate(&hs, &g, Reach::Ring), Some(vec![(1, vec![0])]));
         assert_eq!(certificate(&hs, &g, Reach::Linear), None);
+    }
+
+    #[test]
+    fn bounds_keeps_a_sum_of_odd_numbers_within_int64() {
+        let (s, i, n) = (Poly::var(0, 1), Poly::var(1, 1), Poly::var(2, 1));
+        let sq = i.mul(&i).expect("small");
+        let max = Poly::constant(i64::MAX.into());
+        let hs = [
+            n.plus(&i, -1).shift(-1),
+            i.clone(),
+            s.clone(),
+            n.scale(-1).shift(999),
+            n.clone(),
+            sq.plus(&s, -1),
+            s.plus(&sq, -1),
+            n.plus(&i, -1),
+            i.clone(),
+        ];
+        let g = max.plus(&s, -1).plus(&i, -2);
+        assert!(certificate(&hs, &g, Reach::Bounds).is_some());
     }
 }

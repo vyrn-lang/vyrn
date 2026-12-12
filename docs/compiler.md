@@ -587,7 +587,8 @@ two locals is a monomial, so a body that multiplies has a model. A `PCert` scale
 and products of premises, and the residual must be a constant at least 0.
 A clause atom becomes the facts `0 <= p` that make
 it hold, with each product and partial sum of a side within `Int64`, as the
-emitted check requires. `model::Logic` holds the logic kernel with an export
+emitted check requires. A clause `Product` becomes its facts alone: no
+check runs it, so it is a fact of mathematical integers. `model::Logic` holds the logic kernel with an export
 of std/logic loaded and evaluates terms in it.
 
 `facts::Cert::verify` asks the logic kernel whether a `Cert::Sum` closes its

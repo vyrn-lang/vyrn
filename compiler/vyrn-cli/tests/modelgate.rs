@@ -334,6 +334,7 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
     *lp.expect("countUp has a loop") = Some(Box::new(Invariant {
         atoms,
         opaque: Vec::new(),
+        products: Vec::new(),
         says: "0 <= i && s == 2 * i && i <= n && n <= 999".into(),
         measure: None,
         line: 0,

@@ -1380,6 +1380,8 @@ examples/structural.vyrn	main	yes	yes, emulated Int64
 examples/sugarnames.vyrn	at	yes	yes, emulated Int64
 examples/sugarnames.vyrn	toString	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/sugarnames.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/sumoddloop.vyrn	sumOdd	yes	yes, emulated Int64
+examples/sumoddloop.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/syntaxcalc.vyrn	say	yes	no, its effect set is alloc
 examples/syntaxcalc.vyrn	joined	yes	no, its effect set is alloc
 examples/syntaxcalc.vyrn	showType	yes	no, its effect set is alloc

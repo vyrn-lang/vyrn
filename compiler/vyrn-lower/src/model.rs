@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Type, UnOp};
-use vyrn_frontend::core::check::{Atom, Guard, Raises, Side};
+use vyrn_frontend::core::check::{Atom, Guard, Operand, Product, Raises, Side};
 use vyrn_frontend::core::{Body, Lit, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
@@ -178,7 +178,33 @@ pub fn atom_polys(a: &Atom) -> Option<Vec<Poly>> {
     Some(out)
 }
 
-fn operand_poly(k: i64, o: &vyrn_frontend::core::check::Operand) -> Option<Poly> {
+/// The facts that make `p` hold. It is a fact of mathematical integers,
+/// which no run-time check decides, so no range joins it.
+fn product_polys(p: &Product) -> Option<Vec<Poly>> {
+    let mono = |(k, m): &(i64, Vec<Operand>)| {
+        (m.iter()).try_fold(Poly::constant(i128::from(*k)), |acc, o| {
+            acc.mul(&operand_poly(1, o)?)
+        })
+    };
+    let sum = (p.sum.iter()).try_fold(Poly::constant(0), |acc, t| Some(acc.plus(&mono(t)?, 1)))?;
+    Some(match p.op {
+        BinOp::GtEq => vec![sum],
+        BinOp::Gt => vec![sum.shift(-1)],
+        BinOp::LtEq => vec![sum.scale(-1)],
+        BinOp::Lt => vec![sum.scale(-1).shift(-1)],
+        BinOp::Eq => vec![sum.clone(), sum.scale(-1)],
+        _ => return None,
+    })
+}
+
+/// The facts of a clause's comparisons and products.
+fn clause_polys(atoms: &[Atom], products: &[Product]) -> Option<Vec<Poly>> {
+    let atoms = atoms.iter().map(atom_polys);
+    let products = products.iter().map(product_polys);
+    Some(atoms.chain(products).collect::<Option<Vec<_>>>()?.concat())
+}
+
+fn operand_poly(k: i64, o: &Operand) -> Option<Poly> {
     let k = i128::from(k);
     match (&o.of, &o.part) {
         (Val::Name(n), None) => Some(Poly::var(n.index(), k)),
@@ -287,11 +313,8 @@ fn row(s: &St) -> Result<Stmt, Unfit> {
         } => {
             let inv = match invariant {
                 None => Vec::new(),
-                Some(inv) if inv.opaque.is_empty() => (inv.atoms.iter())
-                    .map(atom_polys)
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or("an invariant outside the fragment")?
-                    .concat(),
+                Some(inv) if inv.opaque.is_empty() => clause_polys(&inv.atoms, &inv.products)
+                    .ok_or("an invariant outside the fragment")?,
                 Some(_) => return Err("an invariant with an opaque atom"),
             };
             Stmt::Loop {
@@ -310,14 +333,15 @@ fn row(s: &St) -> Result<Stmt, Unfit> {
         } => Stmt::Ret(val(v)?),
         St::Trap => Stmt::Trap,
         St::Check(c) => match &c.guard {
-            Guard::Clause { atoms, or, .. } if or.is_empty() => {
-                let ls = (atoms.iter())
-                    .map(atom_polys)
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or("a clause outside the fragment")?
-                    .concat();
-                Stmt::Check(ls, c.rule)
-            }
+            Guard::Clause {
+                atoms,
+                or,
+                products,
+                ..
+            } if or.is_empty() => Stmt::Check(
+                clause_polys(atoms, products).ok_or("a clause outside the fragment")?,
+                c.rule,
+            ),
             _ => return Err("a check other than a clause"),
         },
         _ => return Err("a row outside the fragment"),

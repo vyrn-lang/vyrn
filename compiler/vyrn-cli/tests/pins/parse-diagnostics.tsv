@@ -983,6 +983,7 @@ compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	3e78f102cd
 compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84f6fc7485f7d
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
+compiler/vyrn-cli/tests/proved/core/sumoddbad.vyrn	0	cbf29ce484222325	20	16	054cf21c569b511b
 compiler/vyrn-cli/tests/proved/main.vyrn	0	cbf29ce484222325	20	18	eecd06e1e9f301d8
 compiler/vyrn-cli/tests/refusals/apart/kid.vyrn	0	cbf29ce484222325	20	15	33857300c8327a01
 compiler/vyrn-cli/tests/refusals/gen/badcopy.vyrn	0	cbf29ce484222325	20	16	89dd776dfe36290e
@@ -1090,6 +1091,8 @@ compiler/vyrn-cli/tests/refusals/r28_return_a_capture_from_a_closure.vyrn	0	cbf2
 compiler/vyrn-cli/tests/refusals/r29_for_in_consume_module_state.vyrn	0	cbf29ce484222325	20	16	852c7f8caad48ec5
 compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn	0	cbf29ce484222325	20	20	76ce8ea39eb99c1d
 compiler/vyrn-cli/tests/refusals/r302_bounds_closes_only_a_body_goal.vyrn	0	cbf29ce484222325	20	19	fbc432f5b0711a86
+compiler/vyrn-cli/tests/refusals/r303_an_invariant_multiplies_only_under_a_proof.vyrn	0	cbf29ce484222325	20	18	7a00f0da03c1137d
+compiler/vyrn-cli/tests/refusals/r304_a_product_is_only_a_conjunct.vyrn	0	cbf29ce484222325	20	18	42c1de65907f2e77
 compiler/vyrn-cli/tests/refusals/r30_stream_never_disposed.vyrn	0	cbf29ce484222325	20	17	e75a569741353b0f
 compiler/vyrn-cli/tests/refusals/r31_stream_disposed_twice.vyrn	0	cbf29ce484222325	20	18	80b9261d23767839
 compiler/vyrn-cli/tests/refusals/r32_region_store_escapes.vyrn	0	cbf29ce484222325	20	17	b5c16dc111d70cb2
@@ -1681,6 +1684,7 @@ examples/strings.vyrn	0	cbf29ce484222325	20	18	dc52b7cb7f525d60
 examples/strpredbytes.vyrn	0	cbf29ce484222325	20	19	d509375567f081f4
 examples/structural.vyrn	0	cbf29ce484222325	20	19	294df19635dfa4bf
 examples/sugarnames.vyrn	0	cbf29ce484222325	20	17	635fe6aeac69cf76
+examples/sumoddloop.vyrn	0	cbf29ce484222325	20	19	624efcd0eb0c76e1
 examples/syntaxcalc.vyrn	0	cbf29ce484222325	20	17	1b0c26670ce4dafc
 examples/syntaxisland.vyrn	0	cbf29ce484222325	20	17	b21126f052353b4b
 examples/syntaxjson.vyrn	0	cbf29ce484222325	20	13	43a2629ff3e2d2f1
