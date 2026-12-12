@@ -49,7 +49,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{BinOp, Bound, Capability, FnId, Program, Type};
+use vyrn_frontend::ast::{BinOp, Bound, Capability, FnId, Function, Program, Type};
 use vyrn_frontend::core::check::{
     frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
     Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
@@ -76,6 +76,9 @@ pub(crate) struct Facts<'a> {
     /// Per function with a fact clause or an opaque atom, by its index in
     /// `program.functions`.
     clauses: HashMap<usize, Clauses>,
+    /// Per `intrinsic fn` with a fact clause or an opaque atom, by the name
+    /// its calls spell.
+    intrinsic: HashMap<String, Clauses>,
     before: Option<usize>,
     /// The functions an opaque atom of some clause calls, by linked name: a
     /// branch on a call of one learns the atom.
@@ -135,15 +138,14 @@ impl<'a> Facts<'a> {
         served: Option<Served>,
     ) -> Option<Self> {
         let orders = &program.orders;
-        let mut clauses = HashMap::new();
-        for (i, f) in program.functions.iter().enumerate() {
+        let stated = |f: &Function| {
             let mut each = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
             let opaque = each.any(|e| vyrn_frontend::core::check::opaque_in(e, orders));
             if orders.is_empty() && !opaque {
-                continue;
+                return None;
             }
             if f.params.iter().all(|p| p.clause.is_none()) && f.ret_clause.is_none() {
-                continue;
+                return None;
             }
             // A clause the checker refused states nothing.
             let c = Clauses {
@@ -160,28 +162,38 @@ impl<'a> Facts<'a> {
                 frames: frames(f, decls, orders).unwrap_or_default(),
             };
             let states = !c.opaque.is_empty() || !c.implied.is_empty() || !c.frames.is_empty();
-            if !c.requires.is_empty() || !c.guarantees.is_empty() || states {
-                clauses.insert(i, c);
-            }
-        }
-        if orders.is_empty() && clauses.is_empty() && !built.iter().any(|b| states(b.body)) {
+            (!c.requires.is_empty() || !c.guarantees.is_empty() || states).then_some(c)
+        };
+        let clauses: HashMap<usize, Clauses> = (program.functions.iter().enumerate())
+            .filter_map(|(i, f)| Some((i, stated(f)?)))
+            .collect();
+        let intrinsic: HashMap<String, Clauses> = (program.intrinsics().iter())
+            .filter_map(|f| Some((f.name.to_string(), stated(f)?)))
+            .collect();
+        if orders.is_empty()
+            && clauses.is_empty()
+            && intrinsic.is_empty()
+            && !built.iter().any(|b| states(b.body))
+        {
             return None;
         }
         let before = orders.name(Known::Before);
         let before = (program.functions.iter()).position(|f| Some(f.name.as_str()) == before);
         let mut named = Vec::new();
-        for c in clauses.values() {
+        for c in clauses.values().chain(intrinsic.values()) {
             c.opaque.iter().for_each(|(_, s)| called(s, &mut named));
             let implied = c.implied.iter().flat_map(|i| i.when.iter().chain(&i.then));
             implied.for_each(|s| called(s, &mut named));
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
         let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
-        let opaque = (clauses.values()).any(|c| !c.opaque.is_empty() || !c.implied.is_empty())
+        let opaque = (clauses.values().chain(intrinsic.values()))
+            .any(|c| !c.opaque.is_empty() || !c.implied.is_empty())
             || built.iter().any(|b| promised(b.body));
         let mut facts = Facts {
             program,
             clauses,
+            intrinsic,
             before,
             named,
             impure,
@@ -461,6 +473,39 @@ impl<'a> Facts<'a> {
             |c: &Clauses| !c.guarantees.is_empty() || !c.opaque.is_empty() || !c.implied.is_empty();
         own.is_some_and(said) || self.calls(b.body) || states(b.body)
     }
+
+    /// The callee a call of the builtin row or `intrinsic fn` `name`
+    /// reaches, where its declaration states a clause or a clause's atom
+    /// calls it; `None` for any other, whose call only writes.
+    fn intrinsic<'n>(&self, name: &'n str) -> Option<Decl<'n>>
+    where
+        'a: 'n,
+    {
+        if !self.intrinsic.contains_key(name) && !self.named.iter().any(|n| n == name) {
+            return None;
+        }
+        let f = (self.program.intrinsics().iter().find(|f| f.name == name))
+            .or_else(|| prelude::method_decl(name))?;
+        Some(Decl { f, name, at: None })
+    }
+
+    /// The clauses of `d`; `None` where it states none.
+    fn stated(&self, d: Decl<'_>) -> Option<&Clauses> {
+        match d.at {
+            Some((g, _)) => self.clauses.get(&g),
+            None => self.intrinsic.get(d.name),
+        }
+    }
+}
+
+/// A callee the walk reads: its declaration, the name its calls and a
+/// clause's atoms spell, and, for a function of the program, its index in
+/// `program.functions` and the row the call names.
+#[derive(Clone, Copy)]
+struct Decl<'f> {
+    f: &'f Function,
+    name: &'f str,
+    at: Option<(usize, FnId)>,
 }
 
 /// Whether a `let` of `b` or of its lambdas promises a fact or an opaque
@@ -1332,11 +1377,16 @@ impl<'a> Judge<'a> {
                     match self.facts.fns.declaration(self.facts.program, *g) {
                         // An instance's row holds its type arguments; a call
                         // into a generic body, which no instance judges, its own.
-                        Some((d, [])) => {
-                            self.call(st, (d.index(), *g), args, solved, (n, some_tag(rhs)), line)
-                        }
                         Some((d, of)) => {
-                            self.call(st, (d.index(), *g), args, of, (n, some_tag(rhs)), line)
+                            let f = &self.facts.program.functions[d.index()];
+                            let at = Some((d.index(), *g));
+                            let decl = Decl {
+                                f,
+                                name: &f.name,
+                                at,
+                            };
+                            let solved = if of.is_empty() { solved } else { of };
+                            self.call(st, decl, args, solved, (n, some_tag(rhs)), line)
                         }
                         None => self.writes(st, args, line),
                     }
@@ -1346,11 +1396,11 @@ impl<'a> Judge<'a> {
                 {
                     self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
                 }
-                // `t = m.has(k)`, which a clause names.
-                (Callee::Builtin | Callee::Reserved, name, _, Some(t))
-                    if prelude::finds(name) && self.facts.named.iter().any(|m| m == name) =>
-                {
-                    self.say(st, Head::Call(name.to_string(), Vec::new()), args, t)
+                (Callee::Builtin | Callee::Reserved, name, _, _) => {
+                    match self.facts.intrinsic(name) {
+                        Some(decl) => self.call(st, decl, args, solved, (n, some_tag(rhs)), line),
+                        None => self.writes(st, args, line),
+                    }
                 }
                 // `t = Some(v)`: what holds of `v` holds of `payload(t)`.
                 (Callee::Ctor, _, _, Some(t)) => {
@@ -1500,33 +1550,37 @@ impl<'a> Judge<'a> {
         held
     }
 
-    /// A call to row `row` of the declared function `g`, which binds `n`, an
-    /// `Option` where `some` is its `Some` tag: its requirements of the
-    /// arguments, its writes, and its result's guarantees or summary.
+    /// A call to the declared callee `d`, which binds `n`, an `Option` where
+    /// `some` is its `Some` tag: its requirements of the arguments, its
+    /// writes, and its result's guarantees or summary.
     fn call(
         &mut self,
         st: &mut State,
-        (g, row): (usize, FnId),
+        d: Decl<'_>,
         args: &[(Arg, Capability)],
         solved: &[(String, Bound)],
         (n, some): (Option<Name>, Option<u64>),
         line: usize,
     ) {
-        if let (Some(n), true) = (n, self.answers(g)) {
-            let f = &self.facts.program.functions[g];
-            let types = (f.type_params.iter())
-                .map(|p| {
-                    solved
-                        .iter()
-                        .find(|(q, _)| *q == p.name)
-                        .map(|(_, t)| t.clone())
-                })
-                .collect::<Option<Vec<_>>>();
+        let f = d.f;
+        if let (Some(n), true) = (n, self.answers(d)) {
+            // A builtin's method takes no written type argument.
+            let types = match d.at {
+                Some(_) => (f.type_params.iter())
+                    .map(|p| {
+                        solved
+                            .iter()
+                            .find(|(q, _)| *q == p.name)
+                            .map(|(_, t)| t.clone())
+                    })
+                    .collect::<Option<Vec<_>>>(),
+                None => Some(Vec::new()),
+            };
             if let Some(types) = types {
-                self.say(st, Head::Call(f.name.to_string(), types), args, n);
+                self.say(st, Head::Call(d.name.to_string(), types), args, n);
             }
         }
-        if Some(g) == self.facts.before {
+        if d.at.is_some_and(|(g, _)| Some(g) == self.facts.before) {
             let order = (solved.iter())
                 .find(|(p, _)| p == "O")
                 .and_then(|(_, t)| t.ty().cloned());
@@ -1541,10 +1595,13 @@ impl<'a> Judge<'a> {
             return;
         }
         let none = Clauses::default();
-        let c = self.facts.clauses.get(&g).unwrap_or(&none);
+        let c = self.facts.stated(d).unwrap_or(&none);
         let (reqs, guars) = (&c.requires[..], &c.guarantees[..]);
-        let callee = (self.body).spelled(&self.facts.program.functions[g].name);
-        let callee = format!("the call to `{callee}`");
+        let spelled = match d.at {
+            Some(_) => self.body.spelled(d.name),
+            None => prelude::method_surface(d.name),
+        };
+        let callee = format!("the call to `{spelled}`");
         let arg = |j: usize| args.get(j).and_then(|(a, _)| arg_val(a));
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_some()) {
             let shown = (s.atom.with(&arg)).is_some_and(|o| st.shows(&self.typed(&o, solved)));
@@ -1564,9 +1621,8 @@ impl<'a> Judge<'a> {
                 continue;
             };
             if !self.holds(st, a, want) {
-                let callee = (self.body).spelled(&self.facts.program.functions[g].name);
-                let callee = callee.to_string();
-                self.refuse_need(st, line, &callee, a, want);
+                let spelled = spelled.to_string();
+                self.refuse_need(st, line, &spelled, a, want);
             }
         }
         let result = |j: usize| match j {
@@ -1587,9 +1643,8 @@ impl<'a> Judge<'a> {
         }
         // The instance takes an unfixed parameter at `Never`; the clause
         // leaves it free.
-        let callee = &self.facts.program.functions[g];
         let fixed: Vec<(String, Bound)> = (solved.iter())
-            .filter(|(p, _)| !callee.unfixed(p))
+            .filter(|(p, _)| !f.unfixed(p))
             .cloned()
             .collect();
         for i in &c.implied {
@@ -1610,7 +1665,9 @@ impl<'a> Judge<'a> {
                 imply(st, &when, &then);
             }
         }
-        let Some(n) = n else { return };
+        let (Some(n), Some((_, row))) = (n, d.at) else {
+            return;
+        };
         let at = self.facts.called(row, solved, self.subst);
         let summary = at.map_or(&[][..], |i| &self.told[i][..]);
         for f in guars.iter().map(|Guarantee(f)| f).chain(summary) {
@@ -1857,13 +1914,12 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether the declared function `g` answers `Bool`, so a branch on a
-    /// call of it learns an opaque atom.
-    fn answers(&self, g: usize) -> bool {
-        let f = &self.facts.program.functions[g];
-        self.facts.named.iter().any(|n| *n == f.name)
-            && matches!(f.ret, Type::Bool)
-            && f.params.iter().all(|p| p.capability == Capability::Read)
+    /// Whether the callee `d` answers `Bool`, so a branch on a call of it
+    /// learns an opaque atom.
+    fn answers(&self, d: Decl<'_>) -> bool {
+        self.facts.named.iter().any(|n| n == d.name)
+            && matches!(d.f.ret, Type::Bool)
+            && d.f.params.iter().all(|p| p.capability == Capability::Read)
     }
 
     /// `n = head(args)`, a call that answers `Bool`: `n`'s truth states the

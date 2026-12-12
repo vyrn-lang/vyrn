@@ -1393,8 +1393,9 @@ pub fn declares_method(f: &Function) -> bool {
 static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sources.rs"));
 
 /// The declarations of builtins' methods ([`declares_method`]), in their
-/// homes' order. Parsed on the first call; only `vyrn why --postulates` and
-/// the tests ask.
+/// homes' order. Parsed on the first call: `vyrn why --postulates`, the
+/// tests, and a checker or judgment that reads a clause calling a method
+/// ([`method_decl`]) ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
     static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
     let all = METHODS.get_or_init(|| {
@@ -1405,6 +1406,19 @@ pub fn methods() -> impl Iterator<Item = &'static Function> {
         parsed.filter(declares_method).collect()
     });
     all.iter()
+}
+
+/// The declaration in its home of the builtin method whose calls are the row
+/// `internal` (`@has` is `Map.has`): the callee a checker and a judgment
+/// read, as they read a declared function. `None` for a row no home
+/// declares, or that two homes declare.
+pub fn method_decl(internal: &str) -> Option<&'static Function> {
+    let mut rows = METHODS.iter().filter(|m| m.internal() == internal);
+    let (Some(m), None) = (rows.next(), rows.next()) else {
+        return None;
+    };
+    let name = crate::ast::owned_name(m.owner, m.name);
+    methods().find(|f| f.name == name)
 }
 
 /// A case of a builtin method's clause, as the prover reads it: the bounds
@@ -1585,12 +1599,6 @@ pub fn row_of(name: &str) -> Option<usize> {
 /// Whether `name` shrinks its receiver in place and hands back what it took.
 pub fn removes(name: &str) -> bool {
     builtin(name).is_some_and(|b| b.spec == Some(Spec::Removes))
-}
-
-/// Whether `name` reads its receiver and answers a scalar, as `@has` does:
-/// a member a value type's rule and a clause may call.
-pub fn finds(name: &str) -> bool {
-    builtin(name).is_some_and(|b| b.spec == Some(Spec::Finds))
 }
 
 /// A builtin's method as the home of its receiver's type declares it, an
