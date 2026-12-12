@@ -372,9 +372,8 @@ impl Owned {
                     DropKind::FreeMap
                 })
             }
-            // The stream lowering pushes its own release; answering here too
-            // would release it twice.
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => None,
+            // A stream's `Owned` release is intrinsic: it closes the stream.
+            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Some(DropKind::CloseStream),
             Type::Int
             | Type::IntN { .. }
             | Type::Float

@@ -2619,19 +2619,6 @@ impl<'a> Checker<'a> {
         crate::types::reaches(ty, self, at)
     }
 
-    /// Whether `ty` contains a `Stream<T>` anywhere, through named types and
-    /// type arguments.
-    fn contains_stream(&self, ty: &Type) -> bool {
-        self.reaches(ty, &|t| match t {
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::Yes,
-            // A `fn` type stores no stream: its parameters and return are
-            // legal stream positions (`std/http`'s `Feed`).
-            Type::Fn(_, _) => Reach::No,
-            // A `lazy T` stores a T.
-            _ => Reach::Parts,
-        })
-    }
-
     /// Refuses a `fork` of `name` that answers `ret` where no task can start: through a
     /// function value, inside a `region`, whose arena the task may outlive, or of a call
     /// whose result holds a task.
@@ -2896,15 +2883,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Refuses a `Stream` in a record field or enum payload, which
-    /// [`Self::ensure_type_exists`] sees at root position.
-    fn ensure_no_stream(&self, ty: &Type, line: usize, where_: &str) -> Result<(), Diagnostic> {
-        if self.contains_stream(ty) {
-            return Err(cerr!(line, StreamStored, ty, where_));
-        }
-        Ok(())
-    }
-
     /// Whether `ty` names `Code`, `Name` or a prelude record that holds one,
     /// directly or through another prelude record. `fuel` is the prelude's
     /// type count: a longer descent repeats a record.
@@ -2921,11 +2899,6 @@ impl<'a> Checker<'a> {
     }
 
     fn ensure_type_exists(&self, ty: &Type, line: usize) -> Result<(), Diagnostic> {
-        // A stream's lifetime is a scope: legal only at the root of
-        // a binding, parameter or return type, where movecheck can see it.
-        if crate::types::resolved(ty, self).stream_of().is_none() && self.contains_stream(ty) {
-            return Err(cerr!(line, TypeHoldsStream, ty));
-        }
         match ty {
             // `Code` and `Token` are builtin and generation-only, so no backend
             // sees them. A user declaration of the name wins.
@@ -3443,7 +3416,6 @@ impl<'a> Checker<'a> {
                         record = t.name
                     ));
                 }
-                self.ensure_no_stream(&f.ty, t.line, "a record field")?;
                 // A prelude record (line 0) may hold a generation-only type,
                 // `TypeArgNode.code` or `TypeInfo.annotations`: only generation
                 // makes or reads one.
@@ -3469,7 +3441,6 @@ impl<'a> Checker<'a> {
             }
             for v in vs {
                 for p in &v.payload {
-                    self.ensure_no_stream(p, t.line, "an enum payload")?;
                     self.ensure_type_exists(p, t.line)?;
                 }
             }

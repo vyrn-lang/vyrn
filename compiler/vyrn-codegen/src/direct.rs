@@ -4362,6 +4362,14 @@ impl<'p> Fn_<'_, 'p> {
             // `emit_rel`'s `Rel::Call` arm also frees the payload boxes.
             return self.emit_rel(m, b, Place::Local(at), &Rel::Call(f, ty.clone()), line);
         }
+        // A stream part closes as a stream binding does: its buffer and the
+        // elements its cursor has not reached.
+        if let Some(DropKind::CloseStream) = self.cx.world.ownership.proto.release_kind(ty) {
+            let elem = (self.cx.resolve(ty).stream_of().cloned())
+                .ok_or_else(|| defect("a stream release of no stream", line))?;
+            self.rel_holes.clear();
+            return self.stream_release_at(m, b, a, &elem, line);
+        }
         if !self.owns_heap(ty) {
             self.rel_holes.clear();
             return Ok(());
