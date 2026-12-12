@@ -72,8 +72,9 @@ fn init_rechecks() {
 /// The std/logic exports and the declarations each closes over. `logic.ndjson`
 /// holds every theorem the compiler applies; `cert.ndjson` holds only what a
 /// certificate check evaluates, which the compiler loads at run time;
-/// `prove.ndjson` holds what the tactics of `vyrn-prove` name.
-const LOGIC: [(&str, &[&str]); 3] = [
+/// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
+/// holds what `vyrn_lower::vcgen` applies to a body's model.
+const LOGIC: [(&str, &[&str]); 4] = [
     (
         "logic.ndjson",
         &[
@@ -110,10 +111,11 @@ const LOGIC: [(&str, &[&str]); 3] = [
             "of_decide_eq_true",
             "Eq.mpr",
             "congrArg",
-            "Vyrn.toy_sound",
-            "Vyrn.Toy.refute",
-            "Vyrn.Env.zero",
         ],
+    ),
+    (
+        "toy.ndjson",
+        &["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"],
     ),
 ];
 
@@ -134,9 +136,10 @@ fn std_logic_rechecks() {
 
 /// Each export the compiler embeds, and the image of it checked that it
 /// embeds instead.
-const IMAGES: [(&str, &str); 2] = [
+const IMAGES: [(&str, &str); 3] = [
     ("cert.ndjson", "cert.image"),
     ("prove.ndjson", "prove.image"),
+    ("toy.ndjson", "toy.image"),
 ];
 
 /// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the

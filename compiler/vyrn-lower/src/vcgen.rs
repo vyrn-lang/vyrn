@@ -426,12 +426,15 @@ pub fn closes(body: &Body) -> bool {
     matches!(with_logic(|lg| prove(lg, body)), Some(Ok(())))
 }
 
+/// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
+/// image of it the kernel checked. Loaded only for a body `vcgen` reads.
+static TOY: &[u8] = include_bytes!("../../vyrn-logic/logic/toy.image");
+
 /// Runs `f` over std/logic's export, loaded once per process.
 fn with_logic<T>(f: impl FnOnce(&mut Logic) -> T) -> T {
     static LOGIC: std::sync::OnceLock<std::sync::Mutex<Logic>> = std::sync::OnceLock::new();
     let logic = LOGIC.get_or_init(|| {
-        let logic = Logic::from_image(crate::theorem::PROVE)
-            .expect("prove.image is an image vyrn_logic::image wrote");
+        let logic = Logic::from_image(TOY).expect("toy.image is an image vyrn_logic::image wrote");
         std::sync::Mutex::new(logic)
     });
     f(&mut logic
