@@ -588,9 +588,14 @@ fn lines(ss: &[Stmt]) -> Vec<Option<usize>> {
     out
 }
 
-/// Proves `body` as [`prove`] does, each goal closed by the tactics of the
-/// `case` its name names and the rest by `omega`, and the logic kernel
-/// checking the whole. `Err` holds why it is not proved, for the refusal.
+/// The tactics of a goal no case names. `bounds` reads every certificate
+/// `omega` reads, so `omega` runs first only because it is faster.
+const DEFAULT: &[ast::Tactic] = &[ast::Tactic::Omega, ast::Tactic::Bounds];
+
+/// Proves `body` as [`prove`] does, each goal closed by the first of the
+/// tactics of the `case` its name names that closes it, the rest by
+/// [`DEFAULT`], and the logic kernel checking the whole. `Err` holds why it
+/// is not proved, for the refusal.
 pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
     let ss = model::prog(body).map_err(|why| format!("`vcgen` reads no body with {why}"))?;
     let named = |n: &str| (cases.iter()).find(|c| c.name == n);
@@ -624,7 +629,7 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
     let close = |g: &Goal, name: &str| -> Result<PCert, String> {
         let tactics = (named(name).map(|c| &c.tactics[..]))
             .filter(|t| !t.is_empty())
-            .unwrap_or(&[ast::Tactic::Omega]);
+            .unwrap_or(DEFAULT);
         let reaches = (tactics.iter().map(Reach::of))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| {
@@ -633,7 +638,8 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
                 )
             })?;
         let reach = reaches.iter().copied().max().unwrap_or(Reach::Linear);
-        certificate(&g.hyps, &g.goal, reach).ok_or_else(|| {
+        let tried = reaches.iter().find_map(|r| certificate(&g.hyps, &g.goal, *r));
+        tried.ok_or_else(|| {
             let words: Vec<&str> = reaches.iter().map(|r| r.word()).collect();
             format!(
                 "`{}` finds no {} proof of `{name}`, at the goal `{}`",

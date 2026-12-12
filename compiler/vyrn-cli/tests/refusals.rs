@@ -1001,7 +1001,7 @@ fn census() -> Vec<Row> {
         row(
             "r258_a_proof_case_omega_cannot_close_is_refused.vyrn",
             "a proof block's obligation no certificate closes is refused, with its goal",
-            "the proof of `countUp` does not hold: `omega` finds no linear proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
+            "the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
             Kernel::Elsewhere,
         ),
         row(
