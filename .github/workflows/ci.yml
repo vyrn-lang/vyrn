@@ -23,11 +23,12 @@
 # THE SHARDS, since 2026-12-12. On pull request run 48980347846 the workspace
 # suite was the wall clock: 16.6 min on ubuntu-latest, then 25.3 min on
 # windows-latest (arm 16.0), 42 min in all, of which the build was 1-2 min a
-# job. `test` and `test-full` now split it with nextest's `--partition`, two
-# shards a host and three on Windows, and `tests-summary` and
+# job. `test` and `test-full` split it into four shards a host with
+# nextest's `--partition hash:k/4`, and `tests-summary` and
 # `tests-full-summary` report each host under the name branch protection
-# requires. The partition is by hash: `count:` put all five tests over 60 s
-# in one shard. `compiler/.config/nextest.toml` starts those five first.
+# requires. `count:` put every test over 60 s in one shard, and hash puts at
+# most three in any of four. `compiler/.config/nextest.toml` starts those
+# tests first, so none starts late and holds its shard open alone.
 #
 #   step                          ubuntu  arm    windows  macos
 #   Rust cache (restore)              10    6        14      10
@@ -217,18 +218,17 @@ env:
 
 jobs:
   test:
-    # One shard of the workspace suite. A host runs 2 shards, Windows 3, so
-    # each finishes in about 8 minutes; each shard builds for itself, because
-    # a build job and a test archive would put a build and a transfer in
-    # series before the first test. `tests-summary` reports the old name.
-    name: &shard-name tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/${{ matrix.os == 'windows-latest' && 3 || 2 }})
+    # One of four shards of the workspace suite. Each shard builds for itself,
+    # because a build job and a test archive would put a build and a transfer
+    # in series before the first test. `tests-summary` reports the old name.
+    name: &shard-name tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/4)
     # The quick tier's leg. `test-full` runs the same steps on the other hosts.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        shard: [1, 2]
+        shard: &shards [1, 2, 3, 4]
     defaults: &bash
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
@@ -277,7 +277,7 @@ jobs:
           key: vyrn-nextest-v2-${{ matrix.os }}-${{ hashFiles('vyrn.lock') }}
       - name: Formatting gate and workspace tests
         env:
-          VYRN_SHARD: hash:${{ matrix.shard }}/${{ matrix.os == 'windows-latest' && 3 || 2 }}
+          VYRN_SHARD: hash:${{ matrix.shard }}/4
         run: sh scripts/ci/test.sh
 
   test-full:
@@ -306,10 +306,7 @@ jobs:
         # jobs at once, and a pull request's macOS jobs queued past their
         # timeout on 2026-12-09. A push to main still runs all four.
         os: &others ${{ fromJSON((github.event_name == 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || '["ubuntu-24.04-arm", "windows-latest"]') }}
-        shard: [1, 2, 3]
-        exclude:
-          - { os: ubuntu-24.04-arm, shard: 3 }
-          - { os: macos-latest, shard: 3 }
+        shard: *shards
     defaults: *bash
     steps: *test-steps
 
@@ -324,6 +321,7 @@ jobs:
     permissions:
       actions: read
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest]
     steps: &summary-steps
@@ -347,6 +345,7 @@ jobs:
     permissions:
       actions: read
     strategy:
+      fail-fast: false
       matrix:
         os: *others
     steps: *summary-steps
