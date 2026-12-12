@@ -118,6 +118,11 @@ pub const ROWS: &[Row] = &[
         rule: "stack-exhausted",
         carriers: &[Carrier::Native, Carrier::Wasm],
     },
+    // The shadow stack's own overflow: a frame push below the floor.
+    Row {
+        rule: "stack-floor",
+        carriers: &[Carrier::Native, Carrier::Wasm],
+    },
     Row {
         rule: "region-depth",
         carriers: &[Carrier::Native, Carrier::Wasm],

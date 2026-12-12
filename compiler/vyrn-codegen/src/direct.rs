@@ -2719,6 +2719,10 @@ fn agg_landed(b: &mut Frame, size: u32, in_place: bool) {
 impl Dest {
     /// Push the address `off` bytes into this destination.
     fn addr(self, b: &mut Frame, off: u32) {
+        if let Dest::Slot(base) = self {
+            b.slot(base + off);
+            return;
+        }
         let k = self.base(b, off);
         if k != 0 {
             b.ins(&Instruction::I32Const(k as i32));

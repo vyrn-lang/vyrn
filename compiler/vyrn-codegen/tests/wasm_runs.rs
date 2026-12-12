@@ -256,6 +256,30 @@ fn a_swept_module_still_calls_what_it_meant_to() {
     );
 }
 
+/// A frame whose base lands 16 bytes below 0 and which takes its lowest slot's
+/// address: the `i32.add` wraps that address to 0, the empty `Array`'s header.
+/// The push's floor probe traps before the store, so nothing writes the floor.
+#[test]
+#[ignore = "needs wasmtime: `cargo test -p vyrn-codegen -- --ignored` (CI's parity job)"]
+fn a_frame_that_takes_an_address_below_the_floor_traps_at_its_push() {
+    use vyrn_codegen::wasm::{STACK_BYTES, ZERO_PAGE};
+    let mut m = Module::new();
+    let start = m.func(&[], &[], &[], STACK_BYTES + ZERO_PAGE, |b| {
+        b.slot(ZERO_PAGE)
+            .ins(&Instruction::I32Const(1))
+            .ins(&i32_store(0));
+    });
+    m.export("_start", start);
+    let Some((code, _, err)) = run("floor", &m.finish().unwrap()) else {
+        return;
+    };
+    assert_ne!(code, 0, "a store into the floor must not succeed");
+    assert!(
+        err.contains("out of bounds"),
+        "expected an out-of-bounds trap, got:\n{err}"
+    );
+}
+
 /// A frame larger than `STACK_BYTES` underflows past 0 to near `0xFFFFFFFF` and
 /// traps, rather than wrapping into the data segments: that is why the stack sits
 /// at the bottom of memory (`--stack-first`). A lowered body cannot reach this,

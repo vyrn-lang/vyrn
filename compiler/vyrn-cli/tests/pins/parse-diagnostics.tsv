@@ -13,6 +13,7 @@ compiler/vyrn-cli/tests/boundaries/json-decode.vyrn	0	cbf29ce484222325	20	16	d53
 compiler/vyrn-cli/tests/boundaries/region-depth.vyrn	0	cbf29ce484222325	20	18	716d163c4449de7c
 compiler/vyrn-cli/tests/boundaries/shift-range.vyrn	0	cbf29ce484222325	20	18	3ad54bac17ba6d97
 compiler/vyrn-cli/tests/boundaries/stack-exhausted.vyrn	0	cbf29ce484222325	20	19	52bc6af366ae57af
+compiler/vyrn-cli/tests/boundaries/stack-floor.vyrn	0	cbf29ce484222325	20	17	17fb241c6101279d
 compiler/vyrn-cli/tests/boundaries/string-index.vyrn	0	cbf29ce484222325	20	19	e120752f66de2b1e
 compiler/vyrn-cli/tests/boundaries/string-nul.vyrn	0	cbf29ce484222325	20	18	c35e118e66a82d28
 compiler/vyrn-cli/tests/boundaries/string-utf8.vyrn	0	cbf29ce484222325	20	18	37b1e2bfc0d37644
