@@ -653,15 +653,7 @@ fn erase_site(
         Ok(erased) => erased,
         Err(r) => {
             refused.push((line, r));
-            // What the argument would fix is unknown, so no use refuses it again.
-            let mut unknown = HashMap::new();
-            crate::types::walk_type(&d.base, &mut |t| match t {
-                Type::Param(n) if !d.type_params.iter().any(|tp| tp.name == *n) => {
-                    unknown.insert(n.clone(), crate::types::Bound::Type(Type::Err));
-                }
-                _ => {}
-            });
-            (erased_base(d, args, &unknown), None)
+            (erased_base(d, args, &HashMap::new()), None)
         }
     };
     let mut open = false;
