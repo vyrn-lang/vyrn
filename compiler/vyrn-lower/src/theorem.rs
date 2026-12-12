@@ -49,7 +49,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     let mut served: Vec<Option<movecheck::Proved>> = (0..program.theorems.len())
         .map(|i| held.remove(keys.as_ref()?.get(i)?))
         .collect();
-    for i in (0..served.len()).rev() {
+    for i in (0..served.len()).rev().filter(|_| memo.is_some()) {
         if served[i].is_none() {
             for j in movecheck::cited(program, i) {
                 served[j] = None;
@@ -287,7 +287,9 @@ impl<'a> Elab<'a> {
     ) -> Option<Diagnostic> {
         let mut seen = Vec::new();
         let proved = self.theorem(t, traced.then_some(&mut seen));
-        goals.extend(self.goals(t, &seen));
+        if traced {
+            goals.extend(self.goals(t, &seen));
+        }
         let why = match proved.err()? {
             Fail::Elab(why) => why,
             Fail::Open(u) => self.unsolved(u),
