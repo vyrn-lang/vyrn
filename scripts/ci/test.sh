@@ -1,5 +1,5 @@
 #!/bin/sh
-# The workspace suite: the formatting gate, then every workspace test under
+# The workspace suite: the formatting gate, then the workspace tests under
 # the pinned cargo-nextest, with the native route's two tools exported for
 # tests that build outside this checkout. Run from the repository root.
 set -eu
@@ -32,4 +32,6 @@ VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')
 export VYRN_WASM2C VYRN_SIMDE
 # nextest runs every test binary at once; cargo test runs them in series.
 # Called by path, because a Windows path in PATH splits at its drive colon.
-"$dir/cargo-nextest" nextest run --no-fail-fast --status-level fail
+# VYRN_SHARD, "hash:k/N", runs only shard k of N; unset runs every test.
+"$dir/cargo-nextest" nextest run --no-fail-fast --status-level fail \
+  --final-status-level slow ${VYRN_SHARD:+--partition "$VYRN_SHARD"}

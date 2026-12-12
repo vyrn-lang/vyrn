@@ -181,6 +181,11 @@
         "category": "Vyrn"
       },
       {
+        "command": "vyrn.goals",
+        "title": "Vyrn: Show Goals",
+        "category": "Vyrn"
+      },
+      {
         "command": "vyrn.associateLanguages",
         "title": "Vyrn: associate project languages",
         "category": "Vyrn"

@@ -400,6 +400,16 @@ pub fn unplaced(x: &impl std::fmt::Debug) -> String {
     w.out
 }
 
+/// [`unplaced`] with every `line` number written less `base` and every `col`
+/// number kept: two trees that differ only in which line they start on,
+/// `base`, write alike.
+pub(crate) fn unplaced_under(x: &impl std::fmt::Debug, base: usize) -> String {
+    use std::fmt::Write as _;
+    let mut w = Unplaced::new(String::new(), Some(base));
+    let _ = write!(w, "{x:?}");
+    w.out
+}
+
 /// A writer that passes the `{:?}` text of a tree to `out` with the value of
 /// every `doc` field outside a string literal left out, and the number of
 /// every `line` field written less `base`, or with `base` `None` left out
@@ -661,10 +671,19 @@ pub struct Theorem {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub claim: Expr,
-    pub tactics: Vec<Tactic>,
+    pub tactics: Vec<TacticAt>,
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,
+}
+
+/// A tactic and where it is written: from its word to its last token's end,
+/// as the lexer places tokens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TacticAt {
+    pub tactic: Tactic,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
 }
 
 /// One tactic of a theorem; each names the logic's step of the same name
@@ -686,12 +705,15 @@ pub enum Tactic {
 }
 
 /// `Ctor(fields), hyps => tactics`: one constructor's arm of `induction` or
-/// `cases`, its fields' names and then its induction hypotheses'.
+/// `cases`, its fields' names and then its induction hypotheses', written
+/// from `from` to `to` as a [`TacticAt`] is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TacticArm {
     pub ctor: String,
     pub names: Vec<String>,
-    pub tactics: Vec<Tactic>,
+    pub tactics: Vec<TacticAt>,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
 }
 
 /// A logging destination.
