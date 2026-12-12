@@ -5900,7 +5900,7 @@ impl<'a> Builder<'a> {
         vyrn_frontend::types::deferred(&f.ty).cloned()
     }
 
-    /// How `op` on `lhs` calls an `Eq`, `Ord` or `Concat` member, as
+    /// How `op` on `lhs` calls an `Eq`, `Ord`, `Add` or `Mul` member, as
     /// `prelude::operator_role` says, where the type of `lhs` has the impl.
     fn operator_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
         let by @ (role, ..) = prelude::operator_role(op)?;
@@ -7043,11 +7043,11 @@ impl<'a> Builder<'a> {
                 // A String `+` is `@concat`, and a comparison and a `=~` read
                 // operands the same way, so an allocating operand is an
                 // argument at `(@concat, side)`. A `+` concatenates where its
-                // own type has std/builtins' `Concat`.
+                // own type has std/builtins' `Add` and is no number.
                 let concat = matches!(op, BinOp::Add)
                     && self.ty_of(e).is_ok_and(|t| {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-                        prelude::built_in(Role::Concat.name(), &t)
+                        prelude::built_in(Role::Add.name(), &t) && !t.is_numeric()
                     });
                 let by = self.operator_impl(*op, lhs);
                 let compares = op.compare().is_some() || by.is_some();
@@ -9407,6 +9407,9 @@ fn typed(
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
+    if program.logic.is_some() {
+        found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
+    }
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
     // their groups.

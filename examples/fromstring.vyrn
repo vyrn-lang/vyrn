@@ -11,9 +11,9 @@ impl FromString for Name {
     }
 }
 
-impl Concat for Name {
+impl Add for Name {
     type Other = Name
-    fn concat(self, other: Name) -> Name {
+    fn add(self, other: Name) -> Name {
         return Name { text: self.text + other.text }
     }
 }

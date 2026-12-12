@@ -372,8 +372,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     for f in &program.functions {
         // An `extern` is an import (declared above); a `gen fn` runs
         // only in the compiler's own interpreter and may use builtins with no
-        // lowering at all; no entry reaches a function the World says no run calls.
-        if f.is_extern || f.is_gen || !world.runs(&f.name) {
+        // lowering at all; no entry reaches a function the World says no run calls;
+        // only the logic reads a logic function.
+        if f.is_extern || f.is_gen || !world.runs(&f.name) || program.is_logic(f) {
             continue;
         }
         // An entry point (`main`, an export, a lifted test or serve door) is never dropped.

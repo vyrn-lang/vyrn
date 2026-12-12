@@ -1,0 +1,9 @@
+[package]
+name = "vyrn-prove"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Tactics: build proof terms that the logic kernel checks."
+
+[dependencies]
+vyrn-logic = { path = "../vyrn-logic" }

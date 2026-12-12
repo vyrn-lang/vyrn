@@ -1,0 +1,4 @@
+// A proof is a list of tactics, and `auto` is none of them.
+theorem same(n: Int64) where n == n {
+    auto
+}
