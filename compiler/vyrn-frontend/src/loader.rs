@@ -1219,7 +1219,7 @@ pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// reads, and `std/map`, a home that exports nothing. Listings for readers (`vyrn doc --std`, the site's
+/// and `prelude::built_in_member` read, and `std/map`, a home that exports nothing. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {

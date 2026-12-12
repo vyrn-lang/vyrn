@@ -1,5 +1,6 @@
 // A key proven present in a map: a branch on has, an insert, or a call
-// that takes a Key proves it, and a remove drops it.
+// that takes a Key proves it. A remove drops it, and keeps every key that
+// names another literal.
 import { print } from "std/io"
 
 type Key<m: Map<K, V>> = K where m.has(value)
@@ -21,6 +22,7 @@ fn main() -> Int64 {
     names[bob] = "Bob"
     print(nameOf(names, bob) + nameOf(names, first))
     names.remove(ada)
+    print(nameOf(names, bob))
     if names.has(first) {
         print(0)
     }
