@@ -110,6 +110,9 @@ const LOGIC: [(&str, &[&str]); 3] = [
             "of_decide_eq_true",
             "Eq.mpr",
             "congrArg",
+            "Vyrn.toy_sound",
+            "Vyrn.Toy.refute",
+            "Vyrn.Env.zero",
         ],
     ),
 ];

@@ -7,8 +7,12 @@
 //! value or of `+ - * == != < <= > >= && || ! -`, `if`, loops, blocks,
 //! `break`, `continue`, `return` of a value, traps, and checks of clauses
 //! whose atoms compare sums with `< <= > >= ==` and no case of `or`. A
-//! name's slot in `Vyrn.Env` is its index in [`Body::names`]. [`stmt`]
+//! name's slot in `Vyrn.Env` is its index in [`Body::names`]. [`prog`]
 //! refuses any other body, naming the first row outside the fragment.
+//!
+//! [`prog`] writes the body as [`Stmt`], which mirrors `Vyrn.Stmt` one
+//! constructor to one, and [`term`] writes that as the kernel's term. The
+//! tactics (`crate::vcgen`) read the mirror; only the term is trusted.
 //!
 //! A clause atom is a list of `Vyrn.Lin`, each meaning `0 <= l`: the
 //! comparison, and where the atom is not two lone operands, each product and
@@ -22,7 +26,7 @@
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Type, UnOp};
-use vyrn_frontend::core::check::{Atom, Guard, Side};
+use vyrn_frontend::core::check::{Atom, Guard, Raises, Side};
 use vyrn_frontend::core::{Body, Lit, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
@@ -41,13 +45,14 @@ pub struct Lin {
 }
 
 impl Lin {
-    fn var(x: usize, k: i128) -> Lin {
+    pub fn var(x: usize, k: i128) -> Lin {
         let mut ts = vec![0; x + 1];
         ts[x] = k;
         Lin { c: 0, ts }
     }
 
-    fn plus(&self, o: &Lin, k: i128) -> Lin {
+    /// `self + k * o`, as long as the longer of the two, as `Vyrn.zipAdd` is.
+    pub fn plus(&self, o: &Lin, k: i128) -> Lin {
         let mut ts = self.ts.clone();
         ts.resize(ts.len().max(o.ts.len()), 0);
         for (t, v) in ts.iter_mut().zip(&o.ts) {
@@ -59,7 +64,7 @@ impl Lin {
         }
     }
 
-    fn shift(mut self, by: i128) -> Lin {
+    pub fn shift(mut self, by: i128) -> Lin {
         self.c += by;
         self
     }
@@ -142,42 +147,67 @@ fn side_ranges(s: &Side) -> Option<Vec<Lin>> {
 /// Why a body has no model: the first construct outside the toy fragment.
 pub type Unfit = &'static str;
 
+/// An expression of std/logic's `Vyrn.Ex`: a local, a literal, or the
+/// constructor its full name names (`Vyrn.Ex.add`, ..) over its operands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ex {
+    Var(usize),
+    Lit(i128),
+    Op(&'static str, Vec<Ex>),
+}
+
+/// A statement of std/logic's `Vyrn.Stmt`, as [`term`] writes it. A list of
+/// statements is their `seq`, ending in `skip`. A check carries the rule it
+/// raises and a loop its clause's line, which only the tactics read.
+#[derive(Clone, Debug)]
+pub enum Stmt {
+    Set(usize, Ex),
+    Ite(Ex, Vec<Stmt>, Vec<Stmt>),
+    Loop {
+        inv: Vec<Lin>,
+        body: Vec<Stmt>,
+        line: Option<usize>,
+    },
+    Block(Vec<Stmt>),
+    Brk,
+    Cont,
+    Ret(Ex),
+    Check(Vec<Lin>, Raises),
+    Trap,
+}
+
 /// The `Vyrn.Stmt` of `body`, built in `logic`'s store, with each loop's
 /// invariant taken from its row.
 pub fn stmt(logic: &mut Logic, body: &Body) -> Result<ExprId, Unfit> {
+    Ok(term(logic, &prog(body)?))
+}
+
+/// The statements of `body`, each loop's invariant taken from its row.
+pub fn prog(body: &Body) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
     if !(body.names.iter()).all(|n| matches!(n.ty, Type::Int | Type::Bool)) {
         return Err("a name of a type other than Int64 and Bool");
     }
-    rows(logic, &body.stmts)
+    rows(&body.stmts)
 }
 
-fn rows(lg: &mut Logic, ss: &[St]) -> Result<ExprId, Unfit> {
-    let mut out = lg.k("Vyrn.Stmt.skip", 0);
-    for s in ss.iter().rev() {
-        let s = row(lg, s)?;
-        out = lg.app("Vyrn.Stmt.seq", 0, &[s, out]);
-    }
-    Ok(out)
+fn rows(ss: &[St]) -> Result<Vec<Stmt>, Unfit> {
+    ss.iter().map(row).collect()
 }
 
-fn row(lg: &mut Logic, s: &St) -> Result<ExprId, Unfit> {
+fn row(s: &St) -> Result<Stmt, Unfit> {
     Ok(match s {
-        St::Let(n, rhs) => set(lg, n.index(), rhs)?,
+        St::Let(n, rhs) => Stmt::Set(n.index(), ex(rhs)?),
         St::Store {
             place: Place::Name(n),
             value,
             ..
-        } => set(lg, n.index(), &Rhs::Val(value.clone()))?,
+        } => Stmt::Set(n.index(), val(value)?),
         St::If {
             cond, then, els, ..
-        } => {
-            let c = val(lg, cond)?;
-            let (a, b) = (rows(lg, then)?, rows(lg, els)?);
-            lg.app("Vyrn.Stmt.ite", 0, &[c, a, b])
-        }
+        } => Stmt::Ite(val(cond)?, rows(then)?, rows(els)?),
         St::Loop {
             body, invariant, ..
         } => {
@@ -190,22 +220,21 @@ fn row(lg: &mut Logic, s: &St) -> Result<ExprId, Unfit> {
                     .concat(),
                 Some(_) => return Err("an invariant with an opaque atom"),
             };
-            let inv = lg.lins(&inv);
-            let b = rows(lg, body)?;
-            lg.app("Vyrn.Stmt.loop", 0, &[inv, b])
+            Stmt::Loop {
+                inv,
+                body: rows(body)?,
+                line: invariant.as_ref().map(|i| i.line),
+            }
         }
-        St::Block { body, .. } => rows(lg, body)?,
-        St::Break { .. } => lg.k("Vyrn.Stmt.brk", 0),
-        St::Continue { .. } => lg.k("Vyrn.Stmt.cont", 0),
+        St::Block { body, .. } => Stmt::Block(rows(body)?),
+        St::Break { .. } => Stmt::Brk,
+        St::Continue { .. } => Stmt::Cont,
         St::Return {
             value: Some(v),
             is_try: false,
             ..
-        } => {
-            let e = val(lg, v)?;
-            lg.app("Vyrn.Stmt.ret", 0, &[e])
-        }
-        St::Trap => lg.k("Vyrn.Stmt.trap", 0),
+        } => Stmt::Ret(val(v)?),
+        St::Trap => Stmt::Trap,
         St::Check(c) => match &c.guard {
             Guard::Clause { atoms, or, .. } if or.is_empty() => {
                 let ls = (atoms.iter())
@@ -213,8 +242,7 @@ fn row(lg: &mut Logic, s: &St) -> Result<ExprId, Unfit> {
                     .collect::<Option<Vec<_>>>()
                     .ok_or("a clause outside the fragment")?
                     .concat();
-                let ls = lg.lins(&ls);
-                lg.app("Vyrn.Stmt.check", 0, &[ls])
+                Stmt::Check(ls, c.rule)
             }
             _ => return Err("a check other than a clause"),
         },
@@ -222,55 +250,106 @@ fn row(lg: &mut Logic, s: &St) -> Result<ExprId, Unfit> {
     })
 }
 
-fn set(lg: &mut Logic, x: usize, rhs: &Rhs) -> Result<ExprId, Unfit> {
-    let e = ex(lg, rhs)?;
-    let x = lg.nat(x as u64);
-    Ok(lg.app("Vyrn.Stmt.set", 0, &[x, e]))
-}
-
-fn ex(lg: &mut Logic, rhs: &Rhs) -> Result<ExprId, Unfit> {
+fn ex(rhs: &Rhs) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
-        Rhs::Val(v) => return val(lg, v),
+        Rhs::Val(v) => return val(v),
         Rhs::Prim(op, args, _) => (op, args),
         _ => return Err("a right-hand side other than a value or an operator"),
     };
-    let args = (args.iter())
-        .map(|a| val(lg, a))
-        .collect::<Result<Vec<_>, _>>()?;
-    let (head, args) = match (op, &args[..]) {
-        (Op::Un(UnOp::Neg), [a]) => ("Vyrn.Ex.neg", vec![*a]),
-        (Op::Un(UnOp::Not), [a]) => ("Vyrn.Ex.not", vec![*a]),
-        (Op::Bin(b), [a, c]) => match b {
-            BinOp::Add => ("Vyrn.Ex.add", vec![*a, *c]),
-            BinOp::Sub => ("Vyrn.Ex.sub", vec![*a, *c]),
-            BinOp::Mul => ("Vyrn.Ex.mul", vec![*a, *c]),
-            BinOp::Eq => ("Vyrn.Ex.eq", vec![*a, *c]),
-            BinOp::NotEq => ("Vyrn.Ex.ne", vec![*a, *c]),
-            BinOp::Lt => ("Vyrn.Ex.lt", vec![*a, *c]),
-            BinOp::LtEq => ("Vyrn.Ex.le", vec![*a, *c]),
-            BinOp::Gt => ("Vyrn.Ex.lt", vec![*c, *a]),
-            BinOp::GtEq => ("Vyrn.Ex.le", vec![*c, *a]),
-            BinOp::And => ("Vyrn.Ex.and", vec![*a, *c]),
-            BinOp::Or => ("Vyrn.Ex.or", vec![*a, *c]),
+    let mut args = args.iter().map(val).collect::<Result<Vec<_>, _>>()?;
+    let head = match (op, args.len()) {
+        (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
+        (Op::Un(UnOp::Not), 1) => "Vyrn.Ex.not",
+        (Op::Bin(b), 2) => match b {
+            BinOp::Add => "Vyrn.Ex.add",
+            BinOp::Sub => "Vyrn.Ex.sub",
+            BinOp::Mul => "Vyrn.Ex.mul",
+            BinOp::Eq => "Vyrn.Ex.eq",
+            BinOp::NotEq => "Vyrn.Ex.ne",
+            BinOp::Lt => "Vyrn.Ex.lt",
+            BinOp::LtEq => "Vyrn.Ex.le",
+            BinOp::Gt | BinOp::GtEq => {
+                args.reverse();
+                match b {
+                    BinOp::Gt => "Vyrn.Ex.lt",
+                    _ => "Vyrn.Ex.le",
+                }
+            }
+            BinOp::And => "Vyrn.Ex.and",
+            BinOp::Or => "Vyrn.Ex.or",
             _ => return Err("an operator outside the fragment"),
         },
         _ => return Err("an operator outside the fragment"),
     };
-    Ok(lg.app(head, 0, &args))
+    Ok(Ex::Op(head, args))
 }
 
-fn val(lg: &mut Logic, v: &Val) -> Result<ExprId, Unfit> {
-    let lit = match v {
-        Val::Name(n) => {
-            let x = lg.nat(n.index() as u64);
-            return Ok(lg.app("Vyrn.Ex.var", 0, &[x]));
+fn val(v: &Val) -> Result<Ex, Unfit> {
+    match v {
+        Val::Name(n) => Ok(Ex::Var(n.index())),
+        Val::Lit(Lit::Int(i)) => Ok(Ex::Lit(i128::from(*i))),
+        Val::Lit(Lit::Bool(b)) => Ok(Ex::Lit(i128::from(*b))),
+        Val::Lit(_) => Err("a literal other than an integer or a Boolean"),
+    }
+}
+
+/// The `Vyrn.Stmt` of `ss` in `lg`'s store.
+pub fn term(lg: &mut Logic, ss: &[Stmt]) -> ExprId {
+    let mut out = lg.k("Vyrn.Stmt.skip", 0);
+    for s in ss.iter().rev() {
+        let s = stmt_term(lg, s);
+        out = lg.app("Vyrn.Stmt.seq", 0, &[s, out]);
+    }
+    out
+}
+
+fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
+    match s {
+        Stmt::Set(x, e) => {
+            let e = ex_term(lg, e);
+            let x = lg.nat(*x as u64);
+            lg.app("Vyrn.Stmt.set", 0, &[x, e])
         }
-        Val::Lit(Lit::Int(i)) => i128::from(*i),
-        Val::Lit(Lit::Bool(b)) => i128::from(*b),
-        Val::Lit(_) => return Err("a literal other than an integer or a Boolean"),
-    };
-    let i = lg.int(lit);
-    Ok(lg.app("Vyrn.Ex.lit", 0, &[i]))
+        Stmt::Ite(c, a, b) => {
+            let c = ex_term(lg, c);
+            let (a, b) = (term(lg, a), term(lg, b));
+            lg.app("Vyrn.Stmt.ite", 0, &[c, a, b])
+        }
+        Stmt::Loop { inv, body, .. } => {
+            let inv = lg.lins(inv);
+            let b = term(lg, body);
+            lg.app("Vyrn.Stmt.loop", 0, &[inv, b])
+        }
+        Stmt::Block(body) => term(lg, body),
+        Stmt::Brk => lg.k("Vyrn.Stmt.brk", 0),
+        Stmt::Cont => lg.k("Vyrn.Stmt.cont", 0),
+        Stmt::Ret(e) => {
+            let e = ex_term(lg, e);
+            lg.app("Vyrn.Stmt.ret", 0, &[e])
+        }
+        Stmt::Check(ls, _) => {
+            let ls = lg.lins(ls);
+            lg.app("Vyrn.Stmt.check", 0, &[ls])
+        }
+        Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
+    }
+}
+
+fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
+    match e {
+        Ex::Var(x) => {
+            let x = lg.nat(*x as u64);
+            lg.app("Vyrn.Ex.var", 0, &[x])
+        }
+        Ex::Lit(v) => {
+            let i = lg.int(*v);
+            lg.app("Vyrn.Ex.lit", 0, &[i])
+        }
+        Ex::Op(head, args) => {
+            let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();
+            lg.app(head, 0, &args)
+        }
+    }
 }
 
 impl Logic {
@@ -429,6 +508,41 @@ impl Logic {
     /// Checks the closed `value` against the closed type `ty`.
     pub fn check(&mut self, ty: ExprId, value: ExprId) -> Result<(), String> {
         self.env.check(ty, value).map_err(|e| e.to_string())
+    }
+
+    /// `@Eq.refl.{1} ty v`, for `ty` a type in `Type`.
+    pub fn refl(&mut self, ty: ExprId, v: ExprId) -> ExprId {
+        let st = &mut self.env.store;
+        let z = st.zero();
+        let one = st.succ(z);
+        let refl = st.name("Eq.refl");
+        let refl = st.cnst(refl, &[one]);
+        st.apps(refl, &[ty, v])
+    }
+
+    /// `@Eq.refl Bool true`, the proof that a closed `Bool` evaluating to
+    /// `true` is `true`.
+    pub fn refl_true(&mut self) -> ExprId {
+        let (bool, yes) = (self.k("Bool", 0), self.k("Bool.true", 0));
+        self.refl(bool, yes)
+    }
+
+    /// The type `Vyrn.toy_sound` gives: `Triple (fun s => (F.all pre).holds
+    /// s) p (fun v s' => post.holds (s'.set r v))`.
+    pub fn triple(&mut self, r: usize, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
+        let env = self.k("Vyrn.Env", 0);
+        let int64 = self.k("Vyrn.Int64", 0);
+        let all = self.app("Vyrn.F.all", 0, &[pre]);
+        let s = self.env.store.bvar(0);
+        let holds = self.app("Vyrn.F.holds", 0, &[s, all]);
+        let pre_fn = self.env.store.lam(env, holds);
+        let (v, s1) = (self.env.store.bvar(1), self.env.store.bvar(0));
+        let r = self.nat(r as u64);
+        let set = self.app("Vyrn.Env.set", 0, &[s1, r, v]);
+        let holds = self.app("Vyrn.F.holds", 0, &[set, post]);
+        let inner = self.env.store.lam(env, holds);
+        let post_fn = self.env.store.lam(int64, inner);
+        self.app("Vyrn.Triple", 0, &[pre_fn, p, post_fn])
     }
 
     /// The `Vyrn.Env` with each `(slot, value)` of `args` set and 0 elsewhere.

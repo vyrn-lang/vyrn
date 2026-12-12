@@ -360,36 +360,6 @@ fn certificate(hs: &[model::Lin], g: &model::Lin) -> Option<Vec<(i128, usize)>> 
     })
 }
 
-/// The type `toy_sound` gives: `Triple (fun s => (F.all pre).holds s) p
-/// (fun v s' => post.holds (s'.set r v))`.
-fn triple(lg: &mut Logic, r: usize, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
-    let env = lg.k("Vyrn.Env", 0);
-    let int64 = lg.k("Vyrn.Int64", 0);
-    let all = lg.app("Vyrn.F.all", 0, &[pre]);
-    let s = lg.store().bvar(0);
-    let holds = lg.app("Vyrn.F.holds", 0, &[s, all]);
-    let pre_fn = lg.store().lam(env, holds);
-    let (v, s1) = (lg.store().bvar(1), lg.store().bvar(0));
-    let r = lg.nat(r as u64);
-    let set = lg.app("Vyrn.Env.set", 0, &[s1, r, v]);
-    let holds = lg.app("Vyrn.F.holds", 0, &[set, post]);
-    let inner = lg.store().lam(env, holds);
-    let post_fn = lg.store().lam(int64, inner);
-    lg.app("Vyrn.Triple", 0, &[pre_fn, p, post_fn])
-}
-
-/// `@Eq.refl Bool true`.
-fn refl_true(lg: &mut Logic) -> ExprId {
-    let one = {
-        let z = lg.store().zero();
-        lg.store().succ(z)
-    };
-    let refl = lg.store().name("Eq.refl");
-    let refl = lg.store().cnst(refl, &[one]);
-    let (bool, yes) = (lg.k("Bool", 0), lg.k("Bool.true", 0));
-    lg.store().apps(refl, &[bool, yes])
-}
-
 /// The pre- and postcondition of `countUp` over `body`'s slots, the result
 /// in slot `r`: `0 <= n <= 999` and `r == 2 * n`.
 fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, ExprId, ExprId) {
@@ -462,9 +432,9 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             }
             let cert = lg.k("Vyrn.Cert", 0);
             let certs = lg.list(cert, &certs);
-            let yes = refl_true(lg);
+            let yes = lg.refl_true();
             let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre, post, certs, yes]);
-            let ty = triple(lg, r, p, pre, post);
+            let ty = lg.triple(r, p, pre, post);
             lg.check(ty, proof)
                 .expect("the kernel accepts the proof of countUp");
             println!(
@@ -504,14 +474,14 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             let eq = lg.store().cnst(eq, &[one]);
             let claim = lg.store().apps(eq, &[outcome, run, trap]);
             lg.check(claim, hrun).expect("the run of countUp(1) traps");
-            let yes = refl_true(lg);
+            let yes = lg.refl_true();
             let rn = lg.nat(r as u64);
             let refute = lg.app(
                 "Vyrn.Toy.refute",
                 0,
                 &[rn, p, pre, post, s, f, t, hrun, yes],
             );
-            let triple = triple(lg, r, p, pre, post);
+            let triple = lg.triple(r, p, pre, post);
             let not = lg.app("Not", 0, &[triple]);
             lg.check(not, refute)
                 .expect("the kernel accepts the refutation");

@@ -121,7 +121,8 @@ impl Raises {
     }
 
     /// Whether the row is a proof: no build runs it, and a program that keeps
-    /// one is refused.
+    /// one is refused unless the logic kernel proves its body never traps
+    /// (`vyrn_lower::vcgen`).
     pub fn proof(self) -> bool {
         matches!(
             self,

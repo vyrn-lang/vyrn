@@ -19,7 +19,7 @@
 //! [`prove`] answers the closed proof of a closed statement, or the first
 //! goal no tactic closed.
 
-mod omega;
+pub mod omega;
 
 use vyrn_logic::{Env, Expr, ExprId, Kind, Level, LevelId, Name, NamePart, Session, Store};
 

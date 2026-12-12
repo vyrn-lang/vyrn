@@ -26,7 +26,7 @@ use vyrn_prove::Metas;
 /// std/logic's export, as the image of it the kernel checked: the
 /// inductives, definitions and theorems the tactics read. Loaded only for a
 /// program with a theorem.
-static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
+pub(crate) static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name.

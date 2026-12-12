@@ -8317,6 +8317,22 @@ fn a_proved_module_refuses_a_kept_check_with_its_fix() {
     assert!(norm(&why.stdout).contains("    3           index check refused: it needs `i >= 0`"));
 }
 
+/// A proved module's result clause that a sampled call breaks is refused with
+/// the call, which the logic kernel confirms by running the body's model.
+#[test]
+fn a_proved_module_refuses_a_result_clause_a_call_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/countbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "9:0: the result clause of `countUp`, `value == 2 * n`, is false: \
+                `countUp(1)` returns 3\n";
+    assert!(err.ends_with(says), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]

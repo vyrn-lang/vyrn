@@ -1,0 +1,22 @@
+// A loop invariant the integer prover cannot show: `s == 2 * i` relates two
+// names a turn moves. `vcgen` states the body's goals by weakest
+// precondition, adds `i >= 0`, `s >= 0` and the parameter's clause as
+// candidate invariants, and closes each goal with a linear certificate; the
+// logic kernel checks the proof, and `vyrn check` refuses the file otherwise.
+
+import { print } from "std/io"
+
+fn countUp(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == 2 * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n where s == 2 * i && i <= n {
+        s = s + 2
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    print(countUp(10).toString())
+    return 0
+}

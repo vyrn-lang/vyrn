@@ -1,0 +1,10 @@
+/// A proved module whose result clause a call breaks: refused with the call.
+export fn countUp(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == 2 * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n {
+        s = s + 3
+        i = i + 1
+    }
+    return s
+}

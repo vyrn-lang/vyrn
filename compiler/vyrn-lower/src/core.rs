@@ -9371,7 +9371,7 @@ fn typed(
     let types = own.proto.types();
     let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
     let clause = proves(top, &ruled);
-    let mut unshown = Vec::new();
+    let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     if ended || proved || clause {
         let mut body = stated(program, own, top);
         let declared = declared(program, own, &body);
@@ -9425,12 +9425,38 @@ fn typed(
                 let d = Diagnostic::refusal(c.site.line, 0, "check", rule).in_file(file.clone());
                 let same =
                     |x: &Diagnostic| (&x.file, x.line, &x.message) == (&d.file, d.line, &d.message);
-                if !out.iter().chain(&unshown).any(same) {
-                    unshown.push(d);
+                if !out.iter().any(same) && !unshown.iter().any(|x| same(&x.0)) {
+                    unshown.push((d, c.rule));
                 }
             }
         }
+        // A measure's row where a turn ends states `m >= 0`, not that `m`
+        // fell, so only the walk proves it.
+        let fell = |r: &Raises| matches!(r, Raises::Measure { start: false, .. });
+        if unshown.iter().any(|u| !fell(&u.1)) && crate::vcgen::closes(&body) {
+            unshown.retain(|u| fell(&u.1));
+        }
+        // A kept result check of a proved module that a sampled call
+        // breaks is refused with the call, which the logic kernel confirms.
+        let kept = |u: &(Diagnostic, Raises)| u.1 == Raises::Result;
+        if proved && unshown.iter().any(kept) {
+            if let Some(r) = crate::vcgen::refute(&body) {
+                let name = top.spelled(&top.name);
+                let args: Vec<String> = r.args.iter().map(|(_, v)| v.to_string()).collect();
+                let call = format!("{name}({})", args.join(", "));
+                let clause = (program.functions.iter())
+                    .find(|f| f.name == top.name)
+                    .and_then(|f| f.ret_clause.as_ref())
+                    .map(vyrn_frontend::core::check::spelled)
+                    .unwrap_or_default();
+                let rule = rule!(ResultFalse, name, clause, call, value = r.value);
+                let d = Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone());
+                unshown.retain(|u| !kept(u));
+                unshown.push((d, Raises::Result));
+            }
+        }
     }
+    let unshown: Vec<Diagnostic> = unshown.into_iter().map(|u| u.0).collect();
     for u in crate::typed::refused(top, as_written)
         .into_iter()
         .chain(groups)
