@@ -3087,6 +3087,45 @@ fn a_generator_import_of_an_export_to_gen_fn_is_refused() {
     );
 }
 
+/// What `vyrn check main.vyrn` says in a directory of `files`: success, and
+/// standard error.
+fn check_modules(tag: &str, files: &[(&str, &str)]) -> (bool, String) {
+    let dir = common::scratch(tag);
+    for (name, src) in files {
+        std::fs::write(dir.join(name), src).expect("write a module");
+    }
+    let out = vyrn()
+        .current_dir(&*dir)
+        .args(["check", "main.vyrn"])
+        .output()
+        .expect("vyrn check");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    (out.status.success(), err)
+}
+
+/// Each run hashes apart, so three runs catch a walk in hash order.
+#[test]
+fn unimported_bounds_are_refused_in_the_order_they_are_written() {
+    let lib = "export protocol Alpha { fn a(self) -> Int64 }\n\
+               export protocol Beta { fn b(self) -> Int64 }\n\
+               export protocol Gamma { fn c(self) -> Int64 }\n\
+               export protocol Delta { fn d(self) -> Int64 }\n";
+    let main = "import { Alpha } from \"./lib\"\n\
+                fn f<A: Beta, B: Gamma, C: Delta, D: Alpha>(a: A, b: B, c: C, d: D) -> Int64 { return 0 }\n\
+                fn main() -> Int64 { return 0 }\n";
+    let said = |p: &str| {
+        format!(
+            "main.vyrn:2:0: protocol `{p}` is defined in `./lib` but not imported here: \
+             add it to an `import {{ .. }} from` list\n"
+        )
+    };
+    let want = [said("Beta"), said("Gamma"), said("Delta")].concat();
+    for _ in 0..3 {
+        let files = [("lib.vyrn", lib), ("main.vyrn", main)];
+        assert_eq!(check_modules("bound-order", &files), (false, want.clone()));
+    }
+}
+
 /// What `vyrn check` says of `src`, saved as `file` beside a `lib.vyrn` whose
 /// `helper` is `export to` the path `to`, and a `g.vyrn` whose `make` writes a
 /// module that imports `helper`: success, and standard error.

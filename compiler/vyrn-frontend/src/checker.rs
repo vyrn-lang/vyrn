@@ -737,7 +737,7 @@ fn check_accum_inner(
                 .in_file(f.module.clone()),
         );
     }
-    let all_bounds: HashMap<&str, &HashMap<String, Vec<String>>> = program
+    let all_bounds: HashMap<&str, &crate::ast::Bounds> = program
         .functions
         .iter()
         .map(|f| (f.name.as_str(), &f.type_bounds))
@@ -1906,7 +1906,7 @@ struct Cx<'a> {
     contracts: &'a HashMap<String, ContractDecl>,
     variants: &'a HashMap<String, VariantInfo>,
     /// Function name to (type parameter to bounds).
-    all_bounds: &'a HashMap<&'a str, &'a HashMap<String, Vec<String>>>,
+    all_bounds: &'a HashMap<&'a str, &'a crate::ast::Bounds>,
     /// Method name to (protocol, signature).
     protocol_methods: &'a ProtocolMethods<'a>,
     /// The declared protocols, the prelude's included.
@@ -2079,7 +2079,7 @@ struct Frame {
     /// share a position.
     in_root: bool,
     /// The function's type parameters and their bounds.
-    bounds: HashMap<String, Vec<String>>,
+    bounds: crate::ast::Bounds,
     /// The function's name.
     name: Name,
     /// Its type parameters no call fixes ([`Function::unfixed`]): the
@@ -2187,7 +2187,7 @@ struct DeclaredCall<'a> {
     ret: &'a Type,
     type_params: Option<&'a Vec<TypeParam>>,
     caps: Option<&'a Vec<Capability>>,
-    bounds: Option<&'a HashMap<String, Vec<String>>>,
+    bounds: Option<&'a crate::ast::Bounds>,
     /// The already typed receiver of a dispatched call. It is solved, not
     /// coerced, because the impl was selected by it.
     recv: Option<&'a Type>,
@@ -3163,7 +3163,7 @@ impl<'a> Checker<'a> {
     fn check_ctor_bounds(
         &self,
         tps: &[TypeParam],
-        bounds: &HashMap<String, Vec<String>>,
+        bounds: &crate::ast::Bounds,
         line: usize,
     ) -> Result<(), Diagnostic> {
         let bare = |tp: &&TypeParam| !bounds.contains_key(&tp.name);

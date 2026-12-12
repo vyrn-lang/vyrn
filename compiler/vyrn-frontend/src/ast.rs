@@ -1062,7 +1062,7 @@ pub struct MethodSig {
     pub recv: Option<Receiver>,
     /// The member's own type parameters, `map<A, B>`, and their bounds.
     pub type_params: Vec<TypeParam>,
-    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
+    pub type_bounds: Bounds,
     pub params: Vec<Type>,
     /// Parallel to `params`: the names the clause reads. Empty in the
     /// prelude's tables, which hold no clause.
@@ -1295,7 +1295,7 @@ pub struct ImplBlock {
     /// Each method inherits them, so monomorphization specializes it per
     /// receiver instantiation.
     pub type_params: Vec<TypeParam>,
-    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
+    pub type_bounds: Bounds,
     pub ty: Type,
     /// The associated type names this impl binds, in declaration order. The
     /// parser has already substituted each binding into the methods; a stored
@@ -1356,8 +1356,8 @@ pub struct Function {
     pub module: Option<Name>,
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
-    /// Bounds per type parameter: `<T: Ord>` gives `{ "T": ["Ord"] }`.
-    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
+    /// Bounds per type parameter: `<T: Ord>` gives `[("T", ["Ord"])]`.
+    pub type_bounds: Bounds,
     pub params: Vec<Param>,
     pub ret: Type,
     /// `where ..` after the result type: a rule over `value`, the result,
@@ -1816,6 +1816,80 @@ impl Arg {
             Arg::Type(t) => Some(t),
             _ => None,
         }
+    }
+}
+
+/// The protocol bounds of a declaration's type parameters, in source order:
+/// the parameters as written, then each bound as written. A walk over it is
+/// the source's order, so a diagnostic it reaches prints the same every run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bounds(Vec<(String, Vec<String>)>);
+
+impl Bounds {
+    pub fn get(&self, tp: &str) -> Option<&Vec<String>> {
+        self.0.iter().find(|(p, _)| p == tp).map(|(_, bs)| bs)
+    }
+
+    pub fn contains_key(&self, tp: &str) -> bool {
+        self.get(tp).is_some()
+    }
+
+    /// Gives `tp` the bounds `bs`, in its place if it has bounds already.
+    pub fn insert(&mut self, tp: String, bs: Vec<String>) {
+        match self.0.iter_mut().find(|(p, _)| *p == tp) {
+            Some((_, old)) => *old = bs,
+            None => self.0.push((tp, bs)),
+        }
+    }
+
+    /// Appends `bs` to the bounds of `tp`.
+    pub fn extend(&mut self, tp: &str, bs: impl IntoIterator<Item = String>) {
+        match self.0.iter_mut().find(|(p, _)| p == tp) {
+            Some((_, old)) => old.extend(bs),
+            None => self.0.push((tp.to_string(), bs.into_iter().collect())),
+        }
+    }
+
+    pub fn iter(&self) -> <&Bounds as IntoIterator>::IntoIter {
+        self.into_iter()
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Vec<String>> {
+        self.0.iter().map(|(_, bs)| bs)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<String>> {
+        self.0.iter_mut().map(|(_, bs)| bs)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<String>) -> bool) {
+        self.0.retain(|(p, bs)| keep(p, bs));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'a> IntoIterator for &'a Bounds {
+    type Item = (&'a String, &'a Vec<String>);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (String, Vec<String>)>,
+        fn(&'a (String, Vec<String>)) -> (&'a String, &'a Vec<String>),
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|(p, bs)| (p, bs))
+    }
+}
+
+impl FromIterator<(String, Vec<String>)> for Bounds {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<String>)>>(it: I) -> Self {
+        let mut b = Bounds::default();
+        for (tp, bs) in it {
+            b.insert(tp, bs);
+        }
+        b
     }
 }
 
