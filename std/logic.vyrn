@@ -36,6 +36,16 @@ impl Mul for Nat {
     }
 }
 
+/// An order on `Nat`. A body or a claim reads `a < b` as the logic's
+/// relation `Nat.lt`, never through this member, which a theorem cannot
+/// name.
+impl Ord for Nat {
+    type Other = Nat
+    fn less(self, other: Nat) -> Bool {
+        return self < other
+    }
+}
+
 /// A list: empty, or a head before a list.
 export type List<T> = enum { Nil, Cons(T, List<T>) }
 
