@@ -15,8 +15,9 @@ impl<K, V> Map<K, V> {
     intrinsic fn has(self, k: K) -> Bool
 
     /// Removes the entry for `k`, keeping the order of the rest, and returns
-    /// whether it was present.
-    intrinsic fn remove(modify self, k: K) -> Bool
+    /// whether it was present. Afterwards the map holds no `k`, and holds
+    /// every other key exactly where it held it before.
+    intrinsic fn remove(modify self, k: K) -> Bool where !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 
     /// Copies the keys, in insertion order.
     intrinsic fn keys(self) -> Array<K>

@@ -1700,8 +1700,8 @@ fn why_proofs(flags: GlobalFlags, file: &str, uses: Option<&str>) -> Outcome {
 }
 
 /// `vyrn why --postulates`: each clause of an `intrinsic fn` the program
-/// links or a builtin it may call declares, with its parameter where it has
-/// one, then their count.
+/// links, a builtin it may call or a built-in type's protocol member
+/// declares, with its parameter where it has one, then their count.
 fn why_postulates(flags: GlobalFlags, file: &str) -> Outcome {
     let (_, _, (program, _)) = why_checked(flags, file)?;
     println!("{}", dos_to_slash(file));
@@ -1718,6 +1718,10 @@ fn why_postulates(flags: GlobalFlags, file: &str) -> Outcome {
     };
     program.intrinsics().iter().for_each(&mut list);
     vyrn_frontend::prelude::methods().for_each(&mut list);
+    let members = vyrn_frontend::prelude::built_in_impls().iter();
+    members
+        .flat_map(|i| i.methods.iter().chain(&i.places))
+        .for_each(&mut list);
     println!("summary: {n} postulates");
     Ok(ExitCode::SUCCESS)
 }

@@ -2747,12 +2747,11 @@ impl<'a> Checker<'a> {
         matches!(ty, Type::Param(_)) && !self.open_params(ty).is_empty()
     }
 
-    /// Whether a key of type `k` fits a map keyed by `key`, both at their base.
     /// Refuses a call of a `let`'s clause that takes `value`, of type `vty`,
-    /// where the other arguments' types fix another type for it: a value type
-    /// whose base its argument's type fixes gave the `let` no type of its own
-    /// ([`crate::ctor`]), so its rule types the value. `m.has(value)` takes a
-    /// key of `m` ([`crate::prelude::finds`]).
+    /// where the other arguments' types fix another type for it through the
+    /// callee's declaration: a value type whose base its argument's type
+    /// fixes gave the `let` no type of its own ([`crate::ctor`]), so its rule
+    /// types the value.
     fn value_calls(
         &self,
         clause: &Expr,
@@ -2772,26 +2771,30 @@ impl<'a> Checker<'a> {
             let Some(tys) = args.iter().map(named).collect::<Option<Vec<_>>>() else {
                 continue;
             };
-            let want = match (crate::prelude::finds(name), tys.as_slice()) {
-                (true, [Some(m), None]) => self.base(m).map_of().map(|(k, _)| k.clone()),
-                (true, _) => None,
-                (false, _) => self.resolve_fn(name).and_then(|d| {
-                    let g = &self.functions[d.index()];
-                    let mut solved = HashMap::new();
-                    for (p, t) in g.params.iter().zip(&tys) {
-                        if let Some(t) = t {
-                            crate::types::solve_param(&p.ty, t, &mut solved);
-                        }
+            let want = self.declared(name).and_then(|g| {
+                let mut solved = HashMap::new();
+                for (p, t) in g.params.iter().zip(&tys) {
+                    if let Some(t) = t {
+                        crate::types::solve_param(&p.ty, t, &mut solved);
                     }
-                    let at = tys.iter().position(Option::is_none)?;
-                    Some(crate::types::substitute(&g.params.get(at)?.ty, &solved))
-                }),
-            };
+                }
+                let at = tys.iter().position(Option::is_none)?;
+                Some(crate::types::substitute(&g.params.get(at)?.ty, &solved))
+            });
             if let Some(want) = want.filter(|w| !self.key_fits(vty, w)) {
                 return Err(cerr!(line, LetValueType, want, got = vty));
             }
         }
         Ok(())
+    }
+
+    /// The declaration a call of `name` reaches: a function of the program,
+    /// an `intrinsic fn`, or a builtin method's in its home
+    /// ([`crate::prelude::method_decl`]).
+    fn declared(&self, name: &str) -> Option<&Function> {
+        (self.resolve_fn(name).map(|d| &self.functions[d.index()]))
+            .or_else(|| self.intrinsics.iter().find(|g| g.name == *name))
+            .or_else(|| crate::prelude::method_decl(name))
     }
 
     fn key_fits(&self, k: &Type, key: &Type) -> bool {
@@ -3603,8 +3606,8 @@ impl<'a> Checker<'a> {
 
     /// Checks a type's `where` predicate: Bool in a scope holding only
     /// `binds`, and each call one of a `-> Bool` function of the declaring
-    /// module or of a builtin that reads its receiver
-    /// ([`crate::prelude::finds`]), whose arguments are binds.
+    /// module or a `-> Bool` intrinsic that reads its arguments, whose
+    /// arguments are binds.
     /// `check_comptime_purity` holds the callee pure. `kind` names it in a
     /// refusal ("cross-field" or "refinement").
     fn check_predicate(
@@ -3622,9 +3625,11 @@ impl<'a> Checker<'a> {
             |a: &Expr| matches!(a, Expr::Var { name, .. } if binds.iter().any(|(b, _)| b == name));
         let allowed = |c: &Expr| match c {
             Expr::Call { name, args, .. } => {
-                let f = self.resolve_fn(name).map(|d| &self.functions[d.index()]);
-                (f.is_some_and(|f| f.module == t.module && f.ret == Type::Bool)
-                    || crate::prelude::finds(name))
+                let reads = |f: &Function| {
+                    f.is_intrinsic && f.params.iter().all(|p| p.capability == Capability::Read)
+                };
+                (self.declared(name))
+                    .is_some_and(|f| (f.module == t.module || reads(f)) && f.ret == Type::Bool)
                     && args.iter().all(is_bind)
             }
             _ => false,
@@ -3932,8 +3937,7 @@ impl<'a> Checker<'a> {
 
     /// Refuses the first opaque atom of a clause on `line` whose call names no
     /// declared function that takes its arguments as `read` parameters and
-    /// answers `Bool`, and no builtin that reads its receiver
-    /// ([`crate::prelude::finds`]).
+    /// answers `Bool`.
     fn predicates(
         &self,
         opaque: &[crate::core::check::Stated],
@@ -3943,12 +3947,7 @@ impl<'a> Checker<'a> {
             let crate::core::check::Head::Call(name, _) = &o.atom.head else {
                 continue;
             };
-            if crate::prelude::finds(name) {
-                continue;
-            }
-            let declared = (self.resolve_fn(name).map(|d| &self.functions[d.index()]))
-                .or_else(|| self.intrinsics.iter().find(|g| g.name == *name));
-            let why = match declared {
+            let why = match self.declared(name) {
                 None => Some("which no function declares".to_string()),
                 Some(g) if g.params.len() != o.atom.args.len() => Some(format!(
                     "with {} arguments, and it takes {}",
