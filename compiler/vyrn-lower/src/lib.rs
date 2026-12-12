@@ -177,7 +177,7 @@ fn shared_in<'a>(
     if shared.is_empty() || sig().any(|t| matches!(t, Type::Fn(..))) {
         return Vec::new();
     }
-    let w = walk(recorded, program, body, HashMap::new());
+    let w = walk(recorded, program, body, HashMap::new(), Some(&f.ret));
     open.push(&f.name);
     let mut passed_on = |callee: &str, p: &str| {
         let g = program.functions.iter().find(|g| g.name == callee);
@@ -512,6 +512,11 @@ struct Walk<'a, 'r> {
     /// ([`checker::Recorded::trapped`]). The core builds none of their nodes,
     /// so the walk reads none.
     trapped: u32,
+    /// The body's result type as written, and the result type of each open
+    /// lambda, innermost last: the type a `?` returns its failure in. Only a
+    /// program with a declared `Fallible` impl keeps the lambdas'.
+    ret: Option<&'a Type>,
+    lambda_rets: Vec<Type>,
 }
 
 impl<'a, 'r> Walk<'a, 'r> {
@@ -519,6 +524,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         recorded: &'r checker::Recorded,
         program: &'a Program,
         subst: HashMap<String, Bound>,
+        ret: Option<&'a Type>,
     ) -> Self {
         Walk {
             recorded,
@@ -533,7 +539,16 @@ impl<'a, 'r> Walk<'a, 'r> {
             lines: Vec::new(),
             scrutinees: Vec::new(),
             trapped: 0,
+            ret,
+            lambda_rets: Vec::new(),
         }
+    }
+
+    /// Whether the program declares a `Fallible` impl, whose `fail` a `?` may
+    /// instantiate.
+    fn declares_fallible(&self) -> bool {
+        self.impls
+            .any_of(vyrn_frontend::prelude::Role::Fallible.name())
     }
 
     fn recorded(&self, e: &Expr) -> Option<Type> {
@@ -607,14 +622,14 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.calls.push((f, solved));
             return;
         }
-        self.member_instance(owned, &ty);
+        self.member_instance(owned, 0, &ty);
     }
 
-    /// Follows the first member of `role`'s impl for `ty`, instantiated at
-    /// `ty`, where the impl exists.
-    fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, ty: &Type) {
+    /// Follows member `m` of `role`'s impl for `ty`, instantiated at `ty`,
+    /// where the impl exists.
+    fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, m: usize, ty: &Type) {
         let imp = vyrn_frontend::types::type_key(ty).and_then(|k| self.impls.get(role.name(), &k));
-        let (Some(f), Some(imp)) = (self.impls.method(role.name(), ty, role.member(0)), imp) else {
+        let (Some(f), Some(imp)) = (self.impls.method(role.name(), ty, role.member(m)), imp) else {
             return;
         };
         let mut solved = HashMap::new();
@@ -832,6 +847,13 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
             None => false,
         };
+        if matches!(e, Expr::Lambda { .. }) && self.declares_fallible() {
+            let ret = match &ty {
+                Some(Type::Fn(_, r)) => (**r).clone(),
+                _ => Type::Unit,
+            };
+            self.lambda_rets.push(ret);
+        }
         self.open.push((ty, pushed));
         match e {
             Expr::Lambda {
@@ -870,8 +892,21 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         };
         if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
             if let Some(ty) = self.recorded(recv).filter(|t| *t != Type::Str) {
-                self.member_instance(role, &ty);
+                self.member_instance(role, 0, &ty);
             }
+        }
+        // `?` on a failure returns the frame's result through its `fail`.
+        if matches!(e, Expr::Try { .. }) && self.declares_fallible() {
+            let rt = match self.lambda_rets.last() {
+                Some(t) => Some(t.clone()),
+                None => self.ret.map(|t| apply(t, &self.chain)),
+            };
+            if let Some(rt) = rt {
+                self.member_instance(vyrn_frontend::prelude::Role::Fallible, 3, &rt);
+            }
+        }
+        if matches!(e, Expr::Lambda { .. }) && self.declares_fallible() {
+            self.lambda_rets.pop();
         }
         if let Expr::Call {
             name, args, form, ..
@@ -996,7 +1031,7 @@ fn walk_of<'a>(
     given: &crate::stdrows::Given,
 ) -> Walked<'a> {
     match &f.body {
-        vyrn_frontend::ast::Body::Written(b) => walk(recorded, program, b, subst),
+        vyrn_frontend::ast::Body::Written(b) => walk(recorded, program, b, subst, Some(&f.ret)),
         vyrn_frontend::ast::Body::Given(_) => Walked {
             facts: NodeTypes::default(),
             calls: given.calls(f),
@@ -1010,8 +1045,9 @@ fn walk<'a>(
     program: &'a Program,
     body: &'a vyrn_frontend::ast::Block,
     subst: HashMap<String, Bound>,
+    ret: Option<&'a Type>,
 ) -> Walked<'a> {
-    let mut w = Walk::new(recorded, program, subst);
+    let mut w = Walk::new(recorded, program, subst, ret);
     facts_block(body, &mut Default::default(), &mut w);
     Walked {
         facts: w.facts,
@@ -1035,7 +1071,7 @@ pub(crate) fn walked<'i, 'a>(
         return Cow::Borrowed(inst);
     };
     let subst = inst.subst.clone().into_iter().collect();
-    let facts = walk(recorded, program, body, subst).facts;
+    let facts = walk(recorded, program, body, subst, Some(&inst.func.ret)).facts;
     Cow::Owned(Instance {
         facts,
         ..inst.clone()
@@ -1146,7 +1182,7 @@ fn build<'a>(
     // Module state is the second root: an initializer instantiates generics
     // like any body. It is an expression, so it has no exit to place a release
     // at.
-    let mut gw = Walk::new(recorded, program, HashMap::new());
+    let mut gw = Walk::new(recorded, program, HashMap::new(), None);
     for g in &program.globals {
         gw.lines.push(g.line as u32);
         facts_expr(&g.init, &Default::default(), &mut gw);
@@ -1155,7 +1191,7 @@ fn build<'a>(
     let globals = std::mem::take(&mut gw.facts);
     // Predicates, test and bench bodies, and projections are walked but their
     // calls are not followed ([`Lowered::predicates`]).
-    let mut pw = Walk::new(recorded, program, HashMap::new());
+    let mut pw = Walk::new(recorded, program, HashMap::new(), None);
     for d in &program.type_decls {
         if let Some(p) = &d.predicate {
             facts_expr(p, &Default::default(), &mut pw);
@@ -1175,7 +1211,7 @@ fn build<'a>(
         &blocks,
         |b| b.stmts.len(),
         || (),
-        |_, b| walk(recorded, program, b, HashMap::new()).facts,
+        |_, b| walk(recorded, program, b, HashMap::new(), None).facts,
     )
     .into_iter();
     let places: Vec<PlaceBody<'a>> = ((0..).zip(place_fns).zip(&mut facts))
@@ -1397,7 +1433,7 @@ pub fn as_written<'a>(
             let func_id = FnId::nth(i);
             let type_args: Vec<Bound> = func.type_params.iter().map(|tp| tp.bound()).collect();
             let body = func.body.written().expect("a generic is written");
-            let facts = walk(&recorded, program, body, HashMap::new()).facts;
+            let facts = walk(&recorded, program, body, HashMap::new(), Some(&func.ret)).facts;
             Instance {
                 func,
                 func_id,
@@ -1503,17 +1539,17 @@ pub(crate) fn dispatches_new(
         })
 }
 
-/// Adds the `isSuccess` twin of every `Fallible$Key$success` call: `?` on a
-/// `Fallible` emits both, and the checker records only `success`. Both are the
-/// same impl at the same instantiation.
-fn fallible_twin(callee: &str) -> Option<String> {
+/// The `isSuccess` and `failure` twins of a `Fallible$Key$success` call: `?`
+/// on a declared `Fallible` emits all three, and the checker records only
+/// `success`. All are the same impl at the same instantiation.
+fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
     let fallible = vyrn_frontend::prelude::Role::Fallible;
-    let key = vyrn_frontend::types::impl_method_key(callee, fallible.name(), fallible.member(1))?;
-    Some(vyrn_frontend::types::impl_method_name(
-        fallible.name(),
-        key,
-        fallible.member(0),
-    ))
+    let key = vyrn_frontend::types::impl_method_key(callee, fallible.name(), fallible.member(1));
+    (key.into_iter()).flat_map(move |key| {
+        [0, 2].map(|m| {
+            vyrn_frontend::types::impl_method_name(fallible.name(), key, fallible.member(m))
+        })
+    })
 }
 
 /// The type arguments of `target`, an impl member, at a call whose
@@ -1551,11 +1587,11 @@ fn follow<'a>(
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Bound>)>,
     unresolved: &mut Vec<Unresolved>,
 ) {
-    // A call to a `Fallible` impl's `success` also calls its `isSuccess`,
-    // which the worklist follows first.
+    // A call to a `Fallible` impl's `success` also calls its `isSuccess` and
+    // its `failure`, which the worklist follows first.
     let twinned = (calls.iter()).flat_map(|(c, s)| {
-        let twin = fallible_twin(c).map(|t| (Cow::Owned(t), s));
-        twin.into_iter().chain([(Cow::Borrowed(c.as_str()), s)])
+        let twins = fallible_twins(c).map(move |t| (Cow::Owned(t), s));
+        twins.chain([(Cow::Borrowed(c.as_str()), s)])
     });
     for (callee, solved) in twinned {
         let callee: &str = &callee;

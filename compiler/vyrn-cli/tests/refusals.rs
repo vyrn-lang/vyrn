@@ -998,6 +998,24 @@ fn census() -> Vec<Row> {
             "the `forall` frame of `put` needs an `intrinsic` declaration: the prover cannot show a body keeps it, and it is no run-time check",
             Kernel::Elsewhere,
         ),
+        row(
+            "r216_a_try_in_a_function_whose_result_is_not_fallible.vyrn",
+            "`?` returns its failure in a result type that implements `Fallible`",
+            "`?` needs the function to return a type that implements `Fallible`, but it returns Int64",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r217_a_try_whose_failure_the_result_cannot_take.vyrn",
+            "`?` returns a failure the result's `fail` takes",
+            "`?` propagates the failure Unit, but the function returns Result<Int64, String>, whose failure is String",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r218_a_try_whose_unit_failure_the_result_cannot_carry.vyrn",
+            "`?` hands a `Unit` failure only to a result that fails with nothing",
+            "`?` propagates a failure of `Unit`, which has no value to hand on, but the function returns Result<Int64, Unit>, whose failure carries one",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
