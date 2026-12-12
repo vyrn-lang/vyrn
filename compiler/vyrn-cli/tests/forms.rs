@@ -738,5 +738,6 @@ fn nothing_in_the_corpus_writes_these() {
 const ZERO_IN_THE_CORPUS: &[&str] = &[];
 
 /// Only a compiler test writes these: a `forall` stands only in a refused
-/// fixture until a std declaration states a frame.
+/// fixture and in `std/builtins`, which the walk does not read, until a
+/// loaded std declaration states a frame.
 const ONLY_A_TEST_WRITES_THESE: &[&str] = &["Expr::Forall"];

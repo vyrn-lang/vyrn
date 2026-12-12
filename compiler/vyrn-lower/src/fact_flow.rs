@@ -77,7 +77,8 @@ pub(crate) struct Facts<'a> {
     /// `program.functions`.
     clauses: HashMap<usize, Clauses>,
     /// Per `intrinsic fn` with a fact clause or an opaque atom, by the name
-    /// its calls spell.
+    /// its calls spell, and per built-in type's `atSet` with one, by its
+    /// type's key ([`Facts::store`]).
     intrinsic: HashMap<String, Clauses>,
     before: Option<usize>,
     /// The functions an opaque atom of some clause calls, by linked name: a
@@ -167,7 +168,9 @@ impl<'a> Facts<'a> {
         let clauses: HashMap<usize, Clauses> = (program.functions.iter().enumerate())
             .filter_map(|(i, f)| Some((i, stated(f)?)))
             .collect();
-        let intrinsic: HashMap<String, Clauses> = (program.intrinsics().iter())
+        // A program no link bound has the prelude's intrinsics, which state
+        // no clause, so it reads none.
+        let mut intrinsic: HashMap<String, Clauses> = (program.intrinsics.iter().flatten())
             .filter_map(|f| Some((f.name.to_string(), stated(f)?)))
             .collect();
         if orders.is_empty()
@@ -190,6 +193,17 @@ impl<'a> Facts<'a> {
         let opaque = (clauses.values().chain(intrinsic.values()))
             .any(|c| !c.opaque.is_empty() || !c.implied.is_empty())
             || built.iter().any(|b| promised(b.body));
+        // Only an opaque atom reads what a store states, so a program with
+        // none parses no std/builtins.
+        if opaque {
+            let stores = (prelude::BUILT_IN.iter()).filter(|(p, _)| *p == STORE.name());
+            for (_, key) in stores {
+                let f = prelude::built_in_member(STORE.name(), key, STORE.member(0));
+                if let Some(c) = f.and_then(stated) {
+                    intrinsic.insert(store_name(key), c);
+                }
+            }
+        }
         let mut facts = Facts {
             program,
             clauses,
@@ -484,8 +498,22 @@ impl<'a> Facts<'a> {
         if !self.intrinsic.contains_key(name) && !self.named.iter().any(|n| n == name) {
             return None;
         }
-        let f = (self.program.intrinsics().iter().find(|f| f.name == name))
-            .or_else(|| prelude::method_decl(name))?;
+        let f = (self
+            .program
+            .intrinsics
+            .iter()
+            .flatten()
+            .find(|f| f.name == name))
+        .or_else(|| prelude::method_decl(name))?;
+        Some(Decl { f, name, at: None })
+    }
+
+    /// The `atSet` a store `m[k] = v` into a value of type `ty` calls, where
+    /// its declaration states a clause.
+    fn store(&self, ty: &Type) -> Option<Decl<'_>> {
+        let key = vyrn_frontend::types::built_in_key(ty)?;
+        let (name, _) = self.intrinsic.get_key_value(store_name(key).as_str())?;
+        let f = prelude::built_in_member(STORE.name(), key, STORE.member(0))?;
         Some(Decl { f, name, at: None })
     }
 
@@ -1127,36 +1155,29 @@ impl<'a> Judge<'a> {
                     }
                     p => {
                         if let Some(r) = p.root() {
-                            // An insert removes no key: what `has` says of
-                            // the map holds after it, and of its key too.
-                            let kept: Vec<Opaque> = match p {
-                                Place::Key(..) => (st.opaque.iter())
-                                    .filter(|o| o.reads(r) && !o.neg && is_has(o))
-                                    .cloned()
-                                    .collect(),
-                                _ => Vec::new(),
+                            let stored = match p {
+                                Place::Key(m, k) => match &**m {
+                                    Place::Name(m) => self
+                                        .facts
+                                        .store(&self.body.names[m.index()].ty)
+                                        .map(|d| (d, *m, k)),
+                                    _ => None,
+                                },
+                                _ => None,
                             };
+                            if let Some((d, m, k)) = stored {
+                                let args = [
+                                    (Arg::Val(Val::Name(m)), Capability::Modify),
+                                    (Arg::Val(k.clone()), Capability::Read),
+                                ];
+                                self.call(&mut st, d, &args, &[], (None, None), *line);
+                                return st;
+                            }
                             st.lose(r, Write::Store, *line);
-                            kept.into_iter().for_each(|o| st.state(o));
-                            match p {
-                                Place::Elem(xs, i) => {
-                                    if let Place::Name(xs) = &**xs {
-                                        st.state(element(*xs, i, value));
-                                    }
+                            if let Place::Elem(xs, i) = p {
+                                if let Place::Name(xs) = &**xs {
+                                    st.state(element(*xs, i, value));
                                 }
-                                Place::Key(m, k) if self.facts.named.iter().any(|n| n == HAS) => {
-                                    if let Place::Name(m) = &**m {
-                                        st.state(Opaque {
-                                            neg: false,
-                                            head: Head::Call(HAS.into(), Vec::new()),
-                                            args: vec![
-                                                Element::Side(one(Val::Name(*m))),
-                                                Element::Side(one(k.clone())),
-                                            ],
-                                        });
-                                    }
-                                }
-                                _ => {}
                             }
                             self.keeps(&mut st, r, *line);
                         }
@@ -1630,7 +1651,7 @@ impl<'a> Judge<'a> {
             j => arg(j - 1),
         };
         let kept = self.framed(st, c, &result, solved);
-        self.writes(st, args, line);
+        let written = self.wrote(st, args, line);
         kept.into_iter().for_each(|o| st.state(o));
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_none()) {
             if let Some(o) = s.atom.with(&result) {
@@ -1665,6 +1686,9 @@ impl<'a> Judge<'a> {
                 imply(st, &when, &then);
             }
         }
+        // A promise of a written argument is judged once the result clause
+        // stated what the call keeps of it.
+        written.into_iter().for_each(|r| self.keeps(st, r, line));
         let (Some(n), Some((_, row))) = (n, d.at) else {
             return;
         };
@@ -1741,17 +1765,26 @@ impl<'a> Judge<'a> {
     /// What a call does to its `modify` and `consume` arguments: drops their
     /// facts, and forgets a consumed name.
     fn writes(&mut self, st: &mut State, args: &[(Arg, Capability)], line: usize) {
+        let written = self.wrote(st, args, line);
+        written.into_iter().for_each(|r| self.keeps(st, r, line));
+    }
+
+    /// [`Judge::writes`] without judging the promises of the names it
+    /// modifies, which it answers.
+    fn wrote(&mut self, st: &mut State, args: &[(Arg, Capability)], line: usize) -> Vec<Name> {
+        let mut written = Vec::new();
         for (a, cap) in args {
             let Some(r) = a.root() else { continue };
             match cap {
                 Capability::Read => {}
                 Capability::Modify => {
                     st.lose(r, Write::Call, line);
-                    self.keeps(st, r, line);
+                    written.push(r);
                 }
                 Capability::Consume => st.kill(r),
             }
         }
+        written
     }
 
     /// Checks the body's result clause at a return of `r`, and keeps the
@@ -2048,12 +2081,13 @@ fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, Bound>) -> bool {
     })
 }
 
-/// The builtin `m.has(k)`, whose atom an insert into `m` keeps and states.
-const HAS: &str = "@has";
+/// The role whose member a store `m[k] = v` calls.
+const STORE: prelude::Role = prelude::Role::IndexStore;
 
-/// Whether `o` is an atom of [`HAS`].
-fn is_has(o: &Opaque) -> bool {
-    matches!(&o.head, Head::Call(n, _) if n == HAS)
+/// The name [`Facts::intrinsic`] keeps the clauses of the `atSet` of the
+/// built-in type `key` by.
+fn store_name(key: &str) -> String {
+    vyrn_frontend::types::impl_method_name(STORE.name(), key, STORE.member(0))
 }
 
 /// The value an argument passes, where it is a name or a literal.

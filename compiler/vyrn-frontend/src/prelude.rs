@@ -1421,6 +1421,26 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     methods().find(|f| f.name == name)
 }
 
+/// The impls of std/builtins, parsed once from the copy the compiler embeds.
+/// Only a judgment that reads a member no call spells (`atSet` of
+/// `m[k] = v`, [`built_in_member`]) and `vyrn why --postulates` ask.
+pub fn built_in_impls() -> &'static [crate::ast::ImplBlock] {
+    static IMPLS: OnceLock<crate::types::Impls> = OnceLock::new();
+    IMPLS.get_or_init(|| {
+        let src = include_str!("../../../std/builtins.vyrn");
+        let tokens = crate::lexer::lex(src).expect("the built-in impls lex");
+        crate::parser::parse_accum(tokens).0.impls
+    })
+}
+
+/// The member `member` of the impl of `protocol` that std/builtins declares
+/// for the built-in type whose key is `key`.
+pub fn built_in_member(protocol: &str, key: &str, member: &str) -> Option<&'static Function> {
+    let imp = (built_in_impls().iter())
+        .find(|i| i.protocol == protocol && crate::types::built_in_key(&i.ty) == Some(key))?;
+    (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)
+}
+
 /// A case of a builtin method's clause, as the prover reads it: the bounds
 /// it states on the receiver's length where the call starts, which a length
 /// outside them refutes, and those on the shift of the length the call hands
