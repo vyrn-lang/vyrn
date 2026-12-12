@@ -22,8 +22,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, Kind, Norm, Numbering,
-    Param, Program, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind, Norm,
+    Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Rule};
 use crate::types::Decls;
@@ -537,13 +537,21 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             }
         }
         // The base may name what the argument's type fixes: `K` in
-        // `type Key<m: Map<K, V>> = K where m.has(value)`.
+        // `type Key<m: Map<K, V>> = K where m.has(value)`, and an associated
+        // type of a protocol kind, `m.Key` in `type Key<m: Contains> = m.Key`.
+        let values: Vec<&str> = (d.type_params.iter())
+            .filter(|tp| matches!(tp.kind, Kind::Value(_)))
+            .map(|tp| tp.name.as_str())
+            .collect();
+        let projects = |n: &str| n.split_once('.').is_some_and(|(o, _)| values.contains(&o));
         crate::types::walk_type_mut(&mut d.base, &mut |t| match t {
-            Type::Named(n) if free.contains(n.as_str()) => *t = Type::Param(std::mem::take(n)),
+            Type::Named(n) if free.contains(n.as_str()) || projects(n) => {
+                *t = Type::Param(std::mem::take(n))
+            }
             _ => {}
         });
     }
-    let decls = crate::types::decl_map(program);
+    let kinds = Kinds::of(program);
     let mut refused = Vec::new();
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
@@ -560,11 +568,11 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
                 Some(_) => Roots::Param(&before),
                 None => Roots::Result(&before),
             };
-            erase_site(ty, clause, line, roots, &decls, &mut refused);
+            erase_site(ty, clause, line, roots, &kinds, &mut refused);
         }
     }
     for d in &mut program.type_decls {
-        erase_fields(d, &decls, &mut refused);
+        erase_fields(d, &kinds, &mut refused);
         // The checker records a type for each node of a rule, so a rule this
         // grew is numbered again, as a unit of its own.
         if let (true, Some(e)) = (d.proved, &mut d.predicate) {
@@ -577,7 +585,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     // (`Checker::value_calls`).
     let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Expr>, line: usize| {
         let Some(t) = ty else { return };
-        if erase_site(t, clause, line, Roots::Let, &decls, &mut refused) && clause.is_some() {
+        if erase_site(t, clause, line, Roots::Let, &kinds, &mut refused) && clause.is_some() {
             *ty = None;
         }
     };
@@ -586,7 +594,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
         let Type::App(Head::Decl(name), args) = &*t else {
             return;
         };
-        if let Some(d) = decls.get(name).filter(|d| valued(d)) {
+        if let Some(d) = kinds.decls.get(name).filter(|d| valued(d)) {
             let base = erased_base(d, args, &HashMap::new());
             let name = crate::rules::DeclName(&d.name);
             refused.push((line, rule!(ValueTypePlace, name, ty = &*t)));
@@ -632,20 +640,28 @@ fn erase_site(
     clause: &mut Option<Expr>,
     line: usize,
     roots: Roots<'_>,
-    decls: &HashMap<String, TypeDecl>,
+    kinds: &Kinds,
     refused: &mut Vec<(usize, Rule)>,
 ) -> bool {
     let Type::App(Head::Decl(name), args) = &*ty else {
         return false;
     };
-    let Some(d) = decls.get(name).filter(|d| valued(d)) else {
+    let Some(d) = kinds.decls.get(name).filter(|d| valued(d)) else {
         return false;
     };
-    let (base, rule) = match value_site(d, args, line, roots, decls) {
+    let (base, rule) = match value_site(d, args, line, roots, kinds) {
         Ok(erased) => erased,
         Err(r) => {
             refused.push((line, r));
-            (erased_base(d, args, &HashMap::new()), None)
+            // What the argument would fix is unknown, so no use refuses it again.
+            let mut unknown = HashMap::new();
+            crate::types::walk_type(&d.base, &mut |t| match t {
+                Type::Param(n) if !d.type_params.iter().any(|tp| tp.name == *n) => {
+                    unknown.insert(n.clone(), crate::types::Bound::Type(Type::Err));
+                }
+                _ => {}
+            });
+            (erased_base(d, args, &unknown), None)
         }
     };
     let mut open = false;
@@ -672,11 +688,7 @@ fn erase_site(
 /// another field, as `at: Index<xs>`, to its base, and joins its rule, with
 /// the field in place of `value`, to `d`'s rule, which no build then checks
 /// ([`TypeDecl::proved`]).
-fn erase_fields(
-    d: &mut TypeDecl,
-    decls: &HashMap<String, TypeDecl>,
-    refused: &mut Vec<(usize, Rule)>,
-) {
+fn erase_fields(d: &mut TypeDecl, kinds: &Kinds, refused: &mut Vec<(usize, Rule)>) {
     let Type::Record(fields) = &d.base else {
         return;
     };
@@ -692,7 +704,7 @@ fn erase_fields(
             &mut clause,
             d.line,
             Roots::Field(&others),
-            decls,
+            kinds,
             refused,
         );
         let Some(mut rule) = clause else { continue };
@@ -715,6 +727,85 @@ fn erase_fields(
         });
     }
     d.base = Type::Record(fields);
+}
+
+/// What a value type's site reads: the type declarations, and for a value
+/// parameter whose kind is a protocol, as `m: Contains`, that protocol and
+/// its impls, the program's and std/builtins'.
+struct Kinds {
+    decls: HashMap<String, TypeDecl>,
+    protocols: Vec<ProtocolDecl>,
+    impls: Vec<ImplBlock>,
+}
+
+impl Kinds {
+    fn of(program: &Program) -> Kinds {
+        let declared = &program.protocols;
+        let named = |p: &str| {
+            (declared.iter().find(|d| d.name == p).cloned()).or_else(|| {
+                let i = crate::prelude::protocol_named(declared, p)?;
+                Some(crate::prelude::protocol(i).clone())
+            })
+        };
+        let mut protocols: Vec<ProtocolDecl> = Vec::new();
+        for tp in program.type_decls.iter().flat_map(|d| &d.type_params) {
+            let Kind::Value(Type::Named(p)) = &tp.kind else {
+                continue;
+            };
+            if !protocols.iter().any(|q| q.name == *p) {
+                protocols.extend(named(p));
+            }
+        }
+        let of_kind = |i: &&ImplBlock| protocols.iter().any(|p| p.name == i.protocol);
+        Kinds {
+            decls: crate::types::decl_map(program),
+            impls: program.impls.iter().filter(of_kind).cloned().collect(),
+            protocols,
+        }
+    }
+
+    /// The protocol the kind `kind` names, where it names one.
+    fn protocol(&self, kind: &Type) -> Option<&ProtocolDecl> {
+        let Type::Named(p) = kind else { return None };
+        self.protocols.iter().find(|q| q.name == *p)
+    }
+
+    /// Each associated type of `p` and the type the impl of `p` for `ty`
+    /// fixes it to: the type its member states where `p`'s signature of the
+    /// member names it. `None` where `ty` has no impl of `p`.
+    fn fixed(&self, p: &ProtocolDecl, ty: &Type) -> Option<Vec<(String, Type)>> {
+        let key = crate::types::home_key(ty)?;
+        let imp = (self.impls.iter().chain(crate::prelude::built_in_impls()))
+            .find(|i| i.protocol == p.name && crate::types::home_key(&i.ty) == Some(key.clone()))?;
+        let generic = |t: &Type| {
+            let mut t = t.clone();
+            crate::types::walk_type_mut(&mut t, &mut |x| match x {
+                Type::Named(n) if imp.type_params.iter().any(|tp| tp.name == *n) => {
+                    *x = Type::Param(std::mem::take(n))
+                }
+                _ => {}
+            });
+            t
+        };
+        let mut solved = HashMap::new();
+        crate::types::solve_param(&generic(&imp.ty), ty, &mut solved);
+        let mut out = Vec::new();
+        for a in &p.assoc {
+            let names = |t: &Type| matches!(t, Type::Param(n) | Type::Named(n) if n == a);
+            let stated = p.methods.iter().find_map(|sig| {
+                let m = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == sig.name)?;
+                let own = m.params.iter().skip(usize::from(sig.recv.is_some()));
+                let at = sig.params.iter().zip(own.map(|q| &q.ty));
+                at.chain([(&sig.ret, &m.ret)])
+                    .find(|(s, _)| names(s))
+                    .map(|(_, t)| t)
+            });
+            if let Some(t) = stated {
+                out.push((a.clone(), crate::types::substitute(&generic(t), &solved)));
+            }
+        }
+        Some(out)
+    }
 }
 
 /// Where a value type stands, and the names its argument may root at.
@@ -740,8 +831,9 @@ fn value_site(
     args: &[Arg],
     line: usize,
     roots: Roots<'_>,
-    decls: &dyn Decls,
+    kinds: &Kinds,
 ) -> Result<(Type, Option<Expr>), Rule> {
+    let decls = &kinds.decls;
     let ty = Type::App(Head::Decl(d.name.clone()), args.to_vec());
     let name = crate::rules::DeclName(&d.name);
     if args.len() != d.type_params.len() {
@@ -790,6 +882,17 @@ fn value_site(
         // A part the type does not have is the clause's to refuse.
         if let Some(aty) = path[1..].iter().fold(Some(root_ty), part) {
             let kind = crate::types::substitute(kind, &subst);
+            // A protocol kind takes any type that implements it, and fixes
+            // the parameter's projections, `m.Key`, as the impl fixes them.
+            if let Some(p) = kinds.protocol(&kind) {
+                let Some(fixed) = kinds.fixed(p, &aty) else {
+                    let (i, got, want) = (i + 1, format!("a value of `{aty}`"), &tp.kind);
+                    return Err(rule!(KindMismatch, name, i, got, want));
+                };
+                let projected = |(a, t)| (format!("{}.{a}", tp.name), crate::types::Bound::Type(t));
+                solved.extend(fixed.into_iter().map(projected));
+                continue;
+            }
             let mut free = HashMap::new();
             crate::types::solve_param(&kind, &aty, &mut free);
             if !crate::types::assignable(&aty, &crate::types::substitute(&kind, &free), decls) {

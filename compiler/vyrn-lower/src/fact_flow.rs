@@ -1594,8 +1594,10 @@ impl<'a> Judge<'a> {
     ) {
         let f = d.f;
         if let (Some(n), true) = (n, self.answers(d)) {
-            // A builtin's method takes no written type argument.
-            let types = match d.at {
+            // A role's impl member states the atom of its row, as a builtin's
+            // method does, with no written type argument.
+            let row = prelude::member_row(d.name);
+            let types = match d.at.filter(|_| row.is_none()) {
                 Some(_) => (f.type_params.iter())
                     .map(|p| {
                         solved
@@ -1607,7 +1609,8 @@ impl<'a> Judge<'a> {
                 None => Some(Vec::new()),
             };
             if let Some(types) = types {
-                self.say(st, Head::Call(d.name.to_string(), types), args, n);
+                let head = row.unwrap_or(d.name).to_string();
+                self.say(st, Head::Call(head, types), args, n);
             }
         }
         if d.at.is_some_and(|(g, _)| Some(g) == self.facts.before) {
@@ -1959,7 +1962,8 @@ impl<'a> Judge<'a> {
     /// Whether the callee `d` answers `Bool`, so a branch on a call of it
     /// learns an opaque atom.
     fn answers(&self, d: Decl<'_>) -> bool {
-        self.facts.named.iter().any(|n| n == d.name)
+        let name = prelude::member_row(d.name).unwrap_or(d.name);
+        self.facts.named.iter().any(|n| n == name)
             && matches!(d.f.ret, Type::Bool)
             && d.f.params.iter().all(|p| p.capability == Capability::Read)
     }

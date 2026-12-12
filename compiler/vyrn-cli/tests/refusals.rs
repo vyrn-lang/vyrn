@@ -998,6 +998,24 @@ fn census() -> Vec<Row> {
             "the `forall` frame of `put` needs an `intrinsic` declaration: the prover cannot show a body keeps it, and it is no run-time check",
             Kernel::Elsewhere,
         ),
+        row(
+            "r241_a_protocol_kind_takes_a_type_that_implements_it.vyrn",
+            "a protocol kind takes a value of a type that implements it",
+            "argument 1 of `Key` is a value of `Box`, and the parameter is a value of `Contains`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r242_a_key_of_a_declared_container_without_has.vyrn",
+            "a key of a declared container needs its has",
+            "the call to `slot` needs `shelf.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
+        row(
+            "r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn",
+            "a let key takes the key type its container's impl fixes",
+            "the value type's rule takes a value of Int64 here, and this value is String",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

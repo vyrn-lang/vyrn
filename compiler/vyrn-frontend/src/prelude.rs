@@ -1705,6 +1705,13 @@ pub fn method_surface(internal: &str) -> &str {
     (declared.or_else(|| row_role(internal).map(|role| role.member(0)))).unwrap_or(internal)
 }
 
+/// The row the role member whose linked name is `f` answers: the impl
+/// member `Contains$Bag$has` answers `@has`.
+pub fn member_row(f: &str) -> Option<&'static str> {
+    let member = |role: Role| crate::types::impl_method_key(f, role.name(), role.member(0));
+    (ROLE_ROWS.iter().find(|&&(role, _)| member(role).is_some())).map(|&(_, row)| row)
+}
+
 /// The role whose member the row `internal` answers for a type with no impl
 /// of its own: `@copy` answers `Copy`'s.
 pub fn row_role(internal: &str) -> Option<Role> {

@@ -1,0 +1,20 @@
+// A key of a declared container needs the container to hold it.
+type Key<m: Contains> = m.Key where m.has(value)
+
+type Shelf = { slots: Array<Int64> }
+
+impl Contains for Shelf {
+    type Key = Int64
+    fn has(self, k: Int64) -> Bool {
+        return k >= 0 && k < self.slots.length
+    }
+}
+
+fn slot(shelf: Shelf, at: Key<shelf>) -> Int64 {
+    return at
+}
+
+fn main() -> Int64 {
+    let shelf = Shelf { slots: [4, 5] }
+    return slot(shelf, 1)
+}

@@ -1067,6 +1067,9 @@ compiler/vyrn-cli/tests/refusals/r20_drop_after_consume.vyrn	0	cbf29ce484222325	
 compiler/vyrn-cli/tests/refusals/r21_drop_a_borrow.vyrn	0	cbf29ce484222325	20	19	160d23ed2085a460
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	2fa9dd9914a299e6
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
+compiler/vyrn-cli/tests/refusals/r241_a_protocol_kind_takes_a_type_that_implements_it.vyrn	0	cbf29ce484222325	20	19	402855b5b89e687e
+compiler/vyrn-cli/tests/refusals/r242_a_key_of_a_declared_container_without_has.vyrn	0	cbf29ce484222325	20	20	404881ef07469a8b
+compiler/vyrn-cli/tests/refusals/r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn	0	cbf29ce484222325	20	19	0acebca168028abb
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
 compiler/vyrn-cli/tests/refusals/r25_consume_inside_a_loop.vyrn	0	cbf29ce484222325	20	13	4ace628b68fd5aa2
 compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn	0	cbf29ce484222325	20	17	9c78ff0602c9c4c3
@@ -1529,7 +1532,7 @@ examples/mapfor.vyrn	0	cbf29ce484222325	20	15	df72b6e82cb801dd
 examples/mapkey.vyrn	0	cbf29ce484222325	20	17	af789299be3c94e2
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
-examples/mapkeys.vyrn	0	cbf29ce484222325	20	17	04de35e105677c9a
+examples/mapkeys.vyrn	0	cbf29ce484222325	20	18	a384dc2ee83d701c
 examples/matchown.vyrn	0	cbf29ce484222325	20	18	9bdf1f2e6452b477
 examples/membench.vyrn	0	cbf29ce484222325	20	18	a71979f8396bf921
 examples/methodnames.vyrn	0	cbf29ce484222325	20	19	46bf7b49f50557b1

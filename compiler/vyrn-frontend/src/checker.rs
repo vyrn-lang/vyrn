@@ -2541,6 +2541,11 @@ impl<'a> Checker<'a> {
     /// `t` whose type declares an impl of the row's role
     /// ([`crate::prelude::row_role`]): `x.copy()` calls the type's `impl
     /// Copy`. `None` where the type declares none.
+    fn is_protocol(&self, name: &str) -> bool {
+        (self.protocols.iter().any(|d| d.name == name))
+            || crate::prelude::protocol_named(self.protocols, name).is_some()
+    }
+
     fn declared_role(&self, name: &str, t: &Type) -> Option<String> {
         let role = crate::prelude::row_role(name)?;
         if crate::types::built_in_key(t).is_some() || !self.impls.any_of(role.name()) {
@@ -2769,7 +2774,11 @@ impl<'a> Checker<'a> {
             let Some(tys) = args.iter().map(named).collect::<Option<Vec<_>>>() else {
                 continue;
             };
-            let want = self.declared(name).and_then(|g| {
+            // A receiver whose type implements the row's role calls its impl.
+            let role = (tys.first().cloned().flatten())
+                .and_then(|t| self.declared_role(name, &t))
+                .and_then(|callee| self.declared(&callee));
+            let want = role.or_else(|| self.declared(name)).and_then(|g| {
                 let mut solved = HashMap::new();
                 for (p, t) in g.params.iter().zip(&tys) {
                     if let Some(t) = t {
@@ -3425,8 +3434,26 @@ impl<'a> Checker<'a> {
         // uses are clauses of the sites that name it (`ctor::erase_values`).
         if crate::ctor::valued(t) {
             self.ensure_type_exists(&t.base, t.line)?;
-            let binds = crate::types::predicate_binds(t).into_iter();
-            return self.check_predicate(t, "refinement", binds.map(|(n, ty, _)| (n, ty)));
+            // A value parameter whose kind is a protocol, `m: Contains`, is a
+            // value of a type parameter it bounds.
+            let protocol = |tp: &TypeParam| match &tp.kind {
+                Kind::Value(Type::Named(p)) if self.is_protocol(p) => {
+                    Some((tp.name.clone(), vec![p.clone()]))
+                }
+                _ => None,
+            };
+            let bounded: HashMap<_, _> = t.type_params.iter().filter_map(protocol).collect();
+            let binds =
+                crate::types::predicate_binds(t)
+                    .into_iter()
+                    .map(|(n, ty, _)| match bounded.contains_key(&n) {
+                        true => (n.clone(), Type::Param(n)),
+                        false => (n, ty),
+                    });
+            let outer = std::mem::replace(&mut self.frame.borrow_mut().bounds, bounded.clone());
+            let r = self.check_predicate(t, "refinement", binds);
+            self.frame.borrow_mut().bounds = outer;
+            return r;
         }
         // A record's `where` clause names its fields: a cross-field invariant
         // checked at construction.
@@ -6919,6 +6946,14 @@ impl<'a> Checker<'a> {
                     expected,
                     fn_ret,
                 );
+            }
+            // A parameter bounded by the row's role answers it per instance.
+            let role = crate::prelude::row_role(name).map(|r| r.name());
+            if let (Type::Param(p), Some(role)) = (self.base(&mt), role) {
+                if self.param_has_bound(&p, role) {
+                    self.expr(&args[1], scope, None, fn_ret)?;
+                    return Ok(Type::Bool);
+                }
             }
             let key_ty = match self.base(&mt) {
                 ref map_ty if let Some((k, _)) = map_ty.map_of() => k.clone(),
