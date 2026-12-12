@@ -483,7 +483,7 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 - A `consume` parameter carries the obligation into the callee. A `read` or `modify` parameter borrows the stream: the caller keeps the obligation, and the callee may not dispose of it.
 - A stream that is never disposed is refused: "`s` is a `Stream` and is never disposed".
 
-`std/stream` has the lazy combinators `map`, `filter`, `take` and `merge`. A user type takes the same obligation with `impl MustUse for T {}`, and its disposal is its `impl Owned` release.
+`std/stream` has the lazy combinators `take` and `merge`, and a stream maps and filters through its impls of `Mappable` and `Filterable`: `s.map(f)`. A user type takes the same obligation with `impl MustUse for T {}`, and its disposal is its `impl Owned` release.
 
 ### SIMD
 
@@ -678,6 +678,9 @@ fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
 - `Tree.wrap(x)` calls the static member of the one impl of `Tree` that supplies it. Where two protocols implemented for `Tree` both supply one, the call is refused as ambiguous.
 - An argument's hole is the one the impl of `F`'s bound writes: with `impl Mappable for Pair<_, R>` and `impl MapRight for Pair<L, _>`, `Mappable` maps the left side and `MapRight` the right.
 - `F<_>: Mappable + Zip` names every protocol a body needs; one protocol does not imply another.
+- The prelude declares six constructor protocols, so every `xs.map(f)` resolves without an import: `Mappable` (`map`), `Filterable` (`filter`), `Foldable` (`fold`), `Zip` (`wrap`, `zipWith`), `Chain` (`andThen`) and `Traverse` (`traverse<G<_>: Zip, A, B>`, which maps into `G` and turns the result inside out). std implements them for `Array`, `SmallArray`, `Map`, `Stream`, `Option`, `Result` and `Validation` (`docs/std.md` lists which). `Validation` is `Zip` and not `Chain`, so `fields.traverse(parseField)` into it gathers every `Issue`.
+- An array literal is the growable array where it stands as a receiver or against an unsolved constructor: `[1, 2].map(f)` and `double([1, 2])` bind `Array<_>`. A bound inline array implements none of these protocols, as it has no `Array` method.
+- `s.map(f)` on a stream links `std/stream` in a program that calls `fromArray` or `fromStep`; a module that only receives a stream imports from `std/stream`.
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 

@@ -1,0 +1,64 @@
+// std's constructor protocol impls: one generic body over its containers,
+// and a traverse into `Option`, which yields `None` at a failure, and into
+// `Validation`, which gathers every issue.
+import { print } from "std/io"
+import { parseInt64 } from "std/num"
+
+fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
+    return xs.map(x -> x * 2)
+}
+
+fn half(x: Int64) -> Option<Int64> {
+    if x % 2 == 0 {
+        return Some(x / 2)
+    }
+    return None
+}
+
+fn field(s: String) -> Validation<Int64> {
+    return match parseInt64(s) {
+        Some(n) => Valid(n),
+        None => Invalid([Issue { key: "int", path: s.copy(), message: "not a number" }]),
+    }
+}
+
+fn big(x: Int64) -> Result<Int64, String> {
+    if x > 3 {
+        return Ok(x)
+    }
+    return Err("small")
+}
+
+fn main() -> Int64 {
+    print(double([1, 2, 3])[2])
+    match double(Some(4)) {
+        Some(v) => print(v),
+        None => print(0),
+    }
+    let evens: Array<Int64> = [2, 4, 6]
+    match evens.traverse(half) {
+        Some(ys) => print(ys[2]),
+        None => print(0),
+    }
+    let mixed: Array<Int64> = [2, 3, 6]
+    match mixed.traverse(half) {
+        Some(_) => print(1),
+        None => print(0),
+    }
+    let fields: Array<String> = ["1", "x", "3", "y"]
+    match fields.traverse(field) {
+        Valid(ns) => print(ns.length),
+        Invalid(issues) => print(issues.length),
+    }
+    let m: Map<String, Int64> = ["a": 1, "b": 2]
+    print(m.map(x -> x * 10)["b"] ?? 0)
+    print(m.fold(0, (acc, x) -> acc + x))
+    let r: Result<Int64, String> = Ok(5)
+    match r.andThen(big) {
+        Ok(v) => print(v),
+        Err(e) => print(e),
+    }
+    let small: SmallArray<Int64, 4> = [1, 2]
+    print(small.map(x -> x + 1).length)
+    return 0
+}

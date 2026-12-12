@@ -1,7 +1,7 @@
 /// The linear `Stream<T>` combinators, written in Vyrn.
 ///
 /// Every combinator takes a `Stream` parameter, so it inherits the linearity
-/// rule: an abandoned `map(...)` result fails to compile for the same reason an
+/// rule: an abandoned `s.map(f)` result fails to compile for the same reason an
 /// abandoned `fromArray(...)` does. `map`, `filter` and `take` are lazy wrappers:
 /// a wrapper's cursor holds its source, its step pulls one element at a time, and
 /// its close releases the source, one release per stream down the chain. A cursor
@@ -83,56 +83,60 @@ export fn unfold<T>(seed: Int64, step: fn(Cursor) -> Option<T>) -> Stream<T> {
     return fromStep(c.slot, c.gen, run)
 }
 
-/// Applies `f` to every element the consumer asks for. `s` is consumed; the
-/// result is a new obligation.
-///
-/// The three wrappers repeat one shape by hand. A shared `wrap(s, step)` compiles
-/// and agrees on every engine, but it adds one indirect call per element per
-/// layer (`map` over `unfold` under `take`: +24%) and saves no lines.
-export fn map<T, U>(s: consume Stream<T>, f: fn(T) -> U) -> Stream<U> {
-    let c = newCursor(0, boxStream(s))
-    let run: fn(Int64, Int64, Bool) -> Option<U> = (slot, gen, closing) -> {
-        let cur = Cursor { slot: slot, gen: gen }
-        if closing {
-            let src: Stream<T> = unboxStream(takeCursor(cur))
-            close(src)
-            return None
-        }
-        let x: Option<T> = pullAt(srcOf(cur))
-        if let Some(v) = x {
-            return Some(f(v))
-        }
-        return None
-    }
-    return fromStep(c.slot, c.gen, run)
-}
-
-/// Keeps only the elements for which `pred` holds.
-///
-/// A predicate that admits one in k asks its source about kn times to yield n;
-/// over an endless source where nothing passes, it asks forever.
-export fn filter<T>(s: consume Stream<T>, pred: fn(T) -> Bool) -> Stream<T> {
-    let c = newCursor(0, boxStream(s))
-    let run: fn(Int64, Int64, Bool) -> Option<T> = (slot, gen, closing) -> {
-        let cur = Cursor { slot: slot, gen: gen }
-        if closing {
-            let src: Stream<T> = unboxStream(takeCursor(cur))
-            close(src)
-            return None
-        }
-        while true {
-            let x: Option<T> = pullAt(srcOf(cur))
-            if let Some(v) = x {
-                if pred(v) {
-                    return Some(v)
-                }
-            } else {
+// `map`, `filter` and `take` repeat one shape by hand. A shared `wrap(s, step)`
+// compiles and agrees on every engine, but it adds one indirect call per
+// element per layer (`map` over `unfold` under `take`: +24%) and saves no
+// lines.
+impl Mappable for Stream<_> {
+    /// Applies `f` to every element the consumer asks for. `self` is
+    /// consumed; the result is a new obligation.
+    fn map<A, B>(consume self: Stream<A>, f: fn(A) -> B) -> Stream<B> {
+        let c = newCursor(0, boxStream(self))
+        let run: fn(Int64, Int64, Bool) -> Option<B> = (slot, gen, closing) -> {
+            let cur = Cursor { slot: slot, gen: gen }
+            if closing {
+                let src: Stream<A> = unboxStream(takeCursor(cur))
+                close(src)
                 return None
             }
+            let x: Option<A> = pullAt(srcOf(cur))
+            if let Some(v) = x {
+                return Some(f(v))
+            }
+            return None
         }
-        return None
+        return fromStep(c.slot, c.gen, run)
     }
-    return fromStep(c.slot, c.gen, run)
+}
+
+impl Filterable for Stream<_> {
+    /// Keeps only the elements for which `keep` holds.
+    ///
+    /// A predicate that admits one in k asks its source about kn times to
+    /// yield n; over an endless source where nothing passes, it asks forever.
+    fn filter<A>(consume self: Stream<A>, keep: fn(A) -> Bool) -> Stream<A> {
+        let c = newCursor(0, boxStream(self))
+        let run: fn(Int64, Int64, Bool) -> Option<A> = (slot, gen, closing) -> {
+            let cur = Cursor { slot: slot, gen: gen }
+            if closing {
+                let src: Stream<A> = unboxStream(takeCursor(cur))
+                close(src)
+                return None
+            }
+            while true {
+                let x: Option<A> = pullAt(srcOf(cur))
+                if let Some(v) = x {
+                    if keep(v) {
+                        return Some(v)
+                    }
+                } else {
+                    return None
+                }
+            }
+            return None
+        }
+        return fromStep(c.slot, c.gen, run)
+    }
 }
 
 /// The first `n` elements (fewer if the stream is shorter; none if `n <= 0`).

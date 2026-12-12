@@ -15,3 +15,41 @@ impl<T, E> Fallible for Result<T, E> {
     intrinsic fn failure(self) -> E
     intrinsic fn fail(f: consume E) -> Result<T, E>
 }
+
+impl<E> Mappable for Result<_, E> {
+    /// `Ok(f(x))` for `Ok(x)`; an `Err` passes through.
+    fn map<A, B>(consume self: Result<A, E>, f: fn(A) -> B) -> Result<B, E> {
+        return match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<E> Zip for Result<_, E> {
+    /// `Ok(x)`.
+    fn wrap<A>(x: consume A) -> Result<A, E> {
+        return Ok(x)
+    }
+
+    /// `Ok(f(a, b))` where both are `Ok`, and otherwise the first `Err`.
+    fn zipWith<A, B, C>(consume self: Result<A, E>, other: consume Result<B, E>, f: fn(A, B) -> C) -> Result<C, E> {
+        return match self {
+            Ok(a) => match other {
+                Ok(b) => Ok(f(a, b)),
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<E> Chain for Result<_, E> {
+    /// `f(x)` for `Ok(x)`; an `Err` passes through.
+    fn andThen<A, B>(consume self: Result<A, E>, f: fn(A) -> Result<B, E>) -> Result<B, E> {
+        return match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
+        }
+    }
+}

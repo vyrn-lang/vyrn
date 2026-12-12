@@ -1078,8 +1078,7 @@ fn releasing_a_chain_closes_one_stream_per_link() {
     // traps and a missed one leaves the count short: 10 000 cycles, four closes each,
     // and `closed` counts the producer's own closing call.
     let src = format!(
-        "import {{ map }} from \"std/stream\" \
-             let mut cur = 0 \
+        "let mut cur = 0 \
              let mut closed = 0 \
              fn tick(sl: Int64, gn: Int64, cl: Bool) -> Option<Int64> {{ \
              if cl {{ closed = closed + 1 return None }} \
@@ -1087,7 +1086,7 @@ fn releasing_a_chain_closes_one_stream_per_link() {
              fn double(n: Int64) -> Int64 {{ return n * 2 }} \
              fn main() -> Int64 {{ let mut i = 0 \
                while i < 10000 {{ \
-                 let s = map(map(map(fromStep(0, 1, tick), double), double), double) \
+                 let s = fromStep(0, 1, tick).map(double).map(double).map(double) \
                  close(s) i = i + 1 }} \
                return closed }}"
     );
