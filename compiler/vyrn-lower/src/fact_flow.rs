@@ -171,7 +171,7 @@ impl<'a> Facts<'a> {
         // A program no link bound has the prelude's intrinsics, which state
         // no clause, so it reads none.
         let mut intrinsic: HashMap<String, Clauses> = (program.intrinsics.iter().flatten())
-            .filter_map(|f| Some((f.name.to_string(), stated(f)?)))
+            .filter_map(|f| stated(f).map(|c| (f.name.to_string(), c)))
             .collect();
         if orders.is_empty()
             && clauses.is_empty()
