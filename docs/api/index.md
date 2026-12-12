@@ -35,6 +35,7 @@
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
 - [std/jsonread](std/jsonread.md) — The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
+- [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.

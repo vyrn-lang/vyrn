@@ -179,6 +179,10 @@ fn check(
         let reached = crate::effects::reaches(program, world);
         diags.extend(floor::decide(p, Some(&reached)));
     }
+    // A theorem is proved over a program the rest accepts.
+    if diags.is_empty() {
+        diags.extend(crate::theorem::check(program));
+    }
     let linked = diags
         .iter()
         .find_map(|d| program.spellings.linked_in(&d.message));

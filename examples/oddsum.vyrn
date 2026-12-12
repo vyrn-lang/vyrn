@@ -1,0 +1,24 @@
+// The sum of the first n odd numbers is n squared (benchmark B1 of the
+// proofs design), proved over std/logic's Nat by induction, unfolding and
+// ring normalization. `vyrn check` refuses the file unless the logic kernel
+// accepts the proof; the theorem emits no code.
+
+import { Nat } from "std/logic"
+
+fn oddSum(n: Nat) -> Nat {
+    return match n {
+        Zero => 0,
+        Succ(k) => oddSum(k) + 2 * k + 1,
+    }
+}
+
+theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum, ih) ring,
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

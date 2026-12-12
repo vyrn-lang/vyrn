@@ -1213,6 +1213,10 @@ pub const RUNTIME_SPEC: &str = "std/runtime";
 /// widens it. [`runtime_fence`] is the check.
 pub const MEM_SPEC: &str = "std/mem";
 
+/// The logic's own types and definitions: a type it declares exists only in
+/// proofs ([`Program::logic_only`]).
+pub const LOGIC_SPEC: &str = "std/logic";
+
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
 /// reads, and `std/map`, a home that exports nothing. Listings for readers (`vyrn doc --std`, the site's
@@ -2076,6 +2080,8 @@ fn load_modules(
                     globals: Vec::new(),
                     tests: Vec::new(),
                     benches: Vec::new(),
+                    theorems: Vec::new(),
+                    logic: None,
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     log_sink: LogSink::Stderr,
@@ -2894,7 +2900,7 @@ impl Bodies {
             place(&mut program.functions, read);
             return Ok(false);
         }
-        if std_given(opts) {
+        if std_given(opts) && !logic_module(key, opts) {
             for (fi, names) in &self.given {
                 let names = GivenNames::new(self.names.clone(), names.clone());
                 program.functions[*fi].body = Body::Given(names);
@@ -6984,6 +6990,16 @@ fn link(
     let imported = (modules.iter()).any(|m| m.key != root_key && stem(&m.key));
     let option_key = imported.then(|| resolve_spec(option, root_key, opts).ok());
     let known_keys = [std_key(crate::order::SPEC), option_key.flatten()];
+    // std/logic's key, where a module of its file name is linked: the root's
+    // where the root is that file.
+    let logic_file = LOGIC_SPEC.rsplit('/').next().unwrap_or(LOGIC_SPEC);
+    let logic_stem = |k: &str| {
+        k.strip_suffix(".vyrn")
+            .is_some_and(|k| k.ends_with(logic_file))
+    };
+    let logic_key = (modules.iter().any(|m| logic_stem(&m.key)))
+        .then(|| std_key(LOGIC_SPEC))
+        .flatten();
     // Fold import aliases into the flat namespace first.
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
@@ -7118,9 +7134,11 @@ fn link(
                 (p_known || prelude(protocol)) && t_known && !p_here && !t_here
             };
             let num = protocol == crate::prelude::Role::Num.name() && prelude(protocol);
+            let from_nat = protocol == crate::prelude::Role::FromNat.name() && prelude(protocol);
             let rule = match away {
                 true => rule!(ImplAwayFromPackages, protocol, ty),
                 false if num && outside_std() => rule!(ImplOfNum, ty),
+                false if from_nat && outside_std() => rule!(ImplOfFromNat, ty),
                 false => continue,
             };
             let mut d = load_error(&m.key, root_key, imp.line, rule);
@@ -7634,6 +7652,7 @@ fn link(
     }
     let mut program = merged.expect("root module was loaded");
     program.type_decls.extend(extra_types);
+    program.logic = (logic_key.as_deref()).map(|k| (k != root_key).then(|| Name::from(k)));
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
     // Which modules can see a declaration of a surface builtin. The
@@ -8175,7 +8194,7 @@ fn parse_reached(
             // The emitter calls a runtime module's functions by name.
             let gift = (spelled.clone().filter(|_| giving))
                 .filter(|_| runtime_module(&m.key, opts).is_none());
-            let kept = spelled.filter(|_| std_given(opts));
+            let kept = spelled.filter(|_| std_given(opts) && !logic_module(&m.key, opts));
             if let Some(g) = gift.or(kept) {
                 for n in g.iter() {
                     reach(n, &mut waiting, &mut work);
@@ -8260,6 +8279,15 @@ fn parse_reached(
 }
 
 /// The runtime module ([`RT_MODULES`]) `key` is, if it is one.
+/// Whether the module keyed `key` is std/logic, whose bodies only the logic
+/// reads: a load parses each, never gives it. The file name decides before
+/// the specifier allocates.
+fn logic_module(key: &str, opts: &LoadOptions) -> bool {
+    let file = LOGIC_SPEC.rsplit('/').next().unwrap_or(LOGIC_SPEC);
+    key.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file))
+        && import_specifier("", key, opts.std_root.as_deref()) == LOGIC_SPEC
+}
+
 fn runtime_module(key: &str, opts: &LoadOptions) -> Option<&'static RtModule> {
     let spec = import_specifier("", key, opts.std_root.as_deref());
     RT_MODULES.iter().find(|rt| rt.spec == spec)

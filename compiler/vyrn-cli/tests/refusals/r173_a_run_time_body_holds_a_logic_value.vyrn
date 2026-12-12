@@ -1,0 +1,11 @@
+// A natural number of std/logic exists only in proofs.
+import { Nat } from "std/logic"
+
+fn two() -> Nat {
+    return 2
+}
+
+fn main() -> Int64 {
+    let n = two()
+    return 0
+}
