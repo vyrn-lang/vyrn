@@ -26,7 +26,8 @@
 # job. `test` and `test-full` now split it with nextest's `--partition`, two
 # shards a host and three on Windows, and `tests-summary` and
 # `tests-full-summary` report each host under the name branch protection
-# requires.
+# requires. The partition is by hash: `count:` put all five tests over 60 s
+# in one shard. `compiler/.config/nextest.toml` starts those five first.
 #
 #   step                          ubuntu  arm    windows  macos
 #   Rust cache (restore)              10    6        14      10
