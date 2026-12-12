@@ -478,7 +478,7 @@ fn growable() -> &'static Type {
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
-        Type::App(Head::Intrinsic(k), _) => k.is_container(),
+        Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         Type::Named(n) | Type::App(Head::Decl(n), _) => matches!(
@@ -2579,7 +2579,7 @@ impl<'a> Checker<'a> {
     ) -> Option<Type> {
         if let Some(k) = crate::types::type_key(ty) {
             if self.implements(Role::Owned.name(), &k) {
-                return Some(Type::Named(k.into_owned()));
+                return Some(ty.clone());
             }
         }
         // Only a declaration head can close a cycle. Key it by its full shape:

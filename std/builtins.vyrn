@@ -405,12 +405,6 @@ impl<T> Owned for Stream<T> {
 /// call's result hold none.
 impl<T> Scoped for Stream<T> {}
 
-/// A task's release is `std/task`'s `release`, which gives up the result and
-/// leaves the task running.
-impl<T> Owned for Task<T> {
-    intrinsic fn release(consume self)
-}
-
 /// A task has one owner, which joins or cancels it, so module state and a
 /// forked call's result hold none.
 impl<T> Scoped for Task<T> {}

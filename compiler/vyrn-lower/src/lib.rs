@@ -613,15 +613,6 @@ impl<'a, 'r> Walk<'a, 'r> {
         else {
             return;
         };
-        if let Some(f) = vyrn_frontend::declared::builtin_release(&ty) {
-            let target = self.functions.iter().find(|g| g.name == f);
-            let mut solved = HashMap::new();
-            if let Some(p) = target.and_then(|g| g.params.first()) {
-                vyrn_frontend::types::solve_param(&p.ty, &ty, &mut solved);
-            }
-            self.calls.push((f, solved));
-            return;
-        }
         self.member_instance(owned, 0, &ty);
     }
 

@@ -1589,7 +1589,6 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$payloadOf",
             "task$cancelBegin",
             "task$cancelEnd",
-            "task$release",
             "task$taskUnowned",
             "task$mainEnd",
             "task$exitDue",

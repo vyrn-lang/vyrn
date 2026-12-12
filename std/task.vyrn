@@ -23,12 +23,12 @@ intrinsic fn taskId<T>(t: Task<T>) -> Int64
 intrinsic fn taskTake<T>(t: consume Task<T>) -> T
 
 /// Frees the block of the task `t`, which ended, and its result when it
-/// returned.
-intrinsic fn taskFree<T>(t: consume Task<T>, returned: Bool)
+/// returned. It reads `t`: the release that reaches it ends the handle.
+intrinsic fn taskFree<T>(t: Task<T>, returned: Bool)
 
 /// Gives the block of the task `t`, which runs, to its root, which frees it
-/// when the task ends.
-intrinsic fn taskLeave<T>(t: consume Task<T>)
+/// when the task ends. It reads `t`, as `taskFree` does.
+intrinsic fn taskLeave<T>(t: Task<T>)
 
 /// Waits until the run queue delivers its operation `op`, which no host
 /// starts.
@@ -97,13 +97,25 @@ export fn joinOr<T>(t: consume Task<T>) -> Joined<T> {
 /// when it returned. Does not wait.
 export fn cancel<T>(t: consume Task<T>) {
     stop(taskId(t))
-    release(t)
+    drop t
 }
 
-/// The release of a handle: gives up the right to `t`'s result. A task that
-/// runs goes on without an owner, and its root frees its block when it ends; a
-/// task that ended is forgotten, with its result.
-fn release<T>(t: consume Task<T>) {
+/// A handle the scheduler gives for a forked call, whose result `join` takes.
+export intrinsic type Task<T>
+
+/// The release of a handle gives up the right to the task's result.
+impl<T> Owned for Task<T> {
+    fn release(consume self) {
+        leave(self)
+    }
+}
+
+/// Gives up the right to `t`'s result. A task that runs goes on without an
+/// owner, and its root frees its block when it ends; a task that ended is
+/// forgotten, with its result. It is a function of the module, not the body
+/// of the release, because a frame of `std/task` is the scheduler's and
+/// reaches no module state a `--workers` handler shares.
+fn leave<T>(t: Task<T>) {
     let id = taskId(t)
     let i = taskAt(id)
     if i < runs.length && runs[i].state == 2 {

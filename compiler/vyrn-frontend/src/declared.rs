@@ -375,9 +375,6 @@ impl Owned {
             // The stream lowering pushes its own release; answering here too
             // would release it twice.
             Type::App(Head::Intrinsic(Intrinsic::Stream), _) => None,
-            t @ Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
-                builtin_release(&t).map(|f| DropKind::Release(f, ty.clone()))
-            }
             Type::Int
             | Type::IntN { .. }
             | Type::Float
@@ -415,15 +412,6 @@ impl Owned {
         };
         kind
     }
-}
-
-/// Returns the runtime function a built-in `ty` is released by, as a declared
-/// `impl Owned` is released by its `release`. A task's handle is released by
-/// `std/task`'s `release`, which gives up the result and leaves the task running.
-pub fn builtin_release(ty: &Type) -> Option<String> {
-    ty.task_of()
-        .is_some()
-        .then(|| format!("{}release", crate::loader::TASK_PREFIX))
 }
 
 /// Returns the name of a type `ty` reaches from itself, if any. A structural

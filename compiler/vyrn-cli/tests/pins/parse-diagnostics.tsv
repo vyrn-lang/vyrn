@@ -1758,7 +1758,7 @@ std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arrays.vyrn	0	cbf29ce484222325	20	18	d99d1dcc5aa4c8ff
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	18	1d6c7e951edb42bc
+std/builtins.vyrn	0	cbf29ce484222325	20	19	d800789f680b3cb3
 std/cli.vyrn	0	cbf29ce484222325	20	18	a66a9485652fa284
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
@@ -1815,7 +1815,7 @@ std/sum.vyrn	0	cbf29ce484222325	20	18	af9a92c52f7a4cc4
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	377c7e2f4d10e538
 std/syntax.vyrn	0	cbf29ce484222325	20	15	774c67bd2ad6df9f
 std/syntaxreport.vyrn	0	cbf29ce484222325	20	17	4018ee156e99d01b
-std/task.vyrn	0	cbf29ce484222325	20	16	e004cb64fb5c905c
+std/task.vyrn	0	cbf29ce484222325	20	17	36fe64bab4325499
 std/text.vyrn	0	cbf29ce484222325	20	17	40f9314f409aa6e7
 std/tile.vyrn	0	cbf29ce484222325	20	14	f4007d623b9b364d
 std/time.vyrn	0	cbf29ce484222325	20	18	c9e9f1a200e912a3
