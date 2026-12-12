@@ -1589,7 +1589,6 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$payloadOf",
             "task$cancelBegin",
             "task$cancelEnd",
-            "task$release",
             "task$taskUnowned",
             "task$mainEnd",
             "task$exitDue",
@@ -2131,6 +2130,7 @@ fn load_modules(
                     benches: Vec::new(),
                     theorems: Vec::new(),
                     logic: None,
+                    run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     log_sink: LogSink::Stderr,
@@ -7235,6 +7235,10 @@ fn link(
         k.strip_suffix(".vyrn")
             .is_some_and(|k| k.ends_with(logic_file))
     };
+    let queue = |k: &str| runtime_module(k, opts).is_some_and(|rt| rt.spec == TASK_SPEC);
+    let run_queue = (modules.iter())
+        .find(|m| m.key != root_key && queue(&m.key))
+        .map(|m| Name::from(m.key.as_str()));
     let logic_key = (modules.iter().any(|m| logic_stem(&m.key)))
         .then(|| std_key(LOGIC_SPEC))
         .flatten();
@@ -7903,6 +7907,7 @@ fn link(
     let mut program = merged.expect("root module was loaded");
     program.type_decls.extend(extra_types);
     program.logic = (logic_key.as_deref()).map(|k| (k != root_key).then(|| Name::from(k)));
+    program.run_queue = run_queue;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
     // Which modules can see a declaration of a surface builtin. The

@@ -565,6 +565,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
+    /// The module of the run queue, `std/task`, where the link holds it, as a
+    /// declaration's `module` spells it. Its module state is each instance's
+    /// scheduler, which no `--workers` handler shares.
+    pub run_queue: Option<Name>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,
@@ -2118,12 +2122,13 @@ impl Intrinsic {
         }
     }
 
-    /// Whether the constructor holds elements a constructor protocol maps:
-    /// a growable or small array, a `Map` or a `Stream`. An inline array
-    /// implements none, as it has no `Array` method.
-    pub fn is_container(self) -> bool {
+    /// Whether a value of the constructor carries the name its impls are
+    /// keyed by ([`crate::types::type_key`]): a growable or small array, a
+    /// `Map`, a `Stream` or a `Task`. An inline array keys none, as it has no
+    /// `Array` method.
+    pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | SmallArray | Map | Stream)
+        matches!(self, Array | SmallArray | Map | Stream | Task)
     }
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.

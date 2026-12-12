@@ -478,7 +478,7 @@ fn growable() -> &'static Type {
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
-        Type::App(Head::Intrinsic(k), _) => k.is_container(),
+        Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         Type::Named(n) | Type::App(Head::Decl(n), _) => matches!(
@@ -2583,7 +2583,7 @@ impl<'a> Checker<'a> {
     ) -> Option<Type> {
         if let Some(k) = crate::types::type_key(ty) {
             if self.implements(Role::Owned.name(), &k) {
-                return Some(Type::Named(k.into_owned()));
+                return Some(ty.clone());
             }
         }
         // Only a declaration head can close a cycle. Key it by its full shape:
@@ -2621,19 +2621,6 @@ impl<'a> Checker<'a> {
 
     fn reaches(&self, ty: &Type, at: &dyn Fn(&Type) -> Reach) -> bool {
         crate::types::reaches(ty, self, at)
-    }
-
-    /// Whether `ty` contains a `Stream<T>` anywhere, through named types and
-    /// type arguments.
-    fn contains_stream(&self, ty: &Type) -> bool {
-        self.reaches(ty, &|t| match t {
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::Yes,
-            // A `fn` type stores no stream: its parameters and return are
-            // legal stream positions (`std/http`'s `Feed`).
-            Type::Fn(_, _) => Reach::No,
-            // A `lazy T` stores a T.
-            _ => Reach::Parts,
-        })
     }
 
     /// Refuses a `fork` of `name` that answers `ret` where no task can start: through a
@@ -2900,15 +2887,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Refuses a `Stream` in a record field or enum payload, which
-    /// [`Self::ensure_type_exists`] sees at root position.
-    fn ensure_no_stream(&self, ty: &Type, line: usize, where_: &str) -> Result<(), Diagnostic> {
-        if self.contains_stream(ty) {
-            return Err(cerr!(line, StreamStored, ty, where_));
-        }
-        Ok(())
-    }
-
     /// Whether `ty` names `Code`, `Name` or a prelude record that holds one,
     /// directly or through another prelude record. `fuel` is the prelude's
     /// type count: a longer descent repeats a record.
@@ -2925,11 +2903,6 @@ impl<'a> Checker<'a> {
     }
 
     fn ensure_type_exists(&self, ty: &Type, line: usize) -> Result<(), Diagnostic> {
-        // A stream's lifetime is a scope: legal only at the root of
-        // a binding, parameter or return type, where movecheck can see it.
-        if crate::types::resolved(ty, self).stream_of().is_none() && self.contains_stream(ty) {
-            return Err(cerr!(line, TypeHoldsStream, ty));
-        }
         match ty {
             // `Code` and `Token` are builtin and generation-only, so no backend
             // sees them. A user declaration of the name wins.
@@ -3447,7 +3420,6 @@ impl<'a> Checker<'a> {
                         record = t.name
                     ));
                 }
-                self.ensure_no_stream(&f.ty, t.line, "a record field")?;
                 // A prelude record (line 0) may hold a generation-only type,
                 // `TypeArgNode.code` or `TypeInfo.annotations`: only generation
                 // makes or reads one.
@@ -3473,7 +3445,6 @@ impl<'a> Checker<'a> {
             }
             for v in vs {
                 for p in &v.payload {
-                    self.ensure_no_stream(p, t.line, "an enum payload")?;
                     self.ensure_type_exists(p, t.line)?;
                 }
             }
@@ -8831,11 +8802,20 @@ fn check_comptime_purity<'a>(
             }
             let Fenced { impure, calls } = &facts[cur];
             if let Some(reason) = impure.clone() {
-                let spelled = path.iter().map(|n| program.spellings.written(n));
+                // Each hop is named as a declaration is (`Q.describe`).
+                let chain = |tick: &str| {
+                    let sep = |i| match i {
+                        0 => tick.to_string(),
+                        _ => format!("{tick} -> {tick}"),
+                    };
+                    let hops = path.iter().enumerate();
+                    let parts =
+                        hops.flat_map(|(i, n)| [Hole::Text(sep(i)), Hole::Decl(n.to_string())]);
+                    Hole::Parts(parts.chain([Hole::Text(tick.to_string())]).collect())
+                };
                 let msg = match pred {
                     Some(t) => {
-                        let chain = spelled.map(|n| format!("`{n}`")).collect::<Vec<_>>();
-                        let (name, chain) = (DeclName(&t.name), chain.join(" -> "));
+                        let (name, chain) = (DeclName(&t.name), chain("`"));
                         cerr!(t.line, PredicateImpure, name, chain, reason)
                             .in_file(t.module.clone())
                     }
@@ -8844,8 +8824,7 @@ fn check_comptime_purity<'a>(
                         on_name(msg, g.col).in_file(g.module.clone())
                     }
                     None => {
-                        let chain = spelled.collect::<Vec<_>>().join(" -> ");
-                        let (name, cur) = (DeclName(&g.name), DeclName(cur));
+                        let (name, cur, chain) = (DeclName(&g.name), DeclName(cur), chain(""));
                         let msg = cerr!(g.line, GenImpureVia, name, cur, chain, reason);
                         on_name(msg, g.col).in_file(g.module.clone())
                     }

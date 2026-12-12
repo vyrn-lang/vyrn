@@ -10111,7 +10111,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // written, the way the checker typed it, for the judgment alone. It
     // places no row and is never emitted.
     let written = own.proto.as_written();
-    for inst in crate::as_written(program, own) {
+    for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
                 typed(program, own, &mut r, &top, &inst.func.module, true);
@@ -10189,7 +10189,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // lowered again below. The instances it holds had their callees followed.
     let mut had: HashSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
     as_declared(program, own, &w.fns, &mut names, &mut added);
-    let placed: Vec<Release> = added.values().flatten().cloned().collect();
+    let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
     let mut dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
@@ -10718,9 +10718,24 @@ fn discharged(l: &Linear, sp: &Speech) -> String {
     )
 }
 
-/// The rows `augment` places, by owner, each owner's in placement order. No
-/// reader depends on the order of owners.
-type Added = HashMap<FnId, Vec<Release>>;
+/// The rows `augment` places, by owner, owners and each owner's rows in
+/// placement order. A hash map's order differs between runs, and the worklist
+/// reads the rows in this order (`crate::dispatches_new`).
+type Added = Vec<(FnId, Vec<Release>)>;
+
+/// The rows of `owner` in `added`, a new entry where it has none. The search
+/// starts at the end: `augment` places a body's frames together, and only the
+/// instances of one generic function share an owner.
+fn rows_of(added: &mut Added, owner: FnId) -> &mut Vec<Release> {
+    let at = match added.iter().rposition(|(f, _)| *f == owner) {
+        Some(at) => at,
+        None => {
+            added.push((owner, Vec::new()));
+            added.len() - 1
+        }
+    };
+    &mut added[at].1
+}
 
 /// Restates each declared-release row of a generic function at the type its
 /// binding is written with. The placer reads an instance's body, and a row
@@ -10740,8 +10755,12 @@ fn as_declared(
         return;
     }
     let written = own.proto.as_written();
-    for inst in crate::as_written(program, own) {
-        let Some(rows) = added.get_mut(&inst.func_id).filter(|rows| owes(rows)) else {
+    let owing = crate::as_written(program, own, |id, _| {
+        added.iter().any(|(f, rows)| *f == id && owes(rows))
+    });
+    for inst in owing {
+        let rows = added.iter_mut().find(|(f, _)| *f == inst.func_id);
+        let Some((_, rows)) = rows.filter(|(_, rows)| owes(rows)) else {
             continue;
         };
         let Ok(top) = build_in(program, &inst, own, &written, fns, names) else {
@@ -10939,7 +10958,7 @@ fn place_frames(
                 touched.insert(owner);
                 continue;
             }
-            let added = added.entry(owner).or_default();
+            let added = rows_of(added, owner);
             if added
                 .iter()
                 .any(|r| r.exit == m.exit && r.site == m.site && r.binding == binding)

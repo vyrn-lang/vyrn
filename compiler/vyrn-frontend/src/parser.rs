@@ -763,6 +763,7 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         logic: None,
+        run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
