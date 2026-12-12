@@ -1427,16 +1427,18 @@ pub(crate) fn by_name(program: &Program) -> HashMap<&str, (FnId, &Function)> {
         .collect()
 }
 
-/// Every generic function but a logic one, as one instance whose type parameters stand for
-/// themselves, as the checker typed it. The typed judgment reads these; no
-/// emitter does.
+/// Every generic function but a logic one that `keep` admits, as one instance whose type
+/// parameters stand for themselves, as the checker typed it. The typed judgment reads these;
+/// no emitter does. Each instance walks its body, so a caller that reads a few passes `keep`.
 pub fn as_written<'a>(
     program: &'a Program,
     ownership: &vyrn_frontend::own::Ownership,
+    keep: impl Fn(FnId, &Function) -> bool,
 ) -> Vec<Instance<'a>> {
     let recorded = &ownership.record;
     (program.functions.iter().enumerate())
         .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
+        .filter(|(i, f)| keep(FnId::nth(*i), f))
         .map(|(i, func)| {
             let func_id = FnId::nth(i);
             let type_args: Vec<Bound> = func.type_params.iter().map(|tp| tp.bound()).collect();

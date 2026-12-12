@@ -10111,7 +10111,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // written, the way the checker typed it, for the judgment alone. It
     // places no row and is never emitted.
     let written = own.proto.as_written();
-    for inst in crate::as_written(program, own) {
+    for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
                 typed(program, own, &mut r, &top, &inst.func.module, true);
@@ -10740,7 +10740,8 @@ fn as_declared(
         return;
     }
     let written = own.proto.as_written();
-    for inst in crate::as_written(program, own) {
+    let owing = crate::as_written(program, own, |id, _| added.get(&id).is_some_and(owes));
+    for inst in owing {
         let Some(rows) = added.get_mut(&inst.func_id).filter(|rows| owes(rows)) else {
             continue;
         };

@@ -936,10 +936,7 @@ pub(crate) fn judge_built<R>(
     };
     if program.functions.iter().any(generic_release) {
         let written = own.proto.as_written();
-        for inst in crate::as_written(program, own) {
-            if !generic_release(inst.func) {
-                continue;
-            }
+        for inst in crate::as_written(program, own, |_, f| generic_release(f)) {
             let built =
                 crate::core::build_in(program, &inst, own, &written, fns, &mut Default::default());
             if let Ok(mut b) = built {
