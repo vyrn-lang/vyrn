@@ -1,0 +1,53 @@
+// A logic function may bind and branch: `let` names a value, `if` is the
+// logic's `ite` on the condition's decision, and `cases` on the condition
+// splits a proof the same way, each arm holding the condition or its negation.
+
+import { Nat } from "std/logic"
+
+fn max(a: Nat, b: Nat) -> Nat {
+    if a <= b {
+        return b
+    }
+    return a
+}
+
+theorem maxLeft(a: Nat, b: Nat) where max(a, b) >= a {
+    simp(max)
+    cases a <= b {
+        true, h => omega,
+        false, h => omega,
+    }
+}
+
+theorem maxRight(a: Nat, b: Nat) where max(a, b) >= b {
+    simp(max)
+    cases a <= b {
+        true, h => omega,
+        false, h => omega,
+    }
+}
+
+fn pick(b: Bool, x: Nat, y: Nat) -> Nat {
+    return if b { x } else { y }
+}
+
+theorem pickSame(b: Bool, x: Nat) where pick(b, x, x) == x {
+    cases b {
+        true => simp(pick),
+        false => simp(pick),
+    }
+}
+
+fn double(a: Nat) -> Nat {
+    let d = a + a
+    return d
+}
+
+theorem doubleIsTwice(a: Nat) where double(a) == 2 * a {
+    simp(double)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

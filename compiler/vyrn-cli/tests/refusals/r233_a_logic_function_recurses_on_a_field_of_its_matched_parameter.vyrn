@@ -1,0 +1,21 @@
+// A recursive call on a field of an inner `match` is no structural recursion
+// on the parameter the outer `match` reads.
+import { Nat } from "std/logic"
+
+fn swap(a: Nat, b: Nat) -> Nat {
+    return match a {
+        Zero => 0,
+        Succ(n) => match b {
+            Zero => 0,
+            Succ(m) => swap(a, m),
+        },
+    }
+}
+
+theorem wrong(a: Nat) where swap(a, a) == 0 {
+    simp(swap)
+}
+
+fn main() -> Int64 {
+    return 0
+}
