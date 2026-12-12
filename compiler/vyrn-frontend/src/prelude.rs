@@ -105,11 +105,13 @@ pub struct Member {
     line: usize,
 }
 
-/// A type a prelude signature spells: one with no name in it, a type
-/// parameter or an associated type, a constructor parameter applied
-/// (`Self<A>`), a function type, the implementer or an array.
+/// A type a prelude signature spells: one with no name in it, a declared
+/// type by its name, a type parameter or an associated type, a constructor
+/// parameter applied (`Self<A>`), a function type, the implementer or an
+/// array.
 enum Ty {
     Of(Type),
+    Named(&'static str),
     Param(&'static str),
     App {
         head: &'static str,
@@ -129,6 +131,7 @@ impl Ty {
     fn ty(&self) -> Type {
         match self {
             Ty::Of(t) => t.clone(),
+            Ty::Named(n) => Type::Named(n.to_string()),
             Ty::Param(n) => Type::Param(n.to_string()),
             Ty::App { head, args } => Type::App(
                 Head::Param(head.to_string()),
@@ -314,16 +317,18 @@ pub enum Role {
     Eq,
     Ord,
     Num,
-    Concat,
+    Add,
+    Mul,
     FromString,
     Bytes,
+    FromNat,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, an operator, a literal. `MustUse`, `Scoped` and `Num` have no
 /// members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 13] = [
+const UNSPELLED: [Role; 15] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -335,8 +340,10 @@ const UNSPELLED: [Role; 13] = [
     Role::Length,
     Role::Eq,
     Role::Ord,
-    Role::Concat,
+    Role::Add,
+    Role::Mul,
     Role::FromString,
+    Role::FromNat,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`].
@@ -358,7 +365,8 @@ pub fn grants(held: &str, wanted: &str) -> bool {
 pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
-        Add => (Role::Concat, false, false),
+        Add => (Role::Add, false, false),
+        Mul => (Role::Mul, false, false),
         Eq => (Role::Eq, false, false),
         NotEq => (Role::Eq, false, true),
         Lt => (Role::Ord, false, false),
@@ -2379,7 +2387,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_twenty_three_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_four_types_twenty_five_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2432,9 +2440,11 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Eq",
                 "Ord",
                 "Num",
-                "Concat",
+                "Add",
+                "Mul",
                 "FromString",
                 "Bytes",
+                "FromNat",
                 "Mappable",
                 "Filterable",
                 "Foldable",
@@ -2467,6 +2477,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             match t {
                 Type::Param(n) => format!("Ty::Param({n:?})"),
                 Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
+                Type::Named(n) => format!("Ty::Named({n:?})"),
                 Type::App(Head::Param(h), args) => {
                     let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
                     format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
@@ -2550,7 +2561,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Num, Concat, FromString, Bytes,
+            Length, Eq, Ord, Num, Add, Mul, FromString, Bytes, FromNat,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

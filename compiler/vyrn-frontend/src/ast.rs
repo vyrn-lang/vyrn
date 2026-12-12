@@ -558,6 +558,13 @@ pub struct Program {
     /// Kept out of `functions`, like [`Program::tests`]. `vyrn bench` lowers
     /// them to functions and a synthesized harness `main`.
     pub benches: Vec<NamedBlock>,
+    /// The root module's theorems, kept out of `functions`: a theorem emits
+    /// no code.
+    pub theorems: Vec<Theorem>,
+    /// The module of std/logic where the link holds it, as a declaration's
+    /// `module` spells it: `Some(None)` where it is the root. A type it
+    /// declares exists only in proofs ([`Program::logic_only`]).
+    pub logic: Option<Option<Name>>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,
@@ -640,6 +647,44 @@ pub struct NamedBlock {
     pub body: Block,
     pub doc: Option<String>,
     pub line: usize,
+}
+
+/// `theorem name<T>(params) where claim { tactics }`: a statement over the
+/// parameters, proved in the logic by its tactics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theorem {
+    pub name: Name,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    pub claim: Expr,
+    pub tactics: Vec<Tactic>,
+    pub doc: Option<String>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// One tactic of a theorem; each names the logic's step of the same name
+/// (`vyrn_prove::Tactic`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tactic {
+    Intro(Vec<String>),
+    Exact(Expr),
+    Apply(Expr),
+    Rw(Vec<Expr>),
+    Simp(Vec<Expr>),
+    Ring,
+    Rfl,
+    Induction(String, Vec<TacticArm>),
+    Cases(String, Vec<TacticArm>),
+}
+
+/// `Ctor(fields), hyps => tactics`: one constructor's arm of `induction` or
+/// `cases`, its fields' names and then its induction hypotheses'.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TacticArm {
+    pub ctor: String,
+    pub names: Vec<String>,
+    pub tactics: Vec<Tactic>,
 }
 
 /// A logging destination.
@@ -3258,6 +3303,38 @@ impl Program {
         (self.protocols.iter().enumerate())
             .map(|(i, p)| (i as u32, p))
             .chain(prelude)
+    }
+
+    /// Whether a declaration of `module` is std/logic's, so exists only in
+    /// proofs.
+    pub fn logic_only(&self, module: &Option<Name>) -> bool {
+        self.logic.as_ref() == Some(module)
+    }
+
+    /// The name of the std/logic type `ty` holds, if any: a value of it exists
+    /// only in proofs.
+    pub fn logic_type(&self, ty: &Type) -> Option<String> {
+        self.logic.as_ref()?;
+        let mut found = None;
+        crate::types::walk_type(ty, &mut |t| {
+            if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
+                let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
+                if self.type_decls.iter().any(logic) {
+                    found = Some(k.clone());
+                }
+            }
+        });
+        found
+    }
+
+    /// Whether `f` is a logic function: std/logic's, or one whose signature
+    /// holds a type of it. Only the logic reads its body.
+    pub fn is_logic(&self, f: &Function) -> bool {
+        self.logic.is_some()
+            && (self.logic_only(&f.module)
+                || std::iter::once(&f.ret)
+                    .chain(f.params.iter().map(|p| &p.ty))
+                    .any(|t| self.logic_type(t).is_some()))
     }
 
     /// The `intrinsic fn` declarations a call resolves to: the ones the link

@@ -1,0 +1,20 @@
+// n * n is no sum of odd numbers plus one: no tactic closes the base case.
+import { Nat } from "std/logic"
+
+fn oddSum(n: Nat) -> Nat {
+    return match n {
+        Zero => 0,
+        Succ(k) => oddSum(k) + 2 * k + 1,
+    }
+}
+
+theorem wrong(n: Nat) where oddSum(n) == n * n + 1 {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum, ih) ring,
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}
