@@ -29,6 +29,11 @@
 # requires. `count:` put every test over 60 s in one shard, and hash puts at
 # most three in any of four. `compiler/.config/nextest.toml` starts those
 # tests first, so none starts late and holds its shard open alone.
+# Run 48994352690 measured it: a shard job took 6.5 to 12.9 min on ubuntu,
+# 7.1 to 10.2 on arm and 6.9 to 11.7 on Windows. The long shard of each host
+# holds `lowered`'s corpus gate, one serial test of 346 to 544 s, which no
+# partition splits. The next lever is that test, or runners: the full tier
+# waited up to 12 min for runners the other branches' runs held.
 #
 #   step                          ubuntu  arm    windows  macos
 #   Rust cache (restore)              10    6        14      10
