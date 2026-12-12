@@ -340,7 +340,8 @@ pub enum Opaque {
     /// The result of a call that traps (`panic`). Only a row after the
     /// `St::Trap` reads it, and no finished body holds one (`vyrn_lower::core::cut`).
     Trapped,
-    /// The value a `?` stores where its ok arm binds nothing.
+    /// The `Unit` a `?` binds nothing for: the success its ok arm stores, or
+    /// the failure its failing arm returns.
     Unbound,
 }
 
