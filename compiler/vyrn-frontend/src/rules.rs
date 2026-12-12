@@ -385,14 +385,6 @@ rules! {
     InterpolationFailsPredicate { witness, name, pred }
         "\"{witness}\" (a possible value of this interpolation) \
         does not satisfy `{name}` (predicate `where {pred}` is false)";
-    StreamStored { ty, where_ }
-        "`{ty}` may not be {where_}: a stream's lifetime is a scope, \
-        so it may be a binding, a parameter, or a return type, and nothing may \
-        store it";
-    TypeHoldsStream { ty }
-        "`{ty}` holds a `Stream`, but a stream's lifetime is a scope: \
-        it may be a binding, a parameter, or a return type, and nothing may \
-        store it";
     GenOnlyType { name } "the `{name}` type is only available during generation";
     SelfNotType {}
         "`Self` names the implementing type only in a protocol's members";

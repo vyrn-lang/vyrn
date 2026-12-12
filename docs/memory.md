@@ -231,7 +231,7 @@ leaves with the record's release, and `drop` may release such a record. A path t
 a must-use value, or disposes of it twice, is refused.
 
 A `Task<T>` is an owned value with a release and no obligation. Its release,
-`std/task`'s `release`, gives up the right to the result and leaves the task
+the member of `std/task`'s `impl Owned for Task<T>`, gives up the right to the result and leaves the task
 running; the task's root frees the task's block when it ends. `drop`, a
 store, `clear`, a cancellation edge and the release of a holder place it as
 any release.

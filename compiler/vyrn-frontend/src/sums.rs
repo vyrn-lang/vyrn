@@ -8,7 +8,7 @@
 //! declaration. The compiler reads [`table::SUMS`], which a test writes from
 //! the two files, because parsing them would cost every compile.
 
-use crate::ast::{EnumVariant, Expr, Type, TypeDecl, TypeParam};
+use crate::ast::{EnumVariant, Expr, Kind, Type, TypeDecl, TypeParam};
 use std::sync::OnceLock;
 
 mod table;
@@ -90,12 +90,27 @@ impl Sum {
     }
 
     /// Whether `t` states this sum's own declaration: its name, parameters and
-    /// enum body.
+    /// enum body. It allocates nothing, because a caller asks it of the
+    /// declarations of a hash map in the map's order until one answers, and
+    /// that order differs between runs.
     pub fn declares(&self, t: &TypeDecl) -> bool {
+        let param = |tp: &TypeParam, p: &str| {
+            let TypeParam {
+                name,
+                kind,
+                default,
+                refined,
+            } = tp;
+            name == p && *kind == Kind::Type && default.is_none() && refined.is_none()
+        };
+        let payload = |ty: &Type, &p: &usize| matches!(ty, Type::Param(n) if n == self.params[p]);
         t.is_enum
             && t.name == self.name
-            && (t.type_params.iter().cloned()).eq(self.params.iter().map(|p| TypeParam::ty(*p)))
-            && t.base == self.of(self.params.iter().map(|p| Type::Param(p.to_string())))
+            && t.type_params.len() == self.params.len()
+            && (t.type_params.iter().zip(self.params)).all(|(tp, p)| param(tp, p))
+            && matches!(&t.base, Type::Enum(vs) if self.is(vs)
+                && (vs.iter().zip(&self.variants))
+                    .all(|(v, (_, slots))| v.payload.iter().zip(*slots).all(|(t, p)| payload(t, p))))
     }
 
     /// The declaration as the home's file states it, with its doc, parsed on
