@@ -18,7 +18,7 @@ pub(crate) struct Tc<'a> {
     /// The universe parameters in scope.
     params: Vec<Name>,
     /// The type of each local, by `FVar` index.
-    lctx: Vec<ExprId>,
+    pub(crate) lctx: Vec<ExprId>,
     infer_cache: FxMap<(ExprId, bool), ExprId>,
     whnf_cache: FxMap<ExprId, ExprId>,
     core_cache: FxMap<ExprId, ExprId>,

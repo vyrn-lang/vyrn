@@ -23,6 +23,7 @@ mod pipeline;
 pub mod provenance;
 pub mod rules;
 pub mod stdrows;
+mod theorem;
 pub mod typed;
 pub mod verdict;
 mod world;
@@ -459,7 +460,21 @@ pub(crate) fn lowered<'a>(
 type Chain = Vec<HashMap<String, Bound>>;
 
 fn apply(ty: &Type, chain: &Chain) -> Type {
-    chain.iter().fold(ty.clone(), |t, s| substitute(&t, s))
+    // A substitution rewrites a parameter it binds and resolves an `Elem`, so
+    // a type with no `Elem` passes an empty one unchanged, and a type with
+    // neither passes every one.
+    let moves = |t: &Type, s: &HashMap<String, Bound>| {
+        let mut elem = false;
+        vyrn_frontend::types::walk_type(t, &mut |x| elem |= matches!(x, Type::Elem(_)));
+        elem || !s.is_empty() && vyrn_frontend::types::mentions_param(t)
+    };
+    let mut t = Cow::Borrowed(ty);
+    for s in chain {
+        if moves(&t, s) {
+            t = Cow::Owned(substitute(&t, s));
+        }
+    }
+    t.into_owned()
 }
 
 /// [`apply`] over a type argument.
@@ -840,7 +855,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
     }
 
     fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
-        // An operator on a user type calls its `Eq`, `Ord` or `Concat`
+        // An operator on a user type calls its `Eq`, `Ord`, `Add` or `Mul`
         // member, `x.length` its `Length` member, and a string literal of a
         // user type its `FromString` member: no written call records them.
         let member = match e {
@@ -1112,10 +1127,11 @@ fn build<'a>(
     let decls = ownership.proto.types();
 
     // The roots are every non-generic function with a body, given or
-    // written. An `extern` has none.
+    // written. An `extern` has none, and only the logic reads a logic
+    // function's ([`Program::is_logic`]).
     let mut queue: VecDeque<(FnId, &Function, Vec<Bound>)> = (program.functions.iter())
         .enumerate()
-        .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern)
+        .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
     let mut seen: Vec<(vyrn_frontend::ast::Name, String)> = queue
@@ -1595,7 +1611,7 @@ fn follow<'a>(
                 .collect::<Vec<_>>()
                 .join(","),
         );
-        if seen.contains(&key) {
+        if seen.contains(&key) || program.is_logic(target) {
             continue;
         }
         seen.push(key);

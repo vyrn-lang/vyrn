@@ -321,11 +321,30 @@ fn main() -> Int64 {
 ",
     );
     out.push(("blocks of copies", s));
+
+    // Many calls of a built-in generic method: `n` on a local, and `n` on the
+    // parameter of a generic function.
+    let calls = |recv: &str| format!("    {recv}.clear()\n").repeat(n);
+    let s = format!(
+        "fn g<T>(xs: consume Array<T>) -> Int64 {{
+    let mut v = xs
+{}    return v.length
+}}
+fn main() -> Int64 {{
+    let mut w: Array<UInt8> = []
+{}    let e: Array<Int64> = []
+    return w.length + g(e)
+}}
+",
+        calls("v"),
+        calls("w")
+    );
+    out.push(("many method calls", s));
     out
 }
 
 #[test]
-#[ignore = "builds twenty-two generated programs on one thread; named in the gate list"]
+#[ignore = "builds twenty-four generated programs on one thread; named in the gate list"]
 fn no_phase_allocates_faster_than_its_input() {
     let dir = scratch("scaling");
     let cache = scratch("scaling-gen");

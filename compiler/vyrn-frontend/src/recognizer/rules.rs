@@ -180,6 +180,12 @@ impl Recognizer<'_> {
                     && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?)))
                 || { me.back(p0); false }
             })
+            || ({
+                let p0 = me.save();
+                (me.word("theorem")
+                    && (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?)))
+                || { me.back(p0); false }
+            })
             || me._contract_head()?
             || me.eat(&Tok::At);
         Ok(hit)
@@ -402,6 +408,7 @@ impl Recognizer<'_> {
             || me._intrinsic_type()?
             || me._test()?
             || me._bench()?
+            || me._theorem()?
             || me._logging()?
             || ({ me.skip((me.here().0, me.here().1), |me| rule!(TopLevelExpected, found = me.found())); true });
         Ok(hit)
@@ -1040,6 +1047,128 @@ impl Recognizer<'_> {
                 && (me.word("bench") || (me.committed(p0) && me.expected("\"bench\"")?))
                 && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?))
                 && (me._test_body()? || (me.committed(p0) && me.expected("LBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _theorem(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "theorem") && matches!(me.ahead(1), Tok::Ident(_)))
+                && (me.word("theorem") || (me.committed(p0) && me.expected("\"theorem\"")?))
+                && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = me._type_binder()?; true })
+                && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
+                && (me.eat(&Tok::Where) || (me.committed(p0) && me.expected("Where")?))
+                && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && (me._tactics()? || (me.committed(p0) && me.expected("LBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _tactics(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::LBrace)
+                && (({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _tac_item(&mut self) -> R {
+        let me = self;
+        let hit = me.eat(&Tok::Semi)
+            || me._tactic()?;
+        Ok(hit)
+    }
+
+    fn _tactic(&mut self) -> R {
+        let me = self;
+        let hit = ({
+                let p0 = me.save();
+                (me.word("intro")
+                    && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
+                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                ((
+                    me.word("exact")
+                    || me.word("apply")
+                )
+                    && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                (me.word("rw")
+                    && (me._lemmas()? || (me.committed(p0) && me.expected("LParen")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                (me.word("simp")
+                    && ({ let _ = me._lemmas()?; true }))
+                || { me.back(p0); false }
+            })
+            || me.word("ring")
+            || me.word("rfl")
+            || ({
+                let p0 = me.save();
+                ((
+                    me.word("induction")
+                    || me.word("cases")
+                )
+                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
+                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._tac_arm()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
+                || { me.back(p0); false }
+            })
+            || me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?;
+        Ok(hit)
+    }
+
+    fn _lemmas(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::LParen)
+                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._expr()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _tac_arm(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me._ident()?
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::LParen)
+                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+                || { me.back(p0); false }
+            }); true })
+                && ({ loop { let p = me.cur; if !({
+                let p0 = me.save();
+                (me.eat(&Tok::Comma)
+                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }) || me.cur == p { break; } } true })
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (({ loop { if (matches!(me.peek(), Tok::Comma) || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
             || { me.back(p0); false }
         });
         Ok(hit)
