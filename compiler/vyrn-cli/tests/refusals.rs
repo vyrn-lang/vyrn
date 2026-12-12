@@ -3126,6 +3126,22 @@ fn unimported_bounds_are_refused_in_the_order_they_are_written() {
     }
 }
 
+/// A type's own functions live in its module even where another module
+/// declares a type of the same name.
+#[test]
+fn an_impl_beside_its_type_is_accepted_when_another_module_shares_the_name() {
+    let lib = "export type Cfg = { n: Int64 }\n\
+               impl Cfg {\n    fn make() -> Cfg {\n        return Cfg { n: 2 }\n    }\n}\n\
+               export fn open() -> Int64 { return Cfg.make().n }\n";
+    let main = "import { open } from \"./lib\"\n\
+                type Cfg = { m: Int64 }\n\
+                fn main() -> Int64 { return open() + Cfg { m: 1 }.m }\n";
+    for _ in 0..3 {
+        let files = [("lib.vyrn", lib), ("main.vyrn", main)];
+        assert_eq!(check_modules("type-home", &files), (true, String::new()));
+    }
+}
+
 /// What `vyrn check` says of `src`, saved as `file` beside a `lib.vyrn` whose
 /// `helper` is `export to` the path `to`, and a `g.vyrn` whose `make` writes a
 /// module that imports `helper`: success, and standard error.

@@ -704,7 +704,11 @@ fn check_accum_inner(
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
             continue;
         };
-        let decl = (types.values()).find(|(_, d)| program.spellings.written(&d.name) == ty);
+        // Two modules may each declare a type written `ty`: the function's own
+        // module's wins, then the first declared, never the hash map's order.
+        let decl = (types.values())
+            .filter(|(_, d)| program.spellings.written(&d.name) == ty)
+            .min_by_key(|(id, d)| (d.module != f.module, id.index));
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
         let home = match decl {
             Some((_, d)) => d.module.as_ref().map(Name::to_string),
