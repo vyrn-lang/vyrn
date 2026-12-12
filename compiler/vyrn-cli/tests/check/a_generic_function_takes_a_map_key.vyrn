@@ -1,0 +1,12 @@
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn sizeAt<K: Hashable, V>(rows: Map<K, V>, k: Key<rows>) -> Int64 {
+    return rows.length
+}
+
+fn main() -> Int64 {
+    let mut rows: Map<Int64, String> = [:]
+    let k = 3
+    rows[k] = "x"
+    return sizeAt(rows, k)
+}

@@ -402,6 +402,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "await",
     "fork",
     "vyrn",
+    "forall",
 ];
 
 /// What the host does when a lexical rule matches. A rule calls its hook once

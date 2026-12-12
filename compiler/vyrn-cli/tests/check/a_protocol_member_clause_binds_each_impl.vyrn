@@ -1,0 +1,19 @@
+protocol Same {
+    fn same(self) -> Int64 where value == 0
+}
+
+type Box = { n: Int64 }
+
+impl Same for Box {
+    fn same(self) -> Int64 {
+        return 0
+    }
+}
+
+fn zero(b: Box) -> Int64 where value == 0 {
+    return b.same()
+}
+
+fn main() -> Int64 {
+    return zero(Box { n: 1 })
+}

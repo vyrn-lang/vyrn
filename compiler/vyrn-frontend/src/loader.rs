@@ -1810,6 +1810,7 @@ pub fn load_with_origins(
                 false => lazy_modules(&modules, &root_key, opts),
             };
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
+                member_clauses(&mut p);
                 p.expansions = opts.expansions.clone();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
@@ -1817,6 +1818,54 @@ pub fn load_with_origins(
             });
             (linked, origins, warnings, graph, pending)
         }
+    }
+}
+
+/// Gives each impl member its protocol member's clause as a result clause, in
+/// the impl's parameter names, conjoined to one the member writes. A body is
+/// then held to it like any result clause, and a caller reads it. A prelude
+/// protocol's clause stays with the prelude's tables.
+fn member_clauses(p: &mut Program) {
+    let mut clauses: HashMap<String, (&MethodSig, Expr)> = HashMap::new();
+    for imp in &p.impls {
+        let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
+            continue;
+        };
+        let Some(key) = crate::types::type_key(&imp.ty) else {
+            continue;
+        };
+        for sig in decl.methods.iter().filter(|m| m.clause.is_some()) {
+            let name = crate::types::impl_method_name(&imp.protocol, &key, &sig.name);
+            clauses.insert(name, (sig, sig.clause.clone().expect("filtered")));
+        }
+    }
+    let fns = (p.functions.iter_mut()).chain(p.intrinsics.iter_mut().flatten());
+    for f in fns {
+        let Some((sig, mut c)) = clauses.remove(f.name.as_str()) else {
+            continue;
+        };
+        let declared =
+            (sig.recv.iter().map(|_| "self")).chain(sig.names.iter().map(String::as_str));
+        let names: HashMap<&str, String> = std::iter::zip(declared, &f.params)
+            .map(|(d, g)| (d, g.name.to_string()))
+            .collect();
+        crate::project::walk_bare(&mut c, &mut |e| {
+            if let Expr::Var { name, .. } = e {
+                if let Some(to) = names.get(name.as_str()) {
+                    *name = to.clone();
+                }
+            }
+        });
+        f.ret_clause = Some(match f.ret_clause.take() {
+            None => c,
+            Some(own) => Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(c),
+                line: own.line(),
+                rhs: Box::new(own),
+                id: Id::NEW,
+            },
+        });
     }
 }
 

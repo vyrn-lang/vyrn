@@ -202,6 +202,7 @@ fn ban_append_expr(e: &Expr, banned: &mut std::collections::HashSet<String>, str
         Expr::Unary { expr, .. } | Expr::Try { expr, .. } => ban_append_expr(expr, banned, strict),
         // A take hands over the buffer itself.
         Expr::Consume { place, .. } => ban_append_expr(place, banned, strict),
+        Expr::Forall { body, .. } => ban_append_expr(body, banned, strict),
         // Banning every operand would disqualify `return out + "]"`, which
         // makes a builder like `toJson` quadratic.
         Expr::Binary { op, lhs, rhs, .. } => {

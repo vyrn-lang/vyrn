@@ -390,6 +390,16 @@ pub struct Implied {
     pub says: Arc<str>,
 }
 
+/// `forall j: K, j != k ==> f(s, j) == f(old(s), j)` in a result clause,
+/// where `s` is a `modify` parameter: a call keeps each atom of `f` over its
+/// argument for `s` at a key other than the one it passes for `k`. `atom` is
+/// `f(s, k)` over [`Ensures`]' names, and `key` the position of `k` in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub atom: Opaque,
+    pub key: usize,
+}
+
 /// An [`Opaque`] atom and its clause text, which a refusal quotes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stated {
@@ -625,10 +635,13 @@ pub struct Promise {
 impl Promise {
     /// The promise of the `let` `s`, in a body whose type parameters `bounds`
     /// bounds and whose local names in scope before `s` that the clause reads
-    /// are `names`; `None` for a `let` without a clause. The error is the
+    /// are `names`; `None` for a `let` without a clause. A `let` without a
+    /// type, which a value type whose base its argument's type fixes leaves
+    /// ([`crate::ctor`]), binds a value of type `typed`. The error is the
     /// line and the rule the checker refuses the clause with.
     pub fn of(
         s: &Stmt,
+        typed: Option<&Type>,
         bounds: Option<&Bounds>,
         names: &[(String, Type)],
         decls: &dyn Decls,
@@ -636,12 +649,15 @@ impl Promise {
     ) -> Result<Option<Promise>, (usize, crate::rules::Rule)> {
         let Stmt::Let {
             name,
-            ty: Some(ty),
+            ty,
             clause: Some(e),
             line,
             ..
         } = s
         else {
+            return Ok(None);
+        };
+        let Some(ty) = ty.as_ref().or(typed) else {
             return Ok(None);
         };
         let of = Of::Let {
@@ -860,6 +876,11 @@ pub fn spelled(e: &Expr) -> String {
         Expr::Call { name, args, .. } if name == AT && args.len() == 2 => {
             format!("{}[{}]", spelled(&args[0]), spelled(&args[1]))
         }
+        Expr::Call { name, args, .. } if crate::prelude::finds(name) && !args.is_empty() => {
+            let rest: Vec<String> = args[1..].iter().map(spelled).collect();
+            let method = crate::prelude::method_surface(name);
+            format!("{}.{method}({})", spelled(&args[0]), rest.join(", "))
+        }
         Expr::Call {
             name,
             type_args,
@@ -922,6 +943,141 @@ pub fn guarantees(
     let line = e.line().max(f.line);
     let facts = facts(Of::Result(f), e, decls, orders).map_err(|r| (line, r))?;
     Ok(facts.into_iter().map(Guarantee).collect())
+}
+
+/// The frames the result clause of `f` states ([`Frame`]). The error is as
+/// [`requirements`]'s.
+pub fn frames(
+    f: &Function,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Vec<Frame>, (usize, crate::rules::Rule)> {
+    let Some(e) = f.ret_clause.as_ref().filter(|e| forall_in(e)) else {
+        return Ok(Vec::new());
+    };
+    let line = e.line().max(f.line);
+    let mut rest = Rest::of(orders);
+    conjuncts(Of::Result(f), e, decls, &mut Vec::new(), &mut rest).map_err(|r| (line, r))?;
+    Ok(rest.frames)
+}
+
+/// Whether a conjunct of `e` is a `forall`.
+fn forall_in(e: &Expr) -> bool {
+    match e {
+        Expr::Forall { .. } => true,
+        Expr::Binary {
+            op: BinOp::And,
+            lhs,
+            rhs,
+            ..
+        } => forall_in(lhs) || forall_in(rhs),
+        _ => false,
+    }
+}
+
+/// The [`Frame`] `forall var: _, body` of the result clause of `f` states,
+/// `None` where `body` has another form.
+fn frame(
+    of: Of,
+    f: &Function,
+    var: &str,
+    body: &Expr,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Option<Frame> {
+    fn named(e: &Expr) -> Option<&str> {
+        match e {
+            Expr::Var { name, .. } => Some(name.as_str()),
+            _ => None,
+        }
+    }
+    let Expr::Binary {
+        op: BinOp::Implies,
+        lhs,
+        rhs,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    let (
+        Expr::Binary {
+            op: BinOp::NotEq,
+            lhs: a,
+            rhs: b,
+            ..
+        },
+        Expr::Binary {
+            op: BinOp::Eq,
+            lhs: now,
+            rhs: was,
+            ..
+        },
+    ) = (&**lhs, &**rhs)
+    else {
+        return None;
+    };
+    let k = match (named(a)?, named(b)?) {
+        (j, k) | (k, j) if j == var && k != var => k,
+        _ => return None,
+    };
+    let (
+        Expr::Call {
+            name,
+            args: now_args,
+            ..
+        },
+        Expr::Call {
+            name: was_name,
+            args: was_args,
+            ..
+        },
+    ) = (&**now, &**was)
+    else {
+        return None;
+    };
+    if name != was_name || now_args.len() != was_args.len() {
+        return None;
+    }
+    // `f(s, j)` against `f(old(s), j)`: one argument is a `modify`
+    // parameter under `old`, and every other is spelled the same.
+    let mut state = None;
+    let mut key = None;
+    for (i, (n, w)) in now_args.iter().zip(was_args).enumerate() {
+        match (named(n), w) {
+            (Some(s), Expr::Call { name, args, .. })
+                if name == OLD && matches!(&args[..], [x] if named(x) == Some(s)) =>
+            {
+                state = state.xor(Some(s));
+            }
+            (Some(j), _) if j == var && named(w) == Some(var) => key = key.xor(Some(i)),
+            _ if spelled(n) != spelled(w) || mentions(n, var) => return None,
+            _ => {}
+        }
+    }
+    let modifies =
+        |s: &str| (f.params.iter()).any(|p| p.name == s && p.capability == Capability::Modify);
+    let (key, k_param) = (key?, f.params.iter().any(|p| p.name == k));
+    if !modifies(state?) || !k_param {
+        return None;
+    }
+    let mut at_k = (**now).clone();
+    crate::project::walk_bare(&mut at_k, &mut |e| match e {
+        Expr::Var { name, .. } if name == var => *name = k.to_string(),
+        _ => {}
+    });
+    let atom = opaque(of, &at_k, false, decls, orders).ok()??;
+    Some(Frame { atom, key })
+}
+
+/// Whether `e` reads the name `n`.
+fn mentions(e: &Expr, n: &str) -> bool {
+    let mut found = false;
+    crate::ast::each_expr_in(e, &mut |x| {
+        found |= matches!(x, Expr::Var { name, .. } if name == n);
+        !found
+    });
+    found
 }
 
 /// The opaque atoms the clauses of `f` state: of parameter `k`'s, as
@@ -1563,6 +1719,7 @@ struct Rest<'o> {
     facts: Vec<(Word, Type)>,
     opaque: Vec<Stated>,
     implied: Vec<Implied>,
+    frames: Vec<Frame>,
     joined: bool,
     orders: &'o crate::order::Names,
 }
@@ -1573,6 +1730,7 @@ impl<'o> Rest<'o> {
             facts: Vec::new(),
             opaque: Vec::new(),
             implied: Vec::new(),
+            frames: Vec::new(),
             joined: false,
             orders,
         }
@@ -1681,6 +1839,19 @@ fn conj(
     out: &mut Vec<Atom>,
     rest: &mut Rest<'_>,
 ) -> Result<(), crate::rules::Rule> {
+    if let Expr::Forall { var, body, .. } = e {
+        let Of::Result(f) = of else {
+            return Err(rule!(ForallForm));
+        };
+        let frame = (!neg && !rest.joined).then(|| frame(of, f, var, body, decls, rest.orders));
+        let frame = frame.flatten().ok_or(rule!(ForallForm))?;
+        // No walk shows a frame of a body, and a `forall` is no run-time check.
+        if !(f.is_intrinsic || f.is_extern) {
+            return Err(rule!(FrameOfBody, name = crate::rules::DeclName(&f.name)));
+        }
+        rest.frames.push(frame);
+        return Ok(());
+    }
     if let Expr::Binary {
         op: BinOp::Implies,
         lhs,

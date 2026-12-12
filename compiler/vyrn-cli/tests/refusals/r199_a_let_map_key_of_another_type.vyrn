@@ -1,0 +1,12 @@
+// A let map key of another type than the map's keys.
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn main() -> Int64 {
+    let rows: Map<String, Int64> = ["a": 1]
+    let k = 3
+    if rows.has("a") {
+        let key: Key<rows> = k
+        return key
+    }
+    return 0
+}
