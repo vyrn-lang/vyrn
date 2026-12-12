@@ -95,6 +95,7 @@ pub fn kind(e: &Expr) -> &'static str {
         Expr::ArrayLit { .. } => "array",
         Expr::MapLit { .. } => "map",
         Expr::Lambda { .. } => "lambda",
+        Expr::Forall { .. } => "forall",
         Expr::Consume { .. } => "consume",
     }
 }

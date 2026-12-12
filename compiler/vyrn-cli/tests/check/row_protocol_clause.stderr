@@ -1,1 +1,0 @@
-row_protocol_clause.vyrn:2:0: a protocol member may not carry a `where` clause: an impl is checked against the member's signature only

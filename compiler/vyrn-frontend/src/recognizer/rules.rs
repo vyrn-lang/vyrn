@@ -3080,6 +3080,12 @@ impl Recognizer<'_> {
                 ) || (me.committed(p0) && me.expected("\"_\"")?)))
                 || { me.back(p0); false }
             })
+            || ({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "forall") && matches!(me.ahead(1), Tok::Ident(_)) && matches!(me.ahead(2), Tok::Colon))
+                    && (me._forall()? || (me.committed(p0) && me.expected("\"forall\"")?)))
+                || { me.back(p0); false }
+            })
             || me._ident_expr()?
             || me.eat_if(matches!(me.peek(), Tok::Int(_) | Tok::Float(_)))
             || me.eat_if(matches!(me.peek(), Tok::Byte(_)))
@@ -3138,6 +3144,21 @@ impl Recognizer<'_> {
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             });
+        Ok(hit)
+    }
+
+    fn _forall(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("forall")
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
+                && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
         Ok(hit)
     }
 

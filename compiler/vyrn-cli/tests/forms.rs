@@ -738,6 +738,6 @@ fn nothing_in_the_corpus_writes_these() {
 /// writes these. Empty: the corpus writes every form.
 const ZERO_IN_THE_CORPUS: &[&str] = &[];
 
-/// Only a compiler test writes these. Empty: no form is kept alive by its own
-/// fixture.
-const ONLY_A_TEST_WRITES_THESE: &[&str] = &[];
+/// Only a compiler test writes these: a `forall` stands only in a refused
+/// fixture until a std declaration states a frame.
+const ONLY_A_TEST_WRITES_THESE: &[&str] = &["Expr::Forall"];

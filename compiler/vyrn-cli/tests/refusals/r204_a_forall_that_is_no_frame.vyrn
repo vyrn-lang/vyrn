@@ -1,0 +1,6 @@
+fn f(x: Int64) -> Int64 where forall j: Int64, j == x {
+    return x
+}
+fn main() -> Int64 {
+    return f(1)
+}

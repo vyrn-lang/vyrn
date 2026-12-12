@@ -434,6 +434,8 @@ rules! {
         "`{ty}` names `{name}`, and a field's value type names another field of its record";
     ValueTypePlace { name, ty }
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
+    LetValueType { want, got }
+        "the value type's rule takes a value of {want} here, and this value is {got}";
     ValueConstruct { name }
         "`{name}` depends on a value and has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
@@ -1111,12 +1113,16 @@ rules! {
         "an inline field `where` needs a named record type \
         (`type T = {{ field: .. where .. }}`); an anonymous record \
         has no name to attach the refinement to";
+    ForallForm {}
+        "a `forall` stands only as a frame conjunct of a result clause: \
+        `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a \
+        parameter and `s` a `modify` parameter";
+    FrameOfBody { name }
+        "the `forall` frame of `{name}` needs an `intrinsic` declaration: \
+        the prover cannot show a body keeps it, and it is no run-time check";
     LazyWhere {}
         "a `lazy` field may not carry an inline `where`: name the \
         refinement type and defer that (`field: lazy Body`)";
-    ProtocolClause {}
-        "a protocol member may not carry a `where` clause: an impl is \
-        checked against the member's signature only";
     FreeFnCapability { name }
         "`fn {name}` cannot return a capability: a projection's result \
         is a place inside its receiver, and a free function has none. \
