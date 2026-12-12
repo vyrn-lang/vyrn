@@ -994,8 +994,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r257_a_linear_obligation_is_closed_by_omega.vyrn",
-            "a linear obligation of a body is closed only by omega",
-            "the proof of `countUp` does not hold: `result` is a linear goal, which only `omega` closes",
+            "an obligation of a body is closed only by omega or ring",
+            "the proof of `countUp` does not hold: `result` is a goal of arithmetic, which `omega` and `ring` close",
             Kernel::Elsewhere,
         ),
         row(

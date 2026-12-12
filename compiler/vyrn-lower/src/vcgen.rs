@@ -337,11 +337,49 @@ pub struct Goal {
 /// by number, whose product it scales.
 pub type PCert = Vec<(i128, Vec<usize>)>;
 
+/// What a tactic's certificate may read, weakest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    /// `omega`: a linear goal from the linear premises.
+    Linear,
+    /// `ring`: any goal from every premise, each monomial an atom.
+    Ring,
+}
+
+impl Reach {
+    fn of(t: &ast::Tactic) -> Option<Reach> {
+        match t {
+            ast::Tactic::Omega => Some(Reach::Linear),
+            ast::Tactic::Ring => Some(Reach::Ring),
+            _ => None,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Reach::Linear => "omega",
+            Reach::Ring => "ring",
+        }
+    }
+
+    /// The word a failed proof's sentence gives the search.
+    fn kind(self) -> &'static str {
+        match self {
+            Reach::Linear => "linear",
+            Reach::Ring => "polynomial",
+        }
+    }
+}
+
 /// A certificate for `0 <= g` from `0 <= h` for each `h` of `hs`, each use
-/// one premise: `g - sum k * h` is a constant at least 0, read with each
-/// monomial as an atom.
-pub fn certificate(hs: &[Poly], g: &Poly) -> Option<PCert> {
+/// one premise `reach` admits: `g - sum k * h` is a constant at least 0.
+pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
+    let linear = reach == Reach::Linear;
+    if linear && !g.linear() {
+        return None;
+    }
     let ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
+        .filter(|(_, h)| !linear || h.linear())
         .map(|(i, h)| (vec![i], h.clone()))
         .collect();
     combine(&ps, g)
@@ -440,7 +478,7 @@ pub type Proved = Result<(), Goal>;
 /// the toy fragment or the kernel refuses the proof.
 pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
     let ss = model::prog(body).ok()?;
-    let close = |g: &Goal, _: &str| certificate(&g.hyps, &g.goal).ok_or(());
+    let close = |g: &Goal, _: &str| certificate(&g.hyps, &g.goal, Reach::Linear).ok_or(());
     match prove_by(lg, body, ss, &close)? {
         Ok(()) => Some(Ok(())),
         Err((g, ())) => Some(Err(g)),
@@ -472,7 +510,9 @@ fn prove_by<E>(
                 n, cand: Some(j), ..
             } = g.ob
             {
-                if certificate(&g.hyps, &g.goal).is_none() && !cands[n][j].ts.is_empty() {
+                if certificate(&g.hyps, &g.goal, Reach::Ring).is_none()
+                    && !cands[n][j].ts.is_empty()
+                {
                     cands[n][j] = Poly::constant(0);
                     dropped = true;
                 }
@@ -562,17 +602,21 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
         ));
     }
     let close = |g: &Goal, name: &str| -> Result<PCert, String> {
-        let tactics = named(name).map_or(&[ast::Tactic::Omega][..], |c| &c.tactics[..]);
-        for t in tactics {
-            if *t != ast::Tactic::Omega {
-                return Err(format!(
-                    "`{name}` is a linear goal, which only `omega` closes"
-                ));
-            }
-        }
-        certificate(&g.hyps, &g.goal).ok_or_else(|| {
+        let tactics = (named(name).map(|c| &c.tactics[..]))
+            .filter(|t| !t.is_empty())
+            .unwrap_or(&[ast::Tactic::Omega]);
+        let reaches = (tactics.iter().map(Reach::of))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                format!("`{name}` is a goal of arithmetic, which `omega` and `ring` close")
+            })?;
+        let reach = reaches.iter().copied().max().unwrap_or(Reach::Linear);
+        certificate(&g.hyps, &g.goal, reach).ok_or_else(|| {
+            let words: Vec<&str> = reaches.iter().map(|r| r.word()).collect();
             format!(
-                "`omega` finds no linear proof of `{name}`, at the goal `{}`",
+                "`{}` finds no {} proof of `{name}`, at the goal `{}`",
+                words.join("; "),
+                reach.kind(),
                 said(g, body)
             )
         })
@@ -985,7 +1029,23 @@ mod tests {
             lin(0, &[0, -1, 2]),
         ];
         let g = lin(MAX - 1, &[0, 0, -1, 0, 0]);
-        let ks = certificate(&hs, &g).expect("a certificate");
+        let ks = certificate(&hs, &g, Reach::Linear).expect("a certificate");
         assert_eq!(ks[0], (1, vec![0]));
+    }
+
+    /// `s == i * i` gives `s + 2 * i + 1 == (i + 1) * (i + 1)` by normal
+    /// form, which `ring` reads and `omega` does not.
+    #[test]
+    fn ring_closes_a_square_from_its_premise_and_omega_does_not() {
+        let (s, i) = (Poly::var(0, 1), Poly::var(1, 1));
+        let sq = i.mul(&i).expect("small");
+        let next = i.clone().shift(1);
+        let g = s
+            .plus(&i, 2)
+            .shift(1)
+            .plus(&next.mul(&next).expect("small"), -1);
+        let hs = [s.plus(&sq, -1), sq.plus(&s, -1)];
+        assert_eq!(certificate(&hs, &g, Reach::Ring), Some(vec![(1, vec![0])]));
+        assert_eq!(certificate(&hs, &g, Reach::Linear), None);
     }
 }
