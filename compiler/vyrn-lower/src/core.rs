@@ -6716,8 +6716,7 @@ impl<'a> Builder<'a> {
     /// one, `@copy` otherwise.
     fn copy_rhs(&mut self, v: Val, e: &Expr) -> Result<Rhs, Gap> {
         self.frame.pending_copy = true;
-        let copied =
-            (self.answered(Role::Copy, e)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)));
+        let copied = self.answered(Role::Copy, e);
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
             None => ("@copy".to_string(), Callee::Reserved, Vec::new()),
@@ -8373,9 +8372,7 @@ impl<'a> Builder<'a> {
         let role = vyrn_frontend::prelude::row_role(name);
         let dispatched = match (kind, args.first(), role) {
             (Callee::Method, ..) => method,
-            (Callee::Reserved, Some(r), Some(role)) => {
-                (self.answered(role, r)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)))
-            }
+            (Callee::Reserved, Some(r), Some(role)) => self.answered(role, r),
             _ => None,
         };
         let (callee, kind, solved) = match dispatched {
@@ -8474,17 +8471,19 @@ impl<'a> Builder<'a> {
             .is_ok_and(|t| renders(&resolved(&t, decls)))
     }
 
-    /// The member of `role` that `recv`'s type declares an impl of, and its
-    /// type arguments: the `impl Copy` function `x.copy()` calls.
-    fn answered(&self, role: Role, recv: &Expr) -> Option<(String, Vec<(String, Bound)>)> {
+    /// The member of `role` with a body that `recv`'s type declares an impl
+    /// of, and its type arguments: the `impl Copy` function `x.copy()` calls.
+    /// An intrinsic member answers nothing; its row lowers it.
+    fn answered(&self, role: Role, recv: &Expr) -> Option<(FnId, String, Vec<(String, Bound)>)> {
         let impls = &self.program.impls;
         if !impls.any_of(role.name()) {
             return None;
         }
         let rty = self.ty_of(recv).ok()?;
         let f = impls.method(role.name(), &rty, role.member(0))?;
+        let id = self.fn_id(&f)?;
         let solved = self.impl_args(&f, [Some(rty)], None, &[])?;
-        Some((f, solved))
+        Some((id, f, solved))
     }
 
     /// The impl member `f.name(..)` calls in this instance: the static
