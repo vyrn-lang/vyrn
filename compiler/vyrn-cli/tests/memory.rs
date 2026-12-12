@@ -564,9 +564,8 @@ const ROWS: &[Row] = &[
     Row {
         export: "bytesRejected",
         today: Shape::Steady,
-        why: "`stringFromBytes` allocates the String's buffer before it scans, and both \
-              refusals — an embedded NUL, and invalid UTF-8 — left with the message and \
-              without the buffer. Rejecting input in a loop is what a parser does with \
+        why: "`stringFromBytes` allocates the String's buffer before it scans, and a \
+              refusal of invalid UTF-8 left with the message and without the buffer. Rejecting input in a loop is what a parser does with \
               anything it did not write, so this leaked one block a turn for as long as the \
               buffer has been allocated up front. One free at the join covers both exits; \
               the block is not the arena's on any path, because a region records only the \

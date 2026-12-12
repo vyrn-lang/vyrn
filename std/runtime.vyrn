@@ -590,14 +590,11 @@ export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
 
 /// `str_from_bytes`: the build half of `stringFromBytes`. `fault` is
 /// `std/text`'s `stringFault` answer, computed by the emitter before this call:
-/// 1 returns `bnul`, 2 returns `butf8`, else the `len` bytes at `data` are
-/// copied into a fresh String. `bnul` and `butf8` are interned messages, never
-/// freed. Payloads are addresses as `Int64`, the `Result<String, String>` shape.
-export fn strFromBytes(data: Int32, len: Int32, fault: Int32, bnul: Int32, butf8: Int32) -> Result<Int64, Int64> {
-    if fault == 1 {
-        return Err(Int64(UInt32(bnul)))
-    }
-    if fault == 2 {
+/// 1 returns `butf8`, an interned message never freed, else the `len` bytes at
+/// `data` are copied into a fresh String. Payloads are addresses as `Int64`, the
+/// `Result<String, String>` shape.
+export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> Result<Int64, Int64> {
+    if fault != 0 {
         return Err(Int64(UInt32(butf8)))
     }
     let buf = strNew(len, len)
@@ -1024,7 +1021,7 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   8676   stdin length                  what the last `fd_read` returned
 //   8680   stdin position                the next byte
 //   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
-//   8688   the status a `genRead` answered
+//   8688   unused
 //   8692   one byte: the newline `printStr` writes
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
@@ -1227,8 +1224,7 @@ export fn argsV() -> Array<String> {
     return adopt(argsAt())
 }
 
-/// `read_line`: `readLine()`. `None` at EOF, for a line with a NUL byte, and
-/// for one that is not UTF-8 by `utf8Table`. Each pass scans the stdin buffer
+/// `read_line`: `readLine()`. `None` at EOF and for a line that is not UTF-8 by `utf8Table`. Each pass scans the stdin buffer
 /// for `\n` and moves the run with one `copy`. `fd_read` refills 4,096 bytes
 /// when the buffer is spent; the initial zero state reads as spent. The line
 /// buffer is made at the first byte, so EOF allocates nothing; it starts at 64
@@ -1243,7 +1239,6 @@ export fn readLineV() -> Option<String> {
     let mut cap: Int32 = 64
     let mut buf: Int32 = 0
     let mut len: Int32 = 0
-    let mut nul = false
     while true {
         if UInt32(pos) >= UInt32(end) {
             let iov = base + 8696
@@ -1273,9 +1268,6 @@ export fn readLineV() -> Option<String> {
                 nl = true
                 break
             }
-            if c == 0 {
-                nul = true
-            }
             pos = pos + 1
         }
         let n = pos - from
@@ -1303,7 +1295,7 @@ export fn readLineV() -> Option<String> {
         len = len - 1
     }
     store64At(buf, "Array.len", UInt64(len))
-    if nul || !utf8Valid(buf + 16, len, utf8Table()) {
+    if !utf8Valid(buf + 16, len, utf8Table()) {
         free(buf)
         return None
     }
@@ -1380,7 +1372,7 @@ fn err3(pre: Int32, mid: Int32, post: Int32) -> Int32 {
 /// `trap.rs`'s I/O wording `k` about `path`, as a fresh String. `k` is the
 /// wording's position among the `IO` entries with a `%s`, which is the order
 /// `ioTable` lays them out in: 0 readerr, 1 writeerr, 2 utf8err, 3 listerr,
-/// 4 nulerr, 5 xdeverr.
+/// 4 xdeverr.
 fn ioErr(k: Int32, path: Int32) -> Int64 {
     let t = ioTable() + (k << 3)
     return Int64(UInt32(err3(Int32(load32(t)), path, Int32(load32(t + 4)))))
@@ -1400,16 +1392,13 @@ fn slurpFile(path: Int32) -> Int32 {
 
 /// The slurp under a generation: `genRead` answers `(status << 32) | len` and
 /// stashes the bytes, and `genFetch` copies them into a buffer allocated here,
-/// because the host must not allocate in guest memory. The status goes to 8688
-/// (0 ok, 1 io, 3 an embedded NUL in a String read), the length to 8684. The
-/// answer is the block of an `Array<UInt8>` with `cap == len`, which is a
+/// because the host must not allocate in guest memory. A status other than 0
+/// answers 0; the length goes to 8684. The answer is the block of an `Array<UInt8>` with `cap == len`, which is a
 /// String's block too.
 fn slurpGen(path: Int32, mode: Int32) -> Int32 {
     let base = heapBase()
     let packed = UInt64(genRead(path, mode))
-    let st = Int32(packed >> 32)
-    store32(base + 8688, UInt32(st))
-    if st != 0 {
+    if (packed >> 32) != 0 {
         return 0
     }
     let len = Int32(packed)
@@ -1419,28 +1408,10 @@ fn slurpGen(path: Int32, mode: Int32) -> Int32 {
     return s
 }
 
-/// The message for a generation's read failure: the NUL wording for status 3,
-/// the caller's for the rest.
-fn genErr(path: Int32) -> Int64 {
-    if Int32(load32(heapBase() + 8688)) == 3 {
-        return ioErr(4, path)
-    }
-    return ioErr(0, path)
-}
-
-/// `readFile` after the slurp: the NUL scan before the UTF-8 check, with its
-/// own wording, because a `String` cannot hold a NUL. The block is freed on
-/// either failure.
+/// `readFile` after the slurp: the UTF-8 check. The block is freed on a
+/// failure.
 fn readFileFrom(path: Int32, buf: Int32) -> Result<Int64, Int64> {
     let len = Int32(load64At(buf, "Array.len"))
-    let mut i: Int32 = 0
-    while UInt32(i) < UInt32(len) {
-        if load8(buf + 16 + i) == 0 {
-            free(buf)
-            return Err(ioErr(4, path))
-        }
-        i = i + 1
-    }
     if !utf8Valid(buf + 16, len, utf8Table()) {
         free(buf)
         return Err(ioErr(2, path))
@@ -1458,16 +1429,16 @@ fn readFileAt(path: Int32) -> Result<Int64, Int64> {
 }
 
 /// `readFileAt` under a generation, in the host's String read mode, 0
-/// (`vyrn-genwasm`'s `MODE_READ`).
+/// (the text mode of `vyrn-genwasm`'s `serve`).
 fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 0)
     if buf == 0 {
-        return Err(genErr(path))
+        return Err(ioErr(0, path))
     }
     return readFileFrom(path, buf)
 }
 
-/// `read_file_bytes`: the slurp without the NUL or UTF-8 rule. A one-word
+/// `read_file_bytes`: the slurp without the UTF-8 check. A one-word
 /// array rides in the payload word.
 fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpFile(path)
@@ -1477,12 +1448,11 @@ fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
     return Ok(Int64(UInt32(buf)))
 }
 
-/// `readFileBytesAt` under a generation, in the host's byte mode, 1. The host
-/// never answers status 3 for a byte read.
+/// `readFileBytesAt` under a generation, in the host's byte mode, 1.
 fn readFileBytesGenAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 1)
     if buf == 0 {
-        return Err(genErr(path))
+        return Err(ioErr(0, path))
     }
     return Ok(Int64(UInt32(buf)))
 }
@@ -1544,7 +1514,7 @@ fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
         fd = fd + 1
     }
     if xdev {
-        return Err(ioErr(5, to))
+        return Err(ioErr(4, to))
     }
     return Err(ioErr(1, to))
 }

@@ -464,6 +464,7 @@ pub(crate) fn escape_string_literal(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\u{0}"),
             // `{` is an ordinary character: a backslash before it is already doubled,
             // so it cannot open a hole.
             other => out.push(other),

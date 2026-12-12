@@ -219,8 +219,8 @@ fn event(id: String, name: String, data: String) -> String
 One SSE frame: `id:`, `event:`, the `data:` lines and the closing blank line.
 An empty `id` or `name` writes no field. CR, LF and CRLF all end a line, so no
 argument may end one: `data` splits at every break into further `data:`
-lines, and `id` and `name` lose their CR and LF bytes, so an untrusted id
-cannot inject an event. A NUL cannot reach here; no `String` holds one.
+lines, and `id` and `name` lose their CR, LF and NUL bytes, so an untrusted id
+cannot inject an event, and a browser keeps the id: it drops one that holds a NUL.
 
 ## Socket
 

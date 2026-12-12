@@ -1308,10 +1308,6 @@ fn the_regex_refusals_are_the_catalogues_sentences() {
             "a code point escape (`\\u`) with no digits of its form: `\\xHH`, `\\uHHHH`, `\\x{H..}`, `\\u{H..}` or `\\o{O..}`",
         ),
         (
-            "x07_a_nul_escape.vyrn",
-            "a NUL escape, which no `String` holds",
-        ),
-        (
             "x08_an_octal_escape.vyrn",
             "an octal escape (`\\0` and a digit), which PCRE reads as a backreference: write `\\x` and two hex digits",
         ),

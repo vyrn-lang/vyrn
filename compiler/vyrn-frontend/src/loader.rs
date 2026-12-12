@@ -1382,16 +1382,16 @@ runtime_calls! {
     malloc = "malloc" (I64) -> (I32);
     free = "free" (I32) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
-    // answer and the two interned messages are its last three arguments.
+    // answer and the interned message are its last two arguments.
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
     str_new = "strNew" (I32, I32) -> (I32);
     concat = "strConcat" (I32, I32) -> (I32);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
     str_append = "strAppend" (I32, I32, I32) -> (I32);
-    /// Its two failure messages, interned from `io_message`, are its last two arguments, so the
-    /// wording stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides
-    /// between them.
-    str_from_bytes = "strFromBytes" (I32; 5) -> (I64, I64);
+    /// Its failure message, interned from `io_message`, is its last argument, so the wording
+    /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
+    /// fails.
+    str_from_bytes = "strFromBytes" (I32; 4) -> (I64, I64);
     strlen = "strLen" (I32) -> (I32);
     strcmp = "strCmp" (I32, I32) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
@@ -1661,8 +1661,8 @@ pub const F64_STR: &str = "num$f64Str";
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
-/// can be a `String`, 1 for an embedded NUL and 2 for bytes that are not UTF-8;
-/// [`crate::trap::io`]'s `bnul` and `butf8` word 1 and 2.
+/// can be a `String` and 1 for bytes that are not UTF-8, which
+/// [`crate::trap::io`]'s `butf8` words.
 ///
 /// Not a route: the build of the `String` allocates and stays in the backend,
 /// behind `std/mem`'s fence. `the_string_check_is_std_texts` checks the spelling.

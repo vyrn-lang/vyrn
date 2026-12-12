@@ -1021,8 +1021,6 @@ rules! {
         same call: a `modify` borrow is exclusive"
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
-    NulInString {}
-        "string literal contains a NUL byte; a Vyrn String cannot hold one";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";

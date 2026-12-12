@@ -493,13 +493,15 @@ fn comment_start(line: &str) -> Option<usize> {
 ///
 /// The lexer has dropped a `vyrn"""` quote's closing indentation
 /// (`lexer::dedent`). The parts, joined by a NUL for each hole, form the skeleton,
-/// and `vyrn.syntax`'s `Quote` reads it once. A failure on its first line stands at
+/// and `vyrn.syntax`'s `Quote` reads it once. A NUL of a part is written `\u{0}`,
+/// so each raw NUL of the skeleton is a hole. A failure on its first line stands at
 /// the literal.
 pub(crate) fn skeleton_refusal(
     parts: &[String],
     (line, col): (usize, usize),
     answers: &HashSet<String>,
 ) -> Option<(Rule, (usize, usize))> {
+    let parts: Vec<String> = parts.iter().map(|p| p.replace('\0', "\\u{0}")).collect();
     let Ok(tokens) = crate::lexer::lex_quote(&parts.join("\0")) else {
         return Some((Rule::SkeletonUnparsable {}, (line, col)));
     };

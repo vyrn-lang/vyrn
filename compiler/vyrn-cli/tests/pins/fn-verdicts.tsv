@@ -2845,7 +2845,7 @@ std/regex.vyrn	byteClasses	yes	no, its effect set is alloc
 std/regex.vyrn	compile	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/regex.vyrn	newBuilder	yes	no, its effect set is alloc
 std/regex.vyrn	build	no, it keeps an index check	no, its effect set is alloc, module-state, trap
-std/regex.vyrn	allBytes	yes	no, the value of line 1559 is ByteSet, not an integer, Bool or a read array of one
+std/regex.vyrn	allBytes	yes	no, the value of line 1558 is ByteSet, not an integer, Bool or a read array of one
 std/regex.vyrn	reverse	no, it keeps an index check	no, its effect set is alloc, module-state
 std/regex.vyrn	holdsPc	yes	yes, emulated Int64
 std/regex.vyrn	follow	no, it keeps an index check	no, its effect set is module-state
@@ -3012,7 +3012,6 @@ std/runtime.vyrn	err3	no, it calls `strConcat`, which is not trap-free	no, its e
 std/runtime.vyrn	ioErr	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	slurpFile	no, it calls `fdClose`	no, its effect set is alloc, trap
 std/runtime.vyrn	slurpGen	no, it calls `genRead`	no, its effect set is alloc, trap
-std/runtime.vyrn	genErr	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileFrom	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileAt	no, it calls `slurpFile`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap

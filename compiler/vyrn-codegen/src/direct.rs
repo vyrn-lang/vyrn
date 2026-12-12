@@ -5059,8 +5059,7 @@ impl<'p> Fn_<'_, 'p> {
         arr_length(b, src);
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalGet(fault));
-        b.ins(&Instruction::I32Const(self.cx.rt.bnul as i32))
-            .ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
+        b.ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
             .ins(&Instruction::Call(self.cx.rt.str_from_bytes));
         let Ok(ret @ Ret::Words(_)) = self.cx.ret(&Type::result(Type::Int, Type::Int), line) else {
             return internal("a `strFromBytes` result that is not two words", line);
@@ -11074,8 +11073,7 @@ struct Rt {
     /// `trapAt`'s table: a row of two interned addresses per `trap::Rule`, laid out by
     /// `runtime`.
     trap_table: u32,
-    /// `strFromBytes`'s two failure messages.
-    bnul: u32,
+    /// `strFromBytes`'s failure message.
     butf8: u32,
     /// The injected clock and seed keys, `VYRN_FIXED_TIME=` and `VYRN_FIXED_SEED=`. The name
     /// carries its own `=`, so a lookup is one prefix test.
@@ -11209,9 +11207,8 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
     // argument.
     let utf8d = m.data(&crate::utf8d_table(), 1);
     rt.utf8d = utf8d;
-    // `strFromBytes`'s two failure wordings, from `io_message`: an embedded NUL is refused
-    // before the UTF-8 check. Every call passes them, so the module never spells them.
-    rt.bnul = rt.intern(m, crate::io_message("bnul"));
+    // `strFromBytes`'s failure wording, from `io_message`. Every call passes it, so the
+    // module never spells it.
     rt.butf8 = rt.intern(m, crate::io_message("butf8"));
 
     rt

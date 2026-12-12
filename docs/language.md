@@ -37,7 +37,7 @@ Literals:
 | `[1, 2, 3]` | `Array<Int64, 3>` | Becomes `Array<T>` where the context wants one. |
 | `[:]`, `["a": 1]` | `Map<K, V>` | The context gives the value type. |
 
-Integer literals are decimal only: there is no hex, binary or `_` separator form. A string cannot hold a NUL byte, so `\u{0}` is refused.
+Integer literals are decimal only: there is no hex, binary or `_` separator form. `\u{0}` writes a NUL, which a string holds like any other character.
 
 ## Declarations
 
@@ -140,10 +140,10 @@ Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `
 
 ### Strings
 
-A `String` is UTF-8 bytes with no NUL.
+A `String` is UTF-8 bytes.
 
 - `s.byteLength` is the length in bytes, read in constant time. `s.charCount()` walks the string and counts Unicode scalar values.
-- `s[i]` is the byte at offset `i`, a `UInt8`. `bytes(s)` is the whole `Array<UInt8>`. `std/text`'s `stringFromBytes(b)` answers `Result<String, String>` and refuses invalid UTF-8 and NUL.
+- `s[i]` is the byte at offset `i`, a `UInt8`. `bytes(s)` is the whole `Array<UInt8>`. `std/text`'s `stringFromBytes(b)` answers `Result<String, String>` and refuses invalid UTF-8.
 - `+` concatenates. `==`, `!=`, `<` and the other comparisons compare bytes.
 - `s =~ "pattern"` is a whole-string regular-expression match against a string literal, compiled at build time to one exact DFA. The literal is an island of `std/regex.syntax`: the editor colours it with that grammar, and a refusal stands at its place inside the literal. Lookahead `(?=..)` `(?!..)` and lookbehind `(?<=..)` `(?<!..)` nest to any depth; `^` and `$` are the string's ends, or a line's under `(?m)`; `\A`, `\z` and `\Z` are the string's ends; `\b`, `\B`, `\<`, `\>` and the `\b{..}` forms are ASCII word boundaries. A repeat after an assertion and a capturing group inside a lookaround are refused. A pattern with a backreference, an atomic group `(?>..)` or a possessive repeat has no DFA: `=~` runs `std/regex`'s backtracking search at run time, which the build links for it and which traps past its step budget, and a refinement type over such a pattern is never proved, so a constant keeps its run-time check. [std/regex](std.md#text) searches, counts and replaces.
 - `x.toString()` renders a number, a `Bool`, a `String` or a type with `impl Show`.

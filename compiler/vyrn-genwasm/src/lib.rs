@@ -150,7 +150,7 @@ fn run(
 
 /// Serves one capability request from the guest as `Interp::gen_read_file` /
 /// `gen_list_dir` do: scope the path, read through the resolver, record the
-/// bytes, and answer a status (0 ok, 1 io, 3 embedded NUL).
+/// bytes, and answer a status (0 ok, 1 io).
 ///
 /// `Err` is a scoping violation or an unreadable remote pin; it aborts
 /// generation and the guest never sees it.
@@ -243,11 +243,6 @@ fn serve(
             reads.push((resolved, Some(bytes.clone())));
             if let Some(key) = grammar {
                 return syntax_parser(inputs, reads, (path, mode), key, Some(&bytes));
-            }
-            // Recorded before the NUL rule rejects it: the cache must notice
-            // when the file changes.
-            if mode == MODE_READ && bytes.contains(&0) {
-                return Ok(Served::Bytes(3, Vec::new()));
             }
             Ok(Served::Bytes(0, bytes))
         }
@@ -1027,8 +1022,8 @@ fn compile_to_wasm(_key: &str, program: &Program) -> Result<Vec<u8>, EngineError
     })
 }
 
-/// The `read` import's modes, shared with the emitter.
-const MODE_READ: i32 = 0;
+// The `read` import's modes, shared with the emitter. Mode 0, `readFile`'s,
+// reads the file as text and has no name: every mode no arm of `serve` names.
 /// `readFileBytes`: the file's bytes, which need not be UTF-8.
 const MODE_BYTES: i32 = 1;
 const MODE_LIST: i32 = 2;
