@@ -1,5 +1,6 @@
 //! The search behind `omega`: Fourier-Motzkin elimination over the
-//! rationals. Each derived row keeps the multipliers of the given rows that
+//! rationals, from rows the caller tightens over the integers first
+//! ([`tighten`]). Each derived row keeps the multipliers of the given rows that
 //! sum to it, so a refutation is a certificate the logic kernel checks
 //! (`Vyrn.Cert`), and nothing here is trusted.
 
@@ -59,6 +60,18 @@ pub fn refute(rows: &[Row]) -> Option<Vec<i128>> {
     (live.into_iter())
         .find(|r| r.c < 0 && r.ts.iter().all(|k| *k == 0))
         .map(|r| r.why)
+}
+
+/// `r` with its coefficients divided by their greatest common divisor `d`
+/// and its constant floored, where `d > 1`: the logic's `Vyrn.Lin.tight`,
+/// which holds over the integers wherever `r` does.
+pub fn tighten(r: &Row) -> Option<Row> {
+    let d = r.ts.iter().fold(0, |g, k| gcd(g, k.unsigned_abs()));
+    let d = i128::try_from(d).ok().filter(|d| *d > 1)?;
+    Some(Row {
+        ts: r.ts.iter().map(|k| k / d).collect(),
+        c: r.c.div_euclid(d),
+    })
 }
 
 /// `a * p + b * q`, divided by the greatest common divisor of its numbers.
@@ -130,6 +143,14 @@ mod tests {
     fn a_satisfiable_system_has_none() {
         let rows = [row(&[1, 0], 0), row(&[0, 1], 0), row(&[1, -1], -1)];
         assert_eq!(refute(&rows), None);
+    }
+
+    #[test]
+    fn tightening_floors_the_constant() {
+        assert_eq!(tighten(&row(&[2, -4], -1)), Some(row(&[1, -2], -1)));
+        assert_eq!(tighten(&row(&[-2, 2], 1)), Some(row(&[-1, 1], 0)));
+        assert_eq!(tighten(&row(&[3, 1], -1)), None);
+        assert_eq!(tighten(&row(&[0, 0], -1)), None);
     }
 
     #[test]

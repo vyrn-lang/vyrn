@@ -1,0 +1,42 @@
+// A logic function recurses structurally on the parameter its outer `match`
+// reads, as Lean's equation compiler builds it: a parameter that a recursive
+// call changes is generalized in the recursor's motive, and a `match` inside
+// an arm splits on another local without recursing.
+
+import { Nat, List, append } from "std/logic"
+
+fn length<T>(xs: List<T>) -> Nat {
+    return match xs {
+        Nil => 0,
+        Cons(h, t) => length(t) + 1,
+    }
+}
+
+theorem lengthAppend<T>(xs: List<T>, ys: List<T>)
+where length(append(xs, ys)) == length(xs) + length(ys) {
+    induction xs {
+        Nil => simp(append, length) omega,
+        Cons(h, t), ih => simp(append, length, ih) omega,
+    }
+}
+
+fn minus(a: Nat, b: Nat) -> Nat {
+    return match a {
+        Zero => 0,
+        Succ(n) => match b {
+            Zero => a,
+            Succ(m) => minus(n, m),
+        },
+    }
+}
+
+theorem minusSelf(a: Nat) where minus(a, a) == 0 {
+    induction a {
+        Zero => simp(minus),
+        Succ(k), ih => simp(minus, ih),
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

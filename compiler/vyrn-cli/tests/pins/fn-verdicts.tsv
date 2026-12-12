@@ -123,6 +123,7 @@ examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.keep	yes	no,
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.keep	yes	no, `self` is P, not an integer, Bool or a read array of one
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	eats	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	keeps	yes	no, `x` is P, not an integer, Bool or a read array of one
+examples/branch.vyrn	main	yes	yes, emulated Int64
 examples/branchtypes.vyrn	addOne	yes	yes, emulated Int64
 examples/branchtypes.vyrn	first	yes	no, the value of line 12 is Option<Int64>, not an integer, Bool or a read array of one
 examples/branchtypes.vyrn	head	yes	no, `pick` is Option<Int64>, not an integer, Bool or a read array of one
@@ -1369,6 +1370,7 @@ examples/strpredbytes.vyrn	preds	yes	no, its effect set is alloc
 examples/strpredbytes.vyrn	sl	yes	no, its effect set is alloc
 examples/strpredbytes.vyrn	bl	yes	no, its effect set is alloc
 examples/strpredbytes.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/structural.vyrn	main	yes	yes, emulated Int64
 examples/sugarnames.vyrn	at	yes	yes, emulated Int64
 examples/sugarnames.vyrn	toString	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/sugarnames.vyrn	main	yes	no, its effect set is alloc, write-output
