@@ -711,7 +711,8 @@ impl<'a> Elab<'a> {
     }
 
     /// The value of `f`'s statements `stmts`, of type `ret`: `return e`
-    /// ends it, and `if` is the logic's `ite` on its condition's decision,
+    /// ends it, `let` puts its value in place of its name in the statements
+    /// after it, and `if` is the logic's `ite` on its condition's decision,
     /// each branch followed by the statements after the `if`.
     fn block(&mut self, f: &Function, stmts: &[Stmt], ret: ExprId, scope: &Scope) -> Res<ExprId> {
         match stmts {
@@ -729,8 +730,25 @@ impl<'a> Elab<'a> {
                 let y = self.block(f, &other, ret, scope)?;
                 self.ite(cond, x, y, ret, scope)
             }
+            [Stmt::Let {
+                name,
+                mutable: false,
+                ty,
+                value,
+                ..
+            }, rest @ ..] => {
+                let want = ty.as_ref().map(|t| self.ty(t, scope)).transpose()?;
+                let x = self.expr(value, want, scope)?;
+                let mut inner = scope.clone();
+                inner.locals.push((name.clone(), x));
+                self.block(f, rest, ret, &inner)
+            }
+            [Stmt::Let { name, line, .. }, ..] => Err(format!(
+                "`{}` binds `{name}` with `let mut` at line {line}, and the logic binds each name once",
+                f.name.as_str()
+            )),
             [s, ..] => Err(format!(
-                "`{}`'s body holds a statement at line {} the logic has no meaning for: it reads `if` and `return`",
+                "`{}`'s body holds a statement at line {} the logic has no meaning for: it reads `let`, `if` and `return`",
                 f.name.as_str(),
                 s.line()
             )),

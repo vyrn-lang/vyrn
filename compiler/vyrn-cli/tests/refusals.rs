@@ -963,9 +963,15 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r231_a_logic_body_reads_only_if_and_return.vyrn",
-            "a logic function's body is if statements and a return",
-            "theorem `wrong` is not proved: `spin`'s body holds a statement at line 5 the logic has no meaning for: it reads `if` and `return`",
+            "r231_a_logic_body_reads_only_let_if_and_return.vyrn",
+            "a logic function's body is let and if statements and a return",
+            "theorem `wrong` is not proved: `spin`'s body holds a statement at line 5 the logic has no meaning for: it reads `let`, `if` and `return`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r232_a_logic_body_binds_each_name_once.vyrn",
+            "a logic function binds each name once",
+            "theorem `wrong` is not proved: `bump` binds `n` with `let mut` at line 5, and the logic binds each name once",
             Kernel::Elsewhere,
         ),
         row(

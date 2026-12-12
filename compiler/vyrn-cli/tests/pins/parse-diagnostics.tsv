@@ -1070,7 +1070,8 @@ compiler/vyrn-cli/tests/refusals/r228_decide_refuses_a_proposition_the_kernel_ev
 compiler/vyrn-cli/tests/refusals/r229_omega_refuses_an_order_with_no_linear_proof.vyrn	0	cbf29ce484222325	20	19	33b47fbca1d76c02
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	2fa9dd9914a299e6
 compiler/vyrn-cli/tests/refusals/r230_cases_reads_only_the_theorems_parameters.vyrn	0	cbf29ce484222325	20	18	e7da53b62643f30d
-compiler/vyrn-cli/tests/refusals/r231_a_logic_body_reads_only_if_and_return.vyrn	0	cbf29ce484222325	20	17	8d2248b11f1241b2
+compiler/vyrn-cli/tests/refusals/r231_a_logic_body_reads_only_let_if_and_return.vyrn	0	cbf29ce484222325	20	17	8d2248b11f1241b2
+compiler/vyrn-cli/tests/refusals/r232_a_logic_body_binds_each_name_once.vyrn	0	cbf29ce484222325	20	17	dae2c3fbcfc5e227
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
 compiler/vyrn-cli/tests/refusals/r25_consume_inside_a_loop.vyrn	0	cbf29ce484222325	20	13	4ace628b68fd5aa2
@@ -1376,7 +1377,7 @@ examples/bits.vyrn	0	cbf29ce484222325	20	14	2c1dfd4b0adefec4
 examples/blockarms.vyrn	0	cbf29ce484222325	20	15	e58500b15f091963
 examples/blockvalarm.vyrn	0	cbf29ce484222325	20	19	2fe18ae6aa29d06a
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	0	cbf29ce484222325	20	17	1202f8591e4bcb6d
-examples/branch.vyrn	0	cbf29ce484222325	20	19	2471c52f38fb02e4
+examples/branch.vyrn	0	cbf29ce484222325	20	17	8df0b015df5f4f41
 examples/branchtypes.vyrn	0	cbf29ce484222325	20	19	31a14f08b9e2258a
 examples/bsearch.vyrn	0	cbf29ce484222325	20	17	690e8be941d779aa
 examples/bytecount.vyrn	0	cbf29ce484222325	20	16	3db06fa1b0261cb3

@@ -1,6 +1,6 @@
-// A logic function may branch: `if` is the logic's `ite` on the condition's
-// decision, and `cases` on the condition splits a proof the same way, each
-// arm holding the condition or its negation.
+// A logic function may bind and branch: `let` names a value, `if` is the
+// logic's `ite` on the condition's decision, and `cases` on the condition
+// splits a proof the same way, each arm holding the condition or its negation.
 
 import { Nat } from "std/logic"
 
@@ -36,6 +36,16 @@ theorem pickSame(b: Bool, x: Nat) where pick(b, x, x) == x {
         true => simp(pick),
         false => simp(pick),
     }
+}
+
+fn double(a: Nat) -> Nat {
+    let d = a + a
+    return d
+}
+
+theorem doubleIsTwice(a: Nat) where double(a) == 2 * a {
+    simp(double)
+    omega
 }
 
 fn main() -> Int64 {
