@@ -454,7 +454,11 @@ No later pass reads a fact, and the check prover takes none as a premise.
 
 `movecheck.rs` states no rule. It orders refusals by source
 (`movecheck::in_source_order`) and memoizes per-body judgments for the editor (`movecheck::Judgments`), so a
-keystroke re-judges only the bodies whose key changed.
+keystroke re-judges only the bodies whose key changed. The memo keeps each root
+theorem's refusal and goals too, by its key (`movecheck::proof_keys`): its statement
+and tactics under its own first line, the root functions they unfold, the keys of the
+theorems it cites and every module hash. `theorem::check` loads the logic only for a
+theorem the memo does not serve, and judges again every theorem one of those cites.
 
 A load reads a stored row for each given std function
 (`vyrn_lower::stdrows`), written by its module's own load into the generator
@@ -556,6 +560,10 @@ design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
 `Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and
 `theorem::Elab::unelab` turns a term back into the Vyrn expression the
 elaborator maps to it, so `check::spelled` prints the goal as source.
+Given a trace, `prove` also records the goals before and after each tactic
+and the goal of each `case` arm (`Seen`), a tactic named by its index in the
+script's preorder. The editor's check traces, and `theorem::check` places
+each record at the tactic's span with the same printer (`TacticGoals`).
 
 A type parameter `T` of a logic function or a theorem is a binder
 `T : Type u_T` over the universe parameter `u_T`. A named constant's

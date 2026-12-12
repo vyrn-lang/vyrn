@@ -871,6 +871,7 @@ fn handle_request(server: &mut Server, req: Request) -> Response {
         }
         "vyrn/costLenses" => Response::new_ok(req.id, Some(handle_cost_lenses(server, req.params))),
         "vyrn/costRows" => Response::new_ok(req.id, Some(handle_cost_rows(server, req.params))),
+        "vyrn/goals" => Response::new_ok(req.id, handle_goals(server, req.params)),
         "vyrn/generatedSource" => {
             Response::new_ok(req.id, handle_generated_source(server, req.params))
         }
@@ -949,6 +950,62 @@ fn handle_cost_rows(server: &Server, params: serde_json::Value) -> Vec<serde_jso
             })
         })
         .collect()
+}
+
+/// `vyrn/goals`, as Lean's `$/lean/plainGoal`: `{ before, after }` at the innermost tactic or
+/// `case` arm of a theorem under `position` ([`goals_at`]), each goal `{ hyps, target }`;
+/// `after` is null for an arm and a tactic that fails. Null off every tactic.
+fn handle_goals(server: &Server, params: serde_json::Value) -> Option<serde_json::Value> {
+    let p: TextDocumentPositionParams = serde_json::from_value(params).ok()?;
+    let uri = &p.text_document.uri;
+    let text = doc_text(server, uri)?;
+    let (line, col) = to_frontend(&text, &p.position);
+    let (analysis, _) = lookup(server, uri)?;
+    let g = goals_at(&analysis, line, col)?;
+    let shown = |gs: &[vyrn_frontend::symbols::ShownGoal]| -> Vec<Goal> {
+        (gs.iter())
+            .map(|g| Goal {
+                hyps: g.hyps.clone(),
+                target: g.target.clone(),
+            })
+            .collect()
+    };
+    let after = match &g.after {
+        vyrn_frontend::symbols::After::Goals(gs) => Some(shown(gs)),
+        _ => None,
+    };
+    serde_json::to_value(Goals {
+        before: shown(&g.before),
+        after,
+    })
+    .ok()
+}
+
+/// The answer of `vyrn/goals` ([`handle_goals`]).
+#[derive(serde::Serialize)]
+struct Goals {
+    before: Vec<Goal>,
+    after: Option<Vec<Goal>>,
+}
+
+/// One goal: each hypothesis as `name: Type`, then the target.
+#[derive(serde::Serialize)]
+struct Goal {
+    hyps: Vec<String>,
+    target: String,
+}
+
+/// The goals of the innermost tactic or arm whose span holds the frontend position
+/// `(line, col)`: of those that hold it, the one that starts last.
+fn goals_at(
+    analysis: &Analysis,
+    line: usize,
+    col: usize,
+) -> Option<&vyrn_frontend::symbols::TacticGoals> {
+    let at = vyrn_frontend::gen::Pos { line, col };
+    (analysis.goals.iter())
+        .filter(|g| g.from <= at && at <= g.to)
+        .max_by_key(|g| g.from)
 }
 
 /// `vyrn/routeLenses`: one `{ line, title, method, path, source }` per mounted
@@ -1032,7 +1089,17 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
         })
     };
     let cost = cost_hover(server, uri, &text, p.text_document_position_params.position);
-    let parts: Vec<String> = [ordinary, note, cost.as_ref().map(|c| c.0.clone())]
+    let goal =
+        (is_vyrn_uri(uri).then(|| lookup(server, uri)).flatten()).and_then(|(analysis, _)| {
+            let g = goals_at(&analysis, line, col)?.before.first()?.clone();
+            let lines: Vec<String> = g
+                .hyps
+                .into_iter()
+                .chain([format!("|- {}", g.target)])
+                .collect();
+            Some(format!("```vyrn\n{}\n```", lines.join("\n")))
+        });
+    let parts: Vec<String> = [ordinary, note, cost.as_ref().map(|c| c.0.clone()), goal]
         .into_iter()
         .flatten()
         .collect();

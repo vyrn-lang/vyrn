@@ -426,6 +426,8 @@ const COMMANDS: &[Cmd] = &[
         Flag("--proofs", None, "per removed check: its goal and each premise with its source"),
         Flag("--uses", Some("fn"), "with --proofs: every removed check of the program that rests on a clause of fn"),
         Flag("--postulates", None, "every clause on a declaration with no body: a fact no body proves, which every call assumes"),
+        Flag("--goals", None, "every obligation of each function and theorem, by its name, and how it is met: closed, kept as a check, refused or open"),
+        Flag("--axioms", Some("theorem"), "the axioms the theorem rests on, as Lean's #print axioms"),
         Flag("--capability", Some("capability"), "every import chain that pulls the capability into the artifact the file argument names"),
     ]),
     cmd("routes", Host::Report, Pos::File, routes_cmd, "the resolved wire table: every derived, pinned, hand-written and page path the router mounts, with its source", &[
@@ -871,11 +873,17 @@ impl Project {
     }
 
     /// [`Project::checked`] for a report, which also loads a program refused
-    /// only for the checks a `proved` module keeps: the report marks them
-    /// ([`insight::Verb::Refuses`]).
+    /// only for the checks a `proved` module keeps, which the report marks
+    /// ([`insight::Verb::Refuses`]), and for theorems their tactics do not
+    /// prove, which `why --goals` names.
     fn reported_on(&self, root: &str, source: &str) -> Result<Loaded, ExitCode> {
-        let marked =
-            |d: &Diagnostic| matches!(d.rule, Some(vyrn_frontend::rules::Rule::ProvedKept { .. }));
+        use vyrn_frontend::rules::Rule;
+        let marked = |d: &Diagnostic| {
+            matches!(
+                d.rule,
+                Some(Rule::ProvedKept { .. } | Rule::TheoremUnproved { .. })
+            )
+        };
         (self.loaded(root, source, &[], &marked)).map_err(|_| ExitCode::FAILURE)
     }
 
@@ -1015,6 +1023,12 @@ fn why_cmd(call: &Call) -> Outcome {
     }
     if call.has("--postulates") {
         return why_postulates(flags, file);
+    }
+    if call.has("--goals") {
+        return why_goals(flags, file);
+    }
+    if let Some(name) = call.value("--axioms") {
+        return why_axioms(flags, file, name);
     }
     if !call.has("--contract") {
         return why_audience(flags, file);
@@ -1559,11 +1573,12 @@ fn json_str(s: &str) -> String {
 
 /// The rows of `why --cost` for each function of the root file ([`insight::table`]), with a
 /// call into another file named as an import spells it: `std/strings`, or the path from the
-/// root's directory.
+/// root's directory, and each proved check's row where `proofs`.
 fn cost_table(
     program: &vyrn_frontend::ast::Program,
     world: &vyrn_lower::World,
     path: &str,
+    proofs: bool,
 ) -> CostTable {
     let (std, here) = (std_root(), path.rsplit_once('/').map_or("", |(d, _)| d));
     insight::table(
@@ -1578,7 +1593,7 @@ fn cost_table(
             }
             None => rel_to(file, here),
         },
-        false,
+        proofs,
     )
 }
 
@@ -1597,7 +1612,7 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
         lastrun::Found::Never => None,
         lastrun::Found::Fresh(sites) => Some(sites),
     };
-    let (table, [alloc, grow, copy, kept, proved]) = cost_table(&program, &world, &path);
+    let (table, [alloc, grow, copy, kept, proved]) = cost_table(&program, &world, &path, false);
     for (id, shown) in table {
         if shown.is_empty() {
             continue;
@@ -1696,6 +1711,109 @@ fn why_proofs(flags: GlobalFlags, file: &str, uses: Option<&str>) -> Outcome {
             .count();
     }
     println!("summary: {removed} checks removed, {inferred} resting on an inferred fact");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `vyrn why --goals <file>`: each obligation of the file, by its name, with its status. A
+/// function's are its checks, each closed by `auto`, kept as a run-time check, or refused in
+/// a `proved` module. A theorem's are the goals its tactics act on, each named by its case,
+/// closed by a tactic or reduced by it to the goals it opens; a refused theorem names the goal
+/// it leaves open. Exit 0 whenever it could answer.
+fn why_goals(flags: GlobalFlags, file: &str) -> Outcome {
+    use vyrn_frontend::symbols::After;
+    use vyrn_lower::insight::Verb;
+    let (path, source, (program, world)) = why_checked(flags, file)?;
+    println!("{}", dos_to_slash(file));
+    let (mut closed, mut kept, mut refused, mut open) = (0, 0, 0, 0);
+    let (table, _) = cost_table(&program, &world, &path, true);
+    for (id, rows) in table {
+        let mut head = Some(fn_head(&program, id));
+        for ((line, verb), row) in &rows {
+            let status = match verb {
+                Verb::Proves => "closed by auto",
+                Verb::Keeps => "kept as a check",
+                Verb::Refuses => "refused",
+                _ => continue,
+            };
+            let n = row.items(*verb).len();
+            match verb {
+                Verb::Proves => closed += n,
+                Verb::Keeps => kept += n,
+                _ => refused += n,
+            }
+            if let Some(h) = head.take() {
+                println!("{h}");
+            }
+            println!("{line:>5}  {status}: {}", row.text(*verb));
+        }
+    }
+    let (diags, goals) = vyrn_lower::theorem::check(&program, true);
+    let lines: Vec<&str> = source.lines().collect();
+    for t in &program.theorems {
+        let name = program.spellings.written(t.name.as_str());
+        match diags.iter().find(|d| d.line == t.line) {
+            Some(d) => {
+                open += 1;
+                println!("{}", d.message);
+            }
+            None => println!("theorem `{name}` is proved"),
+        }
+        let own = |g: &&vyrn_frontend::symbols::TacticGoals| {
+            g.case == name || g.case.starts_with(&format!("{name}."))
+        };
+        for g in goals.iter().filter(own) {
+            let (After::Goals(after), Some(goal)) = (&g.after, g.before.first()) else {
+                continue;
+            };
+            let word: String = (lines.get(g.from.line - 1).unwrap_or(&""))
+                .chars()
+                .skip(g.from.col - 1)
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let arms = (goals.iter())
+                .filter(|a| a.after == After::Arm && g.from < a.from && a.to <= g.to)
+                .filter(|a| {
+                    a.case
+                        .strip_prefix(&g.case)
+                        .is_some_and(|c| c.matches('.').count() == 1)
+                })
+                .count();
+            let status = match after.len() + 1 - g.before.len() {
+                _ if arms > 0 => format!("split by `{word}` into {arms} cases"),
+                0 => {
+                    closed += 1;
+                    format!("closed by `{word}`")
+                }
+                1 => format!("reduced by `{word}` to 1 goal"),
+                n => format!("reduced by `{word}` to {n} goals"),
+            };
+            let at = format!("{}:{}", g.from.line, g.from.col);
+            println!("{at:>7}  {}: {status}: `{goal}`", g.case);
+        }
+    }
+    println!("summary: {closed} closed, {kept} kept as checks, {refused} refused, {open} open");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `vyrn why --axioms <name> <file>`: the axioms the theorem `name` rests on, as Lean's
+/// `#print axioms`. Exit 1 for a name that is no theorem of the file, or a refused one.
+fn why_axioms(flags: GlobalFlags, file: &str, name: &str) -> Outcome {
+    let (_, _, (program, _)) = why_checked(flags, file)?;
+    println!("{}", dos_to_slash(file));
+    let Some(t) =
+        (program.theorems.iter()).find(|t| program.spellings.written(t.name.as_str()) == name)
+    else {
+        eprintln!("error: `--axioms` names `{name}`, and the file declares no theorem `{name}`");
+        return Ok(ExitCode::from(1));
+    };
+    match vyrn_lower::theorem::axioms(&program, t) {
+        Ok(axioms) if axioms.is_empty() => println!("theorem {name} rests on no axiom"),
+        Ok(axioms) => println!("theorem {name} rests on: {}", axioms.join(", ")),
+        Err(refusal) => {
+            eprintln!("error: {}", refusal.message);
+            return Ok(ExitCode::from(1));
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -6004,7 +6122,7 @@ fn run_wasm(
     let clock = std::time::Instant::now();
     let table = profile
         .as_ref()
-        .map(|_| cost_table(program, &world, path).0);
+        .map(|_| cost_table(program, &world, path, false).0);
     let bytes = match vyrn_codegen::direct::compile(program, world) {
         Ok(b) => b,
         Err(e) => {
