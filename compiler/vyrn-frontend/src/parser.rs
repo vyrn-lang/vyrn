@@ -751,6 +751,8 @@ fn build(
         globals: Vec::new(),
         tests: Vec::new(),
         benches: Vec::new(),
+        theorems: Vec::new(),
+        logic: None,
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
@@ -1210,6 +1212,12 @@ impl<'a> Build<'a> {
                 program.functions.push(f);
             }
             _ if self.at_word("logging") => self.logging_config(program),
+            _ if self.at_word("theorem") => {
+                let t = self.theorem(doc);
+                if !imported {
+                    program.theorems.push(t);
+                }
+            }
             _ if self.at_word("test") || self.at_word("bench") => {
                 let line = self.line();
                 let test = self.at_word("test");
@@ -1803,6 +1811,109 @@ impl<'a> Build<'a> {
             }
             self.eat(&Tok::Comma);
         }
+    }
+
+    /// `theorem name<T>(params) where claim { tactics }`.
+    fn theorem(&mut self, doc: Option<String>) -> Theorem {
+        let line = self.line();
+        self.at += 1;
+        let col = self.col();
+        let name = self.name();
+        let (type_params, _) = self.type_param_binder(false);
+        let mark = self.scope(&type_params);
+        let params = self.params(None);
+        self.eat(&Tok::Where);
+        let claim = self.expr();
+        self.eat(&Tok::LBrace);
+        let tactics = self.tactics(&Tok::RBrace);
+        self.eat(&Tok::RBrace);
+        self.consts.truncate(mark);
+        Theorem {
+            name,
+            type_params,
+            params,
+            claim,
+            tactics,
+            doc,
+            line,
+            col,
+        }
+    }
+
+    /// The tactics before `end` or a `,`, with the `;` between them dropped.
+    fn tactics(&mut self, end: &Tok) -> Vec<Tactic> {
+        let mut out = Vec::new();
+        loop {
+            match self.peek() {
+                Tok::Semi => self.at += 1,
+                t if t == end || *t == Tok::Comma || *t == Tok::Eof => return out,
+                _ => out.push(self.tactic()),
+            }
+        }
+    }
+
+    fn tactic(&mut self) -> Tactic {
+        let word = self.ident();
+        match &*word {
+            "intro" => {
+                self.eat(&Tok::LParen);
+                let mut names = Vec::new();
+                while !self.eat(&Tok::RParen) {
+                    names.push(self.ident());
+                    self.eat(&Tok::Comma);
+                }
+                Tactic::Intro(names)
+            }
+            "exact" => Tactic::Exact(self.expr()),
+            "apply" => Tactic::Apply(self.expr()),
+            "rw" => Tactic::Rw(self.lemmas()),
+            "simp" => Tactic::Simp(self.lemmas()),
+            "ring" => Tactic::Ring,
+            "rfl" => Tactic::Rfl,
+            "induction" | "cases" => {
+                let on = self.ident();
+                self.eat(&Tok::LBrace);
+                let mut arms = Vec::new();
+                while !self.eat(&Tok::RBrace) {
+                    let ctor = self.ident();
+                    let mut names = Vec::new();
+                    if self.eat(&Tok::LParen) {
+                        while !self.eat(&Tok::RParen) {
+                            names.push(self.ident());
+                            self.eat(&Tok::Comma);
+                        }
+                    }
+                    while self.eat(&Tok::Comma) {
+                        names.push(self.ident());
+                    }
+                    self.eat(&Tok::FatArrow);
+                    let tactics = self.tactics(&Tok::RBrace);
+                    self.eat(&Tok::Comma);
+                    arms.push(TacticArm {
+                        ctor,
+                        names,
+                        tactics,
+                    });
+                }
+                match &*word {
+                    "induction" => Tactic::Induction(on, arms),
+                    _ => Tactic::Cases(on, arms),
+                }
+            }
+            other => unreachable!("the grammar's tactic is {other}"),
+        }
+    }
+
+    /// `(e, ..)`, or nothing.
+    fn lemmas(&mut self) -> Vec<Expr> {
+        let mut out = Vec::new();
+        if self.eat(&Tok::LParen) {
+            while !self.eat(&Tok::RParen) {
+                out.push(self.expr());
+                self.eat(&Tok::Comma);
+            }
+        }
+        out
     }
 
     fn log_sink(&mut self) -> LogSink {
@@ -4290,6 +4401,29 @@ test \"t\" {{ assert(c(1) == 1) }}"
             "fn f() -> Int64 { if a { return 1 } else { if b { return 2 } else { return 3 } } }",
         );
         assert_eq!(sugar.functions[0].body, nested.functions[0].body);
+    }
+
+    const B1: &str = "theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {\n    induction n {\n        Zero => simp(oddSum),\n        Succ(k), ih => simp(oddSum, ih) ring,\n    }\n}\n";
+
+    #[test]
+    fn a_theorem_parses_to_its_tactics() {
+        let p = parse_src(B1);
+        let t = &p.theorems[0];
+        assert_eq!(t.name, "oddSumSquare");
+        let [Tactic::Induction(on, arms)] = &t.tactics[..] else {
+            panic!("one induction, found {:?}", t.tactics);
+        };
+        assert_eq!(on, "n");
+        assert_eq!((arms[0].ctor.as_str(), arms[0].names.len()), ("Zero", 0));
+        assert_eq!(arms[1].names, ["k", "ih"]);
+        assert!(matches!(&arms[1].tactics[..], [Tactic::Simp(es), Tactic::Ring] if es.len() == 2));
+    }
+
+    #[test]
+    fn a_word_that_is_no_tactic_is_refused() {
+        let src = "theorem t(n: Nat) where n == n { blast }";
+        let e = parse(lex(src).unwrap()).unwrap_err();
+        assert!(e.message.contains("expected a tactic"), "{}", e.message);
     }
 
     #[test]

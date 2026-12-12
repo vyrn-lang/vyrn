@@ -438,6 +438,12 @@ mod tests {
     }
 
     #[test]
+    fn a_theorem_keeps_its_layout() {
+        let src = "theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {\n    induction n {\n        Zero => simp(oddSum),\n        Succ(k), ih => simp(oddSum, ih) ring,\n    }\n}\n";
+        assert_eq!(f(src), src);
+    }
+
+    #[test]
     fn drops_semicolons_and_normalizes_spacing() {
         assert_eq!(f("fn main()->Int64{let x=1+2;return x;}"), {
             "fn main() -> Int64 { let x = 1 + 2 return x }\n"
