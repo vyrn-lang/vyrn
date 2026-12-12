@@ -384,6 +384,9 @@ impl<'a> Elab<'a> {
             ast::Tactic::Rfl => T::Rfl,
             ast::Tactic::Omega => T::Omega,
             ast::Tactic::Decide => T::Decide,
+            ast::Tactic::Bounds => {
+                return Err("`bounds` closes the goals of a body's `proof` block".into())
+            }
             ast::Tactic::Induction(x, arms) => T::Induction(x.clone(), self.arms(arms, scope)?),
             ast::Tactic::Cases(Expr::Var { name, .. }, arms) => T::Cases(
                 vyrn_prove::Term::Name(name.clone()),

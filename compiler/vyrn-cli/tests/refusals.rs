@@ -994,14 +994,26 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r257_a_linear_obligation_is_closed_by_omega.vyrn",
-            "an obligation of a body is closed only by omega or ring",
-            "the proof of `countUp` does not hold: `result` is a goal of arithmetic, which `omega` and `ring` close",
+            "an obligation of a body is closed only by omega, ring or bounds",
+            "the proof of `countUp` does not hold: `result` is a goal of arithmetic, which `omega`, `ring` and `bounds` close",
             Kernel::Elsewhere,
         ),
         row(
             "r258_a_proof_case_omega_cannot_close_is_refused.vyrn",
             "a proof block's obligation no certificate closes is refused, with its goal",
             "the proof of `countUp` does not hold: `omega` finds no linear proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r301_bounds_needs_a_bound_on_each_factor.vyrn",
+            "bounds closes a product's goal only from bounds on its factors",
+            "the proof of `square` does not hold: `bounds` finds no polynomial proof of `fits`, at the goal `a >= 0 |- -a * a + 9223372036854775807 >= 0`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r302_bounds_closes_only_a_body_goal.vyrn",
+            "bounds closes the goals of a body's proof block, not a theorem's",
+            "theorem `twice` is not proved: `bounds` closes the goals of a body's `proof` block",
             Kernel::Elsewhere,
         ),
         row(

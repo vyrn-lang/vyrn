@@ -344,6 +344,9 @@ pub enum Reach {
     Linear,
     /// `ring`: any goal from every premise, each monomial an atom.
     Ring,
+    /// `bounds`: as `ring`, and from each product of two linear premises,
+    /// which bounds a product of bounded values.
+    Bounds,
 }
 
 impl Reach {
@@ -351,6 +354,7 @@ impl Reach {
         match t {
             ast::Tactic::Omega => Some(Reach::Linear),
             ast::Tactic::Ring => Some(Reach::Ring),
+            ast::Tactic::Bounds => Some(Reach::Bounds),
             _ => None,
         }
     }
@@ -359,6 +363,7 @@ impl Reach {
         match self {
             Reach::Linear => "omega",
             Reach::Ring => "ring",
+            Reach::Bounds => "bounds",
         }
     }
 
@@ -366,22 +371,37 @@ impl Reach {
     fn kind(self) -> &'static str {
         match self {
             Reach::Linear => "linear",
-            Reach::Ring => "polynomial",
+            Reach::Ring | Reach::Bounds => "polynomial",
         }
     }
 }
 
 /// A certificate for `0 <= g` from `0 <= h` for each `h` of `hs`, each use
-/// one premise `reach` admits: `g - sum k * h` is a constant at least 0.
+/// a premise or a product `reach` admits: `g - sum k * p` is a constant at
+/// least 0.
 pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
     let linear = reach == Reach::Linear;
     if linear && !g.linear() {
         return None;
     }
-    let ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
+    let mut ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
         .filter(|(_, h)| !linear || h.linear())
         .map(|(i, h)| (vec![i], h.clone()))
         .collect();
+    if reach == Reach::Bounds {
+        // A range's constant near 2^63 squared passes `i128`, and bounds
+        // nothing a smaller premise does not.
+        let small: Vec<usize> = (0..hs.len())
+            .filter(|&i| hs[i].linear() && hs[i].c.abs() < 1 << 62)
+            .collect();
+        for (a, &i) in small.iter().enumerate() {
+            for &j in &small[a..] {
+                if let Some(p) = hs[i].mul(&hs[j]).filter(|p| !p.linear()) {
+                    ps.push((vec![i, j], p));
+                }
+            }
+        }
+    }
     combine(&ps, g)
 }
 
@@ -608,7 +628,9 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
         let reaches = (tactics.iter().map(Reach::of))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| {
-                format!("`{name}` is a goal of arithmetic, which `omega` and `ring` close")
+                format!(
+                    "`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close"
+                )
             })?;
         let reach = reaches.iter().copied().max().unwrap_or(Reach::Linear);
         certificate(&g.hyps, &g.goal, reach).ok_or_else(|| {
