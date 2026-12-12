@@ -36,7 +36,7 @@ fn rows_of(file: &std::path::Path, body: &str) -> Vec<String> {
             inside = head.split('(').next() == Some(body);
         } else if inside {
             let w: Vec<&str> = l.split_whitespace().collect();
-            if matches!(w.first(), Some(&"proved" | &"check")) {
+            if matches!(w.first(), Some(&"proved" | &"check" | &"proof")) {
                 rows.push(format!("{} {}", w[0], w[1]));
             }
         }
