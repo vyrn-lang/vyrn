@@ -731,6 +731,7 @@ examples/lib/shapes.vyrn	origin	yes	no, the value of line 13 is Point, not an in
 examples/lib/shapes.vyrn	shift	yes	no, `p` is Point, not an integer, Bool or a read array of one
 examples/lib/shapes.vyrn	colorRank	yes	no, `c` is Color, not an integer, Bool or a read array of one
 examples/lib/shapes.vyrn	describe	yes	no, the result is String, not an integer, Bool or a read array of one
+examples/linear.vyrn	main	yes	yes, emulated Int64
 examples/linkedlist.vyrn	sum	no, it calls `panic`	no, its effect set is trap
 examples/linkedlist.vyrn	length	no, it calls `panic`	no, its effect set is trap
 examples/linkedlist.vyrn	freeList	no, it calls `freeNode`, which is not trap-free	no, its effect set is alloc, trap
@@ -1088,6 +1089,7 @@ examples/revcomp.vyrn	writeReverseComplement	yes	no, its effect set is alloc, wr
 examples/revcomp.vyrn	run	yes	no, its effect set is alloc, read-input, write-output
 examples/revcomp.vyrn	syntheticSequence	no, it keeps an index check	no, its effect set is alloc
 examples/revcomp.vyrn	main	yes	no, its effect set is alloc, read-input, write-output
+examples/reverse.vyrn	main	yes	yes, emulated Int64
 examples/rpc.vyrn	onGetUser	yes	no, its effect set is alloc, module-state
 examples/rpc.vyrn	onCreateUser	yes	no, its effect set is alloc, module-state
 examples/rpc.vyrn	onDeleteUser	yes	no, its effect set is alloc, module-state
