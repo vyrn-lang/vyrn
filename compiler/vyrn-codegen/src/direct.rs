@@ -2561,6 +2561,8 @@ enum Rel {
     Stream(Type),
     /// A `String` - the place holds the buffer pointer itself.
     Str,
+    /// An `Array` whose elements own nothing: the place holds the block it frees.
+    Word,
     /// An aggregate owning heap buffers at these byte offsets: an `Array`'s data,
     /// a `Map`'s keys and values, a `SmallArray`'s `data` (null while inline,
     /// which `free` refuses).
@@ -2627,7 +2629,7 @@ enum Held {
 enum PartIn {
     /// The parent's own: its slot, or the caller's where it lands.
     Parent,
-    /// A heap array's element buffer, of this many bytes.
+    /// A heap array's block, of this many bytes with its header.
     Buffer(u32),
     /// A variant's boxed payload, of this many bytes.
     Box(u32),
@@ -2718,6 +2720,10 @@ fn agg_landed(b: &mut Frame, size: u32, in_place: bool) {
 impl Dest {
     /// Push the address `off` bytes into this destination.
     fn addr(self, b: &mut Frame, off: u32) {
+        if let Dest::Slot(base) = self {
+            b.slot(base + off);
+            return;
+        }
         let k = self.base(b, off);
         if k != 0 {
             b.ins(&Instruction::I32Const(k as i32));
@@ -3144,7 +3150,13 @@ fn lower_body(
             (has(Extern) || stores, has(Extern) || has(ModuleState))
         }
     };
-    let mut copy_out: Vec<(u32, Place, Repr, Type)> = Vec::new();
+    // The fourth part: the caller's value is released before the copy-out stores over it.
+    let deep_in = |t: &Type| {
+        touches
+            && cx.resolve(t) != Type::Str
+            && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
+    };
+    let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
     // A waiting frame takes its parameters in on its first call only; a later one restores them.
     if resume.is_some() {
         let frame = params.len() as u32 - 1;
@@ -3178,12 +3190,19 @@ fn lower_body(
                     let own = b.local(*v);
                     b.ins(&Instruction::LocalGet(local));
                     b.ins(&cx.load(&p.ty, 0));
+                    // A word that owns heap names the caller's block, which a growth
+                    // frees; a callee that reads module state reads the caller's value
+                    // whole, so it gets a copy of its own.
+                    if deep_in(&p.ty) {
+                        cx_fn.copy_stack(m, &mut b, &p.ty, f.line)?;
+                    }
                     b.ins(&Instruction::LocalSet(own));
                     Place::Local(own)
                 }
                 Repr::Unit => return unsupported("a `modify` parameter of Unit", f.line),
             };
-            copy_out.push((local, place, r.clone(), p.ty.clone()));
+            let deep = matches!(r, Repr::Scalar(_)) && deep_in(&p.ty);
+            copy_out.push((local, place, r.clone(), p.ty.clone(), deep));
             place
         } else {
             match &r {
@@ -3284,7 +3303,19 @@ fn lower_body(
 
     // The `modify` copy-out, once, at the one exit. Stack-neutral, so a scalar result on the
     // stack survives it.
-    for (arg, place, r, ty) in &copy_out {
+    for (arg, place, r, ty, deep) in &copy_out {
+        let rel = if *deep {
+            cx_fn.rel_for(ty, f.line)?
+        } else {
+            None
+        };
+        if let Some(rel) = rel {
+            let old = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(*arg));
+            b.ins(&cx.load(ty, 0));
+            b.ins(&Instruction::LocalSet(old));
+            cx_fn.emit_rel(m, &mut b, Place::Local(old), &rel, f.line)?;
+        }
         match (place, r) {
             (Place::Local(own), _) => {
                 b.ins(&Instruction::LocalGet(*arg));
@@ -4115,6 +4146,18 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
+            Rel::Word => {
+                match p {
+                    Place::Local(l) => b.ins(&Instruction::LocalGet(l)),
+                    _ => {
+                        p.addr(b, 0)
+                            .ok_or_else(|| defect("an Array with no place", line))?;
+                        b.ins(&Instruction::I32Load(word()))
+                    }
+                };
+                b.ins(&Instruction::Call(self.cx.rt.free));
+                Ok(())
+            }
             Rel::Buffers(offs) => {
                 for &off in offs {
                     match p {
@@ -4131,9 +4174,23 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 Ok(())
             }
-            // The walk needs an address; an aggregate in a local is its address.
+            // The walk needs an address; an aggregate in a local is its address, and a
+            // scalar in one is spilled to 8 static bytes of this site's own. The walk reads
+            // the word before it calls anything, so a recursion through the site is safe. A
+            // frame slot taken here overlapped a live `blackBox` map in langbench's lookup miss.
             Rel::Deep(ty, holes) => {
-                let a = self.addr_local(b, p, 0);
+                let a = match (p, self.cx.repr(ty, line)?) {
+                    (Place::Local(l), Repr::Scalar(_)) => {
+                        let spill = m.reserve(8, 8);
+                        b.hole(spill.0)
+                            .ins(&Instruction::LocalGet(l))
+                            .ins(&self.cx.store(ty, 0));
+                        let a = b.local(ValType::I32);
+                        b.hole(spill.0).ins(&Instruction::LocalSet(a));
+                        a
+                    }
+                    _ => self.addr_local(b, p, 0),
+                };
                 let t = ty.clone();
                 // The places a `consume` took; empty for most bindings.
                 self.rel_holes = holes.clone();
@@ -4181,6 +4238,25 @@ impl<'p> Fn_<'_, 'p> {
         self.push_place(b, p, ty, line)?;
         self.coerce(m, b, ty, &param, line)?;
         b.ins(&Instruction::Call(sig.index));
+        Ok(())
+    }
+
+    /// Stores the scalar of type `t` on the stack into `place`.
+    fn put_place(&self, b: &mut Frame, place: Place, t: &Type, line: usize) -> Result<(), String> {
+        if let Place::Local(l) = place {
+            b.ins(&Instruction::LocalSet(l));
+            return Ok(());
+        }
+        let Repr::Scalar(v) = self.cx.repr(t, line)? else {
+            return internal("a scalar store of an aggregate", line);
+        };
+        let x = b.local(v);
+        b.ins(&Instruction::LocalSet(x));
+        place
+            .addr(b, 0)
+            .ok_or_else(|| defect("a store into a place with no address", line))?;
+        b.ins(&Instruction::LocalGet(x));
+        b.ins(&self.cx.store(t, 0));
         Ok(())
     }
 
@@ -4283,7 +4359,7 @@ impl<'p> Fn_<'_, 'p> {
         let buffer = self.cx.loop_buffer_only(key);
         Ok(self
             .rel_for(ty, line)?
-            .map(|r| if buffer { Rel::Buffers(vec![0]) } else { r }))
+            .map(|r| if buffer { Rel::Word } else { r }))
     }
 
     /// How a value of `ty` is reclaimed, or `None` for one that owns no heap: the
@@ -4302,7 +4378,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(match self.cx.world.ownership.proto.release_kind(&t) {
             Some(DropKind::Release(f, _)) => Some(Rel::Call(f, t.clone())),
             Some(DropKind::FreeStr) => Some(Rel::Str),
-            Some(DropKind::FreeArr) => Some(bufs(&[array::DATA])?),
+            Some(DropKind::FreeArr) => Some(Rel::Word),
             Some(DropKind::FreeMap) => Some(bufs(&[map::KEYS, map::VALS, map::IDX])?),
             // `data` is null until the array spills, and `free` refuses null.
             Some(DropKind::FreeSmallArr) => Some(bufs(&[small_array::DATA])?),
@@ -4443,16 +4519,16 @@ impl<'p> Fn_<'_, 'p> {
             // The elements first, then their buffer, which the walk still reads.
             ref arr_ty if arr_ty.array_of().is_some() && self.deep_row(&self.cx.resolve(ty)) => {
                 let inner = arr_ty.array_of().expect("an array");
-                let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
                 let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[array::LEN]);
+                let h = arr_word(b, a);
+                arr_length(b, h);
+                b.ins(&Instruction::I32WrapI64);
                 b.ins(&Instruction::LocalSet(n));
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
+                arr_data(b, h);
                 b.ins(&Instruction::LocalSet(data));
                 self.each(m, b, ShapeWalk::Rel, data, n, stride, &inner, line)?;
-                b.ins(&Instruction::LocalGet(data));
+                b.ins(&Instruction::LocalGet(h));
                 b.ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
@@ -4508,6 +4584,7 @@ impl<'p> Fn_<'_, 'p> {
             | Type::App(Head::Intrinsic(Intrinsic::Map), _) => {
                 let offs = match self.rel_for(ty, line)? {
                     Some(Rel::Buffers(o)) => o,
+                    Some(Rel::Word) => vec![0],
                     _ => return Ok(()),
                 };
                 for off in offs {
@@ -4633,6 +4710,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(p))
                     .ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
+            }
+            // An `Array` is the word's low half, released where it lies.
+            Word::Ext(ValType::I32) => {
+                let p = self.addr_local(b, Place::Local(a), off);
+                self.rel_at(m, b, p, pty, line)
             }
             _ => Ok(()),
         }
@@ -4823,10 +4905,9 @@ impl<'p> Fn_<'_, 'p> {
         });
         self.core_arg(m, b, "stringFromBytes", args, 0, Some(&bytes), line)?;
         let src = self.scratch(b, ValType::I32, 0);
-        let al = self.cx.layout(&bytes, line)?;
         b.ins(&Instruction::LocalSet(src));
         let off = b.alloc(l.size, l.align);
-        self.str_from_bytes(b, off, src, &al, line)?;
+        self.str_from_bytes(b, off, src, line)?;
         b.slot(off);
         Ok(ty)
     }
@@ -4879,12 +4960,8 @@ impl<'p> Fn_<'_, 'p> {
             bits: 8,
             signed: false,
         });
-        let l = self.cx.layout(&ty, line)?;
-        let off = b.alloc(l.size, l.align);
-        b.slot(off);
         self.str_range(m, b, "bytes", row, args, line)?;
         b.ins(&Instruction::Call(self.cx.rt.bytes_of));
-        b.slot(off);
         Ok(ty)
     }
 
@@ -4971,7 +5048,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
-    /// Call `std/runtime`'s `strFromBytes` for the `Array<UInt8>` header in local `src`, writing
+    /// Call `std/runtime`'s `strFromBytes` for the `Array<UInt8>` whose word is at the address in local `src`, writing
     /// the `Result<String, String>` into the frame slot at `dest`. The whole argument list,
     /// including `stringFault`'s answer, is built here, so no caller can miss one.
     fn str_from_bytes(
@@ -4979,7 +5056,6 @@ impl<'p> Fn_<'_, 'p> {
         b: &mut Frame,
         dest: u32,
         src: u32,
-        al: &Layout,
         line: usize,
     ) -> Result<(), String> {
         let check = vyrn_frontend::loader::STRING_FAULT;
@@ -4995,9 +5071,9 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::Call(check_idx));
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(fault));
-        b.ins(&Instruction::LocalGet(src));
-        b.ins(&Instruction::I32Load(word_at(al.fields[array::DATA])));
-        load_wrapped(b, src, al.fields[array::LEN]);
+        arr_data(b, src);
+        arr_length(b, src);
+        b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalGet(fault));
         b.ins(&Instruction::I32Const(self.cx.rt.bnul as i32))
             .ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
@@ -5326,7 +5402,7 @@ impl<'p> Fn_<'_, 'p> {
                 let Some((Intrinsic::ArrayN, inner, n)) = from_ty.as_inline() else {
                     return Err(crate::plan_disagrees(from, to, rung));
                 };
-                self.heapify(b, inner, n, to, line)
+                self.heapify(b, inner, n, line)
             }
             // A literal into a `SmallArray<T, N>` stays inline, with `cap` set to `N` as the
             // state discriminant. The checker proved `len <= N`.
@@ -6757,8 +6833,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I64ExtendI32U);
             }
             ("length", Type::App(Head::Intrinsic(Intrinsic::Array), _)) => {
-                let l = self.cx.layout(base, line)?;
-                b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
+                b.ins(&Instruction::I64Load(at(arr_len())));
             }
             ("length", Type::App(Head::Intrinsic(Intrinsic::ArrayN), args)) => {
                 let (_, n) = inline(&args, line)?;
@@ -6784,8 +6859,10 @@ impl<'p> Fn_<'_, 'p> {
 /// the buffer it started on; this must agree with the interpreter, which iterates a copy.
 #[derive(Clone)]
 struct Walk {
-    /// `i32` local: the address of element 0.
+    /// `i32` local: the address element 0 is `skip` bytes past.
     data: u32,
+    /// Bytes from `data` to element 0: an `Array`'s header, which a load folds.
+    skip: u32,
     /// `i64` local: the element count.
     len: u32,
     elem: Type,
@@ -6826,16 +6903,13 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<Type, String> {
         let arr = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(arr));
-        let al = self.cx.layout(&Type::array(inner.clone()), line)?;
         let sl = self.stream_layout(line)?;
         let off = b.alloc(sl.size, sl.align);
         b.ins(&Instruction::LocalGet(b.base()));
-        b.ins(&Instruction::LocalGet(arr));
-        b.ins(&Instruction::I32Load(word_at(al.fields[array::DATA])));
+        arr_data(b, arr);
         b.ins(&Instruction::I32Store(word_at(off + sl.fields[0])));
         b.ins(&Instruction::LocalGet(b.base()));
-        b.ins(&Instruction::LocalGet(arr));
-        b.ins(&Instruction::I64Load(at(al.fields[array::LEN])));
+        arr_length(b, arr);
         b.ins(&Instruction::I64Store(at(off + sl.fields[1])));
         // Tag -1 marks a buffer for the stream's whole life; a buffer leaves words 3-5 zero.
         for (i, v) in [(2usize, -1i64), (3, 0), (4, 0), (5, 0)] {
@@ -7171,8 +7245,11 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalSet(data));
             self.each(m, b, ShapeWalk::Rel, data, n, stride, elem, line)?;
         }
+        // A buffer's `data` is its array's element 0, past the block's header.
         b.ins(&Instruction::LocalGet(a));
         b.ins(&Instruction::I32Load(word_at(sl.fields[0])));
+        b.ins(&Instruction::I32Const(arr_data_at() as i32));
+        b.ins(&Instruction::I32Sub);
         b.ins(&Instruction::Call(self.cx.rt.free));
         self.depth -= 1;
         b.ins(&Instruction::Else);
@@ -7379,17 +7456,12 @@ impl<'p> Fn_<'_, 'p> {
         Ok(match self.cx.resolve(ty) {
             t if t.array_of().is_some() => {
                 let inner = t.into_array().expect("an array");
-                let l = self.cx.layout(ty, line)?;
-                let data = b.local(ValType::I32);
-                b.ins(&Instruction::LocalGet(addr));
-                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
-                b.ins(&Instruction::LocalSet(data));
-                b.ins(&Instruction::LocalGet(addr));
-                b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
+                arr_length(b, addr);
                 b.ins(&Instruction::LocalSet(len));
                 let stride = self.stride(&inner, line)?;
                 Walk {
-                    data,
+                    data: addr,
+                    skip: arr_data_at(),
                     len,
                     stride,
                     elem: inner,
@@ -7404,6 +7476,7 @@ impl<'p> Fn_<'_, 'p> {
                 let stride = self.stride(inner, line)?;
                 Walk {
                     data: addr,
+                    skip: 0,
                     len,
                     stride,
                     elem: inner.clone(),
@@ -7417,6 +7490,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(len));
                 Walk {
                     data: addr,
+                    skip: 0,
                     len,
                     stride: 1,
                     elem: Type::Int,
@@ -7434,6 +7508,7 @@ impl<'p> Fn_<'_, 'p> {
                 let stride = self.stride(inner, line)?;
                 Walk {
                     data: base,
+                    skip: 0,
                     len: sl,
                     stride,
                     elem: inner.clone(),
@@ -7446,6 +7521,15 @@ impl<'p> Fn_<'_, 'p> {
 
     /// Push the address of element `idx` (an `i64` local).
     fn elem_addr(&mut self, b: &mut Frame, w: &Walk, idx: u32) {
+        self.elem_base(b, w, idx);
+        if w.skip != 0 {
+            b.ins(&Instruction::I32Const(w.skip as i32));
+            b.ins(&Instruction::I32Add);
+        }
+    }
+
+    /// Push the address element `idx` is `w.skip` bytes past, for a load to fold.
+    fn elem_base(&mut self, b: &mut Frame, w: &Walk, idx: u32) {
         b.ins(&Instruction::LocalGet(w.data));
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32WrapI64);
@@ -8000,10 +8084,9 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
-    /// Builds `[a, b, c]` in an `Array<T>` position straight on the heap and writes the
-    /// `{ptr, len, cap}` triple at `dest`, with `len == cap == n` as in [`Fn_::heapify`].
-    /// The empty literal has a null `data`. `taken` is a buffer a part already took
-    /// ([`Fn_::core_part_dest`]).
+    /// Builds the `Array<inner>` literal `elems` and stores its block at `dest`, leaving
+    /// `dest`'s address, as [`Fn_::core_make`] expects. `taken` is the block a part built
+    /// in place already took ([`PartIn::Buffer`]).
     #[allow(clippy::too_many_arguments)]
     fn array_lit_heap(
         &mut self,
@@ -8016,33 +8099,48 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
         used: bool,
     ) -> Result<Type, String> {
-        let ty = Type::array(inner.clone());
-        let l = self.cx.layout(&ty, line)?;
-        let n = elems.len();
-        let buf = match taken {
-            Some(buf) => buf,
-            None if n == 0 => {
-                let buf = b.local(ValType::I32);
-                b.ins(&Instruction::I32Const(0));
-                b.ins(&Instruction::LocalSet(buf));
-                buf
-            }
-            None => self.heap_buf(b, self.extent(inner, n, line)?),
-        };
-        if n > 0 {
-            self.fixed_elems(m, b, Dest::Addr(buf, 0), inner, elems, line)?;
-        }
-        let to = dest.base(b, l.fields[array::DATA]);
-        b.ins(&Instruction::LocalGet(buf));
+        let to = dest.base(b, 0);
+        self.array_word(m, b, inner, elems, taken, line)?;
         b.ins(&Instruction::I32Store(word_at(to)));
-        for f in [l.fields[array::LEN], l.fields[array::CAP]] {
-            let to = dest.base(b, f);
-            b.ins(&Instruction::I64Const(n as i64));
-            b.ins(&Instruction::I64Store(at(to)));
-        }
         dest.addr(b, 0);
         self.dest_used = used;
-        Ok(ty)
+        Ok(Type::array(inner.clone()))
+    }
+
+    /// Pushes the block of the `Array<inner>` literal `elems`, with `len == cap == n`.
+    /// The empty array is block 0, which nothing allocates or writes.
+    fn array_word(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        inner: &Type,
+        elems: &[Val],
+        taken: Option<u32>,
+        line: usize,
+    ) -> Result<(), String> {
+        let n = elems.len();
+        if n == 0 {
+            b.ins(&Instruction::I32Const(0));
+            return Ok(());
+        }
+        let buf = match taken {
+            Some(buf) => buf,
+            None => self.heap_buf(b, arr_data_at() + self.extent(inner, n, line)?),
+        };
+        self.fixed_elems(m, b, Dest::Addr(buf, arr_data_at()), inner, elems, line)?;
+        self.arr_header(b, buf, n);
+        b.ins(&Instruction::LocalGet(buf));
+        Ok(())
+    }
+
+    /// Writes `len` and `cap`, both `n`, into the fresh `Array` block in local `buf`: a
+    /// literal's block is exactly full, so the first `push` grows it.
+    fn arr_header(&self, b: &mut Frame, buf: u32, n: usize) {
+        for f in [arr_len(), arr_cap()] {
+            b.ins(&Instruction::LocalGet(buf));
+            b.ins(&Instruction::I64Const(n as i64));
+            b.ins(&Instruction::I64Store(at(f)));
+        }
     }
 
     fn heap_buf(&mut self, b: &mut Frame, bytes: u32) -> u32 {
@@ -8054,63 +8152,49 @@ impl<'p> Fn_<'_, 'p> {
         buf
     }
 
-    /// Converts `[N x T]` to a `{ptr, len, cap}` triple over a heap copy of the elements.
-    /// It copies because the triple outlives the frame and `push` reallocates its buffer.
-    fn heapify(
-        &mut self,
-        b: &mut Frame,
-        from: &Type,
-        n: usize,
-        want: &Type,
-        line: usize,
-    ) -> Result<(), String> {
+    /// Converts `[N x T]` to an `Array` over a heap copy of the elements. It copies
+    /// because the array outlives the frame and `push` moves its block.
+    fn heapify(&mut self, b: &mut Frame, from: &Type, n: usize, line: usize) -> Result<(), String> {
         let src = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(src));
-        let bytes = self.extent(from, n, line)? as i32;
-        let buf = b.local(ValType::I32);
-        b.ins(&Instruction::I64Const(bytes.max(1) as i64));
-        b.ins(&Instruction::Call(self.cx.rt.malloc));
-        b.ins(&Instruction::LocalTee(buf));
-        b.ins(&Instruction::LocalGet(src));
-        b.copy(bytes as u32);
-        let l = self.cx.layout(want, line)?;
-        let off = b.alloc(l.size, l.align);
-        b.ins(&Instruction::LocalGet(b.base()));
-        b.ins(&Instruction::LocalGet(buf));
-        b.ins(&Instruction::I32Store(word_at(off + l.fields[array::DATA])));
-        // A literal's buffer is exactly full, so the first `push` grows it.
-        for f in [l.fields[array::LEN], l.fields[array::CAP]] {
-            b.ins(&Instruction::LocalGet(b.base()));
-            b.ins(&Instruction::I64Const(n as i64));
-            b.ins(&Instruction::I64Store(at(off + f)));
+        if n == 0 {
+            b.ins(&Instruction::I32Const(0));
+        } else {
+            let bytes = self.extent(from, n, line)?;
+            let buf = b.local(ValType::I32);
+            b.ins(&Instruction::I64Const(i64::from(arr_data_at() + bytes)));
+            b.ins(&Instruction::Call(self.cx.rt.malloc));
+            b.ins(&Instruction::LocalTee(buf));
+            b.ins(&Instruction::I32Const(arr_data_at() as i32));
+            b.ins(&Instruction::I32Add);
+            b.ins(&Instruction::LocalGet(src));
+            b.copy(bytes);
+            self.arr_header(b, buf, n);
+            b.ins(&Instruction::LocalGet(buf));
         }
-        b.slot(off);
         Ok(())
     }
 
     /// Parks the receiver of a `std/runtime` array operation: returns the element type,
-    /// the header layout, the stride and the address local. The address is both `dst`
-    /// and `src`, which holds because every runtime array function reads all of `src`
-    /// before it stores. A separate destination slot halves the speed of store-heavy code.
+    /// the stride and the local holding the receiver.
     fn arr_recv(
         &mut self,
         b: &mut Frame,
         aty: &Type,
         verb: &str,
         line: usize,
-    ) -> Result<(Type, Arc<Layout>, i32, u32), String> {
+    ) -> Result<(Type, i32, u32), String> {
         let Some(elem) = self.cx.resolve(aty).into_array() else {
             return unsupported(&format!("`{verb}` on `{aty}`"), line);
         };
-        let l = self.cx.layout(aty, line)?;
         let stride = self.stride(&elem, line)? as i32;
         let src = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(src));
-        Ok((elem, l, stride, src))
+        Ok((elem, stride, src))
     }
 
-    /// Emits a `std/runtime` array operation on the receiver address on the stack, and
-    /// leaves that address: the runtime writes the new triple in place ([`Fn_::arr_recv`]).
+    /// Emits a `std/runtime` array operation on the receiver on the stack, and leaves the
+    /// array it rebuilt, which the core's store puts back in the receiver's place.
     /// `rest` holds the second argument; `clear` has none. An operand goes to a local first, so
     /// no call operand is on the stack while user code runs.
     ///
@@ -8153,7 +8237,7 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalGet(hdr));
             return Ok(aty.clone());
         }
-        let (elem, l, stride, src) = self.arr_recv(b, aty, verb, line)?;
+        let (elem, stride, src) = self.arr_recv(b, aty, verb, line)?;
         let rt = &self.cx.rt;
         let (call, arg) = match verb {
             "clear" => (rt.arr_clear, None),
@@ -8178,10 +8262,8 @@ impl<'p> Fn_<'_, 'p> {
         let other = match (verb, arg) {
             ("copyFrom", Some(x)) if self.walks(false, &elem) => {
                 let other = b.local(ValType::I32);
-                for h in [src, x] {
-                    b.ins(&Instruction::LocalGet(h));
-                    b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
-                }
+                b.ins(&Instruction::LocalGet(src));
+                b.ins(&Instruction::LocalGet(x));
                 b.ins(&Instruction::I32Ne);
                 b.ins(&Instruction::LocalSet(other));
                 Some(other)
@@ -8189,15 +8271,12 @@ impl<'p> Fn_<'_, 'p> {
             _ => None,
         };
         if verb == "clear" {
-            self.arr_elems(m, b, true, src, &l, stride, &elem, line)?;
+            self.arr_elems(m, b, true, src, stride, &elem, line)?;
         }
         if let Some(other) = other {
-            self.arr_elems_if(m, b, other, true, src, &l, stride, &elem, line)?;
+            self.arr_elems_if(m, b, other, true, src, stride, &elem, line)?;
         }
         b.ins(&Instruction::LocalGet(src));
-        if verb != "push" {
-            b.ins(&Instruction::LocalGet(src));
-        }
         if verb != "clear" {
             b.ins(&Instruction::I32Const(stride));
         }
@@ -8205,39 +8284,51 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalGet(x));
         }
         b.ins(&Instruction::Call(call));
+        // The block that holds the array afterwards; `clear` keeps the receiver's.
+        let to = match verb {
+            "clear" => src,
+            _ => {
+                let to = b.local(ValType::I32);
+                b.ins(&Instruction::LocalSet(to));
+                to
+            }
+        };
         match (verb, arg) {
             ("copyFrom", _) => {
                 if let Some(other) = other {
-                    self.arr_elems_if(m, b, other, false, src, &l, stride, &elem, line)?;
+                    self.arr_elems_if(m, b, other, false, to, stride, &elem, line)?;
                 }
             }
             ("append", Some(x)) => {
                 b.ins(&Instruction::LocalGet(x));
-                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
                 b.ins(&Instruction::Call(self.cx.rt.free));
             }
             _ => {}
         }
         if verb == "push" {
+            // The block `push` left, freed after the element is stored ([`Fn_::push_elem`]).
             let stale = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(src));
+            b.ins(&Instruction::I32Const(0));
+            b.ins(&Instruction::LocalGet(src));
+            b.ins(&Instruction::LocalGet(to));
+            b.ins(&Instruction::I32Ne);
+            b.ins(&Instruction::Select);
             b.ins(&Instruction::LocalSet(stale));
             let (data, last) = (b.local(ValType::I32), b.local(ValType::I64));
-            b.ins(&Instruction::LocalGet(src));
-            b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
-            b.ins(&Instruction::LocalSet(data));
-            b.ins(&Instruction::LocalGet(src));
-            b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
+            arr_length(b, to);
             b.ins(&Instruction::I64Const(1));
             b.ins(&Instruction::I64Sub);
             b.ins(&Instruction::LocalSet(last));
+            arr_data(b, to);
+            b.ins(&Instruction::LocalSet(data));
             self.push_elem(m, b, data, last, stride, &elem, stale, operand()?, line)?;
         }
-        b.ins(&Instruction::LocalGet(src));
+        b.ins(&Instruction::LocalGet(to));
         Ok(Type::array(elem))
     }
 
-    /// Releases (`rel`) or copies each element of the `Array<elem>` whose header is at the
-    /// address in local `a`, as [`Fn_::each`] walks a buffer.
+    /// Releases (`rel`) or copies each element of the `Array<elem>` in local `a`, as [`Fn_::each`] walks a buffer.
     #[allow(clippy::too_many_arguments)]
     fn arr_elems(
         &mut self,
@@ -8245,7 +8336,6 @@ impl<'p> Fn_<'_, 'p> {
         b: &mut Frame,
         rel: bool,
         a: u32,
-        l: &Layout,
         stride: i32,
         elem: &Type,
         line: usize,
@@ -8254,10 +8344,10 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         }
         let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
-        load_wrapped(b, a, l.fields[array::LEN]);
+        arr_length(b, a);
+        b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(n));
-        b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
+        arr_data(b, a);
         b.ins(&Instruction::LocalSet(data));
         let walk = if rel { ShapeWalk::Rel } else { ShapeWalk::Copy };
         self.each(m, b, walk, data, n, stride as u32, elem, line)
@@ -8272,7 +8362,6 @@ impl<'p> Fn_<'_, 'p> {
         cond: u32,
         rel: bool,
         a: u32,
-        l: &Layout,
         stride: i32,
         elem: &Type,
         line: usize,
@@ -8280,7 +8369,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(cond));
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
-        self.arr_elems(m, b, rel, a, l, stride, elem, line)?;
+        self.arr_elems(m, b, rel, a, stride, elem, line)?;
         b.ins(&Instruction::End);
         self.depth -= 1;
         Ok(())
@@ -8303,6 +8392,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let w = Walk {
             data,
+            skip: 0,
             len: last,
             stride: stride as u32,
             elem: elem.clone(),
@@ -8328,6 +8418,23 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
+    /// Pushes the address the `len` of the `Array` or `SmallArray` whose slot address is in
+    /// local `slot` is relative to, and returns its offset there: an `Array`'s block, a
+    /// `SmallArray`'s header. Only a non-empty `Array` reaches it, so the block is its own.
+    fn len_base(&self, b: &mut Frame, slot: u32, aty: &Type, line: usize) -> Result<u32, String> {
+        match self.cx.resolve(aty) {
+            t if t.array_of().is_some() => {
+                b.ins(&Instruction::LocalGet(slot));
+                Ok(arr_len())
+            }
+            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => {
+                b.ins(&Instruction::LocalGet(slot));
+                Ok(self.cx.layout(aty, line)?.fields[small_array::LEN])
+            }
+            _ => unsupported(&format!("removing from `{aty}`"), line),
+        }
+    }
+
     fn pop_at(
         &mut self,
         b: &mut Frame,
@@ -8335,14 +8442,13 @@ impl<'p> Fn_<'_, 'p> {
         aty: &Type,
         line: usize,
     ) -> Result<Type, String> {
-        let (elem, len_at) = match self.cx.resolve(aty) {
-            t if t.array_of().is_some() => (t.into_array().expect("an array"), array::LEN),
+        let elem = match self.cx.resolve(aty) {
+            t if t.array_of().is_some() => t.into_array().expect("an array"),
             Type::App(Head::Intrinsic(Intrinsic::SmallArray), args) => {
-                (inline(&args, line)?.0.clone(), small_array::LEN)
+                inline(&args, line)?.0.clone()
             }
             _ => return unsupported(&format!("`pop` on `{aty}`"), line),
         };
-        let al = self.cx.layout(aty, line)?;
         let opt = Type::option(elem.clone());
         let ol = self.cx.layout(&opt, line)?;
         let out = b.alloc(ol.size, ol.align);
@@ -8363,12 +8469,12 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         let last = b.local(ValType::I64);
-        b.ins(&Instruction::LocalGet(slot));
+        let len_at = self.len_base(b, slot, aty, line)?;
         b.ins(&Instruction::LocalGet(w.len));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Sub);
         b.ins(&Instruction::LocalTee(last));
-        b.ins(&Instruction::I64Store(at(al.fields[len_at])));
+        b.ins(&Instruction::I64Store(at(len_at)));
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Store(at(out + ol.fields[0])));
@@ -8399,13 +8505,6 @@ impl<'p> Fn_<'_, 'p> {
         index: &Val,
         line: usize,
     ) -> Result<Type, String> {
-        // An `Array` keeps its pointer first, a `SmallArray` its length.
-        let len_at = match self.cx.resolve(aty) {
-            ref arr_ty if let Some(_) = arr_ty.array_of() => array::LEN,
-            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => small_array::LEN,
-            _ => return unsupported(&format!("`swapRemove` on `{aty}`"), line),
-        };
-        let al = self.cx.layout(aty, line)?;
         b.ins(&Instruction::LocalGet(slot));
         let w = self.walk(b, aty, line)?;
         self.core_val(m, b, index, &Type::Int, line)?;
@@ -8417,12 +8516,12 @@ impl<'p> Fn_<'_, 'p> {
         // Take the removed element before the last one overwrites it; they can be one address.
         let taken = self.take_elem(b, &w, idx, line)?;
         let last = b.local(ValType::I64);
-        b.ins(&Instruction::LocalGet(slot));
+        let len_at = self.len_base(b, slot, aty, line)?;
         b.ins(&Instruction::LocalGet(w.len));
         b.ins(&Instruction::I64Const(1));
         b.ins(&Instruction::I64Sub);
         b.ins(&Instruction::LocalTee(last));
-        b.ins(&Instruction::I64Store(at(al.fields[len_at])));
+        b.ins(&Instruction::I64Store(at(len_at)));
         self.elem_addr(b, &w, idx);
         self.elem_addr(b, &w, last);
         b.copy(w.stride);
@@ -8578,8 +8677,8 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Emits `x.copy()`: replaces the value on the stack with one that shares no heap.
-    /// A `String` is the only owning value in a wasm local; any other is an aggregate,
-    /// copied as bytes and then by [`Fn_::copy_at`].
+    /// A `String` is duplicated in place; an `Array` and an aggregate are copied as bytes
+    /// and then by [`Fn_::copy_at`].
     fn copy_stack(
         &mut self,
         m: &mut Log,
@@ -8607,6 +8706,22 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(a));
                 self.copy_at(m, b, a, ty, line)?;
                 b.ins(&Instruction::LocalGet(a));
+                Ok(())
+            }
+            // An `Array`'s block: the copy walk writes the fresh block over the word it reads.
+            Repr::Scalar(_) => {
+                let v = b.local(ValType::I32);
+                b.ins(&Instruction::LocalSet(v));
+                let off = b.alloc(4, 4);
+                b.slot(off);
+                b.ins(&Instruction::LocalGet(v));
+                b.ins(&self.cx.store(ty, 0));
+                let a = b.local(ValType::I32);
+                b.slot(off);
+                b.ins(&Instruction::LocalSet(a));
+                self.copy_at(m, b, a, ty, line)?;
+                b.ins(&Instruction::LocalGet(a));
+                b.ins(&self.cx.load(ty, 0));
                 Ok(())
             }
             _ => unsupported(&format!("`copy` of `{ty}`"), line),
@@ -8791,13 +8906,13 @@ impl<'p> Fn_<'_, 'p> {
         let t = self.cx.resolve(ty);
         match &t {
             ref arr_ty if let Some(inner) = arr_ty.array_of() => {
-                let l = self.cx.layout(&t, line)?;
                 let stride = self.stride(inner, line)?;
                 let (n, data) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[array::LEN]);
+                let h = arr_word(b, a);
+                arr_length(b, h);
+                b.ins(&Instruction::I32WrapI64);
                 b.ins(&Instruction::LocalSet(n));
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
+                arr_data(b, h);
                 b.ins(&Instruction::LocalSet(data));
                 self.each(m, b, ShapeWalk::Hold, data, n, stride, inner, line)
             }
@@ -8869,6 +8984,12 @@ impl<'p> Fn_<'_, 'p> {
                                 b.ins(&Instruction::LocalSet(p));
                                 self.hold_at(m, b, p, pty, line)?;
                             }
+                            Word::Ext(ValType::I32)
+                                if self.cx.resolved(pty).array_of().is_some() =>
+                            {
+                                let p = self.addr_local(b, Place::Local(a), off);
+                                self.hold_at(m, b, p, pty, line)?;
+                            }
                             Word::Ext(ValType::I32) => {
                                 load_wrapped(b, a, off);
                                 self.hold_handle(b, line)?;
@@ -8904,29 +9025,38 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(())
             }
             ref arr_ty if let Some(inner) = arr_ty.array_of() => {
-                let l = self.cx.layout(ty, line)?;
                 let stride = self.stride(&inner, line)?;
-                let (n, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
-                load_wrapped(b, a, l.fields[array::LEN]);
+                let (n, bytes, src) = (
+                    b.local(ValType::I32),
+                    b.local(ValType::I32),
+                    b.local(ValType::I32),
+                );
+                // The header and the elements in one copy; the empty array's header is the
+                // zero page's.
+                b.ins(&Instruction::LocalGet(a));
+                b.ins(&Instruction::I32Load(word_at(0)));
+                b.ins(&Instruction::LocalTee(src));
+                b.ins(&Instruction::I64Load(at(arr_len())));
+                b.ins(&Instruction::I32WrapI64);
                 b.ins(&Instruction::LocalTee(n));
                 b.ins(&Instruction::I32Const(stride as i32));
                 b.ins(&Instruction::I32Mul);
+                b.ins(&Instruction::I32Const(arr_data_at() as i32));
+                b.ins(&Instruction::I32Add);
                 b.ins(&Instruction::LocalSet(bytes));
-                let src = b.local(ValType::I32);
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word_at(l.fields[array::DATA])));
-                b.ins(&Instruction::LocalSet(src));
                 let nb = self.dup_buf(b, src, bytes, bytes);
+                // The copy's capacity is its length: a copy is a fresh block,
+                // and the room the original had spare is not part of its value.
+                b.ins(&Instruction::LocalGet(nb));
+                b.ins(&Instruction::LocalGet(n));
+                b.ins(&Instruction::I64ExtendI32U);
+                b.ins(&Instruction::I64Store(at(arr_cap())));
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(nb));
-                b.ins(&Instruction::I32Store(word_at(l.fields[array::DATA])));
-                // The copy's capacity is its length: a copy is a fresh buffer,
-                // and the room the original had spare is not part of its value.
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I64Load(at(l.fields[array::LEN])));
-                b.ins(&Instruction::I64Store(at(l.fields[array::CAP])));
-                self.each(m, b, ShapeWalk::Copy, nb, n, stride, &inner, line)
+                b.ins(&Instruction::I32Store(word_at(0)));
+                arr_data(b, nb);
+                b.ins(&Instruction::LocalSet(src));
+                self.each(m, b, ShapeWalk::Copy, src, n, stride, &inner, line)
             }
             // A `SmallArray<T, N>` that has not spilled owns no buffer, so the
             // header copy is the whole copy of its storage.
@@ -9115,6 +9245,11 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::I64ExtendI32U);
                 b.ins(&Instruction::I64Store(at(off)));
                 Ok(())
+            }
+            // An `Array` is the word's low half, copied where it lies.
+            Word::Ext(ValType::I32) => {
+                let p = self.addr_local(b, Place::Local(a), off);
+                self.copy_at(m, b, p, pty, line)
             }
             _ => Ok(()),
         }
@@ -9587,12 +9722,11 @@ impl<'p> Fn_<'_, 'p> {
         let wsrc = b.local(ValType::I32);
         self.core_val(m, b, window, &bytes, line)?;
         b.ins(&Instruction::LocalSet(wsrc));
-        let al = self.cx.layout(&bytes, line)?;
         let (wdata, wlen) = (b.local(ValType::I32), b.local(ValType::I32));
-        b.ins(&Instruction::LocalGet(wsrc));
-        b.ins(&Instruction::I32Load(word_at(al.fields[array::DATA])));
+        arr_data(b, wsrc);
         b.ins(&Instruction::LocalSet(wdata));
-        load_wrapped(b, wsrc, al.fields[array::LEN]);
+        arr_length(b, wsrc);
+        b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(wlen));
         let n = b.local(ValType::I64);
         self.core_val(m, b, count, &Type::Int, line)?;
@@ -9621,7 +9755,7 @@ impl<'p> Fn_<'_, 'p> {
         let rty = Type::result(Type::Str, Type::Str);
         let rl = self.cx.layout(&rty, line)?;
         let dest = b.alloc(rl.size, rl.align);
-        self.str_from_bytes(b, dest, wsrc, &al, line)?;
+        self.str_from_bytes(b, dest, wsrc, line)?;
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::I64Load(at(dest + rl.fields[0])));
         b.ins(&Instruction::I64Eqz);
@@ -10388,8 +10522,7 @@ impl<'p> Fn_<'_, 'p> {
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
         let aty = Type::array(key_t);
-        let al = self.cx.layout(&aty, line)?;
-        let (len, buf) = (b.local(ValType::I32), b.local(ValType::I32));
+        let (len, blk) = (b.local(ValType::I32), b.local(ValType::I32));
         load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalSet(len));
         let (kind, klen) = mk.kind();
@@ -10397,23 +10530,16 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(klen));
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::Call(self.cx.rt.map_keys_copy));
-        b.ins(&Instruction::LocalSet(buf));
+        b.ins(&Instruction::LocalSet(blk));
         if mk == MapKey::Str {
-            self.each(m, b, ShapeWalk::Copy, buf, len, 4, &Type::Str, line)?;
+            let data = b.local(ValType::I32);
+            b.ins(&Instruction::LocalGet(blk));
+            b.ins(&Instruction::I32Const(arr_data_at() as i32));
+            b.ins(&Instruction::I32Add);
+            b.ins(&Instruction::LocalSet(data));
+            self.each(m, b, ShapeWalk::Copy, data, len, 4, &Type::Str, line)?;
         }
-        let off = b.alloc(al.size, al.align);
-        b.ins(&Instruction::LocalGet(b.base()));
-        b.ins(&Instruction::LocalGet(buf));
-        b.ins(&Instruction::I32Store(word_at(
-            off + al.fields[array::DATA],
-        )));
-        for f in [al.fields[array::LEN], al.fields[array::CAP]] {
-            b.ins(&Instruction::LocalGet(b.base()));
-            b.ins(&Instruction::LocalGet(len));
-            b.ins(&Instruction::I64ExtendI32U);
-            b.ins(&Instruction::I64Store(at(off + f)));
-        }
-        b.slot(off);
+        b.ins(&Instruction::LocalGet(blk));
         Ok(aty)
     }
 
@@ -10601,6 +10727,7 @@ impl<'p> Fn_<'_, 'p> {
         let (len, _cap, base) = self.sa_parts(b, hdr, &l, n);
         let w = Walk {
             data: base,
+            skip: 0,
             len,
             stride,
             elem: inner.clone(),
@@ -10622,14 +10749,16 @@ impl<'p> Fn_<'_, 'p> {
         let (_, w) = self.sa_open(b, hdr, aty, line)?;
         let (len, base, stride, inner) = (w.len, w.data, w.stride, &w.elem);
         let want = Type::array(inner.clone());
-        let al = self.cx.layout(&want, line)?;
-        let buf = b.local(ValType::I32);
+        let (blk, buf) = (b.local(ValType::I32), b.local(ValType::I32));
         b.ins(&Instruction::LocalGet(len));
         b.ins(&Instruction::I64Const(stride as i64));
         b.ins(&Instruction::I64Mul);
-        b.ins(&Instruction::I64Const(1));
+        b.ins(&Instruction::I64Const(i64::from(arr_data_at())));
         b.ins(&Instruction::I64Add);
         b.ins(&Instruction::Call(self.cx.rt.malloc));
+        b.ins(&Instruction::LocalTee(blk));
+        b.ins(&Instruction::I32Const(arr_data_at() as i32));
+        b.ins(&Instruction::I32Add);
         b.ins(&Instruction::LocalTee(buf));
         b.ins(&Instruction::LocalGet(base));
         b.ins(&Instruction::LocalGet(len));
@@ -10642,18 +10771,12 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(count));
         self.each(m, b, ShapeWalk::Copy, buf, count, stride, inner, line)?;
-        let off = b.alloc(al.size, al.align);
-        b.ins(&Instruction::LocalGet(b.base()));
-        b.ins(&Instruction::LocalGet(buf));
-        b.ins(&Instruction::I32Store(word_at(
-            off + al.fields[array::DATA],
-        )));
-        for f in [al.fields[array::LEN], al.fields[array::CAP]] {
-            b.ins(&Instruction::LocalGet(b.base()));
+        for f in [arr_len(), arr_cap()] {
+            b.ins(&Instruction::LocalGet(blk));
             b.ins(&Instruction::LocalGet(len));
-            b.ins(&Instruction::I64Store(at(off + f)));
+            b.ins(&Instruction::I64Store(at(f)));
         }
-        b.slot(off);
+        b.ins(&Instruction::LocalGet(blk));
         Ok(want)
     }
 }
@@ -10666,6 +10789,43 @@ fn at(off: u32) -> MemArg {
 /// A 4-byte access at a static offset.
 fn word_at(off: u32) -> MemArg {
     mem_arg(off, 2)
+}
+
+/// Where `len` sits in an `Array`'s block ([`layout::array_block`]).
+fn arr_len() -> u32 {
+    layout::array_block().fields[array::LEN]
+}
+
+/// Where `cap` sits in an `Array`'s block.
+fn arr_cap() -> u32 {
+    layout::array_block().fields[array::CAP]
+}
+
+/// Where element 0 sits in an `Array`'s block: past the header.
+fn arr_data_at() -> u32 {
+    layout::array_block().size
+}
+
+/// Loads the `Array` whose word is at the address in local `a` into a fresh local.
+fn arr_word(b: &mut Frame, a: u32) -> u32 {
+    let h = b.local(ValType::I32);
+    b.ins(&Instruction::LocalGet(a))
+        .ins(&Instruction::I32Load(word_at(0)))
+        .ins(&Instruction::LocalSet(h));
+    h
+}
+
+/// Pushes the address of element 0 of the `Array` in local `h`.
+fn arr_data(b: &mut Frame, h: u32) {
+    b.ins(&Instruction::LocalGet(h))
+        .ins(&Instruction::I32Const(arr_data_at() as i32))
+        .ins(&Instruction::I32Add);
+}
+
+/// Pushes the `i64` length of the `Array` in local `h`.
+fn arr_length(b: &mut Frame, h: u32) {
+    b.ins(&Instruction::LocalGet(h))
+        .ins(&Instruction::I64Load(at(arr_len())));
 }
 
 /// A Vyrn integer type: a width, a signedness, and the wasm carrier both imply.
@@ -11811,8 +11971,18 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         };
                         self.append_in_place(m, b, place, own, *releases, &rest, line)?;
                     } else {
-                        self.core_call(m, b, callee, *kind, &[], &[], args, None, None, line)?;
-                        b.ins(&Instruction::Drop);
+                        let ty =
+                            self.core_call(m, b, callee, *kind, &[], &[], args, None, None, line)?;
+                        match self.core_place(*x) {
+                            // An `Array`'s rebuild leaves the block that holds it: the
+                            // write-back of the in-out receiver.
+                            Some((place, _)) if self.cx.resolved(&ty).array_of().is_some() => {
+                                self.put_place(b, place, &ty, line)?;
+                            }
+                            _ => {
+                                b.ins(&Instruction::Drop);
+                            }
+                        }
                     }
                     self.core_w.at[n.index()] = self.core_place(*x);
                     // With no store to put it back, the result holds the
@@ -11907,6 +12077,15 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     let ty = self.core_made_ty(*n);
                     let r = self.cx.repr(&ty, line)?;
+                    if let (Repr::Scalar(v), Rhs::Make(Ctor::Array, vs), Some(inner)) =
+                        (&r, rhs, self.cx.resolve(&ty).array_of())
+                    {
+                        let l = b.local(*v);
+                        self.array_word(m, b, &inner, vs, taken, line)?;
+                        b.ins(&Instruction::LocalSet(l));
+                        self.core_bind(*n, Place::Local(l), ty)?;
+                        continue;
+                    }
                     if !matches!(r, Repr::Agg(_)) {
                         return internal("a made layout with no layout", line);
                     }
@@ -12907,8 +13086,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(rest) = arg_vals(rest) else {
             return internal("a removal with two places", line);
         };
-        let (aty, off) = self.core_addr(m, b, p, line)?;
-        self.core_step(b, off);
+        // An `Array` shrinks inside its block, so it is read as its value.
+        let aty = match self.core_place_ty(p) {
+            Some(t) if self.cx.resolved(&t).array_of().is_some() => {
+                self.core_read(m, b, p, line)?
+            }
+            _ => {
+                let (aty, off) = self.core_addr(m, b, p, line)?;
+                self.core_step(b, off);
+                aty
+            }
+        };
         let slot = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(slot));
         self.core_remove(m, b, callee, slot, &aty, &rest, line)
@@ -13216,7 +13404,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     return internal("a rebuild of no named receiver", line);
                 };
                 let aty = body.names[x.index()].ty.clone();
-                self.core_addr_of(b, *x, line)?;
+                self.core_recv(m, b, *x, &aty, line)?;
                 if let ("@tally" | "@tallyBytes", [(k, _), (n, _)]) = (callee, rest) {
                     let hdr = b.local(ValType::I32);
                     b.ins(&Instruction::LocalSet(hdr));
@@ -13253,7 +13441,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
                 let aty = body.names[x.index()].ty.clone();
                 let slot = b.local(ValType::I32);
-                self.core_addr_of(b, *x, line)?;
+                self.core_recv(m, b, *x, &aty, line)?;
                 b.ins(&Instruction::LocalSet(slot));
                 return self.core_remove(m, b, callee, slot, &aty, rest, line);
             }
@@ -13698,7 +13886,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     Some(walk) => walk,
                     None => {
                         let bty = match self.core_place_ty(base) {
-                            Some(t) if *self.cx.resolved(&t) == Type::Str => {
+                            Some(t)
+                                if *self.cx.resolved(&t) == Type::Str
+                                    || self.cx.resolved(&t).array_of().is_some() =>
+                            {
                                 self.core_read(m, b, base, line)?
                             }
                             _ => {
@@ -13722,12 +13913,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 if let Some(row) = row {
                     self.bounds_check(m, b, &walk, ix, &row);
                 }
-                self.elem_addr(b, &walk, ix);
+                self.elem_base(b, &walk, ix);
                 let byte = Type::IntN {
                     bits: 8,
                     signed: false,
                 };
-                Ok((if walk.byte { byte } else { walk.elem }, None))
+                let off = (walk.skip != 0).then_some(walk.skip);
+                Ok((if walk.byte { byte } else { walk.elem }, off))
             }
             // A key has no address; the aggregate `let` arm of [`Fn_::core_stmts`] emits its
             // lookup.
@@ -14839,7 +15031,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         // cross-field `where`, or the checker proved it.
         let own =
             matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone()));
-        if !(agg(ty) && (own || !self.checks(ty))) {
+        // An `Array` literal is its block's address, a scalar this walk builds the same way.
+        let block = self.cx.resolved(ty).array_of().is_some();
+        if !((agg(ty) || block) && (own || !self.checks(ty))) {
             return false;
         }
         if let Ctor::Closure(t) = ctor {
@@ -14962,6 +15156,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if ss[i].awaits().is_some() {
             return None;
         }
+        // An `Array` is a word its parent reads from a local, like any scalar part.
+        // A literal a `@list` row takes is made at the array type.
+        let made = (self.core_lists().iter())
+            .find(|(l, _)| l == t)
+            .map_or(*t, |&(_, a)| a);
+        if self
+            .cx
+            .resolved(&body.names[made.index()].ty)
+            .array_of()
+            .is_some()
+        {
+            return None;
+        }
         let made =
             matches!(rhs, Rhs::Make(..) | Rhs::Prim(Op::Closure(_), ..)) || self.core_ctor(rhs);
         let taken = self.core_take_part(rhs);
@@ -15048,8 +15255,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             (Ctor::Array, t) if t.array_of().is_some() => {
                 let inner = t.into_array().expect("an array");
-                let off = self.stride(&inner, 0).ok()? * at as u32;
-                let bytes = self.extent(&inner, ps.len(), 0).ok()?;
+                let off = arr_data_at() + self.stride(&inner, 0).ok()? * at as u32;
+                let bytes = arr_data_at() + self.extent(&inner, ps.len(), 0).ok()?;
                 (inner, off, PartIn::Buffer(bytes))
             }
             (Ctor::Array, Type::App(Head::Intrinsic(Intrinsic::SmallArray), args)) => {
@@ -15375,6 +15582,22 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// Pushes the address of the aggregate `n` holds: a slot's, or the one a parameter's
     /// local holds.
+    /// Pushes the receiver `n` of a rebuild or a removal: an `Array`'s value, the address
+    /// of any other layout.
+    fn core_recv(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        n: Name,
+        ty: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        if self.cx.resolved(ty).array_of().is_some() {
+            return self.core_val(m, b, &Val::Name(n), ty, line);
+        }
+        self.core_addr_of(b, n, line)
+    }
+
     fn core_addr_of(&self, b: &mut Frame, n: Name, line: usize) -> Result<(), String> {
         let Some((place, _)) = self.core_place(n) else {
             return internal("a core name with no place", line);
@@ -16203,7 +16426,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         && (match core_builtin(self.cx, callee, *kind) {
                             // The result type is the row's, which a stream
                             // reader's operands do not carry.
-                            Some(Spec::Builds) => ret.is_some(),
+                            Some(Spec::Builds) => ret
+                                .as_ref()
+                                .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `taskTake` of a layout copies it into the destination.
                             Some(Spec::Tasks) => ret
                                 .as_ref()
@@ -16342,7 +16567,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
             vyrn_frontend::core::Place::Global(g) if core_global(body, *r) == Some(g.as_str()) => {
                 true
             }
-            p => core_taken(self.one_let(*r)) == Some(p),
+            // An `Array` taken out of a field is a copy of its word in a local, which the
+            // store puts back.
+            p => {
+                core_taken(self.one_let(*r)) == Some(p)
+                    && self
+                        .cx
+                        .resolve(&body.names[r.index()].ty)
+                        .array_of()
+                        .is_none()
+            }
         };
         (t == v && back && self.core_rebuild(rhs)).then_some((*r, *t))
     }
@@ -16501,6 +16735,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Logs
                 | Spec::Traps,
             ) => true,
+            // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
+            // hands back a word, an `Array`, leaves it on the stack.
+            Some(Spec::Builds) => true,
             // A lane index is an immediate, so the row carries it as a literal.
             Some(Spec::Lanes) => {
                 !matches!(callee, "@lane" | "@replaceLane")
@@ -16516,7 +16753,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // ([`Fn_::core_rebuilt`]), a built aggregate as an aggregate call
             // ([`Fn_::core_agg_call`]), and a routed builtin as the declared
             // call [`Fn_::core_sig`] answers for; none alone.
-            Some(Spec::Rebuilds | Spec::Builds | Spec::Routes(_) | Spec::Pulls) | None => false,
+            Some(Spec::Rebuilds | Spec::Routes(_) | Spec::Pulls) | None => false,
         }
     }
 
