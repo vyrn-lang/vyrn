@@ -1,6 +1,6 @@
-// Two theorems only a decision procedure closes. `omega` proves a linear
-// equation from the hypotheses with a certificate the logic kernel checks;
-// `decide` has the kernel evaluate a closed proposition.
+// Theorems only a decision procedure closes. `omega` proves a linear
+// equation or order from the hypotheses with a certificate the logic kernel
+// checks; `decide` has the kernel evaluate a closed proposition.
 
 import { Nat } from "std/logic"
 
@@ -18,7 +18,28 @@ theorem shift(a: Nat, b: Nat, c: Nat) where a == b + 1 ==> b == c + 1 ==> a == c
     omega
 }
 
+theorem chain(a: Nat, b: Nat, c: Nat) where a <= b ==> b < c ==> a + 1 <= c {
+    intro(h, k)
+    omega
+}
+
+theorem squeeze(a: Nat, b: Nat) where a <= b ==> b <= a ==> a == b {
+    intro(h, k)
+    omega
+}
+
+// No integer is half an odd number: the equation's two sides tighten to
+// a contradiction, which the rationals do not give.
+theorem noHalf(a: Nat, b: Nat) where 2 * a == 2 * b + 1 ==> a == 7 {
+    intro(h)
+    omega
+}
+
 theorem fourIsNotFive() where double(2) != 5 {
+    decide
+}
+
+theorem oneIsLess() where Succ(Zero) < 2 {
     decide
 }
 
