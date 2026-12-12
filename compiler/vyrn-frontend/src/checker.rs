@@ -8827,11 +8827,20 @@ fn check_comptime_purity<'a>(
             }
             let Fenced { impure, calls } = &facts[cur];
             if let Some(reason) = impure.clone() {
-                let spelled = path.iter().map(|n| program.spellings.written(n));
+                // Each hop is named as a declaration is (`Q.describe`).
+                let chain = |tick: &str| {
+                    let sep = |i| match i {
+                        0 => tick.to_string(),
+                        _ => format!("{tick} -> {tick}"),
+                    };
+                    let hops = path.iter().enumerate();
+                    let parts =
+                        hops.flat_map(|(i, n)| [Hole::Text(sep(i)), Hole::Decl(n.to_string())]);
+                    Hole::Parts(parts.chain([Hole::Text(tick.to_string())]).collect())
+                };
                 let msg = match pred {
                     Some(t) => {
-                        let chain = spelled.map(|n| format!("`{n}`")).collect::<Vec<_>>();
-                        let (name, chain) = (DeclName(&t.name), chain.join(" -> "));
+                        let (name, chain) = (DeclName(&t.name), chain("`"));
                         cerr!(t.line, PredicateImpure, name, chain, reason)
                             .in_file(t.module.clone())
                     }
@@ -8840,8 +8849,7 @@ fn check_comptime_purity<'a>(
                         on_name(msg, g.col).in_file(g.module.clone())
                     }
                     None => {
-                        let chain = spelled.collect::<Vec<_>>().join(" -> ");
-                        let (name, cur) = (DeclName(&g.name), DeclName(cur));
+                        let (name, cur, chain) = (DeclName(&g.name), DeclName(cur), chain(""));
                         let msg = cerr!(g.line, GenImpureVia, name, cur, chain, reason);
                         on_name(msg, g.col).in_file(g.module.clone())
                     }
