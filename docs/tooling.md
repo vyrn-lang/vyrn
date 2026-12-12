@@ -377,6 +377,22 @@ compile, except `--contract`.
   its type's home states (`Array.push`, `Array.pop`, `Array.swapRemove`, `String.bytes`), then their count.
   `compiler/vyrn-cli/tests/pins/postulates.tsv` counts std's and refuses a
   write that grows it.
+- `vyrn why --goals <file>`: every obligation of the file, by its name, and
+  how it is met. A function's obligations are its checks, each at its line:
+  `closed by auto` where the compiler proves it, `kept as a check` where it
+  stays a run-time check, and `refused` in a module the manifest's `proved`
+  key names. A theorem's head line says it is proved, or is its refusal,
+  which names the goal it leaves open. Each goal its tactics act on follows
+  at the tactic's line and column, named as Lean tags a case (`oddSumSquare.Succ`: the theorem, then
+  the constructor of each arm that holds the goal), with the tactic that
+  closes it or the number of goals the tactic reduces it to. The summary
+  counts the obligations closed, kept, refused and open. A file whose
+  theorems are refused still reports, under every `why` flag.
+- `vyrn why --axioms <theorem> <file>`: the axioms the theorem's statement
+  and proof rest on, through every declaration they name, as Lean's `#print
+  axioms` prints them; `--postulates` lists the clauses the program's
+  functions assume. A name that is no theorem of the file, and a refused
+  theorem, exit 1.
 - `vyrn why --proofs <file>`: per function of the file, each check the
   compiler removes, in source order, with its goal and each premise the
   proof read, indented under the facts it follows from. A premise names its

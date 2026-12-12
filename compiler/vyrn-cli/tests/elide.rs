@@ -8472,6 +8472,48 @@ fn why_proofs_uses_lists_the_checks_a_clause_pays_for() {
     );
 }
 
+/// `--goals` names each goal a theorem's tactics act on by its case, with the
+/// tactic that splits, reduces or closes it.
+#[test]
+fn why_goals_names_each_goal_by_its_case() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/oddsum.vyrn");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    let lines = [
+        "theorem `oddSumSquare` is proved\n",
+        "  oddSumSquare: split by `induction` into 2 cases: `n: Nat |- oddSum(n) == n * n`\n",
+        "  oddSumSquare.Zero: closed by `simp`: `|- oddSum(Zero) == Zero * Zero`\n",
+        "  oddSumSquare.Succ: closed by `ring`: ",
+        "summary: 2 closed, 0 kept as checks, 0 refused, 0 open\n",
+    ];
+    for line in lines {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+/// `--axioms` lists what a theorem rests on, and refuses a name the file
+/// declares no theorem of.
+#[test]
+fn why_axioms_lists_what_a_theorem_rests_on() {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/structural.vyrn");
+    let axioms = |name: &str| {
+        let args = ["why", "--axioms", name];
+        vyrn().args(args).arg(&file).output().unwrap()
+    };
+    let rests = norm(&axioms("minusSelf").stdout);
+    assert!(
+        rests.ends_with("theorem minusSelf rests on no axiom\n"),
+        "{rests}"
+    );
+    let none = axioms("nope");
+    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(
+        norm(&none.stderr),
+        "error: `--axioms` names `nope`, and the file declares no theorem `nope`\n"
+    );
+}
+
 /// A call the emitter erases is no call of the kernel rule: `mid` calls the
 /// theorem `below` twice, the emitter removes both, and `mid` is a kernel.
 #[test]

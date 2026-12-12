@@ -15,7 +15,7 @@
 //! A literal `n` at type `T` is `T.ofNat n`, and an order operator on `T`
 //! is the export's relation `T.lt` or `T.le` ([`order`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -42,6 +42,61 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         diags.extend(e.judge(t, traced, &mut goals));
     }
     (diags, goals)
+}
+
+/// The axioms the theorem `t` of `program` rests on, sorted, as Lean's
+/// `#print axioms`: each axiom a declaration reaches from its statement and
+/// proof, through the types and values of what they name.
+///
+/// # Errors
+///
+/// The refusal of `t` where its tactics do not prove it.
+pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagnostic> {
+    let mut e = Elab::new(program);
+    // The theorems before `t` are those it may cite.
+    for before in &program.theorems {
+        let refused = e.judge(before, false, &mut Vec::new());
+        if std::ptr::eq(before, t) {
+            refused.map_or(Ok(()), Err)?;
+            break;
+        }
+    }
+    let root = e.env.store.name(t.name.as_str());
+    let st = &e.env.store;
+    let (mut named, mut walked) = (HashSet::new(), HashSet::new());
+    let mut todo = vec![root];
+    let mut out = BTreeSet::new();
+    while let Some(n) = todo.pop() {
+        let Some(c) = e.env.get(n).filter(|_| named.insert(n)) else {
+            continue;
+        };
+        let mut terms = vec![c.ty];
+        match &c.kind {
+            Kind::Axiom => {
+                out.insert(st.show_name(n));
+            }
+            Kind::Def { value, .. } | Kind::Theorem { value } | Kind::Opaque { value } => {
+                terms.push(*value)
+            }
+            Kind::Inductive { ctors, .. } => todo.extend(ctors.iter()),
+            _ => {}
+        }
+        while let Some(x) = terms.pop() {
+            if !walked.insert(x) {
+                continue;
+            }
+            match st.node(x) {
+                vyrn_logic::Expr::Const(k, _) => todo.push(k),
+                vyrn_logic::Expr::App(a, b)
+                | vyrn_logic::Expr::Lam(a, b)
+                | vyrn_logic::Expr::Pi(a, b) => terms.extend([a, b]),
+                vyrn_logic::Expr::Let(a, b, v) => terms.extend([a, b, v]),
+                vyrn_logic::Expr::Proj(_, _, a) => terms.push(a),
+                _ => {}
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
 }
 
 /// Each step of `steps`, under the case `case`, in the preorder
