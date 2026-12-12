@@ -335,11 +335,6 @@ fn defaulted(a: &Type, b: &Type) -> bool {
     walk(a, b)
 }
 
-/// The root whose walk is the longest: 19 of the corpus's 61 s on one thread,
-/// measured on 2026-12-12. The walk starts it first, so the gate does not end
-/// on it alone. The name only orders the work; a stale one costs time.
-const SLOWEST: &str = "polyrecursion.vyrn";
-
 #[test]
 fn the_backend_agrees_with_the_lowering_and_the_checker() {
     // Every walk here recurses over the AST, and a test thread gets 2 MiB. With
@@ -348,10 +343,7 @@ fn the_backend_agrees_with_the_lowering_and_the_checker() {
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             let roots = corpus();
-            let weight = |p: &PathBuf| match p.ends_with(SLOWEST) {
-                true => u32::MAX as usize,
-                false => std::fs::metadata(p).map_or(0, |m| m.len() as usize),
-            };
+            let weight = |p: &PathBuf| std::fs::metadata(p).map_or(0, |m| m.len() as usize);
             let mut all = Seen::default();
             // The emitter's own in_parallel nests inside each root's walk.
             for s in vyrn_frontend::par::in_parallel(&roots, weight, || (), |_, p| walk(p)) {
