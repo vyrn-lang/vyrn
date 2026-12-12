@@ -1327,6 +1327,9 @@ examples/stream.vyrn	total	yes	no, `s` is Stream<Int64>, not an integer, Bool or
 examples/stream.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/stream_abandoned.vyrn		does not check	does not check
 examples/stream_combinator_abandoned.vyrn		does not check	does not check
+examples/streamheld.vyrn	feed	yes	no, its effect set is alloc
+examples/streamheld.vyrn	sum	yes	no, `s` is Stream<Int64>, not an integer, Bool or a read array of one
+examples/streamheld.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/streamlazy.vyrn	naturals	no, it calls `cursorGet`, which is not trap-free	no, its effect set is module-state, trap
 examples/streamlazy.vyrn	double	yes	yes, emulated Int64
 examples/streamlazy.vyrn	byThree	yes	yes, emulated Int64
@@ -1405,7 +1408,7 @@ examples/tagged.vyrn	showValue	yes	no, its effect set is alloc
 examples/tagged.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/tallybytes.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/tasks.vyrn	pause	yes	no, its effect set is alloc, write-output, waits
-examples/tasks.vyrn	start	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output
+examples/tasks.vyrn	start	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output, module-state
 examples/tasks.vyrn	holder	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output, module-state, waits
 examples/tasks.vyrn	main	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 examples/templates.vyrn	greet	yes	no, its effect set is alloc
