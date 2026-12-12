@@ -674,6 +674,8 @@ pub enum Tactic {
     Simp(Vec<Expr>),
     Ring,
     Rfl,
+    Omega,
+    Decide,
     Induction(String, Vec<TacticArm>),
     Cases(String, Vec<TacticArm>),
 }

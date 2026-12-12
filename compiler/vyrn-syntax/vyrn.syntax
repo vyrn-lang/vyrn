@@ -235,7 +235,7 @@ Tactics = '{' many TacItem until '}' '}'
 TacItem = ';' / Tactic
 Tactic = 'intro' '(' list Ident sep ',' until ')' ')'
        / ('exact' / 'apply') +nostruct(Expr)
-       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl'
+       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl' / 'omega' / 'decide'
        / ('induction' / 'cases') Ident '{' list TacArm sep ',' until '}' '}'
        / ^TacticExpected(found=found)
 Lemmas = '(' list Expr sep ',' until ')' ')'
