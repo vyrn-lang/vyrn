@@ -841,7 +841,7 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
     }
     // A heap frame has no shadow-stack prologue or epilogue to price.
     let framed = f.bytes() != 0 && !f.heap;
-    let push = 5 + 3 * u64::from(f.addressed);
+    let push = 5 + f.probe().iter().map(fuel).sum::<u64>();
     let (mut pending, mut live) = (1 + push * u64::from(framed), true);
     let mut open: Vec<Open> = Vec::new();
     for (k, ins) in body.into_iter().enumerate() {
@@ -986,10 +986,8 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
             .instruction(&Instruction::I32Sub)
             .instruction(&Instruction::LocalTee(f.base))
             .instruction(&Instruction::GlobalSet(SP));
-        if f.addressed {
-            out.instruction(&Instruction::LocalGet(f.base))
-                .instruction(&Instruction::I32Load8U(mem_arg(ZERO_PAGE, 0)))
-                .instruction(&Instruction::Drop);
+        for i in f.probe() {
+            out.instruction(&i);
         }
     }
     for i in &body {
@@ -1354,6 +1352,20 @@ impl Frame {
             *r = (r.0 + n, r.1 + n);
         }
         self.heap = true;
+    }
+
+    /// The floor probe [`encode`] puts after the push: a folded load of the
+    /// lowest slot, which traps on a wrapped base. Empty for a frame that takes
+    /// no slot's address.
+    fn probe(&self) -> Vec<Instruction<'static>> {
+        if !self.addressed {
+            return Vec::new();
+        }
+        vec![
+            Instruction::LocalGet(self.base),
+            Instruction::I32Load8U(mem_arg(ZERO_PAGE, 0)),
+            Instruction::Drop,
+        ]
     }
 
     /// Returns the bytes of shadow stack the prologue claims, rounded as
