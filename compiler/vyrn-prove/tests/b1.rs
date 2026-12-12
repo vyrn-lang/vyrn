@@ -128,9 +128,14 @@ fn a_false_statement_leaves_the_zero_case_open() {
         let one = lit(env, 1);
         op(env, "add", &[sq, one])
     });
-    let Err(Unsolved { goal, reason }) = prove(&mut env, ty, &script()) else {
+    let Err(Unsolved {
+        goal: Some(goal),
+        reason,
+    }) = prove(&mut env, ty, &script())
+    else {
         panic!("a false statement has no proof");
     };
     assert_eq!(reason, "no tactic closes the goal");
-    assert!(goal.contains("std.logic.Nat.Zero"), "{goal}");
+    let target = env.store.show(goal.target);
+    assert!(target.contains("std.logic.Nat.Zero"), "{target}");
 }
