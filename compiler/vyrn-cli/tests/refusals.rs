@@ -971,13 +971,13 @@ fn census() -> Vec<Row> {
         row(
             "r201_a_map_key_used_after_remove.vyrn",
             "a remove drops what `has` said of the map",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "this call drops `rows.has(value)`, which the call to `keyOf` on line 14 needs",
             Kernel::Its,
         ),
         row(
             "r202_a_map_key_parameter_after_remove.vyrn",
             "a remove through a modify parameter drops its keys",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "this call drops `rows.has(value)`, which the call to `keyOf` on line 10 needs",
             Kernel::Its,
         ),
         row(

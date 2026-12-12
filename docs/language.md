@@ -974,7 +974,7 @@ Each line is a program the compiler refuses, and the reason.
 - A parameter's `where` clause that names a later or a `modify` parameter: it would not hold for the whole call.
 - A value type such as `Index<xs>` inside another type or on a field, or at a parameter over a name that is no `read` parameter written before it: only a parameter's, a result's or a `let`'s clause carries its rule.
 - A write of a name a live `let` promise reads, where the compiler cannot prove the promise after it: nothing checks a value the write did not touch.
-- A use of a map key the flow does not show the map holds, as after `m.remove(k)`: `m.has(k)` has no run-time check.
+- A use of a map key the flow does not show the map holds, as after `m.remove(k)`: `m.has(k)` has no run-time check. The refusal sits at the write that dropped the atom, where one did, and names the use.
 - A call whose argument the flow does not show sorted, by the order a fact clause names: a fact has no run-time check.
 - A write that may break a fact a `let` promises: the promise holds at every write, and nothing checks a fact at run time.
 - A check kept in a module the `proved` key of `vyrn.json` names: the project asked for none at run time there.

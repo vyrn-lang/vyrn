@@ -842,6 +842,8 @@ rules! {
         calls only a function that does no more than allocate and trap";
     OpaqueUnshown { clause, need }
         "{need} needs `{clause}`, and nothing shows it holds here";
+    OpaqueBroken { write, clause, need, line }
+        "this {write} drops `{clause}`, which {need} on line {line} needs";
     FactOrder { word, ty }
         "`{word}<{ty}>(value)` names `{ty}`, which is no order: write an `Asc`, a `Desc`, \
         a `Then`, or a type parameter bound by `Order`";

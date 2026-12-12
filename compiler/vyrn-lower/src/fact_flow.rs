@@ -744,6 +744,9 @@ struct State {
     lost: BTreeMap<Name, (Write, usize)>,
     /// The opaque atoms that hold, over the body's names.
     opaque: Vec<Opaque>,
+    /// Each opaque atom a write dropped and nothing stated again, with the
+    /// row and its line: a use that needs it is refused there.
+    broken: Vec<(Opaque, Write, usize)>,
     /// Per Bool name a call of a declared function bound, the opaque atoms
     /// its truth and its falsehood give.
     said: BTreeMap<Name, [Vec<Opaque>; 2]>,
@@ -773,6 +776,7 @@ impl State {
         self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
+        self.broken.retain(|(o, _, _)| !o.reads(n));
         self.said.remove(&n);
         self.variants.remove(&n);
     }
@@ -805,6 +809,7 @@ impl State {
 
     /// States the opaque atom `o`.
     fn state(&mut self, o: Opaque) {
+        self.broken.retain(|(b, _, _)| *b != o);
         if !self.opaque.contains(&o) {
             self.opaque.push(o);
         }
@@ -819,7 +824,10 @@ impl State {
         }
         self.atoms
             .retain(|a| a.lo != Term::Last(n) && a.hi != Term::Last(n));
+        let gone: Vec<Opaque> = self.opaque.iter().filter(|o| o.reads(n)).cloned().collect();
         self.forget(n);
+        self.broken
+            .extend(gone.into_iter().map(|o| (o, write, line)));
     }
 
     /// `to`, a fresh name, takes what the state knows of `from`.
@@ -1114,6 +1122,14 @@ impl<'a> Judge<'a> {
                 .filter(|o| b.opaque.contains(o))
                 .cloned()
                 .collect(),
+            broken: (a.broken.iter())
+                .chain(
+                    b.broken
+                        .iter()
+                        .filter(|(o, _, _)| !a.broken.iter().any(|x| x.0 == *o)),
+                )
+                .cloned()
+                .collect(),
             said: (a.said.iter())
                 .filter(|(n, c)| b.said.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
@@ -1338,12 +1354,11 @@ impl<'a> Judge<'a> {
         // The head is the greatest state that holds at entry and after every
         // turn, so an invariant holds where the head shows it.
         for s in inv.map_or(&[][..], |i| &i.opaque[..]) {
-            if !head.shows(&self.typed(&s.atom, &[])) {
-                let need = format!(
-                    "the invariant of the loop on line {}",
-                    inv.map_or(0, |i| i.line)
-                );
-                self.unshown(inv.map_or(0, |i| i.line), &s.says, need);
+            let o = self.typed(&s.atom, &[]);
+            if !head.shows(&o) {
+                let at = inv.map_or(0, |i| i.line);
+                let need = format!("the invariant of the loop on line {at}");
+                self.unshown(&head, Some(&o), at, &s.says, need);
             }
         }
         let (_, breaks) = self.turn(head, body);
@@ -1637,9 +1652,9 @@ impl<'a> Judge<'a> {
         let callee = format!("the call to `{spelled}`");
         let arg = |j: usize| args.get(j).and_then(|(a, _)| arg_val(a));
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_some()) {
-            let shown = (s.atom.with(&arg)).is_some_and(|o| st.shows(&self.typed(&o, solved)));
-            if !shown {
-                self.unshown(line, &s.says, callee.clone());
+            let o = (s.atom.with(&arg)).map(|o| self.typed(&o, solved));
+            if !o.as_ref().is_some_and(|o| st.shows(o)) {
+                self.unshown(st, o.as_ref(), line, &s.says, callee.clone());
             }
         }
         for r in reqs {
@@ -1846,7 +1861,7 @@ impl<'a> Judge<'a> {
                 if !st.shows(&o) {
                     let name = body.spoken(n);
                     let need = format!("the promise of `{name}` on line {}", p.line);
-                    self.unshown(line, &s.says, need);
+                    self.unshown(st, Some(&o), line, &s.says, need);
                 }
                 st.state(o);
             }
@@ -1895,10 +1910,11 @@ impl<'a> Judge<'a> {
             j => body.params.get(j - 1).map(|n| Val::Name(*n)),
         };
         for (_, s) in opaque.iter().filter(|(k, _)| k.is_none()) {
-            let shown = (s.atom.with(&at)).is_some_and(|o| st.shows(&self.typed(&o, &[])));
-            if !shown {
+            let o = (s.atom.with(&at)).map(|o| self.typed(&o, &[]));
+            if !o.as_ref().is_some_and(|o| st.shows(o)) {
                 let name = body.spelled(self.name);
-                self.unshown(line, &s.says, format!("the result clause of `{name}`"));
+                let need = format!("the result clause of `{name}`");
+                self.unshown(st, o.as_ref(), line, &s.says, need);
             }
         }
         // An implication holds where each atom of `then` is shown, or is an
@@ -1927,7 +1943,13 @@ impl<'a> Judge<'a> {
             let shown = |s: &Stated| at(s).is_some_and(|o| st.shows(&o) || when.contains(&Some(o)));
             if !i.then.iter().all(shown) {
                 let name = body.spelled(self.name);
-                self.unshown(line, &i.says, format!("the result clause of `{name}`"));
+                self.unshown(
+                    st,
+                    None,
+                    line,
+                    &i.says,
+                    format!("the result clause of `{name}`"),
+                );
             }
         }
     }
@@ -1950,13 +1972,23 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Refuses the row on `line`, where `need` needs the opaque atom `says`
-    /// and the state does not show it.
-    fn unshown(&mut self, line: usize, says: &str, need: String) {
-        if self.record {
-            let rule = rule!(OpaqueUnshown, clause = says, need);
-            self.refused.push((line, rule));
+    /// Refuses the row on `line`, where `need` needs the opaque atom `says`,
+    /// `o` over the body's names, and `st` does not show it. Where a write
+    /// on another line dropped `o` ([`State::broken`]), the refusal sits at
+    /// that write.
+    fn unshown(&mut self, st: &State, o: Option<&Opaque>, line: usize, says: &str, need: String) {
+        if !self.record {
+            return;
         }
+        let broke = o.and_then(|o| st.broken.iter().find(|(b, _, at)| b == o && *at != line));
+        let (at, rule) = match broke {
+            Some((_, w, at)) => (
+                *at,
+                rule!(OpaqueBroken, write = w.word(), clause = says, need, line),
+            ),
+            None => (line, rule!(OpaqueUnshown, clause = says, need)),
+        };
+        self.refused.push((at, rule));
     }
 
     /// Whether the callee `d` answers `Bool`, so a branch on a call of it
