@@ -9456,6 +9456,17 @@ fn typed(
             }
         }
     }
+    let written = top.id.and_then(|g| program.functions.get(g.index()));
+    if let Some(f) = written.filter(|f| as_written && !f.proof.is_empty()) {
+        match crate::vcgen::cases(&stated(program, own, top), &f.proof) {
+            Ok(()) => unshown.retain(|u| matches!(u.1, Raises::Measure { start: false, .. })),
+            Err(why) => {
+                let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);
+                let d = Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone());
+                unshown.push((d, Raises::Result));
+            }
+        }
+    }
     let unshown: Vec<Diagnostic> = unshown.into_iter().map(|u| u.0).collect();
     for u in crate::typed::refused(top, as_written)
         .into_iter()

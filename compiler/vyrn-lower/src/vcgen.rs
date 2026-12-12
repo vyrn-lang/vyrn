@@ -23,6 +23,7 @@
 //! tried again, until none is dropped (Houdini). The candidates are proof
 //! annotations only: `Vyrn.Stmt.run` never reads a loop's invariant.
 
+use vyrn_frontend::ast::{self, ProofCase};
 use vyrn_frontend::core::check::Raises;
 use vyrn_frontend::core::Body;
 use vyrn_prove::omega::{self, Row};
@@ -453,6 +454,20 @@ pub type Proved = Result<(), Goal>;
 /// the toy fragment or the kernel refuses the proof.
 pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
     let ss = model::prog(body).ok()?;
+    let close = |g: &Goal, _: &str| certificate(&g.hyps, &g.goal).ok_or(());
+    match prove_by(lg, body, ss, &close)? {
+        Ok(()) => Some(Ok(())),
+        Err((g, ())) => Some(Err(g)),
+    }
+}
+
+/// [`prove`] with each goal closed by `close`, given the goal and its name.
+fn prove_by<E>(
+    lg: &mut Logic,
+    body: &Body,
+    ss: Vec<Stmt>,
+    close: &dyn Fn(&Goal, &str) -> Result<Vec<i128>, E>,
+) -> Option<Result<(), (Goal, E)>> {
     let pre = precondition(body)?;
     let r = body.names.len();
     let mut cands: Vec<Vec<Lin>> = Vec::new();
@@ -481,11 +496,12 @@ pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
             break (goals, annotated);
         }
     };
+    let loops = lines(&ss);
     let mut certs = Vec::with_capacity(goals.len());
     for g in &goals {
-        match certificate(&g.hyps, &g.goal) {
-            Some(ks) => certs.push(ks),
-            None => return Some(Err(g.clone())),
+        match close(g, &g.ob.name(&loops)) {
+            Ok(ks) => certs.push(ks),
+            Err(e) => return Some(Err((g.clone(), e))),
         }
     }
     lg.scoped(|lg| {
@@ -516,6 +532,120 @@ pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
         let ty = lg.triple(r, p, pre_t, post);
         lg.check(ty, proof).ok().map(|()| Ok(()))
     })
+}
+
+/// Each loop's clause line in source order, `None` for a loop with no clause.
+fn lines(ss: &[Stmt]) -> Vec<Option<usize>> {
+    let mut out = Vec::new();
+    fn walk(ss: &[Stmt], out: &mut Vec<Option<usize>>) {
+        for s in ss {
+            match s {
+                Stmt::Loop { body, line, .. } => {
+                    out.push(*line);
+                    walk(body, out);
+                }
+                Stmt::Ite(_, a, b) => {
+                    walk(a, out);
+                    walk(b, out);
+                }
+                Stmt::Block(b) => walk(b, out),
+                _ => {}
+            }
+        }
+    }
+    walk(ss, &mut out);
+    out
+}
+
+/// Proves `body` as [`prove`] does, each goal closed by the tactics of the
+/// `case` its name names and the rest by `omega`, and the logic kernel
+/// checking the whole. `Err` holds why it is not proved, for the refusal.
+pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
+    let ss = model::prog(body).map_err(|why| format!("`vcgen` reads no body with {why}"))?;
+    let named = |n: &str| (cases.iter()).find(|c| c.name == n);
+    let all: Vec<String> = {
+        let pre = precondition(body).ok_or("`vcgen` reads no clause outside the toy fragment")?;
+        let vc = Vc {
+            r: body.names.len(),
+            tags: tags_of(&ss, &vec![Vec::new(); count(&ss)]),
+        };
+        let gs = goals(&vc, &ss, &pre).ok_or("`vcgen` reads no condition but a comparison")?;
+        let loops = lines(&ss);
+        let mut names: Vec<String> = Vec::new();
+        for g in &gs {
+            let n = g.ob.name(&loops);
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        names
+    };
+    if let Some(c) = cases.iter().find(|c| !all.contains(&c.name)) {
+        return Err(format!(
+            "no obligation is named `{}`; the body's are {}",
+            c.name,
+            all.iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let close = |g: &Goal, name: &str| -> Result<Vec<i128>, String> {
+        let tactics = named(name).map_or(&[ast::Tactic::Omega][..], |c| &c.tactics[..]);
+        for t in tactics {
+            if *t != ast::Tactic::Omega {
+                return Err(format!(
+                    "`{name}` is a linear goal, which only `omega` closes"
+                ));
+            }
+        }
+        certificate(&g.hyps, &g.goal).ok_or_else(|| {
+            format!(
+                "`omega` finds no linear proof of `{name}`, at the goal `{}`",
+                said(g, body)
+            )
+        })
+    };
+    let out = with_logic(|lg| prove_by(lg, body, ss, &close));
+    match out {
+        Some(Ok(())) => Ok(()),
+        Some(Err((_, why))) => Err(why),
+        None => Err("the logic kernel refuses the proof `vcgen` built".into()),
+    }
+}
+
+/// `g` in Vyrn: its premises, then `|-` and its conclusion, each `l >= 0`
+/// over the body's names.
+fn said(g: &Goal, body: &Body) -> String {
+    let lin = |l: &Lin| {
+        let mut out = String::new();
+        for (x, k) in l.ts.iter().enumerate().filter(|(_, k)| **k != 0) {
+            let name = match body.names.get(x) {
+                Some(_) => body
+                    .spoken(vyrn_frontend::core::Name(x as u32))
+                    .into_owned(),
+                None => "value".to_string(),
+            };
+            let sign = match (out.is_empty(), *k < 0) {
+                (true, true) => "-",
+                (true, false) => "",
+                (false, true) => " - ",
+                (false, false) => " + ",
+            };
+            match k.abs() {
+                1 => out += &format!("{sign}{name}"),
+                a => out += &format!("{sign}{a} * {name}"),
+            }
+        }
+        match (out.is_empty(), l.c) {
+            (true, c) => format!("{c} >= 0"),
+            (false, 0) => format!("{out} >= 0"),
+            (false, c) if c < 0 => format!("{out} >= {}", -c),
+            (false, c) => format!("{out} + {c} >= 0"),
+        }
+    };
+    let hyps: Vec<String> = g.hyps.iter().map(lin).collect();
+    format!("{} |- {}", hyps.join(", "), lin(&g.goal))
 }
 
 /// The goals of `ss` from `pre`, in `Vyrn.goalsAll`'s order; `None` where a

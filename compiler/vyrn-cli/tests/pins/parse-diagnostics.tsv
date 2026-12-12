@@ -1077,6 +1077,9 @@ compiler/vyrn-cli/tests/refusals/r233_a_logic_function_recurses_on_a_field_of_it
 compiler/vyrn-cli/tests/refusals/r234_a_logic_function_recurses_only_in_its_whole_body_match.vyrn	0	cbf29ce484222325	20	18	5be697c6043eda11
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
+compiler/vyrn-cli/tests/refusals/r256_a_proof_case_names_an_obligation_of_its_body.vyrn	0	cbf29ce484222325	20	17	d94faa460a730fd7
+compiler/vyrn-cli/tests/refusals/r257_a_linear_obligation_is_closed_by_omega.vyrn	0	cbf29ce484222325	20	17	8a14c1ca47a3014b
+compiler/vyrn-cli/tests/refusals/r258_a_proof_case_omega_cannot_close_is_refused.vyrn	0	cbf29ce484222325	20	17	6698c3769ca05fd4
 compiler/vyrn-cli/tests/refusals/r25_consume_inside_a_loop.vyrn	0	cbf29ce484222325	20	13	4ace628b68fd5aa2
 compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn	0	cbf29ce484222325	20	17	9c78ff0602c9c4c3
 compiler/vyrn-cli/tests/refusals/r27_borrow_to_a_builtin_consume.vyrn	0	cbf29ce484222325	20	16	0771ff8994435adf
@@ -1408,6 +1411,7 @@ examples/container.vyrn	0	cbf29ce484222325	20	18	10d0d4db9a243fc6
 examples/contractquery.vyrn	0	cbf29ce484222325	20	19	d6c9eaefca9c781b
 examples/controlflow.vyrn	0	cbf29ce484222325	20	20	df9beb8e0847ea60
 examples/copy.vyrn	0	cbf29ce484222325	20	17	c43c823b09615dc6
+examples/countcases.vyrn	0	cbf29ce484222325	20	17	dc60529b0a0665fe
 examples/countinv.vyrn	0	cbf29ce484222325	20	18	9fc96af288b52b77
 examples/csrcount.vyrn	0	cbf29ce484222325	20	16	ca9179f71bf346d2
 examples/csrpush.vyrn	0	cbf29ce484222325	20	18	854d9e248be83af1

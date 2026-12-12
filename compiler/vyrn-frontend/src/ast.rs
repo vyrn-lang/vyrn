@@ -1397,6 +1397,17 @@ pub struct Function {
     /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
+    /// The cases of the `proof` block after the body; empty without one.
+    pub proof: Vec<ProofCase>,
+}
+
+/// `case name => tactics` of a function's `proof` block: the tactics that
+/// close the obligation `vcgen` names `name` (`loop.keeps`, `result`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProofCase {
+    pub name: String,
+    pub tactics: Vec<Tactic>,
+    pub line: usize,
 }
 
 /// A function's body as the load holds it.
@@ -1520,6 +1531,7 @@ impl Function {
             caller_line: false,
             is_intrinsic: false,
             effects: Vec::new(),
+            proof: Vec::new(),
         }
     }
 

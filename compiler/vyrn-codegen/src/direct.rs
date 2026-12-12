@@ -2798,6 +2798,7 @@ fn f_shell(line: usize) -> Function {
         caller_line: false,
         is_intrinsic: false,
         effects: Vec::new(),
+        proof: Vec::new(),
     }
 }
 

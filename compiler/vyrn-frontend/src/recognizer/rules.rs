@@ -630,12 +630,55 @@ impl Recognizer<'_> {
                     && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                 || { me.back(p0); false }
             }); true })
-                && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?)) }) }))
+                && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?))
+                && ({ let _ = me._proof()?; true }) }) }))
             || { me.back(p0); false }
         });
         if hit {
             me.closed(Hook::FnDecl, open, start)?;
         }
+        Ok(hit)
+    }
+
+    fn _proof(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "proof") && matches!(me.ahead(1), Tok::LBrace))
+                && (me.word("proof") || (me.committed(p0) && me.expected("\"proof\"")?))
+                && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
+                && (({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_case()? { me.expected("\"case\"")?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _p_case(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("case")
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = (
+                ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Dot)
+                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::LParen)
+                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                        && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+                    || { me.back(p0); false }
+                })
+            ); true })
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (({ loop { if (matches!(me.peek(), Tok::Ident(w) if w == "case") || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
+            || { me.back(p0); false }
+        });
         Ok(hit)
     }
 
