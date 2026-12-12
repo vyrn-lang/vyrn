@@ -231,7 +231,7 @@ leaves with the record's release, and `drop` may release such a record. A path t
 a must-use value, or disposes of it twice, is refused.
 
 A `Task<T>` is an owned value with a release and no obligation. Its release,
-`std/task`'s `release`, gives up the right to the result and leaves the task
+the member of `std/task`'s `impl Owned for Task<T>`, gives up the right to the result and leaves the task
 running; the task's root frees the task's block when it ends. `drop`, a
 store, `clear`, a cancellation edge and the release of a holder place it as
 any release.
@@ -358,6 +358,12 @@ The target is wasm32. A pointer is 4 bytes.
   each to `base` plus the field's offset, and a name no declaration states
   or a width the field does not have fails the build. The fields are layout, not record fields: `xs.len`
   is refused everywhere.
+- An `Array<T>` is one word: the address of a block holding its `len` and
+  `cap`, then the elements from `layout::array_block`'s size. Address 0 is
+  the empty array, and the lowest `wasm::ZERO_PAGE` bytes of memory are its
+  header: they are the shadow stack's floor, so nothing writes them. A
+  growth moves the block, and the operation hands the new address back to
+  the receiver's place, as an in-out value.
 - A `String` is the address of its bytes, which end in a NUL. Its header sits
   just before that address, 32 bits a field. A literal lives in the data
   segment with `cap` all ones, behind a class word of 0, the one header word

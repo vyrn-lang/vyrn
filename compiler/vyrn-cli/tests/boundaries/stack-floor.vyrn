@@ -1,0 +1,16 @@
+/// Row `stack-floor`. Each frame is 4,096 bytes and takes its `SmallArray`'s
+/// address, so with `main` frameless the 2,016th lands its base 16 bytes below
+/// 0: unprobed, that frame would write the floor, the empty `Array`'s header.
+/// The probe at its push traps (`vyrn_codegen::wasm::ZERO_PAGE`).
+
+fn down(n: Int64) -> Int64 {
+    let mut s: SmallArray<Int64, 508> = []
+    s.push(n)
+    return (down(n + 1) * 31 + s.length) % 1000003
+}
+
+fn main() -> Int64 {
+    print(down(0))
+    return 0
+}
+import { print } from "std/io"
