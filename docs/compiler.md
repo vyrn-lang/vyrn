@@ -505,7 +505,9 @@ evaluates a closed term.
 `Int64` over `Int` with wrapping operations, the toy fragment's expressions
 and statements, their run in a state-and-failure monad with fuel (`Run`,
 `Outcome`, `Run.loop`), `Triple`, the reflected certificate check
-`Cert.check` with `check_sound`, and the toy verifier `Toy.check` with
+`Cert.check` with `check_sound` over the linear form `Lin`, polynomials
+`Poly` (a constant and one term per sorted monomial) with the certificate
+check `PCert.check`, the toy verifier `Toy.check` over polynomials with
 `toy_sound`, and std/logic's `Nat` (`enum Nat { Zero, Succ(Nat) }`) with
 `add`, `mul` and `ofNat` written with its recursor and `ring_eq`. Lean
 elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
@@ -580,7 +582,10 @@ toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
 `Stmt.run` in std/logic. The fragment is every body whose names are `Int64`
 or `Bool` (a `Bool` is an `Int64` holding 0 or 1), with lets, stores,
 integer and Boolean operators, `if`, loops, `break`, `continue`, `return`,
-traps and clause checks. A clause atom becomes the facts `0 <= l` that make
+traps and clause checks. A value and a clause atom read as `Poly`; `*` of
+two locals is a monomial, so a body that multiplies has a model. A `PCert` scales premises
+and products of premises, and the residual must be a constant at least 0.
+A clause atom becomes the facts `0 <= p` that make
 it hold, with each product and partial sum of a side within `Int64`, as the
 emitted check requires. `model::Logic` holds the logic kernel with an export
 of std/logic loaded and evaluates terms in it.
