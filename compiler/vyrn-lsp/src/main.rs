@@ -962,18 +962,37 @@ fn handle_goals(server: &Server, params: serde_json::Value) -> Option<serde_json
     let (line, col) = to_frontend(&text, &p.position);
     let (analysis, _) = lookup(server, uri)?;
     let g = goals_at(&analysis, line, col)?;
-    let shown = |gs: &[vyrn_frontend::symbols::ShownGoal]| -> Vec<serde_json::Value> {
+    let shown = |gs: &[vyrn_frontend::symbols::ShownGoal]| -> Vec<Goal> {
         (gs.iter())
-            .map(|g| serde_json::json!({ "hyps": g.hyps, "target": g.target }))
+            .map(|g| Goal {
+                hyps: g.hyps.clone(),
+                target: g.target.clone(),
+            })
             .collect()
     };
-    Some(serde_json::json!({
-        "before": shown(&g.before),
-        "after": match &g.after {
-            vyrn_frontend::symbols::After::Goals(gs) => serde_json::json!(shown(gs)),
-            _ => serde_json::Value::Null,
-        },
-    }))
+    let after = match &g.after {
+        vyrn_frontend::symbols::After::Goals(gs) => Some(shown(gs)),
+        _ => None,
+    };
+    serde_json::to_value(Goals {
+        before: shown(&g.before),
+        after,
+    })
+    .ok()
+}
+
+/// The answer of `vyrn/goals` ([`handle_goals`]).
+#[derive(serde::Serialize)]
+struct Goals {
+    before: Vec<Goal>,
+    after: Option<Vec<Goal>>,
+}
+
+/// One goal: each hypothesis as `name: Type`, then the target.
+#[derive(serde::Serialize)]
+struct Goal {
+    hyps: Vec<String>,
+    target: String,
 }
 
 /// The goals of the innermost tactic or arm whose span holds the frontend position
