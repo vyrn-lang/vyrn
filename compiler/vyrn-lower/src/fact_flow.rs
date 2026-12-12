@@ -196,6 +196,15 @@ impl<'a> Facts<'a> {
         // Only an opaque atom reads what a store states, so a program with
         // none parses no std/builtins.
         if opaque {
+            for m in prelude::METHODS {
+                // A row with a flow is judged by it ([`Judge::flows`]).
+                let read = prelude::flows(m.internal()).is_empty();
+                let f =
+                    prelude::method_decl(m.internal()).filter(|f| read && f.ret_clause.is_some());
+                if let Some(c) = f.and_then(stated) {
+                    intrinsic.insert(m.internal().to_string(), c);
+                }
+            }
             let stores = (prelude::BUILT_IN.iter()).filter(|(p, _)| *p == STORE.name());
             for (_, key) in stores {
                 let f = prelude::built_in_member(STORE.name(), key, STORE.member(0));
@@ -1735,7 +1744,7 @@ impl<'a> Judge<'a> {
                 if at_k.args != t.args {
                     continue;
                 }
-                if distinct(&o.args[fr.key], &t.args[fr.key]) || stated.contains(&at_k) {
+                if distinct(self.body, &o.args[fr.key], &t.args[fr.key]) || stated.contains(&at_k) {
                     kept.push(o.clone());
                 }
             }
@@ -2102,6 +2111,11 @@ fn arg_val(a: &Arg) -> Option<Val> {
 /// Whether the one `let` of `r` in `body` makes a literal `Some(..)`
 /// (`true`) or `None` (`false`), where no row stores into `r`.
 fn literal(body: &Body, r: Name) -> Option<bool> {
+    variant_of(let_of(body, r)?).map(|(some, _)| some)
+}
+
+/// What the `let` of `r` in `body` binds, where no row stores into `r`.
+fn let_of(body: &Body, r: Name) -> Option<&Rhs> {
     let mut made = None;
     for (s, _) in vyrn_frontend::core::rows(&body.stmts) {
         match s {
@@ -2113,7 +2127,25 @@ fn literal(body: &Body, r: Name) -> Option<bool> {
             _ => {}
         }
     }
-    variant_of(made?).map(|(some, _)| some)
+    made
+}
+
+/// The literal `v` is: itself, or the literal of the name it names, through
+/// `let k = 3` and `let j = k`. Each step reads a `let`, so the walk ends
+/// within as many steps as the body has names.
+fn constant(body: &Body, v: &Val) -> Option<Lit> {
+    let mut v = v.clone();
+    for _ in 0..=body.names.len() {
+        match v {
+            Val::Lit(l) => return Some(l),
+            Val::Name(n) => match let_of(body, n)? {
+                Rhs::Val(next) => v = next.clone(),
+                Rhs::Read(Place::Name(m)) => v = Val::Name(*m),
+                _ => return None,
+            },
+        }
+    }
+    None
 }
 
 /// What `rhs` makes where it is a variant of an `Option`: whether it is
@@ -2250,16 +2282,11 @@ fn some_tag(rhs: &Rhs) -> Option<u64> {
     }
 }
 
-/// Whether `a` and `b` are two different literals.
-fn distinct(a: &Element, b: &Element) -> bool {
+/// Whether `a` and `b` are two different literals in `body`, a name read as
+/// the literal its `let` binds ([`constant`]).
+fn distinct(body: &Body, a: &Element, b: &Element) -> bool {
     let lit = |e: &Element| match e {
-        Element::Side(s) => s
-            .alone()
-            .filter(|o| o.part.is_none())
-            .and_then(|o| match &o.of {
-                Val::Lit(l) => Some(l.clone()),
-                Val::Name(_) => None,
-            }),
+        Element::Side(s) => constant(body, &s.alone().filter(|o| o.part.is_none())?.of),
         _ => None,
     };
     matches!((lit(a), lit(b)), (Some(x), Some(y)) if x != y)

@@ -1882,7 +1882,15 @@ mod tests {
 
     #[test]
     fn the_method_resizes_are_fresh() {
-        let clauses = || methods().filter(|f| f.ret_clause.is_some());
+        // A frame is the fact judgment's (`Map.remove`), and states no length.
+        let framed = |f: &Function| {
+            let (decls, orders) = (
+                std::collections::HashMap::new(),
+                crate::order::Names::of_option(),
+            );
+            crate::core::check::frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
+        };
+        let clauses = || methods().filter(|f| f.ret_clause.is_some() && !framed(f));
         let names: Vec<&str> = clauses().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,

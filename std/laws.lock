@@ -225,7 +225,7 @@ log	Logger.info
 log	Logger.warn
 log	Logger.error
 map	Map.has
-map	Map.remove
+map	Map.remove	-> !self.has(k)	-> ..
 map	Map.keys
 map	Map.tally
 map	Map.tallyBytes

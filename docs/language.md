@@ -196,7 +196,7 @@ let ada = scores["ada"]    // Option<Int64>
 
 - `m[k]` answers `Option<V>`. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
-- `type Key<m: Map<K, V>> = K where m.has(value)` is a key `m` holds, with no run-time check: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it (`examples/mapkeys.vyrn`).
+- `type Key<m: Map<K, V>> = K where m.has(value)` is a key `m` holds, with no run-time check: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
 - A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user type with no heap that declares `impl Hashable`, a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
