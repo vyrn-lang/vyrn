@@ -85,7 +85,10 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
                 && !f.is_gen
                 && f.name != "main"
                 && scalar(&f.ret)
-                && f.params.iter().all(|p| scalar(&p.ty));
+                && f.params.iter().all(|p| scalar(&p.ty))
+                // The harness exports each toy function, and the host checks
+                // no parameter clause, so the checker refuses one there.
+                && f.params.iter().all(|p| p.clause.is_none());
             let Some(body) = world.body_of(&f.name).filter(|_| fits) else {
                 return false;
             };

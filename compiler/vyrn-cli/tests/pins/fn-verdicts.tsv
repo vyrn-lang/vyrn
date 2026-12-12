@@ -248,6 +248,8 @@ examples/copy.vyrn	handles__from0	no, it calls `panic`	no, its effect set is all
 examples/copy.vyrn	declaredCopies	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/copy.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/copy.vyrn	twice	yes	no, its effect set is alloc
+examples/countinv.vyrn	countUp	no, it keeps a where clause check	no, it is not trap-free
+examples/countinv.vyrn	main	no, it calls `countUp`, which is not trap-free	no, its effect set is alloc, write-output
 examples/csrcount.vyrn	build	no, it keeps an index check	no, its effect set is alloc
 examples/csrcount.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrcount.vyrn	main	no, it calls `build`, which is not trap-free	no, its effect set is alloc, write-output

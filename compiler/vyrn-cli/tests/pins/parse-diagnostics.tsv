@@ -980,6 +980,7 @@ compiler/vyrn-cli/tests/cost/traps.vyrn	0	cbf29ce484222325	20	17	62c291152954d29
 compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	20	592954c98c6cfdee
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	3e78f102cd75ff56
+compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84f6fc7485f7d
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
 compiler/vyrn-cli/tests/proved/main.vyrn	0	cbf29ce484222325	20	18	eecd06e1e9f301d8
@@ -1407,6 +1408,7 @@ examples/container.vyrn	0	cbf29ce484222325	20	18	10d0d4db9a243fc6
 examples/contractquery.vyrn	0	cbf29ce484222325	20	19	d6c9eaefca9c781b
 examples/controlflow.vyrn	0	cbf29ce484222325	20	20	df9beb8e0847ea60
 examples/copy.vyrn	0	cbf29ce484222325	20	17	c43c823b09615dc6
+examples/countinv.vyrn	0	cbf29ce484222325	20	18	9fc96af288b52b77
 examples/csrcount.vyrn	0	cbf29ce484222325	20	16	ca9179f71bf346d2
 examples/csrpush.vyrn	0	cbf29ce484222325	20	18	854d9e248be83af1
 examples/ctorholes.vyrn	0	cbf29ce484222325	20	17	93d957d0a9da1df7

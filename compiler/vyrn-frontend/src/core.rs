@@ -1586,7 +1586,10 @@ impl Body {
             }
         };
         let at = c.site;
+        // A proof row runs nowhere, and a body is lowered only once every
+        // one of them is proved, by the integer prover or the logic kernel.
         let word = match c.verdict {
+            _ if c.rule.proof() => "proof",
             check::Verdict::Kept => "check",
             check::Verdict::Proved => "proved",
         };

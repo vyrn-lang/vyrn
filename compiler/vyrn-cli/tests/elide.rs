@@ -582,7 +582,7 @@ fn a_loop_invariant_proves_the_read_it_bounds() {
         )
     };
     assert_eq!(verdicts(&src(""), "lag"), ["check array-index"]);
-    let held = ["proved invariant", "proved array-index", "proved invariant"];
+    let held = ["proof invariant", "proved array-index", "proof invariant"];
     assert_eq!(verdicts(&src(" where i < j"), "lag"), held);
     let (err, rows) = oracle(&src(" where i < j"), "    print(lag(xs).toString())", "lag");
     assert_eq!((err.as_str(), rows.len()), ("", 1));
