@@ -178,9 +178,10 @@ fn binop_retains_str(op: BinOp) -> bool {
 /// match is exhaustive so that a new `Expr` variant must be classified.
 fn ban_append_expr(e: &Expr, banned: &mut std::collections::HashSet<String>, strict: bool) {
     match e {
-        Expr::Var { name, .. } => {
+        Expr::Var { name, .. } if !banned.contains(name) => {
             banned.insert(name.clone());
         }
+        Expr::Var { .. } => {}
         // A String's fields are integer counts, not borrows.
         Expr::Field { expr, .. } => ban_append_read(expr, banned, strict),
         // The interpolation desugar's builtins copy their arguments. Only
