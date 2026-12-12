@@ -524,14 +524,24 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
         return Vec::new();
     }
     let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
-    for tp in program
-        .type_decls
-        .iter_mut()
-        .flat_map(|d| &mut d.type_params)
-    {
-        if let Kind::Value(ty) = &mut tp.kind {
-            free_params(ty, &declared);
+    for d in &mut program.type_decls {
+        let mut free = HashSet::new();
+        for tp in &mut d.type_params {
+            if let Kind::Value(ty) = &mut tp.kind {
+                free_params(ty, &declared);
+                crate::types::walk_type(ty, &mut |t| {
+                    if let Type::Param(n) = t {
+                        free.insert(n.clone());
+                    }
+                });
+            }
         }
+        // The base may name what the argument's type fixes: `K` in
+        // `type Key<m: Map<K, V>> = K where m.has(value)`.
+        crate::types::walk_type_mut(&mut d.base, &mut |t| match t {
+            Type::Named(n) if free.contains(n.as_str()) => *t = Type::Param(std::mem::take(n)),
+            _ => {}
+        });
     }
     let decls = crate::types::decl_map(program);
     let mut refused = Vec::new();
@@ -562,8 +572,14 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             program.units += 1;
         }
     }
-    let mut lets = |ty: &mut Type, clause: &mut Option<Expr>, line: usize| {
-        erase_site(ty, clause, line, Roots::Let, &decls, &mut refused);
+    // A base the argument's type fixes is unknown before the check, so the
+    // `let` takes its value's type, which the rule's calls then type
+    // (`Checker::value_calls`).
+    let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Expr>, line: usize| {
+        let Some(t) = ty else { return };
+        if erase_site(t, clause, line, Roots::Let, &decls, &mut refused) && clause.is_some() {
+            *ty = None;
+        }
     };
     written_types(program, &mut |_, _| {}, Some(&mut lets));
     each_written_type(program, &mut |t, line| {
@@ -571,7 +587,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             return;
         };
         if let Some(d) = decls.get(name).filter(|d| valued(d)) {
-            let base = erased_base(d, args);
+            let base = erased_base(d, args, &HashMap::new());
             let name = crate::rules::DeclName(&d.name);
             refused.push((line, rule!(ValueTypePlace, name, ty = &*t)));
             *t = base;
@@ -595,18 +611,22 @@ fn free_params(ty: &mut Type, declared: &HashSet<String>) {
 }
 
 /// The base of `d` applied to `args`: its type and constant parameters
-/// replaced, its value parameters dropped.
-fn erased_base(d: &TypeDecl, args: &[Arg]) -> Type {
+/// replaced, its value parameters dropped, and each name its arguments'
+/// types fix replaced as `solved` solves it.
+fn erased_base(d: &TypeDecl, args: &[Arg], solved: &HashMap<String, crate::types::Bound>) -> Type {
     let subst: HashMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
         .filter(|(tp, _)| !matches!(tp.kind, Kind::Value(_)))
         .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
+        .chain(solved.iter().map(|(n, a)| (n.clone(), a.clone())))
         .collect();
     crate::types::substitute(&d.base, &subst)
 }
 
 /// Erases the value type `ty` on `line`, if it is one, to its base, and
 /// joins its rule to `clause` ([`value_site`]), or pushes the rule it is
-/// refused by to `refused` and leaves the base alone.
+/// refused by to `refused` and leaves the base alone. Returns whether the
+/// base still names a type parameter `d` does not declare, one only its
+/// argument's type fixes.
 fn erase_site(
     ty: &mut Type,
     clause: &mut Option<Expr>,
@@ -614,20 +634,24 @@ fn erase_site(
     roots: Roots<'_>,
     decls: &HashMap<String, TypeDecl>,
     refused: &mut Vec<(usize, Rule)>,
-) {
+) -> bool {
     let Type::App(Head::Decl(name), args) = &*ty else {
-        return;
+        return false;
     };
     let Some(d) = decls.get(name).filter(|d| valued(d)) else {
-        return;
+        return false;
     };
     let (base, rule) = match value_site(d, args, line, roots, decls) {
         Ok(erased) => erased,
         Err(r) => {
             refused.push((line, r));
-            (erased_base(d, args), None)
+            (erased_base(d, args, &HashMap::new()), None)
         }
     };
+    let mut open = false;
+    crate::types::walk_type(&base, &mut |t| {
+        open |= matches!(t, Type::Param(n) if !d.type_params.iter().any(|tp| tp.name == *n));
+    });
     *ty = base;
     if let Some(rule) = rule {
         *clause = Some(match clause.take() {
@@ -641,6 +665,7 @@ fn erase_site(
             None => rule,
         });
     }
+    open
 }
 
 /// Erases each field of the record `d` whose type is a value type over
@@ -726,7 +751,7 @@ fn value_site(
     let subst: HashMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
         .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
         .collect();
-    let mut places = HashMap::new();
+    let (mut places, mut solved) = (HashMap::new(), HashMap::new());
     for (i, (tp, a)) in d.type_params.iter().zip(args).enumerate() {
         let Kind::Value(kind) = &tp.kind else {
             continue;
@@ -771,6 +796,7 @@ fn value_site(
                 let (i, got, want) = (i + 1, format!("a value of `{aty}`"), &tp.kind);
                 return Err(rule!(KindMismatch, name, i, got, want));
             }
+            solved.extend(free);
         }
     }
     let rule = d.predicate.clone().map(|mut e| {
@@ -783,7 +809,7 @@ fn value_site(
         });
         e
     });
-    Ok((erased_base(d, args), rule))
+    Ok((erased_base(d, args, &solved), rule))
 }
 
 /// The variants of `d` when it is a non-generic enum whose every variant is
@@ -969,7 +995,7 @@ struct Sites<'f> {
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
     /// Each annotated `let`'s type and clause, with its line, before `ty`
     /// walks the type.
-    lets: Option<&'f mut dyn FnMut(&mut Type, &mut Option<Expr>, usize)>,
+    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
 }
 
 impl Sites<'_> {
@@ -1000,16 +1026,18 @@ impl TypeSites for Sites<'_> {
 
     fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
         if let Stmt::Let {
-            ty: Some(t),
+            ty: ty @ Some(_),
             clause,
             line,
             ..
         } = s
         {
             if let Some(lets) = &mut self.lets {
-                lets(t, clause, *line);
+                lets(ty, clause, *line);
             }
-            self.walk(t, *line);
+            if let Some(t) = ty {
+                self.walk(t, *line);
+            }
             if let Some(c) = clause {
                 sites_expr(c, &mut HashSet::new(), self);
             }
@@ -1048,7 +1076,7 @@ pub(crate) fn each_written_type(program: &mut Program, f: &mut dyn FnMut(&mut Ty
 fn written_types<'f>(
     program: &mut Program,
     f: &'f mut dyn FnMut(&mut Type, usize),
-    lets: Option<&'f mut dyn FnMut(&mut Type, &mut Option<Expr>, usize)>,
+    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
 ) {
     let mut sites = Sites {
         ty: f,

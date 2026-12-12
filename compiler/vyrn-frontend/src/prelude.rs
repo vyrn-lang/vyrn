@@ -179,6 +179,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                     .map(|(n, _, bs)| (n.to_string(), bs.iter().map(|b| b.to_string()).collect()))
                     .collect(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
+                names: Vec::new(),
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
@@ -1638,6 +1639,12 @@ pub fn removes(name: &str) -> bool {
     builtin(name).is_some_and(|b| b.spec == Some(Spec::Removes))
 }
 
+/// Whether `name` reads its receiver and answers a scalar, as `@has` does:
+/// a member a value type's rule and a clause may call.
+pub fn finds(name: &str) -> bool {
+    builtin(name).is_some_and(|b| b.spec == Some(Spec::Finds))
+}
+
 /// A builtin's method as the home of its receiver's type declares it, an
 /// `intrinsic fn` of `impl T { .. }`: a row of the table [`METHODS`], which a
 /// test writes from the declarations, because parsing them would cost every
@@ -2555,7 +2562,9 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         // The table holds no clause: [`flows`] holds what one states.
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
-            p.methods.iter_mut().for_each(|m| m.clause = None);
+            p.methods
+                .iter_mut()
+                .for_each(|m| (m.clause, m.names) = (None, Vec::new()));
             assert_eq!(protocol(i), &p);
         }
         use Role::*;

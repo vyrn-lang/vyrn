@@ -3733,7 +3733,8 @@ impl<'a> Builder<'a> {
                         0 => Some(Val::Name(n)),
                         j => names.get(j - 1).map(|(_, m)| Val::Name(*m)),
                     };
-                    let promise = Promise::of(s, self.bounds, &typed, decls, orders);
+                    let bound = &self.body.names[n.index()].ty;
+                    let promise = Promise::of(s, Some(bound), self.bounds, &typed, decls, orders);
                     if let Some(p) = promise.ok().flatten().and_then(|p| p.with(&at)) {
                         self.body.promises.push((n, p));
                     }
@@ -7041,6 +7042,9 @@ impl<'a> Builder<'a> {
                 self.call(name, &[], *line, Some(ty), None, out)
             }
             Expr::Var { .. } | Expr::Consume { .. } => Ok(Rhs::Val(self.val(e, out)?)),
+            Expr::Forall { line, .. } => {
+                gap("a `forall`, which the checker refuses in a body", *line)
+            }
             Expr::Unary { op, expr, .. } => Ok(Rhs::Prim(
                 Op::Un(*op),
                 vec![self.read_val(expr, out)?],

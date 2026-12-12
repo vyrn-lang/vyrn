@@ -2741,6 +2741,52 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a key of type `k` fits a map keyed by `key`, both at their base.
+    /// Refuses a call of a `let`'s clause that takes `value`, of type `vty`,
+    /// where the other arguments' types fix another type for it: a value type
+    /// whose base its argument's type fixes gave the `let` no type of its own
+    /// ([`crate::ctor`]), so its rule types the value. `m.has(value)` takes a
+    /// key of `m` ([`crate::prelude::finds`]).
+    fn value_calls(
+        &self,
+        clause: &Expr,
+        scope: &Scope,
+        vty: &Type,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        for c in consteval::calls(clause).into_iter().flatten() {
+            let Expr::Call { name, args, .. } = c else {
+                continue;
+            };
+            let named = |a: &Expr| match a {
+                Expr::Var { name, .. } if name == "value" => Some(None),
+                Expr::Var { name, .. } => Some(Some(self.lookup(scope, name)?.ty)),
+                _ => None,
+            };
+            let Some(tys) = args.iter().map(named).collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            let want = match (crate::prelude::finds(name), tys.as_slice()) {
+                (true, [Some(m), None]) => self.base(m).map_of().map(|(k, _)| k.clone()),
+                (true, _) => None,
+                (false, _) => self.resolve_fn(name).and_then(|d| {
+                    let g = &self.functions[d.index()];
+                    let mut solved = HashMap::new();
+                    for (p, t) in g.params.iter().zip(&tys) {
+                        if let Some(t) = t {
+                            crate::types::solve_param(&p.ty, t, &mut solved);
+                        }
+                    }
+                    let at = tys.iter().position(Option::is_none)?;
+                    Some(crate::types::substitute(&g.params.get(at)?.ty, &solved))
+                }),
+            };
+            if let Some(want) = want.filter(|w| !self.key_fits(vty, w)) {
+                return Err(cerr!(line, LetValueType, want, got = vty));
+            }
+        }
+        Ok(())
+    }
+
     fn key_fits(&self, k: &Type, key: &Type) -> bool {
         self.coercible(&self.base(k), &self.base(key))
     }
@@ -3098,9 +3144,6 @@ impl<'a> Checker<'a> {
                 }
             }
             self.frame.borrow_mut().ctors = outer;
-            if m.clause.is_some() {
-                errs.push(cerr!(m.line, ProtocolClause));
-            }
         }
         errs
     }
@@ -3553,9 +3596,10 @@ impl<'a> Checker<'a> {
 
     /// Checks a type's `where` predicate: Bool in a scope holding only
     /// `binds`, and each call one of a `-> Bool` function of the declaring
-    /// module whose arguments are binds. `check_comptime_purity` holds the
-    /// callee pure. `kind` names it in a refusal ("cross-field" or
-    /// "refinement").
+    /// module or of a builtin that reads its receiver
+    /// ([`crate::prelude::finds`]), whose arguments are binds.
+    /// `check_comptime_purity` holds the callee pure. `kind` names it in a
+    /// refusal ("cross-field" or "refinement").
     fn check_predicate(
         &self,
         t: &TypeDecl,
@@ -3572,7 +3616,8 @@ impl<'a> Checker<'a> {
         let allowed = |c: &Expr| match c {
             Expr::Call { name, args, .. } => {
                 let f = self.resolve_fn(name).map(|d| &self.functions[d.index()]);
-                f.is_some_and(|f| f.module == t.module && f.ret == Type::Bool)
+                (f.is_some_and(|f| f.module == t.module && f.ret == Type::Bool)
+                    || crate::prelude::finds(name))
                     && args.iter().all(is_bind)
             }
             _ => false,
@@ -3880,7 +3925,8 @@ impl<'a> Checker<'a> {
 
     /// Refuses the first opaque atom of a clause on `line` whose call names no
     /// declared function that takes its arguments as `read` parameters and
-    /// answers `Bool`.
+    /// answers `Bool`, and no builtin that reads its receiver
+    /// ([`crate::prelude::finds`]).
     fn predicates(
         &self,
         opaque: &[crate::core::check::Stated],
@@ -3890,6 +3936,9 @@ impl<'a> Checker<'a> {
             let crate::core::check::Head::Call(name, _) = &o.atom.head else {
                 continue;
             };
+            if crate::prelude::finds(name) {
+                continue;
+            }
             let declared = (self.resolve_fn(name).map(|d| &self.functions[d.index()]))
                 .or_else(|| self.intrinsics.iter().find(|g| g.name == *name));
             let why = match declared {
@@ -4187,16 +4236,34 @@ impl<'a> Checker<'a> {
                 let names = clause
                     .as_ref()
                     .map_or(Vec::new(), |c| Self::local_names(c, scope));
+                // A clause on a `let` without a type reads the value's type.
+                let typed = match (ty, clause) {
+                    (None, Some(_)) => Some(self.expr(value, scope, None, Some(ret))?),
+                    _ => None,
+                };
                 let frame = self.frame.borrow();
                 let bounds = Some(&frame.bounds);
-                let promise =
-                    crate::core::check::Promise::of(stmt, bounds, &names, self, self.orders)
-                        .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
+                let promise = crate::core::check::Promise::of(
+                    stmt,
+                    typed.as_ref(),
+                    bounds,
+                    &names,
+                    self,
+                    self.orders,
+                )
+                .map_err(|(line, rule)| on_name(cerr!(line; rule), *col))?;
                 drop(frame);
                 if let Some(p) = promise {
                     self.predicates(&p.opaque, *line)?;
                 }
-                let vty = self.expr(value, scope, ty.as_ref(), Some(ret))?;
+                if let (Some(c), Some(t)) = (clause, &typed) {
+                    self.value_calls(c, scope, t, *line)
+                        .map_err(|d| on_name(d, *col))?;
+                }
+                let vty = match typed {
+                    Some(t) => t,
+                    None => self.expr(value, scope, ty.as_ref(), Some(ret))?,
+                };
                 // The typed judgment refuses a value its slot does not take,
                 // and a Unit bound to a name.
                 if let Some(declared) = ty.as_ref().filter(|d| self.coercible(&vty, d)) {
@@ -4756,6 +4823,8 @@ impl<'a> Checker<'a> {
         match expr {
             // Ownership is movecheck's question.
             Expr::Consume { place, .. } => self.expr(place, scope, expected, fn_ret),
+            // A frame in a result clause is `core::check`'s; a body holds none.
+            Expr::Forall { line, .. } => Err(cerr!(*line, ForallForm)),
             // An integer literal takes the expected sized type or type with a
             // `FromNat` impl, else `Int`. The lexer wraps literals above
             // i64::MAX into the i64 bit pattern, so a negative `n` here is one,
@@ -8508,6 +8577,7 @@ pub fn pred_summary(expr: &Expr) -> String {
         Expr::Float(x, _) => x.to_string(),
         Expr::Bool(b, _) => b.to_string(),
         Expr::Str(s, _) => format!("{s:?}"),
+        Expr::Forall { var, ty, body, .. } => format!("forall {var}: {ty}, {}", pred_summary(body)),
         Expr::Var { name, .. } => name.clone(),
         Expr::Unary { op, expr, .. } => {
             let s = pred_summary(expr);

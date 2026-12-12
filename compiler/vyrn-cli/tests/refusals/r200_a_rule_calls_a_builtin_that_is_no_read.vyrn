@@ -1,0 +1,6 @@
+// A value type's rule calls a builtin that does more than read its receiver.
+type Listed<m: Map<K, V>> = K where m.keys().length > 0
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,0 +1,9 @@
+// A map key needs its map to hold it: a let with no has guard and no insert.
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn main() -> Int64 {
+    let rows: Map<Int64, String> = [3: "x"]
+    let k = 3
+    let key: Key<rows> = k
+    return key
+}
