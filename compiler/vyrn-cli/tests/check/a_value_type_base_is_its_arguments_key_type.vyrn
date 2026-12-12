@@ -1,0 +1,10 @@
+type KeyOf<m: Map<K, V>> = K
+
+fn sized(m: Map<String, Int64>, k: KeyOf<m>) -> Int64 {
+    return m.length
+}
+
+fn main() -> Int64 {
+    let m: Map<String, Int64> = ["a": 1]
+    return sized(m, "a")
+}

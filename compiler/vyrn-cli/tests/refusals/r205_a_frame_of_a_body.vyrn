@@ -1,0 +1,20 @@
+type Bag = { items: Array<Int64> }
+
+fn holds(b: Bag, k: Int64) -> Bool {
+    for x in b.items {
+        if x == k {
+            return true
+        }
+    }
+    return false
+}
+
+fn put(b: modify Bag, k: Int64) -> Unit where forall j: Int64, j != k ==> holds(b, j) == holds(old(b), j) {
+    b.items.push(k)
+}
+
+fn main() -> Int64 {
+    let mut b = Bag { items: [] }
+    put(b, 3)
+    return 0
+}

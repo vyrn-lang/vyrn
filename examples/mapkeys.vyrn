@@ -1,0 +1,28 @@
+// A key proven present in a map: a branch on has, an insert, or a call
+// that takes a Key proves it, and a remove drops it.
+import { print } from "std/io"
+
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn nameOf(names: Map<Int64, String>, id: Key<names>) -> Int64 {
+    return id * 10
+}
+
+fn main() -> Int64 {
+    let mut names: Map<Int64, String> = [:]
+    let ada = 1
+    names[ada] = "Ada"
+    let first: Key<names> = ada
+    print(nameOf(names, first))
+    let bob = 2
+    if names.has(bob) {
+        print(nameOf(names, bob))
+    }
+    names[bob] = "Bob"
+    print(nameOf(names, bob) + nameOf(names, first))
+    names.remove(ada)
+    if names.has(first) {
+        print(0)
+    }
+    return 0
+}

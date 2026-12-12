@@ -766,6 +766,8 @@ examples/mapkeyowned.vyrn	loopBuild	yes	no, its effect set is alloc
 examples/mapkeyowned.vyrn	tally	yes	no, its effect set is alloc
 examples/mapkeyowned.vyrn	lookup	yes	no, `m` is Map<String, Int64>, not an integer, Bool or a read array of one
 examples/mapkeyowned.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mapkeys.vyrn	nameOf	yes	no, `names` is Map<Int64, String>, not an integer, Bool or a read array of one
+examples/mapkeys.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/matchown.vyrn	emptyInts	yes	no, `xs` is Array<Int64>, not an integer, Bool or a read array of one
 examples/matchown.vyrn	emptyStrs	yes	no, `xs` is Array<String>, not an integer, Bool or a read array of one
 examples/matchown.vyrn	tag	yes	no, its effect set is alloc

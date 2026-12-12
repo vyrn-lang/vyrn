@@ -1,0 +1,15 @@
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn keyOf(rows: Map<Int64, String>, k: Key<rows>) -> Int64 {
+    return k
+}
+
+fn main() -> Int64 {
+    let rows: Map<Int64, String> = [3: "x"]
+    let k = 3
+    if rows.has(k) {
+        let key: Key<rows> = k
+        return keyOf(rows, key)
+    }
+    return 0
+}
