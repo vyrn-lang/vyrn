@@ -490,18 +490,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   memory = instance.exports.memory;
 
   // --- string helpers over linear memory (the export ABI) --------------------
-  // A String crosses into an exported Vyrn function as a single pointer to
-  // NUL-terminated UTF-8. The JS side also writes the eight-byte `{ len, cap }`
-  // header that sits in FRONT of every Vyrn String: the module reads
-  // `s.byteLength` out of it, so a String built here without one would read a
-  // length out of whatever preceded it.
+  // A String crosses into an exported Vyrn function as a single pointer: the
+  // block of an `Array<UInt8>`, its `{ len, cap }` header as two 64-bit words,
+  // then the UTF-8 bytes. The module reads `s.byteLength` out of the header.
   //
   // The conversion belongs here, at the boundary, and nowhere else: the ABI at
   // the edge is still a bare pointer.
   //
   // This is the asymmetry vs. an IMPORT, where a String is a (ptr, len)
   // pair — an import can't allocate inside the module, but an exported call can.
-  const STR_HDR = 8;
+  const STR_HDR = 16;
   const enc = new TextEncoder();
   const encodeString = (s) => encodeBytes(enc.encode(s));
   const encodeBytes = (bytes) => {
@@ -513,32 +511,28 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       );
     }
     const base = Number(
-      instance.exports.__vyrn_malloc(BigInt(STR_HDR + bytes.length + 1))
+      instance.exports.__vyrn_malloc(BigInt(STR_HDR + bytes.length))
     );
     const view = new DataView(memory.buffer);
-    view.setUint32(base, bytes.length, true); // len
-    view.setUint32(base + 4, bytes.length, true); // cap — non-zero: heap, freeable
-    const ptr = base + STR_HDR;
-    new Uint8Array(memory.buffer).set(bytes, ptr);
-    new Uint8Array(memory.buffer)[ptr + bytes.length] = 0; // NUL
-    return ptr;
+    view.setBigUint64(base, BigInt(bytes.length), true); // len
+    view.setBigUint64(base + 8, BigInt(bytes.length), true); // cap
+    new Uint8Array(memory.buffer).set(bytes, base + STR_HDR);
+    return base;
   };
-  // Decode a returned String pointer: scan linear memory for the NUL byte.
-  // The scan is bounded at the end of memory — a module that returns a bogus
-  // pointer is a bug to report, not a page to hang. Boundary defense is this
-  // shim's job, so the failure is a catchable Error naming the export.
-  const decodeCString = (ptr, field) => {
+  // Decode a returned String: its length from its header, then its bytes. A
+  // module that returns a bogus pointer is a bug to report, so the failure is
+  // a catchable Error naming the export.
+  const decodeString = (ptr, field) => {
     const p = Number(ptr) >>> 0;
     const view = new Uint8Array(memory.buffer);
-    let e = p;
-    while (e < view.length && view[e] !== 0) e++;
-    if (e >= view.length) {
+    const n = p + 8 <= view.length ? new DataView(memory.buffer).getBigUint64(p, true) : -1n;
+    if (n < 0n || BigInt(p + STR_HDR) + n > BigInt(view.length)) {
       throw new Error(
-        `\`${field}\` returned a String with no NUL terminator before the end ` +
-          `of linear memory — the module handed back a bogus pointer.`
+        `\`${field}\` returned a String that ends past linear memory: the ` +
+          `module handed back a bogus pointer.`
       );
     }
-    return new TextDecoder().decode(view.subarray(p, e));
+    return new TextDecoder().decode(view.subarray(p + STR_HDR, p + STR_HDR + Number(n)));
   };
 
   // --- requests -----------------------------------------------------------
@@ -665,10 +659,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       // for an export that waits, once the task it started ended, because the
       // task borrows its arguments until then.
       const release = () => {
-        // The block base is the pointer less its String header,
-        // which is what `__vyrn_malloc` handed out.
+        // A String is the block `__vyrn_malloc` handed out.
         const free = instance.exports.__vyrn_free;
-        if (typeof free === "function") for (const p of owned) free(p - STR_HDR);
+        if (typeof free === "function") for (const p of owned) free(p);
       };
       // Decoded BEFORE the release, because an export may return the pointer it
       // was given and `free` writes its list link into the block.
@@ -676,7 +669,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
         let out;
         if (ret === "unit") out = undefined;
         else if (ret === "string") {
-          out = decodeCString(r, field);
+          out = decodeString(r, field);
           // A returned String is the CALLER's, and across
           // this boundary the caller is here. The module refuses to compile a
           // lend out of an `export extern fn` — module state, a projection —

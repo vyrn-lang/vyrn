@@ -307,29 +307,28 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
 }
 
 /// Writes `bytes` into the guest as a String it owns: a block from its `__vyrn_malloc`, with
-/// the `{ len, cap }` header and a NUL. Returns the String's address.
+/// the `{ len, cap }` header. Returns the String's address, the block's.
 fn guest_string(
     store: &mut Store<Host>,
     inst: &wasmtime::Instance,
     bytes: &[u8],
 ) -> wasmtime::Result<i32> {
     let malloc = inst.get_typed_func::<i64, i32>(&mut *store, "__vyrn_malloc")?;
-    let base = malloc.call(&mut *store, i64::from(STR_HDR) + bytes.len() as i64 + 1)?;
+    let base = malloc.call(&mut *store, i64::from(STR_HDR) + bytes.len() as i64)?;
     let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
     place_string(mem.data_mut(&mut *store), base, bytes)
         .ok_or_else(|| wasmtime::Error::msg("the guest's memory is too small for the String"))
 }
 
-/// Lays `bytes` out as a String in the block at `base` of `data`: header, bytes, NUL. Returns
-/// the String's address, eight bytes past the block's.
+/// Lays `bytes` out as a String in the block at `base` of `data`: an `Array<UInt8>`'s `len`
+/// and `cap`, then the bytes. Returns the String's address, the block's.
 fn place_string(data: &mut [u8], base: i32, bytes: &[u8]) -> Option<i32> {
-    let n = u32::try_from(bytes.len()).ok()?;
-    wasi::wr32(data, base, n)?;
-    wasi::wr32(data, base + 4, n)?;
+    let n = bytes.len() as u64;
+    wasi::wr64(data, base, n)?;
+    wasi::wr64(data, base + 8, n)?;
     let at = (base + STR_HDR) as usize;
     data.get_mut(at..at + bytes.len())?.copy_from_slice(bytes);
-    *data.get_mut(at + bytes.len())? = 0;
-    Some(base + STR_HDR)
+    Some(base)
 }
 
 /// The export a waiting module takes each completion through.
@@ -619,9 +618,9 @@ pub fn compile(bytes: &[u8], metered: bool) -> Result<Compiled, String> {
 ///
 /// `proc_exit` unwinds the call and not the store, so the module's state
 /// survives `main`. Every door is an `export extern fn` the CLI appended, with
-/// the extern String ABI: an argument is a pointer to NUL-terminated UTF-8 the
-/// caller allocates with `__vyrn_malloc` behind the `{ len, cap }` header, and
-/// a returned String is the caller's to `__vyrn_free`. `web/wasi-min.js` does
+/// the extern String ABI: an argument is the address of a block the caller
+/// allocates with `__vyrn_malloc`, an `Array<UInt8>`'s `{ len, cap }` header
+/// and the UTF-8 bytes, and a returned String is the caller's to `__vyrn_free`. `web/wasi-min.js` does
 /// the same marshalling.
 pub struct Resident {
     store: Store<Host>,
@@ -638,8 +637,8 @@ pub struct Resident {
     ends: Vec<(i64, wasmtime::Result<Option<Val>>)>,
 }
 
-/// The eight-byte `{ len, cap }` header in front of every Vyrn String.
-const STR_HDR: i32 = 8;
+/// The `{ len, cap }` header of a String's block, `Array<UInt8>`'s, before its bytes.
+const STR_HDR: i32 = 16;
 
 /// Compiles `bytes`, instantiates, and runs `_start`, leaving the store open.
 /// A non-zero exit code from `main` aborts the serve, as under the interpreter.
@@ -851,12 +850,12 @@ impl Resident {
         }
     }
 
-    /// Writes `bytes` into guest memory as a String: header, bytes, NUL. Returns
-    /// the string's address; the block starts eight bytes before.
+    /// Writes `bytes` into guest memory as a String: header, then bytes. Returns
+    /// the String's address, its block's.
     fn alloc(&mut self, bytes: &[u8]) -> Result<i32, String> {
         let n = bytes.len() as i64;
         let base = self
-            .call("__vyrn_malloc", &[Val::I64(i64::from(STR_HDR) + n + 1)])?
+            .call("__vyrn_malloc", &[Val::I64(i64::from(STR_HDR) + n)])?
             .map_err(|e| format!("__vyrn_malloc: {e}"))?
             .and_then(|v| v.i32())
             .ok_or("__vyrn_malloc: no address")?;
@@ -870,9 +869,9 @@ impl Resident {
             .ok_or_else(|| "the guest's memory is too small for the String".to_string())
     }
 
-    /// Frees a String argument; the block starts at its header.
+    /// Frees a String argument, its block.
     fn release(&mut self, ptr: i32) -> Result<(), String> {
-        self.call("__vyrn_free", &[Val::I32(ptr - STR_HDR)])?
+        self.call("__vyrn_free", &[Val::I32(ptr)])?
             .map(|_| ())
             .map_err(|e| format!("__vyrn_free: {e}"))
     }
@@ -888,10 +887,9 @@ impl Resident {
             .expect("memory is set before _start");
         let data = mem.data(&self.store);
         let at = ptr as usize;
-        let bytes = (at.checked_sub(STR_HDR as usize))
-            .and_then(|h| data.get(h..h + 4))
-            .map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize)
-            .and_then(|n| data.get(at..at + n))
+        let bytes = (data.get(at..at + 8))
+            .and_then(|n| usize::try_from(u64::from_le_bytes(n.try_into().ok()?)).ok())
+            .and_then(|n| data.get(at + STR_HDR as usize..at + STR_HDR as usize + n))
             .ok_or_else(|| "a returned String lies outside memory".to_string())?;
         let out = String::from_utf8_lossy(bytes).into_owned();
         self.release(ptr)?;

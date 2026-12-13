@@ -102,10 +102,11 @@ The shim takes each export's signature from the same **`vyrn:exports` custom
 section**, and the list of callable names from `instance.exports`. **String ABI,
 and why it differs from an import:** an exported `String` *parameter* is a single
 `ptr` (not the import's `(ptr, len)` pair), because the JS caller *can* allocate
-inside the module — it takes the module's exported `__vyrn_malloc`, copies UTF-8
-+ a NUL terminator, and passes the pointer; `vyrn` force-exports `__vyrn_malloc`
-whenever an `export extern fn` has a String parameter. A returned `String` is a
-`ptr` the shim NUL-decodes from linear memory.
+inside the module — it takes the module's exported `__vyrn_malloc`, writes the
+block of an `Array<UInt8>` (`len` and `cap` as two 64-bit words, then the UTF-8),
+and passes its address; `vyrn` force-exports `__vyrn_malloc` whenever an
+`export extern fn` has a String parameter. A returned `String` is such a block,
+which the shim decodes by its `len`.
 
 `String`, `Bool`, `Int32` and `UInt32` all lower to a wasm `i32`, so BOTH ends of
 a call are resolved from the declaration: a `string` parameter takes a JS string

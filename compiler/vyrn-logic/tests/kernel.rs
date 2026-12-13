@@ -406,6 +406,31 @@ fn lean_export_of_nat_add_comm_checks() {
     assert_eq!((r.accepted, r.refused.len()), (37, 0));
 }
 
+/// `leanexport` of `tt_free`, whose proof is `Iff.rfl`, in this file:
+///
+/// ```lean
+/// structure Env where
+///   v : Nat -> Nat
+/// def Env.set (rho : Env) (x w : Nat) : Env := Env.mk (fun y => cond (Nat.beq y x) w (rho.v y))
+/// inductive F where
+///   | tt
+///   | big (k : Nat)
+/// def F.holds (rho : Env) : F -> Prop
+///   | .tt => True
+///   | .big k => rho.v k + 9223372036854775808 = 0
+/// theorem tt_free (x w : Nat) (rho : Env) : F.tt.holds (rho.set x w) <-> F.tt.holds rho := Iff.rfl
+/// ```
+const MATCH_ARMS: &str = include_str!("matcharms.ndjson");
+
+/// Two applications of one matcher unfold before their arguments compare: the
+/// `big` arm would add the literal in unary.
+#[test]
+fn a_matcher_unfolds_before_its_arms_compare() {
+    let mut env = Env::default();
+    let r = export::check(&mut env, BufReader::new(MATCH_ARMS.as_bytes())).unwrap();
+    assert_eq!((r.accepted, r.refused.len()), (42, 0));
+}
+
 #[test]
 fn a_wrong_recursor_in_an_export_is_refused() {
     let at = NAT_COMM.find("\"rhs\":").expect("a recursor rule") + "\"rhs\":".len();

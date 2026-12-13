@@ -184,10 +184,12 @@ pub enum Guard {
     /// Unlike every other check, it runs where it stands: its operands are
     /// names and literals the row after it reads.
     /// A result clause with `||` holds where one case of `or` holds besides
-    /// `atoms`; `or` is empty for every other clause.
+    /// `atoms`; `or` is empty for every other clause. `products` is never
+    /// checked at run time ([`Product`]).
     Clause {
         atoms: Vec<Atom>,
         or: Vec<Vec<Atom>>,
+        products: Vec<Product>,
         says: std::sync::Arc<str>,
     },
 }
@@ -220,6 +222,8 @@ pub struct Ensures {
     /// cases.
     atoms: Vec<Atom>,
     or: Vec<Vec<Atom>>,
+    /// The comparisons that multiply values, outside every case.
+    products: Vec<Product>,
     /// How many parameters the function takes.
     params: usize,
     /// The sentence a failure prints ([`crate::trap::result_clause`]).
@@ -237,6 +241,42 @@ pub struct Atom {
     pub op: BinOp,
     pub r: Side,
     pub ty: Type,
+}
+
+/// A comparison of a result clause or a loop invariant that multiplies two
+/// values, `sum op 0`, where `sum` adds each factor times the product of its
+/// operands; its names are numbered as an [`Atom`]'s. Only a function with a
+/// `proof` block states one, and only `vyrn_lower::vcgen` reads it: nothing
+/// checks it at run time, so the function is refused unless `vcgen` proves
+/// it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Product {
+    pub sum: Vec<(i64, Vec<Operand>)>,
+    pub op: BinOp,
+}
+
+impl Product {
+    /// The comparison with each operand replaced by `by`'s answer.
+    fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Product> {
+        let each =
+            |(k, m): &(i64, Vec<Operand>)| Some((*k, m.iter().map(by).collect::<Option<_>>()?));
+        Some(Product {
+            sum: self.sum.iter().map(each).collect::<Option<_>>()?,
+            op: self.op,
+        })
+    }
+
+    /// The comparison with each name replaced as [`Atom::with`] replaces it.
+    pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Product> {
+        self.map(&|o| {
+            let of = match &o.of {
+                Val::Name(k) => by(k.index())?,
+                lit => lit.clone(),
+            };
+            let part = o.part.clone();
+            Some(Operand { of, part })
+        })
+    }
 }
 
 /// A side of an [`Atom`]: the sum of its operands, each times its literal
@@ -725,6 +765,8 @@ pub struct Invariant {
     pub atoms: Vec<Atom>,
     /// The opaque atoms, over the names `atoms` reads.
     pub opaque: Vec<Stated>,
+    /// The comparisons that multiply values, over the same names.
+    pub products: Vec<Product>,
     /// The invariant in source form.
     pub says: Arc<str>,
     /// `decreases(m)`: the measure `m`, an `Int64` sum that is at least zero
@@ -749,10 +791,11 @@ impl Invariant {
         line: usize,
         end: usize,
         names: &[(String, Type)],
+        proof: bool,
         decls: &dyn Decls,
         orders: &crate::order::Names,
     ) -> Result<Invariant, crate::rules::Rule> {
-        let of = Of::Loop { line, names };
+        let of = Of::Loop { line, names, proof };
         let mut parts = Vec::new();
         split(e, &mut parts);
         let (mut atoms, mut rest, mut measure) = (Vec::new(), Rest::of(orders), None);
@@ -785,6 +828,7 @@ impl Invariant {
         Ok(Invariant {
             atoms,
             opaque: rest.opaque,
+            products: rest.products,
             says: says.join(" && ").into(),
             measure,
             line,
@@ -809,6 +853,9 @@ impl Invariant {
                     let atom = o.atom.with(by)?;
                     Some(Stated { atom, ..o.clone() })
                 })
+                .collect::<Option<_>>()?,
+            products: (self.products.iter())
+                .map(|p| p.with(by))
                 .collect::<Option<_>>()?,
             measure,
             ..self.clone()
@@ -1460,7 +1507,8 @@ impl Ensures {
             false => conj(of, e, false, decls, &mut atoms, facts).map_err(|r| (line, r))?,
         }
         // A fact is only a conjunct, so no case of `or` is empty.
-        if atoms.is_empty() && or.is_empty() {
+        let products = std::mem::take(&mut facts.products);
+        if atoms.is_empty() && or.is_empty() && products.is_empty() {
             return Ok(None);
         }
         let says = crate::trap::result_clause(func).into();
@@ -1468,6 +1516,7 @@ impl Ensures {
         Ok(Some(Ensures {
             atoms,
             or,
+            products,
             params,
             says,
             line,
@@ -1499,7 +1548,30 @@ impl Ensures {
         param: &'a dyn Fn(usize) -> Option<Val>,
         old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
     ) -> impl Iterator<Item = Option<Atom>> + 'a {
-        let by = move |o: &Operand| {
+        let by = self.operands(result, param, old);
+        self.case(case).iter().map(move |a| a.map(&by))
+    }
+
+    /// The comparisons that multiply values, over the names of
+    /// [`Ensures::over`].
+    pub fn products_over<'a>(
+        &'a self,
+        result: Option<&'a Val>,
+        param: &'a dyn Fn(usize) -> Option<Val>,
+        old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
+    ) -> impl Iterator<Item = Option<Product>> + 'a {
+        let by = self.operands(result, param, old);
+        self.products.iter().map(move |p| p.map(&by))
+    }
+
+    /// Each operand of the clause over the names of [`Ensures::over`].
+    fn operands<'a>(
+        &'a self,
+        result: Option<&'a Val>,
+        param: &'a dyn Fn(usize) -> Option<Val>,
+        old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
+    ) -> impl Fn(&Operand) -> Option<Operand> + 'a {
+        move |o: &Operand| {
             let Val::Name(j) = &o.of else {
                 return Some(o.clone());
             };
@@ -1515,8 +1587,7 @@ impl Ensures {
                 of,
                 part: o.part.clone(),
             })
-        };
-        self.case(case).iter().map(move |a| a.map(&by))
+        }
     }
 
     /// The bounds `lo` and `hi` of `p - old(p)`, where `p` is the `part` of
@@ -1671,9 +1742,11 @@ enum Of<'f> {
         bounds: Option<&'f Bounds>,
         names: &'f [(String, Type)],
     },
+    /// `proof` where the function has a `proof` block.
     Loop {
         line: usize,
         names: &'f [(String, Type)],
+        proof: bool,
     },
 }
 
@@ -1685,6 +1758,17 @@ impl<'f> Of<'f> {
             Of::Result(f) => rule!(ResultClauseForm, name = crate::rules::DeclName(&f.name)),
             Of::Let { name, .. } => rule!(LetClauseForm, name),
             Of::Loop { line, .. } => rule!(InvariantForm, line),
+        }
+    }
+
+    /// Whether a comparison of the clause may multiply two values: one of a
+    /// result clause or a loop invariant of a function with a `proof` block
+    /// ([`Product`]).
+    fn multiplies(self) -> bool {
+        match self {
+            Of::Result(f) => !f.proof.is_empty(),
+            Of::Loop { proof, .. } => proof,
+            Of::Param(..) | Of::Let { .. } => false,
         }
     }
 
@@ -1727,6 +1811,7 @@ pub fn widest(
 struct Rest<'o> {
     facts: Vec<(Word, Type)>,
     opaque: Vec<Stated>,
+    products: Vec<Product>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
     joined: bool,
@@ -1738,6 +1823,7 @@ impl<'o> Rest<'o> {
         Rest {
             facts: Vec::new(),
             opaque: Vec::new(),
+            products: Vec::new(),
             implied: Vec::new(),
             frames: Vec::new(),
             joined: false,
@@ -1972,6 +2058,23 @@ fn conj(
         false => *op,
         true => negated(*op),
     };
+    if of.multiplies() && !rest.joined && multiplies(e) {
+        let mut ty = None;
+        let (l, r) = (
+            poly(of, lhs, decls, &mut ty)?,
+            poly(of, rhs, decls, &mut ty)?,
+        );
+        if !matches!(ty, None | Some(Type::Int)) {
+            return Err(of.form());
+        }
+        let r = (r.into_iter()).map(|(k, m)| Some((k.checked_neg()?, m)));
+        let sum = (l.into_iter().map(Some).chain(r)).collect::<Option<_>>();
+        rest.products.push(Product {
+            sum: sum.ok_or_else(|| of.form())?,
+            op,
+        });
+        return Ok(());
+    }
     let (mut l, mut r, mut ty) = (None, None, None);
     side(of, lhs, 1, decls, &mut l, &mut ty)?;
     side(of, rhs, 1, decls, &mut r, &mut ty)?;
@@ -2165,18 +2268,6 @@ fn side(
     out: &mut Option<Side>,
     ty: &mut Option<Type>,
 ) -> Result<(), crate::rules::Rule> {
-    let lit = |e: &Expr| match e {
-        Expr::Int(n, _) => Some(*n),
-        Expr::Unary {
-            op: UnOp::Neg,
-            expr,
-            ..
-        } => match &**expr {
-            Expr::Int(n, _) => n.checked_neg(),
-            _ => None,
-        },
-        _ => None,
-    };
     let times = |k: i64| factor.checked_mul(k).ok_or_else(|| of.form());
     match e {
         Expr::Binary { op, lhs, rhs, .. } => match op {
@@ -2188,7 +2279,7 @@ fn side(
                 side(of, lhs, factor, decls, out, ty)?;
                 side(of, rhs, times(-1)?, decls, out, ty)
             }
-            BinOp::Mul => match (lit(lhs), lit(rhs)) {
+            BinOp::Mul => match (literal(lhs), literal(rhs)) {
                 (Some(k), _) => side(of, rhs, times(k)?, decls, out, ty),
                 (None, Some(k)) => side(of, lhs, times(k)?, decls, out, ty),
                 (None, None) => {
@@ -2202,7 +2293,7 @@ fn side(
             op: UnOp::Neg,
             expr,
             ..
-        } if lit(e).is_none() => side(of, expr, times(-1)?, decls, out, ty),
+        } if literal(e).is_none() => side(of, expr, times(-1)?, decls, out, ty),
         _ => {
             let (o, t) = operand(of, e, decls)?;
             match (t, &*ty) {
@@ -2212,6 +2303,77 @@ fn side(
             }
             Side::push(out, (factor, o));
             Ok(())
+        }
+    }
+}
+
+/// The integer literal `e` is, negated or not.
+fn literal(e: &Expr) -> Option<i64> {
+    match e {
+        Expr::Int(n, _) => Some(*n),
+        Expr::Unary {
+            op: UnOp::Neg,
+            expr,
+            ..
+        } => match &**expr {
+            Expr::Int(n, _) => n.checked_neg(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `e` multiplies two values that are no literals.
+fn multiplies(e: &Expr) -> bool {
+    let mut found = false;
+    crate::ast::each_expr_in(e, &mut |x| {
+        found |= matches!(x, Expr::Binary { op: BinOp::Mul, lhs, rhs, .. }
+            if literal(lhs).is_none() && literal(rhs).is_none());
+        !found
+    });
+    found
+}
+
+/// The monomials of `e`, one side of a comparison of the clause `of` that
+/// may multiply values ([`Product`]): each a factor times the product of
+/// its operands, which [`side`] reads.
+fn poly(
+    of: Of,
+    e: &Expr,
+    decls: &dyn Decls,
+    ty: &mut Option<Type>,
+) -> Result<Vec<(i64, Vec<Operand>)>, crate::rules::Rule> {
+    let scale = |p: Vec<(i64, Vec<Operand>)>, k: i64| {
+        (p.into_iter())
+            .map(|(c, m)| Some((c.checked_mul(k)?, m)))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| of.form())
+    };
+    match e {
+        Expr::Binary { op, lhs, rhs, .. } if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) => {
+            let (l, r) = (poly(of, lhs, decls, ty)?, poly(of, rhs, decls, ty)?);
+            match op {
+                BinOp::Add => Ok([l, r].concat()),
+                BinOp::Sub => Ok([l, scale(r, -1)?].concat()),
+                _ => (l.iter())
+                    .flat_map(|(a, x)| {
+                        r.iter()
+                            .map(move |(b, y)| Some((a.checked_mul(*b)?, [&x[..], y].concat())))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| of.form()),
+            }
+        }
+        Expr::Unary {
+            op: UnOp::Neg,
+            expr,
+            ..
+        } if literal(e).is_none() => scale(poly(of, expr, decls, ty)?, -1),
+        _ => {
+            let mut s = None;
+            side(of, e, 1, decls, &mut s, ty)?;
+            let s = s.ok_or_else(|| of.form())?;
+            Ok(s.terms().map(|(k, o)| (*k, vec![o.clone()])).collect())
         }
     }
 }
@@ -2438,7 +2600,7 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
                 None => Err(rule!(LetClauseName, binding, name)),
             };
         }
-        Of::Loop { line, names } => {
+        Of::Loop { line, names, .. } => {
             let at = names.iter().position(|(n, _)| n == name);
             return match at {
                 Some(j) => Ok((j, &names[j].1)),

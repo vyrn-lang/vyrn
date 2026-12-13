@@ -74,19 +74,6 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
     })
 }
 
-/// The base and offset of a `std/mem` `fieldAt(base, "T.f")` whose field
-/// [`layout::header_part`] states. The core builder lowers it to `base`
-/// plus the offset, so its row holds no name; a name no layout states stays a
-/// call the emitter refuses.
-fn field_at<'e>(name: &str, args: &'e [Expr]) -> Option<(&'e Expr, i64)> {
-    let ("fieldAt", [base, Expr::Str(field, _)]) =
-        (name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?, args)
-    else {
-        return None;
-    };
-    Some((base, layout::header_part(field)?.0))
-}
-
 /// A `std/mem` header load `load32At(base, "T.f")` or store
 /// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
@@ -2785,11 +2772,16 @@ impl<'a> Builder<'a> {
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
             .collect();
         let end = body.stmts.last().map_or(line, Stmt::line);
+        let f = self
+            .body
+            .id
+            .and_then(|g| self.program.functions.get(g.index()));
         let inv = Invariant::of(
             e,
             line,
             end,
             &typed,
+            f.is_some_and(|f| !f.proof.is_empty()),
             self.proto.types(),
             &self.program.orders,
         )
@@ -6167,10 +6159,6 @@ impl<'a> Builder<'a> {
             return Ok(Val::Lit(l));
         }
         match e {
-            // The field at offset 0 is the base itself, and takes no name.
-            Expr::Call { name, args, .. } if field_at(name, args).is_some_and(|(_, o)| o == 0) => {
-                self.read_val(&args[0], out)
-            }
             Expr::Var { name, line, id: _ } => match self.lookup(name) {
                 Some(n) => {
                     self.spell_take(e, n);
@@ -7950,15 +7938,6 @@ impl<'a> Builder<'a> {
                 awaits: None,
             });
         }
-        if let Some((base, off)) = field_at(name, args) {
-            let base = self.read_val(base, out)?;
-            if off == 0 {
-                return Ok(Rhs::Val(base));
-            }
-            let op = if off < 0 { BinOp::Sub } else { BinOp::Add };
-            let k = Val::Lit(Lit::Int(off.abs()));
-            return Ok(Rhs::Prim(Op::Bin(op), vec![base, k], ret));
-        }
         // `a[i]` asks the receiver's type for `at` before any builtin row, as
         // `Checker::call` dispatches it.
         if let (vyrn_frontend::project::AT, [recv, rest @ ..]) = (name, args) {
@@ -9456,6 +9435,20 @@ fn typed(
     let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
     let clause = proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
+    // A call that breaks the result clause, refused with the call, which the
+    // logic kernel confirms.
+    let falsified = |r: crate::vcgen::Refuted| {
+        let name = top.spelled(&top.name);
+        let args: Vec<String> = r.args.iter().map(|(_, v)| v.to_string()).collect();
+        let call = format!("{name}({})", args.join(", "));
+        let clause = (program.functions.iter())
+            .find(|f| f.name == top.name)
+            .and_then(|f| f.ret_clause.as_ref())
+            .map(vyrn_frontend::core::check::spelled)
+            .unwrap_or_default();
+        let rule = rule!(ResultFalse, name, clause, call, value = r.value);
+        Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone())
+    };
     if ended || proved || clause {
         let mut body = stated(program, own, top);
         let declared = declared(program, own, &body);
@@ -9521,33 +9514,36 @@ fn typed(
             unshown.retain(|u| fell(&u.1));
         }
         // A kept result check of a proved module that a sampled call
-        // breaks is refused with the call, which the logic kernel confirms.
+        // breaks is refused with the call.
         let kept = |u: &(Diagnostic, Raises)| u.1 == Raises::Result;
         if proved && unshown.iter().any(kept) {
             if let Some(r) = crate::vcgen::refute(&body) {
-                let name = top.spelled(&top.name);
-                let args: Vec<String> = r.args.iter().map(|(_, v)| v.to_string()).collect();
-                let call = format!("{name}({})", args.join(", "));
-                let clause = (program.functions.iter())
-                    .find(|f| f.name == top.name)
-                    .and_then(|f| f.ret_clause.as_ref())
-                    .map(vyrn_frontend::core::check::spelled)
-                    .unwrap_or_default();
-                let rule = rule!(ResultFalse, name, clause, call, value = r.value);
-                let d = Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone());
                 unshown.retain(|u| !kept(u));
-                unshown.push((d, Raises::Result));
+                unshown.push((falsified(r), Raises::Result));
             }
         }
     }
     let written = top.id.and_then(|g| program.functions.get(g.index()));
     if let Some(f) = written.filter(|f| as_written && !f.proof.is_empty()) {
-        match crate::vcgen::cases(&stated(program, own, top), &f.proof) {
+        let body = stated(program, own, top);
+        match crate::vcgen::cases(&body, &f.proof) {
             Ok(()) => unshown.retain(|u| matches!(u.1, Raises::Measure { start: false, .. })),
+            // A proved module's proof that a sampled call breaks is refused
+            // with the call; a result clause that multiplies values keeps no
+            // check, so only this walk reaches it.
             Err(why) => {
-                let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);
-                let d = Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone());
-                unshown.push((d, Raises::Result));
+                let d = match proved.then(|| crate::vcgen::refute(&body)).flatten() {
+                    Some(r) => falsified(r),
+                    None => {
+                        let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);
+                        Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone())
+                    }
+                };
+                let same =
+                    |u: &(Diagnostic, Raises)| (u.0.line, &u.0.message) == (d.line, &d.message);
+                if !unshown.iter().any(same) {
+                    unshown.push((d, Raises::Result));
+                }
             }
         }
     }

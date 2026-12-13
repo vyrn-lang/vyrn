@@ -13,7 +13,7 @@ The compiler emits WebAssembly, and everything that module needs at run time is 
 
 A builtin or a file intrinsic routes to a runtime function with the same name plus `V`: `readLine` calls `readLineV`, and `std/fs`'s `readFile` calls `readFileV`. Other builtins route to ordinary std modules. A float rendered by `print` or `toString()` runs `std/num`'s `f64Str`. `toJson` links `std/json`, and `fromJson` links `std/jsondec`. So one Vyrn source serves every engine, and the engines agree byte for byte.
 
-Inside the runtime a `String` is an `Int32` address of NUL-terminated bytes with a length header. No module outside the runtime holds an address. A `panic` in the runtime prints its trap line with no source site.
+Inside the runtime a `String` is an `Int32` address of an `Array<UInt8>` block: `Array.len`, `Array.cap`, then the bytes. No module outside the runtime holds an address. A `panic` in the runtime prints its trap line with no source site.
 
 ### Memory
 

@@ -1,0 +1,13 @@
+// a has no upper bound, so no product of premises bounds a * a.
+import { print } from "std/io"
+
+fn square(a: Int64 where value >= 0) -> Int64 where value >= 0 {
+    return a * a
+} proof {
+    case fits => bounds
+}
+
+fn main() -> Int64 {
+    print(square(7).toString())
+    return 0
+}

@@ -362,6 +362,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "ring",
     "rfl",
     "omega",
+    "bounds",
     "decide",
     "induction",
     "cases",
