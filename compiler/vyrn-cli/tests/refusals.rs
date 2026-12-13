@@ -1043,13 +1043,13 @@ fn census() -> Vec<Row> {
         row(
             "r201_a_map_key_used_after_remove.vyrn",
             "a remove drops what `has` said of the map",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "this call drops `rows.has(value)`, which the call to `keyOf` on line 14 needs",
             Kernel::Its,
         ),
         row(
             "r202_a_map_key_parameter_after_remove.vyrn",
             "a remove through a modify parameter drops its keys",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "this call drops `rows.has(value)`, which the call to `keyOf` on line 10 needs",
             Kernel::Its,
         ),
         row(
@@ -1086,6 +1086,24 @@ fn census() -> Vec<Row> {
             "r218_a_try_whose_unit_failure_the_result_cannot_carry.vyrn",
             "`?` hands a `Unit` failure only to a result that fails with nothing",
             "`?` propagates a failure of `Unit`, which has no value to hand on, but the function returns Result<Int64, Unit>, whose failure carries one",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r241_a_protocol_kind_takes_a_type_that_implements_it.vyrn",
+            "a protocol kind takes a value of a type that implements it",
+            "argument 1 of `Key` is a value of `Box`, and the parameter is a value of `Contains`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r242_a_key_of_a_declared_container_without_has.vyrn",
+            "a key of a declared container needs its has",
+            "the call to `slot` needs `shelf.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
+        row(
+            "r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn",
+            "a let key takes the key type its container's impl fixes",
+            "the value type's rule takes a value of Int64 here, and this value is String",
             Kernel::Elsewhere,
         ),
     ]
