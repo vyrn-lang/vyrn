@@ -619,6 +619,10 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows member `m` of `role`'s impl for `ty`, instantiated at `ty`,
     /// where the impl exists.
     fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, m: usize, ty: &Type) {
+        // A member that hands back its parameter is never called.
+        if self.impls.builds_nothing(role.name(), ty, role.member(m)) {
+            return;
+        }
         let imp = vyrn_frontend::types::type_key(ty).and_then(|k| self.impls.get(role.name(), &k));
         let (Some(f), Some(imp)) = (self.impls.method(role.name(), ty, role.member(m)), imp) else {
             return;

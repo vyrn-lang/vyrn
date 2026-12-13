@@ -86,6 +86,41 @@ pub fn ambient_type(name: &str) -> Option<&'static TypeDecl> {
     (name == crate::ast::STRING).then(|| DECL.get_or_init(decl))
 }
 
+/// The members of the role impls (`impl FromString for String`) an ambient
+/// type's home writes, each with its protocol and type key. A program that
+/// never loads the home, or loads it cut of its bodies, still reads them, so
+/// a literal of the type needs no load to know what builds it. Parsed from the
+/// home's impl blocks on the first ask.
+pub fn ambient_members() -> &'static [(&'static str, &'static str, Function)] {
+    static MEMBERS: OnceLock<Vec<(&'static str, &'static str, Function)>> = OnceLock::new();
+    MEMBERS.get_or_init(|| {
+        let home: &'static str = include_str!("../../../std/strings.vyrn");
+        let mut out = Vec::new();
+        let mut lines = home.lines();
+        while let Some(l) = lines.next() {
+            let Some((role, ty)) = (l.strip_prefix("impl "))
+                .and_then(|r| r.strip_suffix(" {"))
+                .and_then(|r| r.split_once(" for "))
+            else {
+                continue;
+            };
+            if !plays_role(role) || ambient_type(ty).is_none() {
+                continue;
+            }
+            let mut block = vec![l];
+            block.extend(lines.by_ref().take_while(|l| *l != "}"));
+            block.push("}");
+            let tokens = crate::lexer::lex(&block.join("\n")).expect("the impl lexes");
+            let (program, errors) = crate::parser::parse_bare(tokens);
+            assert!(errors.is_empty(), "the impl parses");
+            for im in program.impls {
+                out.extend(im.methods.into_iter().map(|f| (role, ty, f)));
+            }
+        }
+        out
+    })
+}
+
 /// Returns the protocols the compiler gives a meaning (`Show`, `Owned`, ...)
 /// that `declared`, a program's protocols, does not replace by name, parsing
 /// each on its first ask. None enters a program: the checker reads one as the

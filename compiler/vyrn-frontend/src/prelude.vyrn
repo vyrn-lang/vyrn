@@ -368,7 +368,7 @@ protocol Mul {
 }
 
 protocol FromString {
-    fn fromString(s: String) -> Self
+    fn fromString(s: consume String) -> Self
 }
 
 protocol Bytes {

@@ -5919,13 +5919,18 @@ impl<'a> Builder<'a> {
     }
 
     /// The `FromString` member that builds the string literal `e`, where its
-    /// type's impl has one with a body: a built-in impl, whose member is
-    /// intrinsic, leaves the literal as it is.
+    /// type's impl has one that does work: a built-in impl, whose member is
+    /// intrinsic, and a member that only returns its parameter
+    /// ([`vyrn_frontend::types::Impls::builds_nothing`]) leave the literal as it is.
     fn literal_impl(&self, e: &Expr) -> Option<String> {
         let Expr::Str(..) = e else { return None };
         let ty = self.ty_of(e).ok()?;
-        let role = Role::FromString;
-        (self.program.impls).method(role.name(), &ty, role.member(0))
+        let (role, impls) = (Role::FromString, &self.program.impls);
+        let (name, member) = (role.name(), role.member(0));
+        if !impls.has_member(name, &ty, member) || impls.builds_nothing(name, &ty, member) {
+            return None;
+        }
+        impls.method(name, &ty, member)
     }
 
     /// The call of the member `name` of protocol `via` that `recv`'s type

@@ -4098,8 +4098,14 @@ impl<'a> Checker<'a> {
     /// `FromString` impl, with the call recorded; `None` keeps a `String`.
     fn from_string(&self, ty: &Type) -> Option<Type> {
         let role = crate::prelude::Role::FromString;
-        if !self.impls.has_member(role.name(), ty, role.member(0)) {
+        let (name, member) = (role.name(), role.member(0));
+        if !self.impls.has_member(name, ty, member) {
             return None;
+        }
+        // The literal is the value such a member hands back, so no call
+        // builds it.
+        if self.impls.builds_nothing(name, ty, member) {
+            return Some(ty.clone());
         }
         let key = crate::types::type_key(ty)?;
         self.dispatch([crate::types::impl_method_name(
