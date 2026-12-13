@@ -8333,6 +8333,22 @@ fn a_proved_module_refuses_a_result_clause_a_call_breaks() {
     assert!(err.ends_with(says), "{err}");
 }
 
+/// A proved module's result clause that multiplies values keeps no check, so
+/// a call that breaks it is refused through the body's proof.
+#[test]
+fn a_proved_module_refuses_a_product_clause_a_call_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/sumoddbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "10:0: the result clause of `sumOdd`, `value == n * n`, is false: \
+                `sumOdd(1)` returns 2\n";
+    assert!(err.ends_with(says), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]

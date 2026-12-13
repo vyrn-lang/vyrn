@@ -1898,6 +1898,7 @@ impl<'a> Build<'a> {
             "ring" => Tactic::Ring,
             "rfl" => Tactic::Rfl,
             "omega" => Tactic::Omega,
+            "bounds" => Tactic::Bounds,
             "decide" => Tactic::Decide,
             "induction" => {
                 let on = self.ident();

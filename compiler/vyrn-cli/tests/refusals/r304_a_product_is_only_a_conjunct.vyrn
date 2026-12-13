@@ -1,0 +1,14 @@
+// A result clause multiplies two values only in a conjunct, never in a case
+// of `||`.
+import { print } from "std/io"
+
+fn square(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == n * n || value == 0 {
+    return n * n
+} proof {
+    case fits => bounds
+}
+
+fn main() -> Int64 {
+    print(square(10).toString())
+    return 0
+}

@@ -11872,9 +11872,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             if let St::Check(c) = s {
                 match &c.guard {
-                    Guard::Clause { atoms, or, says } => {
-                        self.clause_check(m, b, c, atoms, or, says)?
-                    }
+                    Guard::Clause {
+                        atoms, or, says, ..
+                    } => self.clause_check(m, b, c, atoms, or, says)?,
                     _ => self.core_w.checks.push((c.clone(), false)),
                 }
                 continue;

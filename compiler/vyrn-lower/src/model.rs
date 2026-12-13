@@ -14,7 +14,7 @@
 //! constructor to one, and [`term`] writes that as the kernel's term. The
 //! tactics (`crate::vcgen`) read the mirror; only the term is trusted.
 //!
-//! A clause atom is a list of `Vyrn.Lin`, each meaning `0 <= l`: the
+//! A clause atom is a list of `Vyrn.Poly`, each meaning `0 <= p`: the
 //! comparison, and where the atom is not two lone operands, each product and
 //! partial sum within `Int64`, which the emitted check requires
 //! (`vyrn_codegen::direct`'s `clause_sum`).
@@ -23,10 +23,11 @@
 //! std/logic. Every term a query builds is released when the query ends
 //! ([`Logic::scoped`]), so a held [`ExprId`] never outlives its query.
 
+use std::collections::BTreeMap;
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Type, UnOp};
-use vyrn_frontend::core::check::{Atom, Guard, Raises, Side};
+use vyrn_frontend::core::check::{Atom, Guard, Operand, Product, Raises, Side};
 use vyrn_frontend::core::{Body, Lit, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
@@ -36,37 +37,116 @@ pub struct Logic {
     env: Env,
 }
 
-/// A linear form `c + sum ts[i] * x_i` over the slots, and the fact
-/// `0 <= c + ...` where it stands for one.
+/// A linear form `c + sum ts[i] * x_i` over the slots, as `Vyrn.Lin` reads
+/// it: the certificates of `crate::facts` check over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lin {
     pub c: i128,
     pub ts: Vec<i128>,
 }
 
-impl Lin {
-    pub fn var(x: usize, k: i128) -> Lin {
-        let mut ts = vec![0; x + 1];
-        ts[x] = k;
-        Lin { c: 0, ts }
+/// A monomial: the product of the slots it lists, sorted, as `Vyrn.Mono`.
+pub type Mono = Vec<usize>;
+
+/// A polynomial `c + sum k * m` over the slots, as `Vyrn.Poly` reads it, and
+/// the fact `0 <= c + ...` where it stands for one. No coefficient is zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Poly {
+    pub c: i128,
+    pub ts: BTreeMap<Mono, i128>,
+}
+
+impl Poly {
+    pub fn constant(c: i128) -> Poly {
+        Poly {
+            c,
+            ts: BTreeMap::new(),
+        }
     }
 
-    /// `self + k * o`, as long as the longer of the two, as `Vyrn.zipAdd` is.
-    pub fn plus(&self, o: &Lin, k: i128) -> Lin {
-        let mut ts = self.ts.clone();
-        ts.resize(ts.len().max(o.ts.len()), 0);
-        for (t, v) in ts.iter_mut().zip(&o.ts) {
-            *t += k * v;
-        }
-        Lin {
-            c: self.c + k * o.c,
-            ts,
-        }
+    pub fn var(x: usize, k: i128) -> Poly {
+        Poly::constant(0).plus_term(vec![x], k)
     }
 
-    pub fn shift(mut self, by: i128) -> Lin {
+    /// `self + k * m`; the empty monomial is the constant.
+    fn plus_term(mut self, m: Mono, k: i128) -> Poly {
+        if m.is_empty() {
+            self.c += k;
+            return self;
+        }
+        let v = self.ts.entry(m).or_insert(0);
+        *v += k;
+        if *v == 0 {
+            self.ts.retain(|_, v| *v != 0);
+        }
+        self
+    }
+
+    /// Each term, the constant first as the empty monomial.
+    fn terms(&self) -> impl Iterator<Item = (Mono, i128)> + '_ {
+        std::iter::once((Vec::new(), self.c)).chain(self.ts.iter().map(|(m, k)| (m.clone(), *k)))
+    }
+
+    /// `self + k * o`.
+    pub fn plus(&self, o: &Poly, k: i128) -> Poly {
+        (o.terms()).fold(self.clone(), |p, (m, v)| p.plus_term(m, k * v))
+    }
+
+    pub fn scale(&self, k: i128) -> Poly {
+        Poly::constant(0).plus(self, k)
+    }
+
+    pub fn shift(mut self, by: i128) -> Poly {
         self.c += by;
         self
+    }
+
+    /// `self * o`; `None` where a coefficient passes `i128`.
+    pub fn mul(&self, o: &Poly) -> Option<Poly> {
+        let mut out = Poly::constant(0);
+        for (m, k) in self.terms() {
+            for (n, j) in o.terms() {
+                let mut mn: Mono = m.iter().chain(&n).copied().collect();
+                mn.sort_unstable();
+                out = out.plus_term(mn, k.checked_mul(j)?);
+            }
+        }
+        Some(out)
+    }
+
+    /// `self` with slot `x` replaced by `e`, as `Vyrn.Poly.subst`.
+    pub fn subst(&self, x: usize, e: &Poly) -> Option<Poly> {
+        let mut out = Poly::constant(self.c);
+        for (m, k) in &self.ts {
+            let mut t = Poly::constant(*k);
+            for y in m {
+                let f = match *y == x {
+                    true => e.clone(),
+                    false => Poly::var(*y, 1),
+                };
+                t = t.mul(&f)?;
+            }
+            out = out.plus(&t, 1);
+        }
+        Some(out)
+    }
+
+    /// Whether a term reads slot `x`, as `Vyrn.Poly.free` denies it.
+    pub fn reads(&self, x: usize) -> bool {
+        self.ts.keys().any(|m| m.contains(&x))
+    }
+
+    /// Whether every monomial has one slot.
+    pub fn linear(&self) -> bool {
+        self.ts.keys().all(|m| m.len() == 1)
+    }
+
+    /// The value at `env`; `None` past `i128`.
+    pub fn eval(&self, env: &[i64]) -> Option<i128> {
+        (self.ts.iter()).try_fold(self.c, |acc, (m, k)| {
+            let v = (m.iter()).try_fold(*k, |v, x| v.checked_mul(i128::from(env[*x])))?;
+            acc.checked_add(v)
+        })
     }
 }
 
@@ -75,11 +155,11 @@ const MAX: i128 = i64::MAX as i128;
 
 /// The facts that make atom `a` hold, as the emitted check decides it.
 /// `None` for an atom outside the toy fragment.
-pub fn atom_lins(a: &Atom) -> Option<Vec<Lin>> {
+pub fn atom_polys(a: &Atom) -> Option<Vec<Poly>> {
     if !matches!(a.ty, Type::Int | Type::Bool) {
         return None;
     }
-    let (l, r) = (side_lin(&a.l)?, side_lin(&a.r)?);
+    let (l, r) = (side_poly(&a.l)?, side_poly(&a.r)?);
     let mut out = match a.op {
         BinOp::LtEq => vec![r.plus(&l, -1)],
         BinOp::Lt => vec![r.plus(&l, -1).shift(-1)],
@@ -98,37 +178,57 @@ pub fn atom_lins(a: &Atom) -> Option<Vec<Lin>> {
     Some(out)
 }
 
-fn operand_lin(k: i64, o: &vyrn_frontend::core::check::Operand) -> Option<Lin> {
+/// The facts that make `p` hold. It is a fact of mathematical integers,
+/// which no run-time check decides, so no range joins it.
+fn product_polys(p: &Product) -> Option<Vec<Poly>> {
+    let mono = |(k, m): &(i64, Vec<Operand>)| {
+        (m.iter()).try_fold(Poly::constant(i128::from(*k)), |acc, o| {
+            acc.mul(&operand_poly(1, o)?)
+        })
+    };
+    let sum = (p.sum.iter()).try_fold(Poly::constant(0), |acc, t| Some(acc.plus(&mono(t)?, 1)))?;
+    Some(match p.op {
+        BinOp::GtEq => vec![sum],
+        BinOp::Gt => vec![sum.shift(-1)],
+        BinOp::LtEq => vec![sum.scale(-1)],
+        BinOp::Lt => vec![sum.scale(-1).shift(-1)],
+        BinOp::Eq => vec![sum.clone(), sum.scale(-1)],
+        _ => return None,
+    })
+}
+
+/// The facts of a clause's comparisons and products.
+fn clause_polys(atoms: &[Atom], products: &[Product]) -> Option<Vec<Poly>> {
+    let atoms = atoms.iter().map(atom_polys);
+    let products = products.iter().map(product_polys);
+    Some(atoms.chain(products).collect::<Option<Vec<_>>>()?.concat())
+}
+
+fn operand_poly(k: i64, o: &Operand) -> Option<Poly> {
     let k = i128::from(k);
     match (&o.of, &o.part) {
-        (Val::Name(n), None) => Some(Lin::var(n.index(), k)),
-        (Val::Lit(Lit::Int(v)), None) => Some(Lin {
-            c: k * i128::from(*v),
-            ts: Vec::new(),
-        }),
+        (Val::Name(n), None) => Some(Poly::var(n.index(), k)),
+        (Val::Lit(Lit::Int(v)), None) => Some(Poly::constant(k * i128::from(*v))),
         _ => None,
     }
 }
 
-fn side_lin(s: &Side) -> Option<Lin> {
-    let zero = Lin {
-        c: 0,
-        ts: Vec::new(),
-    };
-    s.terms()
-        .try_fold(zero, |acc, (k, o)| Some(acc.plus(&operand_lin(*k, o)?, 1)))
+fn side_poly(s: &Side) -> Option<Poly> {
+    s.terms().try_fold(Poly::constant(0), |acc, (k, o)| {
+        Some(acc.plus(&operand_poly(*k, o)?, 1))
+    })
 }
 
 /// Each product and each partial sum of `s` within `Int64`.
-fn side_ranges(s: &Side) -> Option<Vec<Lin>> {
+fn side_ranges(s: &Side) -> Option<Vec<Poly>> {
     let mut out = Vec::new();
-    let mut sum: Option<Lin> = None;
-    let within = |l: &Lin, out: &mut Vec<Lin>| {
+    let mut sum: Option<Poly> = None;
+    let within = |l: &Poly, out: &mut Vec<Poly>| {
         out.push(l.clone().shift(-MIN));
-        out.push(Lin { c: MAX, ts: vec![] }.plus(l, -1));
+        out.push(Poly::constant(MAX).plus(l, -1));
     };
     for (k, o) in s.terms() {
-        let t = operand_lin(*k, o)?;
+        let t = operand_poly(*k, o)?;
         if *k != 1 {
             within(&t, &mut out);
         }
@@ -164,7 +264,7 @@ pub enum Stmt {
     Set(usize, Ex),
     Ite(Ex, Vec<Stmt>, Vec<Stmt>),
     Loop {
-        inv: Vec<Lin>,
+        inv: Vec<Poly>,
         body: Vec<Stmt>,
         line: Option<usize>,
     },
@@ -172,7 +272,7 @@ pub enum Stmt {
     Brk,
     Cont,
     Ret(Ex),
-    Check(Vec<Lin>, Raises),
+    Check(Vec<Poly>, Raises),
     Trap,
 }
 
@@ -213,11 +313,8 @@ fn row(s: &St) -> Result<Stmt, Unfit> {
         } => {
             let inv = match invariant {
                 None => Vec::new(),
-                Some(inv) if inv.opaque.is_empty() => (inv.atoms.iter())
-                    .map(atom_lins)
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or("an invariant outside the fragment")?
-                    .concat(),
+                Some(inv) if inv.opaque.is_empty() => clause_polys(&inv.atoms, &inv.products)
+                    .ok_or("an invariant outside the fragment")?,
                 Some(_) => return Err("an invariant with an opaque atom"),
             };
             Stmt::Loop {
@@ -236,14 +333,15 @@ fn row(s: &St) -> Result<Stmt, Unfit> {
         } => Stmt::Ret(val(v)?),
         St::Trap => Stmt::Trap,
         St::Check(c) => match &c.guard {
-            Guard::Clause { atoms, or, .. } if or.is_empty() => {
-                let ls = (atoms.iter())
-                    .map(atom_lins)
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or("a clause outside the fragment")?
-                    .concat();
-                Stmt::Check(ls, c.rule)
-            }
+            Guard::Clause {
+                atoms,
+                or,
+                products,
+                ..
+            } if or.is_empty() => Stmt::Check(
+                clause_polys(atoms, products).ok_or("a clause outside the fragment")?,
+                c.rule,
+            ),
             _ => return Err("a check other than a clause"),
         },
         _ => return Err("a row outside the fragment"),
@@ -316,7 +414,7 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
             lg.app("Vyrn.Stmt.ite", 0, &[c, a, b])
         }
         Stmt::Loop { inv, body, .. } => {
-            let inv = lg.lins(inv);
+            let inv = lg.polys(inv);
             let b = term(lg, body);
             lg.app("Vyrn.Stmt.loop", 0, &[inv, b])
         }
@@ -328,7 +426,7 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
             lg.app("Vyrn.Stmt.ret", 0, &[e])
         }
         Stmt::Check(ls, _) => {
-            let ls = lg.lins(ls);
+            let ls = lg.polys(ls);
             lg.app("Vyrn.Stmt.check", 0, &[ls])
         }
         Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
@@ -431,10 +529,49 @@ impl Logic {
         self.app("Vyrn.Lin.mk", 0, &[c, ts])
     }
 
-    pub fn lins(&mut self, ls: &[Lin]) -> ExprId {
-        let ty = self.k("Vyrn.Lin", 0);
-        let ls: Vec<ExprId> = ls.iter().map(|l| self.lin(l)).collect();
-        self.list(ty, &ls)
+    /// The `Vyrn.Mono` of a monomial, a list of slots.
+    fn mono(&mut self, m: &[usize]) -> ExprId {
+        let nat = self.k("Nat", 0);
+        let xs: Vec<ExprId> = m.iter().map(|x| self.nat(*x as u64)).collect();
+        self.list(nat, &xs)
+    }
+
+    fn mono_ty(&mut self) -> ExprId {
+        self.k("Vyrn.Mono", 0)
+    }
+
+    pub fn poly(&mut self, p: &Poly) -> ExprId {
+        let (int, mono) = (self.k("Int", 0), self.mono_ty());
+        let pair = self.app("Prod", 2, &[mono, int]);
+        let c = self.int(p.c);
+        let ts: Vec<ExprId> = (p.ts.iter())
+            .map(|(m, k)| {
+                let (m, k) = (self.mono(m), self.int(*k));
+                self.app("Prod.mk", 2, &[mono, int, m, k])
+            })
+            .collect();
+        let ts = self.list(pair, &ts);
+        self.app("Vyrn.Poly.mk", 0, &[c, ts])
+    }
+
+    pub fn polys(&mut self, ps: &[Poly]) -> ExprId {
+        let ty = self.k("Vyrn.Poly", 0);
+        let ps: Vec<ExprId> = ps.iter().map(|p| self.poly(p)).collect();
+        self.list(ty, &ps)
+    }
+
+    /// The `Vyrn.PCert` of `uses`: each a multiplier and the premises, by
+    /// number, whose product it scales.
+    pub fn pcert(&mut self, uses: &[(i128, Vec<usize>)]) -> ExprId {
+        let (int, mono) = (self.k("Int", 0), self.mono_ty());
+        let pair = self.app("Prod", 2, &[int, mono]);
+        let uses: Vec<ExprId> = (uses.iter())
+            .map(|(k, is)| {
+                let (k, is) = (self.int(*k), self.mono(is));
+                self.app("Prod.mk", 2, &[int, mono, k, is])
+            })
+            .collect();
+        self.list(pair, &uses)
     }
 
     /// Whether the closed `Bool` term `e` evaluates to `true`.
@@ -491,18 +628,23 @@ impl Logic {
         }
     }
 
-    /// The value of the closed `Vyrn.Lin` term `e`.
-    pub fn lin_value(&mut self, e: ExprId) -> Option<Lin> {
+    /// The value of the closed `Vyrn.Poly` term `e`.
+    pub fn poly_value(&mut self, e: ExprId) -> Option<Poly> {
         let (head, args) = self.ctor(e)?;
         let [c, ts] = args[..] else { return None };
-        if head != "Vyrn.Lin.mk" {
+        if head != "Vyrn.Poly.mk" {
             return None;
         }
-        let c = self.int_value(c)?;
-        let ts = (self.list_value(ts)?.into_iter())
-            .map(|t| self.int_value(t))
-            .collect::<Option<Vec<_>>>()?;
-        Some(Lin { c, ts })
+        let mut out = Poly::constant(self.int_value(c)?);
+        for t in self.list_value(ts)? {
+            let (_, mk) = self.ctor(t)?;
+            let [_, _, m, k] = mk[..] else { return None };
+            let m = (self.list_value(m)?.into_iter())
+                .map(|x| self.nat_value(x).and_then(|x| usize::try_from(x).ok()))
+                .collect::<Option<Mono>>()?;
+            out = out.plus_term(m, self.int_value(k)?);
+        }
+        Some(out)
     }
 
     /// Checks the closed `value` against the closed type `ty`.
