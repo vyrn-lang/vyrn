@@ -1355,6 +1355,14 @@ test "stringOf cuts at character boundaries and answers None inside one" {
 /// Every program names it without an import.
 export type String = Array<UInt8> where validUtf8(value)
 
+/// A string literal is the `String` it spells: the member returns its
+/// parameter, so a literal builds nothing (`prelude::ambient_impls`).
+impl FromString for String {
+    fn fromString(s: consume String) -> String {
+        return s
+    }
+}
+
 /// Whether `b` is valid UTF-8, as Rust's `String::from_utf8` defines it: the
 /// rule of `String`.
 export fn validUtf8(b: Array<UInt8>) -> Bool {

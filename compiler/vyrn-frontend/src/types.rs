@@ -212,6 +212,28 @@ impl Impls {
             .then(|| impl_method_name(protocol, &key, method))
     }
 
+    /// Whether `ty`'s `impl protocol` member `method` only returns its one
+    /// parameter ([`crate::ast::Function::returns_its_parameter`]), read from
+    /// the impl's body, or from the ambient home's where the program holds the
+    /// impl cut of its body ([`crate::prelude::ambient_members`]). A call of
+    /// such a member is the value it is handed, so it costs nothing.
+    pub fn builds_nothing(&self, protocol: &str, ty: &Type, method: &str) -> bool {
+        let (Type::Named(k) | Type::App(Head::Decl(k), _)) = ty else {
+            return false;
+        };
+        let own = (self.of_key(k).find(|i| i.protocol == protocol))
+            .and_then(|i| i.methods.iter().find(|m| m.name == method));
+        let written = own.filter(|f| f.body.written().is_some());
+        let ambient = || {
+            let mut all = crate::prelude::ambient_members().iter();
+            all.find(|(p, t, f)| *p == protocol && *t == k.as_str() && f.name == method)
+                .map(|(_, _, f)| f)
+        };
+        written
+            .or_else(ambient)
+            .is_some_and(|f| f.returns_its_parameter())
+    }
+
     /// Whether the declared type `ty` has an `impl protocol` with the member
     /// `method`. It allocates nothing, so a path may ask it of every operator.
     pub fn has_member(&self, protocol: &str, ty: &Type, method: &str) -> bool {

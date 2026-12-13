@@ -1350,6 +1350,20 @@ pub struct ImplBlock {
     pub col: usize,
 }
 
+impl Function {
+    /// Whether the body is `return p` of the one parameter `p`: the function
+    /// hands back what it is handed.
+    pub fn returns_its_parameter(&self) -> bool {
+        let ([p], Some(b)) = (&self.params[..], self.body.written()) else {
+            return false;
+        };
+        matches!(
+            &b.stmts[..],
+            [Stmt::Return { value: Some(Expr::Var { name, .. }), .. }] if *name == p.name
+        )
+    }
+}
+
 impl ImplBlock {
     /// Whether the machine supplies the impl: a built-in type's impl in its
     /// std home, with an intrinsic member or none (`impl Num for Int8 {}`),
