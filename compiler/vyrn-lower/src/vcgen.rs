@@ -936,24 +936,26 @@ impl Goal {
                 F::Imp(h, b) => walk(&add_hyp(h, hs), b, y, out),
                 // The local the write binds keeps its name where no
                 // premise reads it.
-                F::Bind(false, k, lo, hi, b, Ob::Set) => match match hs.iter().all(|h| h.free(*k)) {
-                    true => Some((*k, (**b).clone())),
-                    false => b.inst(*k, y).map(|b| (y, b)),
-                } {
-                    Some((x, b)) => {
-                        let mut more = vec![
-                            F::Atom(geq(x, lo), Ob::Never),
-                            F::Atom(below(x, hi), Ob::Never),
-                        ];
-                        more.extend(hs.iter().cloned());
-                        walk(&more, &b, y + 1, out);
+                F::Bind(false, k, lo, hi, b, Ob::Set) => {
+                    match match hs.iter().all(|h| h.free(*k)) {
+                        true => Some((*k, (**b).clone())),
+                        false => b.inst(*k, y).map(|b| (y, b)),
+                    } {
+                        Some((x, b)) => {
+                            let mut more = vec![
+                                F::Atom(geq(x, lo), Ob::Never),
+                                F::Atom(below(x, hi), Ob::Never),
+                            ];
+                            more.extend(hs.iter().cloned());
+                            walk(&more, &b, y + 1, out);
+                        }
+                        None => out.push(Goal {
+                            hyps: hs.to_vec(),
+                            goal: g.clone(),
+                            ob: Ob::Set,
+                        }),
                     }
-                    None => out.push(Goal {
-                        hyps: hs.to_vec(),
-                        goal: g.clone(),
-                        ob: Ob::Set,
-                    }),
-                },
+                }
                 F::Atom(_, ob) | F::Bind(.., ob) => out.push(Goal {
                     hyps: hs.to_vec(),
                     goal: g.clone(),
@@ -1029,7 +1031,9 @@ impl Reach {
 /// a premise or a product `reach` admits: `g - sum k * p` is a constant at
 /// least 0.
 pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
-    scaled(hs, g, reach).filter(|(mu, _)| *mu == 1).map(|(_, c)| c)
+    scaled(hs, g, reach)
+        .filter(|(mu, _)| *mu == 1)
+        .map(|(_, c)| c)
 }
 
 /// A certificate for `0 <= mu * g + mu - 1`, `mu >= 1`, as
@@ -1383,7 +1387,9 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
         (tactics.iter().map(Reach::of))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| {
-                format!("`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close")
+                format!(
+                    "`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close"
+                )
             })
     };
     // Each atom is closed by the tactics of its own obligation's case.
