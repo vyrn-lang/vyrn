@@ -260,7 +260,6 @@ mem	heapBase
 mem	site
 mem	addr
 mem	adopt
-mem	fieldAt
 mem	load32At
 mem	load64At
 mem	store32At
