@@ -8507,6 +8507,18 @@ fn why_goals_names_each_goal_by_its_case() {
     }
 }
 
+/// A goal `simp` leaves names each local as the theorem wrote it, also inside
+/// a term no Vyrn expression maps to.
+#[test]
+fn why_goals_names_the_locals_simp_leaves() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/branch.vyrn");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    let split = "maxLeft: split by `cases` into 2 cases: `a: Nat, b: Nat |- a <= \
+        ((((((ite std.logic.Nat) ((std.logic.Nat.le a) b)) ((std.logic.Nat.le.dec a) b)) b) a))`\n";
+    assert!(out.contains(split), "{out}");
+}
+
 /// `--axioms` lists what a theorem rests on, and refuses a name the file
 /// declares no theorem of.
 #[test]

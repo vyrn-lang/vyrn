@@ -569,8 +569,14 @@ impl Store {
 
     /// Prints `e` with de Bruijn indices, cut at about 600 bytes.
     pub fn show(&self, e: ExprId) -> String {
+        self.show_named(e, &|_| None)
+    }
+
+    /// [`Store::show`], with each subterm `named` answers printed as that name:
+    /// a local by the name its source wrote, not its index.
+    pub fn show_named(&self, e: ExprId, named: &dyn Fn(ExprId) -> Option<String>) -> String {
         let mut out = String::new();
-        self.show_into(e, &mut out);
+        self.show_into(e, named, &mut out);
         if out.len() > 600 {
             let cut = (0..=600)
                 .rev()
@@ -582,8 +588,12 @@ impl Store {
         out
     }
 
-    fn show_into(&self, e: ExprId, out: &mut String) {
+    fn show_into(&self, e: ExprId, named: &dyn Fn(ExprId) -> Option<String>, out: &mut String) {
         if out.len() > 600 {
+            return;
+        }
+        if let Some(n) = named(e) {
+            out.push_str(&n);
             return;
         }
         match self.node(e) {
@@ -593,9 +603,9 @@ impl Store {
             Expr::Const(n, _) => out.push_str(&self.show_name(n)),
             Expr::App(f, a) => {
                 out.push('(');
-                self.show_into(f, out);
+                self.show_into(f, named, out);
                 out.push(' ');
-                self.show_into(a, out);
+                self.show_into(a, named, out);
                 out.push(')');
             }
             Expr::Lam(t, b) | Expr::Pi(t, b) => {
@@ -604,24 +614,24 @@ impl Store {
                 } else {
                     "(forall "
                 });
-                self.show_into(t, out);
+                self.show_into(t, named, out);
                 out.push_str(", ");
-                self.show_into(b, out);
+                self.show_into(b, named, out);
                 out.push(')');
             }
             Expr::Let(t, v, b) => {
                 out.push_str("(let ");
-                self.show_into(t, out);
+                self.show_into(t, named, out);
                 out.push_str(" := ");
-                self.show_into(v, out);
+                self.show_into(v, named, out);
                 out.push_str("; ");
-                self.show_into(b, out);
+                self.show_into(b, named, out);
                 out.push(')');
             }
             Expr::Nat(i) => out.push_str(&self.nat_value(i).to_string()),
             Expr::Str(i) => out.push_str(&format!("{:?}", self.str_value(i))),
             Expr::Proj(_, i, a) => {
-                self.show_into(a, out);
+                self.show_into(a, named, out);
                 out.push_str(&format!(".{i}"));
             }
         }
