@@ -334,6 +334,7 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
     *lp.expect("countUp has a loop") = Some(Box::new(Invariant {
         atoms,
         opaque: Vec::new(),
+        products: Vec::new(),
         says: "0 <= i && s == 2 * i && i <= n && n <= 999".into(),
         measure: None,
         line: 0,
@@ -344,17 +345,13 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
 
 /// A certificate for `0 <= g` from `0 <= h` for `h` in `hs`: coefficients in
 /// 0 to 2, the residual a constant at least 0.
-fn certificate(hs: &[model::Lin], g: &model::Lin) -> Option<Vec<(i128, usize)>> {
-    let width = (hs.iter().map(|h| h.ts.len())).chain([g.ts.len()]).max()?;
-    let at = |l: &model::Lin, i: usize| l.ts.get(i).copied().unwrap_or(0);
+fn certificate(hs: &[model::Poly], g: &model::Poly) -> Option<Vec<(i128, usize)>> {
     (0..3usize.pow(hs.len() as u32)).find_map(|code| {
         let ks: Vec<i128> = (0..hs.len())
             .map(|j| (code / 3usize.pow(j as u32) % 3) as i128)
             .collect();
-        let term =
-            |i: usize| at(g, i) - (ks.iter().zip(hs)).map(|(k, h)| k * at(h, i)).sum::<i128>();
-        let c = g.c - (ks.iter().zip(hs)).map(|(k, h)| k * h.c).sum::<i128>();
-        ((0..width).all(|i| term(i) == 0) && c >= 0).then(|| {
+        let r = (ks.iter().zip(hs)).fold(g.clone(), |r, (k, h)| r.plus(h, -k));
+        (r.ts.is_empty() && r.c >= 0).then(|| {
             (ks.iter().enumerate())
                 .filter(|(_, k)| **k > 0)
                 .map(|(j, k)| (*k, j))
@@ -370,20 +367,18 @@ fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, Ex
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
-    let pre: Vec<model::Lin> = (body.assumes.iter().chain(promised))
-        .flat_map(|a| model::atom_lins(a).expect("a toy clause"))
+    let pre: Vec<model::Poly> = (body.assumes.iter().chain(promised))
+        .flat_map(|a| model::atom_polys(a).expect("a toy clause"))
         .collect();
     let n = slot(body, "n").index();
     let lin = |c: i128, ks: &[(usize, i128)]| {
-        let mut ts = vec![0; r + 1];
-        for (x, k) in ks {
-            ts[*x] = *k;
-        }
-        model::Lin { c, ts }
+        (ks.iter()).fold(model::Poly::constant(c), |p, (x, k)| {
+            p.plus(&model::Poly::var(*x, *k), 1)
+        })
     };
     let post = [lin(0, &[(r, 1), (n, -2)]), lin(0, &[(r, -1), (n, 2)])];
-    let pre = lg.lins(&pre);
-    let post = lg.lins(&post);
+    let pre = lg.polys(&pre);
+    let post = lg.polys(&post);
     let post = lg.app("Vyrn.F.all", 0, &[post]);
     (r, pre, post)
 }
@@ -415,25 +410,17 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             for goal in &goals {
                 let (_, hg) = lg.ctor(*goal).expect("a goal is a pair");
                 let hs = lg.list_value(hg[2]).expect("a list of premises");
-                let hs: Vec<model::Lin> = (hs.into_iter())
-                    .map(|h| lg.lin_value(h).expect("a premise"))
+                let hs: Vec<model::Poly> = (hs.into_iter())
+                    .map(|h| lg.poly_value(h).expect("a premise"))
                     .collect();
-                let g = lg.lin_value(hg[3]).expect("a goal");
+                let g = lg.poly_value(hg[3]).expect("a goal");
                 let found = certificate(&hs, &g)
                     .unwrap_or_else(|| panic!("no certificate for {g:?} from {hs:?}"));
-                let int = lg.k("Int", 0);
-                let lin = lg.k("Vyrn.Lin", 0);
-                let pair = lg.app("Prod", 2, &[int, lin]);
-                let uses: Vec<ExprId> = (found.iter())
-                    .map(|(k, j)| {
-                        let (k, h) = (lg.int(*k), lg.lin(&hs[*j]));
-                        lg.app("Prod.mk", 2, &[int, lin, k, h])
-                    })
-                    .collect();
-                let uses = lg.list(pair, &uses);
-                certs.push(lg.app("Vyrn.Cert.sum", 0, &[uses]));
+                let uses: Vec<(i128, Vec<usize>)> =
+                    found.iter().map(|(k, j)| (*k, vec![*j])).collect();
+                certs.push(lg.pcert(&uses));
             }
-            let cert = lg.k("Vyrn.Cert", 0);
+            let cert = lg.k("Vyrn.PCert", 0);
             let certs = lg.list(cert, &certs);
             let yes = lg.refl_true();
             let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre, post, certs, yes]);

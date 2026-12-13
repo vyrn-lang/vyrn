@@ -2096,6 +2096,9 @@ struct Frame {
     /// or a protocol member's and `Self` while
     /// [`Checker::check_protocol_decl`] reads its signature.
     ctors: Vec<String>,
+    /// Whether the function has a `proof` block, so its loop invariants may
+    /// multiply values ([`crate::core::check::Product`]).
+    proof: bool,
 }
 
 impl Frame {
@@ -2112,6 +2115,7 @@ impl Frame {
                 .collect(),
             consts: consts_of(&f.type_params),
             ctors: ctors_of(&f.type_params).collect(),
+            proof: !f.proof.is_empty(),
         }
     }
 }
@@ -4463,9 +4467,10 @@ impl<'a> Checker<'a> {
                 self.expr(cond, scope, None, Some(ret))?;
                 if let Some(e) = invariant {
                     let names = self.invariant_names(e, body, scope, *line)?;
-                    let inv =
-                        crate::core::check::Invariant::of(e, *line, 0, &names, self, self.orders)
-                            .map_err(|rule| cerr!(*line; rule))?;
+                    use crate::core::check::Invariant;
+                    let proof = self.frame.borrow().proof;
+                    let inv = Invariant::of(e, *line, 0, &names, proof, self, self.orders)
+                        .map_err(|rule| cerr!(*line; rule))?;
                     self.predicates(&inv.opaque, *line)?;
                 }
                 self.block(body, ret, scope);

@@ -405,9 +405,9 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r55_a_clause_multiplies_two_values.vyrn",
-            "a clause side is a sum of literal multiples",
-            "a `where` clause multiplies `value` by `n`, and only a literal factor keeps the \
-             comparison linear",
+            "a parameter clause multiplies no two values",
+            "a `where` clause multiplies `value` by `n`, and only a conjunct of a result clause or a \
+             loop invariant of a function with a `proof` block multiplies two values",
             Kernel::Elsewhere,
         ),
         row(
@@ -994,14 +994,40 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r257_a_linear_obligation_is_closed_by_omega.vyrn",
-            "a linear obligation of a body is closed only by omega",
-            "the proof of `countUp` does not hold: `result` is a linear goal, which only `omega` closes",
+            "an obligation of a body is closed only by omega, ring or bounds",
+            "the proof of `countUp` does not hold: `result` is a goal of arithmetic, which `omega`, `ring` and `bounds` close",
             Kernel::Elsewhere,
         ),
         row(
             "r258_a_proof_case_omega_cannot_close_is_refused.vyrn",
             "a proof block's obligation no certificate closes is refused, with its goal",
-            "the proof of `countUp` does not hold: `omega` finds no linear proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
+            "the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r301_bounds_needs_a_bound_on_each_factor.vyrn",
+            "bounds closes a product's goal only from bounds on its factors",
+            "the proof of `square` does not hold: `bounds` finds no polynomial proof of `fits`, at the goal `a >= 0 |- -a * a + 9223372036854775807 >= 0`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r302_bounds_closes_only_a_body_goal.vyrn",
+            "bounds closes the goals of a body's proof block, not a theorem's",
+            "theorem `twice` is not proved: `bounds` closes the goals of a body's `proof` block",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r303_an_invariant_multiplies_only_under_a_proof.vyrn",
+            "a loop invariant multiplies two values only under a proof block",
+            "a `where` clause multiplies `i` by `i`, and only a conjunct of a result clause or a \
+             loop invariant of a function with a `proof` block multiplies two values",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r304_a_product_is_only_a_conjunct.vyrn",
+            "a result clause multiplies two values only in a conjunct",
+            "a `where` clause multiplies `n` by `n`, and only a conjunct of a result clause or a \
+             loop invariant of a function with a `proof` block multiplies two values",
             Kernel::Elsewhere,
         ),
         row(

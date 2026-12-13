@@ -698,6 +698,8 @@ pub enum Tactic {
     Ring,
     Rfl,
     Omega,
+    /// Closes a body's goal from its premises and their products.
+    Bounds,
     Decide,
     Induction(String, Vec<TacticArm>),
     /// Splits on a hypothesis by its name, or on a proposition.
