@@ -761,7 +761,7 @@ examples/map.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapdemo.vyrn	look	yes	no, `m` is Map<String, Int64>, not an integer, Bool or a read array of one
 examples/mapdemo.vyrn	total	yes	no, its effect set is alloc
 examples/mapdemo.vyrn	report	yes	no, its effect set is alloc, write-output
-examples/mapdemo.vyrn	main	no, it calls `derive$json$jsonEncoders$t9ae9f9b00afc4d03`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/mapdemo.vyrn	main	no, it calls `derive$json$jsonEncoders$t8ebd75a2b4694df4`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/mapdemo.vyrn	where$pCount	yes	yes, emulated Int64
 examples/mapdemo.vyrn	where$cCount	no, it calls `panic`	no, its effect set is trap
 examples/mapfor.vyrn	main	yes	no, its effect set is alloc, write-output
@@ -3124,6 +3124,7 @@ std/strings.vyrn	scalarAt	yes	no, `s` is String, not an integer, Bool or a read 
 std/strings.vyrn	spaceRun	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	caseOf	yes	no, `upperFull` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	caseMapped	yes	no, its effect set is alloc
+std/strings.vyrn	validUtf8	yes	no, it calls `stringFault`, which is not a kernel
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free
@@ -3293,7 +3294,7 @@ std/ui.vyrn	uiNoView	yes	no, the value of line 237 is Html, not an integer, Bool
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc
-std/ui.vyrn	uiPayload	no, it calls `derive$json$jsonEncoders$t8084a51b3c649e88`, which is not trap-free	no, its effect set is alloc, trap
+std/ui.vyrn	uiPayload	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
 std/ui.vyrn	uiErrorPayload	yes	no, its effect set is alloc
 std/ui.vyrn	uiDataResponse	yes	no, its effect set is alloc
 std/ui.vyrn	uiDataMiss	yes	no, its effect set is alloc

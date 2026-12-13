@@ -205,7 +205,7 @@ struct Ext {
 fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
     let mut params = Vec::new();
     for p in &f.params {
-        if matches!(p.ty, Type::Str) {
+        if p.ty.is_string() {
             params.push(ValType::I32);
             params.push(ValType::I64);
         } else {
@@ -484,7 +484,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     }
     let aliasing = (globals.iter())
         .filter(|(_, (_, ty))| {
-            cx.resolve(ty) != Type::Str
+            !cx.resolve(ty).is_string()
                 && (vyrn_frontend::declared::owns_heap(&cx.sub(ty), &cx.types)
                     || !matches!(cx.repr(ty, 0), Ok(Repr::Scalar(_))))
         })
@@ -497,7 +497,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // A reservation moves every reservation after it, so the accumulators are an ordered set.
     let mut gappend = HashMap::new();
     for name in &cx.world.ownership.accumulators {
-        if (globals.get(name)).is_some_and(|(_, ty)| cx.resolve(ty) == Type::Str) {
+        if (globals.get(name)).is_some_and(|(_, ty)| cx.resolve(ty).is_string()) {
             gappend.insert(name.clone(), m.reserve(4, 4));
         }
     }
@@ -1023,9 +1023,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // together because the free list belongs to the allocator.
     if net
         || user.iter().any(|f| {
-            f.is_export_extern
-                && (f.params.iter().any(|p| matches!(p.ty, Type::Str))
-                    || matches!(f.ret, Type::Str))
+            f.is_export_extern && (f.params.iter().any(|p| p.ty.is_string()) || f.ret.is_string())
         })
     {
         m.export("__vyrn_malloc", cx.rt.malloc);
@@ -1081,7 +1079,7 @@ fn export_done(m: &mut wasm::Module, v: ValType, task_result: u32) -> u32 {
 /// [`extern_abi_type_ok`]: vyrn_frontend::checker
 fn abi_kind(ty: &Type) -> &'static str {
     match ty {
-        Type::Str => "string",
+        ref t if t.is_string() => "string",
         Type::Bool => "bool",
         Type::Unit => "unit",
         Type::Float => "f64",
@@ -2410,7 +2408,8 @@ impl<'a> Cx<'a> {
             Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n) {
                 Some(_) => {}
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
-                None if vyrn_frontend::ast::is_gen_handle(n)
+                None if vyrn_frontend::prelude::ambient_type(n).is_some()
+                    || vyrn_frontend::ast::is_gen_handle(n)
                     || vyrn_frontend::ast::is_gen_record(n) => {}
                 None => return Some(format!("the unknown type `{n}`")),
             },
@@ -3176,7 +3175,7 @@ fn lower_body(
     // The fourth part: the caller's value is released before the copy-out stores over it.
     let deep_in = |t: &Type| {
         touches
-            && cx.resolve(t) != Type::Str
+            && !cx.resolve(t).is_string()
             && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
     };
     let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
@@ -4524,7 +4523,7 @@ impl<'p> Fn_<'_, 'p> {
         match self.cx.resolve(ty) {
             // No region test here: `free` refuses an arena block by its class word, so the
             // walk frees every block and the arena keeps its own.
-            Type::Str => {
+            ref t if t.is_string() => {
                 b.ins(&Instruction::LocalGet(a))
                     .ins(&Instruction::I32Load(word()));
                 b.ins(&Instruction::Call(self.cx.rt.free));
@@ -4709,7 +4708,7 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match w {
-            Word::Ext(ValType::I32) if matches!(*self.cx.resolved(pty), Type::Str) => {
+            Word::Ext(ValType::I32) if self.cx.resolved(pty).is_string() => {
                 load_wrapped(b, a, off);
                 b.ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
@@ -4906,7 +4905,7 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let ty = Type::result(Type::Str, Type::Str);
+        let ty = Type::result(Type::string(), Type::string());
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
             return internal("`stringFromBytes` returning a non-aggregate", line);
         };
@@ -4987,7 +4986,7 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let ty = Type::option(Type::Str);
+        let ty = Type::option(Type::string());
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
             return internal("`stringOf` returning a non-aggregate", line);
         };
@@ -5014,7 +5013,7 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<(), String> {
-        self.core_arg(m, b, callee, args, 0, Some(&Type::Str), line)?;
+        self.core_arg(m, b, callee, args, 0, Some(&Type::string()), line)?;
         let s = b.local(ValType::I32);
         b.ins(&Instruction::LocalTee(s));
         let len = |b: &mut Frame| {
@@ -5244,7 +5243,7 @@ impl<'p> Fn_<'_, 'p> {
                     own.addr(b, 0)
                         .ok_or_else(|| defect("an append flag with no address", line))?;
                     b.ins(&Instruction::LocalGet(l));
-                    self.core_val(m, b, v, &Type::Str, line)?;
+                    self.core_val(m, b, v, &Type::string(), line)?;
                     b.ins(&Instruction::Call(self.cx.rt.str_append));
                     b.ins(&Instruction::LocalSet(l));
                 }
@@ -5254,7 +5253,7 @@ impl<'p> Fn_<'_, 'p> {
                         .ok_or_else(|| defect("an append flag with no address", line))?;
                     b.ins(&Instruction::I32Const(at as i32))
                         .ins(&Instruction::I32Load(word()));
-                    self.core_val(m, b, v, &Type::Str, line)?;
+                    self.core_val(m, b, v, &Type::string(), line)?;
                     b.ins(&Instruction::Call(self.cx.rt.str_append));
                     b.ins(&Instruction::I32Store(word()));
                 }
@@ -5597,7 +5596,7 @@ impl<'p> Fn_<'_, 'p> {
             self.arena_route(b, true);
             b.ins(&Instruction::Call(self.cx.rt.concat));
             self.arena_route(b, false);
-            return Ok(Type::Str);
+            return Ok(Type::string());
         }
         b.ins(&Instruction::Call(self.cx.rt.strcmp));
         b.ins(&Instruction::I32Const(0));
@@ -5620,8 +5619,8 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         if let [(l, _), (r, _)] = pieces {
-            self.core_val(m, b, l, &Type::Str, line)?;
-            self.core_val(m, b, r, &Type::Str, line)?;
+            self.core_val(m, b, l, &Type::string(), line)?;
+            self.core_val(m, b, r, &Type::string(), line)?;
             return self.str_bin(b, BinOp::Add, line);
         }
         let at = b.alloc(4 * pieces.len() as u32, 4);
@@ -5629,7 +5628,7 @@ impl<'p> Fn_<'_, 'p> {
         let [p, n, d, to] = [3, 4, 5, 6].map(|i| self.scratch(b, ValType::I32, i));
         let base = b.base();
         for ((v, _), w) in pieces.iter().zip(words.clone()) {
-            self.core_val(m, b, v, &Type::Str, line)?;
+            self.core_val(m, b, v, &Type::string(), line)?;
             b.ins(&Instruction::LocalSet(p))
                 .ins(&Instruction::LocalGet(base))
                 .ins(&Instruction::LocalGet(p))
@@ -5666,7 +5665,7 @@ impl<'p> Fn_<'_, 'p> {
                 .ins(&Instruction::LocalSet(to));
         }
         b.ins(&Instruction::LocalGet(d));
-        Ok(Type::Str)
+        Ok(Type::string())
     }
 
     /// `s =~ pat` with `s` on the stack; leaves a `Bool`.
@@ -5683,12 +5682,12 @@ impl<'p> Fn_<'_, 'p> {
         if vyrn_frontend::regex::backtracks(pat) {
             let f = vyrn_frontend::regex::BACKTRACK_MATCH;
             let Some(index) = (self.cx.sigs.get(f))
-                .filter(|s| s.params == [Type::Str, Type::Str] && s.ret_ty == Type::Bool)
+                .filter(|s| s.params == [Type::string(), Type::string()] && s.ret_ty == Type::Bool)
                 .map(|s| s.index)
             else {
                 return unsupported("a backtracking `=~` with no `std/regex` in the link", line);
             };
-            self.core_val(m, b, r, &Type::Str, line)?;
+            self.core_val(m, b, r, &Type::string(), line)?;
             b.ins(&Instruction::Call(index));
             return Ok(());
         }
@@ -6012,8 +6011,8 @@ impl<'p> Fn_<'_, 'p> {
                     let p = q.part(i);
                     let empty = matches!(&args[p].0, Val::Lit(Lit::Str(t)) if t.is_empty());
                     if !empty || q.parts() == 1 {
-                        self.core_arg(m, b, name, args, p, Some(&Type::Str), line)?;
-                        self.core_arg(m, b, name, args, key, Some(&Type::Str), line)?;
+                        self.core_arg(m, b, name, args, p, Some(&Type::string()), line)?;
+                        self.core_arg(m, b, name, args, key, Some(&Type::string()), line)?;
                         self.core_arg(m, b, name, args, p + 1, Some(&Type::Int), line)?;
                         self.core_arg(m, b, name, args, p + 2, Some(&Type::Int), line)?;
                         b.ins(&Instruction::Call(g.text));
@@ -6033,27 +6032,27 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(code)
             }
             ("name", 1) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.name));
                 Ok(Type::Named("Name".to_string()))
             }
             ("diag", 3) => {
                 for i in 0..3 {
-                    self.core_arg(m, b, name, args, i, Some(&Type::Str), line)?;
+                    self.core_arg(m, b, name, args, i, Some(&Type::string()), line)?;
                 }
                 b.ins(&Instruction::Call(g.diag));
                 Ok(code)
             }
             ("codeAt", 4) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 self.core_arg(m, b, name, args, 1, Some(&Type::Int), line)?;
                 self.core_arg(m, b, name, args, 2, Some(&Type::Int), line)?;
-                self.core_arg(m, b, name, args, 3, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 3, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.code_at));
                 Ok(code)
             }
             ("syntaxParser" | "syntaxReporter", 1) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 let import = match name {
                     "syntaxParser" => g.syntax_parser,
                     _ => g.syntax_reporter,
@@ -6063,7 +6062,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             ("at", 4) => {
                 self.core_arg(m, b, name, args, 0, Some(&code), line)?;
-                self.core_arg(m, b, name, args, 1, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
                 self.core_arg(m, b, name, args, 2, Some(&Type::Int), line)?;
                 self.core_arg(m, b, name, args, 3, Some(&Type::Int), line)?;
                 b.ins(&Instruction::Call(g.at));
@@ -6074,13 +6073,13 @@ impl<'p> Fn_<'_, 'p> {
                 self.core_arg(m, b, name, args, 0, Some(&code), line)?;
                 b.ins(&Instruction::Call(g.render));
                 self.fetch_str(b, g);
-                Ok(Type::Str)
+                Ok(Type::string())
             }
             // `reflect` leaves the value host-side as atoms; the `next` calls pull them back.
             // The synthesized decoder and the host both walk the type.
             (crate::GEN_REFLECT, 2) => {
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
-                self.core_arg(m, b, name, args, 1, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.reflect));
                 Ok(Type::Unit)
             }
@@ -6091,11 +6090,11 @@ impl<'p> Fn_<'_, 'p> {
             (crate::GEN_NEXT_STR, 0) => {
                 b.ins(&Instruction::Call(g.next_str));
                 self.fetch_str(b, g);
-                Ok(Type::Str)
+                Ok(Type::string())
             }
             // A reflected type's spelling as `Code`, the call site's data.
             (crate::GEN_CODE, 1) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.data));
                 Ok(code)
             }
@@ -6126,7 +6125,7 @@ impl<'p> Fn_<'_, 'p> {
         let (v, _) = &args[h];
         let vty = self.cx.resolve(&self.core_ty(v, &Type::Int));
         let tag = match &vty {
-            Type::Str => crate::TAG_STR,
+            ref t if t.is_string() => crate::TAG_STR,
             // A `Name` is a handle to its identifier's span, spliced as `Code` is.
             Type::Named(n) if vyrn_frontend::ast::is_gen_handle(n) => crate::TAG_CODE,
             Type::Bool => crate::TAG_BOOL,
@@ -6141,9 +6140,9 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(tag));
         // `bits` then `ptr`: a String is a zero word and the pointer, anything else
         // the word and a null pointer.
-        if vty == Type::Str {
+        if vty.is_string() {
             b.ins(&Instruction::I64Const(0));
-            self.core_arg(m, b, name, args, h, Some(&Type::Str), line)?;
+            self.core_arg(m, b, name, args, h, Some(&Type::string()), line)?;
         } else {
             self.core_arg(m, b, name, args, h, Some(&vty), line)?;
             match &vty {
@@ -6168,7 +6167,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             b.ins(&Instruction::I32Const(0));
         }
-        self.core_arg(m, b, name, args, h + 2, Some(&Type::Str), line)?;
+        self.core_arg(m, b, name, args, h + 2, Some(&Type::string()), line)?;
         b.ins(&Instruction::Call(g.splice));
         Ok(())
     }
@@ -6234,7 +6233,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
-            if matches!(*self.cx.resolved(p), Type::Str) {
+            if self.cx.resolved(p).is_string() {
                 // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);
@@ -6273,7 +6272,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(s));
                 b.ins(&Instruction::Call(self.cx.rt.free));
             }
-            Type::Str => {
+            ref t if t.is_string() => {
                 b.ins(&Instruction::Call(self.cx.rt.print_str));
             }
             Type::Bool => {
@@ -6292,7 +6291,7 @@ impl<'p> Fn_<'_, 'p> {
         match self.cx.resolve(t) {
             // Copy, so the result owns its storage: `let t = "\{s}"` is `@str(s)` alone, and
             // passing the pointer through would free one buffer twice.
-            Type::Str => self.str_dup(b),
+            ref t if t.is_string() => self.str_dup(b),
             ref it if Num::of(it).is_some() => {
                 let n = Num::of(it).unwrap();
                 widen(b, n);
@@ -6833,7 +6832,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(None);
         }
         match (field, self.cx.resolve(base)) {
-            (prelude::BYTE_LENGTH, Type::Str) => {
+            (prelude::BYTE_LENGTH, ref t) if t.is_string() => {
                 str_len(b);
             }
             ("length", Type::App(Head::Intrinsic(Intrinsic::Array), _)) => {
@@ -7487,7 +7486,7 @@ impl<'p> Fn_<'_, 'p> {
                     byte: false,
                 }
             }
-            Type::Str => {
+            ref t if t.is_string() => {
                 b.ins(&Instruction::LocalGet(addr));
                 str_len(b);
                 b.ins(&Instruction::LocalSet(len));
@@ -7741,7 +7740,7 @@ impl<'p> Fn_<'_, 'p> {
             if row.verdict == Verdict::Kept {
                 let says = Val::Lit(Lit::Str(says.to_string()));
                 s.panic_line(m, b, None, |s, m, b| {
-                    s.core_val(m, b, &says, &Type::Str, line)
+                    s.core_val(m, b, &says, &Type::string(), line)
                 })?;
                 b.ins(&Instruction::Unreachable);
             } else {
@@ -8694,7 +8693,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         }
         match self.cx.repr(ty, line)? {
-            Repr::Scalar(ValType::I32) if matches!(*self.cx.resolved(ty), Type::Str) => {
+            Repr::Scalar(ValType::I32) if self.cx.resolved(ty).is_string() => {
                 self.str_dup(b);
                 Ok(())
             }
@@ -9021,7 +9020,7 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match self.cx.resolve(ty) {
-            Type::Str => {
+            ref t if t.is_string() => {
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::I32Load(word()));
@@ -9227,7 +9226,7 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match w {
-            Word::Ext(ValType::I32) if matches!(*self.cx.resolved(pty), Type::Str) => {
+            Word::Ext(ValType::I32) if self.cx.resolved(pty).is_string() => {
                 b.ins(&Instruction::LocalGet(a));
                 load_wrapped(b, a, off);
                 self.str_dup(b);
@@ -9756,7 +9755,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         // Miss: build the key; an `Err` from `str_from_bytes` traps.
-        let rty = Type::result(Type::Str, Type::Str);
+        let rty = Type::result(Type::string(), Type::string());
         let rl = self.cx.layout(&rty, line)?;
         let dest = b.alloc(rl.size, rl.align);
         self.str_from_bytes(b, dest, wsrc, line)?;
@@ -10279,7 +10278,7 @@ impl<'p> Fn_<'_, 'p> {
         self.cx
             .resolve(mty)
             .into_map()
-            .map_or(Type::Str, |(k, _)| k)
+            .map_or(Type::string(), |(k, _)| k)
     }
 
     /// Packs a user key into a zeroed frame slot, so a byte compare is field-wise equality.
@@ -10545,11 +10544,11 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         if name == "logger" {
-            self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+            self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
             return Ok(Type::Logger);
         }
         self.core_arg(m, b, name, args, 0, Some(&Type::Logger), line)?;
-        self.core_arg(m, b, name, args, 1, Some(&Type::Str), line)?;
+        self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
         if log_internal(name).unwrap_or(0) < self.cx.log_level {
             // Below the threshold: the two values are the only thing this
             // site leaves behind, and `Unit` means nobody consumes them.
@@ -11468,10 +11467,10 @@ const OFLAGS_CREAT_TRUNC: i32 = 1 | 8;
 ///
 /// Neither name is a field, so every site that reads one asks this list.
 fn length_ty(field: &str, base: &Type) -> Option<Type> {
-    matches!(
-        (field, base),
-        (prelude::BYTE_LENGTH, Type::Str)
-            | (
+    (field == prelude::BYTE_LENGTH && base.is_string()
+        || matches!(
+            (field, base),
+            (
                 "length",
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(
@@ -11480,7 +11479,7 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
                     )
                     | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             )
-    )
+        ))
     .then_some(Type::Int)
 }
 
@@ -13019,13 +13018,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (None, Type::Unit)
             }
             ("hostFetch", [(req, _)]) => {
-                self.core_val(m, b, req, &Type::Str, line)?;
+                self.core_val(m, b, req, &Type::string(), line)?;
                 let at = b.local(ValType::I32);
                 b.ins(&Instruction::LocalTee(at));
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                (Some(w.fetch), Type::Str)
+                (Some(w.fetch), Type::string())
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };
@@ -13034,7 +13033,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::Call(import));
         }
         b.ins(&Instruction::LocalSet(id));
-        if ret == Type::Str {
+        if ret.is_string() {
             b.ins(&Instruction::I32Const(0));
         }
         // A host's operation is never delivered before its start returns; one of the run
@@ -13048,14 +13047,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 .ins(&Instruction::LocalGet(id))
                 .ins(&Instruction::Call(self.cx.task("waitFor", line)?)),
         };
-        let results: &[ValType] = if ret == Type::Str {
+        let results: &[ValType] = if ret.is_string() {
             &[ValType::I32]
         } else {
             &[]
         };
         let payload = self.cx.task("payloadOf", line)?;
         self.await_close(m, b, r, k, cancel, results, |b, _| {
-            if ret == Type::Str {
+            if ret.is_string() {
                 b.ins(&Instruction::LocalGet(id))
                     .ins(&Instruction::Call(payload))
                     .ins(&Instruction::I32WrapI64);
@@ -13212,7 +13211,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Traps) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
-                Some(Spec::Joins) => Ok(Type::Str),
+                Some(Spec::Joins) => Ok(Type::string()),
                 Some(Spec::Tasks) => at
                     .clone()
                     .ok_or_else(|| defect("a task's block the checker did not type", line)),
@@ -13598,7 +13597,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     [(Val::Lit(Lit::Str(at)), _)] => Some(at.as_str()),
                     _ => None,
                 };
-                self.panic_line(m, b, at, |s, m, b| s.core_val(m, b, v, &Type::Str, line))?;
+                self.panic_line(m, b, at, |s, m, b| {
+                    s.core_val(m, b, v, &Type::string(), line)
+                })?;
                 return Ok(Type::Never);
             }
             // `xs.push(v)` and its siblings, and `m.tally(k, n)`: the call rebuilds the
@@ -14091,7 +14092,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     None => {
                         let bty = match self.core_place_ty(base) {
                             Some(t)
-                                if *self.cx.resolved(&t) == Type::Str
+                                if self.cx.resolved(&t).is_string()
                                     || self.cx.resolved(&t).array_of().is_some() =>
                             {
                                 self.core_read(m, b, base, line)?
@@ -14158,7 +14159,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(thunk_of(self.field_of(&bty, f, 0).ok()?.1))
             }
             At::Elem(base, _) => match self.cx.resolve(&self.core_place_ty(base)?) {
-                Type::Str => Some(Type::IntN {
+                ref t if t.is_string() => Some(Type::IntN {
                     bits: 8,
                     signed: false,
                 }),
@@ -14175,12 +14176,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let info = &body.names[n.index()];
         info.walked.is_some()
             && info.borrow
-            && matches!(
+            && (matches!(
                 *self.cx.resolved(&info.ty),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-                    | Type::Str
-            )
+            ) || self.cx.resolved(&info.ty).is_string())
     }
 
     /// The place a layout name holds the address of, or `None` where the program can
@@ -16094,12 +16094,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             // A String operator is a call; the builder states its operand releases as rows.
             (Op::Bin(o), [l, r]) if self.core_str_op(*o, l, r) => {
-                self.core_val(m, b, l, &Type::Str, line)?;
+                self.core_val(m, b, l, &Type::string(), line)?;
                 if let (BinOp::Match, Val::Lit(Lit::Str(pat))) = (o, r) {
                     self.str_match(m, b, r, pat, line)?;
                     return Ok(Type::Bool);
                 }
-                self.core_val(m, b, r, &Type::Str, line)?;
+                self.core_val(m, b, r, &Type::string(), line)?;
                 self.str_bin(b, *o, line)
             }
             (Op::Bin(o), [l, r]) if self.core_code_concat(*o, l, r) => {
@@ -16238,7 +16238,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Lit::Str(s) => {
                     let at = m.intern(s);
                     b.hole(at.0);
-                    Type::Str
+                    Type::string()
                 }
                 Lit::Opaque(_) => return internal("a value the row does not name", line),
             },
@@ -16266,7 +16266,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Val::Name(n) => body.names[n.index()].ty.clone(),
             Val::Lit(Lit::Bool(_)) => Type::Bool,
             Val::Lit(Lit::Float(_)) => Type::Float,
-            Val::Lit(Lit::Str(_)) => Type::Str,
+            Val::Lit(Lit::Str(_)) => Type::string(),
             Val::Lit(_) => lit.clone(),
         }
     }
@@ -16972,7 +16972,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// [`Fn_::str_match`] writes: a String on the left, and a String or, for
     /// `=~`, the pattern literal on the right.
     fn core_str_op(&self, o: BinOp, l: &Val, r: &Val) -> bool {
-        let is_str = |v: &Val| *self.cx.resolved(&self.core_ty(v, &Type::Int)) == Type::Str;
+        let is_str = |v: &Val| self.cx.resolved(&self.core_ty(v, &Type::Int)).is_string();
         is_str(l)
             && match o {
                 BinOp::Match => matches!(r, Val::Lit(Lit::Str(_))),
@@ -17177,7 +17177,7 @@ fn value_scalar(t: &Type) -> Option<&'static str> {
             signed: true,
         } => Some("IntVal"),
         Type::Bool => Some("BoolVal"),
-        Type::Str => Some("StrVal"),
+        ref t if t.is_string() => Some("StrVal"),
         _ => None,
     }
 }
@@ -17666,7 +17666,10 @@ mod tests {
         assert_eq!(c.repr(&Type::Int, 0).unwrap(), Repr::Scalar(ValType::I64));
         assert_eq!(c.repr(&Type::Bool, 0).unwrap(), Repr::Scalar(ValType::I32));
         // A String is a pointer, so it is a scalar.
-        assert_eq!(c.repr(&Type::Str, 0).unwrap(), Repr::Scalar(ValType::I32));
+        assert_eq!(
+            c.repr(&Type::string(), 0).unwrap(),
+            Repr::Scalar(ValType::I32)
+        );
         assert_eq!(c.repr(&Type::Unit, 0).unwrap(), Repr::Unit);
         let r = c.repr(
             &Type::Record(vec![

@@ -899,7 +899,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             _ => None,
         };
         if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
-            if let Some(ty) = self.recorded(recv).filter(|t| *t != Type::Str) {
+            if let Some(ty) = self.recorded(recv).filter(|t| !t.is_string()) {
                 self.member_instance(role, 0, &ty);
             }
         }
@@ -1003,7 +1003,7 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
             Some(first) => Type::inline(Intrinsic::ArrayN, kid(first)?, elems.len()),
         },
         Expr::MapLit { entries, .. } => Type::map(
-            Type::Str,
+            Type::string(),
             match entries.first() {
                 None => UNCONSTRAINED,
                 Some((_, v)) => kid(v)?,
@@ -1784,7 +1784,7 @@ mod tests {
 
         // The body is `return x`, and `x` is the parameter: concrete in each
         // instance, which is what monomorphizing before the split buys.
-        for (inst, want) in l.instances.iter().zip([Type::Int, Type::Str]) {
+        for (inst, want) in l.instances.iter().zip([Type::Int, Type::string()]) {
             let tys: Vec<&Type> = inst
                 .facts
                 .exprs

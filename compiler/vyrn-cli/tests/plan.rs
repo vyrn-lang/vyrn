@@ -165,7 +165,7 @@ fn a_value_stored_into_an_outer_container_escapes() {
                return xs.length; }";
     assert_eq!(
         drop_kinds(src, "main"),
-        vec![DropKind::Deep(Type::array(Type::Str))]
+        vec![DropKind::Deep(Type::array(Type::string()))]
     );
 }
 
@@ -347,8 +347,8 @@ fn a_fresh_key_snapshot_is_released() {
     assert_eq!(
         kinds,
         vec![
-            DropKind::Deep(Type::array(Type::Str)),
-            DropKind::Deep(Type::map(Type::Str, Type::Int)),
+            DropKind::Deep(Type::array(Type::string())),
+            DropKind::Deep(Type::map(Type::string(), Type::Int)),
         ]
     );
 }
@@ -518,11 +518,11 @@ fn a_record_with_a_taken_field_is_reclaimed_minus_the_hole() {
             Some(DropKind::Deep(Type::Record(vec![
                 Field {
                     name: "title".into(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
                 Field {
                     name: "body".into(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
             ]))),
             Some(DropKind::FreeArr),
@@ -537,9 +537,9 @@ fn a_sum_owns_its_payload() {
                fn main() -> Int64 { let a = \"x\"; let b = \"y\"; \
                    let o = pick(a, b); return 0; }";
     let (o, _) = analyze_src(src);
-    let want = opt_row(Type::Str);
+    let want = opt_row(Type::string());
     assert_eq!(
-        o.proto.release_kind(&Type::option(Type::Str)),
+        o.proto.release_kind(&Type::option(Type::string())),
         Some(want.clone())
     );
     assert_eq!(drop_kinds(src, "main"), vec![want]);

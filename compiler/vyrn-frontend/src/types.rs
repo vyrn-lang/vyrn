@@ -91,7 +91,6 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     match ty {
         Type::Int => Some(Borrowed("Int64")),
         Type::Bool => Some(Borrowed("Bool")),
-        Type::Str => Some(Borrowed("String")),
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string().into()),
         Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
@@ -128,7 +127,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::App(Head::Intrinsic(Intrinsic::Array), _)
         | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => "Array",
         Type::App(Head::Intrinsic(Intrinsic::Map), _) => "Map",
-        Type::Str => "String",
+        t if t.is_string() => crate::ast::STRING,
         Type::Bool => "Bool",
         Type::Int => "Int64",
         Type::Float => "Float64",
@@ -574,7 +573,7 @@ fn base_spelling(ty: &Type) -> &'static str {
         Type::Float => "Float64",
         Type::Float32 => "Float32",
         Type::Bool => "Bool",
-        Type::Str => "String",
+        t if t.is_string() => crate::ast::STRING,
         Type::Record(_) => "record",
         Type::Enum(_) if !is_sum_alias(ty) => "enum",
         _ => "?",
@@ -669,7 +668,8 @@ struct SchemaCx<'a> {
 /// spells it.
 fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
     match ty {
-        Type::Named(n) => {
+        // A `String` is the wire's string, whatever its bytes' declaration says.
+        Type::Named(n) if !ty.is_string() => {
             if n == cx.root {
                 return "{\"$ref\":\"#\"}".to_string();
             }
@@ -838,7 +838,7 @@ fn named_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
         }
         Type::Float | Type::Float32 => scalar_with_constraints("number", pred),
         Type::Bool => "{\"type\":\"boolean\"}".to_string(),
-        Type::Str => string_with_constraints(pred),
+        t if t.is_string() => string_with_constraints(pred),
         // JSON Schema cannot relate properties, so a record's `where` becomes
         // a `$comment`.
         Type::Record(fields) if pred.is_some() => {
@@ -1934,6 +1934,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     // resolved form.
     let transparent = |b: &Type| {
         is_sum_alias(b)
+            || b.is_string()
             || matches!(
                 b,
                 Type::Int
@@ -1941,7 +1942,6 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
                 | Type::Float
                 | Type::Float32
                 | Type::Bool
-                | Type::Str
                 | Type::App(Head::Intrinsic(Intrinsic::Map), _)
                 | Type::App(Head::Intrinsic(Intrinsic::Array), _)
                 | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)
@@ -1965,7 +1965,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     }
     // A named type decays to its base scalar, and a refinement to its base.
     if let Type::Named(n) = from {
-        if matches!(to, Type::Int | Type::Bool | Type::Str) {
+        if matches!(to, Type::Int | Type::Bool) || to.is_string() {
             return &resolve(from, types) == to;
         }
         if let Some(d) = types.decl(n).filter(|d| d.predicate.is_some()) {
@@ -2127,6 +2127,10 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         return Owned(Type::Unit);
     }
     match ty {
+        // `String` resolves to itself, not to its bytes: the passes after the
+        // checker lower it as a type of its own. The checker reads its
+        // declaration where a value crosses to or from `Array<UInt8>`.
+        Type::Named(n) if n == crate::ast::STRING => Borrowed(ty),
         // The builtin opaque `Code` and `Name` resolve to themselves; a user
         // declaration wins.
         Type::Named(n) if crate::ast::is_gen_handle(n) && types.decl(n).is_none() => Borrowed(ty),
@@ -2138,7 +2142,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 ty,
             };
             Owned(Type::Record(vec![
-                field("rule", Type::Str),
+                field("rule", Type::string()),
                 field("start", Type::Int),
                 field("stop", Type::Int),
                 field("kids", Type::array(Type::Int)),
@@ -2156,9 +2160,9 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             };
             let named = |n: &str| Type::Named(n.to_string());
             Owned(Type::Record(vec![
-                field("name", Type::Str),
-                field("module", Type::Str),
-                field("member", Type::Str),
+                field("name", Type::string()),
+                field("module", Type::string()),
+                field("member", Type::string()),
                 field("fields", Type::array(named("AnnotationField"))),
                 field("origin", named("Origin")),
             ]))
@@ -2167,7 +2171,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             Owned(Type::Record(vec![
                 Field {
                     name: "name".to_string(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
                 Field {
                     name: "value".to_string(),
@@ -2179,11 +2183,11 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             Owned(Type::Record(vec![
                 Field {
                     name: "kind".to_string(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
                 Field {
                     name: "text".to_string(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
                 Field {
                     name: "line".to_string(),
@@ -2365,7 +2369,7 @@ mod struct_key_tests {
         ("Int64", "0b5f608070c6ce3b"),
         ("Int8", "2682e2651c00bb25"),
         ("UInt8", "6b60ff17449c2bfe"),
-        ("String", "8084a51b3c649e88"),
+        ("String", "1b359776dc2c060e"),
         ("Bool", "49f411f0a1a7f719"),
         ("R", "6dc9d47663615470"),
         ("Option<Int64>", "6f617664e3df370a"),
@@ -2373,10 +2377,10 @@ mod struct_key_tests {
         ("Array<Int64, 4>", "875dace550d855df"),
         ("{ a: Int64 }", "9410e46ed45e2516"),
         ("{ b: Int64 }", "b1e8f1e6073bf44e"),
-        ("{ a: String }", "71a7ba0548c213ff"),
+        ("{ a: String }", "96cd800d0859d869"),
         ("enum { A }", "4312633fc2f748cb"),
-        ("Result<Int64, String>", "56958aa3efc9473c"),
-        ("Map<String, Int64>", "9ae9f9b00afc4d03"),
+        ("Result<Int64, String>", "343b86d743951c03"),
+        ("Map<String, Int64>", "8ebd75a2b4694df4"),
         ("Box<Int64>", "9d9e621b715fb71e"),
     ];
 
@@ -2397,7 +2401,7 @@ mod struct_key_tests {
                     signed: false,
                 },
             ),
-            ("String", Type::Str),
+            ("String", Type::string()),
             ("Bool", Type::Bool),
             ("R", Type::Named("R".into())),
             ("Option<Int64>", Type::option(Type::Int)),
@@ -2424,7 +2428,7 @@ mod struct_key_tests {
                 "{ a: String }",
                 Type::Record(vec![Field {
                     name: "a".into(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 }]),
             ),
             (
@@ -2434,8 +2438,11 @@ mod struct_key_tests {
                     payload: vec![Type::Int],
                 }]),
             ),
-            ("Result<Int64, String>", Type::result(Type::Int, Type::Str)),
-            ("Map<String, Int64>", Type::map(Type::Str, Type::Int)),
+            (
+                "Result<Int64, String>",
+                Type::result(Type::Int, Type::string()),
+            ),
+            ("Map<String, Int64>", Type::map(Type::string(), Type::Int)),
             ("Box<Int64>", Type::app("Box", [Type::Int])),
         ]
     }
@@ -2479,7 +2486,7 @@ mod struct_key_tests {
             Type::Float,
             Type::Float32,
             Type::Bool,
-            Type::Str,
+            Type::string(),
             Type::Unit,
             // Names the readable mangle collapses with structural types.
             Type::Named("OptInt64".into()),
@@ -2490,7 +2497,7 @@ mod struct_key_tests {
             Type::Record(vec![]),
             Type::Record(vec![f("a", Type::Int)]),
             Type::Record(vec![f("b", Type::Int)]),
-            Type::Record(vec![f("a", Type::Str)]),
+            Type::Record(vec![f("a", Type::string())]),
             Type::Record(vec![f("a", Type::Int), f("b", Type::Int)]),
             Type::Enum(vec![]),
             Type::Enum(vec![EnumVariant {
@@ -2929,7 +2936,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
         | Type::Float
         | Type::Float32
         | Type::Bool
-        | Type::Str
         | Type::Unit
         | Type::Named(_)
         | Type::Union(_)
@@ -2970,7 +2976,10 @@ mod sum_alias_tests {
     #[test]
     fn a_sum_spelled_as_its_variant_list_is_a_sum() {
         let types = HashMap::new();
-        for ty in [Type::option(Type::Int), Type::result(Type::Bool, Type::Str)] {
+        for ty in [
+            Type::option(Type::Int),
+            Type::result(Type::Bool, Type::string()),
+        ] {
             let base = resolve(&ty, &types);
             assert!(matches!(base, Type::Enum(_)), "{ty} resolves to an enum");
             assert!(is_sum_alias(&base), "{ty}");

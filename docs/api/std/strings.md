@@ -292,3 +292,21 @@ fn String.charCount(self: String) -> Int64
 
 The number of Unicode scalar values in `self`: a byte scan that counts every byte
 that is not a continuation (`0b10xxxxxx`), with no allocation. O(n).
+
+## String
+
+```vyrn
+type String = Array<UInt8> where validUtf8(..)
+```
+
+A sequence of UTF-8 bytes: an `Array<UInt8>` whose bytes are valid UTF-8.
+Every program names it without an import.
+
+## validUtf8
+
+```vyrn
+fn validUtf8(b: Array<UInt8>) -> Bool
+```
+
+Whether `b` is valid UTF-8, as Rust's `String::from_utf8` defines it: the
+rule of `String`.

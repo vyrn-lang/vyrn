@@ -51,7 +51,7 @@ pub fn matches_nothing(decl: &TypeDecl) -> bool {
 /// order: the input of [`regex_dfa_of_type`], and a cheap key for its language
 /// that the enumeration memo uses.
 fn patterns_of(decl: &TypeDecl) -> Option<Vec<String>> {
-    if decl.base != Type::Str {
+    if !decl.base.is_string() {
         return None;
     }
     let pred = decl.predicate.as_ref()?;

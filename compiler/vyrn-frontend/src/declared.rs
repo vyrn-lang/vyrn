@@ -135,7 +135,7 @@ impl Owned {
         let mut owned = ty.clone();
         crate::types::walk_type_mut(&mut owned, &mut |t| {
             if matches!(t, Type::Param(_) | Type::App(Head::Param(_), _)) {
-                *t = Type::Str;
+                *t = Type::string();
             }
         });
         std::borrow::Cow::Owned(owned)
@@ -337,7 +337,7 @@ impl Owned {
         };
         let part = |e: &Type| self.kind_within(e, up).is_some();
         let kind = match crate::types::resolve(ty, &*self.types) {
-            Type::Str => Some(DropKind::FreeArr),
+            ref t if t.is_string() => Some(DropKind::FreeArr),
             // An array owns its elements (every route into one is a store), so
             // an element with a row makes it `Deep`, the release walk. A
             // `Param` element is `Deep` too: the emitters substitute the
@@ -425,8 +425,13 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
             if types.decl(n).is_none() {
                 return None;
             }
+            // A name that resolves to itself (`String`) is a leaf.
+            let resolved = crate::types::resolved(ty, types);
+            if *resolved == *ty {
+                return None;
+            }
             seen.push(n.clone());
-            let r = go(&crate::types::resolved(ty, types), types, seen);
+            let r = go(&resolved, types, seen);
             seen.pop();
             return r;
         }
@@ -457,7 +462,8 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
         // A name that reaches itself owns heap: the recursive field must be
         // boxed. A depth limit here answered `false` for `type Tree` and leaked
         // every tree's boxes; do not bring one back.
-        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
+        // `String` names no declaration a program holds and owns its block.
+        if let (Type::Named(n) | Type::App(Head::Decl(n), _), false) = (ty, ty.is_string()) {
             if seen.iter().any(|x| x == n) {
                 return true;
             }
@@ -474,8 +480,8 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
         // `go` pops what it pushes, so the children share one `seen`.
         let mut deeper = |t: &Type| go(t, types, seen, params_own);
         match &*crate::types::resolved(ty, types) {
-            Type::Str
-            | Type::App(Head::Intrinsic(Intrinsic::Array), _)
+            t if t.is_string() => true,
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             | Type::App(Head::Intrinsic(Intrinsic::Stream), _)
@@ -706,7 +712,7 @@ mod tests {
             })
         );
         assert_eq!(
-            owned.linear_kind(&Type::option(Type::map(Type::Str, txn))),
+            owned.linear_kind(&Type::option(Type::map(Type::string(), txn))),
             Some(Linear {
                 by: "Txn".into(),
                 copies: true

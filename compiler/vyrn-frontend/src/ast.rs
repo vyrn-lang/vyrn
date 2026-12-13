@@ -1122,6 +1122,9 @@ pub struct Receiver {
 /// `Self<A>` is `Type::App(Head::Param(SELF), [A])`.
 pub const SELF: &str = "Self";
 
+/// The name of [`Type::string`].
+pub const STRING: &str = "String";
+
 impl MethodSig {
     /// The capability a call demands of each argument, the receiver's first.
     pub fn caps(&self) -> Vec<Capability> {
@@ -1678,7 +1681,6 @@ pub enum Type {
     /// Rounds to single precision at each step.
     Float32,
     Bool,
-    Str,
     Unit,
     /// Resolved against the program's [`TypeDecl`]s.
     Named(String),
@@ -2222,7 +2224,6 @@ macro_rules! children {
             | Type::Float
             | Type::Float32
             | Type::Bool
-            | Type::Str
             | Type::Unit
             | Type::Named(_)
             | Type::Param(_)
@@ -2328,12 +2329,24 @@ impl Type {
     /// A number, `Bool` or `String`: a value the language compares, renders and
     /// validates itself.
     pub fn is_scalar(&self) -> bool {
-        self.is_numeric() || matches!(self, Type::Bool | Type::Str)
+        self.is_numeric() || matches!(self, Type::Bool) || self.is_string()
     }
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
         self.intrinsic()?.lanes()
+    }
+
+    /// Returns `String`, the refinement type `std/strings` declares over
+    /// `Array<UInt8>` ([`crate::prelude::ambient_type`]).
+    pub fn string() -> Type {
+        Type::Named(STRING.to_string())
+    }
+
+    /// Whether this is `String`. [`crate::types::resolve`] keeps the name, so
+    /// a resolved type answers too.
+    pub fn is_string(&self) -> bool {
+        matches!(self, Type::Named(n) if n == STRING)
     }
 
     /// Returns `Array<t>`.
@@ -2431,9 +2444,9 @@ impl Type {
     /// has no case (PR #173). `vyrn-codegen` asserts every variant has a layout,
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
-        "Int", "IntN", "Float", "Float32", "Bool", "Str", "Unit", "Named", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
-        "Fn", "Lazy", "Never", "Err",
+        "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Union", "Record", "Omit",
+        "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger", "Fn",
+        "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -2445,7 +2458,6 @@ impl Type {
             Type::Float => "Float",
             Type::Float32 => "Float32",
             Type::Bool => "Bool",
-            Type::Str => "Str",
             Type::Unit => "Unit",
             Type::Named(_) => "Named",
             Type::Union(_) => "Union",
@@ -2502,7 +2514,6 @@ impl<'a> std::fmt::Display for Said<'a> {
             Type::Float => write!(f, "Float64"),
             Type::Float32 => write!(f, "Float32"),
             Type::Bool => write!(f, "Bool"),
-            Type::Str => write!(f, "String"),
             Type::Unit => write!(f, "Unit"),
             Type::Named(n) => write!(f, "{}", name(n)),
             Type::Union(ms) => {

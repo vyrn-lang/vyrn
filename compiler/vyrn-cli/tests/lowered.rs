@@ -656,10 +656,10 @@ fn the_plan_places_the_rungs_the_two_ladders_were_read_at() {
     assert_eq!(plan(&i8t, &u8t), R::Resize);
     assert_eq!(plan(&i8t, &i8t), R::Identity);
     assert_eq!(plan(&Type::Int, &Type::Float), R::FloatCross);
-    assert_eq!(plan(&Type::Never, &Type::Str), R::Never);
+    assert_eq!(plan(&Type::Never, &Type::string()), R::Never);
     // The end: nothing in the ladder reconciles these.
-    assert_eq!(plan(&Type::Str, &Type::Int), R::Refuse);
-    assert_eq!(plan(&Type::Str, &Type::Param("T".into())), R::Refuse);
+    assert_eq!(plan(&Type::string(), &Type::Int), R::Refuse);
+    assert_eq!(plan(&Type::string(), &Type::Param("T".into())), R::Refuse);
 }
 
 // The coercion census: one row per site that decides something about
