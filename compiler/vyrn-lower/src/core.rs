@@ -10150,8 +10150,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     drop(facts);
     // Every generic function is built once more with its parameters as
     // written, the way the checker typed it, for the judgment alone. It
-    // places no row and is never emitted.
+    // places no row and is never emitted. A body whose rows owe a declared
+    // release is kept for `as_declared`, which reads the same build.
     let written = own.proto.as_written();
+    let mut owing: Vec<(FnId, Body)> = Vec::new();
     for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
@@ -10160,6 +10162,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
                         r.kernel.extend(rs);
                     }
+                }
+                if owes_release(&added, inst.func_id) {
+                    owing.push((inst.func_id, top));
                 }
             }
             Err(g) => refuse_gap(g, &inst.func.module, &inst.func.name, &mut r),
@@ -10229,7 +10234,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // plan, so a program whose rows name an instance it does not hold is
     // lowered again below. The instances it holds had their callees followed.
     let mut had: HashSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
-    as_declared(program, own, &w.fns, &mut names, &mut added);
+    as_declared(program, own, &w.fns, &mut names, &mut added, &owing);
+    drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
     let mut dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
     w.late = dispatches;
@@ -10345,7 +10351,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     &mut r.kernel,
                     trace,
                 );
-                as_declared(program, own, &w.fns, &mut names, &mut rows);
+                as_declared(program, own, &w.fns, &mut names, &mut rows, &[]);
                 for (f, rows) in rows {
                     placed.extend(rows.iter().cloned());
                     own.releases.entry(f).or_default().extend(rows);
@@ -10778,33 +10784,47 @@ fn rows_of(added: &mut Added, owner: FnId) -> &mut Vec<Release> {
     &mut added[at].1
 }
 
+/// Whether one of `rows` calls a declared release.
+fn owes(rows: &[Release]) -> bool {
+    rows.iter().any(|r| matches!(r.kind, DropKind::Release(..)))
+}
+
+/// Whether a row `added` holds for `f` calls a declared release.
+fn owes_release(added: &Added, f: FnId) -> bool {
+    added.iter().any(|(g, rows)| *g == f && owes(rows))
+}
+
 /// Restates each declared-release row of a generic function at the type its
 /// binding is written with. The placer reads an instance's body, and a row
 /// is keyed by the function, so the first instance's type would stand for
-/// every instance and the worklist would miss the others' releases.
+/// every instance and the worklist would miss the others' releases. `built`
+/// holds bodies already built as written; the rest are built here.
 fn as_declared(
     program: &Program,
     own: &Ownership,
     fns: &Fns,
     names: &mut NameMemo,
     added: &mut Added,
+    built: &[(FnId, Body)],
 ) {
     let generic =
         |f: &FnId| (program.functions.get(f.index())).is_some_and(|f| !f.type_params.is_empty());
-    let owes = |rows: &Vec<Release>| rows.iter().any(|r| matches!(r.kind, DropKind::Release(..)));
     if !added.iter().any(|(f, rows)| generic(f) && owes(rows)) {
         return;
     }
     let written = own.proto.as_written();
-    let owing = crate::as_written(program, own, |id, _| {
-        added.iter().any(|(f, rows)| *f == id && owes(rows))
-    });
-    for inst in owing {
-        let rows = added.iter_mut().find(|(f, _)| *f == inst.func_id);
+    let fresh: Vec<(FnId, Body)> = crate::as_written(program, own, |id, _| {
+        owes_release(added, id) && !built.iter().any(|(b, _)| *b == id)
+    })
+    .iter()
+    .filter_map(|inst| {
+        let top = build_in(program, inst, own, &written, fns, names).ok()?;
+        Some((inst.func_id, top))
+    })
+    .collect();
+    for (id, top) in built.iter().chain(&fresh) {
+        let rows = added.iter_mut().find(|(f, _)| f == id);
         let Some((_, rows)) = rows.filter(|(_, rows)| owes(rows)) else {
-            continue;
-        };
-        let Ok(top) = build_in(program, &inst, own, &written, fns, names) else {
             continue;
         };
         let mut tys: HashMap<NodeId, &Type> = HashMap::new();
