@@ -985,6 +985,7 @@ compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84
 compiler/vyrn-cli/tests/proved/core/fillbad.vyrn	0	cbf29ce484222325	20	20	105e489eac85c4d6
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/maxbad.vyrn	0	cbf29ce484222325	20	17	b79fd0feb3fa7923
+compiler/vyrn-cli/tests/proved/core/optionbad.vyrn	0	cbf29ce484222325	20	17	b1db473633cc9bfc
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
 compiler/vyrn-cli/tests/proved/core/spanbad.vyrn	0	cbf29ce484222325	20	16	ad852e2f7e338eec
 compiler/vyrn-cli/tests/proved/core/sumoddbad.vyrn	0	cbf29ce484222325	20	16	054cf21c569b511b
@@ -1586,6 +1587,7 @@ examples/numbytes.vyrn	0	cbf29ce484222325	20	16	4ba728b926f53764
 examples/numparse.vyrn	0	cbf29ce484222325	20	17	67ec55824aa690e3
 examples/oddsum.vyrn	0	cbf29ce484222325	20	19	31990342a556ac6a
 examples/option.vyrn	0	cbf29ce484222325	20	18	a5c2c3e980b982be
+examples/options.vyrn	0	cbf29ce484222325	20	19	a99024090ed2eeac
 examples/own_fn_beside_imported_variant.vyrn	0	cbf29ce484222325	20	19	5c9af217f93a828a
 examples/ownedcontainer.vyrn	0	cbf29ce484222325	20	19	d281e011936b8cd4
 examples/ownership.vyrn	0	cbf29ce484222325	20	18	756a611c53c4d1de

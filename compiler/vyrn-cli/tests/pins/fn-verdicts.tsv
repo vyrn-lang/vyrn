@@ -904,6 +904,10 @@ examples/option.vyrn	agePlus	yes	no, the value of line 29 is Result<Age, Int64>,
 examples/option.vyrn	main	yes	no, its effect set is write-output
 examples/option.vyrn	where$pAge	yes	yes, emulated Int64
 examples/option.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
+examples/options.vyrn	cells	yes	no, `m` is Mark, not an integer, Bool or a read array of one
+examples/options.vyrn	indexOf	yes	no, the value of line 29 is Option<Int64>, not an integer, Bool or a read array of one
+examples/options.vyrn	read	yes	no, `at` is Option<Int64>, not an integer, Bool or a read array of one
+examples/options.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/own_fn_beside_imported_variant.vyrn	JNum	yes	no, its effect set is alloc, write-output
 examples/own_fn_beside_imported_variant.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/ownedcontainer.vyrn	ringOf	yes	no, its effect set is alloc, write-output

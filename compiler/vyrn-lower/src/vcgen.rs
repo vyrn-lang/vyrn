@@ -1285,6 +1285,7 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
     let spoken = |x: usize| (body.spoken(vyrn_frontend::core::Name(x as u32))).into_owned();
     let local = |x: usize| match (body.names.get(x), slots.owner(x)) {
         (Some(_), _) => spoken(x),
+        (None, Some((n, f))) if n == r => format!("value.{f}"),
         (None, Some((n, f))) => format!("{}.{f}", spoken(n)),
         (None, None) if x == r => "value".to_string(),
         (None, None) if x == r + 1 => "k".to_string(),
@@ -1394,7 +1395,8 @@ fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
             Some([len.clone(), len.scale(-1).shift(MAX)])
         });
     let lengths = lengths.collect::<Option<Vec<_>>>()?;
-    Some([lins.concat(), lengths.concat()].concat())
+    let tags = body.params.iter().flat_map(|p| slots.facts(p.index()));
+    Some([lins.concat(), lengths.concat(), tags.collect()].concat())
 }
 
 /// Each loop's candidates, in source order: the precondition, and the bound
@@ -1611,25 +1613,14 @@ pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
     let slots = Slots::of(body, types).ok()?;
     let ss = model::prog(body, &slots).ok()?;
     let pre = precondition(body, &slots)?;
-    // Each scalar parameter's slot, then each field of a record parameter.
-    let mut params: Vec<(usize, &vyrn_frontend::ast::Type)> = Vec::new();
-    for p in &body.params {
-        match slots.fields(p.index()).next() {
-            None => params.push((p.index(), &body.names[p.index()].ty)),
-            Some(_) => params.extend(slots.fields(p.index()).map(|(y, f)| (y, &f.ty))),
-        }
-    }
-    let choices: Vec<Vec<i64>> = (params.iter())
-        .map(|&(x, ty)| match ty {
-            vyrn_frontend::ast::Type::Bool => vec![0, 1],
-            _ => values(x, &pre),
-        })
-        .collect();
+    let (params, choices): (Vec<usize>, Vec<Vec<i64>>) = (body.params.iter())
+        .flat_map(|p| slots.choices(p.index(), &body.names[p.index()].ty, &|y| values(y, &pre)))
+        .unzip();
     let total = choices.iter().map(Vec::len).product::<usize>();
     for n in 0..total.min(SAMPLES) {
         let mut code = n;
         let args: Vec<(usize, i64)> = (params.iter().zip(&choices))
-            .map(|(&(x, _), c)| {
+            .map(|(&x, c)| {
                 let v = c[code % c.len()];
                 code /= c.len();
                 (x, v)
@@ -1652,16 +1643,9 @@ pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
         };
         let line = failed(&body.stmts)?;
         let at = |x: usize| args.iter().find(|a| a.0 == x).map_or(0, |a| a.1);
-        let spelled = (body.params.iter()).map(|p| match slots.fields(p.index()).next() {
-            None => at(p.index()).to_string(),
-            Some(_) => {
-                let fs: Vec<String> = (slots.fields(p.index()))
-                    .map(|(y, f)| format!("{}: {}", f.name, at(y)))
-                    .collect();
-                format!("{} {{ {} }}", body.names[p.index()].ty, fs.join(", "))
-            }
-        });
-        let shown = spelled.collect();
+        let shown = (body.params.iter())
+            .map(|p| slots.spell(p.index(), &body.names[p.index()].ty, &at))
+            .collect();
         return confirm(&ss, &pre, slots.r, &args).then_some(Refuted {
             args: shown,
             value,

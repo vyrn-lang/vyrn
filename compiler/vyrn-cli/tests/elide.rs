@@ -8420,6 +8420,22 @@ fn a_proved_module_refutes_a_result_clause_with_a_record_argument() {
     assert!(err.contains(says), "{err}");
 }
 
+/// The model keeps a sum's tag and payloads, so a sampled call that breaks
+/// a result clause over an `Option` parameter is refused with the variant.
+#[test]
+fn a_proved_module_refutes_a_result_clause_with_a_variant_argument() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/optionbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the result clause of `amount`, `value >= 0`, is false: \
+                `amount(Some(-1))` returns -1";
+    assert!(err.contains(says), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]
