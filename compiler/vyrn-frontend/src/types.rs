@@ -2109,6 +2109,19 @@ pub fn resolve(ty: &Type, types: &dyn Decls) -> Type {
     resolved(ty, types).into_owned()
 }
 
+/// The type whose values `ty`'s values are in memory: [`resolve`], then an
+/// ambient refinement (`String`), which `resolve` keeps by name, to its base.
+/// A refinement adds a rule, never a layout, so every walk over storage (free,
+/// copy, element access) reads this; what the name means (printing, a key)
+/// reads [`resolve`].
+pub fn represented<'a>(ty: &'a Type, types: &'a dyn Decls) -> Cow<'a, Type> {
+    let r = resolved(ty, types);
+    match &*r {
+        Type::Named(n) if let Some(d) = crate::prelude::ambient_type(n) => resolved(&d.base, types),
+        _ => r,
+    }
+}
+
 /// [`resolve`], borrowing `ty` or a declaration's base where nothing is built.
 pub fn resolved<'a>(ty: &'a Type, types: &'a dyn Decls) -> Cow<'a, Type> {
     resolve_d(ty, types, 0)

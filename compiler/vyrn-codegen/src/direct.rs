@@ -2137,6 +2137,12 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// [`ftypes::represented`] after the substitution: the type a walk over `ty`'s storage
+    /// reads.
+    fn represented(&self, ty: &Type) -> Type {
+        ftypes::represented(&self.sub(ty), &self.types).into_owned()
+    }
+
     /// The slots a payload of type `ty` rides in.
     fn words(&self, ty: &Type) -> usize {
         layout::payload_words(&self.sub(ty), &self.types)
@@ -4520,15 +4526,10 @@ impl<'p> Fn_<'_, 'p> {
         holes: &[String],
         line: usize,
     ) -> Result<(), String> {
+        // No region test here: `free` refuses an arena block by its class word, so the walk
+        // frees every block and the arena keeps its own.
+        let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
-            // No region test here: `free` refuses an arena block by its class word, so the
-            // walk frees every block and the arena keeps its own.
-            ref t if t.is_string() => {
-                b.ins(&Instruction::LocalGet(a))
-                    .ins(&Instruction::I32Load(word()));
-                b.ins(&Instruction::Call(self.cx.rt.free));
-                Ok(())
-            }
             // The elements first, then their buffer, which the walk still reads.
             ref arr_ty if arr_ty.array_of().is_some() && self.deep_row(&self.cx.resolve(ty)) => {
                 let inner = arr_ty.array_of().expect("an array");
@@ -14091,10 +14092,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     Some(walk) => walk,
                     None => {
                         let bty = match self.core_place_ty(base) {
-                            Some(t)
-                                if self.cx.resolved(&t).is_string()
-                                    || self.cx.resolved(&t).array_of().is_some() =>
-                            {
+                            Some(t) if self.cx.represented(&t).array_of().is_some() => {
                                 self.core_read(m, b, base, line)?
                             }
                             _ => {
@@ -14158,13 +14156,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 Some(thunk_of(self.field_of(&bty, f, 0).ok()?.1))
             }
-            At::Elem(base, _) => match self.cx.resolve(&self.core_place_ty(base)?) {
-                ref t if t.is_string() => Some(Type::IntN {
-                    bits: 8,
-                    signed: false,
-                }),
-                t => t.elem().cloned(),
-            },
+            At::Elem(base, _) => self
+                .cx
+                .represented(&self.core_place_ty(base)?)
+                .elem()
+                .cloned(),
             At::Key(..) => None,
         }
     }
@@ -14176,11 +14172,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let info = &body.names[n.index()];
         info.walked.is_some()
             && info.borrow
-            && (matches!(
-                *self.cx.resolved(&info.ty),
+            && matches!(
+                self.cx.represented(&info.ty),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-            ) || self.cx.resolved(&info.ty).is_string())
+            )
     }
 
     /// The place a layout name holds the address of, or `None` where the program can
