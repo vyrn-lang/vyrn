@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use vyrn_frontend::ast::BinOp;
 use vyrn_frontend::ast::{FnId, Program};
-use vyrn_frontend::core::check::{Guard, Verdict, Why};
+use vyrn_frontend::core::check::{Guard, Why};
 use vyrn_frontend::core::{
     rows, Body, BorrowKind, Callee, Copied, Ctor, Lit, Made, Name, NameInfo, Op, Rhs, Span, St, Val,
 };
@@ -209,11 +209,14 @@ pub fn row(s: &St, body: &Body, world: &World, erased: &Erased) -> Option<(u32, 
             c.site.line,
             Some(Kind::Check {
                 what: guarded(&c.guard),
-                kept: c.verdict == Verdict::Kept,
-                refused: c.verdict == Verdict::Kept && world.proves(body),
-                why: said(&c.why, body, &|f| {
-                    Some(world.fn_rows().get(f.index())?.name.as_str())
-                }),
+                kept: c.runs(),
+                refused: c.runs() && world.proves(body),
+                why: match c.runs() {
+                    true => said(&c.why, body, &|f| {
+                        Some(world.fn_rows().get(f.index())?.name.as_str())
+                    }),
+                    false => String::new(),
+                },
             }),
         ),
         _ => return None,

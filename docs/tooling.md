@@ -354,7 +354,8 @@ compile, except `--contract`.
   After the summary, one line per function of the file gives two verdicts,
   each `yes` or `no, ` and the first reason with its line. `trap-free:` says
   whether a call from it can reach a `panic`, an `assert`, a check the
-  compiler keeps, a call through a function value, an extern, or a callee
+  compiler keeps (a proof row the logic kernel closed runs nowhere and counts
+  as proved), a call through a function value, an extern, or a callee
   with no body to judge; a callee that is not trap-free is a cause, so
   following the causes ends at one of those rows. It does not cover
   allocation failure, call-stack exhaustion, a `region` nesting past its

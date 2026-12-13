@@ -1564,10 +1564,11 @@ impl Function {
         }
     }
 
-    /// Returns the name's column span, or `(0, 0)` (the whole line) for a
-    /// synthesized function.
-    pub fn name_span(&self) -> (usize, usize) {
-        let name = owner_of(&self.name).map_or(self.name.as_str(), |(_, f)| f);
+    /// Returns the column span of the name the source wrote, or `(0, 0)` (the
+    /// whole line) for a synthesized function.
+    pub fn name_span(&self, sp: &Spellings) -> (usize, usize) {
+        let written = sp.written(&self.name);
+        let name = owner_of(written).map_or(written, |(_, f)| f);
         match self.col {
             0 => (0, 0),
             c => (c, c + name.chars().count()),
