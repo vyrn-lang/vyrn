@@ -113,6 +113,41 @@ fn main() -> Int64 {
     assert_eq!(d.end_col, 13);
 }
 
+/// `grow` is renamed apart from `std/mem`'s at the link; the squiggle covers
+/// the four characters the source wrote, not the linked name.
+#[test]
+fn a_renamed_callee_spans_its_written_name() {
+    let src = "\
+gen fn grow() -> Int64 {
+    return 1
+}
+fn main() -> Int64 {
+    return grow()
+}
+";
+    let path = std::env::temp_dir().join("columns_renamed_callee.vyrn");
+    let d = first_at(src, &path).expect("an arity diagnostic");
+    assert_eq!((d.line, d.col, d.end_col), (5, 12, 16), "{}", d.message);
+}
+
+/// A declaration renamed apart at the link is named and spanned as written.
+#[test]
+fn a_renamed_declaration_is_refused_by_its_written_name() {
+    let src = "\
+type grow = { n: Int64 }
+fn grow() -> Int64 {
+    return 1
+}
+fn main() -> Int64 {
+    return 0
+}
+";
+    let path = std::env::temp_dir().join("columns_renamed_decl.vyrn");
+    let d = first_at(src, &path).expect("a clash diagnostic");
+    assert_eq!(d.message, "`grow` is both a type and a function name");
+    assert_eq!((d.line, d.col, d.end_col), (2, 4, 8));
+}
+
 /// The pinner's keyword path: the message's first backticked token is `break`, a
 /// reserved word the keyword column map resolves.
 #[test]

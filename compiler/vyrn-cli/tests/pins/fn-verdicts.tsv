@@ -248,12 +248,10 @@ examples/copy.vyrn	handles	no, it calls `panic`	no, its effect set is alloc, wri
 examples/copy.vyrn	declaredCopies	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/copy.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/copy.vyrn	twice	yes	no, its effect set is alloc
-examples/countbelow.vyrn	countBelow	no, it keeps a where clause check	no, it is not trap-free
-examples/countbelow.vyrn	main	no, it calls `countBelow`, which is not trap-free	no, its effect set is alloc, write-output
-examples/countcases.vyrn	countUp	no, it keeps a where clause check	no, it is not trap-free
-examples/countcases.vyrn	main	no, it calls `countUp`, which is not trap-free	no, its effect set is alloc, write-output
-examples/countinv.vyrn	countUp	no, it keeps a where clause check	no, it is not trap-free
-examples/countinv.vyrn	main	no, it calls `countUp`, which is not trap-free	no, its effect set is alloc, write-output
+examples/countcases.vyrn	countUp	yes	yes, emulated Int64
+examples/countcases.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/countinv.vyrn	countUp	yes	yes, emulated Int64
+examples/countinv.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/csrcount.vyrn	build	no, it keeps an index check	no, its effect set is alloc
 examples/csrcount.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrcount.vyrn	main	no, it calls `build`, which is not trap-free	no, its effect set is alloc, write-output
@@ -406,9 +404,6 @@ examples/fieldmut.vyrn	record	yes	no, its effect set is alloc, module-state
 examples/fieldmut.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/files.vyrn	showRead	yes	no, its effect set is alloc
 examples/files.vyrn	main	yes	no, its effect set is alloc, write-output, fs-read, fs-write
-examples/fill.vyrn	fill	yes	no, `xs` is Array<Int64>, not an integer, Bool or a read array of one
-examples/fill.vyrn	regrow	yes	no, its effect set is alloc
-examples/fill.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/finitekeys.vyrn	t	yes	no, its effect set is alloc
 examples/finitekeys.vyrn	navLabel	yes	no, its effect set is alloc
 examples/finitekeys.vyrn	main	yes	no, its effect set is alloc, write-output
@@ -804,8 +799,6 @@ examples/matchown.vyrn	byReturn	yes	no, its effect set is alloc
 examples/matchown.vyrn	attrKey	yes	no, its effect set is alloc
 examples/matchown.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/matchown.vyrn	Wrap.release	yes	no, it is recursive
-examples/maxof.vyrn	maxOf	yes	yes, emulated Int64
-examples/maxof.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/membench.vyrn	pad	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/membench.vyrn	concatFresh	no, it keeps an index check	no, its effect set is alloc
 examples/membench.vyrn	spine	yes	no, its effect set is alloc
@@ -904,10 +897,6 @@ examples/option.vyrn	agePlus	yes	no, the value of line 29 is Result<Age, Int64>,
 examples/option.vyrn	main	yes	no, its effect set is write-output
 examples/option.vyrn	where$pAge	yes	yes, emulated Int64
 examples/option.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
-examples/options.vyrn	cells	yes	no, `m` is Mark, not an integer, Bool or a read array of one
-examples/options.vyrn	indexOf	yes	no, the value of line 29 is Option<Int64>, not an integer, Bool or a read array of one
-examples/options.vyrn	read	yes	no, `at` is Option<Int64>, not an integer, Bool or a read array of one
-examples/options.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/own_fn_beside_imported_variant.vyrn	JNum	yes	no, its effect set is alloc, write-output
 examples/own_fn_beside_imported_variant.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/ownedcontainer.vyrn	ringOf	yes	no, its effect set is alloc, write-output
@@ -1121,8 +1110,6 @@ examples/rpcsplit/shared/wire.vyrn	where$cId	no, it calls `panic`	no, its effect
 examples/scan.vyrn	main	no, it calls `ident`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/schemaimport.vyrn	mk	yes	no, its effect set is alloc
 examples/schemaimport.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/search.vyrn	search	no, it keeps an index check	no, it is not trap-free
-examples/search.vyrn	main	no, it calls `search`, which is not trap-free	no, its effect set is alloc, write-output
 examples/server.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/server.vyrn	handle	yes	no, its effect set is alloc, module-state
 examples/sha1.vyrn	check	no, it calls `panic`	no, its effect set is alloc, write-output, trap
@@ -1318,8 +1305,6 @@ examples/slottable.vyrn	main	no, it calls `get`, which is not trap-free	no, its 
 examples/smallarray.vyrn	firstPoint	yes	no, its effect set is alloc
 examples/smallarray.vyrn	sumSmall	yes	yes, emulated Int64
 examples/smallarray.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
-examples/span.vyrn	firstAbove	yes	no, `s` is Span, not an integer, Bool or a read array of one
-examples/span.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/sparseset.vyrn	sparseSet	yes	no, its effect set is alloc
 examples/sparseset.vyrn	contains	yes	no, `s` is SparseSet, not an integer, Bool or a read array of one
 examples/sparseset.vyrn	insert	yes	no, `s` is SparseSet, not an integer, Bool or a read array of one
