@@ -120,11 +120,6 @@ pub const EXPECTED_CHECK_FAILURE: &[(&str, &str, &str)] = &[
         "provides `fn aera(self) -> Int64`, which protocol `Shape` does not declare",
     ),
     (
-        "protocol_scalar.vyrn",
-        "a protocol implemented for a validated scalar",
-        "erases to `Int64` at run time",
-    ),
-    (
         "stream_abandoned.vyrn",
         "a `Stream` acquired and abandoned — the `trpc#6193` shape",
         "`events` is a `Stream<Int64>` and is never disposed",

@@ -481,7 +481,12 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
         Type::App(Head::Intrinsic(k), _) => k.is_container(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
-        Type::Named(n) | Type::App(Head::Decl(n), _) => matches!(
+        // A refinement type is its own type: dispatch is static, by the
+        // type the checker gives the value.
+        Type::Named(n) => types.get(n.as_str()).is_some_and(|(_, d)| {
+            matches!(d.base, Type::Enum(_) | Type::Record(_)) || d.predicate.is_some()
+        }),
+        Type::App(Head::Decl(n), _) => matches!(
             types.get(n.as_str()).map(|(_, d)| &d.base),
             Some(Type::Enum(_) | Type::Record(_))
         ),
@@ -1079,9 +1084,6 @@ fn check_accum_inner(
                 ty = imp.ty
             ));
         }
-
-        // A named target must be an enum or a record. A validated scalar erases
-        // to its base, so its value carries no name to dispatch on.
 
         // Rendering calls `toString` whatever declares `Show`, so a program that
         // replaces the prelude's declaration must still return a String.
@@ -3485,11 +3487,12 @@ impl<'a> Checker<'a> {
             | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Some("Array"),
             _ => None,
         };
-        if let Some(noun) = wrapper {
-            if t.predicate.is_some() {
-                return Err(cerr!(t.line, AliasWhere, noun));
-            }
+        if wrapper.is_some() {
             self.ensure_type_exists(&t.base, t.line)?;
+            if t.predicate.is_some() {
+                let value = std::iter::once(("value".to_string(), t.base.clone()));
+                self.check_predicate(t, "refinement", value)?;
+            }
             return Ok(());
         }
         // A union alias `ctor::name_unions` left forms no union, and this
@@ -6536,7 +6539,9 @@ impl<'a> Checker<'a> {
         }
         // No impl renders a type the language renders, so its `toString` is
         // the core's `@str` (`Builder::renders`).
-        if proto == Role::Show.name() && crate::types::renders(&self.base(&recv)) {
+        if proto == Role::Show.name()
+            && crate::types::renders_written(self.impls, &recv, &self.base(&recv))
+        {
             return self.check_declared_call(
                 &DeclaredCall {
                     key: name,
@@ -7457,7 +7462,8 @@ impl<'a> Checker<'a> {
                 match caps.and_then(|c| c.get(i)) {
                     Some(&Capability::Modify) => {
                         let concrete_pty = crate::types::substitute(pty, &subst);
-                        self.check_modify_arg(shown, i, arg, &atys[i], &concrete_pty, scope, line)?;
+                        let names = (d.key, shown);
+                        self.check_modify_arg(names, i, arg, &atys[i], &concrete_pty, scope, line)?;
                     }
                     Some(&Capability::Consume) => {
                         self.region_consume_guard(shown, i, &atys[i], line)?
@@ -7673,7 +7679,7 @@ impl<'a> Checker<'a> {
             };
             match caps.and_then(|c| c.get(i)) {
                 Some(&Capability::Modify) => {
-                    self.check_modify_arg(shown, i, arg, &aty, pty, scope, line)?
+                    self.check_modify_arg((d.key, shown), i, arg, &aty, pty, scope, line)?
                 }
                 Some(&Capability::Consume) => self.region_consume_guard(shown, i, &aty, line)?,
                 _ => {}
@@ -8150,7 +8156,7 @@ impl<'a> Checker<'a> {
     /// fields. The kernel states exclusivity, by path (`Kernel::exclusive`).
     fn check_modify_arg(
         &self,
-        fname: &str,
+        (key, fname): (&str, &str),
         i: usize,
         arg: &Expr,
         aty: &Type,
@@ -8167,10 +8173,52 @@ impl<'a> Checker<'a> {
             }
             None => return Err(cerr!(line, ModifyTemporary, fname, arg = i + 1)),
         }
+        if self.refinement_over(aty, pty).is_some() {
+            return self.check_refined_handoff((key, fname.0), i, aty, pty, line);
+        }
         if !matches!(aty, Type::Err) && !matches!(pty, Type::Err) && aty != pty {
             return Err(cerr!(line, ModifyExactType, fname, arg = i + 1, pty, aty));
         }
         Ok(())
+    }
+
+    /// The rule of `aty` where it is a refinement type whose base is `pty`.
+    fn refinement_over(&self, aty: &Type, pty: &Type) -> Option<&Expr> {
+        let Type::Named(n) = aty else { return None };
+        let d = self.decl(n)?;
+        (&d.base == pty).then_some(d.predicate.as_ref()?)
+    }
+
+    /// Refuses handing `aty`, a refinement type, to a `modify` parameter of
+    /// its base, where a write could break its rule, unless the callee's
+    /// result clause states each conjunct of the rule with the parameter for
+    /// `value`: then each return proves the rule again. A `consume` argument
+    /// is not refused: the caller holds no value of `aty` after the call.
+    fn check_refined_handoff(
+        &self,
+        (key, fname): (&str, &str),
+        i: usize,
+        aty: &Type,
+        pty: &Type,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some(rule) = self.refinement_over(aty, pty) else {
+            return Ok(());
+        };
+        let callee = self.resolve_fn(key).map(|id| &self.functions[id.index()]);
+        let restated = callee.is_some_and(|f| {
+            let (Some(param), Some(clause)) = (written_params(f).nth(i), &f.ret_clause) else {
+                return false;
+            };
+            let stated = crate::laws::conjuncts(clause).collect::<Vec<_>>();
+            crate::laws::conjuncts(rule)
+                .all(|c| stated.contains(&rename_word(&c, "value", &param.name)))
+        });
+        if restated {
+            return Ok(());
+        }
+        let fname = DeclName(fname);
+        Err(cerr!(line, RefinedHandoff, fname, arg = i + 1, aty, pty))
     }
 
     /// Matches a parameter type against an argument type, binding type
@@ -9829,4 +9877,23 @@ mod tests {
             &decls
         ));
     }
+}
+
+/// `s` with each identifier `from` written `to`.
+fn rename_word(s: &str, from: &str, to: &str) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find(from) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + from.len()..].chars().next();
+        out.push_str(&rest[..at]);
+        out.push_str(match (before, after) {
+            (b, a) if !b.is_some_and(word) && !a.is_some_and(word) => to,
+            _ => from,
+        });
+        rest = &rest[at + from.len()..];
+    }
+    out.push_str(rest);
+    out
 }

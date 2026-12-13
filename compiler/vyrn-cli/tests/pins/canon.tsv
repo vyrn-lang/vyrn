@@ -1,6 +1,6 @@
 census	count
 roots	486
-roots that do not check	32
+roots that do not check	31
 members BoolLambda	5
 members Condition	4493
 members KeyBlockLambda	3

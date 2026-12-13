@@ -370,12 +370,20 @@ pub fn show_key(t: &Type) -> Option<String> {
         .map(std::borrow::Cow::into_owned)
 }
 
+/// Whether the language renders a value written `written`, of resolved type
+/// `base`: [`renders`] asks `base`, so `type Email = String` renders as a
+/// String, unless `written` is a refinement type its home implements `Show` for.
+pub fn renders_written(impls: &Impls, written: &Type, base: &Type) -> bool {
+    use crate::prelude::Role::Show;
+    renders(base)
+        && (written == base || impls.method(Show.name(), written, Show.member(0)).is_none())
+}
+
 /// The `impl Show` method a value renders through, or `None` where the
-/// language renders it or nothing is declared. The impl is keyed by `written`;
-/// [`renders`] asks `base`, the resolved type, so `type Email = String`
-/// renders as a String.
+/// language renders it ([`renders_written`]) or nothing is declared. The impl
+/// is keyed by `written`.
 pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<String> {
-    if renders(base) {
+    if renders_written(impls, written, base) {
         return None;
     }
     use crate::prelude::Role::Show;
@@ -1955,10 +1963,13 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
             }
         }
     }
-    // A named type decays to its base scalar.
-    if let Type::Named(_) = from {
+    // A named type decays to its base scalar, and a refinement to its base.
+    if let Type::Named(n) = from {
         if matches!(to, Type::Int | Type::Bool | Type::Str) {
             return &resolve(from, types) == to;
+        }
+        if let Some(d) = types.decl(n).filter(|d| d.predicate.is_some()) {
+            return assignable_d(&d.base, to, width, depth + 1, types);
         }
     }
     // A type argument counts where no field mentions it: a `Handle<Order>` is

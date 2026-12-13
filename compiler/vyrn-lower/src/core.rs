@@ -998,7 +998,7 @@ fn unbound(
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
             _ if bound == show => match &*base {
                 Type::Param(p) => !outer.get(p).is_some_and(|bs| bs.iter().any(|b| b == show)),
-                _ => !types::renders(&base) && types::show_dispatch(impls, t, &base).is_none(),
+                _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
             },
             _ => false,
         }
@@ -8432,7 +8432,7 @@ impl<'a> Builder<'a> {
     /// selected here: a type the language renders (`types::renders`), or a
     /// type parameter bounded by `Show`, whose instance selects.
     fn renders(&self, args: &[Expr]) -> bool {
-        use vyrn_frontend::types::{renders, resolved};
+        use vyrn_frontend::types::{renders_written, resolved};
         let show = Role::Show.name();
         let [recv] = args else {
             return false;
@@ -8443,7 +8443,7 @@ impl<'a> Builder<'a> {
         }
         let decls = self.proto.types();
         self.ty_of(recv)
-            .is_ok_and(|t| renders(&resolved(&t, decls)))
+            .is_ok_and(|t| renders_written(&self.program.impls, &t, &resolved(&t, decls)))
     }
 
     /// The `impl Copy` function `x.copy()` calls on `recv`'s type, and its
@@ -9401,12 +9401,20 @@ fn typed(
     let projected = |t: &Type| program.impls.place(t, "atSet").is_some();
     let ruled_within = |t: &Type, path: &[&Place]| ruled_within(&own.proto, t, path);
     let grouped = |t: &Type, path: &[&Place]| grouped(&own.proto, t, path);
+    let refined = |t: &Type| {
+        let decls = own.proto.types();
+        let Type::Named(n) = t else { return None };
+        (decls.get(n)?.predicate.is_some()
+            && vyrn_frontend::types::record_fields(t, decls).is_none())
+        .then(|| n.clone())
+    };
     let rules = crate::typed::StoreRules {
         global_mutable: &global_mutable,
         global_ty: &global_ty,
         projected: &projected,
         ruled_within: &ruled_within,
         grouped: &grouped,
+        refined: &refined,
     };
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);

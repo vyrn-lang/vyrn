@@ -456,7 +456,6 @@ rules! {
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
     EnumWhere {} "an enum type cannot have a `where` clause";
     EnumEmpty { name } "enum `{name}` has no variants";
-    AliasWhere { noun } "a `{noun}` alias cannot have a `where` clause";
     UnionMember { m }
         "`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them";
     UnionBases { a, ab, b, bb }
@@ -960,6 +959,11 @@ rules! {
     ModifyTemporary { fname, arg }
         "`{fname}` argument {arg} is `modify`; pass a mutable \
         variable, not a temporary";
+    RefinedHandoff { fname, arg, aty, pty }
+        "`{fname}` argument {arg} takes {pty} to write, and a write could break the rule of \
+        `{aty}`"
+        fix "state the rule of `{aty}` in the result clause of `{fname}`, or write into a copy \
+        of type {pty}";
     ModifyExactType { fname, arg, pty, aty }
         "`{fname}` argument {arg} is `modify` and needs exactly \
         {pty}, found {aty} (width subtyping is read-only: a wider \
@@ -1523,6 +1527,9 @@ rules! {
     StoreRuled { n, name }
         "cannot mutate a field of `{n}` in place (its `where` invariant could be broken \
         mid-update); rebuild it: `{name} = {n} {{ .. }}`";
+    StoreRefined { n, name }
+        "cannot write into `{name}` in place: a write could break the rule of `{n}`"
+        fix "assign `{name}` a whole new value, which proves the rule";
     GroupRead { name }
         "`{name}` is read whole while a store into its field leaves its `where` rule \
         unchecked"

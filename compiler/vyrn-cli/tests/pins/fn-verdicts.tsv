@@ -958,7 +958,10 @@ examples/protocol_conformance.vyrn		does not check	does not check
 examples/protocol_extra.vyrn		does not check	does not check
 examples/protocol_incomplete.vyrn		does not check	does not check
 examples/protocol_overlap.vyrn		does not check	does not check
-examples/protocol_scalar.vyrn		does not check	does not check
+examples/protocol_scalar.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/protocol_scalar.vyrn	Age.toString	yes	no, its effect set is alloc
+examples/protocol_scalar.vyrn	where$pAge	yes	yes, emulated Int64
+examples/protocol_scalar.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
 examples/protocolcall.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/protocolcall.vyrn	Square.area	yes	no, `self` is Square, not an integer, Bool or a read array of one
 examples/protocolcall.vyrn	Square.area	yes	no, `self` is Square, not an integer, Bool or a read array of one

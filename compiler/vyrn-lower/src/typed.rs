@@ -35,11 +35,16 @@ pub struct StoreRules<'a> {
     /// name of that type, belongs to a group of ([`groups`]); `None` where
     /// the store is no group's.
     pub grouped: &'a dyn Fn(&Type, &[&Place]) -> Option<String>,
+    /// The refinement type a value of the given type has, when its base is
+    /// not a record: a store into its places or a removal from it is refused.
+    pub refined: &'a dyn Fn(&Type) -> Option<String>,
 }
 
 /// Every store the reader may not write, as the sentence `vyrn check` gives
 /// and its line, one per source statement. A store is a `St::Store`, a
 /// module-state place passed to a `modify` argument, or a removal's receiver.
+/// A store into a value of a refinement type whose base is not a record, or
+/// a removal from it, is refused: nothing checks the rule after it.
 /// A store inside a value whose record type has a `where` rule is refused,
 /// since the rule is checked where the value is built, unless it belongs to a
 /// group, which [`groups`] judges; so is a store into a name the reader wrote
@@ -72,8 +77,10 @@ pub fn stores(
                     .as_ref()
                     .is_some_and(|t| (rules.grouped)(t, &path).is_some());
             let ruled = ruled.filter(|_| guard!(StoreRuled, !grouped));
+            let refined = (ty.as_ref().and_then(|t| (rules.refined)(t)))
+                .filter(|_| !path.is_empty() || removal.is_some());
             let (name, elem) = match at {
-                _ if ruled.is_some() => (source, false),
+                _ if ruled.is_some() || refined.is_some() => (source, false),
                 Place::Name(n) => {
                     let info = &f.names[n.index()];
                     if !guard!(AssignNotMut, !info.mutable && !info.source.starts_with('@')) {
@@ -90,6 +97,7 @@ pub fn stores(
                 return;
             }
             let rule = match (ruled, step, removal) {
+                _ if let Some(n) = refined => rule!(StoreRefined, n, name),
                 (Some(n), ..) => rule!(StoreRuled, n, name),
                 (_, None, Some(op)) => rule!(RemoveNotMut, op = &op[1..], name),
                 (_, None, None) => rule!(AssignNotMut, name),

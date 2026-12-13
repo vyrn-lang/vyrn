@@ -1070,6 +1070,18 @@ fn census() -> Vec<Row> {
             "`?` propagates a failure of `Unit`, which has no value to hand on, but the function returns Result<Int64, Unit>, whose failure carries one",
             Kernel::Elsewhere,
         ),
+        row(
+            "r286_a_refinement_value_to_a_modify_parameter_of_its_base.vyrn",
+            "a refinement value is written through its base only where the callee restates its rule",
+            "`addNine` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r287_a_removal_from_a_refinement_value.vyrn",
+            "a refinement value takes no store into its places and no removal",
+            "cannot write into `s` in place: a write could break the rule of `NonEmpty`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
