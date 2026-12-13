@@ -248,10 +248,10 @@ examples/copy.vyrn	handles	no, it calls `panic`	no, its effect set is alloc, wri
 examples/copy.vyrn	declaredCopies	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/copy.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/copy.vyrn	twice	yes	no, its effect set is alloc
-examples/countcases.vyrn	countUp	yes	yes, emulated Int64
-examples/countcases.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/countinv.vyrn	countUp	yes	yes, emulated Int64
-examples/countinv.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/countcases.vyrn	countUp	no, it keeps a where clause check	no, it is not trap-free
+examples/countcases.vyrn	main	no, it calls `countUp`, which is not trap-free	no, its effect set is alloc, write-output
+examples/countinv.vyrn	countUp	no, it keeps a where clause check	no, it is not trap-free
+examples/countinv.vyrn	main	no, it calls `countUp`, which is not trap-free	no, its effect set is alloc, write-output
 examples/csrcount.vyrn	build	no, it keeps an index check	no, its effect set is alloc
 examples/csrcount.vyrn	bfs	no, it keeps an index check	no, its effect set is alloc
 examples/csrcount.vyrn	main	no, it calls `build`, which is not trap-free	no, its effect set is alloc, write-output
@@ -1317,6 +1317,8 @@ examples/spectralnorm.vyrn	multiplyAtv	yes	no, `v` is Array<Float64>, and WGSL h
 examples/spectralnorm.vyrn	filled	yes	no, its effect set is alloc
 examples/spectralnorm.vyrn	spectralNorm	yes	no, its effect set is alloc
 examples/spectralnorm.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/squarefits.vyrn	square	no, it keeps a where clause check	no, it is not trap-free
+examples/squarefits.vyrn	main	no, it calls `square`, which is not trap-free	no, its effect set is alloc, write-output
 examples/statemod.vyrn	main	yes	no, its effect set is write-output, module-state
 examples/statemod/left.vyrn	bumpFromLeft	yes	no, its effect set is module-state
 examples/statemod/right.vyrn	bumpFromRight	yes	no, its effect set is module-state
@@ -1383,6 +1385,8 @@ examples/structural.vyrn	main	yes	yes, emulated Int64
 examples/sugarnames.vyrn	at	yes	yes, emulated Int64
 examples/sugarnames.vyrn	toString	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/sugarnames.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/sumoddloop.vyrn	sumOdd	yes	yes, emulated Int64
+examples/sumoddloop.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/syntaxcalc.vyrn	say	yes	no, its effect set is alloc
 examples/syntaxcalc.vyrn	joined	yes	no, its effect set is alloc
 examples/syntaxcalc.vyrn	showType	yes	no, its effect set is alloc
@@ -2958,12 +2962,13 @@ std/rpc.vyrn	rpcDirClient	no, it calls `rpcQualified`, which is not trap-free	no
 std/rpc.vyrn	clientInProcess	no, it calls `rpcScan`, which is not trap-free	no, its effect set is alloc, fs-list, trap, gen-only
 std/rpc.vyrn	rpcDirInProcess	no, it calls `rpcDirImports`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/runtime.vyrn	strLen	no, it calls `load8`	no, its effect set is trap
-std/runtime.vyrn	strCmp	no, it calls `load8`	no, its effect set is trap
-std/runtime.vyrn	starts	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	strCmp	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	starts	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	writeStr	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	intStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/runtime.vyrn	strI64	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	utf8Valid	no, it calls `load64`	no, its effect set is trap
-std/runtime.vyrn	regexRun	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	regexRun	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	malloc	no, it calls `panic`	no, its effect set is alloc, trap
 std/runtime.vyrn	free	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	classSize	no, it keeps a shift check	no, it is not trap-free
@@ -2979,8 +2984,8 @@ std/runtime.vyrn	regionEnter	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	regionExit	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	arenaSwap	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	strNew	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	strConcat	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	strAppend	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	strConcat	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	strAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapHash	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	mapKeyStride	yes	yes, native
@@ -3002,10 +3007,10 @@ std/runtime.vyrn	arrAppend	no, it calls `load64`	no, its effect set is alloc, tr
 std/runtime.vyrn	arrCopyFrom	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrClear	no, it calls `store64`	no, its effect set is trap
 std/runtime.vyrn	bytesOf	no, it calls `copy`	no, its effect set is alloc, trap
-std/runtime.vyrn	strOf	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	strOf	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	drain	no, it calls `store32`	no, its effect set is trap
 std/runtime.vyrn	writeAll	no, it calls `load32`	no, its effect set is trap
-std/runtime.vyrn	printStr	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	printStr	no, it calls `store8`	no, its effect set is trap
 std/runtime.vyrn	envGet	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	injected	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	nowMillis	no, it calls `clockTimeGet`	no, its effect set is alloc, trap
@@ -3014,24 +3019,23 @@ std/runtime.vyrn	randomSeedV	no, it calls `store64`	no, its effect set is alloc,
 std/runtime.vyrn	argsAt	no, it calls `store32`	no, its effect set is alloc, trap
 std/runtime.vyrn	argsV	no, it calls `argsAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readLineV	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	openAt	no, it calls `fdPrestatGet`	no, its effect set is trap
+std/runtime.vyrn	openAt	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	readAll	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	err3	no, it calls `strConcat`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	ioErr	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	slurpFile	no, it calls `fdClose`	no, its effect set is alloc, trap
 std/runtime.vyrn	slurpGen	no, it calls `genRead`	no, its effect set is alloc, trap
 std/runtime.vyrn	genErr	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	readFileFrom	no, it calls `load8`	no, its effect set is alloc, trap
-std/runtime.vyrn	readFileAt	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	readFileGenAt	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	bytesOk	no, it calls `store64`	no, its effect set is trap
-std/runtime.vyrn	readFileBytesAt	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	readFileBytesGenAt	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	readFileFrom	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	readFileAt	no, it calls `slurpFile`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	readFileGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	readFileBytesAt	no, it calls `slurpFile`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	readFileBytesGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	writeBytesAt	no, it calls `fdClose`	no, its effect set is alloc, trap
 std/runtime.vyrn	writeFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	writeFileV	no, it calls `strLen`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	writeFileV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	writeStdoutV	no, it calls `load64`	no, its effect set is trap
-std/runtime.vyrn	renameAt	no, it calls `fdPrestatGet`	no, its effect set is alloc, trap
+std/runtime.vyrn	renameAt	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	fsyncAt	no, it calls `fdSync`	no, its effect set is alloc, trap
 std/runtime.vyrn	readdirBlob	no, it calls `fdReaddir`	no, its effect set is alloc, trap
 std/runtime.vyrn	strCopy	no, it calls `copy`	no, its effect set is alloc, trap
@@ -3052,7 +3056,7 @@ std/runtime.vyrn	appPathGenV	no, it calls `slurpGen`, which is not trap-free	no,
 std/runtime.vyrn	digitsAt	no, it calls `store8`	no, its effect set is trap
 std/runtime.vyrn	printI64	no, it calls `store8`	no, its effect set is trap
 std/runtime.vyrn	boolStr	yes	yes, native
-std/runtime.vyrn	trapV	no, it calls `trap`	no, its effect set is trap
+std/runtime.vyrn	trapV	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	trapAt	no, it calls `load32`	no, its effect set is trap
 std/scan.vyrn	newScanner	yes	no, its effect set is alloc
 std/scan.vyrn	cssScanner	yes	no, its effect set is alloc

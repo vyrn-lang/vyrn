@@ -158,7 +158,7 @@ fn sections() -> Vec<Section> {
         sec("type Spill", Mapping, Neither),
         sec("type Fns = RuntimeCalls", Runtime, Neither),
         sec("struct Rt", Runtime, Neither),
-        sec("const SHDR", Runtime, Neither),
+        sec("const LIT", Runtime, Neither),
         sec("fn runtime", Runtime, Neither),
         sec("const RIGHT_FD_WRITE", Shared, Neither),
         sec("fn builtin_spec", Mapping, Core),

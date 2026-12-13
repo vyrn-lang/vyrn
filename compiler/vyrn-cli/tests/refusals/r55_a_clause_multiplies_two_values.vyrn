@@ -1,5 +1,5 @@
-// A clause side is a sum of literal multiples: `value * n` multiplies two
-// values, and a comparison over a product is no linear fact.
+// A parameter's clause multiplies no two values: only a function's proof
+// shows a product, and a caller's argument has none.
 fn next(b: Array<Int64>, n: Int64, i: Int64 where value * n < b.length) -> Int64 {
     return b[i]
 }

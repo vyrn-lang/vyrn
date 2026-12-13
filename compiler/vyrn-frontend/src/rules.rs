@@ -789,8 +789,8 @@ rules! {
         one, the `.length` of a field of one, and integer literals, of one integer \
         type, or sums and literal multiples of them over `Int64`, joined by `&&`";
     ClauseProduct { a, b }
-        "a `where` clause multiplies `{a}` by `{b}`, and only a literal factor keeps \
-        the comparison linear";
+        "a `where` clause multiplies `{a}` by `{b}`, and only a conjunct of a result \
+        clause or a loop invariant of a function with a `proof` block multiplies two values";
     ClauseLater { param, name }
         "the `where` clause of parameter `{param}` names `{name}`, which is no \
         parameter declared before it";
@@ -1016,8 +1016,7 @@ rules! {
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
     NulInString {}
-        "string literal contains a NUL byte; a Vyrn String is NUL-terminated and \
-        cannot hold one";
+        "string literal contains a NUL byte; a Vyrn String cannot hold one";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";

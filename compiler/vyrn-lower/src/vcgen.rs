@@ -10,8 +10,8 @@
 //!
 //! # Goals
 //!
-//! Each goal is a list of premises and a conclusion, each a [`Lin`] meaning
-//! `0 <= l`, as `Vyrn.F.goals` lists them. Its [`Ob`] is the obligation it
+//! Each goal is a list of premises and a conclusion, each a [`Poly`] meaning
+//! `0 <= p`, as `Vyrn.F.goals` lists them. Its [`Ob`] is the obligation it
 //! comes from, whose [`Ob::name`] a `proof` block's `case` spells.
 //!
 //! # Invariants
@@ -28,7 +28,7 @@ use vyrn_frontend::core::check::Raises;
 use vyrn_frontend::core::Body;
 use vyrn_prove::omega::{self, Row};
 
-use crate::model::{self, Ex, Lin, Logic, Stmt};
+use crate::model::{self, Ex, Logic, Poly, Stmt};
 
 /// The obligation a goal comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,9 +87,9 @@ fn loop_name(n: usize) -> String {
 #[derive(Clone, Debug)]
 enum F {
     Tt,
-    Atom(Lin, Ob),
+    Atom(Poly, Ob),
     And(Box<F>, Box<F>),
-    Imp(Lin, Box<F>),
+    Imp(Poly, Box<F>),
     Tru(usize, Box<F>, Box<F>),
 }
 
@@ -98,65 +98,39 @@ fn and(a: F, b: F) -> F {
 }
 
 fn ff(ob: Ob) -> F {
-    F::Atom(constant(-1), ob)
-}
-
-fn constant(c: i128) -> Lin {
-    Lin { c, ts: Vec::new() }
-}
-
-/// `Lin.scale`.
-fn scale(l: &Lin, k: i128) -> Lin {
-    Lin {
-        c: k * l.c,
-        ts: l.ts.iter().map(|t| k * t).collect(),
-    }
+    F::Atom(Poly::constant(-1), ob)
 }
 
 /// `F.all`.
-fn all(ls: &[Lin], ob: impl Fn(usize) -> Ob) -> F {
+fn all(ls: &[Poly], ob: impl Fn(usize) -> Ob) -> F {
     (ls.iter().enumerate().rev()).fold(F::Tt, |acc, (i, l)| and(F::Atom(l.clone(), ob(i)), acc))
 }
 
-fn imps(ls: &[Lin], q: F) -> F {
+fn imps(ls: &[Poly], q: F) -> F {
     ls.iter()
         .rev()
         .fold(q, |acc, l| F::Imp(l.clone(), Box::new(acc)))
 }
 
-/// `Lin.subst`: `l` with local `x` replaced by `e`.
-fn subst_lin(l: &Lin, x: usize, e: &Lin) -> Lin {
-    let k = l.ts.get(x).copied().unwrap_or(0);
-    let mut ts = l.ts.clone();
-    if let Some(t) = ts.get_mut(x) {
-        *t = 0;
-    }
-    Lin { c: l.c, ts }.plus(e, k)
-}
-
-fn reads(l: &Lin, x: usize) -> bool {
-    l.ts.get(x).is_some_and(|k| *k != 0)
-}
-
 impl F {
-    fn subst(&self, x: usize, e: &Lin) -> Option<F> {
+    fn subst(&self, x: usize, e: &Poly) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
-            F::Atom(l, ob) => F::Atom(subst_lin(l, x, e), *ob),
+            F::Atom(l, ob) => F::Atom(l.subst(x, e)?, *ob),
             F::And(a, b) => and(a.subst(x, e)?, b.subst(x, e)?),
-            F::Imp(h, b) => F::Imp(subst_lin(h, x, e), Box::new(b.subst(x, e)?)),
+            F::Imp(h, b) => F::Imp(h.subst(x, e)?, Box::new(b.subst(x, e)?)),
             F::Tru(y, _, _) if *y == x => return None,
             F::Tru(y, a, b) => F::Tru(*y, Box::new(a.subst(x, e)?), Box::new(b.subst(x, e)?)),
         })
     }
 
-    fn resolve(&self, x: usize, t: &Lin, f: &Lin) -> Option<F> {
+    fn resolve(&self, x: usize, t: &Poly, f: &Poly) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
-            F::Atom(l, _) if reads(l, x) => return None,
+            F::Atom(l, _) if l.reads(x) => return None,
             F::Atom(..) => self.clone(),
             F::And(a, b) => and(a.resolve(x, t, f)?, b.resolve(x, t, f)?),
-            F::Imp(h, _) if reads(h, x) => return None,
+            F::Imp(h, _) if h.reads(x) => return None,
             F::Imp(h, b) => F::Imp(h.clone(), Box::new(b.resolve(x, t, f)?)),
             F::Tru(y, a, b) if *y == x => and(
                 F::Imp(t.clone(), Box::new(a.resolve(x, t, f)?)),
@@ -171,7 +145,7 @@ impl F {
     }
 
     /// `F.goals`: each atom under the premises of the implications above it.
-    fn goals(&self, hs: &mut Vec<Lin>, out: &mut Vec<Goal>) -> Option<()> {
+    fn goals(&self, hs: &mut Vec<Poly>, out: &mut Vec<Goal>) -> Option<()> {
         match self {
             F::Tt => {}
             F::Atom(l, ob) => out.push(Goal {
@@ -195,31 +169,28 @@ impl F {
     }
 }
 
-/// `Ex.lin`.
-fn ex_lin(e: &Ex) -> Option<Lin> {
-    Some(match e {
-        Ex::Var(x) => Lin::var(*x, 1),
-        Ex::Lit(v) => constant(*v),
-        Ex::Op("Vyrn.Ex.add", a) => ex_lin(&a[0])?.plus(&ex_lin(&a[1])?, 1),
-        Ex::Op("Vyrn.Ex.sub", a) => ex_lin(&a[0])?.plus(&ex_lin(&a[1])?, -1),
-        Ex::Op("Vyrn.Ex.neg", a) => scale(&ex_lin(&a[0])?, -1),
-        Ex::Op("Vyrn.Ex.mul", a) => match (&a[0], &a[1]) {
-            (Ex::Lit(v), b) => scale(&ex_lin(b)?, *v),
-            (a, Ex::Lit(v)) => scale(&ex_lin(a)?, *v),
-            _ => return None,
-        },
-        _ => return None,
-    })
+/// `Ex.poly`.
+fn ex_poly(e: &Ex) -> Option<Poly> {
+    let at = |i: usize, a: &[Ex]| ex_poly(&a[i]);
+    match e {
+        Ex::Var(x) => Some(Poly::var(*x, 1)),
+        Ex::Lit(v) => Some(Poly::constant(*v)),
+        Ex::Op("Vyrn.Ex.add", a) => Some(at(0, a)?.plus(&at(1, a)?, 1)),
+        Ex::Op("Vyrn.Ex.sub", a) => Some(at(0, a)?.plus(&at(1, a)?, -1)),
+        Ex::Op("Vyrn.Ex.neg", a) => Some(at(0, a)?.scale(-1)),
+        Ex::Op("Vyrn.Ex.mul", a) => at(0, a)?.mul(&at(1, a)?),
+        _ => None,
+    }
 }
 
 const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
 /// `range`: `l` within `Int64`.
-fn range(l: &Lin) -> F {
+fn range(l: &Poly) -> F {
     and(
-        F::Atom(l.plus(&constant(-MIN), 1), Ob::Fits),
-        F::Atom(scale(l, -1).plus(&constant(MAX), 1), Ob::Fits),
+        F::Atom(l.clone().shift(-MIN), Ob::Fits),
+        F::Atom(l.scale(-1).shift(MAX), Ob::Fits),
     )
 }
 
@@ -227,14 +198,14 @@ fn range(l: &Lin) -> F {
 fn fits(e: &Ex) -> F {
     match e {
         Ex::Var(_) => F::Tt,
-        Ex::Lit(v) => range(&constant(*v)),
+        Ex::Lit(v) => range(&Poly::constant(*v)),
         Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg"), a) => {
             let inner = match &a[..] {
                 [x] => fits(x),
                 [x, y] => and(fits(x), fits(y)),
                 _ => return ff(Ob::Fits),
             };
-            let own = match ex_lin(&Ex::Op(op, a.clone())) {
+            let own = match ex_poly(&Ex::Op(op, a.clone())) {
                 Some(l) => range(&l),
                 None => ff(Ob::Fits),
             };
@@ -246,13 +217,13 @@ fn fits(e: &Ex) -> F {
 
 /// `setF`.
 fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
-    if let Some(l) = ex_lin(e) {
+    if let Some(l) = ex_poly(e) {
         return Some(and(fits(e), q.subst(x, &l)?));
     }
     let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a) = e else {
         return None;
     };
-    let (la, lb) = (ex_lin(&a[0])?, ex_lin(&a[1])?);
+    let (la, lb) = (ex_poly(&a[0])?, ex_poly(&a[1])?);
     let (t, f) = match *op {
         "Vyrn.Ex.lt" => (lb.plus(&la, -1).shift(-1), la.plus(&lb, -1)),
         _ => (lb.plus(&la, -1), la.plus(&lb, -1).shift(-1)),
@@ -331,7 +302,7 @@ impl Vc {
             Stmt::Block(body) => self.wp_list(body, base, q)?,
             Stmt::Brk => (q.brk.clone(), Vec::new()),
             Stmt::Cont => (q.cont.clone(), Vec::new()),
-            Stmt::Ret(e) => (and(fits(e), q.ret.subst(self.r, &ex_lin(e)?)?), Vec::new()),
+            Stmt::Ret(e) => (and(fits(e), q.ret.subst(self.r, &ex_poly(e)?)?), Vec::new()),
             Stmt::Check(c, rule) => (
                 and(all(c, |_| Ob::Check(*rule)), q.next.clone()),
                 Vec::new(),
@@ -357,65 +328,140 @@ fn count(ss: &[Stmt]) -> usize {
 /// One goal: `0 <= goal` wherever `0 <= h` for each premise `h`.
 #[derive(Clone, Debug)]
 pub struct Goal {
-    pub hyps: Vec<Lin>,
-    pub goal: Lin,
+    pub hyps: Vec<Poly>,
+    pub goal: Poly,
     pub ob: Ob,
 }
 
-/// A certificate for `0 <= g` from `0 <= h` for each `h` of `hs`: a
-/// multiplier per premise, each at least 0, with `g - sum k * h` a constant
-/// at least 0, as `Vyrn.Cert.check` decides it.
-pub fn certificate(hs: &[Lin], g: &Lin) -> Option<Vec<i128>> {
-    let width = (hs.iter().map(|h| h.ts.len()))
-        .chain([g.ts.len()])
-        .max()
-        .unwrap_or(0);
-    let row = |l: &Lin, k: i128| -> Option<Row> {
-        let mut ts = vec![0; width];
-        for (t, v) in ts.iter_mut().zip(&l.ts) {
-            *t = v.checked_mul(k)?;
+/// A certificate of `Vyrn.PCert`: each use a multiplier and the premises,
+/// by number, whose product it scales.
+pub type PCert = Vec<(i128, Vec<usize>)>;
+
+/// What a tactic's certificate may read, weakest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    /// `omega`: a linear goal from the linear premises.
+    Linear,
+    /// `ring`: any goal from every premise, each monomial an atom.
+    Ring,
+    /// `bounds`: as `ring`, and from each product of two linear premises,
+    /// which bounds a product of bounded values.
+    Bounds,
+}
+
+impl Reach {
+    fn of(t: &ast::Tactic) -> Option<Reach> {
+        match t {
+            ast::Tactic::Omega => Some(Reach::Linear),
+            ast::Tactic::Ring => Some(Reach::Ring),
+            ast::Tactic::Bounds => Some(Reach::Bounds),
+            _ => None,
         }
-        Some(Row {
-            ts,
-            c: l.c.checked_mul(k)?,
-        })
-    };
-    let residual = |ks: &[i128]| -> Option<Lin> {
-        let mut r = g.clone();
-        for (k, h) in ks.iter().zip(hs) {
-            if *k != 0 {
-                r = r.plus(h, -k);
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Reach::Linear => "omega",
+            Reach::Ring => "ring",
+            Reach::Bounds => "bounds",
+        }
+    }
+
+    /// The word a failed proof's sentence gives the search.
+    fn kind(self) -> &'static str {
+        match self {
+            Reach::Linear => "linear",
+            Reach::Ring | Reach::Bounds => "polynomial",
+        }
+    }
+}
+
+/// A certificate for `0 <= g` from `0 <= h` for each `h` of `hs`, each use
+/// a premise or a product `reach` admits: `g - sum k * p` is a constant at
+/// least 0.
+pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
+    let linear = reach == Reach::Linear;
+    if linear && !g.linear() {
+        return None;
+    }
+    // A premise stated twice adds only rows to the elimination.
+    let first = |i: usize| !hs[..i].contains(&hs[i]);
+    let mut ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
+        .filter(|(i, h)| first(*i) && (!linear || h.linear()))
+        .map(|(i, h)| (vec![i], h.clone()))
+        .collect();
+    if reach == Reach::Bounds {
+        // A range's constant near 2^63 squared passes `i128`, and bounds
+        // nothing a smaller premise does not.
+        let small: Vec<usize> = (0..hs.len())
+            .filter(|&i| first(i) && hs[i].linear() && hs[i].c.abs() < 1 << 62)
+            .collect();
+        for (a, &i) in small.iter().enumerate() {
+            for &j in &small[a..] {
+                if let Some(p) = hs[i].mul(&hs[j]).filter(|p| !p.linear()) {
+                    ps.push((vec![i, j], p));
+                }
             }
         }
-        Some(r)
+    }
+    combine(&ps, g)
+}
+
+/// Multipliers at least 0 for the products `ps`, each the premises it
+/// names and its polynomial, with `g - sum k * p` a constant at least 0.
+fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
+    let cols: Vec<&Vec<usize>> = (ps.iter().flat_map(|p| p.1.ts.keys()))
+        .chain(g.ts.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let row = |p: &Poly, k: i128| -> Option<Row> {
+        let ts = (cols.iter())
+            .map(|m| p.ts.get(*m).copied().unwrap_or(0).checked_mul(k))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Row {
+            ts,
+            c: p.c.checked_mul(k)?,
+        })
     };
-    let closes =
-        |ks: &[i128]| residual(ks).is_some_and(|r| r.ts.iter().all(|t| *t == 0) && r.c >= 0);
-    let none = vec![0; hs.len()];
+    let closes = |ks: &[i128]| {
+        let r = (ks.iter().zip(ps)).fold(g.clone(), |r, (k, p)| match *k {
+            0 => r,
+            k => r.plus(&p.1, -k),
+        });
+        r.ts.is_empty() && r.c >= 0
+    };
+    let found = |ks: Vec<i128>| -> PCert {
+        (ks.into_iter().zip(ps))
+            .filter(|(k, _)| *k > 0)
+            .map(|(k, p)| (k, p.0.clone()))
+            .collect()
+    };
+    let none = vec![0; ps.len()];
     if closes(&none) {
-        return Some(none);
+        return Some(found(none));
     }
     // The ranges' constants near 2^63 swamp an elimination that needs
     // none of them, so it tries the premises without them first.
-    let small = |h: &Lin| h.c.abs() < 1 << 62;
-    let search = |keep: &dyn Fn(&Lin) -> bool| -> Option<Vec<i128>> {
-        let used: Vec<usize> = (0..hs.len()).filter(|&i| keep(&hs[i])).collect();
-        let mut rows = (used.iter().map(|&i| row(&hs[i], 1))).collect::<Option<Vec<_>>>()?;
+    let small = |h: &Poly| h.c.abs() < 1 << 62;
+    let search = |keep: &dyn Fn(&Poly) -> bool| -> Option<Vec<i128>> {
+        let used: Vec<usize> = (0..ps.len()).filter(|&i| keep(&ps[i].1)).collect();
+        let mut rows = (used.iter().map(|&i| row(&ps[i].1, 1))).collect::<Option<Vec<_>>>()?;
         let mut negated = row(g, -1)?;
         negated.c = negated.c.checked_sub(1)?;
         rows.push(negated);
-        let why = omega::refute(&rows)?;
+        let why = omega::refute_fewest(&rows)?;
         let mu = *why.last()?;
         if mu <= 0 || why.iter().any(|k| k % mu != 0) {
             return None;
         }
-        let mut ks = vec![0; hs.len()];
+        let mut ks = vec![0; ps.len()];
         for (&i, k) in used.iter().zip(&why) {
             ks[i] = k / mu;
         }
         closes(&ks).then_some(ks)
     };
-    search(&small).or_else(|| search(&|_| true))
+    search(&small).or_else(|| search(&|_| true)).map(found)
 }
 
 /// Whether the logic kernel accepts the proof [`prove`] finds for `body`.
@@ -454,7 +500,7 @@ pub type Proved = Result<(), Goal>;
 /// the toy fragment or the kernel refuses the proof.
 pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
     let ss = model::prog(body).ok()?;
-    let close = |g: &Goal, _: &str| certificate(&g.hyps, &g.goal).ok_or(());
+    let close = |g: &Goal, _: &str| certificate(&g.hyps, &g.goal, Reach::Linear).ok_or(());
     match prove_by(lg, body, ss, &close)? {
         Ok(()) => Some(Ok(())),
         Err((g, ())) => Some(Err(g)),
@@ -466,11 +512,11 @@ fn prove_by<E>(
     lg: &mut Logic,
     body: &Body,
     ss: Vec<Stmt>,
-    close: &dyn Fn(&Goal, &str) -> Result<Vec<i128>, E>,
+    close: &dyn Fn(&Goal, &str) -> Result<PCert, E>,
 ) -> Option<Result<(), (Goal, E)>> {
     let pre = precondition(body)?;
     let r = body.names.len();
-    let mut cands: Vec<Vec<Lin>> = Vec::new();
+    let mut cands: Vec<Vec<Poly>> = Vec::new();
     candidates(&ss, &pre, &mut Vec::new(), &mut cands);
     let (goals, ss) = loop {
         let mut annotated = ss.clone();
@@ -486,8 +532,10 @@ fn prove_by<E>(
                 n, cand: Some(j), ..
             } = g.ob
             {
-                if certificate(&g.hyps, &g.goal).is_none() && !cands[n][j].ts.is_empty() {
-                    cands[n][j] = constant(0);
+                if certificate(&g.hyps, &g.goal, Reach::Ring).is_none()
+                    && !cands[n][j].ts.is_empty()
+                {
+                    cands[n][j] = Poly::constant(0);
                     dropped = true;
                 }
             }
@@ -506,25 +554,10 @@ fn prove_by<E>(
     }
     lg.scoped(|lg| {
         let p = model::term(lg, &ss);
-        let pre_t = lg.lins(&pre);
+        let pre_t = lg.polys(&pre);
         let post = lg.k("Vyrn.F.tt", 0);
-        let int = lg.k("Int", 0);
-        let lin = lg.k("Vyrn.Lin", 0);
-        let pair = lg.app("Prod", 2, &[int, lin]);
-        let certs: Vec<_> = (goals.iter().zip(&certs))
-            .map(|(g, ks)| {
-                let uses: Vec<_> = (ks.iter().zip(&g.hyps))
-                    .filter(|(k, _)| **k > 0)
-                    .map(|(k, h)| {
-                        let (k, h) = (lg.int(*k), lg.lin(h));
-                        lg.app("Prod.mk", 2, &[int, lin, k, h])
-                    })
-                    .collect();
-                let uses = lg.list(pair, &uses);
-                lg.app("Vyrn.Cert.sum", 0, &[uses])
-            })
-            .collect();
-        let cert = lg.k("Vyrn.Cert", 0);
+        let certs: Vec<_> = certs.iter().map(|uses| lg.pcert(uses)).collect();
+        let cert = lg.k("Vyrn.PCert", 0);
         let certs = lg.list(cert, &certs);
         let rn = lg.nat(r as u64);
         let yes = lg.refl_true();
@@ -557,9 +590,14 @@ fn lines(ss: &[Stmt]) -> Vec<Option<usize>> {
     out
 }
 
-/// Proves `body` as [`prove`] does, each goal closed by the tactics of the
-/// `case` its name names and the rest by `omega`, and the logic kernel
-/// checking the whole. `Err` holds why it is not proved, for the refusal.
+/// The tactics of a goal no case names. `bounds` reads every certificate
+/// `omega` reads, so `omega` runs first only because it is faster.
+const DEFAULT: &[ast::Tactic] = &[ast::Tactic::Omega, ast::Tactic::Bounds];
+
+/// Proves `body` as [`prove`] does, each goal closed by the first of the
+/// tactics of the `case` its name names that closes it, the rest by
+/// [`DEFAULT`], and the logic kernel checking the whole. `Err` holds why it
+/// is not proved, for the refusal.
 pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
     let ss = model::prog(body).map_err(|why| format!("`vcgen` reads no body with {why}"))?;
     let named = |n: &str| (cases.iter()).find(|c| c.name == n);
@@ -590,18 +628,27 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
                 .join(", ")
         ));
     }
-    let close = |g: &Goal, name: &str| -> Result<Vec<i128>, String> {
-        let tactics = named(name).map_or(&[ast::Tactic::Omega][..], |c| &c.tactics[..]);
-        for t in tactics {
-            if *t != ast::Tactic::Omega {
-                return Err(format!(
-                    "`{name}` is a linear goal, which only `omega` closes"
-                ));
-            }
-        }
-        certificate(&g.hyps, &g.goal).ok_or_else(|| {
+    let close = |g: &Goal, name: &str| -> Result<PCert, String> {
+        let tactics = (named(name).map(|c| &c.tactics[..]))
+            .filter(|t| !t.is_empty())
+            .unwrap_or(DEFAULT);
+        let reaches = (tactics.iter().map(Reach::of))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                format!(
+                    "`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close"
+                )
+            })?;
+        let reach = reaches.iter().copied().max().unwrap_or(Reach::Linear);
+        let tried = reaches
+            .iter()
+            .find_map(|r| certificate(&g.hyps, &g.goal, *r));
+        tried.ok_or_else(|| {
+            let words: Vec<&str> = reaches.iter().map(|r| r.word()).collect();
             format!(
-                "`omega` finds no linear proof of `{name}`, at the goal `{}`",
+                "`{}` finds no {} proof of `{name}`, at the goal `{}`",
+                words.join("; "),
+                reach.kind(),
                 said(g, body)
             )
         })
@@ -617,24 +664,24 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
 /// `g` in Vyrn: its premises, then `|-` and its conclusion, each `l >= 0`
 /// over the body's names.
 fn said(g: &Goal, body: &Body) -> String {
-    let lin = |l: &Lin| {
+    let name = |x: usize| match body.names.get(x) {
+        Some(_) => (body.spoken(vyrn_frontend::core::Name(x as u32))).into_owned(),
+        None => "value".to_string(),
+    };
+    let lin = |l: &Poly| {
         let mut out = String::new();
-        for (x, k) in l.ts.iter().enumerate().filter(|(_, k)| **k != 0) {
-            let name = match body.names.get(x) {
-                Some(_) => body
-                    .spoken(vyrn_frontend::core::Name(x as u32))
-                    .into_owned(),
-                None => "value".to_string(),
-            };
+        for (m, k) in &l.ts {
             let sign = match (out.is_empty(), *k < 0) {
                 (true, true) => "-",
                 (true, false) => "",
                 (false, true) => " - ",
                 (false, false) => " + ",
             };
+            let m: Vec<String> = m.iter().map(|x| name(*x)).collect();
+            let m = m.join(" * ");
             match k.abs() {
-                1 => out += &format!("{sign}{name}"),
-                a => out += &format!("{sign}{a} * {name}"),
+                1 => out += &format!("{sign}{m}"),
+                a => out += &format!("{sign}{a} * {m}"),
             }
         }
         match (out.is_empty(), l.c) {
@@ -650,7 +697,7 @@ fn said(g: &Goal, body: &Body) -> String {
 
 /// The goals of `ss` from `pre`, in `Vyrn.goalsAll`'s order; `None` where a
 /// statement is outside what `Vyrn.wp` covers.
-fn goals(vc: &Vc, ss: &[Stmt], pre: &[Lin]) -> Option<Vec<Goal>> {
+fn goals(vc: &Vc, ss: &[Stmt], pre: &[Poly]) -> Option<Vec<Goal>> {
     let q = Post {
         next: ff(Ob::Never),
         brk: ff(Ob::Never),
@@ -666,12 +713,12 @@ fn goals(vc: &Vc, ss: &[Stmt], pre: &[Lin]) -> Option<Vec<Goal>> {
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
-fn precondition(body: &Body) -> Option<Vec<Lin>> {
+fn precondition(body: &Body) -> Option<Vec<Poly>> {
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
     let lins = (body.assumes.iter().chain(promised))
-        .map(model::atom_lins)
+        .map(model::atom_polys)
         .collect::<Option<Vec<_>>>()?;
     Some(lins.concat())
 }
@@ -680,19 +727,19 @@ fn precondition(body: &Body) -> Option<Vec<Lin>> {
 /// each literal store before the loop in its list gives a local.
 fn candidates(
     ss: &[Stmt],
-    pre: &[Lin],
+    pre: &[Poly],
     before: &mut Vec<(usize, i128)>,
-    cands: &mut Vec<Vec<Lin>>,
+    cands: &mut Vec<Vec<Poly>>,
 ) {
     for s in ss {
         match s {
             Stmt::Set(x, Ex::Lit(c)) => before.push((*x, *c)),
             Stmt::Set(x, _) => before.retain(|(y, _)| y != x),
             Stmt::Loop { body, .. } => {
-                let mut c: Vec<Lin> = pre.to_vec();
+                let mut c: Vec<Poly> = pre.to_vec();
                 for (x, v) in before.iter() {
-                    c.push(Lin::var(*x, 1).shift(-v));
-                    c.push(Lin::var(*x, -1).shift(*v));
+                    c.push(Poly::var(*x, 1).shift(-v));
+                    c.push(Poly::var(*x, -1).shift(*v));
                 }
                 cands.push(c);
                 candidates(body, pre, &mut Vec::new(), cands);
@@ -729,7 +776,7 @@ fn writes(ss: &[Stmt]) -> Vec<usize> {
 }
 
 /// Appends each loop's live candidates to its invariant.
-fn annotate(ss: &mut [Stmt], cands: &[Vec<Lin>], n: &mut usize) {
+fn annotate(ss: &mut [Stmt], cands: &[Vec<Poly>], n: &mut usize) {
     for s in ss {
         match s {
             Stmt::Loop { inv, body, .. } => {
@@ -749,7 +796,7 @@ fn annotate(ss: &mut [Stmt], cands: &[Vec<Lin>], n: &mut usize) {
 
 /// For each loop of the unannotated `ss`, the origin of each entry of its
 /// annotated invariant.
-fn tags_of(ss: &[Stmt], cands: &[Vec<Lin>]) -> Vec<Vec<Option<usize>>> {
+fn tags_of(ss: &[Stmt], cands: &[Vec<Poly>]) -> Vec<Vec<Option<usize>>> {
     let mut own = Vec::new();
     fn walk(ss: &[Stmt], own: &mut Vec<usize>) {
         for s in ss {
@@ -813,13 +860,8 @@ fn eval(e: &Ex, env: &[i64]) -> i64 {
     }
 }
 
-fn holds(ls: &[Lin], env: &[i64]) -> bool {
-    ls.iter().all(|l| {
-        let dot: i128 = (l.ts.iter().enumerate())
-            .map(|(i, k)| k * i128::from(env[i]))
-            .sum();
-        l.c + dot >= 0
-    })
+fn holds(ls: &[Poly], env: &[i64]) -> bool {
+    ls.iter().all(|l| l.eval(env).is_some_and(|v| v >= 0))
 }
 
 /// The run of `ss` from `env` with `fuel` turns, as `Vyrn.Stmt.run` takes
@@ -940,13 +982,15 @@ fn failed(ss: &[vyrn_frontend::core::St]) -> Option<usize> {
 
 /// The sampled values of local `x`: small ones, and each bound a premise of
 /// `pre` that reads `x` alone states, with its neighbours.
-fn values(x: usize, pre: &[Lin]) -> Vec<i64> {
+fn values(x: usize, pre: &[Poly]) -> Vec<i64> {
     let mut out = vec![0, 1, 2, 3, -1, 10];
     for l in pre {
-        let alone = (l.ts.iter().enumerate()).all(|(i, k)| i == x || *k == 0);
-        let Some(&k) = l.ts.get(x).filter(|k| **k != 0 && alone) else {
+        let Some((m, &k)) = l.ts.iter().next().filter(|_| l.ts.len() == 1) else {
             continue;
         };
+        if m[..] != [x] {
+            continue;
+        }
         let edge = -l.c / k;
         for v in [edge - 1, edge, edge + 1] {
             if let Ok(v) = i64::try_from(v) {
@@ -966,11 +1010,11 @@ fn values(x: usize, pre: &[Lin]) -> Vec<i64> {
 
 /// Whether the logic kernel accepts `Vyrn.Toy.refute` for the run of `ss`
 /// from `args`.
-fn confirm(ss: &[Stmt], pre: &[Lin], r: usize, args: &[(usize, i64)]) -> bool {
+fn confirm(ss: &[Stmt], pre: &[Poly], r: usize, args: &[(usize, i64)]) -> bool {
     with_logic(|lg| {
         lg.scoped(|lg| {
             let p = model::term(lg, ss);
-            let pre = lg.lins(pre);
+            let pre = lg.polys(pre);
             let post = lg.k("Vyrn.F.tt", 0);
             let s = lg.state(args);
             let f = lg.nat(FUEL);
@@ -998,8 +1042,8 @@ fn confirm(ss: &[Stmt], pre: &[Lin], r: usize, args: &[(usize, i64)]) -> bool {
 mod tests {
     use super::*;
 
-    fn lin(c: i128, ts: &[i128]) -> Lin {
-        Lin { c, ts: ts.to_vec() }
+    fn lin(c: i128, ts: &[i128]) -> Poly {
+        (ts.iter().enumerate()).fold(Poly::constant(c), |p, (x, k)| p.plus(&Poly::var(x, *k), 1))
     }
 
     #[test]
@@ -1017,7 +1061,43 @@ mod tests {
             lin(0, &[0, -1, 2]),
         ];
         let g = lin(MAX - 1, &[0, 0, -1, 0, 0]);
-        let ks = certificate(&hs, &g).expect("a certificate");
-        assert_eq!(ks[0], 1);
+        let ks = certificate(&hs, &g, Reach::Linear).expect("a certificate");
+        assert_eq!(ks[0], (1, vec![0]));
+    }
+
+    /// `s == i * i` gives `s + 2 * i + 1 == (i + 1) * (i + 1)` by normal
+    /// form, which `ring` reads and `omega` does not.
+    #[test]
+    fn ring_closes_a_square_from_its_premise_and_omega_does_not() {
+        let (s, i) = (Poly::var(0, 1), Poly::var(1, 1));
+        let sq = i.mul(&i).expect("small");
+        let next = i.clone().shift(1);
+        let g = s
+            .plus(&i, 2)
+            .shift(1)
+            .plus(&next.mul(&next).expect("small"), -1);
+        let hs = [s.plus(&sq, -1), sq.plus(&s, -1)];
+        assert_eq!(certificate(&hs, &g, Reach::Ring), Some(vec![(1, vec![0])]));
+        assert_eq!(certificate(&hs, &g, Reach::Linear), None);
+    }
+
+    #[test]
+    fn bounds_keeps_a_sum_of_odd_numbers_within_int64() {
+        let (s, i, n) = (Poly::var(0, 1), Poly::var(1, 1), Poly::var(2, 1));
+        let sq = i.mul(&i).expect("small");
+        let max = Poly::constant(i64::MAX.into());
+        let hs = [
+            n.plus(&i, -1).shift(-1),
+            i.clone(),
+            s.clone(),
+            n.scale(-1).shift(999),
+            n.clone(),
+            sq.plus(&s, -1),
+            s.plus(&sq, -1),
+            n.plus(&i, -1),
+            i.clone(),
+        ];
+        let g = max.plus(&s, -1).plus(&i, -2);
+        assert!(certificate(&hs, &g, Reach::Bounds).is_some());
     }
 }

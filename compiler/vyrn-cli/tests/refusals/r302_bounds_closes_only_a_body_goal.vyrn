@@ -1,0 +1,14 @@
+// bounds closes the goals of a body's proof block; a theorem has none.
+import { Nat } from "std/logic"
+
+fn double(n: Nat) -> Nat {
+    return n + n
+}
+
+theorem twice() where double(2) == 4 {
+    bounds
+}
+
+fn main() -> Int64 {
+    return 0
+}

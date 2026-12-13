@@ -308,7 +308,12 @@ fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
                     arms.iter().for_each(|a| tactics(&a.tactics, out))
                 }
                 Tactic::Induction(_, arms) => arms.iter().for_each(|a| tactics(&a.tactics, out)),
-                Tactic::Intro(_) | Tactic::Ring | Tactic::Rfl | Tactic::Omega | Tactic::Decide => {}
+                Tactic::Intro(_)
+                | Tactic::Ring
+                | Tactic::Bounds
+                | Tactic::Rfl
+                | Tactic::Omega
+                | Tactic::Decide => {}
             }
         }
     }

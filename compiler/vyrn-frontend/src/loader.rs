@@ -1383,8 +1383,7 @@ runtime_calls! {
     free = "free" (I32) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
     // answer and the two interned messages are its last three arguments.
-    /// Allocate a `String` buffer: its `{ len, cap }` header, `cap` bytes, and the NUL.
-    /// Returns the address of the bytes, an ordinary NUL-terminated pointer.
+    /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
     str_new = "strNew" (I32, I32) -> (I32);
     concat = "strConcat" (I32, I32) -> (I32);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
@@ -1402,7 +1401,7 @@ runtime_calls! {
     str_i64 = "strI64" (I32) -> (I64);
     /// Called only from `std/runtime`; the row reserves its index.
     utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32);
-    /// `=~`: walk a complete DFA over a NUL-terminated string. One helper serves every
+    /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
     regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
     // The maps: one body over the three key layouts. `kind` and `klen` lead (see

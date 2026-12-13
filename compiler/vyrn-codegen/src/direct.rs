@@ -43,8 +43,8 @@ use vyrn_frontend::types as ftypes;
 use vyrn_frontend::types::INT32;
 use vyrn_lower::core::Spec;
 
-use vyrn_frontend::prelude::layouts::{array, map, small_array, string};
-use vyrn_frontend::prelude::{self, LayoutPart};
+use vyrn_frontend::prelude;
+use vyrn_frontend::prelude::layouts::{array, map, small_array};
 
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Instruction, MemArg, Module, ValType, MEMORY_COPY, SITE,
@@ -1639,9 +1639,14 @@ impl Log {
         self.hole(Const::Data(bytes, align, 0))
     }
 
-    /// The address of a string literal's bytes, as [`Rt::intern`] places it.
+    /// The address of a string literal's block, as [`Rt::intern`] places it.
     fn intern(&mut self, s: &str) -> Hole {
-        self.hole(Const::Data(literal(s), 4, LIT))
+        self.hole(Const::Data(literal(s), 8, LIT))
+    }
+
+    /// The address of a string literal's first byte, for a write that takes bytes and a length.
+    fn intern_bytes(&mut self, s: &str) -> Hole {
+        self.hole(Const::Data(literal(s), 8, LIT + arr_data_at()))
     }
 
     /// The address of `size` zero bytes of its own.
@@ -2566,9 +2571,7 @@ enum Rel {
     /// A `Stream<T>`: its buffer, or its cursor slot if it is a producer. Releasing a producer
     /// calls its step, which is dispatched by element type.
     Stream(Type),
-    /// A `String` - the place holds the buffer pointer itself.
-    Str,
-    /// An `Array` whose elements own nothing: the place holds the block it frees.
+    /// An `Array` whose elements own nothing, or a `String`: the place holds the block it frees.
     Word,
     /// An aggregate owning heap buffers at these byte offsets: an `Array`'s data,
     /// a `Map`'s keys and values, a `SmallArray`'s `data` (null while inline,
@@ -4138,22 +4141,7 @@ impl<'p> Fn_<'_, 'p> {
                 let elem = elem.clone();
                 self.stream_release(m, b, p, &elem, line)
             }
-            Rel::Str => {
-                // A `String` is a scalar, so a `Place::Local` holds the pointer, not an
-                // aggregate's address. The block base is the pointer less its header; `free`
-                // refuses a literal by its block header's class 0 ([`literal`]).
-                match p {
-                    Place::Local(l) => b.ins(&Instruction::LocalGet(l)),
-                    _ => {
-                        p.addr(b, 0)
-                            .ok_or_else(|| defect("a String with no place", line))?;
-                        b.ins(&Instruction::I32Load(word()))
-                    }
-                };
-                str_hdr(b);
-                b.ins(&Instruction::Call(self.cx.rt.free));
-                Ok(())
-            }
+            // `free` refuses a literal by its block header's class 0 ([`literal`]).
             Rel::Word => {
                 match p {
                     Place::Local(l) => b.ins(&Instruction::LocalGet(l)),
@@ -4385,8 +4373,7 @@ impl<'p> Fn_<'_, 'p> {
         };
         Ok(match self.cx.world.ownership.proto.release_kind(&t) {
             Some(DropKind::Release(f, _)) => Some(Rel::Call(f, t.clone())),
-            Some(DropKind::FreeStr) => Some(Rel::Str),
-            Some(DropKind::FreeArr) => Some(Rel::Word),
+            Some(DropKind::FreeStr | DropKind::FreeArr) => Some(Rel::Word),
             Some(DropKind::FreeMap) => Some(bufs(&[map::KEYS, map::VALS, map::IDX])?),
             // `data` is null until the array spills, and `free` refuses null.
             Some(DropKind::FreeSmallArr) => Some(bufs(&[small_array::DATA])?),
@@ -4528,7 +4515,6 @@ impl<'p> Fn_<'_, 'p> {
             Type::Str => {
                 b.ins(&Instruction::LocalGet(a))
                     .ins(&Instruction::I32Load(word()));
-                str_hdr(b);
                 b.ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
@@ -4714,7 +4700,6 @@ impl<'p> Fn_<'_, 'p> {
         match w {
             Word::Ext(ValType::I32) if matches!(*self.cx.resolved(pty), Type::Str) => {
                 load_wrapped(b, a, off);
-                str_hdr(b);
                 b.ins(&Instruction::Call(self.cx.rt.free));
                 Ok(())
             }
@@ -5024,7 +5009,6 @@ impl<'p> Fn_<'_, 'p> {
         let len = |b: &mut Frame| {
             b.ins(&Instruction::LocalGet(s));
             str_len(b);
-            b.ins(&Instruction::I64ExtendI32U);
         };
         if args.len() == 1 {
             b.ins(&Instruction::I64Const(0));
@@ -5204,8 +5188,8 @@ impl<'p> Fn_<'_, 'p> {
     ///
     /// If the word is 0, the first append copies out of the buffer and abandons it. A general
     /// store resets the word, so an owned buffer would leak. Where `owned_here`, the word and the
-    /// old pointer are saved first, and the old buffer is freed afterwards if the word was 0 and
-    /// its `cap` is not `u32::MAX` (an interned literal).
+    /// old pointer are saved first, and the old buffer is freed afterwards if the word was 0;
+    /// `free` refuses an interned literal by its class word.
     ///
     /// The helper returns the pointer to store, because a wasm local has no address. A global's
     /// fixed address is pushed before the call so the result lands on top of it.
@@ -5273,16 +5257,8 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalGet(f0))
                 .ins(&Instruction::I32Eqz)
                 .ins(&Instruction::If(BlockType::Empty))
-                .ins(&Instruction::LocalGet(op));
-            str_hdr(b);
-            b.ins(&Instruction::I32Load(str_word(string::CAP)))
-                .ins(&Instruction::I32Const(-1))
-                .ins(&Instruction::I32Ne)
-                .ins(&Instruction::If(BlockType::Empty))
-                .ins(&Instruction::LocalGet(op));
-            str_hdr(b);
-            b.ins(&Instruction::Call(self.cx.rt.free))
-                .ins(&Instruction::End)
+                .ins(&Instruction::LocalGet(op))
+                .ins(&Instruction::Call(self.cx.rt.free))
                 .ins(&Instruction::End);
         }
         Ok(())
@@ -5653,7 +5629,7 @@ impl<'p> Fn_<'_, 'p> {
         for w in words.clone() {
             b.ins(&Instruction::LocalGet(base))
                 .ins(&Instruction::I32Load(w));
-            str_len(b);
+            str_len32(b);
             b.ins(&Instruction::I32Add);
         }
         b.ins(&Instruction::LocalTee(n))
@@ -5661,15 +5637,17 @@ impl<'p> Fn_<'_, 'p> {
         self.arena_route(b, true);
         b.ins(&Instruction::Call(self.cx.rt.str_new));
         self.arena_route(b, false);
-        b.ins(&Instruction::LocalTee(d))
-            .ins(&Instruction::LocalSet(to));
+        b.ins(&Instruction::LocalTee(d));
+        str_bytes(b);
+        b.ins(&Instruction::LocalSet(to));
         for w in words {
             b.ins(&Instruction::LocalGet(to))
                 .ins(&Instruction::LocalGet(base))
                 .ins(&Instruction::I32Load(w))
-                .ins(&Instruction::LocalTee(p))
-                .ins(&Instruction::LocalGet(p));
-            str_len(b);
+                .ins(&Instruction::LocalTee(p));
+            str_bytes(b);
+            b.ins(&Instruction::LocalGet(p));
+            str_len32(b);
             b.ins(&Instruction::LocalTee(n))
                 .ins(&MEMORY_COPY)
                 .ins(&Instruction::LocalGet(to))
@@ -6196,8 +6174,9 @@ impl<'p> Fn_<'_, 'p> {
             .ins(&Instruction::LocalTee(len))
             .ins(&Instruction::LocalGet(len))
             .ins(&Instruction::Call(self.cx.rt.str_new))
-            .ins(&Instruction::LocalTee(buf))
-            .ins(&Instruction::Call(g.fetch))
+            .ins(&Instruction::LocalTee(buf));
+        str_bytes(b);
+        b.ins(&Instruction::Call(g.fetch))
             .ins(&Instruction::LocalGet(buf));
     }
 
@@ -6249,10 +6228,10 @@ impl<'p> Fn_<'_, 'p> {
                 // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);
-                b.ins(&Instruction::LocalTee(s))
-                    .ins(&Instruction::LocalGet(s));
+                b.ins(&Instruction::LocalTee(s));
+                str_bytes(b);
+                b.ins(&Instruction::LocalGet(s));
                 str_len(b);
-                b.ins(&Instruction::I64ExtendI32U);
             }
         }
         b.ins(&Instruction::Call(index));
@@ -6282,7 +6261,6 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalTee(s));
                 b.ins(&Instruction::Call(self.cx.rt.print_str));
                 b.ins(&Instruction::LocalGet(s));
-                str_hdr(b);
                 b.ins(&Instruction::Call(self.cx.rt.free));
             }
             Type::Str => {
@@ -6381,9 +6359,9 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         let prefix = format!("[{}] ", level.trim_start_matches('@').to_uppercase());
-        let (at, plen) = (m.intern(&prefix), prefix.len() as i32);
-        let colon = m.intern(": ");
-        let nl = m.intern("\n");
+        let (at, plen) = (m.intern_bytes(&prefix), prefix.len() as i32);
+        let colon = m.intern_bytes(": ");
+        let nl = m.intern_bytes("\n");
         let (name, msg) = (
             self.scratch(b, ValType::I32, 7),
             self.scratch(b, ValType::I32, 8),
@@ -6417,9 +6395,10 @@ impl<'p> Fn_<'_, 'p> {
         konst(b, at, plen);
         let string = |b: &mut Frame, l: u32| {
             fd(b);
-            b.ins(&Instruction::LocalGet(l))
-                .ins(&Instruction::LocalGet(l));
-            str_len(b);
+            b.ins(&Instruction::LocalGet(l));
+            str_bytes(b);
+            b.ins(&Instruction::LocalGet(l));
+            str_len32(b);
             b.ins(&Instruction::Call(write_all)).ins(&Instruction::Drop);
         };
         string(b, name);
@@ -6846,7 +6825,6 @@ impl<'p> Fn_<'_, 'p> {
         match (field, self.cx.resolve(base)) {
             (prelude::BYTE_LENGTH, Type::Str) => {
                 str_len(b);
-                b.ins(&Instruction::I64ExtendI32U);
             }
             ("length", Type::App(Head::Intrinsic(Intrinsic::Array), _)) => {
                 b.ins(&Instruction::I64Load(at(arr_len())));
@@ -7502,11 +7480,10 @@ impl<'p> Fn_<'_, 'p> {
             Type::Str => {
                 b.ins(&Instruction::LocalGet(addr));
                 str_len(b);
-                b.ins(&Instruction::I64ExtendI32U);
                 b.ins(&Instruction::LocalSet(len));
                 Walk {
                     data: addr,
-                    skip: 0,
+                    skip: arr_data_at(),
                     len,
                     stride: 1,
                     elem: Type::Int,
@@ -7569,7 +7546,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let write_all = self.cx.rt.write_all;
         let tail = at.map_or_else(|| "\n".to_string(), |at| format!(" ({at})\n"));
-        let (pre, nl) = (m.intern("error: "), m.intern(&tail));
+        let (pre, nl) = (m.intern_bytes("error: "), m.intern(&tail));
         let slot = self.scratch(b, ValType::I32, 7);
         msg(self, m, b)?;
         b.ins(&Instruction::LocalSet(slot));
@@ -7580,8 +7557,9 @@ impl<'p> Fn_<'_, 'p> {
             .ins(&Instruction::Drop);
         b.ins(&Instruction::I32Const(2))
             .ins(&Instruction::LocalGet(slot));
+        str_bytes(b);
         b.ins(&Instruction::LocalGet(slot));
-        str_len(b);
+        str_len32(b);
         b.ins(&Instruction::Call(write_all)).ins(&Instruction::Drop);
         b.hole(nl.0).ins(&Instruction::Call(self.cx.rt.trap));
         Ok(())
@@ -8756,16 +8734,17 @@ impl<'p> Fn_<'_, 'p> {
         );
         b.ins(&Instruction::LocalSet(s));
         b.ins(&Instruction::LocalGet(s));
-        str_len(b);
+        str_len32(b);
         b.ins(&Instruction::LocalSet(n));
         b.ins(&Instruction::LocalGet(n));
         b.ins(&Instruction::LocalGet(n));
         self.arena_route(b, true);
         b.ins(&Instruction::Call(self.cx.rt.str_new));
         self.arena_route(b, false);
-        b.ins(&Instruction::LocalSet(d));
-        b.ins(&Instruction::LocalGet(d));
+        b.ins(&Instruction::LocalTee(d));
+        str_bytes(b);
         b.ins(&Instruction::LocalGet(s));
+        str_bytes(b);
         b.ins(&Instruction::LocalGet(n));
         b.ins(&MEMORY_COPY);
         b.ins(&Instruction::LocalGet(d));
@@ -10012,7 +9991,6 @@ impl<'p> Fn_<'_, 'p> {
         // to the region (`std/runtime`'s ownership test). Int64 keys own nothing.
         if mk == MapKey::Str {
             b.ins(&Instruction::LocalGet(k));
-            str_hdr(b);
             b.ins(&Instruction::Call(self.cx.rt.free));
         }
         self.depth -= 1;
@@ -11136,48 +11114,29 @@ impl std::ops::Deref for Rt {
 }
 
 impl Rt {
-    /// Interns a string literal in the data segment, 4-aligned, and returns the address of its
-    /// bytes, so a literal is an ordinary `String`.
+    /// Interns a string literal in the data segment and returns the address of its block, so a
+    /// literal is an ordinary `String`.
     fn intern(&self, m: &mut Module, s: &str) -> u32 {
-        m.data(&literal(s), 4) + LIT
+        m.data(&literal(s), 8) + LIT
     }
 }
 
 /// A string literal as the data segment holds it: an allocator class word of 0, which `free`
-/// refuses as it refuses an arena block, then the String header, the bytes, and the NUL.
-/// An all-ones `cap` marks it static. A run-time empty `String` has `cap` 0, so 0 cannot be the
-/// mark.
+/// refuses as it refuses an arena block, then an `Array<UInt8>` block with `cap == len`, so an
+/// append copies it before it writes a byte.
 fn literal(s: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(LIT as usize + s.len() + 1);
-    bytes.resize(LIT as usize, 0);
-    for (field, v) in [(string::LEN, s.len() as u32), (string::CAP, u32::MAX)] {
-        let at = (LIT - SHDR) as usize + 4 * field;
-        bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    let mut bytes = vec![0; (LIT + arr_data_at()) as usize];
+    for field in [arr_len(), arr_cap()] {
+        let at = (LIT + field) as usize;
+        bytes[at..at + 8].copy_from_slice(&(s.len() as u64).to_le_bytes());
     }
     bytes.extend_from_slice(s.as_bytes());
-    bytes.push(0);
     bytes
 }
 
-/// Offset of a literal's first byte from its data-segment entry: the class word
-/// `std/runtime`'s `free` reads at `p - 4`, then [`SHDR`].
-const LIT: u32 = 4 + SHDR;
-
-/// Size of the header in front of every `String`'s bytes: `std/strings` declares its fields,
-/// each a 4-byte word.
-const SHDR: u32 = {
-    let mut i = 0;
-    while i < string::PARTS.len() {
-        assert!(matches!(string::PARTS[i], LayoutPart::U32));
-        i += 1;
-    }
-    4 * string::PARTS.len() as u32
-};
-
-/// The word of a String's header that holds `field`, from the header's address.
-fn str_word(field: usize) -> MemArg {
-    word_at(4 * field as u32)
-}
+/// Offset of a literal's block from its data-segment entry: the class word `std/runtime`'s
+/// `free` reads at `p - 4`, after four bytes that keep the block 8-aligned.
+const LIT: u32 = 8;
 
 /// How many `region` scopes may be open at once; the language owns the number.
 use vyrn_frontend::trap::REGION_MAX;
@@ -11188,17 +11147,21 @@ use vyrn_frontend::trap::REGION_MAX;
 /// allocation to the open region's arena. See [`Fn_::arena_route`] and `std/runtime.vyrn`.
 const ARENA_ON: u32 = 476;
 
-/// Replace a `String` pointer on the stack with the address of its header, which
-/// [`str_word`] reads.
-fn str_hdr(b: &mut Frame) {
-    b.ins(&Instruction::I32Const(SHDR as i32));
-    b.ins(&Instruction::I32Sub);
+/// Replace a `String` on the stack with its byte length, an `i64`.
+fn str_len(b: &mut Frame) {
+    b.ins(&Instruction::I64Load(at(arr_len())));
 }
 
-/// Replace a `String` pointer on the stack with its byte length.
-fn str_len(b: &mut Frame) {
-    str_hdr(b);
-    b.ins(&Instruction::I32Load(str_word(string::LEN)));
+/// Replace a `String` on the stack with its byte length, an `i32` offset into a wasm32 memory.
+fn str_len32(b: &mut Frame) {
+    str_len(b);
+    b.ins(&Instruction::I32WrapI64);
+}
+
+/// Replace a `String` on the stack with the address of its first byte.
+fn str_bytes(b: &mut Frame) {
+    b.ins(&Instruction::I32Const(arr_data_at() as i32));
+    b.ins(&Instruction::I32Add);
 }
 
 fn byte() -> MemArg {
@@ -11916,9 +11879,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             if let St::Check(c) = s {
                 match &c.guard {
-                    Guard::Clause { atoms, or, says } => {
-                        self.clause_check(m, b, c, atoms, or, says)?
-                    }
+                    Guard::Clause {
+                        atoms, or, says, ..
+                    } => self.clause_check(m, b, c, atoms, or, says)?,
                     _ => self.core_w.checks.push((c.clone(), false)),
                 }
                 continue;
@@ -12834,10 +12797,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
             ("hostFetch", [(req, _)]) => {
                 self.core_val(m, b, req, &Type::Str, line)?;
                 let at = b.local(ValType::I32);
-                b.ins(&Instruction::LocalTee(at))
-                    .ins(&Instruction::LocalGet(at));
+                b.ins(&Instruction::LocalTee(at));
+                str_bytes(b);
+                b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                b.ins(&Instruction::I64ExtendI32U);
                 (Some(w.fetch), Type::Str)
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
