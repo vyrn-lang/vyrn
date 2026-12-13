@@ -9447,6 +9447,10 @@ fn typed(
     let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
     let clause = proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
+    // A quantifier is no run-time check, so a body that states one is
+    // proved by `vcgen` as a body with a `proof` block is.
+    let written = top.id.and_then(|g| program.functions.get(g.index()));
+    let cased = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded));
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
@@ -9519,8 +9523,9 @@ fn typed(
             }
         }
         // The model keeps a loop's measure where a turn starts, so a proof
-        // shows it falls.
-        if !unshown.is_empty() && crate::vcgen::closes(&body, types) {
+        // shows it falls. A body with a `proof` block is proved by its
+        // cases below, so the default tactics do not run on it first.
+        if !unshown.is_empty() && cased.is_none() && crate::vcgen::closes(&body, types) {
             unshown.clear();
         }
         // A kept result check of a proved module that a sampled call
@@ -9533,10 +9538,7 @@ fn typed(
             }
         }
     }
-    let written = top.id.and_then(|g| program.functions.get(g.index()));
-    // A quantifier is no run-time check, so a body that states one is
-    // proved by `vcgen` as a body with a `proof` block is.
-    if let Some(f) = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded)) {
+    if let Some(f) = cased {
         let body = stated(program, own, top);
         match crate::vcgen::cases(&body, types, &f.proof) {
             Ok(()) => unshown.clear(),
