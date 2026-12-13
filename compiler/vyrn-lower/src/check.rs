@@ -641,7 +641,7 @@ fn place_guards(body: &Body, tys: &Types<'_>, p: &Place, out: &mut Vec<(Rule, Gu
             place_guards(body, tys, b, out);
             let rule = match place_ty(body, tys, b) {
                 Some(t) if t.is_seq() => Rule::ArrayIndex,
-                Some(Type::Str) => Rule::StringIndex,
+                Some(ref t) if t.is_string() => Rule::StringIndex,
                 _ => return,
             };
             out.push((rule, Guard::Index((**b).clone(), i.clone())));

@@ -7716,6 +7716,10 @@ fn link(
             if crate::ast::is_surface_builtin(name) {
                 return;
             }
+            // Every module names an ambient type without an import.
+            if what == "type" && crate::prelude::ambient_type(name).is_some() {
+                return;
+            }
             // A desugar that writes its call in a reserved spelling needs no
             // import: `load` reads with `FS_READ_FILE`. A source cannot spell one.
             if name.contains('$') && RT_MODULES.iter().any(|rt| rt.desugared.contains(&name)) {
@@ -7957,6 +7961,13 @@ fn link(
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
         .collect();
+    // An ambient type's home states it for every program, linked or not, so
+    // no pass reads the home's own declaration (`prelude::ambient_type`).
+    let home_of = |t: &TypeDecl| {
+        program.homes.get(&t.name).map(String::as_str)
+            == Some(t.module.as_deref().unwrap_or(root_key))
+    };
+    (program.type_decls).retain(|t| crate::prelude::ambient_type(&t.name).is_none() || !home_of(t));
     let ours = |m: &Option<Name>| {
         let key = Some(m.as_deref().unwrap_or(root_key));
         known_keys.iter().any(|k| k.as_deref() == key)
@@ -8375,7 +8386,7 @@ impl<'a> Keys<'a> {
             } => variant(name)?,
             Expr::Int(..) => Type::Int,
             Expr::Bool(..) => Type::Bool,
-            Expr::Str(..) => Type::Str,
+            Expr::Str(..) => Type::string(),
             Expr::StructLit { name, .. } => Type::Named(name.clone()),
             Expr::ArrayLit { .. } => Type::array(Type::Param("_".to_string())),
             Expr::MapLit { .. } => {

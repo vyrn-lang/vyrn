@@ -639,7 +639,7 @@ fn convert(
                     }
                 }
             }
-            Ok((Type::Str, conjoin(clauses), refs))
+            Ok((Type::string(), conjoin(clauses), refs))
         }
         "array" => {
             let items = schema
@@ -708,7 +708,7 @@ fn convert(
                 } else {
                     inner
                 };
-                return Ok((Type::map(Type::Str, inner), None, refs));
+                return Ok((Type::map(Type::string(), inner), None, refs));
             }
             let props = match schema.get("properties") {
                 Some(Json::Obj(props)) => props.clone(),
@@ -1171,7 +1171,7 @@ mod tests {
             panic!("record")
         };
         assert_eq!(fields[0].ty, Type::Named("User.age".into()));
-        assert_eq!(fields[1].ty, Type::option(Type::Str));
+        assert_eq!(fields[1].ty, Type::option(Type::string()));
         let age = decls.iter().find(|d| d.name == "User.age").unwrap();
         assert!(age.predicate.is_some());
         assert!(!age.exported, "synthetic helpers stay private");
@@ -1282,7 +1282,10 @@ mod tests {
         };
         // The field's synthetic type resolves to a Map with a String key.
         let fty = crate::types::resolve(&fields[0].ty, &reimported);
-        assert!(fty.map_of() == Some((&Type::Str, &Type::Int)), "{fty:?}");
+        assert!(
+            fty.map_of() == Some((&Type::string(), &Type::Int)),
+            "{fty:?}"
+        );
     }
 
     #[test]

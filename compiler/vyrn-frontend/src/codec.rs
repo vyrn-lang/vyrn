@@ -123,14 +123,14 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         Type::Float => Ok(Wire::Float),
         Type::Float32 => Ok(Wire::Float32),
         Type::Bool => Ok(Wire::Bool),
-        Type::Str => Ok(Wire::Str),
+        ref t if t.is_string() => Ok(Wire::Str),
         t if t.array_of().is_some() => Ok(Wire::Array(t.into_array().expect("an array"))),
         // A map is a JSON object; the key type picks the spelling: `String` keys as
         // they are, `Int64` keys as decimal text. Checked programs reach no
         // other key type, but `wire` is also asked about imported and reflected types.
         ref map_ty if let Some((key, val)) = map_ty.map_of() => {
             match crate::types::resolve(key, types) {
-                Type::Str => Ok(Wire::Map(val.clone())),
+                ref t if t.is_string() => Ok(Wire::Map(val.clone())),
                 Type::Int => Ok(Wire::MapI(val.clone())),
                 _ => Err(r),
             }
@@ -191,8 +191,9 @@ fn codable(
     }
     // A type that resolves through a name can be self-referential
     // (`type Node = { kids: Array<Node> }`), so the walk guards on the spelling
-    // it re-enters. `Named` also re-badges the refusal.
-    if let Type::Named(n) = ty {
+    // it re-enters. `Named` also re-badges the refusal. `String` names no
+    // declaration a program holds and is the wire's string.
+    if let (Type::Named(n), false) = (ty, ty.is_string()) {
         if seen.iter().any(|s| s == n) {
             return Ok(()); // break the cycle
         }
@@ -315,7 +316,7 @@ mod tests {
             Type::MASK32X4,
             Type::MASK64X2,
             Type::Bool,
-            Type::Str,
+            Type::string(),
             Type::Unit,
             Type::Named("R".into()),
             Type::Union(vec![Type::Named("R".into())]),
@@ -336,7 +337,7 @@ mod tests {
             Type::array(Type::Int),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 4),
-            Type::map(Type::Str, Type::Int),
+            Type::map(Type::string(), Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
             Type::Logger,
@@ -381,7 +382,7 @@ mod tests {
                     },
                     Field {
                         name: "b".into(),
-                        ty: Type::Str,
+                        ty: Type::string(),
                     },
                 ]),
                 vec![],
@@ -432,7 +433,7 @@ mod tests {
                 Type::array(t.clone()),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 3),
                 Type::Lazy(b()),
-                Type::map(Type::Str, t.clone()),
+                Type::map(Type::string(), t.clone()),
                 Type::Record(vec![Field {
                     name: "f".into(),
                     ty: t.clone(),
@@ -567,17 +568,20 @@ mod tests {
     #[test]
     fn map_codability_follows_the_value_type() {
         let types = HashMap::new();
-        let ok = Type::map(Type::Str, Type::Int);
+        let ok = Type::map(Type::string(), Type::Int);
         assert!(encodable(&ok, &types).is_ok());
         assert!(decodable(&ok, &types).is_ok());
 
-        let nested = Type::map(Type::Str, Type::array(Type::Int));
+        let nested = Type::map(Type::string(), Type::array(Type::Int));
         assert!(encodable(&nested, &types).is_ok());
         assert!(decodable(&nested, &types).is_ok());
 
         // A non-codable value type (a stored `fn`) makes the map non-codable, and
         // names the offender.
-        let bad = Type::map(Type::Str, Type::Fn(vec![Type::Int], Box::new(Type::Unit)));
+        let bad = Type::map(
+            Type::string(),
+            Type::Fn(vec![Type::Int], Box::new(Type::Unit)),
+        );
         assert_eq!(encodable(&bad, &types).unwrap_err(), "fn(Int64)");
     }
 }

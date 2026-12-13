@@ -452,6 +452,7 @@ stream	unfold
 stream	take
 stream	merge
 stream	Stream.close
+strings	validUtf8
 sum	sum
 symbolmap	symbol
 symbolmap	strField

@@ -42,7 +42,7 @@ use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows5";
+const TAG: &str = "stdrows6";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -670,7 +670,7 @@ fn once_each(sources: &mut Vec<StoredSource>) {
     sources.retain(|_| keep.next().unwrap_or(false));
 }
 
-const N_LEAVES: usize = 13;
+const N_LEAVES: usize = 12;
 
 /// The types an entry codes as their tag alone, the tag being the index.
 const LEAVES: [Type; N_LEAVES] = [
@@ -683,7 +683,6 @@ const LEAVES: [Type; N_LEAVES] = [
     Type::MASK32X4,
     Type::MASK64X2,
     Type::Bool,
-    Type::Str,
     Type::Unit,
     Type::Logger,
     Type::Never,

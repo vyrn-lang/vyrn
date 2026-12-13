@@ -315,7 +315,7 @@ fn argv_of(
     let mut argv: Vec<String> = vec![fn_name.to_string()];
     for (a, p) in args.iter().zip(&target.params[n..]) {
         argv.push(match (a, &p.ty) {
-            (ConstVal::Str(s), Type::Str) => s.clone(),
+            (ConstVal::Str(s), t) if t.is_string() => s.clone(),
             // Decimal, which `parse` reads.
             (ConstVal::Int(n), Type::Int) => n.to_string(),
             _ => return Err("a constant argument this path cannot write".to_string()),
@@ -413,10 +413,10 @@ pub fn run_pure(
 fn dispatchable(f: &Function) -> bool {
     f.is_gen
         && f.exported
-        && (returns_code(f) || f.ret == Type::Str)
+        && (returns_code(f) || f.ret.is_string())
         && f.params[reflected(f)..]
             .iter()
-            .all(|par| matches!(par.ty, Type::Str | Type::Int))
+            .all(|par| par.ty.is_string() || par.ty == Type::Int)
 }
 
 fn returns_code(f: &Function) -> bool {
@@ -477,7 +477,7 @@ fn wrapper_program(program: &Program) -> Option<Program> {
             id: Id::NEW,
             name: "@g".into(),
             mutable: false,
-            ty: Some(Type::Str),
+            ty: Some(Type::string()),
             clause: None,
             value: argv(0),
             line: 0,
@@ -571,7 +571,7 @@ pub fn prepare(p: &mut Program) -> Option<()> {
 /// `0` gives the `match` a type.
 fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
     use vyrn_frontend::ast::{ArmBody, Binder, MatchArm, Pattern};
-    if *ty == Type::Str {
+    if ty.is_string() {
         return Some(e);
     }
     let option = vyrn_frontend::sums::option();
@@ -608,7 +608,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
     let named = |n: &str| Type::Named(n.to_string());
     let mut dec = Decoders::new(p);
     let mut entries: Vec<Function> = Vec::new();
-    let str_param = |n: &str| Param::synth(n, Type::Str);
+    let str_param = |n: &str| Param::synth(n, Type::string());
     // `fn <entry>(arg) -> T { @reflect(kind, arg); return <decode T>() }`.
     let mut entry =
         |name: String, params: Vec<Param>, ret: Type, kind: i64, arg: Expr, d: &mut Decoders| {
@@ -775,7 +775,7 @@ impl Decoders {
     /// scalar, else a call to a decoder materialized on demand.
     fn decode(&mut self, ty: &Type) -> Option<Expr> {
         Some(match vyrn_frontend::types::resolve(ty, &self.types) {
-            Type::Str => Expr::call(vyrn_codegen::GEN_NEXT_STR, vec![], 0),
+            ref t if t.is_string() => Expr::call(vyrn_codegen::GEN_NEXT_STR, vec![], 0),
             Type::Named(n) if n == "Code" => Expr::call(
                 vyrn_codegen::GEN_CODE,
                 vec![Expr::call(vyrn_codegen::GEN_NEXT_STR, vec![], 0)],
@@ -995,6 +995,7 @@ impl Decoders {
 /// anything else declines.
 fn mangle(ty: &Type) -> Option<String> {
     Some(match ty {
+        ref t if t.is_string() => "Str".into(),
         Type::Named(n) => n.clone(),
         ref arr_ty if let Some(t) = arr_ty.array_of() => format!("Arr_{}", mangle(t)?),
         // The built-in `Option`, however spelled; `encode` reads the same payload.
@@ -1002,7 +1003,6 @@ fn mangle(ty: &Type) -> Option<String> {
             "Opt_{}",
             mangle(vyrn_frontend::types::option_payload(ty).expect("an Option payload"))?
         ),
-        Type::Str => "Str".into(),
         Type::Int => "Int".into(),
         Type::Bool => "Bool".into(),
         _ => return None,
@@ -1359,7 +1359,7 @@ pub fn encode(
     let opt = vyrn_frontend::types::option_payload(&resolved).cloned();
     let option = vyrn_frontend::sums::option();
     match resolved {
-        Type::Str => match lit {
+        ref t if t.is_string() => match lit {
             Expr::Str(s, _) => out.push(Atom::Str(s.clone().into_bytes())),
             _ => return Err(wrong()),
         },

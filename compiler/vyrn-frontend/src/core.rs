@@ -1104,7 +1104,7 @@ impl Rhs {
         }
         match args.as_slice() {
             [(Arg::Val(Val::Name(n)), _)]
-                if callee == "@str" && names[n.index()].ty == Type::Str =>
+                if callee == "@str" && names[n.index()].ty.is_string() =>
             {
                 Some(Copied::Render)
             }

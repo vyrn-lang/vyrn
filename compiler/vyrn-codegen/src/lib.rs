@@ -560,9 +560,9 @@ mod tests {
         assert_eq!(
             solved(
                 Type::Record(vec![fld("v", t())]),
-                Type::Record(vec![fld("other", Type::Bool), fld("v", Type::Str)]),
+                Type::Record(vec![fld("other", Type::Bool), fld("v", Type::string())]),
             ),
-            Some(Type::Str),
+            Some(Type::string()),
         );
         // An enum matches by variant NAME, then payload-wise.
         assert_eq!(

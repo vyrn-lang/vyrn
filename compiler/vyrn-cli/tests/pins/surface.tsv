@@ -4,9 +4,8 @@ Type::IntN	6	4	10	21	3	1	45
 Type::Float	8	2	16	7	0	1	34
 Type::Float32	11	2	15	7	2	0	37
 Type::Bool	25	2	29	8	0	1	65
-Type::Str	18	2	70	14	1	2	107
 Type::Unit	21	2	16	9	1	0	49
-Type::Named	43	3	12	30	12	5	105
+Type::Named	43	4	12	31	12	5	107
 Type::Union	2	2	0	6	0	0	10
 Type::Record	12	3	6	24	1	4	50
 Type::Omit	2	2	0	6	0	0	10
@@ -23,4 +22,4 @@ Type::Fn	23	4	21	13	2	0	63
 Type::Lazy	5	2	2	8	0	0	17
 Type::Never	2	3	2	2	1	0	10
 Type::Err	81	1	0	4	2	0	88
-all	370	62	322	259	45	25	1083
+all	352	61	252	246	44	23	978

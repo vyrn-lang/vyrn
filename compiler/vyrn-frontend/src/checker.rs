@@ -165,7 +165,7 @@ fn gen_host_primitive(name: &str, argc: usize, host: Host) -> Option<Type> {
     match (name, argc) {
         (GEN_REFLECT, 2) => Some(Type::Unit),
         (GEN_NEXT_INT, 0) => Some(Type::Int),
-        (GEN_NEXT_STR, 0) => Some(Type::Str),
+        (GEN_NEXT_STR, 0) => Some(Type::string()),
         (GEN_CODE, 1) => Some(Type::Named("Code".into())),
         (GEN_RESULT, 1) => Some(Type::Unit),
         _ => None,
@@ -477,7 +477,8 @@ fn growable() -> &'static Type {
 /// none.
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
-        Type::Int | Type::Bool | Type::Str => true,
+        Type::Int | Type::Bool => true,
+        t if t.is_string() => true,
         Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
@@ -600,10 +601,13 @@ fn check_accum_inner(
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
         // these are the keys of built-in types. An ambient sum's own
-        // declaration, as its home states it, is the one that may take its name.
+        // declaration, as its home states it, is the one that may take its
+        // name; the link drops an ambient type's own (`prelude::ambient_type`).
         let sum = crate::sums::named(&t.name);
-        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit" | "String")
+        let ambient = crate::prelude::ambient_type(&t.name).is_some();
+        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit")
             || sum.is_some_and(|s| !s.declares(t))
+            || ambient
         {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
@@ -1095,7 +1099,7 @@ fn check_accum_inner(
             && program.protocols.iter().any(|p| p.name == imp.protocol)
         {
             for m in &imp.methods {
-                if m.name == Role::Show.member(0) && m.ret != Type::Str {
+                if m.name == Role::Show.member(0) && !m.ret.is_string() {
                     out.push(cerr_at!(
                         m.line,
                         m.name_span(),
@@ -2959,6 +2963,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Named(n) => match self.decl(n) {
+                None if crate::prelude::ambient_type(n).is_some() => {}
                 None => return Err(cerr!(line, UnknownType, n)),
                 Some(d) if !d.type_params.is_empty() => {
                     return Err(cerr!(line, GenericNeedsArgs, n))
@@ -3570,7 +3575,7 @@ impl<'a> Checker<'a> {
             return refuse(rule!(AnnotationLocal, name));
         }
         if let Some(f) =
-            (fields.iter()).find(|f| !matches!(f.ty, Type::Int | Type::Str | Type::Bool))
+            (fields.iter()).find(|f| !(matches!(f.ty, Type::Int | Type::Bool) || f.ty.is_string()))
         {
             return refuse(rule!(AnnotationFieldType, name, field = f.name, ty = f.ty));
         }
@@ -3735,7 +3740,7 @@ impl<'a> Checker<'a> {
             }
             // The JS caller frees a String argument when the call returns
             // (`wasi-min.js`), so `consume` would deliver a dangling pointer.
-            if matches!(p.capability, Capability::Consume) && matches!(p.ty, Type::Str) {
+            if matches!(p.capability, Capability::Consume) && p.ty.is_string() {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
                     f.name_span(),
@@ -4705,7 +4710,7 @@ impl<'a> Checker<'a> {
     /// `region` escape guard.
     fn contains_heap(&self, ty: &Type) -> bool {
         self.reaches(ty, &|t| match t {
-            Type::Str => Reach::Yes,
+            ref t if t.is_string() => Reach::Yes,
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Reach::Yes,
             // A function value or `lazy T` may capture heap.
             Type::Fn(..) | Type::Lazy(_) => Reach::Yes,
@@ -4880,7 +4885,7 @@ impl<'a> Checker<'a> {
             Expr::Bool(_, _) => Ok(Type::Bool),
             Expr::Str(_, _) => Ok(expected
                 .and_then(|t| self.from_string(t))
-                .unwrap_or(Type::Str)),
+                .unwrap_or(Type::string())),
             Expr::Var { name, line, id } => {
                 if name == crate::sums::option().failure() {
                     // The expectation is resolved to find the Option, but the
@@ -5174,7 +5179,7 @@ impl<'a> Checker<'a> {
                     }
                     Some(d)
                         if d.members.is_empty()
-                            && matches!(d.base, Type::Int | Type::Bool | Type::Str) =>
+                            && (matches!(d.base, Type::Int | Type::Bool) || d.base.is_string()) =>
                     {
                         d.base.clone()
                     }
@@ -5263,7 +5268,7 @@ impl<'a> Checker<'a> {
                     };
                 }
                 // The key type is the expected one, else `String`.
-                let key_ty = key_ty.unwrap_or(Type::Str);
+                let key_ty = key_ty.unwrap_or(Type::string());
                 let first_val = self.expr(&entries[0].1, scope, val_expected.as_ref(), fn_ret)?;
                 // An open parameter settles nothing; the first value does.
                 let val_ty = match val_expected {
@@ -5862,7 +5867,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Match => {
-                if l == Type::Str && r == Type::Str {
+                if l.is_string() && r.is_string() {
                     Ok(Type::Bool)
                 } else {
                     Err(cerr!(line, MatchOperands, l, r))
@@ -6091,7 +6096,7 @@ impl<'a> Checker<'a> {
             &[],
             line,
             scope,
-            Some(&Type::Str),
+            Some(&Type::string()),
             fn_ret,
         )?;
         Ok(true)
@@ -6700,7 +6705,7 @@ impl<'a> Checker<'a> {
                 let q =
                     crate::ast::Quote::of(args).ok_or_else(|| cerr!(line, SkeletonUnparsable))?;
                 for i in 0..q.parts() {
-                    self.expr(&args[q.part(i)], scope, Some(&Type::Str), fn_ret)?;
+                    self.expr(&args[q.part(i)], scope, Some(&Type::string()), fn_ret)?;
                 }
                 for i in 0..q.parts() - 1 {
                     self.quote_hole(&args[q.hole(i)..], scope, fn_ret)?;
@@ -6903,9 +6908,9 @@ impl<'a> Checker<'a> {
         // `String`, at any count.
         if name == "@concat" {
             for a in args {
-                self.expr(a, scope, Some(&Type::Str), fn_ret)?;
+                self.expr(a, scope, Some(&Type::string()), fn_ret)?;
             }
-            return Ok(Type::Str);
+            return Ok(Type::string());
         }
         // `x.copy()`: a deep copy the caller owns, by `impl Copy` where the type
         // declares one and structurally otherwise. A scalar is accepted, so one
@@ -7070,7 +7075,7 @@ impl<'a> Checker<'a> {
         if name == "toJson" {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
             if matches!(at, Type::Err) {
-                return Ok(Type::Str);
+                return Ok(Type::string());
             }
             if let Err(off) = crate::codec::encodable(&at, self) {
                 return Err(cerr!(line, ToJsonUncodable, off));
@@ -7079,7 +7084,7 @@ impl<'a> Checker<'a> {
                 g: crate::loader::JSON_ENCODERS.to_string(),
                 ty: at,
             });
-            return Ok(Type::Str);
+            return Ok(Type::string());
         }
         // A tagged template's hole desugars to `value(x)`.
         if name == "value" {
@@ -7091,7 +7096,7 @@ impl<'a> Checker<'a> {
             if matches!(t, Type::Err) {
                 return Ok(Type::Err);
             }
-            if !matches!(t, Type::Int | Type::Bool | Type::Str) {
+            if !(matches!(t, Type::Int | Type::Bool) || t.is_string()) {
                 // Any type that declares how it renders boxes as its string;
                 // `Value` stays the closed three-variant set.
                 if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {

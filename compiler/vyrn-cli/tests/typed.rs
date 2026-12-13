@@ -113,7 +113,7 @@ fn step_ty(
         },
         Step::Elem => match resolve(base?) {
             // A String indexes as bytes.
-            Type::Str => Some(Type::IntN {
+            ref t if t.is_string() => Some(Type::IntN {
                 bits: 8,
                 signed: false,
             }),

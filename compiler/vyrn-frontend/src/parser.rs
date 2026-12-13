@@ -2686,7 +2686,7 @@ impl<'a> Build<'a> {
             "F64x2" => Type::F64X2,
             "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
-            "String" => Type::Str,
+            "String" => Type::string(),
             "Unit" => Type::Unit,
             "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
@@ -4669,7 +4669,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             .iter()
             .find(|t| t.name == "User.name")
             .expect("synthetic decl");
-        assert_eq!(synth.base, Type::Str);
+        assert_eq!(synth.base, Type::string());
         assert!(synth.predicate.is_some());
         // and the field's type names it.
         let user = p.type_decls.iter().find(|t| t.name == "User").unwrap();

@@ -9,7 +9,7 @@
 /// first byte or a needle match, so it lies on a character boundary;
 /// `grep -n "?? panic"` lists these claims. `substring` can receive a bad
 /// range and says so.
-import { decodeUtf8, showCps, stringFromBytes } from "std/text"
+import { decodeUtf8, showCps, stringFault, stringFromBytes } from "std/text"
 import { panic, assertEq } from "std/assert"
 
 /// The two ways a byte range fails to name a substring, each carrying the
@@ -1351,9 +1351,15 @@ test "stringOf cuts at character boundaries and answers None inside one" {
     assertEq(stringOf("caf\u{e9}", 2, 2) ?? "None", "")
     assertEq(stringOf("caf\u{e9}", 5, 5) ?? "None", "")
 }
-/// A sequence of UTF-8 bytes, whose operations are the compiler's. At run
-/// time it is an `Array<UInt8>`: the same block, header and bytes.
-export intrinsic type String
+/// A sequence of UTF-8 bytes: an `Array<UInt8>` whose bytes are valid UTF-8.
+/// Every program names it without an import.
+export type String = Array<UInt8> where validUtf8(value)
+
+/// Whether `b` is valid UTF-8, as Rust's `String::from_utf8` defines it: the
+/// rule of `String`.
+export fn validUtf8(b: Array<UInt8>) -> Bool {
+    return stringFault(b) == 0
+}
 
 test "case mapping: empty, ASCII and Latin-1 round-trip, sharp s widens" {
     assertEq("".toUpper(), "")
