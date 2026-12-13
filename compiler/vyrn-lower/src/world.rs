@@ -458,7 +458,7 @@ impl World {
             (f.params.iter().map(|p| &p.ty)).chain(std::iter::once(&f.ret))
         }
         let prelude_types: Vec<Type> = (vyrn_frontend::prelude::type_decls().iter())
-            .map(|d| Type::Named(d.name.clone()))
+            .map(|d| Type::Named(d.name.clone().into()))
             .collect();
         let externs = (program.functions.iter()).filter(|f| f.is_extern || f.is_export_extern);
         let roots = (vyrn_frontend::prelude::all().flat_map(sig))

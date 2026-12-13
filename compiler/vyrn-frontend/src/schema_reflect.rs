@@ -126,9 +126,9 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
     {
         if is_root_fn(f) {
             for p in &f.params {
-                crate::loader::type_heads(&p.ty, &mut |n| work.push(n.clone()));
+                crate::loader::type_heads(&p.ty, &mut |n| work.push(n.to_string()));
             }
-            crate::loader::type_heads(&f.ret, &mut |n| work.push(n.clone()));
+            crate::loader::type_heads(&f.ret, &mut |n| work.push(n.to_string()));
         }
     }
     while let Some(n) = work.pop() {
@@ -137,7 +137,7 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
         }
         if let Some(decl) = types.get(n.as_str()) {
             // A predicate references `value`, never a type, so only the base adds names.
-            crate::loader::type_heads(&decl.base, &mut |n| work.push(n.clone()));
+            crate::loader::type_heads(&decl.base, &mut |n| work.push(n.to_string()));
         }
     }
 
@@ -501,7 +501,7 @@ pub fn annotated_lit(
     };
     let mut seen: HashSet<&str> = HashSet::from([t.name.as_str()]);
     let mut work: Vec<String> = Vec::new();
-    crate::loader::type_heads(&t.base, &mut |n| work.push(n.clone()));
+    crate::loader::type_heads(&t.base, &mut |n| work.push(n.to_string()));
     let mut closure = Vec::new();
     while let Some(n) = work.pop() {
         let Some((name, d)) = types.get_key_value(&n) else {
@@ -510,7 +510,7 @@ pub fn annotated_lit(
         if !seen.insert(name) {
             continue;
         }
-        crate::loader::type_heads(&d.base, &mut |n| work.push(n.clone()));
+        crate::loader::type_heads(&d.base, &mut |n| work.push(n.to_string()));
         if d.line != 0 && !is_synthetic(&d.name) {
             closure.push(info(d).0);
         }
@@ -846,7 +846,11 @@ impl ArgWalk<'_> {
     /// its own node over its base.
     fn refined(&self, ty: &Type) -> Option<TypeDecl> {
         match ty {
-            Type::Named(n) => self.types.get(n).filter(|d| d.predicate.is_some()).cloned(),
+            Type::Named(n) => self
+                .types
+                .get(n.as_str())
+                .filter(|d| d.predicate.is_some())
+                .cloned(),
             _ => None,
         }
     }
@@ -898,7 +902,7 @@ fn arg_node(shape: Expr, spelling: String) -> Expr {
 /// [`crate::types::schema_struct_lit`], any other gets its spelling alone.
 fn schema_lit_for_type(ty: &Type, types: &HashMap<String, TypeDecl>) -> Expr {
     if let Type::Named(n) = ty {
-        if let Some(decl) = types.get(n) {
+        if let Some(decl) = types.get(n.as_str()) {
             return crate::types::schema_struct_lit(decl);
         }
     }

@@ -428,11 +428,7 @@ fn convert(
             let target = root.ok_or_else(|| {
                 format!("{module}: type `{name}`: `$ref` `#` needs a root `title`")
             })?;
-            return Ok((
-                Type::Named(target.to_string()),
-                None,
-                vec![target.to_string()],
-            ));
+            return Ok((Type::Named(target.into()), None, vec![target.to_string()]));
         }
         let target = r.strip_prefix("#/$defs/").ok_or_else(|| {
             format!(
@@ -440,11 +436,7 @@ fn convert(
                  `#/$defs/..` are supported)"
             )
         })?;
-        return Ok((
-            Type::Named(target.to_string()),
-            None,
-            vec![target.to_string()],
-        ));
+        return Ok((Type::Named(target.into()), None, vec![target.to_string()]));
     }
 
     // An `enum` of strings is a payload-less enum, the inverse of the emitter.
@@ -667,7 +659,7 @@ fn convert(
                     measure: None,
                     line: 1,
                 });
-                Type::Named(format!("{name}.item"))
+                Type::Named(format!("{name}.item").into())
             } else {
                 inner
             };
@@ -704,7 +696,7 @@ fn convert(
                         measure: None,
                         line: 1,
                     });
-                    Type::Named(format!("{name}.value"))
+                    Type::Named(format!("{name}.value").into())
                 } else {
                     inner
                 };
@@ -775,7 +767,7 @@ fn convert(
                         measure: None,
                         line: 1,
                     });
-                    Type::Named(sub_name)
+                    Type::Named(sub_name.into())
                 } else {
                     fty
                 };
@@ -916,7 +908,7 @@ fn convert_payload_type(
             measure: None,
             line: 1,
         });
-        Ok(Type::Named(sub_name.to_string()))
+        Ok(Type::Named(sub_name.into()))
     } else {
         Ok(pty)
     }

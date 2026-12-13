@@ -4629,8 +4629,8 @@ fn served_handle(program: &vyrn_frontend::ast::Program) -> Option<String> {
             && program.spellings.written(&f.name) == "handle"
             && !f.is_extern
             && f.params.len() == 1
-            && f.params[0].ty == Type::Named("Request".to_string())
-            && f.ret == Type::Named("Response".to_string())
+            && f.params[0].ty == Type::Named("Request".into())
+            && f.ret == Type::Named("Response".into())
     })?;
     Some(f.name.to_string())
 }

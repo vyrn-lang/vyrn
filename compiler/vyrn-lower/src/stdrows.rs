@@ -1127,9 +1127,9 @@ impl<'t> Dec<'t> {
                     signed: v % 2 == 1,
                 }
             }
-            NAMED => Type::Named(self.s()?),
-            PARAM => Type::Param(self.s()?),
-            APP => Type::App(Head::Decl(self.s()?), self.list(Dec::arg)?),
+            NAMED => Type::Named(self.s()?.into()),
+            PARAM => Type::Param(self.s()?.into()),
+            APP => Type::App(Head::Decl(self.s()?.into()), self.list(Dec::arg)?),
             UNION => Type::Union(self.tys()?),
             FN => Type::Fn(self.tys()?, self.boxed()?),
             RECORD => Type::Record(self.list(|d| {

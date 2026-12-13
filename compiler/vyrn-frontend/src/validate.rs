@@ -37,7 +37,7 @@ pub fn required<'t>(
     if from == to || member() {
         return None;
     }
-    of(types.get(n))
+    of(types.get(n.as_str()))
 }
 
 /// The checker's verdict on a constant crossing into `decl`:
@@ -77,7 +77,7 @@ pub fn proven(
 ) -> bool {
     let Type::Named(n) = to else { return false };
     types
-        .get(n)
+        .get(n.as_str())
         .and_then(|d| constant_verdict(e, d))
         .is_some_and(|(holds, _)| holds)
         || crate::finite::string_flow_proven(e, to, types, resolve)

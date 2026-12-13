@@ -1128,7 +1128,7 @@ impl Rhs {
         let [(Arg::Val(Val::Name(c)), Capability::Read)] = args.as_slice() else {
             return None;
         };
-        (names[c.index()].ty == Type::Named(callee.clone())).then_some(*c)
+        (names[c.index()].ty == Type::Named(callee.clone().into())).then_some(*c)
     }
 
     fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {

@@ -298,11 +298,11 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
         // A name that resolves to itself (`String`) is a pointer.
         Type::Named(_) if ty.is_string() => WIDE,
         Type::Named(n) => {
-            let decl = types.get(n).filter(|t| t.type_params.is_empty())?;
+            let decl = types.get(n.as_str()).filter(|t| t.type_params.is_empty())?;
             return bound(&decl.base, types, &Env::Root, d);
         }
         Type::App(Head::Decl(n), args) => {
-            let decl = types.get(n)?;
+            let decl = types.get(n.as_str())?;
             let env = Env::Decl {
                 params: &decl.type_params,
                 args,

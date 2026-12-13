@@ -605,7 +605,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
             vyrn_frontend::checker::fn_calls(f.block(), &Default::default()).contains(what)
         })
     };
-    let named = |n: &str| Type::Named(n.to_string());
+    let named = |n: &str| Type::Named(n.into());
     let mut dec = Decoders::new(p);
     let mut entries: Vec<Function> = Vec::new();
     let str_param = |n: &str| Param::synth(n, Type::string());
@@ -976,7 +976,7 @@ impl Decoders {
                 vec![Stmt::ret(
                     Expr::StructLit {
                         id: Id::NEW,
-                        name: rec.clone(),
+                        name: rec.to_string(),
                         fields: lit,
                         line: 0,
                     },
@@ -996,7 +996,7 @@ impl Decoders {
 fn mangle(ty: &Type) -> Option<String> {
     Some(match ty {
         ref t if t.is_string() => "Str".into(),
-        Type::Named(n) => n.clone(),
+        Type::Named(n) => n.to_string(),
         ref arr_ty if let Some(t) = arr_ty.array_of() => format!("Arr_{}", mangle(t)?),
         // The built-in `Option`, however spelled; `encode` reads the same payload.
         _ if vyrn_frontend::types::option_payload(ty).is_some() => format!(

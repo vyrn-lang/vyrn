@@ -1411,8 +1411,8 @@ impl<'a> Build<'a> {
             for t in sig.types_mut() {
                 crate::types::walk_type_mut(t, &mut |t| {
                     if let Type::App(h @ Head::Decl(_), _) = t {
-                        if *h == Head::Decl(crate::ast::SELF.to_string()) {
-                            *h = Head::Param(crate::ast::SELF.to_string());
+                        if *h == Head::Decl(crate::ast::SELF.into()) {
+                            *h = Head::Param(crate::ast::SELF.into());
                         }
                     }
                 });
@@ -2058,7 +2058,7 @@ impl<'a> Build<'a> {
                     name: synthetic.clone(),
                     doc: None,
                     type_params: Vec::new(),
-                    base: std::mem::replace(&mut field.ty, Type::Named(synthetic)),
+                    base: std::mem::replace(&mut field.ty, Type::Named(synthetic.into())),
                     is_enum: false,
                     predicate: Some(pred),
                     members: Vec::new(),
@@ -2603,11 +2603,11 @@ impl<'a> Build<'a> {
                     args.push(self.type_arg());
                     self.eat(&Tok::Comma);
                 }
-                return Type::App(Head::Param(name), args);
+                return Type::App(Head::Param(name.into()), args);
             }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
-                None => Type::Param(name),
+                None => Type::Param(name.into()),
             };
         }
         if self.eat(&Tok::LBrace) {
@@ -2642,9 +2642,9 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            return Type::App(Head::Decl(full), args);
+            return Type::App(Head::Decl(full.into()), args);
         }
-        Type::Named(full)
+        Type::Named(full.into())
     }
 
     /// The type a constructor or primitive word spells, the word consumed.
@@ -3793,7 +3793,7 @@ impl<'a> Build<'a> {
             name: "fromJson".to_string(),
             args: vec![text],
             type_args: match t {
-                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone()))],
+                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone().into()))],
                 _ => Vec::new(),
             },
             line,
@@ -5483,7 +5483,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         assert!(matches!(
             &c.members[0].kind,
             ContractMemberKind::Value { ty, default: None }
-                if ty.array_of() == Some(&Type::Param("T".to_string()))
+                if ty.array_of() == Some(&Type::Param("T".into()))
         ));
         assert_eq!(c.members[0].type_params(), vec!["T".to_string()]);
         assert!(!c.members[0].optional());
@@ -5573,10 +5573,7 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(p.protocols[0].assoc, vec!["Output".to_string()]);
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
-        assert_eq!(
-            p.protocols[0].methods[0].ret,
-            Type::Param("Output".to_string())
-        );
+        assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);
         assert_eq!(p.impls[0].assoc, vec!["Output".to_string()]);
 

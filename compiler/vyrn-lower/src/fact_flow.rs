@@ -2099,7 +2099,7 @@ fn bound(o: &Opaque, b: &HashMap<String, Bound>) -> Opaque {
     match b.is_empty() {
         true => o.clone(),
         false => o.typed(&|t| match t {
-            Bound::Type(Type::Param(p)) => b.get(p).cloned().unwrap_or_else(|| t.clone()),
+            Bound::Type(Type::Param(p)) => b.get(p.as_str()).cloned().unwrap_or_else(|| t.clone()),
             t => t.clone(),
         }),
     }
@@ -2115,10 +2115,10 @@ fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, Bound>) -> bool {
         return false;
     }
     ts.iter().zip(us).all(|(t, u)| match t {
-        Bound::Type(Type::Param(p)) => match b.get(p) {
+        Bound::Type(Type::Param(p)) => match b.get(p.as_str()) {
             Some(x) => x == u,
             None => {
-                b.insert(p.clone(), u.clone());
+                b.insert(p.to_string(), u.clone());
                 true
             }
         },
