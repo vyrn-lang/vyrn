@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 
 use vyrn_frontend::ast::{FnId, Program, Type};
-use vyrn_frontend::core::check::{Invariant, Verdict};
+use vyrn_frontend::core::check::Invariant;
 use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St};
 use vyrn_frontend::effects::{atom, Effect, Effects};
 
@@ -310,7 +310,7 @@ impl<'w> Graph<'w> {
                     cause(Trap::Explicit(None), last);
                     continue;
                 }
-                St::Check(c) if c.verdict == Verdict::Kept => {
+                St::Check(c) if c.runs() => {
                     cause(Trap::Kept(crate::insight::guarded(&c.guard)), last);
                     continue;
                 }
