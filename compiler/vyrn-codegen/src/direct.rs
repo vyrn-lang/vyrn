@@ -2790,7 +2790,7 @@ fn f_shell(line: usize) -> Function {
         module: None,
         doc: None,
         type_params: Vec::new(),
-        type_bounds: HashMap::new(),
+        type_bounds: Default::default(),
         params: Vec::new(),
         ret: Type::Unit,
         ret_clause: None,
