@@ -630,6 +630,7 @@ compiler/vyrn-cli/tests/check/gen_fn_using_writefile_is_rejected.vyrn	0	cbf29ce4
 compiler/vyrn-cli/tests/check/generated_code_holds_no_annotation.vyrn	0	cbf29ce484222325	20	17	aea0813e80ca3e38
 compiler/vyrn-cli/tests/check/generic_calls_enforce_modify_discipline.vyrn	0	cbf29ce484222325	20	18	e03fff152fbd248c
 compiler/vyrn-cli/tests/check/generic_map_infers_return_type.vyrn	0	cbf29ce484222325	20	18	cf146d6cc3a78294
+compiler/vyrn-cli/tests/check/has_dispatches_to_a_declared_contains.vyrn	0	cbf29ce484222325	20	17	385c4b43886caf2b
 compiler/vyrn-cli/tests/check/hole_parse_errors_are_anchored_at_the_template.vyrn	1	9c07578d76eb5a34	20	20	837c6eb7b04b9cfe
 compiler/vyrn-cli/tests/check/host_clock_extern_is_rejected_in_a_generator.vyrn	0	cbf29ce484222325	20	17	e99e1651f31a876e
 compiler/vyrn-cli/tests/check/if_branches_of_validated_types_join_to_their_union.vyrn	0	cbf29ce484222325	20	20	0c4726477ddbde55
@@ -1077,6 +1078,9 @@ compiler/vyrn-cli/tests/refusals/r232_a_logic_body_binds_each_name_once.vyrn	0	c
 compiler/vyrn-cli/tests/refusals/r233_a_logic_function_recurses_on_a_field_of_its_matched_parameter.vyrn	0	cbf29ce484222325	20	19	8d0db7e8b27c2125
 compiler/vyrn-cli/tests/refusals/r234_a_logic_function_recurses_only_in_its_whole_body_match.vyrn	0	cbf29ce484222325	20	18	5be697c6043eda11
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
+compiler/vyrn-cli/tests/refusals/r241_a_protocol_kind_takes_a_type_that_implements_it.vyrn	0	cbf29ce484222325	20	19	402855b5b89e687e
+compiler/vyrn-cli/tests/refusals/r242_a_key_of_a_declared_container_without_has.vyrn	0	cbf29ce484222325	20	20	404881ef07469a8b
+compiler/vyrn-cli/tests/refusals/r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn	0	cbf29ce484222325	20	19	0acebca168028abb
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
 compiler/vyrn-cli/tests/refusals/r25_consume_inside_a_loop.vyrn	0	cbf29ce484222325	20	13	4ace628b68fd5aa2
 compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn	0	cbf29ce484222325	20	17	9c78ff0602c9c4c3
@@ -1542,7 +1546,7 @@ examples/mapfor.vyrn	0	cbf29ce484222325	20	15	df72b6e82cb801dd
 examples/mapkey.vyrn	0	cbf29ce484222325	20	17	af789299be3c94e2
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
-examples/mapkeys.vyrn	0	cbf29ce484222325	20	17	04de35e105677c9a
+examples/mapkeys.vyrn	0	cbf29ce484222325	20	18	a384dc2ee83d701c
 examples/matchown.vyrn	0	cbf29ce484222325	20	18	9bdf1f2e6452b477
 examples/membench.vyrn	0	cbf29ce484222325	20	17	221bf736745f8e17
 examples/methodnames.vyrn	0	cbf29ce484222325	20	19	46bf7b49f50557b1
@@ -1766,7 +1770,7 @@ std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arrays.vyrn	0	cbf29ce484222325	20	19	9a271b17262194b4
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	19	d800789f680b3cb3
+std/builtins.vyrn	0	cbf29ce484222325	20	19	e7f7c1f9f0d081d7
 std/cli.vyrn	0	cbf29ce484222325	20	18	a66a9485652fa284
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	19	91ed463942ae0247
@@ -1799,7 +1803,7 @@ std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	16	5a77e2c89457e013
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
 std/logic.vyrn	0	cbf29ce484222325	20	17	844c39955a45b23b
-std/map.vyrn	0	cbf29ce484222325	20	20	2e5affca5f6345b3
+std/map.vyrn	0	cbf29ce484222325	20	19	1ce2d21fc25800b1
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
 std/mem.vyrn	0	cbf29ce484222325	20	14	6b1f68e0d36a70f4
 std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da

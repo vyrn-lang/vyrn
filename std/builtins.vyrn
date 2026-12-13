@@ -68,6 +68,12 @@ impl<K, V> Iterate for Map<K, V> {
     intrinsic fn nth(read self, i: Int64) -> read K
 }
 
+/// `m.has(k)` answers whether the map holds an entry for `k`.
+impl<K, V> Contains for Map<K, V> {
+    type Key = K
+    intrinsic fn has(self, k: K) -> Bool
+}
+
 /// `m.length` reads the entry count.
 impl<K, V> Length for Map<K, V> {
     intrinsic fn length(self) -> Int64
