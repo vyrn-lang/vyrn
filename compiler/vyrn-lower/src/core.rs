@@ -5127,13 +5127,11 @@ impl<'a> Builder<'a> {
                 path = format!("{path}.{f}");
                 ty = t;
             }
-            let rt = vyrn_frontend::types::resolved(&ty, &decls);
-            let indexed = rt.is_string()
-                || matches!(
-                    &*rt,
-                    Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                        | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-                );
+            let indexed = matches!(
+                &*vyrn_frontend::types::represented(&ty, &decls),
+                Type::App(Head::Intrinsic(Intrinsic::Array), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+            );
             if !indexed
                 || !heap
                 || crate::kernel::writes(
@@ -6750,10 +6748,8 @@ impl<'a> Builder<'a> {
             && args.len() == 2
             && self.ty_of(e).is_ok_and(|t| !self.owns(&t))
             && self.ty_of(&args[0]).is_ok_and(|t| {
-                let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-                t.is_string()
-                    || matches!(&*t, Type::App(Head::Intrinsic(Intrinsic::Map), _))
-                    || t.is_seq()
+                let t = vyrn_frontend::types::represented(&t, self.proto.types());
+                matches!(&*t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) || t.is_seq()
             })
     }
 
