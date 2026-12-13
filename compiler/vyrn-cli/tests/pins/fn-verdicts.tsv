@@ -3125,6 +3125,7 @@ std/strings.vyrn	spaceRun	yes	no, `s` is String, not an integer, Bool or a read 
 std/strings.vyrn	caseOf	yes	no, `upperFull` is String, not an integer, Bool or a read array of one
 std/strings.vyrn	caseMapped	yes	no, its effect set is alloc
 std/strings.vyrn	validUtf8	yes	no, it calls `stringFault`, which is not a kernel
+std/strings.vyrn	String.fromString	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/sum.vyrn	exactAdd	no, it calls `exactLimbs`, which is not trap-free	no, it is not trap-free
 std/sum.vyrn	exactLimbs	no, it keeps an index check	no, it is not trap-free
 std/sum.vyrn	exactSpecial	no, it keeps an index check	no, it is not trap-free
