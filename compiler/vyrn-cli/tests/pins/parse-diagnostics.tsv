@@ -881,7 +881,7 @@ compiler/vyrn-cli/tests/check/row_lazy_anonymous.vyrn	1	a73648948ce25a86	20	20	7
 compiler/vyrn-cli/tests/check/row_lazy_where.vyrn	1	88d8b97c92948b59	20	20	c19d36b8460578d0
 compiler/vyrn-cli/tests/check/row_needs_field.vyrn	1	a2d3087c2b049ded	20	20	8603aa7bf3090bcb
 compiler/vyrn-cli/tests/check/row_nesting_too_deep.vyrn	1	e764a911f82f8d86	20	20	8193ef90f3b67f1c
-compiler/vyrn-cli/tests/check/row_nul_in_string.vyrn	1	09bff29913e44554	0	0	cbf29ce484222325
+compiler/vyrn-cli/tests/check/row_nul_in_string.vyrn	1	e5d8577f19231ace	0	0	cbf29ce484222325
 compiler/vyrn-cli/tests/check/row_protocol_call_no_value.vyrn	1	2e5e91a1a89af81f	20	20	64d44a0f4eca32a9
 compiler/vyrn-cli/tests/check/row_recovery_after_a_statement_and_a_declaration.vyrn	3	48cfbd8284dc7750	20	20	f75af3fb6caef3e3
 compiler/vyrn-cli/tests/check/row_single_quoted_string.vyrn	1	6335585a2b22f9dd	0	0	cbf29ce484222325
@@ -1811,7 +1811,7 @@ std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
 std/logic.vyrn	0	cbf29ce484222325	20	17	844c39955a45b23b
 std/map.vyrn	0	cbf29ce484222325	20	19	1ce2d21fc25800b1
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
-std/mem.vyrn	0	cbf29ce484222325	20	14	6b1f68e0d36a70f4
+std/mem.vyrn	0	cbf29ce484222325	20	16	6c3fd0ec065eb744
 std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da
 std/num.vyrn	0	cbf29ce484222325	20	17	4ab6f3c99df9575b
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
@@ -1822,13 +1822,13 @@ std/regex.vyrn	0	cbf29ce484222325	20	17	fb33aeb289823dfc
 std/result.vyrn	0	cbf29ce484222325	20	18	6a532e3da17e4eab
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	53fbc5a3fb55d1c7
-std/runtime.vyrn	0	cbf29ce484222325	20	16	9d2bab4e4c982812
+std/runtime.vyrn	0	cbf29ce484222325	20	13	fcdc8e68c17b9284
 std/scan.vyrn	0	cbf29ce484222325	20	18	7a0acf68c0acff73
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
 std/stream.vyrn	0	cbf29ce484222325	20	15	fbd86eb178ee297f
-std/strings.vyrn	0	cbf29ce484222325	20	16	5553cee4d73aceb4
+std/strings.vyrn	0	cbf29ce484222325	20	17	21dc608941b79b08
 std/sum.vyrn	0	cbf29ce484222325	20	18	af9a92c52f7a4cc4
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	377c7e2f4d10e538
 std/syntax.vyrn	0	cbf29ce484222325	20	15	774c67bd2ad6df9f

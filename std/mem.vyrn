@@ -54,15 +54,10 @@ export intrinsic fn addr<T>(x: T) -> Int32
 /// one; both types must have one wasm representation.
 export intrinsic fn adopt<T, U>(x: U) -> T
 
-/// The address of a header field of the built-in value at `base`, which a
-/// literal `"Type.field"` names as the type's `intrinsic type` declaration
-/// states it: `base` plus the field's offset. A `String`'s header ends at
-/// `base`, so its offsets are negative. A build refuses another name.
-export intrinsic fn fieldAt(base: Int32, field: String) -> Int32
-
 /// The `UInt32` at the header part `part` of the built-in value at `base`:
-/// the load at the address `fieldAt(base, part)` gives. `part` is a literal
-/// `"Type.field"` naming a 4-byte field; a build refuses another.
+/// `base` plus the field's offset, which a literal `"Type.field"` names as the
+/// type's `intrinsic type` declaration states it. `part` names a 4-byte
+/// field; a build refuses another.
 export intrinsic fn load32At(base: Int32, part: String) -> UInt32 effects trap
 
 /// `load32At` of an 8-byte field.

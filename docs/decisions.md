@@ -205,7 +205,7 @@ pull request.
 - A projection is spelled `-> read T` or `-> modify T` on an impl member and is inlined at the access site. Projections are never inferred: an inference could turn a 1 ns alias into a 490 us copy with no diff at the call site.
 - An optional projection `-> read Option<T>` is read only by `if let` or `while let`. A protocol may declare a projection, but dispatch through a `<T: P>` bound is refused.
 - No call-shaped assignment (`x.f(i) = v`). Write `setF(modify self, ...)`.
-- A `String` is one word pointing at NUL-terminated UTF-8, with length and capacity behind the pointer; an all-ones capacity marks a static literal, and a class word of 0 in front of it, the one header word `free` reads, keeps `free` off it. Three words would box every enum payload.
+- A `String` is one word, the address of an `Array<UInt8>` block: `len`, `cap`, then the UTF-8 bytes, with no terminator. A literal is a data-segment block with `cap == len`, so an append copies it first, behind a class word of 0, the one header word `free` reads, which keeps `free` off it. A host reads a String's length from its header; a NUL stays refused, because a path crosses into the OS as a C string and a code quote joins its parts with NUL (decided 2026-12-12 in track strings3: one layout for both types).
 - `m.keys()` copies its keys; `Array<T>` owns its elements.
 - An `Array<T>` is one word, the address of a block with its `len`, `cap` and elements, and address 0 is the empty array; a growth hands the moved block back to the receiver's place as an in-out value (decided 2026-12-11 by the user: no special types, and `String` becomes `Array<UInt8>` with a validity fact).
 - A map store takes its key.

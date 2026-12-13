@@ -8,9 +8,9 @@ statement of what UTF-8 admits, and `decodeUtf8` and `stringFault` both ask it,
 so `tests/text.rs` checks them against Rust's `std::str::from_utf8`, not against
 each other.
 
-`decodeUtf8` accepts `0x00` and `stringFromBytes` refuses it: a `String` is
-NUL-terminated, so the two differ in what a `String` can hold, not in
-what UTF-8 means.
+`decodeUtf8` accepts `0x00` and `stringFromBytes` refuses it: a `String`
+holds no NUL, so the two differ in what a `String` can hold, not in what
+UTF-8 means.
 
 ## decodeUtf8
 

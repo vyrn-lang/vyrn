@@ -1502,7 +1502,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         |mut caller: Caller<'_, T<X>>, path: i32, mode: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
-            let path = cstr(data, path)?;
+            let path = guest_string(data, path)?;
             let caps = streams.caps.as_ref().ok_or_else(|| Error::msg("no host"))?;
             caps.req
                 .send((path, mode))
@@ -1539,7 +1539,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "text",
         |mut caller: Caller<'_, T<X>>, s: i32, key: i32, line: i64, col: i64| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            Ok((host.gen.code).text(cstr(data, s)?, cstr(data, key)?, line, col))
+            Ok((host.gen.code).text(guest_string(data, s)?, guest_string(data, key)?, line, col))
         },
     )?;
     linker.func_wrap(
@@ -1547,7 +1547,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "data",
         |mut caller: Caller<'_, T<X>>, s: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            Ok(host.gen.code.data(cstr(data, s)?))
+            Ok(host.gen.code.data(guest_string(data, s)?))
         },
     )?;
     linker.func_wrap(
@@ -1555,7 +1555,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "name",
         |mut caller: Caller<'_, T<X>>, s: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            denied(host.gen.code.name(&cstr(data, s)?))
+            denied(host.gen.code.name(&guest_string(data, s)?))
         },
     )?;
     linker.func_wrap(
@@ -1563,7 +1563,11 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "diag",
         |mut caller: Caller<'_, T<X>>, sev: i32, anchor: i32, msg: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            let (sev, anchor, msg) = (cstr(data, sev)?, cstr(data, anchor)?, cstr(data, msg)?);
+            let (sev, anchor, msg) = (
+                guest_string(data, sev)?,
+                guest_string(data, anchor)?,
+                guest_string(data, msg)?,
+            );
             denied(host.gen.code.diag(&sev, &anchor, &msg))
         },
     )?;
@@ -1574,7 +1578,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         |mut caller: Caller<'_, T<X>>, path: i32, line: i64, col: i64, s: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
-            let (path, text) = (cstr(data, path)?, cstr(data, s)?);
+            let (path, text) = (guest_string(data, path)?, guest_string(data, s)?);
             let caps = streams.caps.as_ref().ok_or_else(|| Error::msg("no host"))?;
             caps.req
                 .send((path.clone(), MODE_CODE_AT))
@@ -1599,7 +1603,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
             move |mut caller: Caller<'_, T<X>>, path: i32| -> Result<i64> {
                 let (data, host) = guest_mem(&mut caller)?;
                 let streams = &mut host.gen;
-                let path = cstr(data, path)?;
+                let path = guest_string(data, path)?;
                 let caps = streams.caps.as_ref().ok_or_else(|| Error::msg("no host"))?;
                 caps.req
                     .send((path, mode))
@@ -1617,7 +1621,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "at",
         |mut caller: Caller<'_, T<X>>, h: i64, path: i32, line: i64, col: i64| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            denied(host.gen.code.at(h, &cstr(data, path)?, line, col))
+            denied(host.gen.code.at(h, &guest_string(data, path)?, line, col))
         },
     )?;
     // A `String` crosses as a pointer and anything else as `bits` and a null.
@@ -1626,8 +1630,8 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "splice",
         |mut caller: Caller<'_, T<X>>, tag: i32, bits: i64, p: i32, indent: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            let text = (p != 0).then(|| cstr(data, p)).transpose()?;
-            let indent = cstr(data, indent)?;
+            let text = (p != 0).then(|| guest_string(data, p)).transpose()?;
+            let indent = guest_string(data, indent)?;
             denied(host.gen.code.splice(tag, bits, text, &indent))
         },
     )?;
@@ -1664,7 +1668,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         |mut caller: Caller<'_, T<X>>, kind: i64, arg: i32| -> Result<()> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
-            let arg = cstr(data, arg)?;
+            let arg = guest_string(data, arg)?;
             match kind {
                 // Needs the resolver, so it goes to the host thread.
                 vyrn_codegen::REFLECT_MODULE_INTERFACE | vyrn_codegen::REFLECT_MODULE_CODE => {
@@ -1775,15 +1779,16 @@ fn guest_mem<'a, X>(
     Ok(mem.data_and_store_mut(caller))
 }
 
-/// A NUL-terminated guest string. Vyrn strings are UTF-8 with no interior NUL,
-/// so this is a copy, not a parse.
+/// A guest String: the block of an `Array<UInt8>`, its `len` then the bytes 16
+/// bytes in. Vyrn strings are UTF-8, so this is a copy, not a parse.
 #[cfg(feature = "host")]
-fn cstr(data: &[u8], at: i32) -> wasmtime::Result<String> {
-    let rest = data
-        .get(at as usize..)
+fn guest_string(data: &[u8], at: i32) -> wasmtime::Result<String> {
+    let at = at as usize;
+    let bytes = (data.get(at..at + 8))
+        .and_then(|n| usize::try_from(u64::from_le_bytes(n.try_into().ok()?)).ok())
+        .and_then(|n| data.get(at + 16..at + 16 + n))
         .ok_or_else(|| wasmtime::Error::msg("bad string pointer"))?;
-    let n = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
-    Ok(String::from_utf8_lossy(&rest[..n]).into_owned())
+    Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// The key of a compiled artifact: the generator's whole module closure, not
