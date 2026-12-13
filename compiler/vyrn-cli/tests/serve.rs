@@ -1411,17 +1411,16 @@ fn get_later(
 
 /// A request whose `handle` waits parks at its `await`, and the next request
 /// runs on the same instance: the one that waits less answers first, though
-/// it came second.
+/// it came second. The bodies show the order; no wall-clock bound does.
 #[test]
 fn overlapping_waiting_requests_answer_in_timer_order() {
     let s = start_server_on(WAITING_SRC, &[]);
     let slow = get_later(s.server.port, "/slow", Duration::ZERO);
-    let fast = get_later(s.server.port, "/fast", Duration::from_millis(200));
-    let (fast, fast_took) = fast.join().unwrap();
-    let (slow, _) = slow.join().unwrap();
-    assert_eq!(fast.1, "/fast before=0 after=1 ended=1");
-    assert_eq!(slow.1, "/slow before=0 after=2 ended=2");
-    assert!(fast_took < Duration::from_millis(1000), "{fast_took:?}");
+    wait_parked(s.server.port, 1);
+    let (_, fast) = get(s.server.port, "/fast");
+    let ((_, slow), _) = slow.join().unwrap();
+    assert_eq!(fast, "/fast before=0 after=1 ended=1");
+    assert_eq!(slow, "/slow before=0 after=2 ended=2");
 }
 
 /// Module state may change at an `await`: the slow request read `count`
