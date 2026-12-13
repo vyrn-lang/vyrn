@@ -4709,11 +4709,6 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match w {
-            Word::Ext(ValType::I32) if self.cx.resolved(pty).is_string() => {
-                load_wrapped(b, a, off);
-                b.ins(&Instruction::Call(self.cx.rt.free));
-                Ok(())
-            }
             Word::Boxed => {
                 let p = b.local(ValType::I32);
                 load_wrapped(b, a, off);
@@ -8694,10 +8689,6 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         }
         match self.cx.repr(ty, line)? {
-            Repr::Scalar(ValType::I32) if self.cx.resolved(ty).is_string() => {
-                self.str_dup(b);
-                Ok(())
-            }
             Repr::Agg(l) => {
                 let src = b.local(ValType::I32);
                 b.ins(&Instruction::LocalSet(src));
@@ -8712,7 +8703,15 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(a));
                 Ok(())
             }
-            // An `Array`'s block: the copy walk writes the fresh block over the word it reads.
+            // An `Array`'s block, copied from the word on the stack.
+            Repr::Scalar(ValType::I32) if let Some(inner) = self.cx.represented(ty).array_of() => {
+                let stride = self.stride(&inner, line)?;
+                let (nb, n) = self.arr_dup(b, stride);
+                self.arr_walk(m, b, nb, n, stride, &inner, line)?;
+                b.ins(&Instruction::LocalGet(nb));
+                Ok(())
+            }
+            // Any other block: the copy walk writes the fresh block over the word it reads.
             Repr::Scalar(_) => {
                 let v = b.local(ValType::I32);
                 b.ins(&Instruction::LocalSet(v));
@@ -9011,6 +9010,57 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
+    /// Copies the `Array` block whose header address is on the stack: the header and the
+    /// elements in one copy, the empty array's header being the zero page's. Leaves nothing
+    /// on the stack and returns the locals of the fresh block and of its length.
+    fn arr_dup(&mut self, b: &mut Frame, stride: u32) -> (u32, u32) {
+        let (n, bytes, src) = (
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+        );
+        b.ins(&Instruction::LocalTee(src));
+        b.ins(&Instruction::I64Load(at(arr_len())));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::LocalTee(n));
+        if stride != 1 {
+            b.ins(&Instruction::I32Const(stride as i32));
+            b.ins(&Instruction::I32Mul);
+        }
+        b.ins(&Instruction::I32Const(arr_data_at() as i32));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(bytes));
+        let nb = self.dup_buf(b, src, bytes, bytes);
+        // The copy's capacity is its length: a copy is a fresh block, and the room the
+        // original had spare is not part of its value.
+        b.ins(&Instruction::LocalGet(nb));
+        b.ins(&Instruction::LocalGet(n));
+        b.ins(&Instruction::I64ExtendI32U);
+        b.ins(&Instruction::I64Store(at(arr_cap())));
+        (nb, n)
+    }
+
+    /// Copies each of the `n` elements of the fresh `Array` block `nb` that reach heap.
+    #[allow(clippy::too_many_arguments)]
+    fn arr_walk(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        nb: u32,
+        n: u32,
+        stride: u32,
+        inner: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        if !self.walks(false, inner) {
+            return Ok(());
+        }
+        let data = b.local(ValType::I32);
+        arr_data(b, nb);
+        b.ins(&Instruction::LocalSet(data));
+        self.each(m, b, ShapeWalk::Copy, data, n, stride, inner, line)
+    }
+
     /// Emits the walk that duplicates the storage a `ty` value at `a` owns.
     fn copy_body(
         &mut self,
@@ -9020,48 +9070,17 @@ impl<'p> Fn_<'_, 'p> {
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
+        let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
-            ref t if t.is_string() => {
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word()));
-                self.str_dup(b);
-                b.ins(&Instruction::I32Store(word()));
-                Ok(())
-            }
             ref arr_ty if let Some(inner) = arr_ty.array_of() => {
                 let stride = self.stride(&inner, line)?;
-                let (n, bytes, src) = (
-                    b.local(ValType::I32),
-                    b.local(ValType::I32),
-                    b.local(ValType::I32),
-                );
-                // The header and the elements in one copy; the empty array's header is the
-                // zero page's.
+                b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::I32Load(word_at(0)));
-                b.ins(&Instruction::LocalTee(src));
-                b.ins(&Instruction::I64Load(at(arr_len())));
-                b.ins(&Instruction::I32WrapI64);
-                b.ins(&Instruction::LocalTee(n));
-                b.ins(&Instruction::I32Const(stride as i32));
-                b.ins(&Instruction::I32Mul);
-                b.ins(&Instruction::I32Const(arr_data_at() as i32));
-                b.ins(&Instruction::I32Add);
-                b.ins(&Instruction::LocalSet(bytes));
-                let nb = self.dup_buf(b, src, bytes, bytes);
-                // The copy's capacity is its length: a copy is a fresh block,
-                // and the room the original had spare is not part of its value.
-                b.ins(&Instruction::LocalGet(nb));
-                b.ins(&Instruction::LocalGet(n));
-                b.ins(&Instruction::I64ExtendI32U);
-                b.ins(&Instruction::I64Store(at(arr_cap())));
-                b.ins(&Instruction::LocalGet(a));
+                let (nb, n) = self.arr_dup(b, stride);
                 b.ins(&Instruction::LocalGet(nb));
                 b.ins(&Instruction::I32Store(word_at(0)));
-                arr_data(b, nb);
-                b.ins(&Instruction::LocalSet(src));
-                self.each(m, b, ShapeWalk::Copy, src, n, stride, &inner, line)
+                self.arr_walk(m, b, nb, n, stride, &inner, line)
             }
             // A `SmallArray<T, N>` that has not spilled owns no buffer, so the
             // header copy is the whole copy of its storage.
@@ -9227,14 +9246,6 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match w {
-            Word::Ext(ValType::I32) if self.cx.resolved(pty).is_string() => {
-                b.ins(&Instruction::LocalGet(a));
-                load_wrapped(b, a, off);
-                self.str_dup(b);
-                b.ins(&Instruction::I64ExtendI32U);
-                b.ins(&Instruction::I64Store(at(off)));
-                Ok(())
-            }
             Word::Boxed => {
                 let size = self.cx.layout(pty, line)?.size;
                 let (src, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
