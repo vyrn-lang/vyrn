@@ -8,3 +8,4 @@ law:core/sumoddbad	sumOdd	n: value >= 0	n: value < 1000	-> value == n * n
 law:core/belowbad	countBelow	-> value >= 0	-> value <= xs.length
 law:core/maxbad	maxOf	xs: value.length >= 1	-> all(k in 0..xs.length, xs[k] <= value)	-> any(k in 0..xs.length, xs[k] == value)
 law:core/fillbad	fill	-> all(k in 0..xs.length, xs[k] == n)
+law:core/spanbad	width	s: 0 <= value.lo	s: value.lo <= value.hi	s: value.hi <= 1000	-> value == s.hi - s.lo

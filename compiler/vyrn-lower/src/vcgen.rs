@@ -29,7 +29,7 @@ use vyrn_frontend::core::Body;
 use vyrn_frontend::trap::Rule;
 use vyrn_prove::omega::{self, Row};
 
-use crate::model::{self, Ex, Logic, Poly, Stmt};
+use crate::model::{self, Ex, Logic, Poly, Slots, Stmt, Types};
 
 /// The obligation a goal comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,7 +422,7 @@ enum Pf {
 type Close<'a> = &'a dyn Fn(&[Poly], &Poly) -> Option<PCert>;
 
 /// The search for a [`Pf`]: the fresh locals it takes run from `next` to
-/// `end`, past [`model::bound`].
+/// `end`, past [`Slots::bound`].
 struct Search<'a> {
     close: Close<'a>,
     next: usize,
@@ -1013,13 +1013,17 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
     search(&small).or_else(|| search(&|_| true)).map(found)
 }
 
-/// Whether the logic kernel accepts the proof [`prove`] finds for `body`.
-pub fn closes(body: &Body) -> bool {
-    if model::prog(body).is_err() {
+/// Whether the logic kernel accepts the proof [`prove`] finds for `body`,
+/// whose record types `types` declares.
+pub fn closes(body: &Body, types: &Types) -> bool {
+    let Ok(slots) = Slots::of(body, types) else {
+        return false;
+    };
+    if model::prog(body, &slots).is_err() {
         return false;
     }
     let _p = vyrn_frontend::prof::phase("vcgen");
-    matches!(with_logic(|lg| prove(lg, body)), Some(Ok(())))
+    matches!(with_logic(|lg| prove(lg, body, &slots)), Some(Ok(())))
 }
 
 /// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
@@ -1047,12 +1051,11 @@ pub type Proved = Result<(), Goal>;
 /// a certificate, and `Vyrn.toy_sound` checked over the model. `Err` holds
 /// the first goal no certificate closes; `None` where the body is outside
 /// the toy fragment or the kernel refuses the proof.
-pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
-    let ss = model::prog(body).ok()?;
-    let r = body.names.len();
+pub fn prove(lg: &mut Logic, body: &Body, slots: &Slots) -> Option<Proved> {
+    let ss = model::prog(body, slots).ok()?;
     let linear = |hs: &[Poly], l: &Poly| certificate(hs, l, Reach::Linear);
-    let close = |g: &Goal, _: &str| g.proof(&linear, r).ok_or(());
-    match prove_by(lg, body, ss, &close)? {
+    let close = |g: &Goal, _: &str| g.proof(&linear, slots.r).ok_or(());
+    match prove_by(lg, body, slots, ss, &close)? {
         Ok(()) => Some(Ok(())),
         Err((g, ())) => Some(Err(g)),
     }
@@ -1062,12 +1065,13 @@ pub fn prove(lg: &mut Logic, body: &Body) -> Option<Proved> {
 fn prove_by<E>(
     lg: &mut Logic,
     body: &Body,
+    slots: &Slots,
     ss: Vec<Stmt>,
     close: &dyn Fn(&Goal, &str) -> Result<Pf, E>,
 ) -> Option<Result<(), (Goal, E)>> {
-    let pre = precondition(body)?;
-    let post = model::post(body).ok()?;
-    let r = body.names.len();
+    let pre = precondition(body, slots)?;
+    let post = model::post(body, slots).ok()?;
+    let r = slots.r;
     let mut cands: Vec<Vec<Poly>> = Vec::new();
     candidates(&ss, &pre, &mut Vec::new(), &mut cands);
     let (goals, ss) = loop {
@@ -1205,17 +1209,20 @@ const DEFAULT: &[ast::Tactic] = &[ast::Tactic::Omega, ast::Tactic::Bounds];
 /// tactics of the `case` its name names that closes it, the rest by
 /// [`DEFAULT`], and the logic kernel checking the whole. `Err` holds why it
 /// is not proved, for the refusal.
-pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
-    let ss = model::prog(body).map_err(|why| format!("`vcgen` reads no body with {why}"))?;
+pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), String> {
+    let unfit = |why| format!("`vcgen` reads no body with {why}");
+    let slots = Slots::of(body, types).map_err(unfit)?;
+    let ss = model::prog(body, &slots).map_err(unfit)?;
     let named = |n: &str| (cases.iter()).find(|c| c.name == n);
     let all: Vec<String> = {
-        let pre = precondition(body).ok_or("`vcgen` reads no clause outside the toy fragment")?;
+        let pre = (precondition(body, &slots))
+            .ok_or("`vcgen` reads no clause outside the toy fragment")?;
         let vc = Vc {
-            r: body.names.len(),
+            r: slots.r,
             tags: tags_of(&ss, &vec![Vec::new(); count(&ss)]),
         };
-        let post =
-            model::post(body).map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
+        let post = model::post(body, &slots)
+            .map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
         let gs =
             goals(&vc, &ss, &pre, &post).ok_or("`vcgen` reads no condition but a comparison")?;
         let loops = lines(&ss);
@@ -1238,7 +1245,7 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
                 .join(", ")
         ));
     }
-    let r = body.names.len();
+    let r = slots.r;
     let close = |g: &Goal, name: &str| -> Result<Pf, String> {
         let tactics = (named(name).map(|c| &c.tactics[..]))
             .filter(|t| !t.is_empty())
@@ -1259,11 +1266,11 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
                 "`{}` finds no {} proof of `{name}`, at the goal `{}`",
                 words.join("; "),
                 reach.kind(),
-                said(g, body)
+                said(g, body, &slots)
             )
         })
     };
-    let out = with_logic(|lg| prove_by(lg, body, ss, &close));
+    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close));
     match out {
         Some(Ok(())) => Ok(()),
         Some(Err((_, why))) => Err(why),
@@ -1273,13 +1280,15 @@ pub fn cases(body: &Body, cases: &[ProofCase]) -> Result<(), String> {
 
 /// `g` in Vyrn: its premises, then `|-` and its conclusion, each `l >= 0`
 /// over the body's names.
-fn said(g: &Goal, body: &Body) -> String {
-    let r = body.names.len();
-    let local = |x: usize| match body.names.get(x) {
-        Some(_) => (body.spoken(vyrn_frontend::core::Name(x as u32))).into_owned(),
-        None if x == r => "value".to_string(),
-        None if x == r + 1 => "k".to_string(),
-        None => format!("y{}", x - r - 1),
+fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
+    let r = slots.r;
+    let spoken = |x: usize| (body.spoken(vyrn_frontend::core::Name(x as u32))).into_owned();
+    let local = |x: usize| match (body.names.get(x), slots.owner(x)) {
+        (Some(_), _) => spoken(x),
+        (None, Some((n, f))) => format!("{}.{f}", spoken(n)),
+        (None, None) if x == r => "value".to_string(),
+        (None, None) if x == r + 1 => "k".to_string(),
+        (None, None) => format!("y{}", x - r - 1),
     };
     let name = |c: usize| match model::atomic(c) {
         model::Atomic::Local(x) => local(x),
@@ -1369,12 +1378,12 @@ fn goals(vc: &Vc, ss: &[Stmt], pre: &[Poly], post: &[model::Quant]) -> Option<Ve
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
-fn precondition(body: &Body) -> Option<Vec<Poly>> {
+fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
     let lins = (body.assumes.iter().chain(promised))
-        .map(model::atom_polys)
+        .map(|a| model::atom_polys(a, slots))
         .collect::<Option<Vec<_>>>()?;
     // A model array is a list, which may be longer than `Int64` counts; a
     // Vyrn array is not, so every entry holds each length in `0..=MAX`.
@@ -1585,11 +1594,11 @@ const FUEL: u64 = 200;
 /// The most argument lists [`refute`] tries.
 const SAMPLES: usize = 256;
 
-/// A call that breaks a body's result clause: its arguments by slot, the
-/// value it returns past the failed check, and the check's line.
+/// A call that breaks a body's result clause: its arguments as Vyrn spells
+/// them, the value it returns past the failed check, and the check's line.
 #[derive(Debug)]
 pub struct Refuted {
-    pub args: Vec<(usize, i64)>,
+    pub args: Vec<String>,
     pub value: i64,
     pub line: usize,
 }
@@ -1598,12 +1607,20 @@ pub struct Refuted {
 /// return breaks the result clause, found by running sampled arguments and
 /// confirmed by the logic kernel's check of `Vyrn.Toy.refute`; `None` where
 /// no sample breaks it, or the body is outside the toy fragment.
-pub fn refute(body: &Body) -> Option<Refuted> {
-    let ss = model::prog(body).ok()?;
-    let pre = precondition(body)?;
-    let params: Vec<usize> = body.params.iter().map(|n| n.index()).collect();
+pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
+    let slots = Slots::of(body, types).ok()?;
+    let ss = model::prog(body, &slots).ok()?;
+    let pre = precondition(body, &slots)?;
+    // Each scalar parameter's slot, then each field of a record parameter.
+    let mut params: Vec<(usize, &vyrn_frontend::ast::Type)> = Vec::new();
+    for p in &body.params {
+        match slots.fields(p.index()).next() {
+            None => params.push((p.index(), &body.names[p.index()].ty)),
+            Some(_) => params.extend(slots.fields(p.index()).map(|(y, f)| (y, &f.ty))),
+        }
+    }
     let choices: Vec<Vec<i64>> = (params.iter())
-        .map(|&x| match body.names[x].ty {
+        .map(|&(x, ty)| match ty {
             vyrn_frontend::ast::Type::Bool => vec![0, 1],
             _ => values(x, &pre),
         })
@@ -1612,13 +1629,13 @@ pub fn refute(body: &Body) -> Option<Refuted> {
     for n in 0..total.min(SAMPLES) {
         let mut code = n;
         let args: Vec<(usize, i64)> = (params.iter().zip(&choices))
-            .map(|(&x, c)| {
+            .map(|(&(x, _), c)| {
                 let v = c[code % c.len()];
                 code /= c.len();
                 (x, v)
             })
             .collect();
-        let mut env = vec![0; body.names.len()];
+        let mut env = vec![0; slots.bound()];
         for (x, v) in &args {
             env[*x] = *v;
         }
@@ -1634,8 +1651,19 @@ pub fn refute(body: &Body) -> Option<Refuted> {
             continue;
         };
         let line = failed(&body.stmts)?;
-        return confirm(&ss, &pre, body.names.len(), &args).then_some(Refuted {
-            args,
+        let at = |x: usize| args.iter().find(|a| a.0 == x).map_or(0, |a| a.1);
+        let spelled = (body.params.iter()).map(|p| match slots.fields(p.index()).next() {
+            None => at(p.index()).to_string(),
+            Some(_) => {
+                let fs: Vec<String> = (slots.fields(p.index()))
+                    .map(|(y, f)| format!("{}: {}", f.name, at(y)))
+                    .collect();
+                format!("{} {{ {} }}", body.names[p.index()].ty, fs.join(", "))
+            }
+        });
+        let shown = spelled.collect();
+        return confirm(&ss, &pre, slots.r, &args).then_some(Refuted {
+            args: shown,
             value,
             line,
         });

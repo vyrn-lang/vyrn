@@ -2,16 +2,17 @@
 //! std/logic (`vyrn-logic/logic/Logic.lean`), and the logic kernel that
 //! evaluates such terms.
 //!
-//! The toy fragment: every name of the body is an `Int64`, a `Bool`, or an
-//! `Array<Int64>`; a `Bool` is an `Int64` holding 0 or 1. Its rows are lets
-//! and stores of a value or of `+ - * == != < <= > >= && || ! -`, lets of an
-//! array's length or element, a store of an element, `push` and `pop`, `if`,
-//! loops, blocks, `break`, `continue`, `return` of a value, traps, index
-//! checks, and checks of clauses whose atoms compare sums with `< <= > >= ==`
-//! and no case of `or`.
-//! A name's slot in `Vyrn.Env` is its index in [`Body::names`]; a `let` of
-//! an array names the slot of the array it reads. [`prog`] refuses any other
-//! body, naming the first row outside the fragment.
+//! The toy fragment: every name of the body is an `Int64`, a `Bool`, an
+//! `Array<Int64>`, or a record whose fields are `Int64` and `Bool`; a `Bool`
+//! is an `Int64` holding 0 or 1. Its rows are lets and stores of a value or
+//! of `+ - * == != < <= > >= && || ! -`, lets of an array's length or
+//! element, a store of an element, `push` and `pop`, lets, stores and reads
+//! of a record's fields, a record literal, `if`, loops, blocks, `break`,
+//! `continue`, `return` of a value, traps, index checks, and checks of
+//! clauses whose atoms compare sums with `< <= > >= ==` and no case of `or`.
+//! [`Slots`] places each name in `Vyrn.Env`; a `let` of an array names the
+//! slot of the array it reads. [`prog`] refuses any other body, naming the
+//! first row outside the fragment.
 //!
 //! [`prog`] writes the body as [`Stmt`], which mirrors `Vyrn.Stmt` one
 //! constructor to one, and [`term`] writes that as the kernel's term. The
@@ -29,12 +30,12 @@
 //! std/logic. Every term a query builds is released when the query ends
 //! ([`Logic::scoped`]), so a held [`ExprId`] never outlives its query.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
-use vyrn_frontend::ast::{BinOp, Type, UnOp};
+use vyrn_frontend::ast::{BinOp, Field, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
-use vyrn_frontend::core::{Arg, Body, Lit, Name, Op, Place, Rhs, St, Val};
+use vyrn_frontend::core::{Arg, Body, Ctor, Lit, Name, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
 
@@ -59,8 +60,114 @@ pub const ATOMS: usize = 1 << 20;
 /// `Vyrn.wide`: an element's index, a local or a literal, is below it.
 pub const WIDE: usize = 1 << 10;
 
-/// How many fresh locals a proof may take past [`bound`].
+/// How many fresh locals a proof may take past [`Slots::bound`].
 pub const FRESH: usize = 16;
+
+/// The program's type declarations, by name.
+pub type Types = HashMap<String, TypeDecl>;
+
+/// What a name of the body holds in the model.
+enum Kind {
+    /// An `Int64` or a `Bool`, in the name's own slot.
+    Scalar,
+    /// An `Array<Int64>`, the list `Vyrn.Env.a` holds at the name's slot.
+    Array,
+    /// A record: field `fields[i]` in slot `first + i`, in declaration order.
+    Record { first: usize, fields: Vec<Field> },
+}
+
+/// Where the model keeps each name of a body in `Vyrn.Env`: a scalar or an
+/// array at the name's index in [`Body::names`], a record's fields one slot
+/// each past the names, then the result, the quantifiers' bound and the
+/// proof's fresh locals. A record has no slot of its own, so a row that
+/// reads a record whole names each field.
+pub struct Slots {
+    kinds: Vec<Kind>,
+    /// The result's slot, past every field's.
+    pub r: usize,
+}
+
+impl Slots {
+    /// The slots of `body`'s names, whose record types `types` declares;
+    /// `Err` for a name of a type outside the fragment.
+    pub fn of(body: &Body, types: &Types) -> Result<Slots, Unfit> {
+        let scalar = |t: &Type| matches!(t, Type::Int | Type::Bool);
+        let mut next = body.names.len();
+        let mut kinds = Vec::with_capacity(body.names.len());
+        for n in &body.names {
+            let kind = match &n.ty {
+                t if scalar(t) => Kind::Scalar,
+                t if t.array_of() == Some(&Type::Int) => Kind::Array,
+                Type::Named(t) => {
+                    let fields = match types.get(t) {
+                        Some(d) if d.type_params.is_empty() => match &d.base {
+                            Type::Record(fs) if fs.iter().all(|f| scalar(&f.ty)) => fs,
+                            _ => return Err("a record with a field other than Int64 or Bool"),
+                        },
+                        _ => return Err(
+                            "a name of a type other than Int64, Bool, Array<Int64> and a record",
+                        ),
+                    };
+                    let first = next;
+                    next += fields.len();
+                    Kind::Record {
+                        first,
+                        fields: fields.clone(),
+                    }
+                }
+                _ => {
+                    return Err(
+                        "a name of a type other than Int64, Bool, Array<Int64> and a record",
+                    )
+                }
+            };
+            kinds.push(kind);
+        }
+        Ok(Slots { kinds, r: next })
+    }
+
+    /// The slot a quantifier binds, past the result's: one serves them all,
+    /// as none nests in another. The proof's fresh locals follow it.
+    pub fn bound(&self) -> usize {
+        self.r + 1
+    }
+
+    fn kind(&self, x: usize) -> &Kind {
+        self.kinds.get(x).unwrap_or(&Kind::Scalar)
+    }
+
+    fn array(&self, x: usize) -> bool {
+        matches!(self.kind(x), Kind::Array)
+    }
+
+    /// The fields of record name `x`, each with its slot; empty for a name
+    /// that is no record.
+    pub fn fields(&self, x: usize) -> impl Iterator<Item = (usize, &Field)> {
+        let (first, fields): (usize, &[Field]) = match self.kind(x) {
+            Kind::Record { first, fields } => (*first, fields),
+            _ => (0, &[]),
+        };
+        (fields.iter().enumerate()).map(move |(i, f)| (first + i, f))
+    }
+
+    fn record(&self, x: usize) -> bool {
+        matches!(self.kind(x), Kind::Record { .. })
+    }
+
+    /// The slot of field `f` of record name `x`.
+    pub fn field(&self, x: usize, f: &str) -> Option<usize> {
+        self.fields(x).find(|(_, g)| g.name == f).map(|(y, _)| y)
+    }
+
+    /// The record name and the field slot `y` holds.
+    pub fn owner(&self, y: usize) -> Option<(usize, &str)> {
+        (0..self.kinds.len()).find_map(|x| {
+            self.fields(x)
+                .find(|(z, _)| *z == y)
+                .map(|(_, f)| (x, &*f.name))
+        })
+    }
+}
 
 fn code(a: usize, j: usize, r: usize) -> Option<usize> {
     let q = a.checked_mul(WIDE)?.checked_add(j)?;
@@ -225,11 +332,11 @@ const MAX: i128 = i64::MAX as i128;
 
 /// The facts that make atom `a` hold, as the emitted check decides it.
 /// `None` for an atom outside the toy fragment.
-pub fn atom_polys(a: &Atom) -> Option<Vec<Poly>> {
+pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
     if !matches!(a.ty, Type::Int | Type::Bool) {
         return None;
     }
-    let (l, r) = (side_poly(&a.l)?, side_poly(&a.r)?);
+    let (l, r) = (side_poly(&a.l, slots)?, side_poly(&a.r, slots)?);
     let mut out = match a.op {
         BinOp::LtEq => vec![r.plus(&l, -1)],
         BinOp::Lt => vec![r.plus(&l, -1).shift(-1)],
@@ -241,7 +348,7 @@ pub fn atom_polys(a: &Atom) -> Option<Vec<Poly>> {
     if a.l.alone().is_none() || a.r.alone().is_none() {
         for side in [&a.l, &a.r] {
             if side.alone().is_none() {
-                out.extend(side_ranges(side)?);
+                out.extend(side_ranges(side, slots)?);
             }
         }
     }
@@ -250,10 +357,10 @@ pub fn atom_polys(a: &Atom) -> Option<Vec<Poly>> {
 
 /// The facts that make `p` hold. It is a fact of mathematical integers,
 /// which no run-time check decides, so no range joins it.
-fn product_polys(p: &Product) -> Option<Vec<Poly>> {
+fn product_polys(p: &Product, slots: &Slots) -> Option<Vec<Poly>> {
     let mono = |(k, m): &(i64, Vec<Operand>)| {
         (m.iter()).try_fold(Poly::constant(i128::from(*k)), |acc, o| {
-            acc.mul(&operand_poly(1, o)?)
+            acc.mul(&operand_poly(1, o, slots)?)
         })
     };
     let sum = (p.sum.iter()).try_fold(Poly::constant(0), |acc, t| Some(acc.plus(&mono(t)?, 1)))?;
@@ -268,30 +375,33 @@ fn product_polys(p: &Product) -> Option<Vec<Poly>> {
 }
 
 /// The facts of a clause's comparisons and products.
-fn clause_polys(atoms: &[Atom], products: &[Product]) -> Option<Vec<Poly>> {
-    let atoms = atoms.iter().map(atom_polys);
-    let products = products.iter().map(product_polys);
+fn clause_polys(atoms: &[Atom], products: &[Product], slots: &Slots) -> Option<Vec<Poly>> {
+    let atoms = atoms.iter().map(|a| atom_polys(a, slots));
+    let products = products.iter().map(|p| product_polys(p, slots));
     Some(atoms.chain(products).collect::<Option<Vec<_>>>()?.concat())
 }
 
-fn operand_poly(k: i64, o: &Operand) -> Option<Poly> {
+fn operand_poly(k: i64, o: &Operand, slots: &Slots) -> Option<Poly> {
     let k = i128::from(k);
     match (&o.of, o.part.as_deref()) {
-        (Val::Name(n), None) => Some(Poly::var(n.index(), k)),
-        (Val::Name(n), Some("length")) => Some(Poly::var(len_at(n.index())?, k)),
+        (Val::Name(n), None) if !slots.record(n.index()) => Some(Poly::var(n.index(), k)),
+        (Val::Name(n), Some("length")) if slots.array(n.index()) => {
+            Some(Poly::var(len_at(n.index())?, k))
+        }
+        (Val::Name(n), Some(f)) => Some(Poly::var(slots.field(n.index(), f)?, k)),
         (Val::Lit(Lit::Int(v)), None) => Some(Poly::constant(k * i128::from(*v))),
         _ => None,
     }
 }
 
-fn side_poly(s: &Side) -> Option<Poly> {
+fn side_poly(s: &Side, slots: &Slots) -> Option<Poly> {
     s.terms().try_fold(Poly::constant(0), |acc, (k, o)| {
-        Some(acc.plus(&operand_poly(*k, o)?, 1))
+        Some(acc.plus(&operand_poly(*k, o, slots)?, 1))
     })
 }
 
 /// Each product and each partial sum of `s` within `Int64`.
-fn side_ranges(s: &Side) -> Option<Vec<Poly>> {
+fn side_ranges(s: &Side, slots: &Slots) -> Option<Vec<Poly>> {
     let mut out = Vec::new();
     let mut sum: Option<Poly> = None;
     let within = |l: &Poly, out: &mut Vec<Poly>| {
@@ -299,7 +409,7 @@ fn side_ranges(s: &Side) -> Option<Vec<Poly>> {
         out.push(Poly::constant(MAX).plus(l, -1));
     };
     for (k, o) in s.terms() {
-        let t = operand_poly(*k, o)?;
+        let t = operand_poly(*k, o, slots)?;
         if *k != 1 {
             within(&t, &mut out);
         }
@@ -326,15 +436,9 @@ pub struct Quant {
     pub body: Vec<Poly>,
 }
 
-/// The slot a quantifier binds, past the result's: one serves them all, as
-/// none nests in another. The proof's fresh locals follow it.
-pub fn bound(body: &Body) -> usize {
-    body.names.len() + 1
-}
-
-/// The quantifier `q` over slots, `k` its bound slot and `at` the slot of
-/// each name it reads.
-fn quant(q: &Bounded, k: usize, at: &dyn Fn(Name) -> Option<usize>) -> Option<Quant> {
+/// The quantifier `q` over slots, `at` the slot of each name it reads.
+fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Option<Quant> {
+    let k = slots.bound();
     let name = |o: &Operand| match &o.of {
         Val::Name(n) => Some(Operand {
             of: Val::Name(Name(at(*n)? as u32)),
@@ -346,7 +450,7 @@ fn quant(q: &Bounded, k: usize, at: &dyn Fn(Name) -> Option<usize>) -> Option<Qu
         a.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
             let t = match t {
                 Arm::Bound => Poly::var(k, i128::from(*f)),
-                Arm::Of(o) => operand_poly(*f, &name(o)?)?,
+                Arm::Of(o) => operand_poly(*f, &name(o)?, slots)?,
                 Arm::At(xs, i) => {
                     let Val::Name(xs) = name(xs)?.of else {
                         return None;
@@ -374,7 +478,7 @@ fn quant(q: &Bounded, k: usize, at: &dyn Fn(Name) -> Option<usize>) -> Option<Qu
     };
     let side = |s: &Side| {
         let by = |j: usize| Some(Val::Name(Name(at(Name(j as u32))? as u32)));
-        side_poly(&s.with(&by)?)
+        side_poly(&s.with(&by)?, slots)
     };
     let mut body = Vec::new();
     for (l, op, r) in &q.atoms {
@@ -397,16 +501,15 @@ fn quant(q: &Bounded, k: usize, at: &dyn Fn(Name) -> Option<usize>) -> Option<Qu
     })
 }
 
-/// The quantifiers of `body`'s result clause over slots: the result is
+/// The quantifiers of `body`'s result clause over `slots`: the result is
 /// slot `r`, parameter `k` its own slot.
-pub fn post(body: &Body) -> Result<Vec<Quant>, Unfit> {
-    let r = body.names.len();
+pub fn post(body: &Body, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
     let at = |n: Name| match n.index().checked_sub(1) {
-        None => Some(r),
+        None => Some(slots.r),
         Some(k) => body.params.get(k).map(|p| p.index()),
     };
     (body.post.iter())
-        .map(|q| quant(q, bound(body), &at).ok_or("a result quantifier outside the fragment"))
+        .map(|q| quant(q, slots, &at).ok_or("a result quantifier outside the fragment"))
         .collect()
 }
 
@@ -451,25 +554,23 @@ pub enum Stmt {
 
 /// The `Vyrn.Stmt` of `body`, built in `logic`'s store, with each loop's
 /// invariant taken from its row.
-pub fn stmt(logic: &mut Logic, body: &Body) -> Result<ExprId, Unfit> {
-    Ok(term(logic, &prog(body)?))
+pub fn stmt(logic: &mut Logic, body: &Body, slots: &Slots) -> Result<ExprId, Unfit> {
+    Ok(term(logic, &prog(body, slots)?))
 }
 
-/// The statements of `body`, each loop's invariant taken from its row.
-pub fn prog(body: &Body) -> Result<Vec<Stmt>, Unfit> {
+/// The statements of `body` over `slots`, each loop's invariant taken from
+/// its row.
+pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
-    if bound(body) + FRESH >= WIDE {
+    if slots.bound() + FRESH >= WIDE {
         return Err("more names than a clause numbers");
     }
-    let fits = |t: &Type| matches!(t, Type::Int | Type::Bool) || t.array_of() == Some(&Type::Int);
-    if !body.names.iter().all(|n| fits(&n.ty)) {
-        return Err("a name of a type other than Int64, Bool and Array<Int64>");
-    }
     let mut m = Arrays {
-        body,
+        slots,
         root: (0..body.names.len()).collect(),
+        copies: Vec::new(),
     };
     m.rows(&body.stmts)
 }
@@ -477,13 +578,44 @@ pub fn prog(body: &Body) -> Result<Vec<Stmt>, Unfit> {
 /// The array each array name reads: a `let` of an array names the array it
 /// reads, and a `push` names the array it grows.
 struct Arrays<'a> {
-    body: &'a Body,
+    slots: &'a Slots,
     root: Vec<usize>,
+    /// Each `(x, y)` where the rows so far, with no branch or loop between,
+    /// set local `x` to local `y` and wrote neither since. An element read
+    /// at `x` reads at `y`, which holds the same value: `Vyrn.wp` substitutes
+    /// no expression for a local an element atom reads, so the read through
+    /// a temporary `let i = s.lo` would leave the goal unnamed.
+    copies: Vec<(usize, usize)>,
 }
 
 impl Arrays<'_> {
     fn array(&self, n: Name) -> bool {
-        self.body.names[n.index()].ty.array_of().is_some()
+        self.slots.array(n.index())
+    }
+
+    fn record(&self, n: Name) -> bool {
+        self.slots.record(n.index())
+    }
+
+    fn val(&self, v: &Val) -> Result<Ex, Unfit> {
+        val(v, self.slots)
+    }
+
+    /// The slot of field `f` of the record `p` names.
+    fn field(&self, p: &Place, f: &str) -> Result<usize, Unfit> {
+        match p {
+            Place::Name(n) => {
+                (self.slots.field(n.index(), f)).ok_or("a field of a name other than a record")
+            }
+            _ => Err("a field of a place other than a name"),
+        }
+    }
+
+    /// Each field of record name `n` set from the same field of `m`.
+    fn copy(&self, n: Name, m: Name) -> Stmt {
+        let from = self.slots.fields(m.index()).map(|(y, _)| Ex::Var(y));
+        let sets = (self.slots.fields(n.index()).zip(from)).map(|((x, _), e)| Stmt::Set(x, e));
+        Stmt::Block(sets.collect())
     }
 
     /// The slot of the array `p` names.
@@ -498,14 +630,67 @@ impl Arrays<'_> {
         let mut out = Vec::with_capacity(ss.len());
         for s in ss {
             if let Some(s) = self.row(s)? {
+                self.track(&s);
                 out.push(s);
             }
         }
         Ok(out)
     }
 
+    /// [`Arrays::copies`] after `s`.
+    fn track(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Set(x, e) => {
+                self.copies.retain(|(a, b)| a != x && b != x);
+                if let Ex::Var(y) = e {
+                    if y != x && *y < WIDE {
+                        self.copies.push((*x, *y));
+                    }
+                }
+            }
+            Stmt::Block(ss) => ss.iter().for_each(|s| self.track(s)),
+            Stmt::Ite(..) | Stmt::Loop { .. } => self.copies.clear(),
+            _ => {}
+        }
+    }
+
+    /// The index `i` an element read reads at, through [`Arrays::copies`].
+    fn index(&self, i: Ex) -> Ex {
+        match i {
+            Ex::Var(x) => match self.copies.iter().find(|(a, _)| *a == x) {
+                Some((_, y)) => Ex::Var(*y),
+                None => Ex::Var(x),
+            },
+            i => i,
+        }
+    }
+
+    /// The rows `ss` of a branch or a loop body, which start from `copies`.
+    fn nested(&mut self, ss: &[St], copies: Vec<(usize, usize)>) -> Result<Vec<Stmt>, Unfit> {
+        self.copies = copies;
+        self.rows(ss)
+    }
+
     fn row(&mut self, s: &St) -> Result<Option<Stmt>, Unfit> {
         Ok(Some(match s {
+            St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m))) if self.record(*n) => {
+                self.copy(*n, *m)
+            }
+            St::Let(n, Rhs::Make(Ctor::Record(_, fs), vs)) if self.record(*n) => {
+                let mut sets = Vec::with_capacity(fs.len());
+                for (x, f) in self.slots.fields(n.index()) {
+                    let at = (fs.iter().position(|g| *g == f.name))
+                        .ok_or("a record literal that fills no field")?;
+                    sets.push(Stmt::Set(x, self.val(&vs[at])?));
+                }
+                Stmt::Block(sets)
+            }
+            St::Let(n, _) if self.record(*n) => {
+                return Err("a record other than a name's or a literal")
+            }
+            St::Let(n, Rhs::Read(Place::Field(p, f))) if !matches!(&**p, Place::Name(m) if self.array(*m)) => {
+                Stmt::Set(n.index(), Ex::Var(self.field(p, f)?))
+            }
             St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m))) if self.array(*n) => {
                 self.root[n.index()] = self.root[m.index()];
                 return Ok(None);
@@ -516,7 +701,7 @@ impl Arrays<'_> {
                     return Err("a push other than onto a name");
                 };
                 let v = match v {
-                    Arg::Val(v) => val(v)?,
+                    Arg::Val(v) => self.val(v)?,
                     Arg::Place(Place::Name(x)) => Ex::Var(x.index()),
                     Arg::Place(_) => return Err("a push of a part"),
                 };
@@ -525,17 +710,28 @@ impl Arrays<'_> {
             }
             St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
             St::Let(n, Rhs::Read(Place::Elem(p, i))) => {
-                Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(val(i)?)))
+                let i = self.index(self.val(i)?);
+                Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(i)))
             }
             St::Let(n, Rhs::Read(Place::Field(p, f))) if f == "length" => {
                 Stmt::Set(n.index(), Ex::Len(self.of(p)?))
             }
-            St::Let(n, rhs) => Stmt::Set(n.index(), ex(rhs)?),
+            St::Let(n, rhs) => Stmt::Set(n.index(), ex(rhs, self.slots)?),
+            St::Store {
+                place: Place::Name(n),
+                value: Val::Name(m),
+                ..
+            } if self.record(*n) => self.copy(*n, *m),
+            St::Store {
+                place: Place::Field(p, f),
+                value,
+                ..
+            } => Stmt::Set(self.field(p, f)?, self.val(value)?),
             St::Store {
                 place: Place::Name(n),
                 value,
                 ..
-            } if !self.array(*n) => Stmt::Set(n.index(), val(value)?),
+            } if !self.array(*n) => Stmt::Set(n.index(), self.val(value)?),
             St::Store {
                 place: Place::Name(n),
                 value: Val::Name(m),
@@ -545,7 +741,7 @@ impl Arrays<'_> {
                 place: Place::Elem(p, i),
                 value,
                 ..
-            } => Stmt::Store(self.of(p)?, val(i)?, val(value)?),
+            } => Stmt::Store(self.of(p)?, self.val(i)?, self.val(value)?),
             St::Do {
                 rhs: Rhs::Call { callee, args, .. },
                 ..
@@ -556,7 +752,11 @@ impl Arrays<'_> {
             },
             St::If {
                 cond, then, els, ..
-            } => Stmt::Ite(val(cond)?, self.rows(then)?, self.rows(els)?),
+            } => {
+                let at = self.copies.clone();
+                let then = self.nested(then, at.clone())?;
+                Stmt::Ite(self.val(cond)?, then, self.nested(els, at)?)
+            }
             St::Loop {
                 body, invariant, ..
             } => {
@@ -564,10 +764,9 @@ impl Arrays<'_> {
                     None => (Vec::new(), Vec::new()),
                     Some(inv) if inv.opaque.is_empty() => {
                         let at = |n: Name| Some(self.root[n.index()]);
-                        let k = bound(self.body);
-                        let quants = (inv.bounded.iter()).map(|q| quant(q, k, &at));
+                        let quants = (inv.bounded.iter()).map(|q| quant(q, self.slots, &at));
                         (
-                            clause_polys(&inv.atoms, &inv.products)
+                            clause_polys(&inv.atoms, &inv.products, self.slots)
                                 .ok_or("an invariant outside the fragment")?,
                             quants
                                 .collect::<Option<_>>()
@@ -579,7 +778,7 @@ impl Arrays<'_> {
                 Stmt::Loop {
                     inv,
                     quants,
-                    body: self.rows(body)?,
+                    body: self.nested(body, Vec::new())?,
                     line: invariant.as_ref().map(|i| i.line),
                 }
             }
@@ -590,7 +789,7 @@ impl Arrays<'_> {
                 value: Some(v),
                 is_try: false,
                 ..
-            } => Stmt::Ret(val(v)?),
+            } => Stmt::Ret(self.val(v)?),
             St::Trap => Stmt::Trap,
             St::Check(c) => match &c.guard {
                 Guard::Clause {
@@ -599,7 +798,8 @@ impl Arrays<'_> {
                     products,
                     ..
                 } if or.is_empty() => Stmt::Check(
-                    clause_polys(atoms, products).ok_or("a clause outside the fragment")?,
+                    clause_polys(atoms, products, self.slots)
+                        .ok_or("a clause outside the fragment")?,
                     c.rule,
                 ),
                 Guard::Index(p, i) => {
@@ -607,7 +807,7 @@ impl Arrays<'_> {
                         len_at(self.of(p)?).ok_or("an array past a clause's atoms")?,
                         1,
                     );
-                    let i = match val(i)? {
+                    let i = match self.val(i)? {
                         Ex::Var(x) => Poly::var(x, 1),
                         Ex::Lit(v) => Poly::constant(v),
                         _ => return Err("an index other than a name or a literal"),
@@ -621,13 +821,13 @@ impl Arrays<'_> {
     }
 }
 
-fn ex(rhs: &Rhs) -> Result<Ex, Unfit> {
+fn ex(rhs: &Rhs, slots: &Slots) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
-        Rhs::Val(v) => return val(v),
+        Rhs::Val(v) => return val(v, slots),
         Rhs::Prim(op, args, _) => (op, args),
         _ => return Err("a right-hand side other than a value or an operator"),
     };
-    let mut args = args.iter().map(val).collect::<Result<Vec<_>, _>>()?;
+    let mut args = (args.iter().map(|v| val(v, slots))).collect::<Result<Vec<_>, _>>()?;
     let head = match (op, args.len()) {
         (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
         (Op::Un(UnOp::Not), 1) => "Vyrn.Ex.not",
@@ -655,8 +855,9 @@ fn ex(rhs: &Rhs) -> Result<Ex, Unfit> {
     Ok(Ex::Op(head, args))
 }
 
-fn val(v: &Val) -> Result<Ex, Unfit> {
+fn val(v: &Val, slots: &Slots) -> Result<Ex, Unfit> {
     match v {
+        Val::Name(n) if slots.record(n.index()) => Err("a record as a value"),
         Val::Name(n) => Ok(Ex::Var(n.index())),
         Val::Lit(Lit::Int(i)) => Ok(Ex::Lit(i128::from(*i))),
         Val::Lit(Lit::Bool(b)) => Ok(Ex::Lit(i128::from(*b))),

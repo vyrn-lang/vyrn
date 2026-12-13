@@ -9477,8 +9477,7 @@ fn typed(
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
         let name = top.spelled(&top.name);
-        let args: Vec<String> = r.args.iter().map(|(_, v)| v.to_string()).collect();
-        let call = format!("{name}({})", args.join(", "));
+        let call = format!("{name}({})", r.args.join(", "));
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
             .and_then(|f| f.ret_clause.as_ref())
@@ -9548,14 +9547,14 @@ fn typed(
         // A measure's row where a turn ends states `m >= 0`, not that `m`
         // fell, so only the walk proves it.
         let fell = |r: &Raises| matches!(r, Raises::Measure { start: false, .. });
-        if unshown.iter().any(|u| !fell(&u.1)) && crate::vcgen::closes(&body) {
+        if unshown.iter().any(|u| !fell(&u.1)) && crate::vcgen::closes(&body, types) {
             unshown.retain(|u| fell(&u.1));
         }
         // A kept result check of a proved module that a sampled call
         // breaks is refused with the call.
         let kept = |u: &(Diagnostic, Raises)| u.1 == Raises::Result;
         if proved && unshown.iter().any(kept) {
-            if let Some(r) = crate::vcgen::refute(&body) {
+            if let Some(r) = crate::vcgen::refute(&body, types) {
                 unshown.retain(|u| !kept(u));
                 unshown.push((falsified(r), Raises::Result));
             }
@@ -9566,13 +9565,13 @@ fn typed(
     // proved by `vcgen` as a body with a `proof` block is.
     if let Some(f) = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded)) {
         let body = stated(program, own, top);
-        match crate::vcgen::cases(&body, &f.proof) {
+        match crate::vcgen::cases(&body, types, &f.proof) {
             Ok(()) => unshown.retain(|u| matches!(u.1, Raises::Measure { start: false, .. })),
             // A proved module's proof that a sampled call breaks is refused
             // with the call; a result clause that multiplies values keeps no
             // check, so only this walk reaches it.
             Err(why) => {
-                let d = match proved.then(|| crate::vcgen::refute(&body)).flatten() {
+                let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
                     Some(r) => falsified(r),
                     None => {
                         let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);

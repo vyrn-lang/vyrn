@@ -986,6 +986,7 @@ compiler/vyrn-cli/tests/proved/core/fillbad.vyrn	0	cbf29ce484222325	20	20	105e48
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/maxbad.vyrn	0	cbf29ce484222325	20	17	b79fd0feb3fa7923
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
+compiler/vyrn-cli/tests/proved/core/spanbad.vyrn	0	cbf29ce484222325	20	16	ad852e2f7e338eec
 compiler/vyrn-cli/tests/proved/core/sumoddbad.vyrn	0	cbf29ce484222325	20	16	054cf21c569b511b
 compiler/vyrn-cli/tests/proved/main.vyrn	0	cbf29ce484222325	20	18	eecd06e1e9f301d8
 compiler/vyrn-cli/tests/refusals/apart/kid.vyrn	0	cbf29ce484222325	20	15	33857300c8327a01
@@ -1672,6 +1673,7 @@ examples/sizedints.vyrn	0	cbf29ce484222325	20	15	569f947eba5926ef
 examples/slots.vyrn	0	cbf29ce484222325	20	17	ce55d151bc8ba817
 examples/slottable.vyrn	0	cbf29ce484222325	20	15	13da03654175d44d
 examples/smallarray.vyrn	0	cbf29ce484222325	20	17	adc7823194bf69d6
+examples/span.vyrn	0	cbf29ce484222325	20	17	defd38265f5f66af
 examples/sparseset.vyrn	0	cbf29ce484222325	20	18	45752651072d9e6d
 examples/spectralnorm.vyrn	0	cbf29ce484222325	20	17	f97364708fe9d4e0
 examples/squarefits.vyrn	0	cbf29ce484222325	20	15	2427ba73a14a8af8

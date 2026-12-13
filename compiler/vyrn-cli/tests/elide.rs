@@ -8403,6 +8403,23 @@ fn a_proved_module_refuses_a_store_that_breaks_a_quantified_invariant() {
     assert!(err.contains("(i - k >= 0 ==> n >= 0)"), "{err}");
 }
 
+/// The model keeps a record's fields one slot each, so a sampled call
+/// that breaks a result clause over a record parameter is refused with the
+/// record spelled field by field.
+#[test]
+fn a_proved_module_refutes_a_result_clause_with_a_record_argument() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/spanbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the result clause of `width`, `value == s.hi - s.lo`, is false: \
+                `width(Span { lo: 0, hi: 0 })` returns 1";
+    assert!(err.contains(says), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]
