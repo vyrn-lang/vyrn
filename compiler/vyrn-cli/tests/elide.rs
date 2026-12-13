@@ -8363,7 +8363,27 @@ fn a_proved_module_refuses_a_read_past_the_end() {
     let says = "the proof of `countBelow` does not hold: `omega` finds no linear proof of \
                 `index`, at the goal ";
     assert!(err.contains(says), "{err}");
-    assert!(err.contains("|- -i + xs.length >= 1\n"), "{err}");
+    assert!(err.contains("|- -i + xs.length >= 1`\n"), "{err}");
+}
+
+/// A loop invariant's quantifier is a goal of the proof, so a loop that
+/// keeps the smaller element is refused at the invariant.
+#[test]
+fn a_proved_module_refuses_a_quantified_invariant_the_loop_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/maxbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `maxOf` does not hold: `omega; bounds` finds no polynomial proof \
+                of `loop.keeps`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(
+        err.contains("|- all(k in 0..i + 1, xs[i] - xs[k] >= 0)`"),
+        "{err}"
+    );
 }
 
 /// A proved module reads a callee's declared result clause and not its

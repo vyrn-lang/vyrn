@@ -1478,11 +1478,8 @@ impl<'a> Build<'a> {
             false => self.ident(),
         };
         self.eat(&Tok::LParen);
-        // `fn *(..) -> R` constrains the return type only. `..` is two `.` tokens.
-        let variadic = self.eat(&Tok::Dot);
-        if variadic {
-            self.at += 1;
-        }
+        // `fn *(..) -> R` constrains the return type only.
+        let variadic = self.eat(&Tok::DotDot);
         let mut params = Vec::new();
         self.list_to(&Tok::RParen, |b| {
             b.at += 1;
@@ -3457,6 +3454,28 @@ impl<'a> Build<'a> {
             return Expr::Forall {
                 var,
                 ty,
+                body,
+                line,
+                id: Id::NEW,
+            };
+        }
+        if self.at_word("all") || self.at_word("any") {
+            let any = self.at_word("any");
+            self.at += 1;
+            self.eat(&Tok::LParen);
+            let var = self.ident();
+            self.eat(&Tok::In);
+            let lo = Box::new(self.expr());
+            self.eat(&Tok::DotDot);
+            let hi = Box::new(self.expr());
+            self.eat(&Tok::Comma);
+            let body = Box::new(self.expr());
+            self.eat(&Tok::RParen);
+            return Expr::Bounded {
+                any,
+                var,
+                lo,
+                hi,
                 body,
                 line,
                 id: Id::NEW,

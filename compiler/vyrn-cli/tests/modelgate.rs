@@ -335,6 +335,7 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
         atoms,
         opaque: Vec::new(),
         products: Vec::new(),
+        bounded: Vec::new(),
         says: "0 <= i && s == 2 * i && i <= n && n <= 999".into(),
         measure: None,
         line: 0,
@@ -379,7 +380,7 @@ fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, Ex
     let post = [lin(0, &[(r, 1), (n, -2)]), lin(0, &[(r, -1), (n, 2)])];
     let pre = lg.polys(&pre);
     let post = lg.polys(&post);
-    let post = lg.app("Vyrn.F.all", 0, &[post]);
+    let post = lg.app("Vyrn.F.conj", 0, &[post]);
     (r, pre, post)
 }
 
@@ -397,7 +398,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             let wp = lg.app("Vyrn.wp", 0, &[rn, p, q]);
             let (_, args) = lg.ctor(wp).expect("wp evaluates");
             let (_, qo) = lg.ctor(args[1]).expect("wp gives a pair");
-            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imps", 0, &[pre, qo[2]]));
+            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
+            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imp", 0, &[pre, qo[2]]));
             let fs = lg.app("List.cons", 1, &[fty, imps, qo[3]]);
             let goals = lg.app("Vyrn.goalsAll", 0, &[fs]);
             let (some, args) = lg.ctor(goals).expect("the goals evaluate");
@@ -410,17 +412,21 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             for goal in &goals {
                 let (_, hg) = lg.ctor(*goal).expect("a goal is a pair");
                 let hs = lg.list_value(hg[2]).expect("a list of premises");
-                let hs: Vec<model::Poly> = (hs.into_iter())
-                    .map(|h| lg.poly_value(h).expect("a premise"))
-                    .collect();
-                let g = lg.poly_value(hg[3]).expect("a goal");
+                let mut atom = |f| {
+                    let (head, l) = lg.ctor(f).expect("a formula");
+                    assert_eq!(head, "Vyrn.F.atom", "countUp's goals are comparisons");
+                    lg.poly_value(l[0]).expect("a comparison")
+                };
+                let hs: Vec<model::Poly> = hs.into_iter().map(&mut atom).collect();
+                let g = atom(hg[3]);
                 let found = certificate(&hs, &g)
                     .unwrap_or_else(|| panic!("no certificate for {g:?} from {hs:?}"));
                 let uses: Vec<(i128, Vec<usize>)> =
                     found.iter().map(|(k, j)| (*k, vec![*j])).collect();
-                certs.push(lg.pcert(&uses));
+                let c = lg.pcert(&uses);
+                certs.push(lg.app("Vyrn.Pf.arith", 0, &[c]));
             }
-            let cert = lg.k("Vyrn.PCert", 0);
+            let cert = lg.k("Vyrn.Pf", 0);
             let certs = lg.list(cert, &certs);
             let yes = lg.refl_true();
             let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre, post, certs, yes]);
@@ -471,6 +477,7 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
                 0,
                 &[rn, p, pre, post, s, f, t, hrun, yes],
             );
+            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
             let triple = lg.triple(r, p, pre, post);
             let not = lg.app("Not", 0, &[triple]);
             lg.check(not, refute)

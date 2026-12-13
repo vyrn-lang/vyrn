@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Type, UnOp};
-use vyrn_frontend::core::check::{Atom, Guard, Operand, Product, Raises, Side};
+use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
 use vyrn_frontend::core::{Body, Lit, Name, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
@@ -57,6 +57,9 @@ pub type Mono = Vec<usize>;
 pub const ATOMS: usize = 1 << 20;
 /// `Vyrn.wide`: an element's index, a local or a literal, is below it.
 pub const WIDE: usize = 1 << 10;
+
+/// How many fresh locals a proof may take past [`bound`].
+pub const FRESH: usize = 16;
 
 fn code(a: usize, j: usize, r: usize) -> Option<usize> {
     let q = a.checked_mul(WIDE)?.checked_add(j)?;
@@ -311,6 +314,101 @@ fn side_ranges(s: &Side) -> Option<Vec<Poly>> {
     Some(out)
 }
 
+/// A bounded quantifier of `Vyrn.F`: `body`, a conjunction, holds for each
+/// value of local `k` in `lo..hi`, or for one where `any`.
+#[derive(Clone, Debug)]
+pub struct Quant {
+    pub any: bool,
+    pub k: usize,
+    pub lo: Poly,
+    pub hi: Poly,
+    pub body: Vec<Poly>,
+}
+
+/// The slot a quantifier binds, past the result's: one serves them all, as
+/// none nests in another. The proof's fresh locals follow it.
+pub fn bound(body: &Body) -> usize {
+    body.names.len() + 1
+}
+
+/// The quantifier `q` over slots, `k` its bound slot and `at` the slot of
+/// each name it reads.
+fn quant(q: &Bounded, k: usize, at: &dyn Fn(Name) -> Option<usize>) -> Option<Quant> {
+    let name = |o: &Operand| match &o.of {
+        Val::Name(n) => Some(Operand {
+            of: Val::Name(Name(at(*n)? as u32)),
+            part: o.part.clone(),
+        }),
+        _ => Some(o.clone()),
+    };
+    let arms = |a: &Arms| -> Option<Poly> {
+        a.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
+            let t = match t {
+                Arm::Bound => Poly::var(k, i128::from(*f)),
+                Arm::Of(o) => operand_poly(*f, &name(o)?)?,
+                Arm::At(xs, i) => {
+                    let Val::Name(xs) = name(xs)?.of else {
+                        return None;
+                    };
+                    let c = match &i[..] {
+                        [(1, Arm::Bound)] => get_at(xs.index(), k)?,
+                        [(1, Arm::Of(o))] => match name(o)? {
+                            Operand {
+                                of: Val::Name(j),
+                                part: None,
+                            } => get_at(xs.index(), j.index())?,
+                            Operand {
+                                of: Val::Lit(Lit::Int(j)),
+                                part: None,
+                            } => lit_at(xs.index(), i128::from(j))?,
+                            _ => return None,
+                        },
+                        _ => return None,
+                    };
+                    Poly::var(c, i128::from(*f))
+                }
+            };
+            Some(acc.plus(&t, 1))
+        })
+    };
+    let side = |s: &Side| {
+        let by = |j: usize| Some(Val::Name(Name(at(Name(j as u32))? as u32)));
+        side_poly(&s.with(&by)?)
+    };
+    let mut body = Vec::new();
+    for (l, op, r) in &q.atoms {
+        let (l, r) = (arms(l)?, arms(r)?);
+        body.extend(match op {
+            BinOp::LtEq => vec![r.plus(&l, -1)],
+            BinOp::Lt => vec![r.plus(&l, -1).shift(-1)],
+            BinOp::GtEq => vec![l.plus(&r, -1)],
+            BinOp::Gt => vec![l.plus(&r, -1).shift(-1)],
+            BinOp::Eq => vec![r.plus(&l, -1), l.plus(&r, -1)],
+            _ => return None,
+        });
+    }
+    Some(Quant {
+        any: q.any,
+        k,
+        lo: side(&q.lo)?,
+        hi: side(&q.hi)?,
+        body,
+    })
+}
+
+/// The quantifiers of `body`'s result clause over slots: the result is
+/// slot `r`, parameter `k` its own slot.
+pub fn post(body: &Body) -> Result<Vec<Quant>, Unfit> {
+    let r = body.names.len();
+    let at = |n: Name| match n.index().checked_sub(1) {
+        None => Some(r),
+        Some(k) => body.params.get(k).map(|p| p.index()),
+    };
+    (body.post.iter())
+        .map(|q| quant(q, bound(body), &at).ok_or("a result quantifier outside the fragment"))
+        .collect()
+}
+
 /// Why a body has no model: the first construct outside the toy fragment.
 pub type Unfit = &'static str;
 
@@ -335,6 +433,7 @@ pub enum Stmt {
     Ite(Ex, Vec<Stmt>, Vec<Stmt>),
     Loop {
         inv: Vec<Poly>,
+        quants: Vec<Quant>,
         body: Vec<Stmt>,
         line: Option<usize>,
     },
@@ -357,7 +456,7 @@ pub fn prog(body: &Body) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
-    if body.names.len() >= ATOMS {
+    if bound(body) + FRESH >= WIDE {
         return Err("more names than a clause numbers");
     }
     let fits = |t: &Type| matches!(t, Type::Int | Type::Bool) || t.array_of() == Some(&Type::Int);
@@ -426,16 +525,25 @@ impl Arrays<'_> {
             St::Loop {
                 body, invariant, ..
             } => {
-                let inv = match invariant {
-                    None => Vec::new(),
+                let (inv, quants) = match invariant {
+                    None => (Vec::new(), Vec::new()),
                     Some(inv) if inv.opaque.is_empty() => {
-                        clause_polys(&inv.atoms, &inv.products)
-                            .ok_or("an invariant outside the fragment")?
+                        let at = |n: Name| Some(self.root[n.index()]);
+                        let k = bound(self.body);
+                        let quants = (inv.bounded.iter()).map(|q| quant(q, k, &at));
+                        (
+                            clause_polys(&inv.atoms, &inv.products)
+                                .ok_or("an invariant outside the fragment")?,
+                            quants
+                                .collect::<Option<_>>()
+                                .ok_or("an invariant quantifier outside the fragment")?,
+                        )
                     }
                     Some(_) => return Err("an invariant with an opaque atom"),
                 };
                 Stmt::Loop {
                     inv,
+                    quants,
                     body: self.rows(body)?,
                     line: invariant.as_ref().map(|i| i.line),
                 }
@@ -543,8 +651,10 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
             let (a, b) = (term(lg, a), term(lg, b));
             lg.app("Vyrn.Stmt.ite", 0, &[c, a, b])
         }
-        Stmt::Loop { inv, body, .. } => {
-            let inv = lg.polys(inv);
+        Stmt::Loop {
+            inv, quants, body, ..
+        } => {
+            let inv = lg.conj(inv, quants);
             let b = term(lg, body);
             lg.app("Vyrn.Stmt.loop", 0, &[inv, b])
         }
@@ -692,6 +802,25 @@ impl Logic {
         self.app("Vyrn.Poly.mk", 0, &[c, ts])
     }
 
+    /// The `Vyrn.F` of each `0 <= l` of `ls`, then each quantifier of `qs`,
+    /// joined by `Vyrn.F.and` and ending in `Vyrn.F.tt`.
+    pub fn conj(&mut self, ls: &[Poly], qs: &[Quant]) -> ExprId {
+        let mut out = self.k("Vyrn.F.tt", 0);
+        for q in qs.iter().rev() {
+            let (k, lo, hi) = (self.nat(q.k as u64), self.poly(&q.lo), self.poly(&q.hi));
+            let b = self.conj(&q.body, &[]);
+            let head = if q.any { "Vyrn.F.any" } else { "Vyrn.F.all" };
+            let q = self.app(head, 0, &[k, lo, hi, b]);
+            out = self.app("Vyrn.F.and", 0, &[q, out]);
+        }
+        for l in ls.iter().rev() {
+            let l = self.poly(l);
+            let a = self.app("Vyrn.F.atom", 0, &[l]);
+            out = self.app("Vyrn.F.and", 0, &[a, out]);
+        }
+        out
+    }
+
     pub fn polys(&mut self, ps: &[Poly]) -> ExprId {
         let ty = self.k("Vyrn.Poly", 0);
         let ps: Vec<ExprId> = ps.iter().map(|p| self.poly(p)).collect();
@@ -807,14 +936,13 @@ impl Logic {
         self.refl(bool, yes)
     }
 
-    /// The type `Vyrn.toy_sound` gives: `Triple (fun s => (F.all pre).holds
-    /// s) p (fun v s' => post.holds (s'.set r v))`.
+    /// The type `Vyrn.toy_sound` gives: `Triple (fun s => pre.holds s) p
+    /// (fun v s' => post.holds (s'.set r v))`.
     pub fn triple(&mut self, r: usize, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
         let env = self.k("Vyrn.Env", 0);
         let int64 = self.k("Vyrn.Int64", 0);
-        let all = self.app("Vyrn.F.all", 0, &[pre]);
         let s = self.env.store.bvar(0);
-        let holds = self.app("Vyrn.F.holds", 0, &[s, all]);
+        let holds = self.app("Vyrn.F.holds", 0, &[s, pre]);
         let pre_fn = self.env.store.lam(env, holds);
         let (v, s1) = (self.env.store.bvar(1), self.env.store.bvar(0));
         let r = self.nat(r as u64);

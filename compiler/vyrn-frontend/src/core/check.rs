@@ -337,6 +337,171 @@ impl Side {
     }
 }
 
+/// A bounded quantifier of a loop invariant or a result clause, `all(k in
+/// lo..hi, P)`, or `any(..)` where `any`: `P` holds for each `Int64` `k` with
+/// `lo <= k < hi`, or for one. `P` is a conjunction of comparisons over
+/// [`Arm`]s; its names are numbered as an [`Atom`]'s. Nothing checks one at
+/// run time, so `vyrn_lower::vcgen` proves the body that states one, or the
+/// body is refused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bounded {
+    pub any: bool,
+    pub lo: Side,
+    pub hi: Side,
+    pub atoms: Vec<(Arms, BinOp, Arms)>,
+    pub says: Arc<str>,
+}
+
+/// A sum of [`Arm`]s, each with its factor.
+pub type Arms = Vec<(i64, Arm)>;
+
+/// A term of a quantifier's comparison.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Arm {
+    /// The bound name.
+    Bound,
+    /// An operand that does not read the bound name.
+    Of(Operand),
+    /// The element of the array at the index.
+    At(Operand, Arms),
+}
+
+impl Bounded {
+    /// The quantifier with each name replaced as [`Atom::with`] replaces it.
+    pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Bounded> {
+        let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);
+        fn arms(a: &Arms, name: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Arms> {
+            let each = |(k, t): &(i64, Arm)| {
+                Some((
+                    *k,
+                    match t {
+                        Arm::Bound => Arm::Bound,
+                        Arm::Of(o) => Arm::Of(name(o)?),
+                        Arm::At(o, i) => Arm::At(name(o)?, arms(i, name)?),
+                    },
+                ))
+            };
+            a.iter().map(each).collect()
+        }
+        let atoms = (self.atoms.iter())
+            .map(|(l, op, r)| Some((arms(l, &name)?, *op, arms(r, &name)?)))
+            .collect::<Option<_>>()?;
+        Some(Bounded {
+            lo: self.lo.with(by)?,
+            hi: self.hi.with(by)?,
+            atoms,
+            ..self.clone()
+        })
+    }
+}
+
+/// `e` as a bounded quantifier of the clause `of`; `None` where it is none.
+fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate::rules::Rule> {
+    let Expr::Bounded {
+        any,
+        var,
+        lo,
+        hi,
+        body,
+        ..
+    } = e
+    else {
+        return Ok(None);
+    };
+    let mut parts = Vec::new();
+    split(body, &mut parts);
+    let atoms = (parts.into_iter())
+        .map(|p| match p {
+            Expr::Binary { op, lhs, rhs, .. } if op.compare().is_some() && *op != BinOp::NotEq => {
+                Ok((
+                    arms(of, lhs, var, 1, decls)?,
+                    *op,
+                    arms(of, rhs, var, 1, decls)?,
+                ))
+            }
+            _ => Err(of.form()),
+        })
+        .collect::<Result<_, _>>()?;
+    let int = |x: &Expr| {
+        let (mut s, mut ty) = (None, None);
+        side(of, x, 1, decls, &mut s, &mut ty)?;
+        match (s, ty) {
+            (Some(s), None | Some(Type::Int)) => Ok(s),
+            _ => Err(of.form()),
+        }
+    };
+    Ok(Some(Bounded {
+        any: *any,
+        lo: int(lo)?,
+        hi: int(hi)?,
+        atoms,
+        says: spelled(e).into(),
+    }))
+}
+
+/// `e` times `k`, one side of a comparison of a quantifier of the clause
+/// `of` that binds `var`: a sum of the bound name, elements `xs[i]` with an
+/// index sum `i`, and `Int64` sums that do not read `var`.
+fn arms(
+    of: Of,
+    e: &Expr,
+    var: &str,
+    k: i64,
+    decls: &dyn Decls,
+) -> Result<Arms, crate::rules::Rule> {
+    let mut reads = false;
+    crate::ast::each_expr_in(e, &mut |x| {
+        reads |= matches!(x, Expr::Var { name, .. } if name == var);
+        !reads
+    });
+    let neg = |k: i64| k.checked_neg().ok_or_else(|| of.form());
+    match e {
+        _ if !reads => {
+            let (mut s, mut ty) = (None, None);
+            side(of, e, k, decls, &mut s, &mut ty)?;
+            match (s, ty) {
+                (Some(s), None | Some(Type::Int)) => {
+                    Ok(s.terms().map(|(f, o)| (*f, Arm::Of(o.clone()))).collect())
+                }
+                _ => Err(of.form()),
+            }
+        }
+        Expr::Var { .. } => Ok(vec![(k, Arm::Bound)]),
+        Expr::Call { name, args, .. } if name == AT => {
+            let [Expr::Var { name: xs, .. }, i] = args.as_slice() else {
+                return Err(of.form());
+            };
+            let (j, ty) = sibling(of, xs, false)?;
+            if crate::types::resolve(ty, decls).elem() != Some(&Type::Int) {
+                return Err(of.form());
+            }
+            let xs = Operand {
+                of: Val::Name(Name(j as u32)),
+                part: None,
+            };
+            Ok(vec![(k, Arm::At(xs, arms(of, i, var, 1, decls)?))])
+        }
+        Expr::Binary {
+            op: op @ (BinOp::Add | BinOp::Sub),
+            lhs,
+            rhs,
+            ..
+        } => {
+            let r = match op {
+                BinOp::Add => k,
+                _ => neg(k)?,
+            };
+            Ok([arms(of, lhs, var, k, decls)?, arms(of, rhs, var, r, decls)?].concat())
+        }
+        Expr::Unary {
+            op: UnOp::Neg,
+            expr,
+            ..
+        } => arms(of, expr, var, neg(k)?, decls),
+        _ => Err(of.form()),
+    }
+}
+
 /// An operand of an [`Atom`]: the value `of`, or the `part` of it a read
 /// gives: `length`, `byteLength`, an integer field, or the length of an
 /// array or String field, spelled `f.length` or `f.byteLength`.
@@ -758,6 +923,8 @@ pub struct Invariant {
     pub opaque: Vec<Stated>,
     /// The comparisons that multiply values, over the same names.
     pub products: Vec<Product>,
+    /// The bounded quantifiers, over the same names.
+    pub bounded: Vec<Bounded>,
     /// The invariant in source form.
     pub says: Arc<str>,
     /// `decreases(m)`: the measure `m`, an `Int64` sum that is at least zero
@@ -820,6 +987,7 @@ impl Invariant {
             atoms,
             opaque: rest.opaque,
             products: rest.products,
+            bounded: rest.bounded,
             says: says.join(" && ").into(),
             measure,
             line,
@@ -847,6 +1015,9 @@ impl Invariant {
                 .collect::<Option<_>>()?,
             products: (self.products.iter())
                 .map(|p| p.with(by))
+                .collect::<Option<_>>()?,
+            bounded: (self.bounded.iter())
+                .map(|q| q.with(by))
                 .collect::<Option<_>>()?,
             measure,
             ..self.clone()
@@ -952,6 +1123,18 @@ pub fn spelled(e: &Expr) -> String {
             };
             let op = crate::parser::binop_text(*op);
             format!("{} {op} {}", wrap(lhs, false), wrap(rhs, true))
+        }
+        Expr::Bounded {
+            any,
+            var,
+            lo,
+            hi,
+            body,
+            ..
+        } => {
+            let word = if *any { "any" } else { "all" };
+            let (lo, hi, body) = (spelled(lo), spelled(hi), spelled(body));
+            format!("{word}({var} in {lo}..{hi}, {body})")
         }
         _ => "..".into(),
     }
@@ -1514,6 +1697,25 @@ impl Ensures {
         }))
     }
 
+    /// The bounded quantifiers of `f`'s result clause, numbered as its
+    /// comparisons are; empty where it states none or the checker refuses
+    /// it.
+    pub fn bounded(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> Vec<Bounded> {
+        let Some(e) = &f.ret_clause else {
+            return Vec::new();
+        };
+        let mut any = false;
+        crate::ast::each_expr_in(e, &mut |x| {
+            any |= matches!(x, Expr::Bounded { .. });
+            !any
+        });
+        let rest = &mut Rest::of(orders);
+        match any && conjuncts(Of::Result(f), e, decls, &mut Vec::new(), rest).is_ok() {
+            true => std::mem::take(&mut rest.bounded),
+            false => Vec::new(),
+        }
+    }
+
     /// How many cases the clause states: one without `||`.
     pub fn cases(&self) -> usize {
         self.or.len().max(1)
@@ -1806,6 +2008,7 @@ struct Rest<'o> {
     facts: Vec<(Word, Type)>,
     opaque: Vec<Stated>,
     products: Vec<Product>,
+    bounded: Vec<Bounded>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
     joined: bool,
@@ -1818,6 +2021,7 @@ impl<'o> Rest<'o> {
             facts: Vec::new(),
             opaque: Vec::new(),
             products: Vec::new(),
+            bounded: Vec::new(),
             implied: Vec::new(),
             frames: Vec::new(),
             joined: false,
@@ -1928,6 +2132,15 @@ fn conj(
     out: &mut Vec<Atom>,
     rest: &mut Rest<'_>,
 ) -> Result<(), crate::rules::Rule> {
+    if matches!(e, Expr::Bounded { .. })
+        && (neg || rest.joined || !matches!(of, Of::Result(_) | Of::Loop { .. }))
+    {
+        return Err(rule!(BoundedForm));
+    }
+    if let Some(q) = bounded(of, e, decls)? {
+        rest.bounded.push(q);
+        return Ok(());
+    }
     if let Expr::Forall { var, body, .. } = e {
         let Of::Result(f) = of else {
             return Err(rule!(ForallForm));

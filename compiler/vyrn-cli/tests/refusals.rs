@@ -1031,6 +1031,14 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r316_a_quantifier_is_only_a_clause_conjunct.vyrn",
+            "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
+            "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
+             a loop invariant or a result clause, and `P` is a conjunction of comparisons of \
+             `Int64` sums",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
             "decide closes only a proposition the kernel evaluates to true",
             "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",

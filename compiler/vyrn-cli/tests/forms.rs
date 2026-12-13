@@ -734,9 +734,9 @@ fn nothing_in_the_corpus_writes_these() {
     );
 }
 
-/// Nothing in `std/`, `examples/`, `site/`, the CLI's fixtures or the docs
-/// writes these. Empty: the corpus writes every form.
-const ZERO_IN_THE_CORPUS: &[&str] = &[];
+/// The walk reads no clause, so it sees none of these. A bounded quantifier
+/// stands only in a result clause or a loop invariant (`examples/maxof.vyrn`).
+const ZERO_IN_THE_CORPUS: &[&str] = &["Expr::Bounded"];
 
 /// Only a compiler test writes these: a `forall` stands only in a refused
 /// fixture and in `std/builtins`, which the walk does not read, until a

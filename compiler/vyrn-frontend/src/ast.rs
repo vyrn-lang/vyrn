@@ -2977,6 +2977,18 @@ pub enum Expr {
         line: usize,
         id: Id,
     },
+    /// `all(var in lo..hi, body)`, or `any(..)` where `any`, in a clause
+    /// only: `body` holds for each `Int64` `var` with `lo <= var < hi`, or
+    /// for one.
+    Bounded {
+        any: bool,
+        var: String,
+        lo: Box<Expr>,
+        hi: Box<Expr>,
+        body: Box<Expr>,
+        line: usize,
+        id: Id,
+    },
     /// `consume place`: moves the value out; the place is dead from here.
     /// `movecheck` refuses a `place` that is not a `Var` or a
     /// `Field` chain. Backends lower it as its operand, without a copy.
@@ -3089,6 +3101,7 @@ macro_rules! slot {
             | Expr::MapLit { id, .. }
             | Expr::Lambda { id, .. }
             | Expr::Forall { id, .. }
+            | Expr::Bounded { id, .. }
             | Expr::Consume { id, .. } => $($ref_)+ *id,
         }
     };
@@ -3604,6 +3617,11 @@ impl Numbering {
             }
             Expr::Consume { place, .. } => self.expr(place),
             Expr::Forall { body, .. } => self.expr(body),
+            Expr::Bounded { lo, hi, body, .. } => {
+                self.expr(lo);
+                self.expr(hi);
+                self.expr(body);
+            }
             Expr::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
@@ -3709,6 +3727,7 @@ impl Expr {
             | Expr::MapLit { line, .. }
             | Expr::Consume { line, .. }
             | Expr::Forall { line, .. }
+            | Expr::Bounded { line, .. }
             | Expr::Lambda { line, .. } => *line,
         }
     }
@@ -4019,6 +4038,17 @@ macro_rules! body_scope_descent {
                 }
                 // The bound name shadows a declaration as a lambda's does.
                 Expr::Forall { var, body, .. } => {
+                    let mut inner = locals.clone();
+                    if V::SCOPED && v.shadows(var) {
+                        inner.insert(var.clone());
+                    }
+                    $ex(body, &inner, v);
+                }
+                Expr::Bounded {
+                    var, lo, hi, body, ..
+                } => {
+                    $ex(lo, locals, v);
+                    $ex(hi, locals, v);
                     let mut inner = locals.clone();
                     if V::SCOPED && v.shadows(var) {
                         inner.insert(var.clone());

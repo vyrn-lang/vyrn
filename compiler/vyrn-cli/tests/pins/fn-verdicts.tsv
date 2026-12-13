@@ -799,6 +799,8 @@ examples/matchown.vyrn	byReturn	yes	no, its effect set is alloc
 examples/matchown.vyrn	attrKey	yes	no, its effect set is alloc
 examples/matchown.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/matchown.vyrn	Wrap.release	yes	no, it is recursive
+examples/maxof.vyrn	maxOf	yes	yes, emulated Int64
+examples/maxof.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/membench.vyrn	pad	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/membench.vyrn	concatFresh	no, it keeps an index check	no, its effect set is alloc
 examples/membench.vyrn	spine	yes	no, its effect set is alloc

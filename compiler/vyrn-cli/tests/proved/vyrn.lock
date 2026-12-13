@@ -6,3 +6,4 @@ law:core/scan	total
 law:core/countbad	countUp	n: value >= 0	n: value < 1000	-> value == 2 * n
 law:core/sumoddbad	sumOdd	n: value >= 0	n: value < 1000	-> value == n * n
 law:core/belowbad	countBelow	-> value >= 0	-> value <= xs.length
+law:core/maxbad	maxOf	xs: value.length >= 1	-> all(k in 0..xs.length, xs[k] <= value)	-> any(k in 0..xs.length, xs[k] == value)

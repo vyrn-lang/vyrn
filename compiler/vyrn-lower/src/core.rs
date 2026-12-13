@@ -1451,6 +1451,12 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
+                b.body.post = vyrn_frontend::core::check::Ensures::bounded(
+                    f,
+                    b.proto.types(),
+                    &program.orders,
+                );
+                b.body.bounded = !b.body.post.is_empty();
             }
             b.olds(&mut out);
             // The placer serves every given body its stored row.
@@ -1832,6 +1838,8 @@ impl<'a> Builder<'a> {
                 released: None,
                 ensures: None,
                 olds: Vec::new(),
+                post: Vec::new(),
+                bounded: false,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -2779,7 +2787,7 @@ impl<'a> Builder<'a> {
 
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+    fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
         let names = self.clause_names(e);
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
@@ -2800,7 +2808,9 @@ impl<'a> Builder<'a> {
         )
         .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
-        inv.with(&at).map(Box::new)
+        let inv = inv.with(&at).map(Box::new)?;
+        self.body.bounded |= !inv.bounded.is_empty();
+        Some(inv)
     }
 
     fn lookup(&self, name: &str) -> Option<Name> {
@@ -6400,6 +6410,8 @@ impl<'a> Builder<'a> {
                 released: None,
                 ensures: None,
                 olds: Vec::new(),
+                post: Vec::new(),
+                bounded: false,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -7047,8 +7059,8 @@ impl<'a> Builder<'a> {
                 self.call(name, &[], *line, Some(ty), None, out)
             }
             Expr::Var { .. } | Expr::Consume { .. } => Ok(Rhs::Val(self.val(e, out)?)),
-            Expr::Forall { line, .. } => {
-                gap("a `forall`, which the checker refuses in a body", *line)
+            Expr::Forall { line, .. } | Expr::Bounded { line, .. } => {
+                gap("a quantifier, which the checker refuses in a body", *line)
             }
             Expr::Unary { op, expr, .. } => Ok(Rhs::Prim(
                 Op::Un(*op),
@@ -9546,7 +9558,9 @@ fn typed(
         }
     }
     let written = top.id.and_then(|g| program.functions.get(g.index()));
-    if let Some(f) = written.filter(|f| as_written && !f.proof.is_empty()) {
+    // A quantifier is no run-time check, so a body that states one is
+    // proved by `vcgen` as a body with a `proof` block is.
+    if let Some(f) = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded)) {
         let body = stated(program, own, top);
         match crate::vcgen::cases(&body, &f.proof) {
             Ok(()) => unshown.retain(|u| matches!(u.1, Raises::Measure { start: false, .. })),

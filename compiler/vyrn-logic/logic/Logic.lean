@@ -514,6 +514,29 @@ def Ex.eval (rho : Env) : Ex -> Int64
   | .len a => Int64.wrap (rho.a a).length
   | .get a i => (rho.a a).getD (i.eval rho).val.toNat (Int64.wrap 0)
 
+/-- A formula over the locals' values. `tru x a b` reads local `x` as a
+Boolean; `all k lo hi b` and `any k lo hi b` bind local `k` to each `Int64`
+value in `[lo, hi)`, and to one. -/
+inductive F where
+  | tt
+  | atom (l : Poly)
+  | and (a b : F)
+  | imp (h b : F)
+  | tru (x : Nat) (a b : F)
+  | all (k : Nat) (lo hi : Poly) (b : F)
+  | any (k : Nat) (lo hi : Poly) (b : F)
+
+def F.holds (rho : Env) : F -> Prop
+  | .tt => True
+  | .atom l => 0 <= l.eval rho.vals
+  | .and a b => a.holds rho /\ b.holds rho
+  | .imp h b => h.holds rho -> b.holds rho
+  | .tru x a b => ((rho.v x).truth = true -> a.holds rho) /\ ((rho.v x).truth = false -> b.holds rho)
+  | .all k lo hi b => forall w : Int64, lo.eval rho.vals <= w.val -> w.val < hi.eval rho.vals ->
+    b.holds (rho.set k w)
+  | .any k lo hi b => exists w : Int64, lo.eval rho.vals <= w.val /\ w.val < hi.eval rho.vals /\
+    b.holds (rho.set k w)
+
 /-- A statement of the toy fragment. A `check` holds when each `Poly` is
 `>= 0` over the locals' integer values; a loop carries its invariant, which
 only proofs read. -/
@@ -522,7 +545,7 @@ inductive Stmt where
   | set (x : Nat) (e : Ex)
   | seq (a b : Stmt)
   | ite (c : Ex) (a b : Stmt)
-  | loop (inv : List Poly) (body : Stmt)
+  | loop (inv : F) (body : Stmt)
   | brk
   | cont
   | ret (e : Ex)
@@ -607,37 +630,37 @@ theorem Triple.refute {pre : Env -> Prop} {p : Stmt} {post : Int64 -> Env -> Pro
 
 /-! The verification conditions of the toy fragment, by weakest precondition. -/
 
-/-- A formula over the locals' values. `tru x a b` reads local `x` as a Boolean. -/
-inductive F where
-  | tt
-  | atom (l : Poly)
-  | and (a b : F)
-  | imp (h : Poly) (b : F)
-  | tru (x : Nat) (a b : F)
-
-def F.holds (rho : Env) : F -> Prop
-  | .tt => True
-  | .atom l => 0 <= l.eval rho.vals
-  | .and a b => a.holds rho /\ b.holds rho
-  | .imp h b => 0 <= h.eval rho.vals -> b.holds rho
-  | .tru x a b => ((rho.v x).truth = true -> a.holds rho) /\ ((rho.v x).truth = false -> b.holds rho)
-
 def F.ff : F := .atom (Poly.const (-1))
 
-def F.all : List Poly -> F
+/-- The conjunction of `0 <= l` for each `l`. -/
+def F.conj : List Poly -> F
   | [] => .tt
-  | l :: r => .and (.atom l) (F.all r)
+  | l :: r => .and (.atom l) (F.conj r)
 
-def F.imps : List Poly -> F -> F
-  | [], b => b
-  | l :: r, b => .imp l (F.imps r b)
+/-- No atom reads local `x` or an element at it, and no binder binds `x`. -/
+def F.free (x : Nat) : F -> Bool
+  | .tt => true
+  | .atom l => l.free x
+  | .and a b => a.free x && b.free x
+  | .imp h b => h.free x && b.free x
+  | .tru y a b => !Nat.beq y x && a.free x && b.free x
+  | .all k lo hi b => !Nat.beq k x && lo.free x && hi.free x && b.free x
+  | .any k lo hi b => !Nat.beq k x && lo.free x && hi.free x && b.free x
 
 def F.subst (x : Nat) (e : Poly) : F -> Option F
   | .tt => some .tt
   | .atom l => if decide (x < atoms) && l.clean x then some (.atom (l.subst x e)) else none
   | .and a b => do some (.and (<- a.subst x e) (<- b.subst x e))
-  | .imp h b => if decide (x < atoms) && h.clean x then do some (.imp (h.subst x e) (<- b.subst x e)) else none
+  | .imp h b => do some (.imp (<- h.subst x e) (<- b.subst x e))
   | .tru y a b => if y = x then none else do some (.tru y (<- a.subst x e) (<- b.subst x e))
+  | .all k lo hi b =>
+    if !Nat.beq k x && e.free k && decide (x < atoms) && lo.clean x && hi.clean x then
+      do some (.all k (lo.subst x e) (hi.subst x e) (<- b.subst x e))
+    else none
+  | .any k lo hi b =>
+    if !Nat.beq k x && e.free k && decide (x < atoms) && lo.clean x && hi.clean x then
+      do some (.any k (lo.subst x e) (hi.subst x e) (<- b.subst x e))
+    else none
 
 /-- The polynomial of an expression of `+`, `-`, `*` and negation over locals
 and reads of arrays. -/
@@ -670,15 +693,24 @@ def Ex.fits : Ex -> F
   | _ => F.ff
 
 /-- `q` with each `tru x` resolved by the comparison `0 <= t` (true) or `0 <= f`
-(false), whose disjunction holds. `none` where an atom reads `x`. -/
+(false), whose disjunction holds. `none` where an atom or a premise reads `x`,
+or a binder binds a local `x`, `t` or `f` reads. -/
 def F.resolve (x : Nat) (t f : Poly) : F -> Option F
   | .tt => some .tt
   | .atom l => if l.free x then some (.atom l) else none
   | .and a b => do some (.and (<- a.resolve x t f) (<- b.resolve x t f))
   | .imp h b => if h.free x then do some (.imp h (<- b.resolve x t f)) else none
   | .tru y a b =>
-    if y = x then do some (.and (.imp t (<- a.resolve x t f)) (.imp f (<- b.resolve x t f)))
+    if y = x then do some (.and (.imp (.atom t) (<- a.resolve x t f)) (.imp (.atom f) (<- b.resolve x t f)))
     else do some (.tru y (<- a.resolve x t f) (<- b.resolve x t f))
+  | .all k lo hi b =>
+    if !Nat.beq k x && lo.free x && hi.free x && t.free k && f.free k then
+      do some (.all k lo hi (<- b.resolve x t f))
+    else none
+  | .any k lo hi b =>
+    if !Nat.beq k x && lo.free x && hi.free x && t.free k && f.free k then
+      do some (.any k lo hi (<- b.resolve x t f))
+    else none
 
 /-- What must hold before `set x c`, for a comparison `c`, for `q` to hold after. -/
 def cmpF (x : Nat) : Ex -> F -> Option F
@@ -721,12 +753,12 @@ def wp (R : Nat) : Stmt -> Post -> Option (Prod F (List F))
     some (.tru x qa qb, oa ++ ob)
   | .ite _ _ _, _ => none
   | .loop inv b, Q => do
-    let (qb, ob) <- wp R b ⟨F.all inv, Q.next, F.all inv, Q.ret⟩
-    some (F.all inv, F.imps inv qb :: ob)
+    let (qb, ob) <- wp R b ⟨inv, Q.next, inv, Q.ret⟩
+    some (inv, .imp inv qb :: ob)
   | .brk, Q => some (Q.brk, [])
   | .cont, Q => some (Q.cont, [])
   | .ret e, Q => do some (.and e.fits (<- Q.ret.subst R (<- e.poly)), [])
-  | .check c, Q => some (.and (F.all c) Q.next, [])
+  | .check c, Q => some (.and (F.conj c) Q.next, [])
   | .trap, _ => some (F.ff, [])
 
 def Post.holds (R : Nat) (Q : Post) : Outcome (Prod Ctl Env) -> Prop
@@ -737,15 +769,28 @@ def Post.holds (R : Nat) (Q : Post) : Outcome (Prod Ctl Env) -> Prop
   | .trap _ => False
   | .out => True
 
-/-- The goals of a formula under premises `hs`: each premises and a goal. -/
-def F.goals : F -> List Poly -> Option (List (Prod (List Poly) Poly))
-  | .tt, _ => some []
-  | .atom l, hs => some [(hs, l)]
-  | .and a b, hs => do some ((<- a.goals hs) ++ (<- b.goals hs))
-  | .imp h b, hs => b.goals (h :: hs)
-  | .tru _ _ _, _ => none
+/-- `hs` with the premise `h`, each conjunct of it a premise of its own. -/
+def addHyp : F -> List F -> List F
+  | .tt, hs => hs
+  | .and a b, hs => addHyp b (addHyp a hs)
+  | .atom l, hs => .atom l :: hs
+  | .imp a b, hs => .imp a b :: hs
+  | .tru x a b, hs => .tru x a b :: hs
+  | .all k lo hi b, hs => .all k lo hi b :: hs
+  | .any k lo hi b, hs => .any k lo hi b :: hs
 
-def goalsAll : List F -> Option (List (Prod (List Poly) Poly))
+/-- The goals of a formula under premises `hs`: each premises and a goal that
+is an atom or binds a local. -/
+def F.goals : F -> List F -> Option (List (Prod (List F) F))
+  | .tt, _ => some []
+  | .atom l, hs => some [(hs, .atom l)]
+  | .and a b, hs => do some ((<- a.goals hs) ++ (<- b.goals hs))
+  | .imp h b, hs => b.goals (addHyp h hs)
+  | .tru _ _ _, _ => none
+  | .all k lo hi b, hs => some [(hs, .all k lo hi b)]
+  | .any k lo hi b, hs => some [(hs, .any k lo hi b)]
+
+def goalsAll : List F -> Option (List (Prod (List F) F))
   | [] => some []
   | f :: r => do some ((<- f.goals []) ++ (<- goalsAll r))
 
@@ -761,19 +806,136 @@ theorem memB_mem {a : Lin} : forall {l : List Lin}, memB a l = true -> a ∈ l
     | inl h => exact h ▸ List.mem_cons_self ..
     | inr h => exact List.mem_cons_of_mem _ (memB_mem h)
 
-/-- Each goal has its certificate. -/
-def certsOk : List (Prod (List Poly) Poly) -> List PCert -> Bool
+/-- The atoms among the premises, in order. -/
+def atomsOf : List F -> List Poly
+  | [] => []
+  | .atom l :: r => l :: atomsOf r
+  | _ :: r => atomsOf r
+
+/-- The premise numbered `j`; `tt` past the end. -/
+def nthF : List F -> Nat -> F
+  | [], _ => .tt
+  | h :: _, 0 => h
+  | _ :: r, j + 1 => nthF r j
+
+/-- Atom `c` with local `k` read as local `y`. -/
+def ren1 (k y c : Nat) : Nat :=
+  if c = k then y else if dep k c = true then getAt ((c - atoms) / 3 / wide) y else c
+
+def Mono.ren (k y : Nat) (m : Mono) : Mono := m.foldr (fun c acc => Mono.ins (ren1 k y c) acc) []
+
+def Poly.ren (k y : Nat) (p : Poly) : Poly :=
+  ⟨p.c, p.ts.foldr (fun t acc => addT (Mono.ren k y t.1, t.2) acc) []⟩
+
+/-- `f` with local `k` read as local `y`; `none` where a binder binds `k` or
+`y`, or a `tru` reads `k`. -/
+def F.ren (k y : Nat) : F -> Option F
+  | .tt => some .tt
+  | .atom l => some (.atom (l.ren k y))
+  | .and a b => do some (.and (<- a.ren k y) (<- b.ren k y))
+  | .imp a b => do some (.imp (<- a.ren k y) (<- b.ren k y))
+  | .tru x a b => if Nat.beq x k then none else do some (.tru x (<- a.ren k y) (<- b.ren k y))
+  | .all j lo hi b =>
+    if Nat.beq j k || Nat.beq j y then none else do some (.all j (lo.ren k y) (hi.ren k y) (<- b.ren k y))
+  | .any j lo hi b =>
+    if Nat.beq j k || Nat.beq j y then none else do some (.any j (lo.ren k y) (hi.ren k y) (<- b.ren k y))
+
+/-- The body `b` of a binder of local `k`, at the value of local `y`. -/
+def F.inst (k y : Nat) (b : F) : Option F :=
+  if decide (k < atoms) && decide (y < atoms) && decide (y < wide) && !Nat.beq y k then
+    match b.ren k y with
+    | some b' => if b'.free k then some b' else none
+    | none => none
+  else none
+
+/-- `y - lo`, which is `>= 0` where `lo <= y`. -/
+def geq (y : Nat) (lo : Poly) : Poly := (Poly.var y).add (lo.scale (-1))
+/-- `hi - 1 - y`, which is `>= 0` where `y < hi`. -/
+def below (y : Nat) (hi : Poly) : Poly := (hi.add (Poly.const (-1))).add ((Poly.var y).scale (-1))
+
+/-- No premise and not the goal reads local `y`. -/
+def fresh (y : Nat) (hs : List F) (g : F) : Bool := decide (y < atoms) && hs.all (F.free y) && g.free y
+
+/-- `y - n`, which is zero where local `y` holds `n`. -/
+def eqP (y n : Nat) : Poly := (Poly.var y).add (Poly.const (-(n : Int)))
+/-- `a[y] - a[n]`, which is zero where local `y` holds `n`. -/
+def eqR (a y n : Nat) : Poly := (Poly.var (getAt a y)).add ((Poly.var (litAt a n)).scale (-1))
+
+/-- A proof of a goal from premises. `arith` closes an atom by a certificate
+over the atom premises; `allI y` and `anyE j y` take a fresh local `y` for a
+bound one; `allE j y` and `anyI y` read a binder at local `y`; `snoc y`
+splits the last value `y` off a range; `pick y n` takes a fresh local `y`
+holding `n`; `same a y n c d` reads `a[y]` as `a[n]` where `c` and `d` show
+that `y` holds `n`. -/
+inductive Pf where
+  | arith (c : PCert)
+  | tt
+  | andI (p q : Pf)
+  | impI (p : Pf)
+  | allI (y : Nat) (p : Pf)
+  | snoc (y : Nat) (p : Pf)
+  | anyI (y : Nat) (p : Pf)
+  | allE (j y : Nat) (p : Pf)
+  | anyE (j y : Nat) (p : Pf)
+  | impE (j : Nat) (p q : Pf)
+  | pick (y n : Nat) (p : Pf)
+  | same (a y n : Nat) (c d : PCert) (p : Pf)
+
+def Pf.check : Pf -> List F -> F -> Bool
+  | .arith c, hs, .atom l => c.check (atomsOf hs) l
+  | .tt, _, .tt => true
+  | .andI p q, hs, .and a b => p.check hs a && q.check hs b
+  | .impI p, hs, .imp h b => p.check (addHyp h hs) b
+  | .allI y p, hs, .all k lo hi b => fresh y hs (.all k lo hi b) &&
+    match b.inst k y with
+    | some b' => p.check (.atom (geq y lo) :: .atom (below y hi) :: hs) b'
+    | none => false
+  | .snoc y p, hs, .all k lo hi b => (below y hi).nonneg && ((below y hi).scale (-1)).nonneg &&
+    match b.inst k y with
+    | some b' => p.check hs (.and (.all k lo (hi.add (Poly.const (-1))) b) (.imp (.atom (geq y lo)) b'))
+    | none => false
+  | .anyI y p, hs, .any k lo hi b =>
+    match b.inst k y with
+    | some b' => p.check hs (.and (.atom (geq y lo)) (.and (.atom (below y hi)) b'))
+    | none => false
+  | .allE j y p, hs, g =>
+    match nthF hs j with
+    | .all k lo hi b =>
+      match b.inst k y with
+      | some b' => p.check (.imp (.atom (geq y lo)) (.imp (.atom (below y hi)) b') :: hs) g
+      | none => false
+    | _ => false
+  | .anyE j y p, hs, g =>
+    match nthF hs j with
+    | .any k lo hi b => fresh y hs g &&
+      match b.inst k y with
+      | some b' => p.check (.atom (geq y lo) :: .atom (below y hi) :: addHyp b' hs) g
+      | none => false
+    | _ => false
+  | .impE j p q, hs, g =>
+    match nthF hs j with
+    | .imp h b => p.check hs h && q.check (addHyp b hs) g
+    | _ => false
+  | .pick y n p, hs, g => fresh y hs g && decide (n < wide) &&
+    p.check (.atom (eqP y n) :: .atom ((eqP y n).scale (-1)) :: hs) g
+  | .same a y n c d p, hs, g => decide (y < atoms) && decide (y < wide) && decide (n < wide) &&
+    c.check (atomsOf hs) (eqP y n) && d.check (atomsOf hs) ((eqP y n).scale (-1)) &&
+    p.check (.atom (eqR a y n) :: .atom ((eqR a y n).scale (-1)) :: hs) g
+  | _, _, _ => false
+
+/-- Each goal has its proof. -/
+def pfsOk : List (Prod (List F) F) -> List Pf -> Bool
   | [], [] => true
-  | (hs, g) :: r, c :: cs => c.check hs g && certsOk r cs
+  | (hs, g) :: r, c :: cs => c.check hs g && pfsOk r cs
   | _, _ => false
 
 /-- The toy verifier: the conditions of `p` from `pre` to `post`, each closed by
-its certificate. `post` reads the returned value as local `R`. -/
-def Toy.check (R : Nat) (p : Stmt) (pre : List Poly) (post : F) (certs : List PCert) : Bool :=
+its proof. `post` reads the returned value as local `R`. -/
+def Toy.check (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf) : Bool :=
   match wp R p ⟨F.ff, F.ff, F.ff, post⟩ with
   | some (q, os) =>
-    match goalsAll (F.imps pre q :: os) with
-    | some gs => certsOk gs certs
+    match goalsAll (.imp pre q :: os) with
+    | some gs => pfsOk gs pfs
     | none => false
   | none => false
 
@@ -832,86 +994,180 @@ theorem Poly.eval_set_clean (rho : Env) (x : Nat) (v : Int64) (p : Poly) (hx : x
       . exact absurd (Nat.eq_of_beq_eq_true hb) e
       . simp [upd, e, vals_set_other rho x c v e hd]
 
-theorem F.subst_sound (x : Nat) (e : Poly) (rho : Env) (v : Int64) (hv : v.val = e.eval rho.vals) :
-    forall (q q' : F), q.subst x e = some q' -> q'.holds rho -> q.holds (rho.set x v)
-  | .tt, _, _, _ => trivial
-  | .atom l, q', h, hq => by
+theorem Env.set_comm (rho : Env) {x y : Nat} (a b : Int64) (h : Ne x y) :
+    (rho.set x a).set y b = (rho.set y b).set x a := by
+  show Env.mk _ _ = Env.mk _ _
+  congr 1
+  funext z
+  by_cases hx : z = x
+  . subst hx
+    show cond (Nat.beq z y) b (cond (Nat.beq z z) a (rho.v z)) = cond (Nat.beq z z) a (cond (Nat.beq z y) b (rho.v z))
+    rw [beq_false h, Nat.beq_refl]; rfl
+  . show cond (Nat.beq z y) b (cond (Nat.beq z x) a (rho.v z)) = cond (Nat.beq z x) a (cond (Nat.beq z y) b (rho.v z))
+    rw [beq_false hx]; rfl
+
+theorem ne_of_beq {k x : Nat} (h : (!Nat.beq k x) = true) : Ne k x := fun e => by
+  subst e; simp [Nat.beq_refl] at h
+
+/-- A write of local `x` moves no formula free of `x`. -/
+theorem F.free_iff (x : Nat) (v : Int64) : forall (f : F) (rho : Env), f.free x = true ->
+    (f.holds (rho.set x v) <-> f.holds rho)
+  | .tt, _, _ => ⟨fun _ => trivial, fun _ => trivial⟩
+  | .atom l, rho, h => by
+    simp only [F.free] at h; simp only [F.holds, Poly.eval_set_free rho x v l h]
+  | .and a b, rho, h => by
+    simp only [F.free, Bool.and_eq_true] at h
+    simp only [F.holds, F.free_iff x v a rho h.1, F.free_iff x v b rho h.2]
+  | .imp a b, rho, h => by
+    simp only [F.free, Bool.and_eq_true] at h
+    simp only [F.holds, F.free_iff x v a rho h.1, F.free_iff x v b rho h.2]
+  | .tru y a b, rho, h => by
+    simp only [F.free, Bool.and_eq_true] at h
+    obtain ⟨⟨hy, ha⟩, hb⟩ := h
+    simp only [F.holds, set_other rho x y v (ne_of_beq hy), F.free_iff x v a rho ha, F.free_iff x v b rho hb]
+  | .all k lo hi b, rho, h => by
+    simp only [F.free, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨hk, hlo⟩, hhi⟩, hb⟩ := h
+    simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi]
+    refine forall_congr' fun w => imp_congr_right fun _ => imp_congr_right fun _ => ?_
+    rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk)), F.free_iff x v b (rho.set k w) hb]
+  | .any k lo hi b, rho, h => by
+    simp only [F.free, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨hk, hlo⟩, hhi⟩, hb⟩ := h
+    simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi]
+    refine exists_congr fun w => and_congr_right fun _ => and_congr_right fun _ => ?_
+    rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk)), F.free_iff x v b (rho.set k w) hb]
+
+theorem Poly.eval_subst_set (rho : Env) (x : Nat) (e l : Poly) (v : Int64) (hx : x < atoms)
+    (hc : l.clean x = true) (hv : v.val = e.eval rho.vals) :
+    (l.subst x e).eval rho.vals = l.eval (rho.set x v).vals := by
+  rw [Poly.eval_subst, Poly.eval_set_clean rho x v l hx hc, hv]
+
+/-- A write of `e`'s value to local `x` is the substitution `subst` makes. -/
+theorem F.subst_iff (x : Nat) (e : Poly) : forall (q q' : F), q.subst x e = some q' ->
+    forall (rho : Env) (v : Int64), v.val = e.eval rho.vals -> (q'.holds rho <-> q.holds (rho.set x v))
+  | .tt, q', h, _, _, _ => by simp only [F.subst, Option.some.injEq] at h; subst h; exact ⟨fun _ => trivial, fun _ => trivial⟩
+  | .atom l, q', h, rho, v, hv => by
     simp only [F.subst] at h
     split at h
     . rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
       simp only [Option.some.injEq] at h; subst h
-      simp only [F.holds, Poly.eval_subst] at hq |-
-      rw [Poly.eval_set_clean rho x v l hc.1 hc.2, hv]; exact hq
+      simp only [F.holds, Poly.eval_subst_set rho x e l v hc.1 hc.2 hv]
     . exact absurd h (by simp)
-  | .and a b, q', h, hq => by
+  | .and a b, q', h, rho, v, hv => by
     simp only [F.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨a', ha, b', hb, rfl⟩ := h
-    exact ⟨F.subst_sound x e rho v hv a a' ha hq.1, F.subst_sound x e rho v hv b b' hb hq.2⟩
-  | .imp l b, q', h, hq => by
-    simp only [F.subst] at h
-    split at h
-    . rename_i hc
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨b', hb, rfl⟩ := h
-      intro hl
-      apply F.subst_sound x e rho v hv b b' hb
-      simp only [F.holds] at hq hl
-      apply hq
-      rw [Poly.eval_subst, <- hv, <- Poly.eval_set_clean rho x v l hc.1 hc.2]; exact hl
-    . exact absurd h (by simp)
-  | .tru y a b, q', h, hq => by
+    simp only [F.holds, F.subst_iff x e a a' ha rho v hv, F.subst_iff x e b b' hb rho v hv]
+  | .imp a b, q', h, rho, v, hv => by
+    simp only [F.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨a', ha, b', hb, rfl⟩ := h
+    simp only [F.holds, F.subst_iff x e a a' ha rho v hv, F.subst_iff x e b b' hb rho v hv]
+  | .tru y a b, q', h, rho, v, hv => by
     simp only [F.subst] at h
     split at h
     . exact absurd h (by simp)
     . rename_i hy
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨a', ha, b', hb, rfl⟩ := h
-      simp only [F.holds, set_other rho x y v hy] at hq |-
-      exact ⟨fun t => F.subst_sound x e rho v hv a a' ha (hq.1 t),
-        fun t => F.subst_sound x e rho v hv b b' hb (hq.2 t)⟩
+      simp only [F.holds, set_other rho x y v hy, F.subst_iff x e a a' ha rho v hv,
+        F.subst_iff x e b b' hb rho v hv]
+  | .all k lo hi b, q', h, rho, v, hv => by
+    simp only [F.subst] at h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨⟨hk, he⟩, hx⟩, hlo⟩, hhi⟩ := hc
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      simp only [F.holds, Poly.eval_subst_set rho x e lo v hx hlo hv, Poly.eval_subst_set rho x e hi v hx hhi hv]
+      refine forall_congr' fun w => imp_congr_right fun _ => imp_congr_right fun _ => ?_
+      rw [F.subst_iff x e b b' hb (rho.set k w) v (by rw [Poly.eval_set_free rho k w e he]; exact hv),
+        Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
+    . exact absurd h (by simp)
+  | .any k lo hi b, q', h, rho, v, hv => by
+    simp only [F.subst] at h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨⟨hk, he⟩, hx⟩, hlo⟩, hhi⟩ := hc
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      simp only [F.holds, Poly.eval_subst_set rho x e lo v hx hlo hv, Poly.eval_subst_set rho x e hi v hx hhi hv]
+      refine exists_congr fun w => and_congr_right fun _ => and_congr_right fun _ => ?_
+      rw [F.subst_iff x e b b' hb (rho.set k w) v (by rw [Poly.eval_set_free rho k w e he]; exact hv),
+        Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
+    . exact absurd h (by simp)
 
-theorem F.resolve_sound (x : Nat) (t f : Poly) (rho : Env) (v : Int64)
-    (hv : (v.truth = true -> 0 <= t.eval rho.vals) /\ (v.truth = false -> 0 <= f.eval rho.vals)) :
-    forall (q q' : F), q.resolve x t f = some q' -> q'.holds rho -> q.holds (rho.set x v)
-  | .tt, _, _, _ => trivial
-  | .atom l, q', h, hq => by
+theorem F.resolve_sound (x : Nat) (t f : Poly) (v : Int64) : forall (q q' : F), q.resolve x t f = some q' ->
+    forall (rho : Env), ((v.truth = true -> 0 <= t.eval rho.vals) /\ (v.truth = false -> 0 <= f.eval rho.vals)) ->
+    q'.holds rho -> q.holds (rho.set x v)
+  | .tt, _, _, _, _, _ => trivial
+  | .atom l, q', h, rho, hv, hq => by
     simp only [F.resolve] at h
     split at h
     . rename_i hl
       simp only [Option.some.injEq] at h; subst h
       simp only [F.holds] at hq |-; rw [Poly.eval_set_free rho x v l hl]; exact hq
     . exact absurd h (by simp)
-  | .and a b, q', h, hq => by
+  | .and a b, q', h, rho, hv, hq => by
     simp only [F.resolve, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨a', ha, b', hb, rfl⟩ := h
-    exact ⟨F.resolve_sound x t f rho v hv a a' ha hq.1, F.resolve_sound x t f rho v hv b b' hb hq.2⟩
-  | .imp l b, q', h, hq => by
+    exact ⟨F.resolve_sound x t f v a a' ha rho hv hq.1, F.resolve_sound x t f v b b' hb rho hv hq.2⟩
+  | .imp l b, q', h, rho, hv, hq => by
     simp only [F.resolve] at h
     split at h
     . rename_i hl
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨b', hb, rfl⟩ := h
       intro h'
-      rw [Poly.eval_set_free rho x v l hl] at h'
-      exact F.resolve_sound x t f rho v hv b b' hb (hq h')
+      rw [F.free_iff x v l rho hl] at h'
+      exact F.resolve_sound x t f v b b' hb rho hv (hq h')
     . exact absurd h (by simp)
-  | .tru y a b, q', h, hq => by
+  | .tru y a b, q', h, rho, hv, hq => by
     simp only [F.resolve] at h
     split at h
     . rename_i hy; subst hy
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨a', ha, b', hb, rfl⟩ := h
       simp only [F.holds, set_same] at hq |-
-      exact ⟨fun ht => F.resolve_sound y t f rho v hv a a' ha (hq.1 (hv.1 ht)),
-        fun hf => F.resolve_sound y t f rho v hv b b' hb (hq.2 (hv.2 hf))⟩
+      exact ⟨fun ht => F.resolve_sound y t f v a a' ha rho hv (hq.1 (hv.1 ht)),
+        fun hf => F.resolve_sound y t f v b b' hb rho hv (hq.2 (hv.2 hf))⟩
     . rename_i hy
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨a', ha, b', hb, rfl⟩ := h
       simp only [F.holds, set_other rho x y v hy] at hq |-
-      exact ⟨fun t' => F.resolve_sound x t f rho v hv a a' ha (hq.1 t'),
-        fun f' => F.resolve_sound x t f rho v hv b b' hb (hq.2 f')⟩
+      exact ⟨fun t' => F.resolve_sound x t f v a a' ha rho hv (hq.1 t'),
+        fun f' => F.resolve_sound x t f v b b' hb rho hv (hq.2 f')⟩
+  | .all k lo hi b, q', h, rho, hv, hq => by
+    simp only [F.resolve] at h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨⟨⟨⟨hk, hlo⟩, hhi⟩, ht⟩, hf⟩ := hc
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi] at hq |-
+      intro w h1 h2
+      rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
+      exact F.resolve_sound x t f v b b' hb (rho.set k w)
+        (by rw [Poly.eval_set_free rho k w t ht, Poly.eval_set_free rho k w f hf]; exact hv) (hq w h1 h2)
+    . exact absurd h (by simp)
+  | .any k lo hi b, q', h, rho, hv, hq => by
+    simp only [F.resolve] at h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨⟨⟨⟨hk, hlo⟩, hhi⟩, ht⟩, hf⟩ := hc
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi] at hq |-
+      obtain ⟨w, h1, h2, h3⟩ := hq
+      refine ⟨w, h1, h2, ?_⟩
+      rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
+      exact F.resolve_sound x t f v b b' hb (rho.set k w)
+        (by rw [Poly.eval_set_free rho k w t ht, Poly.eval_set_free rho k w f hf]; exact hv) h3
+    . exact absurd h (by simp)
 
 theorem range_val {l : Poly} {rho : Env} (h : (range l).holds rho) :
     -9223372036854775808 <= l.eval rho.vals /\ l.eval rho.vals <= 9223372036854775807 := by
@@ -1002,19 +1258,12 @@ theorem Ex.poly_sound (rho : Env) : forall (e : Ex) (l : Poly), e.poly = some l 
   | .or _ _, _, h, _ => by simp [Ex.poly] at h
   | .not _, _, h, _ => by simp [Ex.poly] at h
 
-theorem F.all_holds (rho : Env) : forall (l : List Poly), (F.all l).holds rho <-> ∀ a ∈ l, 0 <= a.eval rho.vals
-  | [] => by simp [F.all, F.holds]
-  | a :: r => by simp [F.all, F.holds, F.all_holds rho r]
+theorem F.conj_holds (rho : Env) : forall (l : List Poly), (F.conj l).holds rho <-> ∀ a ∈ l, 0 <= a.eval rho.vals
+  | [] => by simp [F.conj, F.holds]
+  | a :: r => by simp [F.conj, F.holds, F.conj_holds rho r]
 
-theorem F.imps_holds (rho : Env) (q : F) : forall (l : List Poly),
-    (F.imps l q).holds rho -> (F.all l).holds rho -> q.holds rho
-  | [], h, _ => h
-  | a :: r, h, ha => by
-    simp only [F.imps, F.all, F.holds] at h ha
-    exact F.imps_holds rho q r (h ha.1) ha.2
-
-theorem holdsB_true (l : List Poly) (rho : Env) (h : (F.all l).holds rho) : holdsB l rho = true := by
-  rw [F.all_holds] at h; simp only [holdsB, List.all_eq_true, decide_eq_true_eq]; exact h
+theorem holdsB_true (l : List Poly) (rho : Env) (h : (F.conj l).holds rho) : holdsB l rho = true := by
+  rw [F.conj_holds] at h; simp only [holdsB, List.all_eq_true, decide_eq_true_eq]; exact h
 
 theorem F.ff_false (rho : Env) : Not (F.ff.holds rho) := by
   simp [F.ff, F.holds, Poly.eval_const]
@@ -1025,7 +1274,7 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
   | lt a b =>
     simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨la, ha, lb, hb, q'', hr, rfl⟩ := h
-    apply F.resolve_sound x _ _ rho _ _ q q'' hr hq.2
+    apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
     simp only [Ex.eval, Int64.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not,
       Poly.eval_add, Poly.eval_scale, Poly.eval_const,
       <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
@@ -1033,7 +1282,7 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
   | le a b =>
     simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨la, ha, lb, hb, q'', hr, rfl⟩ := h
-    apply F.resolve_sound x _ _ rho _ _ q q'' hr hq.2
+    apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
     simp only [Ex.eval, Int64.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not,
       Poly.eval_add, Poly.eval_scale, Poly.eval_const,
       <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
@@ -1047,7 +1296,7 @@ theorem setF_sound (x : Nat) (e : Ex) (q q' : F) (h : setF x e q = some q') (rho
   . rename_i l hl
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨q'', hs, rfl⟩ := h
-    exact F.subst_sound x l rho _ (Ex.poly_sound rho e l hl hq.1) q q'' hs hq.2
+    exact (F.subst_iff x l q q'' hs rho _ (Ex.poly_sound rho e l hl hq.1)).mp hq.2
   . exact cmpF_sound x e q q' h rho hq
 
 theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
@@ -1095,8 +1344,8 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨qb, ob⟩, hb, h⟩ := h
     simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-    have hinv : forall rho, (F.all inv).holds rho -> qb.holds rho := fun rho hi =>
-      F.imps_holds rho qb inv (hos _ (List.mem_cons_self ..) rho) hi
+    have hinv : forall rho, inv.holds rho -> qb.holds rho := fun rho hi =>
+      hos _ (List.mem_cons_self ..) rho hi
     have ihb := wp_sound R b _ qb ob hb (fun o ho => hos o (List.mem_cons_of_mem _ ho))
     simp only [Stmt.run, Run.loop]
     induction f generalizing s with
@@ -1123,7 +1372,7 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
       Prod.mk.injEq] at h
     obtain ⟨l, hl, q', hs, rfl, -⟩ := h
-    exact F.subst_sound R l s _ (Ex.poly_sound s e l hl hq.1) Q.ret q' hs hq.2
+    exact (F.subst_iff R l Q.ret q' hs s _ (Ex.poly_sound s e l hl hq.1)).mp hq.2
   | .check c, Q, q, os, h, _, f, s, hq => by
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
     simp only [Stmt.run, holdsB_true c s hq.1]; exact hq.2
@@ -1131,25 +1380,389 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
     exact absurd hq (F.ff_false s)
 
-theorem F.goals_sound : forall (q : F) (hs : List Poly) (gs : List (Prod (List Poly) Poly)),
-    q.goals hs = some gs -> (∀ g ∈ gs, Entails g.1 g.2) ->
-    forall rho : Env, (∀ h ∈ hs, 0 <= h.eval rho.vals) -> q.holds rho
+/-- Each premise of `hs` with `h` holds where `h` and each of `hs` does. -/
+theorem addHyp_holds (rho : Env) : forall (h : F) (hs : List F), h.holds rho ->
+    (∀ x ∈ hs, x.holds rho) -> ∀ x ∈ addHyp h hs, x.holds rho
+  | .tt, _, _, hh => hh
+  | .and a b, hs, h, hh => addHyp_holds rho b _ h.2 (addHyp_holds rho a hs h.1 hh)
+  | .atom _, _, h, hh => fun x hx => by
+    simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
+  | .imp _ _, _, h, hh => fun x hx => by
+    simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
+  | .tru _ _ _, _, h, hh => fun x hx => by
+    simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
+  | .all _ _ _ _, _, h, hh => fun x hx => by
+    simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
+  | .any _ _ _ _, _, h, hh => fun x hx => by
+    simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
+
+theorem atomsOf_holds (rho : Env) : forall (hs : List F), (∀ x ∈ hs, x.holds rho) ->
+    ∀ l ∈ atomsOf hs, 0 <= l.eval rho.vals
+  | [], _ => fun _ h => absurd h List.not_mem_nil
+  | h :: r, hh => by
+    have ih := atomsOf_holds rho r (fun x hx => hh x (List.mem_cons_of_mem _ hx))
+    cases h with
+    | atom l =>
+      intro x hx; simp only [atomsOf, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      . exact hh (.atom x) (List.mem_cons_self ..)
+      . exact ih x hx
+    | _ => exact ih
+
+theorem nthF_holds (rho : Env) : forall (hs : List F) (j : Nat), (∀ x ∈ hs, x.holds rho) -> (nthF hs j).holds rho
+  | [], _, _ => trivial
+  | h :: _, 0, hh => hh h (List.mem_cons_self ..)
+  | _ :: r, j + 1, hh => nthF_holds rho r j (fun x hx => hh x (List.mem_cons_of_mem _ hx))
+
+theorem frees (y : Nat) (v : Int64) (rho : Env) (hs : List F) (h : hs.all (F.free y) = true)
+    (hh : ∀ x ∈ hs, x.holds rho) : ∀ x ∈ hs, x.holds (rho.set y v) := fun x hx => by
+  rw [F.free_iff y v x rho (List.all_eq_true.mp h x hx)]; exact hh x hx
+
+theorem getAt_vals (rho : Env) (a y : Nat) (hy : y < wide) :
+    rho.vals (getAt a y) = rho.read a (rho.v y).val.toNat := by
+  have h1 : Not (getAt a y < atoms) := by simp only [getAt]; omega
+  have h2 : (getAt a y - atoms) % 3 = 1 := by simp only [getAt]; omega
+  have h3 : (getAt a y - atoms) / 3 / wide = a := by simp only [getAt, wide] at hy |-; omega
+  have h4 : (getAt a y - atoms) / 3 % wide = y := by simp only [getAt, wide] at hy |-; omega
+  simp only [Env.vals, h1, ite_false, h2, h3, h4]
+
+theorem ren1_vals (env : Env) (k y c : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide)
+    (he : env.v k = env.v y) : env.vals (ren1 k y c) = env.vals c := by
+  unfold ren1
+  by_cases hc : c = k
+  . subst hc; simp [Env.vals, hk, hy, he]
+  . simp only [hc, ite_false]
+    split
+    . rename_i hd
+      simp only [dep, Bool.and_eq_true, decide_eq_true_eq] at hd
+      obtain ⟨⟨h0, h1⟩, h2⟩ := hd
+      rw [getAt_vals env _ y hw]
+      have hn : Not (c < atoms) := by omega
+      simp only [Env.vals, hn, ite_false, h1, h2, he]
+    . rfl
+
+theorem Mono.eval_ren (env : Env) (k y : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide)
+    (he : env.v k = env.v y) : forall (m : Mono), (Mono.ren k y m).eval env.vals = m.eval env.vals
+  | [] => rfl
+  | c :: r => by
+    simp only [Mono.ren, List.foldr] at |-
+    rw [Mono.eval_ins, ren1_vals env k y c hk hy hw he]
+    simp only [Mono.eval]
+    rw [<- Mono.eval_ren env k y hk hy hw he r]; rfl
+
+theorem Poly.eval_ren (env : Env) (k y : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide)
+    (he : env.v k = env.v y) (p : Poly) : (p.ren k y).eval env.vals = p.eval env.vals := by
+  have h : forall (ts : List (Prod Mono Int)),
+      tsum env.vals (ts.foldr (fun t acc => addT (Mono.ren k y t.1, t.2) acc) []) = tsum env.vals ts := by
+    intro ts
+    induction ts with
+    | nil => rfl
+    | cons t r ih => simp only [List.foldr, tsum_addT, tsum, ih, Mono.eval_ren env k y hk hy hw he]
+  simp only [Poly.eval, Poly.ren, h]
+
+theorem F.ren_iff (k y : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide) :
+    forall (f f' : F), f.ren k y = some f' -> forall (env : Env), env.v k = env.v y -> (f'.holds env <-> f.holds env)
+  | .tt, f', h, _, _ => by simp only [F.ren, Option.some.injEq] at h; subst h; exact ⟨fun _ => trivial, fun _ => trivial⟩
+  | .atom l, f', h, env, he => by
+    simp only [F.ren, Option.some.injEq] at h; subst h
+    simp only [F.holds, Poly.eval_ren env k y hk hy hw he]
+  | .and a b, f', h, env, he => by
+    simp only [F.ren, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨a', ha, b', hb, rfl⟩ := h
+    simp only [F.holds, F.ren_iff k y hk hy hw a a' ha env he, F.ren_iff k y hk hy hw b b' hb env he]
+  | .imp a b, f', h, env, he => by
+    simp only [F.ren, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨a', ha, b', hb, rfl⟩ := h
+    simp only [F.holds, F.ren_iff k y hk hy hw a a' ha env he, F.ren_iff k y hk hy hw b b' hb env he]
+  | .tru x a b, f', h, env, he => by
+    simp only [F.ren] at h
+    split at h
+    . exact absurd h (by simp)
+    . simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨a', ha, b', hb, rfl⟩ := h
+      simp only [F.holds, F.ren_iff k y hk hy hw a a' ha env he, F.ren_iff k y hk hy hw b b' hb env he]
+  | .all j lo hi b, f', h, env, he => by
+    simp only [F.ren] at h
+    split at h
+    . exact absurd h (by simp)
+    . rename_i hj
+      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hj
+      have hjk : Ne k j := fun e => by subst e; simp [Nat.beq_refl] at hj
+      have hjy : Ne y j := fun e => by subst e; simp [Nat.beq_refl] at hj
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      simp only [F.holds, Poly.eval_ren env k y hk hy hw he]
+      refine forall_congr' fun w => imp_congr_right fun _ => imp_congr_right fun _ => ?_
+      exact F.ren_iff k y hk hy hw b b' hb (env.set j w) (by rw [set_other env j k w hjk, set_other env j y w hjy]; exact he)
+  | .any j lo hi b, f', h, env, he => by
+    simp only [F.ren] at h
+    split at h
+    . exact absurd h (by simp)
+    . rename_i hj
+      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hj
+      have hjk : Ne k j := fun e => by subst e; simp [Nat.beq_refl] at hj
+      have hjy : Ne y j := fun e => by subst e; simp [Nat.beq_refl] at hj
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨b', hb, rfl⟩ := h
+      simp only [F.holds, Poly.eval_ren env k y hk hy hw he]
+      refine exists_congr fun w => and_congr_right fun _ => and_congr_right fun _ => ?_
+      exact F.ren_iff k y hk hy hw b b' hb (env.set j w) (by rw [set_other env j k w hjk, set_other env j y w hjy]; exact he)
+
+theorem F.inst_cond {k y : Nat} {b b' : F} (h : b.inst k y = some b') : y < atoms := by
+  unfold F.inst at h
+  split at h
+  . rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.1.1.2
+  . exact absurd h (by simp)
+
+/-- A binder's body at local `y` is the instance `inst` makes. -/
+theorem F.inst_iff (k y : Nat) (b b' : F) (h : b.inst k y = some b') (rho : Env) :
+    b'.holds rho <-> b.holds (rho.set k (rho.v y)) := by
+  unfold F.inst at h
+  split at h
+  . rename_i hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨⟨⟨hk, hy⟩, hw⟩, hyk⟩ := hc
+    have hne := ne_of_beq hyk
+    split at h
+    . rename_i b'' hr
+      split at h
+      . rename_i hf
+        simp only [Option.some.injEq] at h; subst h
+        rw [<- F.free_iff k (rho.v y) b'' rho hf]
+        exact F.ren_iff k y hk hy hw b b'' hr (rho.set k (rho.v y))
+          (by rw [set_same, set_other rho k y _ hne])
+      . exact absurd h (by simp)
+    . exact absurd h (by simp)
+  . exact absurd h (by simp)
+
+theorem Int64.ext' {a b : Int64} (h : a.val = b.val) : a = b := by
+  cases a; cases b; simp only at h; subst h; rfl
+
+theorem geq_eval (rho : Env) (y : Nat) (lo : Poly) (hy : y < atoms) :
+    (geq y lo).eval rho.vals = (rho.v y).val - lo.eval rho.vals := by
+  simp only [geq, Poly.eval_add, Poly.eval_scale, Poly.eval_var, Env.vals, hy, ite_true]; omega
+
+theorem below_eval (rho : Env) (y : Nat) (hi : Poly) (hy : y < atoms) :
+    (below y hi).eval rho.vals = hi.eval rho.vals - 1 - (rho.v y).val := by
+  simp only [below, Poly.eval_add, Poly.eval_scale, Poly.eval_var, Poly.eval_const, Env.vals, hy, ite_true]; omega
+
+theorem litAt_vals (rho : Env) (a n : Nat) (hn : n < wide) : rho.vals (litAt a n) = rho.read a n := by
+  have h1 : Not (litAt a n < atoms) := by simp only [litAt]; omega
+  have h2 : (litAt a n - atoms) % 3 = 2 := by simp only [litAt]; omega
+  have h3 : (litAt a n - atoms) / 3 / wide = a := by simp only [litAt, wide] at hn |-; omega
+  have h4 : (litAt a n - atoms) / 3 % wide = n := by simp only [litAt, wide] at hn |-; omega
+  simp only [Env.vals, h1, ite_false, h2, h3, h4]
+
+theorem eqP_eval (rho : Env) (y n : Nat) (hy : y < atoms) :
+    (eqP y n).eval rho.vals = (rho.v y).val - n := by
+  simp only [eqP, Poly.eval_add, Poly.eval_var, Poly.eval_const, Env.vals, hy, ite_true]; omega
+
+/-- What `Pf.check` accepts holds wherever its premises do. -/
+theorem Pf.check_sound : forall (p : Pf) (hs : List F) (g : F), p.check hs g = true ->
+    forall rho : Env, (∀ x ∈ hs, x.holds rho) -> g.holds rho
+  | .arith c, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.false_eq_true] at h
+    exact PCert.check_sound _ _ c h rho.vals (atomsOf_holds rho hs hh)
+  | .tt, hs, g, h, rho, hh => by cases g <;> simp only [Pf.check, Bool.false_eq_true] at h; trivial
+  | .andI p q, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.and_eq_true, Bool.false_eq_true] at h
+    exact ⟨Pf.check_sound p hs _ h.1 rho hh, Pf.check_sound q hs _ h.2 rho hh⟩
+  | .impI p, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.false_eq_true] at h
+    exact fun ha => Pf.check_sound p _ _ h rho (addHyp_holds rho _ hs ha hh)
+  | .allI y p, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.and_eq_true, Bool.false_eq_true] at h
+    rename_i k lo hi b
+    obtain ⟨hf, h⟩ := h
+    simp only [fresh, Bool.and_eq_true, decide_eq_true_eq] at hf
+    obtain ⟨⟨hy, hfs⟩, hfg⟩ := hf
+    split at h
+    . rename_i b' hi'
+      intro w h1 h2
+      have hfg' := hfg
+      simp only [F.free, Bool.and_eq_true] at hfg'
+      obtain ⟨⟨⟨hky, hlo⟩, hhi⟩, hb⟩ := hfg'
+      let r := rho.set y w
+      have hb' := Pf.check_sound p _ b' h r (by
+        intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | rfl | hx
+        . simp only [F.holds, geq_eval r y lo hy, set_same, r, Poly.eval_set_free rho y w lo hlo]; omega
+        . simp only [F.holds, below_eval r y hi hy, set_same, r, Poly.eval_set_free rho y w hi hhi]; omega
+        . exact frees y w rho hs hfs hh x hx)
+      rw [F.inst_iff k y b b' hi' r] at hb'
+      simp only [r, set_same] at hb'
+      rw [Env.set_comm rho w w (Ne.symm (ne_of_beq hky))] at hb'
+      exact (F.free_iff y w b (rho.set k w) hb).mp hb'
+    . exact absurd h (by simp)
+  | .snoc y p, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.and_eq_true, Bool.false_eq_true] at h
+    rename_i k lo hi b
+    obtain ⟨⟨hd1, hd2⟩, h⟩ := h
+    split at h
+    . rename_i b' hi'
+      have hy := F.inst_cond hi'
+      have hq := Pf.check_sound p hs _ h rho hh
+      simp only [F.holds, Poly.eval_add, Poly.eval_const] at hq
+      have e1 := Poly.nonneg_eval rho.vals _ hd1
+      have e2 := Poly.nonneg_eval rho.vals _ hd2
+      rw [Poly.eval_scale, below_eval rho y hi hy] at e2
+      rw [below_eval rho y hi hy] at e1
+      intro w h1 h2
+      by_cases hw : w.val < hi.eval rho.vals + -1
+      . exact hq.1 w h1 hw
+      . have hwv : w = rho.v y := Int64.ext' (by omega)
+        subst hwv
+        have := hq.2 (by rw [geq_eval rho y lo hy]; omega)
+        exact (F.inst_iff k y b b' hi' rho).mp this
+    . exact absurd h (by simp)
+  | .anyI y p, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.false_eq_true] at h
+    rename_i k lo hi b
+    split at h
+    . rename_i b' hi'
+      have hy := F.inst_cond hi'
+      have hq := Pf.check_sound p hs _ h rho hh
+      simp only [F.holds, geq_eval rho y lo hy, below_eval rho y hi hy] at hq
+      exact ⟨rho.v y, by omega, by omega, (F.inst_iff k y b b' hi' rho).mp hq.2.2⟩
+    . exact absurd h (by simp)
+  | .allE j y p, hs, g, h, rho, hh => by
+    simp only [Pf.check] at h
+    split at h
+    . rename_i k lo hi b hn
+      split at h
+      . rename_i b' hi'
+        have hy := F.inst_cond hi'
+        have ha := nthF_holds rho hs j hh
+        rw [hn] at ha
+        apply Pf.check_sound p _ g h rho
+        intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx
+        . intro h1 h2
+          simp only [F.holds, geq_eval rho y lo hy, below_eval rho y hi hy] at h1 h2
+          exact (F.inst_iff k y b b' hi' rho).mpr (ha (rho.v y) (by omega) (by omega))
+        . exact hh x hx
+      . exact absurd h (by simp)
+    . exact absurd h (by simp)
+  | .anyE j y p, hs, g, h, rho, hh => by
+    simp only [Pf.check] at h
+    split at h
+    . rename_i k lo hi b hn
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hf, h⟩ := h
+      simp only [fresh, Bool.and_eq_true, decide_eq_true_eq] at hf
+      obtain ⟨⟨hy, hfs⟩, hfg⟩ := hf
+      split at h
+      . rename_i b' hi'
+        have ha := nthF_holds rho hs j hh
+        rw [hn] at ha
+        have hfa : (nthF hs j).free y = true := by
+          have : nthF hs j ∈ hs \/ nthF hs j = .tt := by
+            clear ha hn h hi'
+            induction hs generalizing j with
+            | nil => exact Or.inr rfl
+            | cons x r ih =>
+              cases j with
+              | zero => exact Or.inl (List.mem_cons_self ..)
+              | succ j =>
+                rcases ih j (fun x hx => hh x (List.mem_cons_of_mem _ hx))
+                  (by simp only [List.all_cons, Bool.and_eq_true] at hfs; exact hfs.2) with m | m
+                . exact Or.inl (List.mem_cons_of_mem _ m)
+                . exact Or.inr m
+          rcases this with m | m
+          . exact List.all_eq_true.mp hfs _ m
+          . rw [m]; rfl
+        rw [hn] at hfa
+        simp only [F.free, Bool.and_eq_true] at hfa
+        obtain ⟨⟨⟨hky, hlo⟩, hhi⟩, hb⟩ := hfa
+        obtain ⟨w, h1, h2, h3⟩ := ha
+        let r := rho.set y w
+        have hg := Pf.check_sound p _ g h r (by
+          intro x hx
+          simp only [List.mem_cons] at hx
+          rcases hx with rfl | rfl | hx
+          . simp only [F.holds, geq_eval r y lo hy, set_same, r, Poly.eval_set_free rho y w lo hlo]; omega
+          . simp only [F.holds, below_eval r y hi hy, set_same, r, Poly.eval_set_free rho y w hi hhi]; omega
+          . apply addHyp_holds r b' hs _ (frees y w rho hs hfs hh) x hx
+            rw [F.inst_iff k y b b' hi' r]
+            simp only [r, set_same]
+            rw [Env.set_comm rho w w (Ne.symm (ne_of_beq hky))]
+            exact (F.free_iff y w b (rho.set k w) hb).mpr h3)
+        exact (F.free_iff y w g rho hfg).mp hg
+      . exact absurd h (by simp)
+    . exact absurd h (by simp)
+  | .impE j p q, hs, g, h, rho, hh => by
+    simp only [Pf.check] at h
+    split at h
+    . rename_i a b hn
+      simp only [Bool.and_eq_true] at h
+      have ha := nthF_holds rho hs j hh
+      rw [hn] at ha
+      have hb := ha (Pf.check_sound p hs a h.1 rho hh)
+      exact Pf.check_sound q _ g h.2 rho (addHyp_holds rho b hs hb hh)
+    . exact absurd h (by simp)
+  | .pick y n p, hs, g, h, rho, hh => by
+    simp only [Pf.check, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hf, hn⟩, h⟩ := h
+    simp only [fresh, Bool.and_eq_true, decide_eq_true_eq] at hf
+    obtain ⟨⟨hy, hfs⟩, hfg⟩ := hf
+    have hw : (Int64.wrap n).val = n := Int64.wrap_val (by omega) (by simp only [wide] at hn; omega)
+    let r := rho.set y (Int64.wrap n)
+    have hg := Pf.check_sound p _ g h r (by
+      intro x hx
+      simp only [List.mem_cons] at hx
+      rcases hx with rfl | rfl | hx
+      . simp only [F.holds, eqP_eval r y n hy, r, set_same, hw]; omega
+      . simp only [F.holds, Poly.eval_scale, eqP_eval r y n hy, r, set_same, hw]; omega
+      . exact frees y _ rho hs hfs hh x hx)
+    exact (F.free_iff y _ g rho hfg).mp hg
+  | .same a y n c d p, hs, g, h, rho, hh => by
+    simp only [Pf.check, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨hy, hw⟩, hn⟩, hc⟩, hd⟩, h⟩ := h
+    have e1 := PCert.check_sound _ _ c hc rho.vals (atomsOf_holds rho hs hh)
+    have e2 := PCert.check_sound _ _ d hd rho.vals (atomsOf_holds rho hs hh)
+    rw [eqP_eval rho y n hy] at e1
+    rw [Poly.eval_scale, eqP_eval rho y n hy] at e2
+    have hv : (rho.v y).val.toNat = n := by omega
+    have hr : (eqR a y n).eval rho.vals = 0 := by
+      simp only [eqR, Poly.eval_add, Poly.eval_scale, Poly.eval_var, getAt_vals rho a y hw,
+        litAt_vals rho a n hn, hv]; omega
+    apply Pf.check_sound p _ g h rho
+    intro x hx
+    simp only [List.mem_cons] at hx
+    rcases hx with rfl | rfl | hx
+    . simp only [F.holds, hr]; omega
+    . simp only [F.holds, Poly.eval_scale, hr]; omega
+    . exact hh x hx
+
+/-- The goal holds wherever each premise does. -/
+def Closes (hs : List F) (g : F) : Prop := forall rho : Env, (∀ x ∈ hs, x.holds rho) -> g.holds rho
+
+theorem F.goals_sound : forall (q : F) (hs : List F) (gs : List (Prod (List F) F)),
+    q.goals hs = some gs -> (∀ g ∈ gs, Closes g.1 g.2) ->
+    forall rho : Env, (∀ x ∈ hs, x.holds rho) -> q.holds rho
   | .tt, _, _, _, _, _, _ => trivial
   | .atom l, hs, gs, h, hv, rho, hh => by
     simp only [F.goals, Option.some.injEq] at h; subst h
-    exact hv _ (List.mem_singleton_self _) rho.vals hh
+    exact hv _ (List.mem_singleton_self _) rho hh
   | .and a b, hs, gs, h, hv, rho, hh => by
     simp only [F.goals, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨ga, ha, gb, hb, rfl⟩ := h
     exact ⟨F.goals_sound a hs ga ha (fun g hg => hv g (List.mem_append_left _ hg)) rho hh,
       F.goals_sound b hs gb hb (fun g hg => hv g (List.mem_append_right _ hg)) rho hh⟩
   | .imp l b, hs, gs, h, hv, rho, hh => fun hl =>
-    F.goals_sound b (l :: hs) gs h hv rho (by
-      intro x hx; cases hx with | head => exact hl | tail _ hx => exact hh x hx)
+    F.goals_sound b (addHyp l hs) gs h hv rho (addHyp_holds rho l hs hl hh)
   | .tru _ _ _, _, _, h, _, _, _ => by simp [F.goals] at h
+  | .all k lo hi b, hs, gs, h, hv, rho, hh => by
+    simp only [F.goals, Option.some.injEq] at h; subst h
+    exact hv _ (List.mem_singleton_self _) rho hh
+  | .any k lo hi b, hs, gs, h, hv, rho, hh => by
+    simp only [F.goals, Option.some.injEq] at h; subst h
+    exact hv _ (List.mem_singleton_self _) rho hh
 
-theorem goalsAll_sound : forall (os : List F) (gs : List (Prod (List Poly) Poly)),
-    goalsAll os = some gs -> (∀ g ∈ gs, Entails g.1 g.2) -> ∀ o ∈ os, forall rho, o.holds rho
+theorem goalsAll_sound : forall (os : List F) (gs : List (Prod (List F) F)),
+    goalsAll os = some gs -> (∀ g ∈ gs, Closes g.1 g.2) -> ∀ o ∈ os, forall rho, o.holds rho
   | [], _, _, _, _, ho, _ => absurd ho (List.not_mem_nil)
   | o :: r, gs, h, hv, x, hx, rho => by
     simp only [goalsAll, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
@@ -1160,30 +1773,30 @@ theorem goalsAll_sound : forall (os : List F) (gs : List (Prod (List Poly) Poly)
         (fun _ h => absurd h List.not_mem_nil)
     | tail _ hx => exact goalsAll_sound r g2 h2 (fun g hg => hv g (List.mem_append_right _ hg)) x hx rho
 
-theorem certsOk_sound : forall (gs : List (Prod (List Poly) Poly)) (cs : List PCert),
-    certsOk gs cs = true -> ∀ g ∈ gs, Entails g.1 g.2
+theorem pfsOk_sound : forall (gs : List (Prod (List F) F)) (cs : List Pf),
+    pfsOk gs cs = true -> ∀ g ∈ gs, Closes g.1 g.2
   | [], [], _, _, hg => absurd hg (List.not_mem_nil)
   | (hs, g) :: r, c :: cs, h, x, hx => by
-    simp only [certsOk, Bool.and_eq_true] at h
+    simp only [pfsOk, Bool.and_eq_true] at h
     cases hx with
-    | head => exact PCert.check_sound hs g c h.1
-    | tail _ hx => exact certsOk_sound r cs h.2 x hx
-  | [], _ :: _, h, _, _ => by simp [certsOk] at h
-  | _ :: _, [], h, _, _ => by simp [certsOk] at h
+    | head => exact Pf.check_sound c hs g h.1
+    | tail _ hx => exact pfsOk_sound r cs h.2 x hx
+  | [], _ :: _, h, _, _ => by simp [pfsOk] at h
+  | _ :: _, [], h, _, _ => by simp [pfsOk] at h
 
 /-- The toy verifier is sound: what it accepts is a valid triple. -/
-theorem toy_sound (R : Nat) (p : Stmt) (pre : List Poly) (post : F) (certs : List PCert)
-    (h : Toy.check R p pre post certs = true) :
-    Triple (fun s => (F.all pre).holds s) p (fun v s' => post.holds (s'.set R v)) := by
+theorem toy_sound (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf)
+    (h : Toy.check R p pre post pfs = true) :
+    Triple (fun s => pre.holds s) p (fun v s' => post.holds (s'.set R v)) := by
   unfold Toy.check at h
   split at h
   . rename_i q os hw
     split at h
     . rename_i gs hg
-      have hv := certsOk_sound gs certs h
+      have hv := pfsOk_sound gs pfs h
       have hall := goalsAll_sound _ gs hg hv
       intro s f hpre
-      have hq := F.imps_holds s q pre (hall _ (List.mem_cons_self ..) s) hpre
+      have hq := hall _ (List.mem_cons_self ..) s hpre
       have := wp_sound R p _ q os hw (fun o ho => hall o (List.mem_cons_of_mem _ ho)) f s hq
       revert this
       cases p.run s f with
@@ -1197,14 +1810,14 @@ theorem toy_sound (R : Nat) (p : Stmt) (pre : List Poly) (post : F) (certs : Lis
     . exact absurd h (by simp)
   . exact absurd h (by simp)
 
-theorem holdsB_holds (l : List Poly) (rho : Env) (h : holdsB l rho = true) : (F.all l).holds rho := by
-  rw [F.all_holds]; simp only [holdsB, List.all_eq_true, decide_eq_true_eq] at h; exact h
+theorem holdsB_holds (l : List Poly) (rho : Env) (h : holdsB l rho = true) : (F.conj l).holds rho := by
+  rw [F.conj_holds]; simp only [holdsB, List.all_eq_true, decide_eq_true_eq] at h; exact h
 
 /-- A run that traps from a state the precondition admits refutes the triple
 `toy_sound` states. -/
 theorem Toy.refute (R : Nat) (p : Stmt) (pre : List Poly) (post : F) (s : Env) (f : Nat)
     (t : Trap) (hrun : p.run s f = .trap t) (hpre : holdsB pre s = true) :
-    Not (Triple (fun s => (F.all pre).holds s) p (fun v s' => post.holds (s'.set R v))) :=
+    Not (Triple (fun s => (F.conj pre).holds s) p (fun v s' => post.holds (s'.set R v))) :=
   fun h => by
     have := h s f (holdsB_holds pre s hpre)
     rw [hrun] at this

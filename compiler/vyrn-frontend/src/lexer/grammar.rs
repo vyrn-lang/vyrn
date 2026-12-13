@@ -68,6 +68,7 @@ pub enum Tok {
     GtEq,
     AndAnd,
     OrOr,
+    DotDot,
     QuestionQuestion,
     Shl,
     Shr,
@@ -144,6 +145,7 @@ impl Tok {
             Self::GtEq => ">=",
             Self::AndAnd => "&&",
             Self::OrOr => "||",
+            Self::DotDot => "..",
             Self::QuestionQuestion => "??",
             Self::Shl => "<<",
             Self::Shr => ">>",
@@ -222,6 +224,7 @@ pub(crate) fn punct_tok(text: &str) -> Option<Tok> {
         ">=" => Tok::GtEq,
         "&&" => Tok::AndAnd,
         "||" => Tok::OrOr,
+        ".." => Tok::DotDot,
         "??" => Tok::QuestionQuestion,
         "<<" => Tok::Shl,
         ">>" => Tok::Shr,
@@ -295,6 +298,7 @@ pub const PUNCT_SPELLINGS: &[&str] = &[
     ">=",
     "&&",
     "||",
+    "..",
     "??",
     "<<",
     ">>",
@@ -406,6 +410,8 @@ pub const CONTEXTUAL: &[&str] = &[
     "fork",
     "vyrn",
     "forall",
+    "all",
+    "any",
 ];
 
 /// What the host does when a lexical rule matches. A rule calls its hook once
@@ -563,6 +569,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
             [b'>', b'=', ..] => (Tok::GtEq, 2),
             [b'&', b'&', ..] => (Tok::AndAnd, 2),
             [b'|', b'|', ..] => (Tok::OrOr, 2),
+            [b'.', b'.', ..] => (Tok::DotDot, 2),
             [b'?', b'?', ..] => (Tok::QuestionQuestion, 2),
             [b'<', b'<', ..] => (Tok::Shl, 2),
             [b'>', b'>', ..] => (Tok::Shr, 2),
