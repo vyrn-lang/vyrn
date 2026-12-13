@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{Arg, Callee, Lit, Name, Place, Rhs, Val};
-use crate::ast::{BinOp, Capability, Expr, FnId, Function, Stmt, Type, TypeDecl, UnOp};
+use crate::ast::{BinOp, Bounds, Capability, Expr, FnId, Function, Stmt, Type, TypeDecl, UnOp};
 use crate::rules::rule;
 use crate::trap::Rule;
 use crate::types::Decls;
@@ -1666,9 +1666,6 @@ enum Of<'f> {
         names: &'f [(String, Type)],
     },
 }
-
-/// The bounds of a function's type parameters ([`Function::type_bounds`]).
-type Bounds = std::collections::HashMap<String, Vec<String>>;
 
 impl<'f> Of<'f> {
     /// The rule a clause outside the grammar breaks.

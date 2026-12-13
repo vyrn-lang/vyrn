@@ -405,7 +405,7 @@ fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
 /// of `bounds`, and returns their names.
 fn bounded(
     tps: &mut [TypeParam],
-    bounds: &mut HashMap<String, Vec<String>>,
+    bounds: &mut crate::ast::Bounds,
     decls: &[TypeDecl],
 ) -> HashSet<String> {
     let mut named = HashSet::new();
