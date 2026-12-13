@@ -1,0 +1,13 @@
+// A key type's container is a value of a type that implements Contains.
+type Key<m: Contains> = m.Key where m.has(value)
+
+type Box = { items: Array<Int64> }
+
+fn slot(b: Box, k: Key<b>) -> Int64 {
+    return k
+}
+
+fn main() -> Int64 {
+    let b = Box { items: [4, 5] }
+    return slot(b, 1)
+}
