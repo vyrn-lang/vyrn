@@ -550,13 +550,13 @@ fn an_impl_head_diagnostic_squiggles_the_impl_keyword() {
     let _ = client.read_response(&init_id);
     client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
 
-    // `impl` for a validated scalar is refused. The head is at
+    // `impl` of an undeclared protocol is refused. The head is at
     // 1-based line 3, cols 1-4.
     let uri = "file:///impl/head.vyrn";
     let src = "\
-type Age = Int64 where value >= 0
+type Age = { years: Int64 }
 protocol Show { fn toString(self) -> String }
-impl Show for Age {
+impl Nope for Age {
     fn toString(self) -> String { return \"age\" }
 }
 fn main() -> Int64 { return 0 }
@@ -579,7 +579,7 @@ fn main() -> Int64 { return 0 }
         .find(|d| {
             d.get("message")
                 .and_then(|m| m.as_str())
-                .is_some_and(|m| m.contains("is not supported"))
+                .is_some_and(|m| m.contains("there is no protocol named"))
         })
         .unwrap_or_else(|| panic!("expected the impl-head refusal: {diags:?}"));
 

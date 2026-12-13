@@ -1166,6 +1166,7 @@ version = "0.0.0"
 dependencies = [
  "vyrn-frontend",
  "vyrn-logic",
+ "vyrn-prove",
 ]
 
 [[package]]
@@ -1180,6 +1181,13 @@ dependencies = [
  "vyrn-genwasm",
  "vyrn-lower",
  "vyrn-syntax",
+]
+
+[[package]]
+name = "vyrn-prove"
+version = "0.0.0"
+dependencies = [
+ "vyrn-logic",
 ]
 
 [[package]]
