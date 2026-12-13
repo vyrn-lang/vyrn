@@ -2050,7 +2050,7 @@ fn expected_string_type(
                                 .find(|(n, _)| *callee == *n)
                                 .map(|(_, p)| p)?;
                             if let Some(Type::Named(tn)) = params.get(arg_index) {
-                                return Some(tn.clone());
+                                return Some(tn.to_string());
                             }
                         }
                     }

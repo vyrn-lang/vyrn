@@ -150,16 +150,16 @@ impl Ty {
     fn ty(&self) -> Type {
         match self {
             Ty::Of(t) => t.clone(),
-            Ty::Named(n) => Type::Named(n.to_string()),
-            Ty::Param(n) => Type::Param(n.to_string()),
+            Ty::Named(n) => Type::Named((*n).into()),
+            Ty::Param(n) => Type::Param((*n).into()),
             Ty::App { head, args } => Type::App(
-                Head::Param(head.to_string()),
+                Head::Param((*head).into()),
                 args.iter().map(|a| crate::ast::Arg::Type(a.ty())).collect(),
             ),
             Ty::Fn { params, ret } => {
                 Type::Fn(params.iter().map(Ty::ty).collect(), Box::new(ret.ty()))
             }
-            Ty::Implementer => Type::Named(crate::ast::SELF.to_string()),
+            Ty::Implementer => Type::Named(crate::ast::SELF.into()),
             Ty::Array(e) => Type::array(e.clone()),
         }
     }
@@ -844,8 +844,8 @@ fn table() -> Vec<Builtin> {
     use Shape::*;
     use Type::{Bool, Float, Int, Unit};
     let str_ = Type::string;
-    let t = || Type::Param("T".to_string());
-    let k = || Type::Param("K".to_string());
+    let t = || Type::Param("T".into());
+    let k = || Type::Param("K".into());
     let arr = |e: Type| Type::array(e);
     let opt = |e: Type| Type::option(e);
     let stm = Type::stream;
@@ -906,7 +906,7 @@ fn table() -> Vec<Builtin> {
             }),
         )
     };
-    let code = || Type::Named("Code".to_string());
+    let code = || Type::Named("Code".into());
     let level = |name| {
         b(name)
             .sig(row(
@@ -1019,7 +1019,7 @@ fn table() -> Vec<Builtin> {
                     (
                         "m",
                         Modify,
-                        Type::map(k(), Type::Param("V".to_string())),
+                        Type::map(k(), Type::Param("V".into())),
                     ),
                     ("k", Read, k()),
                 ],
@@ -1036,7 +1036,7 @@ fn table() -> Vec<Builtin> {
                 &[(
                     "m",
                     Read,
-                    Type::map(k(), Type::Param("V".to_string())),
+                    Type::map(k(), Type::Param("V".into())),
                 )],
                 arr(k()),
                 &[],
@@ -1284,7 +1284,7 @@ fn table() -> Vec<Builtin> {
             "schemaOf",
             &["T"],
             &[],
-            Type::Named("Schema".to_string()),
+            Type::Named("Schema".into()),
             &[],
         )),
         b("fromJson").sig(bounded(
@@ -1324,7 +1324,7 @@ fn table() -> Vec<Builtin> {
                 "moduleInterface",
                 &[],
                 &[("p", Read, str_())],
-                Type::Named("ModuleInterface".to_string()),
+                Type::Named("ModuleInterface".into()),
                 &[],
             ))
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE))
@@ -1334,7 +1334,7 @@ fn table() -> Vec<Builtin> {
                 "moduleCode",
                 &[],
                 &[("p", Read, str_())],
-                Type::Named("ModuleCode".to_string()),
+                Type::Named("ModuleCode".into()),
                 &[],
             ))
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE))
@@ -1346,7 +1346,7 @@ fn table() -> Vec<Builtin> {
                 "contractOf",
                 &[],
                 &[("c", Read, Unit)],
-                Type::Named("ContractInfo".to_string()),
+                Type::Named("ContractInfo".into()),
                 &[],
             ))
             .effect(GenOnly),
@@ -1354,17 +1354,17 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_LEX))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("Token".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("Token".into())), None),
         b("vyrnModule")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_MODULE))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("VyrnNode".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
         b("vyrnType")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_TYPE))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("VyrnNode".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
         b("testImports")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_TEST_IMPORTS))
             .effect(GenOnly)
@@ -1374,7 +1374,7 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("CodeRun".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("CodeRun".into())), None),
         // The parser a grammar writes, or the report of why it writes none.
         b("syntaxParser")
             .spec(Spec::Host)
@@ -1397,7 +1397,7 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], Type::Named("Name".to_string()), None),
+            .typed(vec![str_()], Type::Named("Name".into()), None),
         b("diag")
             .spec(Spec::Host)
             .effect(GenOnly)

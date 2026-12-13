@@ -2362,7 +2362,7 @@ impl<'a> Cx<'a> {
         };
         let proto = &self.world.ownership.proto;
         let ruled = matches!(ty, Type::Named(n)
-            if self.types.get(n).is_some_and(|d| d.predicate.is_some()));
+            if self.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
         if ruled || vyrn_frontend::declared::owns_heap(ty, &self.types) {
             return None;
         }
@@ -2405,7 +2405,7 @@ impl<'a> Cx<'a> {
             Type::Param(p) | Type::App(Head::Param(p), _) => {
                 return Some(format!("the unsolved type parameter `{p}`"));
             }
-            Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n) {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n.as_str()) {
                 Some(_) => {}
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
                 None if vyrn_frontend::prelude::ambient_type(n).is_some()
@@ -5991,7 +5991,7 @@ impl<'p> Fn_<'_, 'p> {
         let Some(g) = self.cx.gen else {
             return unsupported(&format!("`{name}` outside a generator"), line);
         };
-        let code = Type::Named("Code".to_string());
+        let code = Type::Named("Code".into());
         match (name, args.len()) {
             // A quote: each non-empty part a `text` with the key the loader stamped and
             // the part's position, each hole a `splice`, folded left to right by `concat`.
@@ -6034,7 +6034,7 @@ impl<'p> Fn_<'_, 'p> {
             ("name", 1) => {
                 self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.name));
-                Ok(Type::Named("Name".to_string()))
+                Ok(Type::Named("Name".into()))
             }
             ("diag", 3) => {
                 for i in 0..3 {
@@ -7647,7 +7647,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            let ty = Type::Named(decl.name.clone());
+            let ty = Type::Named(decl.name.clone().into());
             self.core_val(m, b, &Val::Name(n), &ty, line)?;
             self.emit_validation(b, decl, line)?;
             b.ins(&Instruction::Drop);
@@ -9410,7 +9410,7 @@ impl<'p> Fn_<'_, 'p> {
             .get(name)
             .cloned()
             .ok_or_else(|| gap(&format!("a fallible construction of `{name}`"), line))?;
-        let ty = Type::option(Type::Named(name.to_string()));
+        let ty = Type::option(Type::Named(name.into()));
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
             return internal("a fallible construction of a non-aggregate Option", line);
         };
@@ -13770,7 +13770,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (Callee::Named, _) => self.emit_validation(b, &decl, line)?,
                 _ => {}
             }
-            return Ok(Type::Named(decl.name));
+            return Ok(Type::Named(decl.name.into()));
         }
         if kind.direct() && self.is_extern(callee) {
             return self.extern_call(m, b, callee, args, line);
@@ -15233,8 +15233,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let agg = |t: &Type| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)));
         // A record of a validated type is its own: the constructor row after it checks its
         // cross-field `where`, or the checker proved it.
-        let own =
-            matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone()));
+        let own = matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone().into()));
         // An `Array` literal is its block's address, a scalar this walk builds the same way.
         let block = self.cx.resolved(ty).array_of().is_some();
         if !((agg(ty) || block) && (own || !self.checks(ty))) {
@@ -16106,7 +16105,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let Some(g) = self.cx.gen else {
                     return unsupported("`+` outside a generator", line);
                 };
-                let code = Type::Named("Code".to_string());
+                let code = Type::Named("Code".into());
                 self.core_val(m, b, l, &code, line)?;
                 self.core_val(m, b, r, &code, line)?;
                 b.ins(&Instruction::Call(g.concat));
@@ -16366,7 +16365,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// clause, so a value of it is checked where it is made or stored.
     fn checks(&self, t: &Type) -> bool {
         matches!(&*self.cx.sub(t), Type::Named(n)
-            if self.cx.types.get(n).is_some_and(|d| d.predicate.is_some()))
+            if self.cx.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()))
     }
 
     /// Whether every statement of `ss` is one [`Fn_::core_stmts`] reads.

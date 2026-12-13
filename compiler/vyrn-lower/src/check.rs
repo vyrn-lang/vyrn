@@ -234,7 +234,7 @@ fn list(
 /// proof where a field's value type stated it.
 fn ruling(body: &Body, tys: &Types<'_>, g: &Guard) -> Raises {
     let proved = |n: &Name| match &body.names[n.index()].ty {
-        Type::Named(t) => tys.decls.get(t).is_some_and(|d| d.proved),
+        Type::Named(t) => tys.decls.get(t.as_str()).is_some_and(|d| d.proved),
         _ => false,
     };
     match g {

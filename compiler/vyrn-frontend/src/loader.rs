@@ -6755,7 +6755,7 @@ fn spellings(
 
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
 /// are the two constructors that carry one.
-pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
+pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     crate::types::walk_type(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
@@ -6763,7 +6763,7 @@ pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
     });
 }
 
-fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut String)) {
+fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
@@ -6973,12 +6973,12 @@ impl NsResolver<'_> {
     /// Rewrites every namespace-qualified head (`ns.User`, `ns.Box<T>`) in a type
     /// to its resolved decl name.
     fn rewrite_type(&mut self, ty: &mut Type) {
-        let mut visit = |n: &mut String| {
+        let mut visit = |n: &mut Name| {
             let head = n.clone();
             if let Some((ns, member)) = head.split_once('.') {
                 if self.ns.contains_key(ns) {
                     if let Some(sym) = self.resolve_member(ns, member, 0, 0) {
-                        *n = sym;
+                        *n = sym.into();
                     }
                 }
             }
@@ -8375,7 +8375,7 @@ impl<'a> Keys<'a> {
     /// variant. A literal array receiver is the growable array, as the
     /// checker types it.
     fn receiver(&self, f: &Function, recv: &Expr) -> Option<String> {
-        let variant = |v: &str| Some(Type::Named((*self.variants.get(v)?)?.to_string()));
+        let variant = |v: &str| Some(Type::Named((*self.variants.get(v)?)?.into()));
         let ty = match recv {
             Expr::Var { name: v, .. } if binds(f, v) => return self.local(f, v),
             Expr::Var { name: v, .. } => variant(v)?,
@@ -8387,11 +8387,9 @@ impl<'a> Keys<'a> {
             Expr::Int(..) => Type::Int,
             Expr::Bool(..) => Type::Bool,
             Expr::Str(..) => Type::string(),
-            Expr::StructLit { name, .. } => Type::Named(name.clone()),
-            Expr::ArrayLit { .. } => Type::array(Type::Param("_".to_string())),
-            Expr::MapLit { .. } => {
-                Type::map(Type::Param("_".to_string()), Type::Param("_".to_string()))
-            }
+            Expr::StructLit { name, .. } => Type::Named(name.clone().into()),
+            Expr::ArrayLit { .. } => Type::array(Type::Param("_".into())),
+            Expr::MapLit { .. } => Type::map(Type::Param("_".into()), Type::Param("_".into())),
             _ => return None,
         };
         self.key(&ty)
@@ -8401,7 +8399,7 @@ impl<'a> Keys<'a> {
     fn key(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
-                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.clone())
+                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.to_string())
             }
             _ => crate::types::type_key(ty).map(std::borrow::Cow::into_owned),
         }
@@ -8426,7 +8424,7 @@ impl<'a> Keys<'a> {
         crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, lit| {
             saw(match (declared, lit) {
                 (Some(t), _) => self.key(t),
-                (None, Some(t)) => self.key(&Type::Named(t.to_string())),
+                (None, Some(t)) => self.key(&Type::Named(t.into())),
                 (None, None) => None,
             })
         });
@@ -9336,7 +9334,7 @@ fn backtracking_refs(e: &Expr) -> bool {
 /// Every named or applied type inside `ty`, in order.
 fn type_names(ty: &Type) -> Vec<String> {
     let mut out = Vec::new();
-    type_heads(ty, &mut |n| out.push(n.clone()));
+    type_heads(ty, &mut |n| out.push(n.to_string()));
     out
 }
 
@@ -9398,7 +9396,11 @@ fn own_variant_names(p: &Program) -> HashSet<String> {
 
 /// Rewrites every referenced type name in `ty` through `map`.
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
-    type_heads_mut(ty, &mut |n| ren(map, n));
+    type_heads_mut(ty, &mut |n| {
+        if let Some(r) = map.get(n.as_str()) {
+            *n = r.into();
+        }
+    });
 }
 
 /// Rewrites every reference to a declaration name in `p` through `map`.
@@ -9436,14 +9438,16 @@ impl BodyVisitMut for ClauseCalls<'_> {
         } = e
         {
             let map = self.0;
-            let mut swap = |n: &mut String| {
+            let mut swap = |n: &mut Name| {
                 if let Some(m) = map.get(n.as_str()) {
-                    n.clone_from(m);
+                    *n = m.into();
                 }
             };
             (type_args.iter_mut().filter_map(Arg::ty_mut))
                 .for_each(|t| type_heads_mut(t, &mut swap));
-            swap(name);
+            if let Some(m) = map.get(name.as_str()) {
+                name.clone_from(m);
+            }
         }
         true
     }

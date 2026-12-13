@@ -101,7 +101,10 @@ fn step_ty(
 ) -> Option<Type> {
     let resolve = |t: &Type| -> Type {
         match t {
-            Type::Named(n) => types.get(n).map(|d| d.base.clone()).unwrap_or(t.clone()),
+            Type::Named(n) => types
+                .get(n.as_str())
+                .map(|d| d.base.clone())
+                .unwrap_or(t.clone()),
             other => other.clone(),
         }
     };
@@ -349,7 +352,9 @@ fn validated(to: &Type, types: &std::collections::HashMap<String, TypeDecl>) -> 
     match to {
         // `of`, not `required`: `required` exempts a store of a name already
         // of the type, which must still be judged and land as `by-name`.
-        Type::Named(n) => vyrn_frontend::validate::of(types.get(n)).map(|d| d.name.clone()),
+        Type::Named(n) => {
+            vyrn_frontend::validate::of(types.get(n.as_str())).map(|d| d.name.clone())
+        }
         // Likewise every sized-integer store is judged; `validate::narrows`
         // tells a same-width producer apart.
         Type::IntN { .. } => Some(to.to_string()),
@@ -673,7 +678,7 @@ mod judgment {
     /// which names its conversion (`UInt8`).
     fn spelling(t: &Type) -> String {
         match t {
-            Type::Named(n) => n.clone(),
+            Type::Named(n) => n.to_string(),
             other => other.to_string(),
         }
     }

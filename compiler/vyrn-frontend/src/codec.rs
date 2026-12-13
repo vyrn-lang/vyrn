@@ -198,9 +198,9 @@ fn codable(
             return Ok(()); // break the cycle
         }
         let Some(d) = types.decl(n) else {
-            return Err(n.clone());
+            return Err(n.to_string());
         };
-        seen.push(n.clone());
+        seen.push(n.to_string());
         let r = codable_wire(ty, &display, types, decode, seen);
         seen.pop();
         // Keep a payload enum's variant offender; re-badge any other refusal with
@@ -211,7 +211,7 @@ fn codable(
             {
                 e
             } else {
-                n.clone()
+                n.to_string()
             }
         });
     }
@@ -592,7 +592,7 @@ fn type_display(ty: &Type) -> String {
         return format!("Array<{}, {}>", type_display(inner), n);
     }
     match ty {
-        Type::Named(n) => n.clone(),
+        Type::Named(n) => n.to_string(),
         // The two built-in sums, read through their payloads, however the sum was
         // built.
         _ if crate::types::result_payloads(ty).is_some() => crate::sums::result().name.to_string(),

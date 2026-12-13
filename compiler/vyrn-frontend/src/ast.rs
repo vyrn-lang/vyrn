@@ -1265,7 +1265,7 @@ impl ContractMember {
         let mut push = |t: &Type| {
             crate::types::walk_type(t, &mut |t| {
                 if let Type::Param(n) = t {
-                    out.push(n.clone());
+                    out.push(n.to_string());
                 }
             })
         };
@@ -1682,8 +1682,9 @@ pub enum Type {
     Float32,
     Bool,
     Unit,
-    /// Resolved against the program's [`TypeDecl`]s.
-    Named(String),
+    /// Resolved against the program's [`TypeDecl`]s. The name is shared, so a
+    /// clone of a type allocates nothing for it.
+    Named(Name),
     /// `A | B`: a value of any member's type, so the base with the `||` of
     /// the members' rules. The checker keeps it canonical (`Checker::union`):
     /// each member a validated scalar type over one base, listed once, in
@@ -1702,7 +1703,7 @@ pub enum Type {
     /// Ordered variants.
     Enum(Vec<EnumVariant>),
     /// A type parameter: opaque in the body, substituted at each call site.
-    Param(String),
+    Param(Name),
     /// A constructor applied to arguments, such as `Box<Int64>` or
     /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
@@ -1742,9 +1743,9 @@ pub enum Type {
 /// `F<_>`), which a substitution replaces by a [`crate::types::Ctor`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Head {
-    Decl(String),
+    Decl(Name),
     Intrinsic(Intrinsic),
-    Param(String),
+    Param(Name),
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
@@ -2067,8 +2068,8 @@ impl TypeParam {
     pub fn bound(&self) -> crate::types::Bound {
         use crate::types::{Bound, Ctor};
         match self.kind {
-            Kind::Type => Bound::Type(Type::Param(self.name.clone())),
-            Kind::Value(_) => Bound::Type(Type::Named(self.name.clone())),
+            Kind::Type => Bound::Type(Type::Param(self.name.clone().into())),
+            Kind::Value(_) => Bound::Type(Type::Named(self.name.clone().into())),
             Kind::Const { .. } | Kind::Bool | Kind::Enum => {
                 Bound::Const(Norm::param(self.name.clone()))
             }
@@ -2278,7 +2279,7 @@ impl Type {
     /// Returns the declaration `name` applied to the types `args`.
     pub fn app(name: impl Into<String>, args: impl IntoIterator<Item = Type>) -> Type {
         Type::App(
-            Head::Decl(name.into()),
+            Head::Decl(name.into().into()),
             args.into_iter().map(Arg::Type).collect(),
         )
     }
@@ -2340,7 +2341,8 @@ impl Type {
     /// Returns `String`, the refinement type `std/strings` declares over
     /// `Array<UInt8>` ([`crate::prelude::ambient_type`]).
     pub fn string() -> Type {
-        Type::Named(STRING.to_string())
+        static NAME: std::sync::OnceLock<Name> = std::sync::OnceLock::new();
+        Type::Named(NAME.get_or_init(|| STRING.into()).clone())
     }
 
     /// Whether this is `String`. [`crate::types::resolve`] keeps the name, so
@@ -2702,7 +2704,7 @@ impl<'a> Speech<'a> {
     pub fn sentence(&self, types: &[&Type], names: &[&str]) -> Speech<'a> {
         let mut shown: Vec<String> = names.iter().map(|n| n.to_string()).collect();
         for t in types {
-            crate::loader::type_heads(t, &mut |n| shown.push(n.clone()));
+            crate::loader::type_heads(t, &mut |n| shown.push(n.to_string()));
         }
         shown.sort();
         shown.dedup();
@@ -3449,7 +3451,7 @@ impl Program {
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
                 let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
                 if self.type_decls.iter().any(logic) {
-                    found = Some(k.clone());
+                    found = Some(k.to_string());
                 }
             }
         });

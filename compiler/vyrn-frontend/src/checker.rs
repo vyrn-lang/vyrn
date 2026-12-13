@@ -468,7 +468,7 @@ pub type Appended = (
 /// as a receiver, or against an unsolved constructor.
 fn growable() -> &'static Type {
     static GROWABLE: std::sync::LazyLock<Type> =
-        std::sync::LazyLock::new(|| Type::array(Type::Param("_".to_string())));
+        std::sync::LazyLock::new(|| Type::array(Type::Param("_".into())));
     &GROWABLE
 }
 
@@ -502,9 +502,9 @@ fn self_split(f: &Function) -> (Option<&Param>, &[Param]) {
 }
 
 /// The type parameter `ty` is or applies: `T`, or `F` of `F<A>`.
-fn param_head(ty: &Type) -> Option<&String> {
+fn param_head(ty: &Type) -> Option<&str> {
     match ty {
-        Type::Param(t) | Type::App(Head::Param(t), _) => Some(t),
+        Type::Param(t) | Type::App(Head::Param(t), _) => Some(t.as_str()),
         _ => None,
     }
 }
@@ -1267,8 +1267,7 @@ fn check_accum_inner(
     // `fn handle(req: Request) -> Response`) need none.
     let sig = |name: &str| fn_decls.get(name).map(|d| sigs.get(d.index()));
     let has_served_handle = sig("handle").is_some_and(|(params, ret)| {
-        params == [Type::Named("Request".to_string())]
-            && *ret == Type::Named("Response".to_string())
+        params == [Type::Named("Request".into())] && *ret == Type::Named("Response".into())
     });
     let is_library = program.functions.iter().map(|f| f.exported).any(|e| e)
         || program.type_decls.iter().any(|t| t.exported)
@@ -2131,7 +2130,7 @@ type Fresh<'a> = Vec<(&'a TypeParam, String)>;
 /// The fresh parameter `f` of `tp`'s kind.
 fn fresh_param(tp: &TypeParam, f: &str) -> Bound {
     match tp.kind {
-        Kind::Type => Bound::Type(Type::Param(f.to_string())),
+        Kind::Type => Bound::Type(Type::Param(f.into())),
         Kind::Ctor => Bound::Ctor(Ctor::param(f.to_string())),
         _ => Bound::Const(Norm::param(f)),
     }
@@ -2712,7 +2711,7 @@ impl<'a> Checker<'a> {
         let cur = self.frame.borrow();
         let rigid = self.type_params(&cur.name);
         let mut out: Vec<String> = Vec::new();
-        let mut note = |n: &String| {
+        let mut note = |n: &str| {
             let w = crate::ast::written_param(n);
             let bound = rigid.is_some_and(|ps| ps.iter().any(|tp| tp.name == *n));
             if !bound && !out.iter().any(|o| o == w) {
@@ -2727,7 +2726,7 @@ impl<'a> Checker<'a> {
                 }
                 for a in args {
                     if let Arg::Const(c) = a {
-                        c.each_param(&mut note);
+                        c.each_param(&mut |n| note(n));
                     }
                 }
             }
@@ -3087,7 +3086,7 @@ impl<'a> Checker<'a> {
             // A `lazy T` stores a T, so T's rules apply through it.
             Type::Lazy(inner) => self.ensure_type_exists(inner, line)?,
             // The parser tags only names declared in `<...>` as parameters.
-            Type::Param(n) if self.frame.borrow().unfixed.contains(n) => {
+            Type::Param(n) if self.frame.borrow().unfixed.iter().any(|u| n == u) => {
                 return Err(cerr!(line, UnfixedNamed, name = n));
             }
             Type::Param(_) => {}
@@ -3241,8 +3240,8 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
     ) -> Result<(), Diagnostic> {
-        let code = Type::Named("Code".to_string());
-        let name = Type::Named("Name".to_string());
+        let code = Type::Named("Code".into());
+        let name = Type::Named("Name".into());
         let t = self.base(&self.expr(&hole[0], scope, None, fn_ret)?);
         let int = |e: &Expr| match e {
             Expr::Int(n, _) => *n as usize,
@@ -3425,7 +3424,7 @@ impl<'a> Checker<'a> {
             // value of a type parameter it bounds.
             let protocol = |tp: &TypeParam| match &tp.kind {
                 Kind::Value(Type::Named(p)) if self.is_protocol(p) => {
-                    Some((tp.name.clone(), vec![p.clone()]))
+                    Some((tp.name.clone(), vec![p.to_string()]))
                 }
                 _ => None,
             };
@@ -3434,7 +3433,7 @@ impl<'a> Checker<'a> {
                 crate::types::predicate_binds(t)
                     .into_iter()
                     .map(|(n, ty, _)| match bounded.contains_key(&n) {
-                        true => (n.clone(), Type::Param(n)),
+                        true => (n.clone(), Type::Param(n.into())),
                         false => (n, ty),
                     });
             let outer = std::mem::replace(&mut self.frame.borrow_mut().bounds, bounded.clone());
@@ -4915,7 +4914,7 @@ impl<'a> Checker<'a> {
                 if let Some(tp) = tp {
                     return Ok(match (tp.kind, tp.refined) {
                         (Kind::Bool, _) => Type::Bool,
-                        (Kind::Enum, Some(e)) => Type::Named(e),
+                        (Kind::Enum, Some(e)) => Type::Named(e.into()),
                         _ => Type::Int,
                     });
                 }
@@ -4925,7 +4924,7 @@ impl<'a> Checker<'a> {
                     }
                     let tps = self.enum_type_params(&info.enum_name);
                     if tps.is_empty() {
-                        return Ok(Type::Named(info.enum_name.clone()));
+                        return Ok(Type::Named(info.enum_name.clone().into()));
                     }
                     // A generic enum's nullary variant takes its type
                     // arguments from context, as `None` does.
@@ -5192,7 +5191,7 @@ impl<'a> Checker<'a> {
                 if !self.assignable(&aty, &base) {
                     return self.judged();
                 }
-                Ok(Type::option(Type::Named(name.clone())))
+                Ok(Type::option(Type::Named(name.clone().into())))
             }
             Expr::ArrayLit { elems, line, id: _ } => {
                 // Match the resolved expectation: it may be an alias.
@@ -5322,7 +5321,7 @@ impl<'a> Checker<'a> {
         if decl.is_none() && !(crate::ast::is_gen_record(name) && self.frame.borrow().in_gen) {
             return self.judged();
         }
-        let named = Type::Named(name.to_string());
+        let named = Type::Named(name.into());
         let Some(rfields) = crate::types::record_fields(&named, self) else {
             return self.judged();
         };
@@ -5336,7 +5335,7 @@ impl<'a> Checker<'a> {
         if !pairs.is_empty() {
             if let Some(want) = expected {
                 let mine = Type::App(
-                    Head::Decl(name.to_string()),
+                    Head::Decl(name.into()),
                     pairs
                         .iter()
                         .map(|(tp, f)| fresh_param(tp, f).of_param())
@@ -5384,7 +5383,7 @@ impl<'a> Checker<'a> {
             }
         }
         let Some(decl) = decl.filter(|d| !d.type_params.is_empty()) else {
-            return Ok(Type::Named(name.to_string()));
+            return Ok(Type::Named(name.into()));
         };
         for tp in &decl.type_params {
             if solved(&subst, &pairs, &tp.name).is_none() {
@@ -5417,7 +5416,7 @@ impl<'a> Checker<'a> {
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::App(Head::Decl(name.to_string()), args))
+        Ok(Type::App(Head::Decl(name.into()), args))
     }
 
     /// Checks `expr?` and returns the payload type. `expr`'s type implements
@@ -5770,7 +5769,7 @@ impl<'a> Checker<'a> {
                 BitAnd | BitOr | BitXor | Shl | Shr => Err(cerr!(line, ParamBitwise, t)),
             };
         }
-        let code = Type::Named("Code".to_string());
+        let code = Type::Named("Code".into());
         // A built-in type's `+`, `<` and `==` are its impls in std/builtins.
         let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
@@ -6118,7 +6117,7 @@ impl<'a> Checker<'a> {
         // `recv::P.name(..)` names its callee: no binding, builtin or
         // function answers for it.
         if let CallForm::Protocol(p) = form {
-            let ty = Type::Named(p.clone());
+            let ty = Type::Named(p.clone().into());
             let owned =
                 (self.home_of(&ty)).and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
             let Some((callee, key)) = owned else {
@@ -6310,7 +6309,7 @@ impl<'a> Checker<'a> {
     /// The impl member `ty.name(..)` calls: the static member `name` of the
     /// one impl of `ty` that supplies it. Refused where none does, or two.
     fn type_static(&self, ty: &str, name: &str, line: usize) -> Result<String, Diagnostic> {
-        let named = Type::Named(ty.to_string());
+        let named = Type::Named(ty.into());
         let key = crate::types::type_key(&named).unwrap_or_default();
         let mut hits = self.impls.statics(&key, name);
         match (hits.next(), hits.next()) {
@@ -6497,7 +6496,7 @@ impl<'a> Checker<'a> {
                 // Refused by name; typed as the bare parameter it would
                 // reach codegen as `void`.
                 let mut assoc = None;
-                let own = |a: &String| sig.type_params.iter().any(|tp| tp.name == *a);
+                let own = |a: &Name| sig.type_params.iter().any(|tp| tp.name == *a);
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
                     walk_type(ty, &mut |t| {
                         if let Type::Param(a) = t {
@@ -6514,7 +6513,7 @@ impl<'a> Checker<'a> {
                 // the impls agree with it), capabilities included. `Self<..>`
                 // applies the receiver's constructor parameter.
                 let selfed: HashMap<String, Bound> =
-                    HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(t.clone())))]);
+                    HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(t.to_string())))]);
                 let sub = |ty: &Type| {
                     crate::types::with_self(crate::types::substitute(ty, &selfed), &recv)
                 };
@@ -6700,7 +6699,7 @@ impl<'a> Checker<'a> {
                 };
                 return Err(cerr!(line, GenOnlySurface, surface));
             }
-            let code = || Type::Named("Code".to_string());
+            let code = || Type::Named("Code".into());
             if name == crate::ast::QUOTE {
                 let q =
                     crate::ast::Quote::of(args).ok_or_else(|| cerr!(line, SkeletonUnparsable))?;
@@ -7066,7 +7065,7 @@ impl<'a> Checker<'a> {
             }
             match &args[0] {
                 Expr::Var { name: cn, .. } if self.contracts.contains_key(cn) => {
-                    return Ok(Type::Named("ContractInfo".to_string()))
+                    return Ok(Type::Named("ContractInfo".into()))
                 }
                 Expr::Var { name: cn, .. } => return Err(cerr!(line, ContractOfUnknown, cn)),
                 _ => return Err(cerr!(line, ContractOfName)),
@@ -7100,14 +7099,14 @@ impl<'a> Checker<'a> {
                 // Any type that declares how it renders boxes as its string;
                 // `Value` stays the closed three-variant set.
                 if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
-                    return Ok(Type::Named("Value".to_string()));
+                    return Ok(Type::Named("Value".into()));
                 }
                 return Err(match crate::types::show_key(&written) {
                     Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
                     None => cerr!(line, ValueType, t),
                 });
             }
-            return Ok(Type::Named("Value".to_string()));
+            return Ok(Type::Named("Value".into()));
         }
         // Tagged-template desugar: a fixed array as a growable one.
         if name == "@list" {
@@ -7210,7 +7209,7 @@ impl<'a> Checker<'a> {
             }
             let tps = self.enum_type_params(&info.enum_name);
             if tps.is_empty() {
-                return Ok(Type::Named(info.enum_name.clone()));
+                return Ok(Type::Named(info.enum_name.clone().into()));
             }
             // The expected type fills what the payload leaves open:
             // `Invalid(issues)` learns `T` from a `Validation<T>` return.
@@ -7234,7 +7233,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let targs = tps.iter().map(|tp| subst[&tp.name].of_param()).collect();
-            return Ok(Type::App(Head::Decl(info.enum_name.clone()), targs));
+            return Ok(Type::App(Head::Decl(info.enum_name.clone().into()), targs));
         }
 
         // Only a validated type constructs; an alias has no constructor, and
@@ -8277,14 +8276,14 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         match pty {
-            Type::Param(t) => match subst.get(t) {
+            Type::Param(t) => match subst.get(t.as_str()) {
                 Some(Bound::Type(bound)) if fits(aty, bound) => Ok(()),
                 Some(bound) => {
                     let t = crate::ast::written_param(t);
                     Err(cerr!(line, ParamConflict, t, bound, aty))
                 }
                 None => {
-                    subst.insert(t.clone(), Bound::Type(aty.clone()));
+                    subst.insert(t.to_string(), Bound::Type(aty.clone()));
                     Ok(())
                 }
             },
@@ -8310,9 +8309,9 @@ impl<'a> Checker<'a> {
             // of the caller's own order parameter.
             Type::Elem(o) => match (&**o, aty) {
                 (Type::Param(p), _)
-                    if matches!(subst.get(p), Some(Bound::Type(Type::Order(_)))) =>
+                    if matches!(subst.get(p.as_str()), Some(Bound::Type(Type::Order(_)))) =>
                 {
-                    let Some(Bound::Type(Type::Order(ord))) = subst.get(p) else {
+                    let Some(Bound::Type(Type::Order(ord))) = subst.get(p.as_str()) else {
                         unreachable!("matched above")
                     };
                     let elem = ord.elem().clone();
@@ -8329,10 +8328,10 @@ impl<'a> Checker<'a> {
                 let Some((ctor, hole)) = self.ctor_of(aty, f) else {
                     return Err(cerr!(line, CtorNoHead, ty = aty, tp));
                 };
-                match subst.get(f) {
+                match subst.get(f.as_str()) {
                     Some(Bound::Ctor(c)) if *c == ctor => {}
                     Some(bound) => return Err(cerr!(line, ParamConflict, t = tp, bound, aty)),
-                    None => _ = subst.insert(f.clone(), Bound::Ctor(ctor)),
+                    None => _ = subst.insert(f.to_string(), Bound::Ctor(ctor)),
                 }
                 match (pargs.as_slice(), hole) {
                     ([Arg::Type(p)], Arg::Type(a)) => self.unify_at(p, &a, false, subst, line),
@@ -8495,7 +8494,7 @@ impl<'a> Checker<'a> {
                 pred = pred_summary(decl.predicate.as_ref().unwrap())
             ));
         }
-        Ok(Type::Named(decl.name.clone()))
+        Ok(Type::Named(decl.name.clone().into()))
     }
 
     /// Whether the module being checked declares or imports `name`, which
@@ -9902,7 +9901,7 @@ mod tests {
         let src = "type NodeA = { v: Int64, next: Option<NodeA> } \
                    type NodeB = { v: Int64, next: Option<NodeB> }";
         let decls = crate::types::decl_map(&parse(lex(src).unwrap()).unwrap());
-        let named = |n: &str| Type::Named(n.to_string());
+        let named = |n: &str| Type::Named(n.into());
         assert!(!crate::types::coercible(
             &named("NodeA"),
             &named("NodeB"),

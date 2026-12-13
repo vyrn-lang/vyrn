@@ -92,7 +92,7 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
         Type::Int => Some(Borrowed("Int64")),
         Type::Bool => Some(Borrowed("Bool")),
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
-        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string().into()),
+        Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.into()),
         Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
         _ => None,
     }
@@ -685,7 +685,7 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 Some(d) => {
                     if !cx.defs.iter().any(|(dn, _)| dn == n) {
                         let i = cx.defs.len();
-                        cx.defs.push((n.clone(), None));
+                        cx.defs.push((n.to_string(), None));
                         let body = named_schema(d, cx);
                         cx.defs[i].1 = Some(body);
                     }
@@ -1138,7 +1138,7 @@ pub const MONO_SIZE_LIMIT: usize = 65_536;
 /// not.
 pub fn expanded_size(ty: &Type, types: &dyn Decls, budget: usize) -> Option<usize> {
     let mut n = 0usize;
-    let mut seen: Vec<(String, usize)> = Vec::new();
+    let mut seen: Vec<(crate::ast::Name, usize)> = Vec::new();
     if size_go(ty, types, budget, &mut n, 0, &mut seen) {
         Some(n)
     } else {
@@ -1152,7 +1152,7 @@ fn size_go(
     budget: usize,
     n: &mut usize,
     depth: usize,
-    seen: &mut Vec<(String, usize)>,
+    seen: &mut Vec<(crate::ast::Name, usize)>,
 ) -> bool {
     *n += 1;
     // The budget terminates the walk; the depth bound protects the stack.
@@ -1305,7 +1305,7 @@ impl Ctor {
     /// The constructor parameter `name`.
     pub fn param(name: String) -> Ctor {
         Ctor {
-            head: Head::Param(name),
+            head: Head::Param(name.into()),
             before: Vec::new(),
             after: Vec::new(),
         }
@@ -1371,7 +1371,7 @@ impl std::fmt::Display for Ctor {
         if let Head::Param(_) = self.head {
             return Type::App(self.head.clone(), Vec::new()).fmt(f);
         }
-        let hole = Arg::Type(Type::Named("_".to_string()));
+        let hole = Arg::Type(Type::Named("_".into()));
         let mut all = self.before.clone();
         all.push(hole);
         all.extend(self.after.iter().cloned());
@@ -1512,7 +1512,9 @@ pub fn substitute_bound(b: &Bound, subst: &HashMap<String, Bound>) -> Bound {
     match b {
         Bound::Type(t) => Bound::Type(substitute(t, subst)),
         Bound::Ctor(c) => match &c.head {
-            Head::Param(f) if let Some(Bound::Ctor(to)) = subst.get(f) => Bound::Ctor(to.clone()),
+            Head::Param(f) if let Some(Bound::Ctor(to)) = subst.get(f.as_str()) => {
+                Bound::Ctor(to.clone())
+            }
             _ => Bound::Ctor(Ctor {
                 head: c.head.clone(),
                 before: c.before.iter().map(|a| substitute_arg(a, subst)).collect(),
@@ -1588,14 +1590,14 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
 /// ([`crate::ast::written_param`]), or `None` when it holds none.
 pub fn written_params(ty: &Type) -> Option<Type> {
     let mut back: HashMap<String, Bound> = HashMap::new();
-    let mut note = |n: &String, bound: fn(String) -> Bound| {
+    let mut note = |n: &str, bound: fn(String) -> Bound| {
         let w = crate::ast::written_param(n);
         if w.len() < n.len() {
-            back.insert(n.clone(), bound(w.to_string()));
+            back.insert(n.to_string(), bound(w.to_string()));
         }
     };
     walk_type(ty, &mut |t| match t {
-        Type::Param(n) => note(n, |w| Bound::Type(Type::Param(w))),
+        Type::Param(n) => note(n, |w| Bound::Type(Type::Param(w.into()))),
         Type::App(head, args) => {
             if let Head::Param(n) = head {
                 note(n, |w| Bound::Ctor(Ctor::param(w)));
@@ -1648,7 +1650,7 @@ pub fn applied(ty: &Type) -> Option<(Head, Vec<Arg>)> {
         Type::Enum(vs) => {
             let s = crate::sums::of_variants(vs)?;
             let args = s.args(vs).map(|t| Arg::Type(t.clone()));
-            Some((Head::Decl(s.name.to_string()), args.collect()))
+            Some((Head::Decl(s.name.into()), args.collect()))
         }
         _ => None,
     }
@@ -2158,7 +2160,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 name: name.to_string(),
                 ty,
             };
-            let named = |n: &str| Type::Named(n.to_string());
+            let named = |n: &str| Type::Named(n.into());
             Owned(Type::Record(vec![
                 field("name", Type::string()),
                 field("module", Type::string()),
@@ -2175,7 +2177,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 },
                 Field {
                     name: "value".to_string(),
-                    ty: Type::Named("Value".to_string()),
+                    ty: Type::Named("Value".into()),
                 },
             ]))
         }
@@ -2835,7 +2837,7 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
     match pty {
         Type::Param(t) => {
             subst
-                .entry(t.clone())
+                .entry(t.to_string())
                 .or_insert_with(|| Bound::Type(aty.clone()));
         }
         // An array literal is a fixed `[N x T]` until `coerce` reshapes it,
