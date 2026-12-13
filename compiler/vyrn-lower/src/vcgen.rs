@@ -48,6 +48,9 @@ pub enum Ob {
     Fits,
     /// A run that traps or falls off the body's end.
     Never,
+    /// A write `setF` reads by binding the local it writes: the goal under
+    /// the binder holds the obligations, each named by its own.
+    Set,
 }
 
 impl Ob {
@@ -71,7 +74,7 @@ impl Ob {
                 format!("{}.{}", loop_name(n), if entry { "entry" } else { "keeps" })
             }
             Ob::Fits => "fits".into(),
-            Ob::Never => "result".into(),
+            Ob::Never | Ob::Set => "result".into(),
         }
     }
 }
@@ -404,6 +407,7 @@ const PINS: usize = 8;
 #[derive(Clone, Debug)]
 enum Pf {
     Arith(PCert),
+    Scale(usize, PCert),
     Tt,
     AndI(Box<Pf>, Box<Pf>),
     ImpI(Box<Pf>),
@@ -418,8 +422,17 @@ enum Pf {
     Void(PCert),
 }
 
-/// How a proof search closes an atom goal from atom premises.
-type Close<'a> = &'a dyn Fn(&[Poly], &Poly) -> Option<PCert>;
+/// How a proof search closes an atom goal of an obligation from atom
+/// premises: a certificate for the goal times a multiplier.
+type Close<'a> = &'a dyn Fn(&[Poly], &Poly, Ob) -> Option<(i128, PCert)>;
+
+/// `arith`, or `scale` for a multiplier past 1.
+fn arith((mu, c): (i128, PCert)) -> Pf {
+    match mu {
+        1 => Pf::Arith(c),
+        mu => Pf::Scale(mu as usize, c),
+    }
+}
 
 /// The search for a [`Pf`]: the fresh locals it takes run from `next` to
 /// `end`, past [`Slots::bound`].
@@ -446,13 +459,15 @@ impl Search<'_> {
             )),
             F::Imp(h, b) => Some(Pf::ImpI(Box::new(self.prove(&add_hyp(h, hs), b, depth)?))),
             // A premise set with no model, as an empty range leaves, proves any atom.
-            F::Atom(l, _) => (self.atom(hs, l))
-                .or_else(|| Some(Pf::Void((self.close)(&atoms_of(hs), &Poly::constant(-1))?))),
+            F::Atom(l, ob) => (self.atom(hs, l, *ob)).or_else(|| {
+                let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
+                (c.0 == 1).then(|| Pf::Void(c.1))
+            }),
             F::Tru(..) => None,
             F::Bind(..) if depth == 0 => None,
-            F::Bind(false, k, lo, hi, b, _) => {
+            F::Bind(false, k, lo, hi, b, ob) => {
                 let mark = self.next;
-                if let Some(p) = self.all_i(hs, *k, lo, hi, b, depth) {
+                if let Some(p) = self.all_i(hs, *k, lo, hi, b, *ob, depth) {
                     return Some(p);
                 }
                 self.next = mark;
@@ -465,9 +480,9 @@ impl Search<'_> {
     /// An atom goal: a certificate over the atom premises, or one after
     /// reading each element at a local the premises pin to a literal as the
     /// element at that literal.
-    fn atom(&mut self, hs: &[F], l: &Poly) -> Option<Pf> {
-        if let Some(c) = (self.close)(&atoms_of(hs), l) {
-            return Some(Pf::Arith(c));
+    fn atom(&mut self, hs: &[F], l: &Poly, ob: Ob) -> Option<Pf> {
+        if let Some(c) = (self.close)(&atoms_of(hs), l, ob) {
+            return Some(arith(c));
         }
         let atoms = atoms_of(hs);
         let mut reads = Vec::new();
@@ -498,7 +513,7 @@ impl Search<'_> {
             more.insert(0, F::Atom(e, Ob::Never));
             pins.push((a, y, n, c, d));
         }
-        let mut p = Pf::Arith((self.close)(&atoms_of(&more), l)?);
+        let mut p = arith((self.close)(&atoms_of(&more), l, ob)?);
         for (a, y, n, c, d) in pins.into_iter().rev() {
             p = Pf::Same(a, y, n, c, d, Box::new(p));
         }
@@ -513,6 +528,7 @@ impl Search<'_> {
         lo: &Poly,
         hi: &Poly,
         b: &F,
+        ob: Ob,
         depth: usize,
     ) -> Option<Pf> {
         let y = self.fresh()?;
@@ -532,8 +548,8 @@ impl Search<'_> {
             };
             let Some(b2) = b2.inst(*k2, y) else { continue };
             let atoms = atoms_of(&hs);
-            let c1 = (self.close)(&atoms, &geq(y, lo2));
-            let c2 = (self.close)(&atoms, &below(y, hi2));
+            let c1 = (self.close)(&atoms, &geq(y, lo2), ob);
+            let c2 = (self.close)(&atoms, &below(y, hi2), ob);
             let (Some(c1), Some(c2)) = (c1, c2) else {
                 continue;
             };
@@ -550,8 +566,8 @@ impl Search<'_> {
                 y,
                 Box::new(Pf::ImpE(
                     0,
-                    Box::new(Pf::Arith(c1)),
-                    Box::new(Pf::ImpE(0, Box::new(Pf::Arith(c2)), Box::new(p))),
+                    Box::new(arith(c1)),
+                    Box::new(Pf::ImpE(0, Box::new(arith(c2)), Box::new(p))),
                 )),
             );
         }
@@ -706,10 +722,50 @@ fn fits(e: &Ex) -> F {
     }
 }
 
+/// `divQ`: `q` at each value `x` may take where `d * x` lies within
+/// `d - 1` of `l` toward zero.
+fn div_q(x: usize, l: &Poly, d: i128, q: &F) -> F {
+    let hyp = |p: Poly| F::Atom(p, Ob::Never);
+    let dx = Poly::var(x, d);
+    let up = imp(
+        hyp(l.clone()),
+        imp(
+            hyp(l.plus(&dx, -1)),
+            imp(hyp(dx.clone().shift(d - 1).plus(l, -1)), q.clone()),
+        ),
+    );
+    let down = imp(
+        hyp(l.scale(-1).shift(-1)),
+        imp(
+            hyp(l.plus(&dx, -1).shift(d - 1)),
+            imp(hyp(dx.plus(l, -1)), q.clone()),
+        ),
+    );
+    let (lo, hi) = (Poly::constant(MIN), Poly::constant(MAX + 1));
+    F::Bind(false, x, lo, hi, Box::new(and(up, down)), Ob::Set)
+}
+
+/// `eqQ`: `q` at the value `x` takes where `x` equals `l`.
+fn eq_q(x: usize, l: &Poly, q: &F) -> F {
+    let hyp = |p: Poly| F::Atom(p, Ob::Never);
+    let v = Poly::var(x, 1);
+    let b = imp(hyp(v.plus(l, -1)), imp(hyp(l.plus(&v, -1)), q.clone()));
+    let (lo, hi) = (Poly::constant(MIN), Poly::constant(MAX + 1));
+    F::Bind(false, x, lo, hi, Box::new(b), Ob::Set)
+}
+
 /// `setF`.
 fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(l) = ex_poly(e) {
-        return Some(and(fits(e), q.subst(x, &l)?));
+        return match q.subst(x, &l) {
+            Some(q) => Some(and(fits(e), q)),
+            None => (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, q))),
+        };
+    }
+    if let Ex::Div(a, d) = e {
+        let la = ex_poly(a)?;
+        let ok = x < model::ATOMS && free(&la, x) && *d >= 1;
+        return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), q)));
     }
     let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a) = e else {
         return None;
@@ -866,6 +922,55 @@ impl Goal {
         }
     }
 
+    /// The goal's obligations: the goal itself, or under each binder of a
+    /// write `setF` binds, at a fresh local from `y` up, each atom or
+    /// quantifier it holds, with the premises on the way.
+    fn leaves(&self, y: usize) -> Vec<Goal> {
+        fn walk(hs: &[F], g: &F, y: usize, out: &mut Vec<Goal>) {
+            match g {
+                F::Tt => {}
+                F::And(a, b) => {
+                    walk(hs, a, y, out);
+                    walk(hs, b, y, out);
+                }
+                F::Imp(h, b) => walk(&add_hyp(h, hs), b, y, out),
+                // The local the write binds keeps its name where no
+                // premise reads it.
+                F::Bind(false, k, lo, hi, b, Ob::Set) => match match hs.iter().all(|h| h.free(*k)) {
+                    true => Some((*k, (**b).clone())),
+                    false => b.inst(*k, y).map(|b| (y, b)),
+                } {
+                    Some((x, b)) => {
+                        let mut more = vec![
+                            F::Atom(geq(x, lo), Ob::Never),
+                            F::Atom(below(x, hi), Ob::Never),
+                        ];
+                        more.extend(hs.iter().cloned());
+                        walk(&more, &b, y + 1, out);
+                    }
+                    None => out.push(Goal {
+                        hyps: hs.to_vec(),
+                        goal: g.clone(),
+                        ob: Ob::Set,
+                    }),
+                },
+                F::Atom(_, ob) | F::Bind(.., ob) => out.push(Goal {
+                    hyps: hs.to_vec(),
+                    goal: g.clone(),
+                    ob: *ob,
+                }),
+                F::Tru(..) => out.push(Goal {
+                    hyps: hs.to_vec(),
+                    goal: g.clone(),
+                    ob: Ob::Never,
+                }),
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.hyps, &self.goal, y, &mut out);
+        out
+    }
+
     /// A proof of the goal whose atom leaves `close` closes.
     fn proof(&self, close: Close<'_>, r: usize) -> Option<Pf> {
         let mut s = Search {
@@ -924,6 +1029,12 @@ impl Reach {
 /// a premise or a product `reach` admits: `g - sum k * p` is a constant at
 /// least 0.
 pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
+    scaled(hs, g, reach).filter(|(mu, _)| *mu == 1).map(|(_, c)| c)
+}
+
+/// A certificate for `0 <= mu * g + mu - 1`, `mu >= 1`, as
+/// [`certificate`] finds one for `0 <= g`.
+fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
     let linear = reach == Reach::Linear;
     if linear && !g.linear() {
         return None;
@@ -951,9 +1062,10 @@ pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
     combine(&ps, g)
 }
 
-/// Multipliers at least 0 for the products `ps`, each the premises it
-/// names and its polynomial, with `g - sum k * p` a constant at least 0.
-fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
+/// A multiplier `mu >= 1` for `g` and multipliers at least 0 for the
+/// products `ps`, each the premises it names and its polynomial, with
+/// `mu * g + mu - 1 - sum k * p` a constant at least 0.
+fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
     let cols: Vec<&Vec<usize>> = (ps.iter().flat_map(|p| p.1.ts.keys()))
         .chain(g.ts.keys())
         .collect::<std::collections::BTreeSet<_>>()
@@ -968,8 +1080,8 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
             c: p.c.checked_mul(k)?,
         })
     };
-    let closes = |ks: &[i128]| {
-        let r = (ks.iter().zip(ps)).fold(g.clone(), |r, (k, p)| match *k {
+    let closes = |mu: i128, ks: &[i128]| {
+        let r = (ks.iter().zip(ps)).fold(g.scale(mu).shift(mu - 1), |r, (k, p)| match *k {
             0 => r,
             k => r.plus(&p.1, -k),
         });
@@ -982,13 +1094,13 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
             .collect()
     };
     let none = vec![0; ps.len()];
-    if closes(&none) {
-        return Some(found(none));
+    if closes(1, &none) {
+        return Some((1, found(none)));
     }
     // The ranges' constants near 2^63 swamp an elimination that needs
     // none of them, so it tries the premises without them first.
     let small = |h: &Poly| h.c.abs() < 1 << 62;
-    let search = |keep: &dyn Fn(&Poly) -> bool| -> Option<Vec<i128>> {
+    let search = |keep: &dyn Fn(&Poly) -> bool| -> Option<(i128, Vec<i128>)> {
         let used: Vec<usize> = (0..ps.len()).filter(|&i| keep(&ps[i].1)).collect();
         let mut rows = (used.iter().map(|&i| row(&ps[i].1, 1))).collect::<Option<Vec<_>>>()?;
         let mut negated = row(g, -1)?;
@@ -997,20 +1109,34 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
         let why = omega::refute_fewest(&rows)?;
         // A refutation that skips the negated goal (mu = 0) is one of the
         // premises alone, which `closes` admits only for a constant goal.
+        // Where the goal's multiplier `mu` divides no premise's, the
+        // certificate closes `mu - 1` past `mu` times the goal, which
+        // `scale` reads: an integer goal is then at least 0.
         let mu = match *why.last()? {
             0 => 1,
             mu => mu,
         };
-        if mu < 0 || why.iter().any(|k| k % mu != 0) {
+        if mu < 0 {
             return None;
         }
+        let d = (why.iter()).fold(mu.unsigned_abs(), |d, k| gcd(d, k.unsigned_abs()));
+        let d = i128::try_from(d).ok()?;
         let mut ks = vec![0; ps.len()];
         for (&i, k) in used.iter().zip(&why) {
-            ks[i] = k / mu;
+            ks[i] = k / d;
         }
-        closes(&ks).then_some(ks)
+        closes(mu / d, &ks).then_some((mu / d, ks))
     };
-    search(&small).or_else(|| search(&|_| true)).map(found)
+    let (mu, ks) = search(&small).or_else(|| search(&|_| true))?;
+    Some((mu, found(ks)))
+}
+
+fn gcd(a: u128, b: u128) -> u128 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 /// Whether the logic kernel accepts the proof [`prove`] finds for `body`,
@@ -1053,21 +1179,21 @@ pub type Proved = Result<(), Goal>;
 /// the toy fragment or the kernel refuses the proof.
 pub fn prove(lg: &mut Logic, body: &Body, slots: &Slots) -> Option<Proved> {
     let ss = model::prog(body, slots).ok()?;
-    let linear = |hs: &[Poly], l: &Poly| certificate(hs, l, Reach::Linear);
-    let close = |g: &Goal, _: &str| g.proof(&linear, slots.r).ok_or(());
+    let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
+    let close = |g: &Goal| g.proof(&linear, slots.r).ok_or(());
     match prove_by(lg, body, slots, ss, &close)? {
         Ok(()) => Some(Ok(())),
         Err((g, ())) => Some(Err(g)),
     }
 }
 
-/// [`prove`] with each goal closed by `close`, given the goal and its name.
+/// [`prove`] with each goal closed by `close`.
 fn prove_by<E>(
     lg: &mut Logic,
     body: &Body,
     slots: &Slots,
     ss: Vec<Stmt>,
-    close: &dyn Fn(&Goal, &str) -> Result<Pf, E>,
+    close: &dyn Fn(&Goal) -> Result<Pf, E>,
 ) -> Option<Result<(), (Goal, E)>> {
     let pre = precondition(body, slots)?;
     let post = model::post(body, slots).ok()?;
@@ -1083,7 +1209,7 @@ fn prove_by<E>(
         };
         let goals = goals(&vc, &annotated, &pre, &post)?;
         let mut dropped = false;
-        for g in &goals {
+        for g in goals.iter().flat_map(|g| g.leaves(r + 2)) {
             if let Ob::Inv {
                 n, cand: Some(j), ..
             } = g.ob
@@ -1101,10 +1227,9 @@ fn prove_by<E>(
             break (goals, annotated);
         }
     };
-    let loops = lines(&ss);
     let mut pfs = Vec::with_capacity(goals.len());
     for g in &goals {
-        match close(g, &g.ob.name(&loops)) {
+        match close(g) {
             Ok(p) => pfs.push(p),
             Err(e) => return Some(Err((g.clone(), e))),
         }
@@ -1131,6 +1256,10 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
         Pf::Arith(c) => {
             let c = lg.pcert(c);
             lg.app("Vyrn.Pf.arith", 0, &[c])
+        }
+        Pf::Scale(k, c) => {
+            let (k, c) = (n(lg, *k), lg.pcert(c));
+            lg.app("Vyrn.Pf.scale", 0, &[k, c])
         }
         Pf::Void(c) => {
             let c = lg.pcert(c);
@@ -1227,7 +1356,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
             goals(&vc, &ss, &pre, &post).ok_or("`vcgen` reads no condition but a comparison")?;
         let loops = lines(&ss);
         let mut names: Vec<String> = Vec::new();
-        for g in &gs {
+        for g in gs.iter().flat_map(|g| g.leaves(slots.r + 2)) {
             let n = g.ob.name(&loops);
             if !names.contains(&n) {
                 names.push(n);
@@ -1246,29 +1375,43 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
         ));
     }
     let r = slots.r;
-    let close = |g: &Goal, name: &str| -> Result<Pf, String> {
+    let loops = lines(&ss);
+    let reaches = |name: &str| -> Result<Vec<Reach>, String> {
         let tactics = (named(name).map(|c| &c.tactics[..]))
             .filter(|t| !t.is_empty())
             .unwrap_or(DEFAULT);
-        let reaches = (tactics.iter().map(Reach::of))
+        (tactics.iter().map(Reach::of))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| {
-                format!(
-                    "`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close"
-                )
-            })?;
-        let reach = reaches.iter().copied().max().unwrap_or(Reach::Linear);
-        let tried =
-            (reaches.iter()).find_map(|reach| g.proof(&|hs, l| certificate(hs, l, *reach), r));
-        tried.ok_or_else(|| {
-            let words: Vec<&str> = reaches.iter().map(|r| r.word()).collect();
-            format!(
-                "`{}` finds no {} proof of `{name}`, at the goal `{}`",
-                words.join("; "),
-                reach.kind(),
-                said(g, body, &slots)
-            )
-        })
+                format!("`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close")
+            })
+    };
+    // Each atom is closed by the tactics of its own obligation's case.
+    let by_case = |hs: &[Poly], l: &Poly, ob: Ob| {
+        let tried = reaches(&ob.name(&loops)).ok()?;
+        (tried.iter()).find_map(|reach| scaled(hs, l, *reach))
+    };
+    let close = |g: &Goal| -> Result<Pf, String> {
+        let leaves = g.leaves(r + 2);
+        for leaf in &leaves {
+            reaches(&leaf.ob.name(&loops))?;
+        }
+        if let Some(p) = g.proof(&by_case, r) {
+            return Ok(p);
+        }
+        let failed = (leaves.iter())
+            .find(|leaf| leaf.proof(&by_case, r).is_none())
+            .unwrap_or(g);
+        let name = failed.ob.name(&loops);
+        let tried = reaches(&name)?;
+        let reach = tried.iter().copied().max().unwrap_or(Reach::Linear);
+        let words: Vec<&str> = tried.iter().map(|r| r.word()).collect();
+        Err(format!(
+            "`{}` finds no {} proof of `{name}`, at the goal `{}`",
+            words.join("; "),
+            reach.kind(),
+            said(failed, body, &slots)
+        ))
     };
     let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close));
     match out {
@@ -1523,6 +1666,7 @@ fn eval(e: &Ex, env: &[i64]) -> i64 {
         Ex::Var(x) => env[*x],
         Ex::Lit(v) => *v as i64,
         Ex::Len(_) | Ex::Get(..) => 0,
+        Ex::Div(a, d) => eval(a, env) / *d as i64,
         Ex::Op(op, a) => match *op {
             "Vyrn.Ex.add" => at(0, a).wrapping_add(at(1, a)),
             "Vyrn.Ex.sub" => at(0, a).wrapping_sub(at(1, a)),

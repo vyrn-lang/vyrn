@@ -177,6 +177,9 @@ pub struct Slots {
     result: Kind,
     /// The slot a switch sets to whether its arm's tag is the scrutinee's.
     test: usize,
+    /// For each loop that states a measure, by its clause's line, the slot
+    /// that holds the measure where a turn starts.
+    measures: Vec<(usize, usize)>,
     /// The result's slot, past every part's.
     pub r: usize,
 }
@@ -191,6 +194,17 @@ impl Slots {
             .collect::<Result<Vec<_>, _>>()?;
         let test = next;
         next += 1;
+        let mut measures = Vec::new();
+        for (s, _) in rows(&body.stmts) {
+            if let St::Check(c) = s {
+                if let Raises::Measure { line, start: true } = c.rule {
+                    if !measures.iter().any(|(l, _)| *l == line) {
+                        measures.push((line, next));
+                        next += 1;
+                    }
+                }
+            }
+        }
         // The result has the type of every name a `return` hands back; a
         // body that returns only literals returns a scalar.
         let returned = rows(&body.stmts).find_map(|(s, _)| match s {
@@ -208,8 +222,15 @@ impl Slots {
             kinds,
             result,
             test,
+            measures,
             r: next,
         })
+    }
+
+    /// The slot that holds the measure of the loop whose clause is on
+    /// `line` where its turn starts.
+    fn measure(&self, line: usize) -> Option<usize> {
+        (self.measures.iter()).find_map(|(l, x)| (*l == line).then_some(*x))
     }
 
     /// The slot a quantifier binds, past the result's: one serves them all,
@@ -581,6 +602,32 @@ fn operand_poly(k: i64, o: &Operand, slots: &Slots) -> Option<Poly> {
     }
 }
 
+/// The expression of side `s`: its terms summed left to right.
+fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
+    let term = |(k, o): &(i64, Operand)| -> Option<Ex> {
+        let e = match (&o.of, o.part.as_deref()) {
+            (Val::Name(n), None) if !slots.whole(n.index()) => Ex::Var(n.index()),
+            (Val::Name(n), Some("length")) if slots.array(n.index()) => Ex::Len(n.index()),
+            (Val::Name(n), Some(f)) => Ex::Var(slots.field(n.index(), f)?),
+            (Val::Lit(Lit::Int(v)), None) => return Some(Ex::Lit(i128::from(*k) * i128::from(*v))),
+            _ => return None,
+        };
+        Some(match k {
+            1 => e,
+            k => Ex::Op("Vyrn.Ex.mul", vec![Ex::Lit(i128::from(*k)), e]),
+        })
+    };
+    let mut out: Option<Ex> = None;
+    for t in s.terms() {
+        let t = term(t)?;
+        out = Some(match out {
+            None => t,
+            Some(acc) => Ex::Op("Vyrn.Ex.add", vec![acc, t]),
+        });
+    }
+    Some(out.unwrap_or(Ex::Lit(0)))
+}
+
 fn side_poly(s: &Side, slots: &Slots) -> Option<Poly> {
     s.terms().try_fold(Poly::constant(0), |acc, (k, o)| {
         Some(acc.plus(&operand_poly(*k, o, slots)?, 1))
@@ -712,6 +759,9 @@ pub enum Ex {
     Lit(i128),
     Len(usize),
     Get(usize, Box<Ex>),
+    /// `Vyrn.Ex.div`: the operand over a positive literal, rounded toward
+    /// zero.
+    Div(Box<Ex>, u64),
     Op(&'static str, Vec<Ex>),
 }
 
@@ -778,6 +828,30 @@ struct Arrays<'a> {
 }
 
 impl Arrays<'_> {
+    /// A measure's row: where a turn starts, `m >= 0`, then `m` kept in the
+    /// loop's measure slot; where a turn ends, `m >= 0` and `m` below the
+    /// kept value, so the proof shows the measure falls.
+    fn measure(&self, atoms: &[Atom], rule: Raises) -> Result<Stmt, Unfit> {
+        let Raises::Measure { line, start } = rule else {
+            return Err("a measure row of another rule");
+        };
+        let ([a], Some(x)) = (atoms, self.slots.measure(line)) else {
+            return Err("a measure of more than one comparison");
+        };
+        let mut polys = atom_polys(a, self.slots).ok_or("a measure outside the fragment")?;
+        let m = (side_poly(&a.l, self.slots).zip(side_poly(&a.r, self.slots)))
+            .map(|(l, r)| l.plus(&r, -1))
+            .ok_or("a measure outside the fragment")?;
+        if start {
+            let at = (side_ex(&a.l, self.slots).zip(side_ex(&a.r, self.slots)))
+                .map(|(l, r)| Ex::Op("Vyrn.Ex.sub", vec![l, r]))
+                .ok_or("a measure outside the fragment")?;
+            return Ok(Stmt::Block(vec![Stmt::Check(polys, rule), Stmt::Set(x, at)]));
+        }
+        polys.push(Poly::var(x, 1).plus(&m, -1).shift(-1));
+        Ok(Stmt::Check(polys, rule))
+    }
+
     fn array(&self, n: Name) -> bool {
         self.slots.array(n.index())
     }
@@ -1112,6 +1186,9 @@ impl Arrays<'_> {
             } => self.switch(*on, arms)?,
             St::Trap => Stmt::Trap,
             St::Check(c) => match &c.guard {
+                Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
+                    self.measure(atoms, c.rule)?
+                }
                 Guard::Clause {
                     atoms,
                     or,
@@ -1133,6 +1210,10 @@ impl Arrays<'_> {
                         _ => return Err("an index other than a name or a literal"),
                     };
                     Stmt::Check(vec![i.clone(), len.plus(&i, -1).shift(-1)], c.rule)
+                }
+                Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => Stmt::Check(vec![], c.rule),
+                Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) if *k != -1 => {
+                    Stmt::Check(vec![], c.rule)
                 }
                 _ => return Err("a check other than a clause or an index"),
             },
@@ -1168,6 +1249,12 @@ fn ex(rhs: &Rhs, slots: &Slots) -> Result<Ex, Unfit> {
             }
             BinOp::And => "Vyrn.Ex.and",
             BinOp::Or => "Vyrn.Ex.or",
+            BinOp::Div => {
+                return match args.pop() {
+                    Some(Ex::Lit(d)) if d >= 1 => Ok(Ex::Div(Box::new(args.remove(0)), d as u64)),
+                    _ => Err("a divisor other than a positive literal"),
+                };
+            }
             _ => return Err("an operator outside the fragment"),
         },
         _ => return Err("an operator outside the fragment"),
@@ -1258,6 +1345,10 @@ fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
         Ex::Get(a, i) => {
             let (a, i) = (lg.nat(*a as u64), ex_term(lg, i));
             lg.app("Vyrn.Ex.get", 0, &[a, i])
+        }
+        Ex::Div(a, d) => {
+            let (a, d) = (ex_term(lg, a), lg.nat(*d));
+            lg.app("Vyrn.Ex.div", 0, &[a, d])
         }
         Ex::Op(head, args) => {
             let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();

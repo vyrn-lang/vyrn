@@ -504,6 +504,10 @@ inductive Ex where
   | not (a : Ex)
   | len (a : Nat)
   | get (a : Nat) (i : Ex)
+  | div (a : Ex) (d : Nat)
+
+/-- `v / d` rounded toward zero, as Vyrn's `/` divides. -/
+def Ex.tdiv (v : Int) (d : Nat) : Int := if v < 0 then -((-v) / (d : Int)) else v / (d : Int)
 
 def Ex.eval (rho : Env) : Ex -> Int64
   | .var k => rho.v k
@@ -521,6 +525,7 @@ def Ex.eval (rho : Env) : Ex -> Int64
   | .not a => Int64.ofBool (!(a.eval rho).truth)
   | .len a => Int64.wrap (rho.a a).length
   | .get a i => if (i.eval rho).val < 0 then Int64.wrap 0 else (rho.a a).getD (i.eval rho).val.toNat (Int64.wrap 0)
+  | .div a d => Int64.wrap (Ex.tdiv (a.eval rho).val d)
 
 /-- A formula over the locals' values. `tru x a b` reads local `x` as a
 Boolean; `all k lo hi b` and `any k lo hi b` bind local `k` to each `Int64`
@@ -742,11 +747,41 @@ def cmpF (x : Nat) : Ex -> F -> Option F
       (lb.add (la.scale (-1))) ((la.add (lb.scale (-1))).add (Poly.const (-1)))))
   | _, _ => none
 
-/-- What must hold before `set x e` for `q` to hold after. -/
+/-- `q` at each value `x` may take where `d * x` lies within `d - 1` of `l`
+toward zero: the value of `l / d` rounded toward zero. -/
+def divQ (x : Nat) (l : Poly) (d : Nat) (q : F) : F :=
+  let dx := (Poly.var x).scale (d : Int)
+  .all x (Poly.const (-9223372036854775808)) (Poly.const 9223372036854775808)
+    (.and (.imp (.atom l) (.imp (.atom (l.add (dx.scale (-1))))
+        (.imp (.atom ((dx.add (Poly.const ((d : Int) - 1))).add (l.scale (-1)))) q)))
+      (.imp (.atom ((l.scale (-1)).add (Poly.const (-1))))
+        (.imp (.atom ((l.add (dx.scale (-1))).add (Poly.const ((d : Int) - 1))))
+          (.imp (.atom (dx.add (l.scale (-1)))) q))))
+
+/-- What must hold before `set x (a / d)` for `q` to hold after: `q` at each
+value the quotient may take, which binds `x`, so no formula is substituted. -/
+def divF (x : Nat) : Ex -> F -> Option F
+  | .div a d, q => do
+    let la <- a.poly
+    if decide (x < atoms) && la.free x && decide (1 <= d) then some (.and a.fits (divQ x la d q)) else none
+  | _, _ => none
+
+/-- `q` at the value `x` takes where `x` equals `l`. -/
+def eqQ (x : Nat) (l : Poly) (q : F) : F :=
+  .all x (Poly.const (-9223372036854775808)) (Poly.const 9223372036854775808)
+    (.imp (.atom ((Poly.var x).add (l.scale (-1)))) (.imp (.atom (l.add ((Poly.var x).scale (-1)))) q))
+
+/-- What must hold before `set x e` for `q` to hold after: `q` with `e`
+substituted, or, where `q` reads an element at `x`, which `subst` refuses,
+`q` at each value equal to `e`, which binds `x`. -/
 def setF (x : Nat) (e : Ex) (q : F) : Option F :=
   match e.poly with
-  | some l => do some (.and e.fits (<- q.subst x l))
-  | none => cmpF x e q
+  | some l => match q.subst x l with
+    | some q' => some (.and e.fits q')
+    | none => if decide (x < atoms) && l.free x then some (.and e.fits (eqQ x l q)) else none
+  | none => match e with
+    | .div _ _ => divF x e q
+    | _ => cmpF x e q
 
 /-- The index element atom `c` of array `a` reads: a local or a literal. -/
 def elemIdx (a c : Nat) : Option Poly :=
@@ -953,13 +988,15 @@ def eqP (y n : Nat) : Poly := (Poly.var y).add (Poly.const (-(n : Int)))
 def eqR (a y n : Nat) : Poly := (Poly.var (getAt a y)).add ((Poly.var (litAt a n)).scale (-1))
 
 /-- A proof of a goal from premises. `arith` closes an atom by a certificate
-over the atom premises; `allI y` and `anyE j y` take a fresh local `y` for a
+over the atom premises, and `scale k` one more than `k - 1` below the atom
+times `k >= 1`, which an integer atom meets; `allI y` and `anyE j y` take a fresh local `y` for a
 bound one; `allE j y` and `anyI y` read a binder at local `y`; `snoc y`
 splits the last value `y` off a range; `pick y n` takes a fresh local `y`
 holding `n`; `same a y n c d` reads `a[y]` as `a[n]` where `c` and `d` show
 that `y` holds `n`. -/
 inductive Pf where
   | arith (c : PCert)
+  | scale (k : Nat) (c : PCert)
   | tt
   | andI (p q : Pf)
   | impI (p : Pf)
@@ -975,6 +1012,8 @@ inductive Pf where
 
 def Pf.check : Pf -> List F -> F -> Bool
   | .arith c, hs, .atom l => c.check (atomsOf hs) l
+  | .scale k c, hs, .atom l => decide (1 <= k) &&
+    c.check (atomsOf hs) ((l.scale (k : Int)).add (Poly.const ((k : Int) - 1)))
   | .tt, _, .tt => true
   | .andI p q, hs, .and a b => p.check hs a && q.check hs b
   | .impI p, hs, .imp h b => p.check (addHyp h hs) b
@@ -1353,6 +1392,7 @@ theorem Ex.poly_sound (rho : Env) : forall (e : Ex) (l : Poly), e.poly = some l 
   | .and _ _, _, h, _ => by simp [Ex.poly] at h
   | .or _ _, _, h, _ => by simp [Ex.poly] at h
   | .not _, _, h, _ => by simp [Ex.poly] at h
+  | .div _ _, _, h, _ => by simp [Ex.poly] at h
 
 theorem F.conj_holds (rho : Env) : forall (l : List Poly), (F.conj l).holds rho <-> ∀ a ∈ l, 0 <= a.eval rho.vals
   | [] => by simp [F.conj, F.holds]
@@ -1385,15 +1425,90 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
     omega
   | _ => simp [cmpF] at h
 
+/-- `v / d` rounded toward zero lies between `0` and `v`, so in `Int64`. -/
+theorem Ex.tdiv_range (v : Int) (d : Nat) (hd : 1 <= d) :
+    (0 <= v -> 0 <= Ex.tdiv v d /\ Ex.tdiv v d <= v) /\ (v < 0 -> v <= Ex.tdiv v d /\ Ex.tdiv v d <= 0) := by
+  constructor
+  . intro hv
+    simp only [Ex.tdiv, show Not (v < 0) by omega, ite_false]
+    exact ⟨Int.ediv_nonneg hv (by omega), Int.ediv_le_self _ hv⟩
+  . intro hv
+    simp only [Ex.tdiv, hv, ite_true]
+    have h1 := Int.ediv_nonneg (show 0 <= -v by omega) (show (0 : Int) <= d by omega)
+    have h2 := Int.ediv_le_self (d : Int) (show 0 <= -v by omega)
+    omega
+
+/-- The quotient rounded toward zero is the one `divQ` bounds. -/
+theorem Ex.tdiv_bounds (v : Int) (d : Nat) (hd : 1 <= d) :
+    (0 <= v -> 0 <= v - d * Ex.tdiv v d /\ 0 <= d * Ex.tdiv v d + ((d : Int) - 1) - v) /\
+    (v < 0 -> 0 <= v - d * Ex.tdiv v d + ((d : Int) - 1) /\ 0 <= d * Ex.tdiv v d - v) := by
+  constructor
+  . intro hv
+    simp only [Ex.tdiv, show Not (v < 0) by omega, ite_false]
+    have h1 := Int.mul_ediv_add_emod v d
+    have h2 := Int.emod_nonneg v (show (d : Int) ≠ 0 by omega)
+    have h3 := Int.emod_lt_of_pos v (show (0 : Int) < d by omega)
+    omega
+  . intro hv
+    simp only [Ex.tdiv, hv, ite_true]
+    have h1 := Int.mul_ediv_add_emod (-v) d
+    have h2 := Int.emod_nonneg (-v) (show (d : Int) ≠ 0 by omega)
+    have h3 := Int.emod_lt_of_pos (-v) (show (0 : Int) < d by omega)
+    have h4 : (d : Int) * -((-v) / (d : Int)) = -((d : Int) * ((-v) / (d : Int))) := Int.mul_neg _ _
+    omega
+
+theorem divF_sound (x : Nat) (e : Ex) (q q' : F) (h : divF x e q = some q') (rho : Env)
+    (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
+  cases e with
+  | div a d =>
+    simp only [divF, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨la, ha, h⟩ := h
+    split at h
+    . rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨hx, hf⟩, hd⟩ := hc
+      simp only [Option.some.injEq] at h; subst h
+      have hv := Ex.poly_sound rho a la ha hq.1
+      let w := (Ex.div a d).eval rho
+      have b := hq.2 w w.lo (by have := w.hi; simp only [Poly.eval_const]; omega)
+      have hl : la.eval (rho.set x w).vals = (a.eval rho).val := by
+        rw [Poly.eval_set_free rho x w la hf, hv]
+      have hw : w.val = Ex.tdiv (a.eval rho).val d := by
+        have r := Ex.tdiv_range (a.eval rho).val d hd
+        have := (a.eval rho).lo; have := (a.eval rho).hi
+        apply Int64.wrap_val <;> omega
+      have bd := Ex.tdiv_bounds (a.eval rho).val d hd
+      simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_const, Poly.eval_var,
+        vals_set_same rho x w hx, hl, hw] at b
+      by_cases hn : (a.eval rho).val < 0
+      . exact b.2 (by omega) (by have := (bd.2 hn).1; omega) (by have := (bd.2 hn).2; omega)
+      . exact b.1 (by omega) (by have := (bd.1 (by omega)).1; omega) (by have := (bd.1 (by omega)).2; omega)
+    . exact absurd h (by simp)
+  | _ => simp [divF] at h
+
 theorem setF_sound (x : Nat) (e : Ex) (q q' : F) (h : setF x e q = some q') (rho : Env)
     (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
   unfold setF at h
   split at h
   . rename_i l hl
-    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-    obtain ⟨q'', hs, rfl⟩ := h
-    exact (F.subst_iff x l q q'' hs rho _ (Ex.poly_sound rho e l hl hq.1)).mp hq.2
-  . exact cmpF_sound x e q q' h rho hq
+    split at h
+    . rename_i q'' hs
+      simp only [Option.some.injEq] at h; subst h
+      exact (F.subst_iff x l q q'' hs rho _ (Ex.poly_sound rho e l hl hq.1)).mp hq.2
+    . split at h
+      . rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        simp only [Option.some.injEq] at h; subst h
+        let w := e.eval rho
+        have hw : w.val = l.eval rho.vals := Ex.poly_sound rho e l hl hq.1
+        have b := hq.2 w w.lo (by have := w.hi; simp only [Poly.eval_const]; omega)
+        simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_var,
+          vals_set_same rho x w hc.1, Poly.eval_set_free rho x w l hc.2] at b
+        exact b (by omega) (by omega)
+      . exact absurd h (by simp)
+  . split at h
+    . exact divF_sound x _ q q' h rho hq
+    . exact cmpF_sound x e q q' h rho hq
 
 theorem Env.at_nat (rho : Env) (a n : Nat) : rho.at a n = rho.read a n := by
   unfold Env.at; simp only [show Not ((n : Int) < 0) by omega, ite_false, Int.toNat_natCast]
@@ -2163,6 +2278,14 @@ theorem Pf.check_sound : forall (p : Pf) (hs : List F) (g : F), p.check hs g = t
   | .arith c, hs, g, h, rho, hh => by
     cases g <;> simp only [Pf.check, Bool.false_eq_true] at h
     exact PCert.check_sound _ _ c h rho.vals (atomsOf_holds rho hs hh)
+  | .scale k c, hs, g, h, rho, hh => by
+    cases g <;> simp only [Pf.check, Bool.and_eq_true, decide_eq_true_eq, Bool.false_eq_true] at h
+    rename_i l
+    have := PCert.check_sound _ _ c h.2 rho.vals (atomsOf_holds rho hs hh)
+    simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_const] at this |-
+    apply Classical.byContradiction; intro hn
+    have := Int.mul_le_mul_of_nonneg_left (show l.eval rho.vals <= -1 by omega) (show (0 : Int) <= k by omega)
+    omega
   | .tt, hs, g, h, rho, hh => by cases g <;> simp only [Pf.check, Bool.false_eq_true] at h; trivial
   | .void c, hs, g, h, rho, hh => by
     have := PCert.check_sound _ _ c (by cases g <;> exact h) rho.vals (atomsOf_holds rho hs hh)

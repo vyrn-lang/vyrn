@@ -1103,6 +1103,7 @@ compiler/vyrn-cli/tests/refusals/r303_an_invariant_multiplies_only_under_a_proof
 compiler/vyrn-cli/tests/refusals/r304_a_product_is_only_a_conjunct.vyrn	0	cbf29ce484222325	20	18	42c1de65907f2e77
 compiler/vyrn-cli/tests/refusals/r30_stream_never_disposed.vyrn	0	cbf29ce484222325	20	17	e75a569741353b0f
 compiler/vyrn-cli/tests/refusals/r316_a_quantifier_is_only_a_clause_conjunct.vyrn	0	cbf29ce484222325	20	17	f21a0863f19d23ef
+compiler/vyrn-cli/tests/refusals/r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn	0	cbf29ce484222325	20	20	ca3e6f0ed40987c5
 compiler/vyrn-cli/tests/refusals/r31_stream_disposed_twice.vyrn	0	cbf29ce484222325	20	18	80b9261d23767839
 compiler/vyrn-cli/tests/refusals/r32_region_store_escapes.vyrn	0	cbf29ce484222325	20	17	b5c16dc111d70cb2
 compiler/vyrn-cli/tests/refusals/r33_region_consume_escapes.vyrn	0	cbf29ce484222325	20	15	25a53f8b41bd7673
@@ -1645,6 +1646,7 @@ examples/rpcsplit/shared/wire.vyrn	0	cbf29ce484222325	20	17	4cea8ef1ff3e2ca5
 examples/rpcsplit.vyrn	0	cbf29ce484222325	20	19	76d164501ee19e36
 examples/scan.vyrn	0	cbf29ce484222325	20	15	0e35a657b03279b4
 examples/schemaimport.vyrn	0	cbf29ce484222325	20	18	c3008318b028e295
+examples/search.vyrn	0	cbf29ce484222325	20	16	b90309c77d0b3788
 examples/server.vyrn	0	cbf29ce484222325	20	20	be2ae18b695088b4
 examples/sha1.vyrn	0	cbf29ce484222325	20	19	2c3a390bf3340380
 examples/shadowbuiltin.vyrn	0	cbf29ce484222325	20	18	baf4f0b25fba4958
