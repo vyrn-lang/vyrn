@@ -9524,7 +9524,7 @@ fn typed(
         }
         // The model keeps a loop's measure where a turn starts, so a proof
         // shows it falls. A body with a `proof` block is proved by its
-        // cases below, so the default tactics do not run on it first.
+        // cases below, so the default tactics run on it only where they fail.
         if !unshown.is_empty() && cased.is_none() && crate::vcgen::closes(&body, types) {
             unshown.clear();
         }
@@ -9546,6 +9546,11 @@ fn typed(
             // with the call; a result clause that multiplies values keeps no
             // check, so only this walk reaches it.
             Err(why) => {
+                // The refusal is the proof's: a walk refusal the default
+                // tactics prove does not join it.
+                if !unshown.is_empty() && crate::vcgen::closes(&body, types) {
+                    unshown.clear();
+                }
                 let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
                     Some(r) => falsified(r),
                     None => {
