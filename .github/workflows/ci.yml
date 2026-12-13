@@ -14,9 +14,10 @@
 # reads, so it must not skip the platforms that gate the merge. On a push to main it runs
 # whatever the quick tier says, so main reports every platform.
 #
-# CIRCLECI, since 2026-12-10, runs the heavy Linux x86 jobs on every pushed
-# branch, main included: `judgments`, `route`, `wasmhash` and `fixtures`
-# (.circleci/config.yml). Each job's steps live once, in scripts/ci/.
+# THE HEAVY LINUX X86 JOBS, `judgments`, `route` and the ubuntu-latest legs
+# of `wasmhash` and `fixtures`, ran on CircleCI from 2026-12-10 until its
+# credits ran out on 2026-12-13; they run here again, in the full tier. Each
+# job's steps live once, in scripts/ci/.
 # The wall clock is the quick tier's slowest job plus the full tier's. The
 # columns below are per platform and still hold; a matrix leg is a job.
 #
@@ -548,7 +549,6 @@ jobs:
     # emits the module itself. The debug `vyrn` is the one the test spawns; the
     # manifest was written by a release build, so a leg that differs also
     # catches a compiler whose output depends on its optimization level.
-    # Linux x86 runs on CircleCI.
     needs: *quick
     if: *after-quick
     runs-on: ${{ matrix.os }}
@@ -556,6 +556,8 @@ jobs:
       fail-fast: false
       matrix:
         os: *others
+        include:
+          - os: ubuntu-latest
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -583,7 +585,6 @@ jobs:
     # Its own job for the reason `wasmhash` is one: no clang, no sysroot, no
     # external wasmtime, and the whole matrix, since the host it runs under is
     # hand-written and each platform's file and stream calls are its own.
-    # Linux x86 runs on CircleCI.
     needs: *quick
     if: *after-quick
     runs-on: ${{ matrix.os }}
@@ -591,6 +592,8 @@ jobs:
       fail-fast: false
       matrix:
         os: *others
+        include:
+          - os: ubuntu-latest
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -608,6 +611,58 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: fnvalarg-${{ matrix.os }}
+          path: ${{ runner.temp }}/i444
+          if-no-files-found: ignore
+
+  judgments:
+    name: corpus judgments
+    # The ignored corpus judgments and the refusal-guard mutation run
+    # (scripts/ci/judgments.sh). Linux x86 only: they judge the compiler's
+    # verdicts, which no host changes.
+    needs: *quick
+    if: *after-quick
+    runs-on: ubuntu-latest
+    env:
+      # A missing external tool fails a test instead of skipping it.
+      VYRN_REQUIRE_TOOLS: "1"
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+      - name: Corpus judgments and guard mutations
+        run: sh scripts/ci/judgments.sh
+
+  route:
+    name: native route, residue and shape sweep
+    # The route harness, the residue ratchet, the shape sweep and the tests
+    # that need wasmtime, wasm2c and clang (scripts/ci/route.sh). x86 only:
+    # the module targets wasm32, so a second host adds only what the C
+    # compiler decides.
+    needs: *quick
+    if: *after-quick
+    runs-on: ubuntu-latest
+    env:
+      VYRN_REQUIRE_TOOLS: "1"
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+      - name: Native route and what needs its tools
+        run: sh scripts/ci/route.sh
+      - name: Upload fnvalarg's route build (#444)
+        if: failure()
+        # actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fnvalarg-route
           path: ${{ runner.temp }}/i444
           if-no-files-found: ignore
 
