@@ -7,7 +7,7 @@
 //! note.
 
 use crate::diagnostics::{Diagnostic, Severity};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// What a generated module's origins resolve under.
 pub struct Context<'a> {
@@ -57,7 +57,7 @@ pub struct Region {
 #[derive(Debug, Clone, Default)]
 pub struct OriginMaps {
     /// Module key to its regions' starts, sorted by `gen_line`.
-    modules: HashMap<String, Vec<Directive>>,
+    modules: BTreeMap<String, Vec<Directive>>,
     /// Generated line count per module, for the last region's end.
     module_lines: HashMap<String, usize>,
 }
@@ -208,7 +208,8 @@ impl OriginMaps {
         }
     }
 
-    /// Returns every input file some origin names, in first-seen order.
+    /// Returns every input file some origin names, first seen first, the
+    /// modules walked by banner.
     pub fn input_files(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for dirs in self.modules.values() {

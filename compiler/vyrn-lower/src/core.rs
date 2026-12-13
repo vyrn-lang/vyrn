@@ -997,7 +997,7 @@ fn unbound(
     facts: &NodeTypes<'_>,
     own: &Ownership,
     program: &Program,
-    outer: &HashMap<String, Vec<String>>,
+    outer: &vyrn_frontend::ast::Bounds,
     sp: &Speech,
 ) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
@@ -1601,7 +1601,7 @@ struct Builder<'a> {
     names: &'a mut NameMemo,
     /// The bounds of the function's type parameters; `None` for a body that
     /// is no function.
-    bounds: Option<&'a HashMap<String, Vec<String>>>,
+    bounds: Option<&'a vyrn_frontend::ast::Bounds>,
     types: &'a HashMap<NodeId, Type>,
     /// The producer type of every typed expression, before the destination's
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
@@ -1781,7 +1781,7 @@ impl<'a> Builder<'a> {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
         let sp = program.spellings.speech(file.as_deref());
-        let none = HashMap::new();
+        let none = vyrn_frontend::ast::Bounds::default();
         let (refused, mistyped) = (
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
             judged(facts, own, &sp, islanded(program)),

@@ -1570,7 +1570,7 @@ impl<'a> Build<'a> {
         bodies: &mut Vec<SkimmedBody>,
         (line, col): (usize, usize),
         type_params: Vec<TypeParam>,
-        type_bounds: std::collections::HashMap<String, Vec<String>>,
+        type_bounds: crate::ast::Bounds,
     ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
@@ -1606,10 +1606,7 @@ impl<'a> Build<'a> {
                 let own = std::mem::replace(&mut f.type_params, type_params.clone());
                 f.type_params.extend(own);
                 for (p, bs) in &type_bounds {
-                    f.type_bounds
-                        .entry(p.clone())
-                        .or_default()
-                        .extend(bs.iter().cloned());
+                    f.type_bounds.extend(p, bs.iter().cloned());
                 }
                 program.functions.push(f);
             }
@@ -2098,9 +2095,9 @@ impl<'a> Build<'a> {
         let name = self.ident();
         // A declaration's parameter bound by a name is a const parameter of
         // that refined integer type ([`crate::ctor::refine_kinds`]).
-        let (mut type_params, mut bounds) = self.type_param_binder(true);
+        let (mut type_params, bounds) = self.type_param_binder(true);
         for tp in &mut type_params {
-            tp.refined = bounds.remove(&tp.name).and_then(|mut b| b.pop());
+            tp.refined = bounds.get(&tp.name).and_then(|b| b.last().cloned());
         }
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
@@ -2188,15 +2185,9 @@ impl<'a> Build<'a> {
     /// bounds. A parameter the grammar bounds by an integer type alone is a
     /// const parameter, with no bound. A `decl` binder, a type declaration's,
     /// bounds a parameter by one type: a lowerCamelCase one is a value of it.
-    fn type_param_binder(
-        &mut self,
-        decl: bool,
-    ) -> (
-        Vec<TypeParam>,
-        std::collections::HashMap<String, Vec<String>>,
-    ) {
+    fn type_param_binder(&mut self, decl: bool) -> (Vec<TypeParam>, crate::ast::Bounds) {
         let mut type_params = Vec::new();
-        let mut type_bounds: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let mut type_bounds: crate::ast::Bounds = Default::default();
         if self.eat(&Tok::Lt) {
             while !self.eat_close() {
                 let name = self.ident();
