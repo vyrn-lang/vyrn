@@ -8523,6 +8523,36 @@ fn why_goals_names_each_goal_by_its_case() {
     }
 }
 
+/// A loop invariant's row runs nowhere once the proof block closes it, so
+/// `--cost` counts it proved and the function trap-free.
+#[test]
+fn why_cost_counts_a_row_the_proof_block_closes_as_proved() {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/countcases.vyrn");
+    let why = vyrn().args(["why", "--cost"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    assert!(
+        out.contains("checks kept 0 (0 in loops), checks proved 4 (1 in loops)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  countUp: trap-free: yes; kernel: yes"),
+        "{out}"
+    );
+}
+
+/// A goal `simp` leaves names each local as the theorem wrote it, also inside
+/// a term no Vyrn expression maps to.
+#[test]
+fn why_goals_names_the_locals_simp_leaves() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/branch.vyrn");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    let split = "maxLeft: split by `cases` into 2 cases: `a: Nat, b: Nat |- a <= \
+        ((((((ite std.logic.Nat) ((std.logic.Nat.le a) b)) ((std.logic.Nat.le.dec a) b)) b) a))`\n";
+    assert!(out.contains(split), "{out}");
+}
+
 /// `--axioms` lists what a theorem rests on, and refuses a name the file
 /// declares no theorem of.
 #[test]

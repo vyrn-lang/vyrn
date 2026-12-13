@@ -24,6 +24,15 @@ pub struct Check {
     pub why: Why,
 }
 
+impl Check {
+    /// Whether a build runs the check: a kept row that is no proof row. A kept
+    /// proof row of a program that checks is one the logic kernel proved
+    /// ([`Raises::proof`]), so it counts as proved.
+    pub fn runs(&self) -> bool {
+        self.verdict == Verdict::Kept && !self.rule.proof()
+    }
+}
+
 /// The reason a pass could not prove a check, for `vyrn why --cost` and the
 /// editor. A goal is what the check needs, in source form (`` `xs` non-empty ``,
 /// `` `i < xs.length` ``), as `vyrn_lower::elide` writes it.
