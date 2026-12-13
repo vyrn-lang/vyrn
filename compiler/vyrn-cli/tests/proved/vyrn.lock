@@ -3,3 +3,4 @@ law:core/locality	declared
 law:core/locality	inferred
 law:core/scan	at	i: value >= 0	i: value < xs.length
 law:core/scan	total
+law:core/countbad	countUp	n: value >= 0	n: value < 1000	-> value == 2 * n

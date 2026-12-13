@@ -987,6 +987,24 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r256_a_proof_case_names_an_obligation_of_its_body.vyrn",
+            "a proof block's case names an obligation vcgen states for its body",
+            "the proof of `countUp` does not hold: no obligation is named `loop.ends`; the body's are `fits`, `loop.entry`, `loop.keeps`, `result`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r257_a_linear_obligation_is_closed_by_omega.vyrn",
+            "a linear obligation of a body is closed only by omega",
+            "the proof of `countUp` does not hold: `result` is a linear goal, which only `omega` closes",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r258_a_proof_case_omega_cannot_close_is_refused.vyrn",
+            "a proof block's obligation no certificate closes is refused, with its goal",
+            "the proof of `countUp` does not hold: `omega` finds no linear proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
             "decide closes only a proposition the kernel evaluates to true",
             "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",
