@@ -156,7 +156,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
     let st = Shape::Struct;
-    match &*resolved(ty, types) {
+    match &*crate::types::represented(ty, types) {
         Type::Int => leaf(Leaf::I64),
         Type::IntN { bits, .. } => leaf(match *bits {
             8 => Leaf::I8,
@@ -173,7 +173,6 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
         Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),
-        t if t.is_string() => leaf(Leaf::Ptr),
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
         // The address of its heap block ([`array_block`]); 0 is the empty array.
@@ -295,8 +294,10 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             let i = params.iter().position(|t| &t.name == p)?;
             return bound(args.get(i)?.ty()?, types, up, d);
         }
-        // A name that resolves to itself (`String`) is a pointer.
-        Type::Named(_) if ty.is_string() => WIDE,
+        // An ambient refinement (`String`) is laid out as its base.
+        Type::Named(n) if let Some(decl) = crate::prelude::ambient_type(n) => {
+            return bound(&decl.base, types, &Env::Root, d);
+        }
         Type::Named(n) => {
             let decl = types.get(n.as_str()).filter(|t| t.type_params.is_empty())?;
             return bound(&decl.base, types, &Env::Root, d);

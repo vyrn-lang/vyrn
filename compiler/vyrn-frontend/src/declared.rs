@@ -338,8 +338,7 @@ impl Owned {
             _ => up,
         };
         let part = |e: &Type| self.kind_within(e, up).is_some();
-        let kind = match crate::types::resolve(ty, &*self.types) {
-            ref t if t.is_string() => Some(DropKind::FreeArr),
+        let kind = match crate::types::represented(ty, &*self.types).into_owned() {
             // An array owns its elements (every route into one is a store), so
             // an element with a row makes it `Deep`, the release walk. A
             // `Param` element is `Deep` too: the emitters substitute the
@@ -481,8 +480,7 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
         }
         // `go` pops what it pushes, so the children share one `seen`.
         let mut deeper = |t: &Type| go(t, types, seen, params_own);
-        match &*crate::types::resolved(ty, types) {
-            t if t.is_string() => true,
+        match &*crate::types::represented(ty, types) {
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::App(Head::Intrinsic(Intrinsic::Map), _)
