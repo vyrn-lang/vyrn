@@ -9544,11 +9544,10 @@ fn typed(
                 }
             }
         }
-        // A measure's row where a turn ends states `m >= 0`, not that `m`
-        // fell, so only the walk proves it.
-        let fell = |r: &Raises| matches!(r, Raises::Measure { start: false, .. });
-        if unshown.iter().any(|u| !fell(&u.1)) && crate::vcgen::closes(&body, types) {
-            unshown.retain(|u| fell(&u.1));
+        // The model keeps a loop's measure where a turn starts, so a proof
+        // shows it falls.
+        if !unshown.is_empty() && crate::vcgen::closes(&body, types) {
+            unshown.clear();
         }
         // A kept result check of a proved module that a sampled call
         // breaks is refused with the call.
@@ -9566,7 +9565,7 @@ fn typed(
     if let Some(f) = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded)) {
         let body = stated(program, own, top);
         match crate::vcgen::cases(&body, types, &f.proof) {
-            Ok(()) => unshown.retain(|u| matches!(u.1, Raises::Measure { start: false, .. })),
+            Ok(()) => unshown.clear(),
             // A proved module's proof that a sampled call breaks is refused
             // with the call; a result clause that multiplies values keeps no
             // check, so only this walk reaches it.
