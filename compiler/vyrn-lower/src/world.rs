@@ -416,6 +416,11 @@ fn unreached_from(
 pub(crate) struct Stated {
     pub(crate) body: Body,
     pub(crate) decided: OnceLock<Body>,
+    /// The cases of the body's `proof` block, empty for a body that states
+    /// a quantifier and none; `None` for a body with neither.
+    pub(crate) cases: Option<Vec<vyrn_frontend::ast::ProofCase>>,
+    /// The run-time checks the body's proof covers ([`crate::vcgen::covered`]).
+    pub(crate) covered: OnceLock<Vec<vyrn_frontend::core::check::Site>>,
 }
 
 const _: () = {
@@ -524,20 +529,36 @@ impl World {
             return Some(&s.body);
         }
         Some(s.decided.get_or_init(|| {
-            if self.proves(&s.body) {
+            let mut body = if self.proves(&s.body) {
                 let mut body = s.body.clone();
                 let declared = self.declared();
                 let decls = self.ownership.proto.types();
                 body.each_frame_mut(&mut |f| _ = crate::elide::demanded(f, decls, declared));
-                return body;
-            }
-            let sums = self.summaries();
-            sums.decided(id).unwrap_or_else(|| {
-                let mut body = s.body.clone();
-                crate::elide::decide(&mut body, self.ownership.proto.types(), sums);
                 body
-            })
+            } else {
+                let sums = self.summaries();
+                sums.decided(id).unwrap_or_else(|| {
+                    let mut body = s.body.clone();
+                    crate::elide::decide(&mut body, self.ownership.proto.types(), sums);
+                    body
+                })
+            };
+            crate::vcgen::mark(&mut body, self.covered(s));
+            body
         }))
+    }
+
+    /// The run-time checks of `s` its proof covers: its `proof` block's
+    /// cases, or the default tactics in a module the manifest proves.
+    fn covered<'s>(&self, s: &'s Stated) -> &'s [vyrn_frontend::core::check::Site] {
+        s.covered.get_or_init(|| {
+            let cases = match (&s.cases, self.proves(&s.body)) {
+                (Some(cases), _) => cases.as_slice(),
+                (None, true) => &[],
+                (None, false) => return Vec::new(),
+            };
+            crate::vcgen::covered(&s.body, self.ownership.proto.types(), cases)
+        })
     }
 
     /// The declared result clauses of every body, which a demanded walk reads
@@ -566,7 +587,8 @@ impl World {
             true => self.declared(),
             false => self.summaries(),
         };
-        crate::elide::proofs(&s.body, decided, self.ownership.proto.types(), sums)
+        let decls = self.ownership.proto.types();
+        crate::elide::proofs(&s.body, decided, decls, sums, self.covered(s))
     }
 
     /// The callee summaries every decided body reads, over every body

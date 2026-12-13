@@ -9330,9 +9330,17 @@ fn fold_frames(
     for ((body, id), made) in frames.into_iter().zip(made) {
         // Filled at the same site as the fold, so a body the fold does not
         // see is one no emitter may walk either.
-        let kept = made.map(|body| Stated {
-            body,
-            decided: Default::default(),
+        let kept = made.map(|body| {
+            let written = body.id.and_then(|g| program.functions.get(g.index()));
+            let cases = written
+                .filter(|f| !f.proof.is_empty() || body.bounded)
+                .map(|f| f.proof.clone());
+            Stated {
+                body,
+                decided: Default::default(),
+                cases,
+                covered: Default::default(),
+            }
         });
         bodies.insert(id, kept);
         fold_frame(body, own, out);
