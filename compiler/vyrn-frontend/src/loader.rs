@@ -1419,12 +1419,12 @@ runtime_calls! {
     arr_push = "arrPush" (I32; 2) -> (I32);
     // `SmallArray` `push`: the header, the stride, `N` and the inline slots' offset.
     sa_push = "saPush" (I32, I32, I64, I32) -> (I32);
-    arr_reserve = "arrReserve" (I32, I32, I32, I64) -> ();
-    arr_append = "arrAppend" (I32; 4) -> ();
-    arr_copy_from = "arrCopyFrom" (I32; 4) -> ();
-    arr_clear = "arrClear" (I32; 2) -> ();
+    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
+    arr_append = "arrAppend" (I32; 3) -> (I32);
+    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);
+    arr_clear = "arrClear" (I32; 1) -> ();
     // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (I32, I32, I64, I64) -> ();
+    bytes_of = "bytesOf" (I32, I64, I64) -> (I32);
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
     str_of = "strOf" (I32, I64, I64) -> (I64, I64);
     // The I/O family this emitter calls; the builtins route to their own functions
@@ -1589,7 +1589,6 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$payloadOf",
             "task$cancelBegin",
             "task$cancelEnd",
-            "task$release",
             "task$taskUnowned",
             "task$mainEnd",
             "task$exitDue",
@@ -2131,6 +2130,7 @@ fn load_modules(
                     benches: Vec::new(),
                     theorems: Vec::new(),
                     logic: None,
+                    run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     log_sink: LogSink::Stderr,
@@ -6737,14 +6737,15 @@ fn spellings(
     }
     // An impl method's linked name follows its type's rename even where no
     // other module declares the method, and a std module's stored rows name it
-    // as written: its own load may not rename the type.
-    for (key, written, linked) in renames
-        .iter()
+    // as written: its own load may not rename the type. The first row by
+    // module key and written name wins, never the hash maps' order.
+    let mut rows: Vec<_> = (renames.iter())
         .flat_map(|(k, r)| r.iter().map(move |(w, l)| (k, w, l)))
-    {
-        if written.contains('$') && written != linked {
-            (out.decls.entry(linked.clone())).or_insert_with(|| (written.clone(), key.clone()));
-        }
+        .filter(|(_, written, linked)| written.contains('$') && written != linked)
+        .collect();
+    rows.sort_unstable();
+    for (key, written, linked) in rows {
+        (out.decls.entry(linked.clone())).or_insert_with(|| (written.clone(), key.clone()));
     }
     out
 }
@@ -7234,6 +7235,10 @@ fn link(
         k.strip_suffix(".vyrn")
             .is_some_and(|k| k.ends_with(logic_file))
     };
+    let queue = |k: &str| runtime_module(k, opts).is_some_and(|rt| rt.spec == TASK_SPEC);
+    let run_queue = (modules.iter())
+        .find(|m| m.key != root_key && queue(&m.key))
+        .map(|m| Name::from(m.key.as_str()));
     let logic_key = (modules.iter().any(|m| logic_stem(&m.key)))
         .then(|| std_key(LOGIC_SPEC))
         .flatten();
@@ -7555,7 +7560,12 @@ fn link(
             if imp.namespace.is_some() {
                 for (name, (def_module, exported)) in &owner {
                     let at = (imp.line, imp.col);
-                    if def_module == target && *exported && shut_out(name, target, m, at).is_none()
+                    // A hash set reserves before it finds a duplicate, so an
+                    // insert of one would tie allocations to the walk's order.
+                    if def_module == target
+                        && *exported
+                        && !visible.contains(*name)
+                        && shut_out(name, target, m, at).is_none()
                     {
                         visible.insert(name.to_string());
                     }
@@ -7635,11 +7645,13 @@ fn link(
         };
         // Every module this file imports anything from is present for the
         // candidate maps: the checker resolves same-named candidates by
-        // receiver type.
-        let imported_modules: HashSet<&str> = visible
-            .iter()
+        // receiver type. Sorted and deduplicated, not a hash set: a set's
+        // allocations would follow the order duplicates arrive in.
+        let mut imported_modules: Vec<&str> = (visible.iter())
             .filter_map(|d| owner.get(d.as_str()).map(|(md, _)| *md))
             .collect();
+        imported_modules.sort_unstable();
+        imported_modules.dedup();
         // This module's own `extern fn`s. A shared one never entered
         // the flat namespace, so without this set a stub calling its own
         // `vyrnRpcCall` would read as unimported.
@@ -7746,7 +7758,7 @@ fn link(
                 in_scope(decl)
                     || def_module == home(m)
                     || the_importers(name, line, def_module)
-                    || !dot && imported_modules.contains(def_module.as_str())
+                    || !dot && imported_modules.binary_search(&def_module.as_str()).is_ok()
             }) {
                 return;
             }
@@ -7895,6 +7907,7 @@ fn link(
     let mut program = merged.expect("root module was loaded");
     program.type_decls.extend(extra_types);
     program.logic = (logic_key.as_deref()).map(|k| (k != root_key).then(|| Name::from(k)));
+    program.run_queue = run_queue;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
     // Which modules can see a declaration of a surface builtin. The

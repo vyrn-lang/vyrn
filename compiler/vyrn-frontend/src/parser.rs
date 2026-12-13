@@ -763,6 +763,7 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         logic: None,
+        run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
@@ -1045,6 +1046,18 @@ impl<'a> Build<'a> {
             }
             _ => None,
         })
+    }
+
+    /// Where the token here is spelled, as [`Build::binder_pos`] says.
+    fn pos(&self) -> crate::gen::Pos {
+        let (line, col) = self.binder_pos();
+        crate::gen::Pos { line, col }
+    }
+
+    /// Where [`Build::last_token`] ends, as [`Build::last_end`] says.
+    fn end_pos(&self) -> crate::gen::Pos {
+        let (line, col) = self.last_end();
+        crate::gen::Pos { line, col }
     }
 
     /// Where [`Build::last_token`] ends; `(0, 0)` before the first.
@@ -1554,7 +1567,7 @@ impl<'a> Build<'a> {
         bodies: &mut Vec<SkimmedBody>,
         (line, col): (usize, usize),
         type_params: Vec<TypeParam>,
-        type_bounds: std::collections::HashMap<String, Vec<String>>,
+        type_bounds: crate::ast::Bounds,
     ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
@@ -1590,10 +1603,7 @@ impl<'a> Build<'a> {
                 let own = std::mem::replace(&mut f.type_params, type_params.clone());
                 f.type_params.extend(own);
                 for (p, bs) in &type_bounds {
-                    f.type_bounds
-                        .entry(p.clone())
-                        .or_default()
-                        .extend(bs.iter().cloned());
+                    f.type_bounds.extend(p, bs.iter().cloned());
                 }
                 program.functions.push(f);
             }
@@ -1850,13 +1860,18 @@ impl<'a> Build<'a> {
     }
 
     /// The tactics before `end` or a `,`, with the `;` between them dropped.
-    fn tactics(&mut self, end: &Tok) -> Vec<Tactic> {
+    fn tactics(&mut self, end: &Tok) -> Vec<TacticAt> {
         let mut out = Vec::new();
         loop {
             match self.peek() {
                 Tok::Semi => self.at += 1,
                 t if t == end || *t == Tok::Comma || *t == Tok::Eof => return out,
-                _ => out.push(self.tactic()),
+                _ => {
+                    let from = self.pos();
+                    let tactic = self.tactic();
+                    let to = self.end_pos();
+                    out.push(TacticAt { tactic, from, to });
+                }
             }
         }
     }
@@ -1899,6 +1914,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut arms = Vec::new();
         while !self.eat(&Tok::RBrace) {
+            let from = self.pos();
             let ctor = match self.peek() {
                 Tok::True | Tok::False => {
                     let b = matches!(self.peek(), Tok::True);
@@ -1919,11 +1935,14 @@ impl<'a> Build<'a> {
             }
             self.eat(&Tok::FatArrow);
             let tactics = self.tactics(&Tok::RBrace);
+            let to = self.end_pos();
             self.eat(&Tok::Comma);
             arms.push(TacticArm {
                 ctor,
                 names,
                 tactics,
+                from,
+                to,
             });
         }
         arms
@@ -2074,9 +2093,9 @@ impl<'a> Build<'a> {
         let name = self.ident();
         // A declaration's parameter bound by a name is a const parameter of
         // that refined integer type ([`crate::ctor::refine_kinds`]).
-        let (mut type_params, mut bounds) = self.type_param_binder(true);
+        let (mut type_params, bounds) = self.type_param_binder(true);
         for tp in &mut type_params {
-            tp.refined = bounds.remove(&tp.name).and_then(|mut b| b.pop());
+            tp.refined = bounds.get(&tp.name).and_then(|b| b.last().cloned());
         }
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
@@ -2164,15 +2183,9 @@ impl<'a> Build<'a> {
     /// bounds. A parameter the grammar bounds by an integer type alone is a
     /// const parameter, with no bound. A `decl` binder, a type declaration's,
     /// bounds a parameter by one type: a lowerCamelCase one is a value of it.
-    fn type_param_binder(
-        &mut self,
-        decl: bool,
-    ) -> (
-        Vec<TypeParam>,
-        std::collections::HashMap<String, Vec<String>>,
-    ) {
+    fn type_param_binder(&mut self, decl: bool) -> (Vec<TypeParam>, crate::ast::Bounds) {
         let mut type_params = Vec::new();
-        let mut type_bounds: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let mut type_bounds: crate::ast::Bounds = Default::default();
         if self.eat(&Tok::Lt) {
             while !self.eat_close() {
                 let name = self.ident();
@@ -4494,13 +4507,32 @@ test \"t\" {{ assert(c(1) == 1) }}"
         let p = parse_src(B1);
         let t = &p.theorems[0];
         assert_eq!(t.name, "oddSumSquare");
-        let [Tactic::Induction(on, arms)] = &t.tactics[..] else {
+        let [TacticAt {
+            tactic: Tactic::Induction(on, arms),
+            ..
+        }] = &t.tactics[..]
+        else {
             panic!("one induction, found {:?}", t.tactics);
         };
         assert_eq!(on, "n");
         assert_eq!((arms[0].ctor.as_str(), arms[0].names.len()), ("Zero", 0));
         assert_eq!(arms[1].names, ["k", "ih"]);
-        assert!(matches!(&arms[1].tactics[..], [Tactic::Simp(es), Tactic::Ring] if es.len() == 2));
+        let tactics: Vec<&Tactic> = arms[1].tactics.iter().map(|s| &s.tactic).collect();
+        assert!(matches!(&tactics[..], [Tactic::Simp(es), Tactic::Ring] if es.len() == 2));
+    }
+
+    #[test]
+    fn a_tactic_spans_its_word_to_its_last_token() {
+        let p = parse_src(B1);
+        let induction = &p.theorems[0].tactics[0];
+        let at = |line, col| crate::gen::Pos { line, col };
+        assert_eq!((induction.from, induction.to), (at(2, 5), at(5, 6)));
+        let Tactic::Induction(_, arms) = &induction.tactic else {
+            panic!("an induction");
+        };
+        let simp = &arms[1].tactics[0];
+        assert_eq!((arms[1].from, arms[1].to), (at(4, 9), at(4, 45)));
+        assert_eq!((simp.from, simp.to), (at(4, 24), at(4, 40)));
     }
 
     #[test]

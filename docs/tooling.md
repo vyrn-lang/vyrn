@@ -377,6 +377,22 @@ compile, except `--contract`.
   its type's home states (`Array.push`, `Array.pop`, `Array.swapRemove`, `String.bytes`), then their count.
   `compiler/vyrn-cli/tests/pins/postulates.tsv` counts std's and refuses a
   write that grows it.
+- `vyrn why --goals <file>`: every obligation of the file, by its name, and
+  how it is met. A function's obligations are its checks, each at its line:
+  `closed by auto` where the compiler proves it, `kept as a check` where it
+  stays a run-time check, and `refused` in a module the manifest's `proved`
+  key names. A theorem's head line says it is proved, or is its refusal,
+  which names the goal it leaves open. Each goal its tactics act on follows
+  at the tactic's line and column, named as Lean tags a case (`oddSumSquare.Succ`: the theorem, then
+  the constructor of each arm that holds the goal), with the tactic that
+  closes it or the number of goals the tactic reduces it to. The summary
+  counts the obligations closed, kept, refused and open. A file whose
+  theorems are refused still reports, under every `why` flag.
+- `vyrn why --axioms <theorem> <file>`: the axioms the theorem's statement
+  and proof rest on, through every declaration they name, as Lean's `#print
+  axioms` prints them; `--postulates` lists the clauses the program's
+  functions assume. A name that is no theorem of the file, and a refused
+  theorem, exit 1.
 - `vyrn why --proofs <file>`: per function of the file, each check the
   compiler removes, in source order, with its goal and each premise the
   proof read, indented under the facts it follows from. A premise names its
@@ -662,6 +678,16 @@ stays.
 A move of a `let` name ends in a hint naming what took the value, such as
 `moved into take(..)`. A move the source writes as `consume x` has none.
 
+The request `vyrn/goals` takes `{ textDocument, position }`, as Lean's
+`$/lean/plainGoal` does, and answers the goals of the innermost tactic or
+`case` arm of a theorem under the position: `{ before, after }`, each a list
+of `{ hyps, target }` printed in Vyrn, a hypothesis as `name: Type`.
+`before` holds the goals the tactic acts on, its own first, or an arm's one
+goal. `after` holds the goals the tactic leaves; it is `null` for an arm and
+for a tactic that fails. Off every tactic the answer is `null`. The goals
+come from the proof run that decides the theorem's diagnostic, so the two
+cannot disagree. The hover on a tactic or an arm shows its first goal.
+
 A namespace that names a generated module, such as
 `import * as reported from syntaxReport("./calc.syntax")`, has no file to
 jump to. The definition of the namespace's name, or of a member such as
@@ -711,6 +737,10 @@ so the explorer shows the icon before a file is opened. VS Code matches a glob
 without a `/` against the file name anywhere, so a root manifest's `*.calc`
 associates every `.calc` file of the folder. The extension writes nothing until
 the command runs.
+
+The command "Vyrn: Show Goals" opens a panel beside the editor, as Lean's
+infoview, that shows what `vyrn/goals` answers at the cursor and follows the
+cursor as it moves.
 
 CodeLenses: Run and Profile over `fn main`; Run test over each `test` block
 and Run all tests over the first; the same pair for `bench` blocks; Run dev

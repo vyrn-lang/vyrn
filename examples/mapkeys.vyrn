@@ -1,12 +1,25 @@
-// A key proven present in a map: a branch on has, an insert, or a call
-// that takes a Key proves it. A remove drops it, and keeps every key that
-// names another literal.
+// A key proven present in a container: a branch on has, an insert, or a
+// call that takes a Key proves it. A remove drops it, and keeps every key
+// that names another literal. Any type that implements Contains has keys.
 import { print } from "std/io"
 
-type Key<m: Map<K, V>> = K where m.has(value)
+type Key<m: Contains> = m.Key where m.has(value)
+
+type Shelf = { slots: Array<Int64> }
+
+impl Contains for Shelf {
+    type Key = Int64
+    fn has(self, k: Int64) -> Bool {
+        return k >= 0 && k < self.slots.length
+    }
+}
 
 fn nameOf(names: Map<Int64, String>, id: Key<names>) -> Int64 {
     return id * 10
+}
+
+fn slotOf(shelf: Shelf, at: Key<shelf>) -> Int64 {
+    return at + 100
 }
 
 fn main() -> Int64 {
@@ -25,6 +38,11 @@ fn main() -> Int64 {
     print(nameOf(names, bob))
     if names.has(first) {
         print(0)
+    }
+    let shelf = Shelf { slots: [7, 8, 9] }
+    let at = 2
+    if shelf.has(at) {
+        print(slotOf(shelf, at))
     }
     return 0
 }

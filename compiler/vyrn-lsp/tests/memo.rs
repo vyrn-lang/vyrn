@@ -32,7 +32,10 @@ fn analyze(root: &Path, session: &Arc<Session>) -> String {
         Some(&*vyrn_genwasm::engine()),
         &vyrn_lower::JUDGE,
     );
-    format!("{:#?}\n{:#?}\n{:#?}", a.diagnostics, a.remapped, a.memory)
+    format!(
+        "{:#?}\n{:#?}\n{:#?}\n{:#?}",
+        a.diagnostics, a.remapped, a.memory, a.goals
+    )
 }
 
 /// Runs `f` on a thread with the server's stack and a session of its own.
@@ -381,6 +384,28 @@ fn a_rebuilt_body_reads_a_served_helpers_summary() {
             &[("a.vyrn", A_SORTS_FOR_A_CALLBACK), ("main.vyrn", &pure)],
             &[("main.vyrn", &writes)],
             &[("main.vyrn", &pure)],
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(got.is_none(), "{}", got.unwrap_or_default());
+}
+
+/// A theorem's proof is served across an edit that moves its lines, and
+/// judged again after an edit to a function it unfolds.
+#[test]
+fn a_theorem_is_judged_again_only_when_its_key_moves() {
+    let dir = scratch("theorem");
+    let src = include_str!("../../../examples/structural.vyrn");
+    let shifted = format!("// k\n{src}");
+    let refused = shifted.replace("        Zero => 0,", "        Zero => 1,");
+    let got = drift(
+        &dir,
+        "theorem `minusSelf` is not proved",
+        &[
+            &[("main.vyrn", src)],
+            &[("main.vyrn", &shifted)],
+            &[("main.vyrn", &refused)],
+            &[("main.vyrn", &shifted)],
         ],
     );
     let _ = std::fs::remove_dir_all(&dir);
