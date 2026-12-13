@@ -1144,7 +1144,7 @@ theorem ne_of_beq {k x : Nat} (h : (!Nat.beq k x) = true) : Ne k x := fun e => b
 /-- A write of local `x` moves no formula free of `x`. -/
 theorem F.free_iff (x : Nat) (v : Int64) : forall (f : F) (rho : Env), f.free x = true ->
     (f.holds (rho.set x v) <-> f.holds rho)
-  | .tt, _, _ => ⟨fun _ => trivial, fun _ => trivial⟩
+  | .tt, _, _ => Iff.rfl
   | .atom l, rho, h => by
     simp only [F.free] at h; simp only [F.holds, Poly.eval_set_free rho x v l h]
   | .and a b, rho, h => by
@@ -1178,7 +1178,7 @@ theorem Poly.eval_subst_set (rho : Env) (x : Nat) (e l : Poly) (v : Int64) (hx :
 /-- A write of `e`'s value to local `x` is the substitution `subst` makes. -/
 theorem F.subst_iff (x : Nat) (e : Poly) : forall (q q' : F), q.subst x e = some q' ->
     forall (rho : Env) (v : Int64), v.val = e.eval rho.vals -> (q'.holds rho <-> q.holds (rho.set x v))
-  | .tt, q', h, _, _, _ => by simp only [F.subst, Option.some.injEq] at h; subst h; exact ⟨fun _ => trivial, fun _ => trivial⟩
+  | .tt, q', h, _, _, _ => by simp only [F.subst, Option.some.injEq] at h; subst h; exact Iff.rfl
   | .atom l, q', h, rho, v, hv => by
     simp only [F.subst] at h
     split at h
@@ -1839,7 +1839,7 @@ theorem UpdOk.set {a : Nat} {j v L : Poly} {rho rho' : Env} (h : UpdOk a j v L r
 theorem F.upd_iff (a : Nat) (j v L : Poly) (hv : v.off a = true) : ∀ (q q' : F), q.upd a j v L = some q' ->
     ∀ rho rho', UpdOk a j v L rho rho' -> (q'.holds rho <-> q.holds rho')
   | .tt, q', hq, _, _, _ => by
-    simp only [F.upd, Option.some.injEq] at hq; subst hq; exact ⟨fun _ => trivial, fun _ => trivial⟩
+    simp only [F.upd, Option.some.injEq] at hq; subst hq; exact Iff.rfl
   | .atom l, q', hq, rho, rho', h => by
     simp only [F.upd, Option.some.injEq] at hq; subst hq
     simp only [F.holds]
@@ -2177,7 +2177,7 @@ theorem Poly.eval_ren (env : Env) (k y : Nat) (hk : k < atoms) (hy : y < atoms) 
 
 theorem F.ren_iff (k y : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide) :
     forall (f f' : F), f.ren k y = some f' -> forall (env : Env), env.v k = env.v y -> (f'.holds env <-> f.holds env)
-  | .tt, f', h, _, _ => by simp only [F.ren, Option.some.injEq] at h; subst h; exact ⟨fun _ => trivial, fun _ => trivial⟩
+  | .tt, f', h, _, _ => by simp only [F.ren, Option.some.injEq] at h; subst h; exact Iff.rfl
   | .atom l, f', h, env, he => by
     simp only [F.ren, Option.some.injEq] at h; subst h
     simp only [F.holds, Poly.eval_ren env k y hk hy hw he]
