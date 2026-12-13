@@ -406,6 +406,9 @@ examples/fieldmut.vyrn	record	yes	no, its effect set is alloc, module-state
 examples/fieldmut.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/files.vyrn	showRead	yes	no, its effect set is alloc
 examples/files.vyrn	main	yes	no, its effect set is alloc, write-output, fs-read, fs-write
+examples/fill.vyrn	fill	yes	no, `xs` is Array<Int64>, not an integer, Bool or a read array of one
+examples/fill.vyrn	regrow	yes	no, its effect set is alloc
+examples/fill.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/finitekeys.vyrn	t	yes	no, its effect set is alloc
 examples/finitekeys.vyrn	navLabel	yes	no, its effect set is alloc
 examples/finitekeys.vyrn	main	yes	no, its effect set is alloc, write-output

@@ -982,6 +982,7 @@ compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	3e78f102cd75ff56
 compiler/vyrn-cli/tests/proved/core/belowbad.vyrn	0	cbf29ce484222325	20	20	9d162cfb81c42a3a
 compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84f6fc7485f7d
+compiler/vyrn-cli/tests/proved/core/fillbad.vyrn	0	cbf29ce484222325	20	20	105e489eac85c4d6
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/maxbad.vyrn	0	cbf29ce484222325	20	17	b79fd0feb3fa7923
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
@@ -1458,6 +1459,7 @@ examples/fasta.vyrn	0	cbf29ce484222325	20	19	475d4952e010c8ad
 examples/fib.vyrn	0	cbf29ce484222325	20	18	02fe62cc1275491a
 examples/fieldmut.vyrn	0	cbf29ce484222325	20	15	85a466c866c92dd1
 examples/files.vyrn	0	cbf29ce484222325	20	17	69089c6c5bb9140b
+examples/fill.vyrn	0	cbf29ce484222325	20	16	a4c97a7276f118cb
 examples/finitekeys.vyrn	0	cbf29ce484222325	20	17	94ada51da62337b7
 examples/floatbits.vyrn	0	cbf29ce484222325	20	18	d4b2028464563cf9
 examples/floatkey.vyrn	0	cbf29ce484222325	20	15	89c7909db2d5a947

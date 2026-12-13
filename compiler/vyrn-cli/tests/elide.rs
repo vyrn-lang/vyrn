@@ -8386,6 +8386,23 @@ fn a_proved_module_refuses_a_quantified_invariant_the_loop_breaks() {
     );
 }
 
+/// A store writes the array a quantified invariant reads, so a loop that
+/// stores the wrong value breaks the invariant at the store.
+#[test]
+fn a_proved_module_refuses_a_store_that_breaks_a_quantified_invariant() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/fillbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `fill` does not hold: `omega; bounds` finds no polynomial proof \
+                of `loop.keeps`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(err.contains("(i - k >= 0 ==> n >= 0)"), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]

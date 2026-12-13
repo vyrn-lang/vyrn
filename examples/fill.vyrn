@@ -1,0 +1,27 @@
+import { print } from "std/io"
+
+/// Writes `n` into every element of `xs`. The store's index is proved in
+/// range, and the invariant's quantifier reads the array the store wrote.
+fn fill(xs: modify Array<Int64>, n: Int64) -> Int64 where all(k in 0..xs.length, xs[k] == n) {
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] == n) && decreases(xs.length - i) {
+        xs[i] = n
+        i = i + 1
+    }
+    return 0
+}
+
+/// Pushes `n` and pops it again, so the length is back where it started.
+fn regrow(xs: modify Array<Int64>, n: Int64) -> Int64 where value == xs.length {
+    xs.push(n)
+    xs.pop()
+    return xs.length
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [3, 9, 4]
+    print(fill(xs, 2).toString())
+    print(xs[1].toString())
+    print(regrow(xs, 5).toString())
+    return 0
+}

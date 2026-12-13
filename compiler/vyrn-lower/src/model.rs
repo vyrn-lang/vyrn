@@ -3,11 +3,12 @@
 //! evaluates such terms.
 //!
 //! The toy fragment: every name of the body is an `Int64`, a `Bool`, or an
-//! `Array<Int64>` no row writes; a `Bool` is an `Int64` holding 0 or 1. Its
-//! rows are lets and stores of a value or of `+ - * == != < <= > >= && || !
-//! -`, lets of an array's length or element, `if`, loops, blocks, `break`,
-//! `continue`, `return` of a value, traps, index checks, and checks of
-//! clauses whose atoms compare sums with `< <= > >= ==` and no case of `or`.
+//! `Array<Int64>`; a `Bool` is an `Int64` holding 0 or 1. Its rows are lets
+//! and stores of a value or of `+ - * == != < <= > >= && || ! -`, lets of an
+//! array's length or element, a store of an element, `push` and `pop`, `if`,
+//! loops, blocks, `break`, `continue`, `return` of a value, traps, index
+//! checks, and checks of clauses whose atoms compare sums with `< <= > >= ==`
+//! and no case of `or`.
 //! A name's slot in `Vyrn.Env` is its index in [`Body::names`]; a `let` of
 //! an array names the slot of the array it reads. [`prog`] refuses any other
 //! body, naming the first row outside the fragment.
@@ -33,7 +34,7 @@ use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Type, UnOp};
 use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
-use vyrn_frontend::core::{Body, Lit, Name, Op, Place, Rhs, St, Val};
+use vyrn_frontend::core::{Arg, Body, Lit, Name, Op, Place, Rhs, St, Val};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
 
@@ -442,6 +443,9 @@ pub enum Stmt {
     Cont,
     Ret(Ex),
     Check(Vec<Poly>, Raises),
+    Store(usize, Ex, Ex),
+    Push(usize, Ex),
+    Pop(usize),
     Trap,
 }
 
@@ -471,7 +475,7 @@ pub fn prog(body: &Body) -> Result<Vec<Stmt>, Unfit> {
 }
 
 /// The array each array name reads: a `let` of an array names the array it
-/// reads, which no row writes.
+/// reads, and a `push` names the array it grows.
 struct Arrays<'a> {
     body: &'a Body,
     root: Vec<usize>,
@@ -506,6 +510,19 @@ impl Arrays<'_> {
                 self.root[n.index()] = self.root[m.index()];
                 return Ok(None);
             }
+            St::Let(n, Rhs::Call { callee, args, .. }) if self.array(*n) && callee == "@push" => {
+                let [(Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _), (v, _)] = &args[..]
+                else {
+                    return Err("a push other than onto a name");
+                };
+                let v = match v {
+                    Arg::Val(v) => val(v)?,
+                    Arg::Place(Place::Name(x)) => Ex::Var(x.index()),
+                    Arg::Place(_) => return Err("a push of a part"),
+                };
+                self.root[n.index()] = self.root[m.index()];
+                Stmt::Push(self.root[m.index()], v)
+            }
             St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
             St::Let(n, Rhs::Read(Place::Elem(p, i))) => {
                 Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(val(i)?)))
@@ -519,6 +536,24 @@ impl Arrays<'_> {
                 value,
                 ..
             } if !self.array(*n) => Stmt::Set(n.index(), val(value)?),
+            St::Store {
+                place: Place::Name(n),
+                value: Val::Name(m),
+                ..
+            } if self.root[n.index()] == self.root[m.index()] => return Ok(None),
+            St::Store {
+                place: Place::Elem(p, i),
+                value,
+                ..
+            } => Stmt::Store(self.of(p)?, val(i)?, val(value)?),
+            St::Do {
+                rhs: Rhs::Call { callee, args, .. },
+                ..
+            } if callee == "@pop" => match &args[..] {
+                [(Arg::Place(p), _)] => Stmt::Pop(self.of(p)?),
+                [(Arg::Val(Val::Name(n)), _)] => Stmt::Pop(self.of(&Place::Name(*n))?),
+                _ => return Err("a pop other than of a name"),
+            },
             St::If {
                 cond, then, els, ..
             } => Stmt::Ite(val(cond)?, self.rows(then)?, self.rows(els)?),
@@ -668,6 +703,18 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
         Stmt::Check(ls, _) => {
             let ls = lg.polys(ls);
             lg.app("Vyrn.Stmt.check", 0, &[ls])
+        }
+        Stmt::Store(a, i, e) => {
+            let (a, i, e) = (lg.nat(*a as u64), ex_term(lg, i), ex_term(lg, e));
+            lg.app("Vyrn.Stmt.store", 0, &[a, i, e])
+        }
+        Stmt::Push(a, e) => {
+            let (a, e) = (lg.nat(*a as u64), ex_term(lg, e));
+            lg.app("Vyrn.Stmt.push", 0, &[a, e])
+        }
+        Stmt::Pop(a) => {
+            let a = lg.nat(*a as u64);
+            lg.app("Vyrn.Stmt.pop", 0, &[a])
         }
         Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
     }

@@ -26,6 +26,7 @@
 use vyrn_frontend::ast::{self, ProofCase};
 use vyrn_frontend::core::check::Raises;
 use vyrn_frontend::core::Body;
+use vyrn_frontend::trap::Rule;
 use vyrn_prove::omega::{self, Row};
 
 use crate::model::{self, Ex, Logic, Poly, Stmt};
@@ -125,6 +126,68 @@ fn free(p: &Poly, x: usize) -> bool {
     !p.reads(x)
 }
 
+/// `elemIdx`: the index element atom `c` of array `a` reads.
+fn elem_idx(a: usize, c: usize) -> Option<Poly> {
+    match model::atomic(c) {
+        model::Atomic::Read { a: b, r: 1, j } if b == a => Some(Poly::var(j, 1)),
+        model::Atomic::Read { a: b, r: 2, j } if b == a => Some(Poly::constant(j as i128)),
+        _ => None,
+    }
+}
+
+/// `Poly.noElem` and, with `len`, `Poly.off`: no term reads an element of
+/// array `a`, nor (`len`) its length.
+fn clear(p: &Poly, a: usize, len: bool) -> bool {
+    let at = model::len_at(a);
+    (p.ts.keys().flatten()).all(|c| elem_idx(a, *c).is_none() && !(len && Some(*c) == at))
+}
+
+/// `upd1`: `0 <= l` after array `a` holds `v` at `j` and has length `len`,
+/// as a formula before, with a case for each element atom of `rs`.
+#[allow(clippy::too_many_arguments)]
+fn upd1(
+    a: usize,
+    j: &Poly,
+    v: &Poly,
+    len: &Poly,
+    rs: &[usize],
+    keeps: &[usize],
+    eqs: &[usize],
+    l: &Poly,
+    ob: Ob,
+) -> Option<F> {
+    let Some((&c, rest)) = rs.split_first() else {
+        let mut acc = l.clone();
+        for c in eqs.iter().rev() {
+            acc = acc.subst(*c, v)?;
+        }
+        return Some(F::Atom(acc.subst(model::len_at(a)?, len)?, ob));
+    };
+    let at = |keeps: &[usize], eqs: &[usize]| upd1(a, j, v, len, rest, keeps, eqs, l, ob);
+    if keeps.contains(&c) || eqs.contains(&c) {
+        return at(keeps, eqs);
+    }
+    let Some(t) = elem_idx(a, c) else {
+        return at(keeps, eqs);
+    };
+    let with = |xs: &[usize]| {
+        std::iter::once(c)
+            .chain(xs.iter().copied())
+            .collect::<Vec<_>>()
+    };
+    let keep = at(&with(keeps), eqs)?;
+    let eq = at(keeps, &with(eqs))?;
+    let (tj, jt) = (t.plus(j, -1), j.plus(&t, -1));
+    let atom = |p: Poly| F::Atom(p, ob);
+    Some(and(
+        imp(atom(tj.clone().shift(-1)), keep.clone()),
+        and(
+            imp(atom(jt.clone().shift(-1)), keep),
+            imp(atom(tj), imp(atom(jt), eq)),
+        ),
+    ))
+}
+
 impl F {
     fn free(&self, x: usize) -> bool {
         match self {
@@ -151,6 +214,46 @@ impl F {
             {
                 let b = Box::new(b.subst(x, e)?);
                 F::Bind(*any, *k, lo.subst(x, e)?, hi.subst(x, e)?, b, *ob)
+            }
+            F::Bind(..) => return None,
+        })
+    }
+
+    /// `F.upd`.
+    fn upd(&self, a: usize, j: &Poly, v: &Poly, len: &Poly) -> Option<F> {
+        let at = model::len_at(a)?;
+        let both = |p: &F, q: &F| Some((p.upd(a, j, v, len)?, q.upd(a, j, v, len)?));
+        Some(match self {
+            F::Tt => F::Tt,
+            F::Atom(l, ob) => {
+                let rs: std::collections::BTreeSet<usize> = (l.ts.keys().flatten())
+                    .copied()
+                    .filter(|c| elem_idx(a, *c).is_some())
+                    .collect();
+                let rs: Vec<usize> = rs.into_iter().collect();
+                upd1(a, j, v, len, &rs, &[], &[], l, *ob)?
+            }
+            F::And(p, q) => {
+                let (p, q) = both(p, q)?;
+                and(p, q)
+            }
+            F::Imp(p, q) => {
+                let (p, q) = both(p, q)?;
+                imp(p, q)
+            }
+            F::Tru(x, p, q) => {
+                let (p, q) = both(p, q)?;
+                F::Tru(*x, Box::new(p), Box::new(q))
+            }
+            F::Bind(any, k, lo, hi, b, ob)
+                if free(j, *k)
+                    && free(v, *k)
+                    && free(len, *k)
+                    && clear(lo, a, false)
+                    && clear(hi, a, false) =>
+            {
+                let b = Box::new(b.upd(a, j, v, len)?);
+                F::Bind(*any, *k, lo.subst(at, len)?, hi.subst(at, len)?, b, *ob)
             }
             F::Bind(..) => return None,
         })
@@ -312,6 +415,7 @@ enum Pf {
     ImpE(usize, Box<Pf>, Box<Pf>),
     Pick(usize, usize, Box<Pf>),
     Same(usize, usize, usize, PCert, PCert, Box<Pf>),
+    Void(PCert),
 }
 
 /// How a proof search closes an atom goal from atom premises.
@@ -341,7 +445,9 @@ impl Search<'_> {
                 Box::new(self.prove(hs, b, depth)?),
             )),
             F::Imp(h, b) => Some(Pf::ImpI(Box::new(self.prove(&add_hyp(h, hs), b, depth)?))),
-            F::Atom(l, _) => self.atom(hs, l),
+            // A premise set with no model, as an empty range leaves, proves any atom.
+            F::Atom(l, _) => (self.atom(hs, l))
+                .or_else(|| Some(Pf::Void((self.close)(&atoms_of(hs), &Poly::constant(-1))?))),
             F::Tru(..) => None,
             F::Bind(..) if depth == 0 => None,
             F::Bind(false, k, lo, hi, b, _) => {
@@ -694,6 +800,37 @@ impl Vc {
                 and(conj(c, &[], |_| Ob::Check(*rule)), q.next.clone()),
                 Vec::new(),
             ),
+            Stmt::Store(a, i, e) => {
+                let (j, v) = (ex_poly(i)?, ex_poly(e)?);
+                let len = Poly::var(model::len_at(*a)?, 1);
+                if !clear(&v, *a, true) {
+                    return None;
+                }
+                let index = conj(&[j.clone(), len.plus(&j, -1).shift(-1)], &[], |_| {
+                    Ob::Check(Raises::Row(Rule::ArrayIndex))
+                });
+                let after = q.next.upd(*a, &j, &v, &len)?;
+                (and(and(and(fits(i), fits(e)), index), after), Vec::new())
+            }
+            Stmt::Push(a, e) => {
+                let v = ex_poly(e)?;
+                let len = Poly::var(model::len_at(*a)?, 1);
+                if !clear(&v, *a, true) {
+                    return None;
+                }
+                let after = q.next.upd(*a, &len, &v, &len.clone().shift(1))?;
+                (and(fits(e), after), Vec::new())
+            }
+            Stmt::Pop(a) => {
+                let len = Poly::var(model::len_at(*a)?, 1);
+                let less = len.clone().shift(-1);
+                let after = q.next.upd(*a, &less, &Poly::constant(0), &less)?;
+                let cases = and(
+                    imp(F::Atom(less, Ob::Never), after),
+                    imp(F::Atom(len.scale(-1), Ob::Never), q.next.clone()),
+                );
+                (cases, Vec::new())
+            }
             Stmt::Trap => (ff(Ob::Never), Vec::new()),
         })
     }
@@ -858,8 +995,13 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<PCert> {
         negated.c = negated.c.checked_sub(1)?;
         rows.push(negated);
         let why = omega::refute_fewest(&rows)?;
-        let mu = *why.last()?;
-        if mu <= 0 || why.iter().any(|k| k % mu != 0) {
+        // A refutation that skips the negated goal (mu = 0) is one of the
+        // premises alone, which `closes` admits only for a constant goal.
+        let mu = match *why.last()? {
+            0 => 1,
+            mu => mu,
+        };
+        if mu < 0 || why.iter().any(|k| k % mu != 0) {
             return None;
         }
         let mut ks = vec![0; ps.len()];
@@ -985,6 +1127,10 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
         Pf::Arith(c) => {
             let c = lg.pcert(c);
             lg.app("Vyrn.Pf.arith", 0, &[c])
+        }
+        Pf::Void(c) => {
+            let c = lg.pcert(c);
+            lg.app("Vyrn.Pf.void", 0, &[c])
         }
         Pf::Tt => lg.k("Vyrn.Pf.tt", 0),
         Pf::AndI(a, b) => {
@@ -1422,6 +1568,9 @@ fn run(ss: &[Stmt], env: &mut Vec<i64>, fuel: u64, skip: Option<Raises>) -> End 
                 false => End::Trap(Some(*rule)),
             },
             Stmt::Trap => End::Trap(None),
+            // The sampled run holds every array empty; a write leaves that state.
+            Stmt::Store(..) | Stmt::Push(..) => End::Out,
+            Stmt::Pop(_) => End::Next,
         };
         if end != End::Next {
             return end;
