@@ -107,11 +107,29 @@ pub fn proofs(
     decided: &Body,
     decls: &HashMap<String, TypeDecl>,
     sums: &Summaries,
+    covered: &[Site],
 ) -> Vec<Proof> {
     let mut b = body.clone();
     b.lambdas.clear();
     let mut out = Vec::new();
     walk(&mut b, decls, sums.into(), Some(&mut out));
+    // A check the body's proof covers rests on the proof alone.
+    for (site, guard) in crate::vcgen::mark(&mut b, covered) {
+        out.push(Proof {
+            site,
+            guard,
+            goal: Some("it holds by the body's proof".into()),
+            tree: vec![Line {
+                depth: 0,
+                fact: format!("`{}` proved", body.spelled(&body.name)),
+                src: Src {
+                    kind: Premise::Logic,
+                    line: site.line as u32,
+                },
+                again: false,
+            }],
+        });
+    }
     let verdicts = |b: &Body| -> Vec<(Site, Verdict)> {
         (rows(&b.stmts))
             .filter_map(|(s, _)| match s {

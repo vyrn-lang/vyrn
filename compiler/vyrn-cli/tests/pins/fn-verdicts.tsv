@@ -1121,8 +1121,8 @@ examples/rpcsplit/shared/wire.vyrn	where$cId	no, it calls `panic`	no, its effect
 examples/scan.vyrn	main	no, it calls `ident`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/schemaimport.vyrn	mk	yes	no, its effect set is alloc
 examples/schemaimport.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/search.vyrn	search	no, it keeps an index check	no, it is not trap-free
-examples/search.vyrn	main	no, it calls `search`, which is not trap-free	no, its effect set is alloc, write-output
+examples/search.vyrn	search	yes	no, the value of line 17 is Option<Int64>, not an integer, Bool or a read array of one
+examples/search.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/server.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/server.vyrn	handle	yes	no, its effect set is alloc, module-state
 examples/sha1.vyrn	check	no, it calls `panic`	no, its effect set is alloc, write-output, trap

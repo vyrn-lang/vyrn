@@ -812,6 +812,17 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     m.rows(&body.stmts)
 }
 
+/// Whether the model reads a check of `guard` as a check, so a proof of the
+/// body shows it holds: an index, and a divisor that is a literal.
+pub fn reads(guard: &Guard) -> bool {
+    match guard {
+        Guard::Index(..) => true,
+        Guard::NonZero(Val::Lit(Lit::Int(k))) => *k != 0,
+        Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) => *k != -1,
+        _ => false,
+    }
+}
+
 /// The array each array name reads: a `let` of an array names the array it
 /// reads, and a `push` names the array it grows.
 struct Arrays<'a> {
