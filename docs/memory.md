@@ -350,13 +350,12 @@ Module state is not released at exit; it lives until the process ends.
 
 The target is wasm32. A pointer is 4 bytes.
 
-- The `intrinsic type` declarations of `String`, `Array`, `SmallArray` and
-  `Map` in std state each header's fields in run-time order, and the emitter
-  reads them through `prelude::layouts`. An `Int32` field is an address.
-  `std/runtime` loads a field as `load64At(base, "Array.len")` and takes
-  its address as `fieldAt(base, "String.len")`; the core builder lowers
-  each to `base` plus the field's offset, and a name no declaration states
-  or a width the field does not have fails the build. The fields are layout, not record fields: `xs.len`
+- The `intrinsic type` declarations of `Array`, `SmallArray` and `Map` in
+  std state each header's fields in run-time order, and the emitter reads
+  them through `prelude::layouts`. An `Int32` field is an address.
+  `std/runtime` loads a field as `load64At(base, "Array.len")`; the core
+  builder lowers it to a load at `base` plus the field's offset, and a name
+  no declaration states or a width the field does not have fails the build. The fields are layout, not record fields: `xs.len`
   is refused everywhere.
 - An `Array<T>` is one word: the address of a block holding its `len` and
   `cap`, then the elements from `layout::array_block`'s size. Address 0 is
@@ -364,10 +363,10 @@ The target is wasm32. A pointer is 4 bytes.
   header: they are the shadow stack's floor, so nothing writes them. A
   growth moves the block, and the operation hands the new address back to
   the receiver's place, as an in-out value.
-- A `String` is the address of its bytes, which end in a NUL. Its header sits
-  just before that address, 32 bits a field. A literal lives in the data
-  segment with `cap` all ones, behind a class word of 0, the one header word
-  `free` reads, so a literal is never freed.
+- A `String` is an `Array<UInt8>` at run time: the same block, header and
+  bytes, with no terminator. A literal lives in the data segment with
+  `cap == len`, behind a class word of 0, the one header word `free` reads,
+  so a literal is never freed and an append copies it first.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.

@@ -936,9 +936,14 @@ impl<'a> Tc<'a> {
                     } else if ht < hs {
                         s = unfold(self, s)?;
                     } else {
+                        // Only a regular definition compares arguments first, as
+                        // in Lean: a matcher is an abbreviation whose arguments
+                        // are every case's body, and comparing them can run a
+                        // recursion in unary on a large literal.
+                        let regular = ht != 0 && ht != u32::MAX;
                         let apps =
                             matches!((self.node(t), self.node(s)), (Expr::App(..), Expr::App(..)));
-                        if apps && nt == ns && !self.failed.contains(&(t, s)) {
+                        if apps && regular && nt == ns && !self.failed.contains(&(t, s)) {
                             if self.same_head_args(t, s)? {
                                 return Ok(Lazy::Done(true));
                             }

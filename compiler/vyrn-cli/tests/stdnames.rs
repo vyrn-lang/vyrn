@@ -515,15 +515,6 @@ fn the_layout_census_only_shrinks() {
             }),
         ),
         (
-            "R4 String header",
-            count(DIRECT, &|_, l| {
-                digit_between(l, "const SHDR: u32 = ", ";")
-                    + any(l, &["u32::MAX.to_le_bytes", "word_at(4)"])
-            }) + count("compiler/vyrn-genwasm/src/lib.rs", &|_, l| {
-                starts(l, &["fn cstr("])
-            }),
-        ),
-        (
             "R5 sum tag word",
             count(DIRECT, &|_, l| any(l, &["Load(at(0))", "Store(at(0))"])),
         ),
@@ -559,37 +550,23 @@ fn the_layout_census_only_shrinks() {
             }),
         ),
     ];
-    // `std/runtime`: a load or store at a header variable plus a literal offset,
-    // or a String's header below its address. The allocator, the audit and the
-    // region arena lay out their own blocks.
-    let mut vyrn = [0usize; 6];
+    // `std/runtime`: a load or store at a header variable plus a literal offset.
+    // The allocator, the audit and the region arena lay out their own blocks.
+    let mut vyrn = [0usize; 5];
     for (f, l) in fn_lines("std/runtime.vyrn") {
         if l.contains("heap + 476") || l.contains("base + 8772") {
-            vyrn[5] += 1;
+            vyrn[4] += 1;
         }
         let own = ["audit", "malloc", "free", "classSize", "arena", "region"];
         if f.is_empty() || own.iter().any(|o| f.starts_with(o)) {
             continue;
         }
         if f == "mapKeyStride" {
-            vyrn[4] += ["return 8", "return 4", "return klen"]
+            vyrn[3] += ["return 8", "return 4", "return klen"]
                 .iter()
                 .filter(|r| l.contains(*r))
                 .count();
         }
-        if f == "strNew" {
-            vyrn[1] += usize::from(l.contains("+ 9)") || l.contains("base + 8"));
-        }
-        vyrn[1] += (l.match_indices("free("))
-            .filter(|(i, _)| {
-                let rest = &l[i + 5..];
-                let var = rest
-                    .split(|c: char| !c.is_alphanumeric())
-                    .next()
-                    .unwrap_or("");
-                rest[var.len()..].starts_with(" - 8)")
-            })
-            .count();
         vyrn[0] += l.matches("copy(dst, src, 24)").count();
         for access in [
             "load32(", "load64(", "store32(", "store64(", "load8(", "store8(",
@@ -602,31 +579,24 @@ fn the_layout_census_only_shrinks() {
                     .strip_prefix("+ ")
                     .map(|r| r.split(|c: char| !c.is_ascii_digit()).next().unwrap_or(""));
                 let bare = after.starts_with(',') || after.starts_with(')');
-                if after.starts_with("- 8") || after.starts_with("- 4") {
-                    vyrn[1] += 1;
-                    continue;
-                }
                 let header = bare || matches!(off, Some("4" | "8" | "16" | "24"));
                 if !header {
                     continue;
                 }
                 if f.starts_with("map") && var == "hdr" {
-                    vyrn[2] += 1;
+                    vyrn[1] += 1;
                 } else if f == "saPush" && var == "hdr" {
-                    vyrn[3] += 1;
+                    vyrn[2] += 1;
                 } else if ["src", "dst", "xs", "h", "boxed", "dest"].contains(&var.as_str())
                     && matches!(off, None | Some("8" | "16"))
                 {
                     vyrn[0] += 1;
-                } else if f == "strNew" && var == "base" && matches!(off, None | Some("4")) {
-                    vyrn[1] += 1;
                 }
             }
         }
     }
     for (label, n) in [
         "V Array",
-        "V String",
         "V Map",
         "V SmallArray",
         "V map key column",

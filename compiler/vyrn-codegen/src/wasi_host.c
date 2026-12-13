@@ -686,19 +686,19 @@ static int deliver_reply(void) {
     if (!vyrn_net_wait(ms, &id, &reply, &len)) return 0;
     g_fetching--;
     g_now = real_ms();
-    u32 base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 9);
-    uint8_t* p = mem_at(base, (uint32_t)len + 9);
+    /* A String is an `Array<UInt8>` block: `len` and `cap`, then the bytes. */
+    u32 base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 16);
+    uint8_t* p = mem_at(base, (uint32_t)len + 16);
     if (!p) {
         fputs("host: the module's memory is too small for a reply\n", stderr);
         exit(1);
     }
-    uint32_t n = (uint32_t)len;
-    memcpy(p, &n, 4);
-    memcpy(p + 4, &n, 4);
-    memcpy(p + 8, reply, len);
-    p[8 + len] = 0;
+    uint64_t n = (uint64_t)len;
+    memcpy(p, &n, 8);
+    memcpy(p + 8, &n, 8);
+    memcpy(p + 16, reply, len);
     free(reply);
-    w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, (u64)(base + 8));
+    w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, (u64)base);
     return 1;
 }
 #endif
