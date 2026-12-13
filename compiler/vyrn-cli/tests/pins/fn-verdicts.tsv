@@ -785,7 +785,9 @@ examples/mapkeyowned.vyrn	tally	yes	no, its effect set is alloc
 examples/mapkeyowned.vyrn	lookup	yes	no, `m` is Map<String, Int64>, not an integer, Bool or a read array of one
 examples/mapkeyowned.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkeys.vyrn	nameOf	yes	no, `names` is Map<Int64, String>, not an integer, Bool or a read array of one
+examples/mapkeys.vyrn	slotOf	yes	no, `shelf` is Shelf, not an integer, Bool or a read array of one
 examples/mapkeys.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mapkeys.vyrn	Shelf.has	yes	no, `self` is Shelf, not an integer, Bool or a read array of one
 examples/matchown.vyrn	emptyInts	yes	no, `xs` is Array<Int64>, not an integer, Bool or a read array of one
 examples/matchown.vyrn	emptyStrs	yes	no, `xs` is Array<String>, not an integer, Bool or a read array of one
 examples/matchown.vyrn	tag	yes	no, its effect set is alloc
@@ -1338,6 +1340,9 @@ examples/stream.vyrn	total	yes	no, `s` is Stream<Int64>, not an integer, Bool or
 examples/stream.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/stream_abandoned.vyrn		does not check	does not check
 examples/stream_combinator_abandoned.vyrn		does not check	does not check
+examples/streamheld.vyrn	feed	yes	no, its effect set is alloc
+examples/streamheld.vyrn	sum	yes	no, `s` is Stream<Int64>, not an integer, Bool or a read array of one
+examples/streamheld.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/streamlazy.vyrn	naturals	no, it calls `cursorGet`, which is not trap-free	no, its effect set is module-state, trap
 examples/streamlazy.vyrn	double	yes	yes, emulated Int64
 examples/streamlazy.vyrn	byThree	yes	yes, emulated Int64
@@ -1418,7 +1423,7 @@ examples/tagged.vyrn	showValue	yes	no, its effect set is alloc
 examples/tagged.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/tallybytes.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/tasks.vyrn	pause	yes	no, its effect set is alloc, write-output, waits
-examples/tasks.vyrn	start	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output
+examples/tasks.vyrn	start	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output, module-state
 examples/tasks.vyrn	holder	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output, module-state, waits
 examples/tasks.vyrn	main	no, it calls `pause`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 examples/templates.vyrn	greet	yes	no, its effect set is alloc
@@ -3000,14 +3005,14 @@ std/runtime.vyrn	mapReindex	no, it calls `fill`	no, its effect set is trap
 std/runtime.vyrn	mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapRemoveAt	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrBlock	no, it calls `store64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrPush	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrGrow	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	saPush	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrReserve	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrAppend	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrCopyFrom	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrClear	no, it calls `copy`	no, its effect set is trap
-std/runtime.vyrn	bytesOf	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrReserve	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrAppend	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrCopyFrom	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrClear	no, it calls `store64`	no, its effect set is trap
+std/runtime.vyrn	bytesOf	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	strOf	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	drain	no, it calls `store32`	no, its effect set is trap
 std/runtime.vyrn	writeAll	no, it calls `load32`	no, its effect set is trap
@@ -3030,13 +3035,13 @@ std/runtime.vyrn	genErr	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileFrom	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileAt	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileGenAt	no, it calls `load32`	no, its effect set is alloc, trap
-std/runtime.vyrn	bytesBox	no, it calls `store32`	no, its effect set is alloc, trap
+std/runtime.vyrn	bytesOk	no, it calls `store64`	no, its effect set is trap
 std/runtime.vyrn	readFileBytesAt	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesGenAt	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	writeBytesAt	no, it calls `fdClose`	no, its effect set is alloc, trap
-std/runtime.vyrn	writeFileBytesV	no, it calls `load32`	no, its effect set is alloc, trap
+std/runtime.vyrn	writeFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	writeFileV	no, it calls `strLen`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	writeStdoutV	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	writeStdoutV	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	renameAt	no, it calls `fdPrestatGet`	no, its effect set is alloc, trap
 std/runtime.vyrn	fsyncAt	no, it calls `fdSync`	no, its effect set is alloc, trap
 std/runtime.vyrn	readdirBlob	no, it calls `fdReaddir`	no, its effect set is alloc, trap
