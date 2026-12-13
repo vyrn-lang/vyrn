@@ -25,6 +25,7 @@ pub mod rules;
 pub mod stdrows;
 pub mod theorem;
 pub mod typed;
+pub mod vcgen;
 pub mod verdict;
 mod world;
 

@@ -36,7 +36,7 @@ fn rows_of(file: &std::path::Path, body: &str) -> Vec<String> {
             inside = head.split('(').next() == Some(body);
         } else if inside {
             let w: Vec<&str> = l.split_whitespace().collect();
-            if matches!(w.first(), Some(&"proved" | &"check")) {
+            if matches!(w.first(), Some(&"proved" | &"check" | &"proof")) {
                 rows.push(format!("{} {}", w[0], w[1]));
             }
         }
@@ -582,7 +582,7 @@ fn a_loop_invariant_proves_the_read_it_bounds() {
         )
     };
     assert_eq!(verdicts(&src(""), "lag"), ["check array-index"]);
-    let held = ["proved invariant", "proved array-index", "proved invariant"];
+    let held = ["proof invariant", "proved array-index", "proof invariant"];
     assert_eq!(verdicts(&src(" where i < j"), "lag"), held);
     let (err, rows) = oracle(&src(" where i < j"), "    print(lag(xs).toString())", "lag");
     assert_eq!((err.as_str(), rows.len()), ("", 1));
@@ -8315,6 +8315,22 @@ fn a_proved_module_refuses_a_kept_check_with_its_fix() {
         .unwrap();
     assert_eq!(why.status.code(), Some(0));
     assert!(norm(&why.stdout).contains("    3           index check refused: it needs `i >= 0`"));
+}
+
+/// A proved module's result clause that a sampled call breaks is refused with
+/// the call, which the logic kernel confirms by running the body's model.
+#[test]
+fn a_proved_module_refuses_a_result_clause_a_call_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/countbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "9:0: the result clause of `countUp`, `value == 2 * n`, is false: \
+                `countUp(1)` returns 3\n";
+    assert!(err.ends_with(says), "{err}");
 }
 
 /// A proved module reads a callee's declared result clause and not its

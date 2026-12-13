@@ -2804,6 +2804,7 @@ fn f_shell(line: usize) -> Function {
         caller_line: false,
         is_intrinsic: false,
         effects: Vec::new(),
+        proof: Vec::new(),
     }
 }
 
@@ -7731,7 +7732,8 @@ impl<'p> Fn_<'_, 'p> {
         says: &str,
     ) -> Result<(), String> {
         let line = c.site.line;
-        // A proof row runs nowhere: a program that keeps one is refused.
+        // A proof row runs nowhere: a program keeps one only where the logic
+        // kernel proved its body (`vyrn_lower::vcgen`), and is refused otherwise.
         if c.rule.proof() {
             return Ok(());
         }

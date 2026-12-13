@@ -980,6 +980,7 @@ compiler/vyrn-cli/tests/cost/traps.vyrn	0	cbf29ce484222325	20	17	62c291152954d29
 compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	20	592954c98c6cfdee
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	3e78f102cd75ff56
+compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84f6fc7485f7d
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
 compiler/vyrn-cli/tests/proved/main.vyrn	0	cbf29ce484222325	20	18	eecd06e1e9f301d8
@@ -1082,6 +1083,9 @@ compiler/vyrn-cli/tests/refusals/r241_a_protocol_kind_takes_a_type_that_implemen
 compiler/vyrn-cli/tests/refusals/r242_a_key_of_a_declared_container_without_has.vyrn	0	cbf29ce484222325	20	20	404881ef07469a8b
 compiler/vyrn-cli/tests/refusals/r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn	0	cbf29ce484222325	20	19	0acebca168028abb
 compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn	0	cbf29ce484222325	20	17	668808b6ea2d0913
+compiler/vyrn-cli/tests/refusals/r256_a_proof_case_names_an_obligation_of_its_body.vyrn	0	cbf29ce484222325	20	17	d94faa460a730fd7
+compiler/vyrn-cli/tests/refusals/r257_a_linear_obligation_is_closed_by_omega.vyrn	0	cbf29ce484222325	20	17	8a14c1ca47a3014b
+compiler/vyrn-cli/tests/refusals/r258_a_proof_case_omega_cannot_close_is_refused.vyrn	0	cbf29ce484222325	20	17	6698c3769ca05fd4
 compiler/vyrn-cli/tests/refusals/r25_consume_inside_a_loop.vyrn	0	cbf29ce484222325	20	13	4ace628b68fd5aa2
 compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn	0	cbf29ce484222325	20	17	9c78ff0602c9c4c3
 compiler/vyrn-cli/tests/refusals/r27_borrow_to_a_builtin_consume.vyrn	0	cbf29ce484222325	20	16	0771ff8994435adf
@@ -1413,6 +1417,8 @@ examples/container.vyrn	0	cbf29ce484222325	20	18	10d0d4db9a243fc6
 examples/contractquery.vyrn	0	cbf29ce484222325	20	19	d6c9eaefca9c781b
 examples/controlflow.vyrn	0	cbf29ce484222325	20	20	df9beb8e0847ea60
 examples/copy.vyrn	0	cbf29ce484222325	20	17	c43c823b09615dc6
+examples/countcases.vyrn	0	cbf29ce484222325	20	17	dc60529b0a0665fe
+examples/countinv.vyrn	0	cbf29ce484222325	20	18	9fc96af288b52b77
 examples/csrcount.vyrn	0	cbf29ce484222325	20	16	ca9179f71bf346d2
 examples/csrpush.vyrn	0	cbf29ce484222325	20	18	854d9e248be83af1
 examples/ctorholes.vyrn	0	cbf29ce484222325	20	17	93d957d0a9da1df7

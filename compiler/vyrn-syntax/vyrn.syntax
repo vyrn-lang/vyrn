@@ -186,7 +186,11 @@ Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' +nostruct(Expr))? SkimBody
+FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' +nostruct(Expr))? SkimBody Proof?
+// The tactics that close the body's obligations, each named as `vcgen` names it:
+// `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
+Proof = &('proof' '{') 'proof' '{' many PCase until '}' '}'
+PCase = 'case' Ident ('.' Ident / '(' Ident ')')? '=>' many TacItem until ('case' / '}')
 // The host skips these unread in a module it skims or imports.
 SkimBody = Block
 TestBody = Block
