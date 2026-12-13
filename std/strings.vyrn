@@ -1351,8 +1351,9 @@ test "stringOf cuts at character boundaries and answers None inside one" {
     assertEq(stringOf("caf\u{e9}", 2, 2) ?? "None", "")
     assertEq(stringOf("caf\u{e9}", 5, 5) ?? "None", "")
 }
-/// A sequence of UTF-8 bytes, whose operations are the compiler's.
-export intrinsic type String { len: UInt32, cap: UInt32 }
+/// A sequence of UTF-8 bytes, whose operations are the compiler's. At run
+/// time it is an `Array<UInt8>`: the same block, header and bytes.
+export intrinsic type String
 
 test "case mapping: empty, ASCII and Latin-1 round-trip, sharp s widens" {
     assertEq("".toUpper(), "")

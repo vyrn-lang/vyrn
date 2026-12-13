@@ -705,7 +705,7 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
                     .map_err(|_| self.refuse(q, Rule::UnicodeEscapeDigits {}))?;
                 let c = char::from_u32(c)
                     .ok_or_else(|| self.refuse(q, Rule::UnicodeEscapeScalar {}))?;
-                // A String is NUL-terminated natively, so it cannot hold `\u{0}`.
+                // A String holds no NUL (`Rule::NulInString`), so it cannot hold `\u{0}`.
                 if c == '\0' {
                     return Err(self.refuse(q, Rule::NulInString {}));
                 }
@@ -1183,8 +1183,7 @@ mod tests {
 
     #[test]
     fn a_nul_byte_in_a_string_literal_is_rejected() {
-        const MSG: &str = "string literal contains a NUL byte; a Vyrn String is NUL-terminated \
-                           and cannot hold one";
+        const MSG: &str = "string literal contains a NUL byte; a Vyrn String cannot hold one";
         for src in [
             "\"a\0b\"",                   // plain string
             "\"\"\"a\0b\"\"\"",           // triple-quoted

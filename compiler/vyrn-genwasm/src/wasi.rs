@@ -251,7 +251,8 @@ pub fn wr32(data: &mut [u8], at: i32, v: u32) -> Option<()> {
     Some(())
 }
 
-fn wr64(data: &mut [u8], at: i32, v: u64) -> Option<()> {
+/// [`wr32`] of a `u64`.
+pub fn wr64(data: &mut [u8], at: i32, v: u64) -> Option<()> {
     let at = at as usize;
     data.get_mut(at..at + 8)?.copy_from_slice(&v.to_le_bytes());
     Some(())
