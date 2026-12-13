@@ -94,7 +94,7 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
         Type::Str => Some(Borrowed("String")),
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.to_string().into()),
-        Type::App(Head::Intrinsic(k), _) if k.is_container() => Some(Borrowed(k.name())),
+        Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
         _ => None,
     }
 }

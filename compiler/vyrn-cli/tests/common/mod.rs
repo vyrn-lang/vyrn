@@ -323,8 +323,20 @@ pub fn build_cache(cache: &Path) -> PathBuf {
     dirs[0].clone()
 }
 
+/// The `vyrn` binary, saving and reading `--profile` counts in a directory of this process.
+/// The machine-wide directory is keyed by a root's path, so a suite that profiles a corpus root
+/// would change what `why --cost` prints on that root in a suite running beside it.
 pub fn vyrn() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_vyrn"))
+    static PROFILES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let dir = PROFILES.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("vyrn-profiles-{}", std::process::id()));
+        // Pids are reused: an earlier process's profile here would read as this one's.
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    });
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vyrn"));
+    cmd.env("VYRN_PROFILE_DIR", dir);
+    cmd
 }
 
 /// Returns a scratch directory unique to this process and call, removed when the test

@@ -251,10 +251,13 @@ fn a_memory_row_names_the_reason_a_binding_is_not_reclaimed() {
 #[test]
 fn a_linear_value_is_discharged_and_not_called_a_leak() {
     let text = memory_rows(WHY_FIXTURE);
+    // A stream has a release, its `Owned` one, so `close(flow)` takes it as a
+    // call takes any released value.
     assert!(
-        text.contains("discharged, not leaked — `Stream` declares `impl MustUse`"),
+        text.contains("flow             moved at line 59 into `close(..)`"),
         "{text}"
     );
+    assert!(!text.contains("NOT reclaimed — nothing releases"), "{text}");
 }
 
 /// What a shape does to the heap over four times the calls.

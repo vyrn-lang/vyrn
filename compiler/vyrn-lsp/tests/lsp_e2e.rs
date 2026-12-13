@@ -7888,3 +7888,76 @@ fn main() -> Int64 { return f() }
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `vyrn/goals` of `uri` at `(line, ch)`.
+fn goals(client: &mut LspClient, uri: &str, line: u32, ch: u32) -> serde_json::Value {
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 97, "method": "vyrn/goals",
+        "params": { "textDocument": { "uri": uri }, "position": { "line": line, "character": ch } }
+    }));
+    client.read_response(&serde_json::json!(97))["result"].clone()
+}
+
+const ODD_SUM: &str = "\
+import { Nat } from \"std/logic\"
+fn oddSum(n: Nat) -> Nat {
+    return match n {
+        Zero => 0,
+        Succ(k) => oddSum(k) + 2 * k + 1,
+    }
+}
+theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum, ih) ring,
+    }
+}
+fn main() -> Int64 {
+    return 0
+}
+";
+
+/// The goals before and after a tactic are the proof's own, hypotheses as the arm names
+/// them; a tactic that closes its goal leaves none.
+#[test]
+fn goals_at_a_tactic_are_before_and_after_it() {
+    let mut client = spawn_client();
+    let uri = "file:///goals/oddsum.vyrn";
+    did_open(&mut client, uri, "vyrn", ODD_SUM);
+    let _ = read_diags_for(&mut client, "oddsum");
+    let (line, ch) = pos_after(ODD_SUM, "ih) ri");
+    let g = goals(&mut client, uri, line, ch);
+    assert_eq!(
+        g,
+        serde_json::json!({
+            "before": [{ "hyps": ["k: Nat", "ih: oddSum(k) == k * k"], "target": "k * k + 2 * k + 1 == Succ(k) * Succ(k)" }],
+            "after": [],
+        })
+    );
+}
+
+/// An arm's goal is its constructor's case, and its hover shows it.
+#[test]
+fn a_case_arm_shows_its_goal() {
+    let mut client = spawn_client();
+    let uri = "file:///goals/arm.vyrn";
+    did_open(&mut client, uri, "vyrn", ODD_SUM);
+    let _ = read_diags_for(&mut client, "arm");
+    let (line, ch) = pos_after(ODD_SUM, "induction n {\n        Ze");
+    let g = goals(&mut client, uri, line, ch);
+    assert_eq!(g["after"], serde_json::Value::Null);
+    assert_eq!(g["before"][0]["target"], "oddSum(Zero) == Zero * Zero");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the arm");
+    assert!(hover.contains("|- "), "{hover}");
+}
+
+/// Off every tactic there are no goals.
+#[test]
+fn no_goals_off_a_tactic() {
+    let mut client = spawn_client();
+    let uri = "file:///goals/off.vyrn";
+    did_open(&mut client, uri, "vyrn", ODD_SUM);
+    let _ = read_diags_for(&mut client, "off");
+    let (line, ch) = pos_after(ODD_SUM, "fn ma");
+    assert_eq!(goals(&mut client, uri, line, ch), serde_json::Value::Null);
+}

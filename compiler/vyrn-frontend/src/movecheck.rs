@@ -218,9 +218,119 @@ thread_local! {
 }
 
 /// The judgment memo a session keeps: the declaration fingerprint and the
-/// entries valid under it. A new fingerprint drops the whole map, so nothing
-/// needs eviction.
-pub(crate) type Judged = (u64, HashMap<JudgmentKey, Judgment>);
+/// entries valid under it, each body's and each root theorem's by its
+/// [`proof_keys`] key. A new fingerprint drops both maps. A body's entry
+/// needs no eviction; the theorems' map holds the last analysis's theorems
+/// alone ([`Judgments::put_proofs`]).
+pub(crate) type Judged = (u64, HashMap<JudgmentKey, Judgment>, HashMap<u64, Proved>);
+
+/// What the memo keeps of one theorem: its refusal, and the goals at its
+/// tactics and arms. Every line in both is counted from the theorem's own.
+#[derive(Debug, Clone)]
+pub struct Proved {
+    pub refusal: Option<crate::diagnostics::Diagnostic>,
+    pub goals: Vec<crate::symbols::TacticGoals>,
+}
+
+impl Proved {
+    /// `self` with every line moved by `by`, from the theorem's line to the
+    /// file's, or back with its negation.
+    pub fn moved(mut self, by: isize) -> Proved {
+        let at = |p: &mut crate::gen::Pos| p.line = p.line.wrapping_add_signed(by);
+        for g in &mut self.goals {
+            at(&mut g.from);
+            at(&mut g.to);
+        }
+        if let Some(d) = &mut self.refusal {
+            d.line = d.line.wrapping_add_signed(by);
+        }
+        self
+    }
+}
+
+/// The key of each theorem of `program`'s root, in order. It holds the
+/// theorem's statement and tactics with each line counted from its own, the
+/// root functions it reads through them and through their bodies, the key of
+/// each earlier theorem it cites ([`cited`]), and every module hash, which
+/// covers what it reads of an import. An edit to one theorem moves its own
+/// key and those of the theorems that cite it, and no other.
+pub fn proof_keys(program: &Program) -> Vec<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut keys: Vec<u64> = Vec::with_capacity(program.theorems.len());
+    for (i, t) in program.theorems.iter().enumerate() {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        crate::ast::unplaced_under(t, t.line).hash(&mut h);
+        program.module_hashes.hash(&mut h);
+        cited(program, i).iter().for_each(|j| keys[*j].hash(&mut h));
+        let mut names = theorem_names(t);
+        let mut seen = HashSet::new();
+        while let Some(name) = names.pop() {
+            let read =
+                (program.functions.iter()).find(|f| f.module.is_none() && f.name.as_str() == name);
+            let Some(f) = read.filter(|_| seen.insert(name.clone())) else {
+                continue;
+            };
+            crate::ast::unplaced(f).hash(&mut h);
+            if let Some(b) = f.body.written() {
+                crate::ast::each_expr(b, &mut |x| {
+                    names.extend(named(x));
+                    true
+                });
+            }
+        }
+        keys.push(h.finish());
+    }
+    keys
+}
+
+/// The earlier theorems the `i`th theorem's tactics cite by name, by index.
+pub fn cited(program: &Program, i: usize) -> Vec<usize> {
+    let names = theorem_names(&program.theorems[i]);
+    (0..i)
+        .filter(|j| {
+            let linked = program.theorems[*j].name.as_str();
+            let written = program.spellings.written(linked);
+            names.iter().any(|n| n == written || n == linked)
+        })
+        .collect()
+}
+
+/// Every name `t`'s statement and tactics spell.
+fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
+    fn tactics<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) {
+        use crate::ast::Tactic;
+        for s in steps {
+            match &s.tactic {
+                Tactic::Exact(e) | Tactic::Apply(e) => out.push(e),
+                Tactic::Rw(es) | Tactic::Simp(es) => out.extend(es),
+                Tactic::Cases(e, arms) => {
+                    out.push(e);
+                    arms.iter().for_each(|a| tactics(&a.tactics, out))
+                }
+                Tactic::Induction(_, arms) => arms.iter().for_each(|a| tactics(&a.tactics, out)),
+                Tactic::Intro(_) | Tactic::Ring | Tactic::Rfl | Tactic::Omega | Tactic::Decide => {}
+            }
+        }
+    }
+    let mut exprs = vec![&t.claim];
+    tactics(&t.tactics, &mut exprs);
+    let mut out = Vec::new();
+    for e in exprs {
+        crate::ast::each_expr_in(e, &mut |x| {
+            out.extend(named(x));
+            true
+        });
+    }
+    out
+}
+
+/// The name a variable or a call spells.
+fn named(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Var { name, .. } | Expr::Call { name, .. } => Some(name.clone()),
+        _ => None,
+    }
+}
 
 /// What a host does with the program it checks, which decides what a load
 /// reads of std and what the placer builds.
@@ -289,7 +399,7 @@ impl<'a> Judgments<'a> {
         let fp = declaration_fingerprint(program);
         let mut j = locked(memo);
         if j.0 != fp {
-            *j = (fp, HashMap::new());
+            *j = (fp, HashMap::new(), HashMap::new());
         }
         // The root has no hash of its own ([`Program::module_hashes`]); its
         // bodies' keys hold an empty one.
@@ -322,7 +432,26 @@ impl<'a> Judgments<'a> {
         (j.0 == self.fp).then(|| j.1.remove(key)).flatten()
     }
 
-    /// Tallies one keyed body, served or judged.
+    /// Takes every theorem's entry out of the memo, by its key
+    /// ([`proof_keys`]). The caller puts back the entries of the program's
+    /// theorems ([`Judgments::put_proofs`]).
+    pub fn take_proofs(&self) -> HashMap<u64, Proved> {
+        let mut j = locked(self.memo);
+        match j.0 == self.fp {
+            true => std::mem::take(&mut j.2),
+            false => HashMap::new(),
+        }
+    }
+
+    /// Keeps `proofs` as the memo's theorems.
+    pub fn put_proofs(&self, proofs: HashMap<u64, Proved>) {
+        let mut j = locked(self.memo);
+        if j.0 == self.fp {
+            j.2 = proofs;
+        }
+    }
+
+    /// Tallies one keyed body or theorem, served or judged.
     pub fn tally(&self, served: bool) {
         TALLY.with(|t| {
             let (judged, reused) = t.get();

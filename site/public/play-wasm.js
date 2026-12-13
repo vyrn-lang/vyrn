@@ -156,14 +156,15 @@ function runGenerator(wasm, { module: bytes, argv, atoms }) {
       new Uint8Array(memory.buffer).set(stash, dest);
     },
   };
-  const cstr = (p) => {
-    const mem = new Uint8Array(memory.buffer);
-    const end = mem.indexOf(0, p);
-    return mem.slice(p, end < 0 ? mem.length : end);
+  // A String is the address of an `Array<UInt8>` block: a u64 length, a u64
+  // capacity, then the bytes.
+  const guestString = (p) => {
+    const len = Number(view().getBigUint64(p, true));
+    return new Uint8Array(memory.buffer).slice(p + 16, p + 16 + len);
   };
   for (const [name, strings] of Object.entries(CODE_IMPORTS)) {
     gen[name] = (...args) => {
-      const sent = args.map((a, i) => (strings.includes(i) && a !== 0 ? cstr(a >>> 0) : a));
+      const sent = args.map((a, i) => (strings.includes(i) && a !== 0 ? guestString(a >>> 0) : a));
       const { value, text } = codeCall(wasm, name, sent);
       if (name === "render" || name === "read") stash = text;
       return value;

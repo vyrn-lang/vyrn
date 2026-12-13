@@ -478,7 +478,7 @@ fn growable() -> &'static Type {
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
-        Type::App(Head::Intrinsic(k), _) => k.is_container(),
+        Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
         // A refinement type is its own type: dispatch is static, by the
@@ -709,7 +709,11 @@ fn check_accum_inner(
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
             continue;
         };
-        let decl = (types.values()).find(|(_, d)| program.spellings.written(&d.name) == ty);
+        // Two modules may each declare a type written `ty`: the function's own
+        // module's wins, then the first declared, never the hash map's order.
+        let decl = (types.values())
+            .filter(|(_, d)| program.spellings.written(&d.name) == ty)
+            .min_by_key(|(id, d)| (d.module != f.module, id.index));
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
         let home = match decl {
             Some((_, d)) => d.module.as_ref().map(Name::to_string),
@@ -742,7 +746,7 @@ fn check_accum_inner(
                 .in_file(f.module.clone()),
         );
     }
-    let all_bounds: HashMap<&str, &HashMap<String, Vec<String>>> = program
+    let all_bounds: HashMap<&str, &crate::ast::Bounds> = program
         .functions
         .iter()
         .map(|f| (f.name.as_str(), &f.type_bounds))
@@ -1908,7 +1912,7 @@ struct Cx<'a> {
     contracts: &'a HashMap<String, ContractDecl>,
     variants: &'a HashMap<String, VariantInfo>,
     /// Function name to (type parameter to bounds).
-    all_bounds: &'a HashMap<&'a str, &'a HashMap<String, Vec<String>>>,
+    all_bounds: &'a HashMap<&'a str, &'a crate::ast::Bounds>,
     /// Method name to (protocol, signature).
     protocol_methods: &'a ProtocolMethods<'a>,
     /// The declared protocols, the prelude's included.
@@ -2081,7 +2085,7 @@ struct Frame {
     /// share a position.
     in_root: bool,
     /// The function's type parameters and their bounds.
-    bounds: HashMap<String, Vec<String>>,
+    bounds: crate::ast::Bounds,
     /// The function's name.
     name: Name,
     /// Its type parameters no call fixes ([`Function::unfixed`]): the
@@ -2189,7 +2193,7 @@ struct DeclaredCall<'a> {
     ret: &'a Type,
     type_params: Option<&'a Vec<TypeParam>>,
     caps: Option<&'a Vec<Capability>>,
-    bounds: Option<&'a HashMap<String, Vec<String>>>,
+    bounds: Option<&'a crate::ast::Bounds>,
     /// The already typed receiver of a dispatched call. It is solved, not
     /// coerced, because the impl was selected by it.
     recv: Option<&'a Type>,
@@ -2555,6 +2559,25 @@ impl<'a> Checker<'a> {
         (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
     }
 
+    /// The impl member that answers the row `name` for a receiver of type
+    /// `t` whose type declares an impl of the row's role
+    /// ([`crate::prelude::row_role`]): `x.copy()` calls the type's `impl
+    /// Copy`. `None` where the type declares none.
+    fn is_protocol(&self, name: &str) -> bool {
+        (self.protocols.iter().any(|d| d.name == name))
+            || crate::prelude::protocol_named(self.protocols, name).is_some()
+    }
+
+    fn declared_role(&self, name: &str, t: &Type) -> Option<String> {
+        let role = crate::prelude::row_role(name)?;
+        if crate::types::built_in_key(t).is_some() || !self.impls.any_of(role.name()) {
+            return None;
+        }
+        let key = crate::types::type_key(t)?;
+        (self.implements(role.name(), &key))
+            .then(|| crate::types::impl_method_name(role.name(), &key, role.member(0)))
+    }
+
     /// Refuses a structural copy of `t`: a type with a release inside (a field
     /// copy would run it twice) and a self-referring type, whose copy never
     /// bottoms out (the backends overflowed the stack).
@@ -2581,7 +2604,7 @@ impl<'a> Checker<'a> {
     ) -> Option<Type> {
         if let Some(k) = crate::types::type_key(ty) {
             if self.implements(Role::Owned.name(), &k) {
-                return Some(Type::Named(k.into_owned()));
+                return Some(ty.clone());
             }
         }
         // Only a declaration head can close a cycle. Key it by its full shape:
@@ -2619,19 +2642,6 @@ impl<'a> Checker<'a> {
 
     fn reaches(&self, ty: &Type, at: &dyn Fn(&Type) -> Reach) -> bool {
         crate::types::reaches(ty, self, at)
-    }
-
-    /// Whether `ty` contains a `Stream<T>` anywhere, through named types and
-    /// type arguments.
-    fn contains_stream(&self, ty: &Type) -> bool {
-        self.reaches(ty, &|t| match t {
-            Type::App(Head::Intrinsic(Intrinsic::Stream), _) => Reach::Yes,
-            // A `fn` type stores no stream: its parameters and return are
-            // legal stream positions (`std/http`'s `Feed`).
-            Type::Fn(_, _) => Reach::No,
-            // A `lazy T` stores a T.
-            _ => Reach::Parts,
-        })
     }
 
     /// Refuses a `fork` of `name` that answers `ret` where no task can start: through a
@@ -2773,7 +2783,11 @@ impl<'a> Checker<'a> {
             let Some(tys) = args.iter().map(named).collect::<Option<Vec<_>>>() else {
                 continue;
             };
-            let want = self.declared(name).and_then(|g| {
+            // A receiver whose type implements the row's role calls its impl.
+            let role = (tys.first().cloned().flatten())
+                .and_then(|t| self.declared_role(name, &t))
+                .and_then(|callee| self.declared(&callee));
+            let want = role.or_else(|| self.declared(name)).and_then(|g| {
                 let mut solved = HashMap::new();
                 for (p, t) in g.params.iter().zip(&tys) {
                     if let Some(t) = t {
@@ -2898,15 +2912,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Refuses a `Stream` in a record field or enum payload, which
-    /// [`Self::ensure_type_exists`] sees at root position.
-    fn ensure_no_stream(&self, ty: &Type, line: usize, where_: &str) -> Result<(), Diagnostic> {
-        if self.contains_stream(ty) {
-            return Err(cerr!(line, StreamStored, ty, where_));
-        }
-        Ok(())
-    }
-
     /// Whether `ty` names `Code`, `Name` or a prelude record that holds one,
     /// directly or through another prelude record. `fuel` is the prelude's
     /// type count: a longer descent repeats a record.
@@ -2923,11 +2928,6 @@ impl<'a> Checker<'a> {
     }
 
     fn ensure_type_exists(&self, ty: &Type, line: usize) -> Result<(), Diagnostic> {
-        // A stream's lifetime is a scope: legal only at the root of
-        // a binding, parameter or return type, where movecheck can see it.
-        if crate::types::resolved(ty, self).stream_of().is_none() && self.contains_stream(ty) {
-            return Err(cerr!(line, TypeHoldsStream, ty));
-        }
         match ty {
             // `Code` and `Token` are builtin and generation-only, so no backend
             // sees them. A user declaration of the name wins.
@@ -3165,7 +3165,7 @@ impl<'a> Checker<'a> {
     fn check_ctor_bounds(
         &self,
         tps: &[TypeParam],
-        bounds: &HashMap<String, Vec<String>>,
+        bounds: &crate::ast::Bounds,
         line: usize,
     ) -> Result<(), Diagnostic> {
         let bare = |tp: &&TypeParam| !bounds.contains_key(&tp.name);
@@ -3429,8 +3429,26 @@ impl<'a> Checker<'a> {
         // uses are clauses of the sites that name it (`ctor::erase_values`).
         if crate::ctor::valued(t) {
             self.ensure_type_exists(&t.base, t.line)?;
-            let binds = crate::types::predicate_binds(t).into_iter();
-            return self.check_predicate(t, "refinement", binds.map(|(n, ty, _)| (n, ty)));
+            // A value parameter whose kind is a protocol, `m: Contains`, is a
+            // value of a type parameter it bounds.
+            let protocol = |tp: &TypeParam| match &tp.kind {
+                Kind::Value(Type::Named(p)) if self.is_protocol(p) => {
+                    Some((tp.name.clone(), vec![p.clone()]))
+                }
+                _ => None,
+            };
+            let bounded: crate::ast::Bounds = t.type_params.iter().filter_map(protocol).collect();
+            let binds =
+                crate::types::predicate_binds(t)
+                    .into_iter()
+                    .map(|(n, ty, _)| match bounded.contains_key(&n) {
+                        true => (n.clone(), Type::Param(n)),
+                        false => (n, ty),
+                    });
+            let outer = std::mem::replace(&mut self.frame.borrow_mut().bounds, bounded.clone());
+            let r = self.check_predicate(t, "refinement", binds);
+            self.frame.borrow_mut().bounds = outer;
+            return r;
         }
         // A record's `where` clause names its fields: a cross-field invariant
         // checked at construction.
@@ -3445,7 +3463,6 @@ impl<'a> Checker<'a> {
                         record = t.name
                     ));
                 }
-                self.ensure_no_stream(&f.ty, t.line, "a record field")?;
                 // A prelude record (line 0) may hold a generation-only type,
                 // `TypeArgNode.code` or `TypeInfo.annotations`: only generation
                 // makes or reads one.
@@ -3471,7 +3488,6 @@ impl<'a> Checker<'a> {
             }
             for v in vs {
                 for p in &v.payload {
-                    self.ensure_no_stream(p, t.line, "an enum payload")?;
                     self.ensure_type_exists(p, t.line)?;
                 }
             }
@@ -6910,23 +6926,16 @@ impl<'a> Checker<'a> {
             }
             // A declared `impl Copy` answers first and overrides every refusal
             // below.
-            if let Some(key) = crate::types::type_key(&t) {
-                if self.implements(Role::Copy.name(), &key) {
-                    let mangled = crate::types::impl_method_name(
-                        Role::Copy.name(),
-                        &key,
-                        Role::Copy.member(0),
-                    );
-                    return self.call_declared(
-                        &mangled,
-                        (args, false),
-                        &[],
-                        line,
-                        scope,
-                        expected,
-                        fn_ret,
-                    );
-                }
+            if let Some(callee) = self.declared_role(name, &t) {
+                return self.call_declared(
+                    &callee,
+                    (args, false),
+                    &[],
+                    line,
+                    scope,
+                    expected,
+                    fn_ret,
+                );
             }
             self.structural_copy(&t, line)?;
             return Ok(t);
@@ -6941,6 +6950,25 @@ impl<'a> Checker<'a> {
         if name == "@has" || name == "@remove" {
             let op = &name[1..];
             let mt = self.expr(&args[0], scope, None, fn_ret)?;
+            if let Some(callee) = self.declared_role(name, &mt) {
+                return self.call_declared(
+                    &callee,
+                    (args, false),
+                    &[],
+                    line,
+                    scope,
+                    expected,
+                    fn_ret,
+                );
+            }
+            // A parameter bounded by the row's role answers it per instance.
+            let role = crate::prelude::row_role(name).map(|r| r.name());
+            if let (Type::Param(p), Some(role)) = (self.base(&mt), role) {
+                if self.param_has_bound(&p, role) {
+                    self.expr(&args[1], scope, None, fn_ret)?;
+                    return Ok(Type::Bool);
+                }
+            }
             let key_ty = match self.base(&mt) {
                 ref map_ty if let Some((k, _)) = map_ty.map_of() => k.clone(),
                 Type::Err => return Ok(Type::Err),
@@ -8875,11 +8903,20 @@ fn check_comptime_purity<'a>(
             }
             let Fenced { impure, calls } = &facts[cur];
             if let Some(reason) = impure.clone() {
-                let spelled = path.iter().map(|n| program.spellings.written(n));
+                // Each hop is named as a declaration is (`Q.describe`).
+                let chain = |tick: &str| {
+                    let sep = |i| match i {
+                        0 => tick.to_string(),
+                        _ => format!("{tick} -> {tick}"),
+                    };
+                    let hops = path.iter().enumerate();
+                    let parts =
+                        hops.flat_map(|(i, n)| [Hole::Text(sep(i)), Hole::Decl(n.to_string())]);
+                    Hole::Parts(parts.chain([Hole::Text(tick.to_string())]).collect())
+                };
                 let msg = match pred {
                     Some(t) => {
-                        let chain = spelled.map(|n| format!("`{n}`")).collect::<Vec<_>>();
-                        let (name, chain) = (DeclName(&t.name), chain.join(" -> "));
+                        let (name, chain) = (DeclName(&t.name), chain("`"));
                         cerr!(t.line, PredicateImpure, name, chain, reason)
                             .in_file(t.module.clone())
                     }
@@ -8888,8 +8925,7 @@ fn check_comptime_purity<'a>(
                         on_name(msg, g.col).in_file(g.module.clone())
                     }
                     None => {
-                        let chain = spelled.collect::<Vec<_>>().join(" -> ");
-                        let (name, cur) = (DeclName(&g.name), DeclName(cur));
+                        let (name, cur, chain) = (DeclName(&g.name), DeclName(cur), chain(""));
                         let msg = cerr!(g.line, GenImpureVia, name, cur, chain, reason);
                         on_name(msg, g.col).in_file(g.module.clone())
                     }
