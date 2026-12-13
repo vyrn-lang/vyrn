@@ -6101,7 +6101,6 @@ fn run_cmd(call: &Call) -> Outcome {
     let source = read_source(&path)?;
     let (program, world) = p.checked(&path, &source)?;
     let load = clock.elapsed();
-    failed(vyrn_codegen::check_instantiations(&world))?;
     let profile = call
         .flags
         .profile
