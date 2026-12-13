@@ -3435,7 +3435,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => None,
             };
-            let bounded: HashMap<_, _> = t.type_params.iter().filter_map(protocol).collect();
+            let bounded: crate::ast::Bounds = t.type_params.iter().filter_map(protocol).collect();
             let binds =
                 crate::types::predicate_binds(t)
                     .into_iter()
