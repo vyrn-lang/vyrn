@@ -1,0 +1,18 @@
+// A let key of a declared container takes the type its impl fixes as Key.
+type Key<m: Contains> = m.Key where m.has(value)
+
+type Shelf = { slots: Array<Int64> }
+
+impl Contains for Shelf {
+    type Key = Int64
+    fn has(self, k: Int64) -> Bool {
+        return k >= 0 && k < self.slots.length
+    }
+}
+
+fn main() -> Int64 {
+    let shelf = Shelf { slots: [4, 5] }
+    let name = "x"
+    let at: Key<shelf> = name
+    return 0
+}

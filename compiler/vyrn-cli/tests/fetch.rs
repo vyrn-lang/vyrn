@@ -13,6 +13,11 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use vyrn_cli::wasmrun::{run, Outcome, Run, Wake};
 
+/// A `/slow` delay no host reaches before its `timeout` cancels the request and it leaves.
+/// Under machine load a native host once took more than 3 s, so the server answered and saw
+/// no abort.
+const LEAVES: Duration = Duration::from_secs(60);
+
 /// The server the program fetches from: its port, the requests it took, and a message per
 /// `/slow` request whose client left before the answer.
 struct Upstream {
@@ -21,7 +26,8 @@ struct Upstream {
     aborted: mpsc::Receiver<()>,
 }
 
-fn upstream() -> Upstream {
+/// The server, answering `/slow` after `slow`.
+fn upstream(slow: Duration) -> Upstream {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
     let port = listener.local_addr().expect("the bound port").port();
     let hits = Arc::new(AtomicUsize::new(0));
@@ -32,7 +38,7 @@ fn upstream() -> Upstream {
         for s in listener.incoming().flatten() {
             counted.fetch_add(1, Ordering::SeqCst);
             let tx = Arc::clone(&tx);
-            std::thread::spawn(move || answer(s, &tx));
+            std::thread::spawn(move || answer(s, slow, &tx));
         }
     });
     Upstream {
@@ -42,9 +48,9 @@ fn upstream() -> Upstream {
     }
 }
 
-/// Answers one request by its target. `/slow` answers after three seconds, unless its client
+/// Answers one request by its target. `/slow` answers after `slow`, unless its client
 /// leaves first, which it reports on `aborted`.
-fn answer(s: TcpStream, aborted: &Mutex<mpsc::Sender<()>>) {
+fn answer(s: TcpStream, slow: Duration, aborted: &Mutex<mpsc::Sender<()>>) {
     let mut r = BufReader::new(s.try_clone().expect("clone the stream"));
     let mut line = String::new();
     if r.read_line(&mut line).is_err() {
@@ -95,7 +101,7 @@ fn answer(s: TcpStream, aborted: &Mutex<mpsc::Sender<()>>) {
             b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xff".to_vec()
         }
         "/slow" => {
-            let _ = r.get_ref().set_read_timeout(Some(Duration::from_secs(3)));
+            let _ = r.get_ref().set_read_timeout(Some(slow));
             let mut b = [0u8; 1];
             match r.read(&mut b) {
                 Ok(0) => {
@@ -178,7 +184,7 @@ fn aborted(up: &Upstream, host: &str) {
 #[test]
 fn a_round_trip_prints_the_same_bytes_on_every_host() {
     let _deadline = deadline("a_round_trip_prints_the_same_bytes_on_every_host", 240);
-    let up = upstream();
+    let up = upstream(LEAVES);
     let dir = scratch("fetch");
     let src = program(&dir, &up);
     let engine = vyrn()
@@ -277,7 +283,7 @@ fn a_replay_of_the_recorded_replies_prints_the_same_bytes() {
         "a_replay_of_the_recorded_replies_prints_the_same_bytes",
         120,
     );
-    let up = upstream();
+    let up = upstream(LEAVES);
     let dir = scratch("fetch-replay");
     let bytes = audited(&dir, &up);
     let first = run(&bytes, quiet(false, None)).expect("the module runs");
@@ -312,7 +318,7 @@ fn a_replay_of_the_recorded_replies_prints_the_same_bytes() {
 #[test]
 fn a_request_takes_no_time_on_the_virtual_clock() {
     let _deadline = deadline("a_request_takes_no_time_on_the_virtual_clock", 60);
-    let up = upstream();
+    let up = upstream(Duration::from_secs(3));
     let dir = scratch("fetch-virtual");
     let bytes = audited(&dir, &up);
     let out = run(&bytes, quiet(true, None)).expect("the module runs");

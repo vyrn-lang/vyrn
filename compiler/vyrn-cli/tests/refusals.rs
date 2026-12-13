@@ -1069,13 +1069,13 @@ fn census() -> Vec<Row> {
         row(
             "r201_a_map_key_used_after_remove.vyrn",
             "a remove drops what `has` said of the map",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "this call drops `rows.has(value)`, which the call to `keyOf` on line 14 needs",
             Kernel::Its,
         ),
         row(
             "r202_a_map_key_parameter_after_remove.vyrn",
             "a remove through a modify parameter drops its keys",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "this call drops `rows.has(value)`, which the call to `keyOf` on line 10 needs",
             Kernel::Its,
         ),
         row(
@@ -1112,6 +1112,24 @@ fn census() -> Vec<Row> {
             "r218_a_try_whose_unit_failure_the_result_cannot_carry.vyrn",
             "`?` hands a `Unit` failure only to a result that fails with nothing",
             "`?` propagates a failure of `Unit`, which has no value to hand on, but the function returns Result<Int64, Unit>, whose failure carries one",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r241_a_protocol_kind_takes_a_type_that_implements_it.vyrn",
+            "a protocol kind takes a value of a type that implements it",
+            "argument 1 of `Key` is a value of `Box`, and the parameter is a value of `Contains`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r242_a_key_of_a_declared_container_without_has.vyrn",
+            "a key of a declared container needs its has",
+            "the call to `slot` needs `shelf.has(value)`, and nothing shows it holds here",
+            Kernel::Its,
+        ),
+        row(
+            "r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn",
+            "a let key takes the key type its container's impl fixes",
+            "the value type's rule takes a value of Int64 here, and this value is String",
             Kernel::Elsewhere,
         ),
     ]
@@ -3129,6 +3147,61 @@ fn a_generator_import_of_an_export_to_gen_fn_is_refused() {
         err,
         "other.vyrn:2:0: `mk` is exported from `./lib` only to `./friend`\n"
     );
+}
+
+/// What `vyrn check main.vyrn` says in a directory of `files`: success, and
+/// standard error.
+fn check_modules(tag: &str, files: &[(&str, &str)]) -> (bool, String) {
+    let dir = common::scratch(tag);
+    for (name, src) in files {
+        std::fs::write(dir.join(name), src).expect("write a module");
+    }
+    let out = vyrn()
+        .current_dir(&*dir)
+        .args(["check", "main.vyrn"])
+        .output()
+        .expect("vyrn check");
+    let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    (out.status.success(), err)
+}
+
+/// Each run hashes apart, so three runs catch a walk in hash order.
+#[test]
+fn unimported_bounds_are_refused_in_the_order_they_are_written() {
+    let lib = "export protocol Alpha { fn a(self) -> Int64 }\n\
+               export protocol Beta { fn b(self) -> Int64 }\n\
+               export protocol Gamma { fn c(self) -> Int64 }\n\
+               export protocol Delta { fn d(self) -> Int64 }\n";
+    let main = "import { Alpha } from \"./lib\"\n\
+                fn f<A: Beta, B: Gamma, C: Delta, D: Alpha>(a: A, b: B, c: C, d: D) -> Int64 { return 0 }\n\
+                fn main() -> Int64 { return 0 }\n";
+    let said = |p: &str| {
+        format!(
+            "main.vyrn:2:0: protocol `{p}` is defined in `./lib` but not imported here: \
+             add it to an `import {{ .. }} from` list\n"
+        )
+    };
+    let want = [said("Beta"), said("Gamma"), said("Delta")].concat();
+    for _ in 0..3 {
+        let files = [("lib.vyrn", lib), ("main.vyrn", main)];
+        assert_eq!(check_modules("bound-order", &files), (false, want.clone()));
+    }
+}
+
+/// A type's own functions live in its module even where another module
+/// declares a type of the same name.
+#[test]
+fn an_impl_beside_its_type_is_accepted_when_another_module_shares_the_name() {
+    let lib = "export type Cfg = { n: Int64 }\n\
+               impl Cfg {\n    fn make() -> Cfg {\n        return Cfg { n: 2 }\n    }\n}\n\
+               export fn open() -> Int64 { return Cfg.make().n }\n";
+    let main = "import { open } from \"./lib\"\n\
+                type Cfg = { m: Int64 }\n\
+                fn main() -> Int64 { return open() + Cfg { m: 1 }.m }\n";
+    for _ in 0..3 {
+        let files = [("lib.vyrn", lib), ("main.vyrn", main)];
+        assert_eq!(check_modules("type-home", &files), (true, String::new()));
+    }
 }
 
 /// What `vyrn check` says of `src`, saved as `file` beside a `lib.vyrn` whose

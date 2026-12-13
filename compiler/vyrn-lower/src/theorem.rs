@@ -15,13 +15,15 @@
 //! A literal `n` at type `T` is `T.ofNat n`, and an order operator on `T`
 //! is the export's relation `T.lt` or `T.le` ([`order`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::movecheck;
 use vyrn_frontend::prelude::Role;
+use vyrn_frontend::symbols::{After, ShownGoal, TacticGoals};
 use vyrn_logic::{image, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
-use vyrn_prove::Metas;
+use vyrn_prove::{Metas, Open, Seen};
 
 /// std/logic's export, as the image of it the kernel checked: the
 /// inductives, definitions and theorems the tactics read. Loaded only for a
@@ -29,32 +31,129 @@ use vyrn_prove::Metas;
 static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
-/// theorem's name.
-pub fn check(program: &Program) -> Vec<Diagnostic> {
+/// theorem's name, and where `traced`, the goals at each tactic and arm.
+///
+/// The editor's judgment memo serves a traced theorem whose key it holds
+/// ([`movecheck::proof_keys`]), unless a theorem it does not hold cites it:
+/// the citing proof reads the cited theorem's declaration in the logic.
+pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoals>) {
     if program.theorems.is_empty() {
-        return Vec::new();
+        return Default::default();
     }
     let _p = vyrn_frontend::prof::phase("theorems");
-    let env = image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote");
-    let mut e = Elab {
-        program,
-        env,
-        fns: HashMap::new(),
-        types: HashMap::new(),
-        lctx: Vec::new(),
-        fresh: 0,
-        open: Vec::new(),
-    };
-    (program.theorems.iter())
-        .filter_map(|t| {
-            let why = match e.theorem(t).err()? {
-                Fail::Elab(why) => why,
-                Fail::Open(u) => e.unsolved(u),
-            };
-            let rule = vyrn_frontend::rule!(TheoremUnproved, name = t.name, why);
-            Some(Diagnostic::refusal(t.line, t.col, "check", rule).at(t.col, t.col + t.name.len()))
-        })
-        .collect()
+    let memo = traced
+        .then(|| movecheck::Judgments::open(program))
+        .flatten();
+    let keys = memo.as_ref().map(|_| movecheck::proof_keys(program));
+    let mut held = memo.as_ref().map(|m| m.take_proofs()).unwrap_or_default();
+    let mut served: Vec<Option<movecheck::Proved>> = (0..program.theorems.len())
+        .map(|i| held.remove(keys.as_ref()?.get(i)?))
+        .collect();
+    for i in (0..served.len()).rev().filter(|_| memo.is_some()) {
+        if served[i].is_none() {
+            for j in movecheck::cited(program, i) {
+                served[j] = None;
+            }
+        }
+    }
+    let mut e = None;
+    let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
+    for (i, t) in program.theorems.iter().enumerate() {
+        let by = t.line as isize;
+        let was_served = served[i].is_some();
+        let proved = match served[i].take() {
+            Some(p) => p.moved(by),
+            None => {
+                let e = e.get_or_insert_with(|| Elab::new(program));
+                let mut goals = Vec::new();
+                let refusal = e.judge(t, traced, &mut goals);
+                movecheck::Proved { refusal, goals }
+            }
+        };
+        if let (Some(m), Some(ks)) = (&memo, &keys) {
+            m.tally(was_served);
+            kept.insert(ks[i], proved.clone().moved(-by));
+        }
+        diags.extend(proved.refusal);
+        goals.extend(proved.goals);
+    }
+    if let Some(m) = memo {
+        m.put_proofs(kept);
+    }
+    (diags, goals)
+}
+
+/// The axioms the theorem `t` of `program` rests on, sorted, as Lean's
+/// `#print axioms`: each axiom a declaration reaches from its statement and
+/// proof, through the types and values of what they name.
+///
+/// # Errors
+///
+/// The refusal of `t` where its tactics do not prove it.
+pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagnostic> {
+    let mut e = Elab::new(program);
+    // The theorems before `t` are those it may cite.
+    for before in &program.theorems {
+        let refused = e.judge(before, false, &mut Vec::new());
+        if std::ptr::eq(before, t) {
+            refused.map_or(Ok(()), Err)?;
+            break;
+        }
+    }
+    let root = e.env.store.name(t.name.as_str());
+    let st = &e.env.store;
+    let (mut named, mut walked) = (HashSet::new(), HashSet::new());
+    let mut todo = vec![root];
+    let mut out = BTreeSet::new();
+    while let Some(n) = todo.pop() {
+        let Some(c) = e.env.get(n).filter(|_| named.insert(n)) else {
+            continue;
+        };
+        let mut terms = vec![c.ty];
+        match &c.kind {
+            Kind::Axiom => {
+                out.insert(st.show_name(n));
+            }
+            Kind::Def { value, .. } | Kind::Theorem { value } | Kind::Opaque { value } => {
+                terms.push(*value)
+            }
+            Kind::Inductive { ctors, .. } => todo.extend(ctors.iter()),
+            _ => {}
+        }
+        while let Some(x) = terms.pop() {
+            if !walked.insert(x) {
+                continue;
+            }
+            match st.node(x) {
+                vyrn_logic::Expr::Const(k, _) => todo.push(k),
+                vyrn_logic::Expr::App(a, b)
+                | vyrn_logic::Expr::Lam(a, b)
+                | vyrn_logic::Expr::Pi(a, b) => terms.extend([a, b]),
+                vyrn_logic::Expr::Let(a, b, v) => terms.extend([a, b, v]),
+                vyrn_logic::Expr::Proj(_, _, a) => terms.push(a),
+                _ => {}
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Each step of `steps`, under the case `case`, in the preorder
+/// [`vyrn_prove::Seen`] counts from 1, with its case: the script's 0th tactic
+/// introduces the parameters, and no step spells it.
+fn preorder<'t>(
+    steps: &'t [ast::TacticAt],
+    case: &str,
+    out: &mut Vec<(&'t ast::TacticAt, String)>,
+) {
+    for s in steps {
+        out.push((s, case.to_string()));
+        if let ast::Tactic::Induction(_, arms) | ast::Tactic::Cases(_, arms) = &s.tactic {
+            for a in arms {
+                preorder(&a.tactics, &format!("{case}.{}", a.ctor), out);
+            }
+        }
+    }
 }
 
 type Res<T> = Result<T, String>;
@@ -164,6 +263,41 @@ struct Rec {
 }
 
 impl<'a> Elab<'a> {
+    /// An elaboration of `program`'s theorems over std/logic's export.
+    fn new(program: &'a Program) -> Elab<'a> {
+        Elab {
+            program,
+            env: image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote"),
+            fns: HashMap::new(),
+            types: HashMap::new(),
+            lctx: Vec::new(),
+            fresh: 0,
+            open: Vec::new(),
+        }
+    }
+
+    /// Proves `t` and adds it to the logic, or answers its refusal at its
+    /// name. Where `traced`, appends the goals at its tactics and arms to
+    /// `goals`.
+    fn judge(
+        &mut self,
+        t: &ast::Theorem,
+        traced: bool,
+        goals: &mut Vec<TacticGoals>,
+    ) -> Option<Diagnostic> {
+        let mut seen = Vec::new();
+        let proved = self.theorem(t, traced.then_some(&mut seen));
+        if traced {
+            goals.extend(self.goals(t, &seen));
+        }
+        let why = match proved.err()? {
+            Fail::Elab(why) => why,
+            Fail::Open(u) => self.unsolved(u),
+        };
+        let rule = vyrn_frontend::rule!(TheoremUnproved, name = t.name, why);
+        Some(Diagnostic::refusal(t.line, t.col, "check", rule).at(t.col, t.col + t.name.len()))
+    }
+
     fn s(&mut self) -> Session<'_> {
         self.env.session_in(&self.lctx)
     }
@@ -197,7 +331,51 @@ impl<'a> Elab<'a> {
         (levels, xs)
     }
 
-    fn theorem(&mut self, t: &ast::Theorem) -> Result<(), Fail> {
+    /// What `seen` saw of `t`, placed at its steps and printed.
+    fn goals(&self, t: &ast::Theorem, seen: &[Seen]) -> Vec<TacticGoals> {
+        let mut steps = Vec::new();
+        preorder(
+            &t.tactics,
+            self.program.spellings.written(t.name.as_str()),
+            &mut steps,
+        );
+        let shown = |gs: &[Open]| gs.iter().map(|g| self.shown(g)).collect::<Vec<_>>();
+        (seen.iter())
+            .filter_map(|s| match s {
+                Seen::Step { at: 0, .. } => None,
+                Seen::Step { at, before, after } => {
+                    let (step, case) = &steps[at - 1];
+                    Some(TacticGoals {
+                        case: case.clone(),
+                        from: step.from,
+                        to: step.to,
+                        before: shown(before),
+                        after: after
+                            .as_deref()
+                            .map_or(After::Fails, |a| After::Goals(shown(a))),
+                    })
+                }
+                Seen::Arm { at, arm, goal } => {
+                    let (step, case) = &steps[at - 1];
+                    let (ast::Tactic::Induction(_, arms) | ast::Tactic::Cases(_, arms)) =
+                        &step.tactic
+                    else {
+                        unreachable!("an arm's split is an induction or cases")
+                    };
+                    let a = &arms[*arm];
+                    Some(TacticGoals {
+                        case: format!("{case}.{}", a.ctor),
+                        from: a.from,
+                        to: a.to,
+                        before: vec![self.shown(goal)],
+                        after: After::Arm,
+                    })
+                }
+            })
+            .collect()
+    }
+
+    fn theorem(&mut self, t: &ast::Theorem, trace: Option<&mut Vec<Seen>>) -> Result<(), Fail> {
         let mut scope = Scope::default();
         let (levels, mut xs) = self.open_types(&t.type_params, &mut scope);
         for p in &t.params {
@@ -211,10 +389,10 @@ impl<'a> Elab<'a> {
         let names = (t.type_params.iter().map(|tp| tp.name.clone()))
             .chain(t.params.iter().map(|p| p.name.as_str().to_string()));
         let mut script = vec![vyrn_prove::Tactic::Intro(names.collect())];
-        for tac in &t.tactics {
-            script.push(self.tactic(tac, &scope)?);
+        for step in &t.tactics {
+            script.push(self.tactic(&step.tactic, &scope)?);
         }
-        let value = vyrn_prove::prove(&mut self.env, ty, &script).map_err(Fail::Open)?;
+        let value = vyrn_prove::prove(&mut self.env, ty, &script, trace).map_err(Fail::Open)?;
         let name = self.env.store.name(t.name.as_str());
         let decl = Decl::Theorem {
             name,
@@ -226,19 +404,23 @@ impl<'a> Elab<'a> {
             .map_err(|e| Fail::Elab(format!("the logic kernel refuses the proof: {e:?}")))
     }
 
-    /// `u` in Vyrn: the reason, then each hypothesis and the target.
+    /// `u` in Vyrn: the reason, then its goal.
     fn unsolved(&self, u: vyrn_prove::Unsolved) -> String {
-        let Some(g) = u.goal else {
-            return u.reason;
-        };
+        match u.goal {
+            Some(g) => format!("{}, at the goal `{}`", u.reason, self.shown(&g)),
+            None => u.reason,
+        }
+    }
+
+    /// `g` in Vyrn: each hypothesis and the target, each local by its name.
+    fn shown(&self, g: &Open) -> ShownGoal {
         let names: Vec<(ExprId, String)> = g.hyps.iter().map(|(n, x, _)| (*x, n.clone())).collect();
-        let hyps: Vec<String> = (g.hyps.iter())
-            .map(|(n, _, ty)| format!("{n}: {}", self.spelled(*ty, &names)))
-            .collect();
-        let target = format!("|- {}", self.spelled(g.target, &names));
-        let shown = [hyps.join(", "), target].join(" ");
-        let shown = shown.trim_start();
-        format!("{}, at the goal `{shown}`", u.reason)
+        ShownGoal {
+            hyps: (g.hyps.iter())
+                .map(|(n, _, ty)| format!("{n}: {}", self.spelled(*ty, &names)))
+                .collect(),
+            target: self.spelled(g.target, &names),
+        }
     }
 
     fn spelled(&self, e: ExprId, names: &[(ExprId, String)]) -> String {
@@ -405,7 +587,7 @@ impl<'a> Elab<'a> {
                     tactics: a
                         .tactics
                         .iter()
-                        .map(|t| self.tactic(t, scope))
+                        .map(|s| self.tactic(&s.tactic, scope))
                         .collect::<Res<_>>()?,
                 })
             })

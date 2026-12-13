@@ -10,8 +10,8 @@ use crate::diagnostics::Diagnostic;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A 1-based line and column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A 1-based line and column, ordered as the source is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {
     pub line: usize,
     pub col: usize,

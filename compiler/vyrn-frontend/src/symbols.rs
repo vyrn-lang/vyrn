@@ -160,6 +160,9 @@ pub struct Analysis {
     /// The proof of each check removed in this document, by line, read from
     /// [`Judged::proofs`]: empty unless the [`Judge`] traces proofs.
     pub proofs: Vec<(usize, String)>,
+    /// The goals at each tactic and `case` arm of the root's theorems, read
+    /// from [`Judged::goals`].
+    pub goals: Vec<TacticGoals>,
     /// The functions that wait, read from [`Judged::waits`]; a function's hover says so.
     pub waits: Vec<String>,
     /// The root's island literals, read from [`Judged::islands`]: the editor
@@ -171,6 +174,49 @@ pub struct Analysis {
     /// How hover, completion and type hints spell a declaration the loader
     /// renamed apart. Empty for a document no load linked.
     pub spellings: std::sync::Arc<Spellings>,
+}
+
+/// One goal of a proof in Vyrn: each hypothesis as `name: Type`, in the
+/// order introduced, then the target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownGoal {
+    pub hyps: Vec<String>,
+    pub target: String,
+}
+
+impl std::fmt::Display for ShownGoal {
+    /// `h: T, k: U |- target`, the form a refusal quotes.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.hyps.is_empty() {
+            true => write!(f, "|- {}", self.target),
+            false => write!(f, "{} |- {}", self.hyps.join(", "), self.target),
+        }
+    }
+}
+
+/// What a theorem's proof saw at one tactic or `case` arm, written from
+/// `from` to `to` ([`crate::ast::TacticAt`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TacticGoals {
+    /// The goal's name, as Lean tags a case: the theorem's written name, then
+    /// the constructor of each arm that holds it, as `oddSumSquare.Succ`.
+    pub case: String,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
+    /// The goals the tactic acts on, its own first; an arm's one goal.
+    pub before: Vec<ShownGoal>,
+    pub after: After,
+}
+
+/// What follows a tactic or an arm ([`TacticGoals`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum After {
+    /// The goals the tactic leaves, its own replaced by those it opens.
+    Goals(Vec<ShownGoal>),
+    /// The tactic fails on its goal.
+    Fails,
+    /// An arm, which no tactic follows.
+    Arm,
 }
 
 /// One binding's memory answer, positioned for the editor: a
@@ -376,6 +422,9 @@ pub struct Judged {
     /// The proof of each check removed in the root file, by line; empty unless the judge
     /// traces proofs.
     pub proofs: Vec<(usize, String)>,
+    /// The goals at each tactic and arm of the root's theorems; empty unless
+    /// the judge traces goals.
+    pub goals: Vec<TacticGoals>,
     /// The linked name of each function whose effect set holds `waits`; empty for a program
     /// the kernel did not judge.
     pub waits: Vec<String>,
@@ -545,6 +594,7 @@ fn analyze_inner(
     let mut waits = Vec::new();
     let mut islands = Vec::new();
     let mut proofs = Vec::new();
+    let mut goals = Vec::new();
     let locals = match &mut checked {
         Some(prog) => {
             let cs = crate::prof::phase("check: the analysis's own");
@@ -558,6 +608,7 @@ fn analyze_inner(
                     memory = judged.memory;
                     cost = judged.cost;
                     proofs = judged.proofs;
+                    goals = judged.goals;
                     waits = judged.waits;
                     islands = judged.islands;
                     (judged.diagnostics, judged.binders)
@@ -797,6 +848,7 @@ fn analyze_inner(
         memory,
         cost,
         proofs,
+        goals,
         waits,
         islands,
         module_hashes,
@@ -903,6 +955,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         memory: Vec::new(),
         cost: Vec::new(),
         proofs: Vec::new(),
+        goals: Vec::new(),
         waits: Vec::new(),
         islands: Vec::new(),
         module_hashes: Default::default(),

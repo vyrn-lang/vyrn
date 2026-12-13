@@ -400,6 +400,16 @@ pub fn unplaced(x: &impl std::fmt::Debug) -> String {
     w.out
 }
 
+/// [`unplaced`] with every `line` number written less `base` and every `col`
+/// number kept: two trees that differ only in which line they start on,
+/// `base`, write alike.
+pub(crate) fn unplaced_under(x: &impl std::fmt::Debug, base: usize) -> String {
+    use std::fmt::Write as _;
+    let mut w = Unplaced::new(String::new(), Some(base));
+    let _ = write!(w, "{x:?}");
+    w.out
+}
+
 /// A writer that passes the `{:?}` text of a tree to `out` with the value of
 /// every `doc` field outside a string literal left out, and the number of
 /// every `line` field written less `base`, or with `base` `None` left out
@@ -565,6 +575,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
+    /// The module of the run queue, `std/task`, where the link holds it, as a
+    /// declaration's `module` spells it. Its module state is each instance's
+    /// scheduler, which no `--workers` handler shares.
+    pub run_queue: Option<Name>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,
@@ -657,10 +671,19 @@ pub struct Theorem {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub claim: Expr,
-    pub tactics: Vec<Tactic>,
+    pub tactics: Vec<TacticAt>,
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,
+}
+
+/// A tactic and where it is written: from its word to its last token's end,
+/// as the lexer places tokens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TacticAt {
+    pub tactic: Tactic,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
 }
 
 /// One tactic of a theorem; each names the logic's step of the same name
@@ -684,12 +707,15 @@ pub enum Tactic {
 }
 
 /// `Ctor(fields), hyps => tactics`: one constructor's arm of `induction` or
-/// `cases`, its fields' names and then its induction hypotheses'.
+/// `cases`, its fields' names and then its induction hypotheses', written
+/// from `from` to `to` as a [`TacticAt`] is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TacticArm {
     pub ctor: String,
     pub names: Vec<String>,
-    pub tactics: Vec<Tactic>,
+    pub tactics: Vec<TacticAt>,
+    pub from: crate::gen::Pos,
+    pub to: crate::gen::Pos,
 }
 
 /// A logging destination.
@@ -1064,7 +1090,7 @@ pub struct MethodSig {
     pub recv: Option<Receiver>,
     /// The member's own type parameters, `map<A, B>`, and their bounds.
     pub type_params: Vec<TypeParam>,
-    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
+    pub type_bounds: Bounds,
     pub params: Vec<Type>,
     /// Parallel to `params`: the names the clause reads. Empty in the
     /// prelude's tables, which hold no clause.
@@ -1297,7 +1323,7 @@ pub struct ImplBlock {
     /// Each method inherits them, so monomorphization specializes it per
     /// receiver instantiation.
     pub type_params: Vec<TypeParam>,
-    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
+    pub type_bounds: Bounds,
     pub ty: Type,
     /// The associated type names this impl binds, in declaration order. The
     /// parser has already substituted each binding into the methods; a stored
@@ -1358,8 +1384,8 @@ pub struct Function {
     pub module: Option<Name>,
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
-    /// Bounds per type parameter: `<T: Ord>` gives `{ "T": ["Ord"] }`.
-    pub type_bounds: std::collections::HashMap<String, Vec<String>>,
+    /// Bounds per type parameter: `<T: Ord>` gives `[("T", ["Ord"])]`.
+    pub type_bounds: Bounds,
     pub params: Vec<Param>,
     pub ret: Type,
     /// `where ..` after the result type: a rule over `value`, the result,
@@ -1833,6 +1859,80 @@ impl Arg {
     }
 }
 
+/// The protocol bounds of a declaration's type parameters, in source order:
+/// the parameters as written, then each bound as written. A walk over it is
+/// the source's order, so a diagnostic it reaches prints the same every run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bounds(Vec<(String, Vec<String>)>);
+
+impl Bounds {
+    pub fn get(&self, tp: &str) -> Option<&Vec<String>> {
+        self.0.iter().find(|(p, _)| p == tp).map(|(_, bs)| bs)
+    }
+
+    pub fn contains_key(&self, tp: &str) -> bool {
+        self.get(tp).is_some()
+    }
+
+    /// Gives `tp` the bounds `bs`, in its place if it has bounds already.
+    pub fn insert(&mut self, tp: String, bs: Vec<String>) {
+        match self.0.iter_mut().find(|(p, _)| *p == tp) {
+            Some((_, old)) => *old = bs,
+            None => self.0.push((tp, bs)),
+        }
+    }
+
+    /// Appends `bs` to the bounds of `tp`.
+    pub fn extend(&mut self, tp: &str, bs: impl IntoIterator<Item = String>) {
+        match self.0.iter_mut().find(|(p, _)| p == tp) {
+            Some((_, old)) => old.extend(bs),
+            None => self.0.push((tp.to_string(), bs.into_iter().collect())),
+        }
+    }
+
+    pub fn iter(&self) -> <&Bounds as IntoIterator>::IntoIter {
+        self.into_iter()
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Vec<String>> {
+        self.0.iter().map(|(_, bs)| bs)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<String>> {
+        self.0.iter_mut().map(|(_, bs)| bs)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<String>) -> bool) {
+        self.0.retain(|(p, bs)| keep(p, bs));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'a> IntoIterator for &'a Bounds {
+    type Item = (&'a String, &'a Vec<String>);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (String, Vec<String>)>,
+        fn(&'a (String, Vec<String>)) -> (&'a String, &'a Vec<String>),
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|(p, bs)| (p, bs))
+    }
+}
+
+impl FromIterator<(String, Vec<String>)> for Bounds {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<String>)>>(it: I) -> Self {
+        let mut b = Bounds::default();
+        for (tp, bs) in it {
+            b.insert(tp, bs);
+        }
+        b
+    }
+}
+
 /// A parameter of a generic declaration: `T`, `N: UInt32`,
 /// `N: UInt32 = 64` or `N: Positive`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2058,12 +2158,13 @@ impl Intrinsic {
         }
     }
 
-    /// Whether the constructor holds elements a constructor protocol maps:
-    /// a growable or small array, a `Map` or a `Stream`. An inline array
-    /// implements none, as it has no `Array` method.
-    pub fn is_container(self) -> bool {
+    /// Whether a value of the constructor carries the name its impls are
+    /// keyed by ([`crate::types::type_key`]): a growable or small array, a
+    /// `Map`, a `Stream` or a `Task`. An inline array keys none, as it has no
+    /// `Array` method.
+    pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | SmallArray | Map | Stream)
+        matches!(self, Array | SmallArray | Map | Stream | Task)
     }
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.

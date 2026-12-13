@@ -68,6 +68,12 @@ impl<K, V> Iterate for Map<K, V> {
     intrinsic fn nth(read self, i: Int64) -> read K
 }
 
+/// `m.has(k)` answers whether the map holds an entry for `k`.
+impl<K, V> Contains for Map<K, V> {
+    type Key = K
+    intrinsic fn has(self, k: K) -> Bool
+}
+
 /// `m.length` reads the entry count.
 impl<K, V> Length for Map<K, V> {
     intrinsic fn length(self) -> Int64
@@ -404,12 +410,6 @@ impl<T> Owned for Stream<T> {
 /// A stream stays in the scope that made it: module state and a forked
 /// call's result hold none.
 impl<T> Scoped for Stream<T> {}
-
-/// A task's release is `std/task`'s `release`, which gives up the result and
-/// leaves the task running.
-impl<T> Owned for Task<T> {
-    intrinsic fn release(consume self)
-}
 
 /// A task has one owner, which joins or cancels it, so module state and a
 /// forked call's result hold none.

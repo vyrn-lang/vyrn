@@ -589,6 +589,13 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
     for f in &program.functions {
         form_block(f.block(), &mut locals, &mut c);
     }
+    let members = program.impls.iter().flat_map(|i| i.methods.iter());
+    for f in program.functions.iter().chain(members) {
+        let clauses = f.params.iter().filter_map(|p| p.clause.as_ref());
+        for e in clauses.chain(&f.ret_clause) {
+            form_expr(e, &locals, &mut c);
+        }
+    }
     for t in &program.tests {
         form_block(&t.body, &mut locals, &mut c);
     }
@@ -738,7 +745,6 @@ fn nothing_in_the_corpus_writes_these() {
 /// writes these. Empty: the corpus writes every form.
 const ZERO_IN_THE_CORPUS: &[&str] = &[];
 
-/// Only a compiler test writes these: a `forall` stands only in a refused
-/// fixture and in `std/builtins`, which the walk does not read, until a
-/// loaded std declaration states a frame.
-const ONLY_A_TEST_WRITES_THESE: &[&str] = &["Expr::Forall"];
+/// Only a compiler test writes these. Empty: every form a test writes, a
+/// root outside the tests writes too.
+const ONLY_A_TEST_WRITES_THESE: &[&str] = &[];

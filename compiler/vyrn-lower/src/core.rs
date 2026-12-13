@@ -997,7 +997,7 @@ fn unbound(
     facts: &NodeTypes<'_>,
     own: &Ownership,
     program: &Program,
-    outer: &HashMap<String, Vec<String>>,
+    outer: &vyrn_frontend::ast::Bounds,
     sp: &Speech,
 ) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
@@ -1601,7 +1601,7 @@ struct Builder<'a> {
     names: &'a mut NameMemo,
     /// The bounds of the function's type parameters; `None` for a body that
     /// is no function.
-    bounds: Option<&'a HashMap<String, Vec<String>>>,
+    bounds: Option<&'a vyrn_frontend::ast::Bounds>,
     types: &'a HashMap<NodeId, Type>,
     /// The producer type of every typed expression, before the destination's
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
@@ -1781,7 +1781,7 @@ impl<'a> Builder<'a> {
             placed.entry((r.exit, r.site)).or_default().push(r);
         }
         let sp = program.spellings.speech(file.as_deref());
-        let none = HashMap::new();
+        let none = vyrn_frontend::ast::Bounds::default();
         let (refused, mistyped) = (
             unbound(facts, own, program, bounds.unwrap_or(&none), &sp),
             judged(facts, own, &sp, islanded(program)),
@@ -6721,7 +6721,7 @@ impl<'a> Builder<'a> {
     /// one, `@copy` otherwise.
     fn copy_rhs(&mut self, v: Val, e: &Expr) -> Result<Rhs, Gap> {
         self.frame.pending_copy = true;
-        let copied = (self.copied(e)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)));
+        let copied = self.answered(Role::Copy, e);
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
             None => ("@copy".to_string(), Callee::Reserved, Vec::new()),
@@ -8372,13 +8372,12 @@ impl<'a> Builder<'a> {
         ) {
             return Ok(Rhs::Prim(Op::Conv(to), vec![v.clone()], ret));
         }
-        // A method is a call after dispatch, and so is `x.copy()` of a type
-        // with `impl Copy`.
-        let dispatched = match (kind, args.first()) {
-            (Callee::Method, _) => method,
-            (Callee::Reserved, Some(r)) if name == "@copy" => {
-                (self.copied(r)).and_then(|(f, s)| Some((self.fn_id(&f)?, f, s)))
-            }
+        // A method is a call after dispatch, and so is a role's row on a type
+        // that declares the role: `x.copy()` of a type with `impl Copy`.
+        let role = vyrn_frontend::prelude::row_role(name);
+        let dispatched = match (kind, args.first(), role) {
+            (Callee::Method, ..) => method,
+            (Callee::Reserved, Some(r), Some(role)) => self.answered(role, r),
             _ => None,
         };
         let (callee, kind, solved) = match dispatched {
@@ -8477,14 +8476,19 @@ impl<'a> Builder<'a> {
             .is_ok_and(|t| renders(&resolved(&t, decls)))
     }
 
-    /// The `impl Copy` function `x.copy()` calls on `recv`'s type, and its
-    /// type arguments.
-    fn copied(&self, recv: &Expr) -> Option<(String, Vec<(String, Bound)>)> {
-        let rty = self.ty_of(recv).ok()?;
+    /// The member of `role` with a body that `recv`'s type declares an impl
+    /// of, and its type arguments: the `impl Copy` function `x.copy()` calls.
+    /// An intrinsic member answers nothing; its row lowers it.
+    fn answered(&self, role: Role, recv: &Expr) -> Option<(FnId, String, Vec<(String, Bound)>)> {
         let impls = &self.program.impls;
-        let f = impls.method(Role::Copy.name(), &rty, Role::Copy.member(0))?;
+        if !impls.any_of(role.name()) {
+            return None;
+        }
+        let rty = self.ty_of(recv).ok()?;
+        let f = impls.method(role.name(), &rty, role.member(0))?;
+        let id = self.fn_id(&f)?;
         let solved = self.impl_args(&f, [Some(rty)], None, &[])?;
-        Some((f, solved))
+        Some((id, f, solved))
     }
 
     /// The impl member `f.name(..)` calls in this instance: the static
@@ -10170,7 +10174,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // written, the way the checker typed it, for the judgment alone. It
     // places no row and is never emitted.
     let written = own.proto.as_written();
-    for inst in crate::as_written(program, own) {
+    for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
                 typed(program, own, &mut r, &top, &inst.func.module, true);
@@ -10248,7 +10252,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // lowered again below. The instances it holds had their callees followed.
     let mut had: HashSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
     as_declared(program, own, &w.fns, &mut names, &mut added);
-    let placed: Vec<Release> = added.values().flatten().cloned().collect();
+    let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
     let mut dispatches = crate::dispatches_new(&placed, &own.proto, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
@@ -10777,9 +10781,24 @@ fn discharged(l: &Linear, sp: &Speech) -> String {
     )
 }
 
-/// The rows `augment` places, by owner, each owner's in placement order. No
-/// reader depends on the order of owners.
-type Added = HashMap<FnId, Vec<Release>>;
+/// The rows `augment` places, by owner, owners and each owner's rows in
+/// placement order. A hash map's order differs between runs, and the worklist
+/// reads the rows in this order (`crate::dispatches_new`).
+type Added = Vec<(FnId, Vec<Release>)>;
+
+/// The rows of `owner` in `added`, a new entry where it has none. The search
+/// starts at the end: `augment` places a body's frames together, and only the
+/// instances of one generic function share an owner.
+fn rows_of(added: &mut Added, owner: FnId) -> &mut Vec<Release> {
+    let at = match added.iter().rposition(|(f, _)| *f == owner) {
+        Some(at) => at,
+        None => {
+            added.push((owner, Vec::new()));
+            added.len() - 1
+        }
+    };
+    &mut added[at].1
+}
 
 /// Restates each declared-release row of a generic function at the type its
 /// binding is written with. The placer reads an instance's body, and a row
@@ -10799,8 +10818,12 @@ fn as_declared(
         return;
     }
     let written = own.proto.as_written();
-    for inst in crate::as_written(program, own) {
-        let Some(rows) = added.get_mut(&inst.func_id).filter(|rows| owes(rows)) else {
+    let owing = crate::as_written(program, own, |id, _| {
+        added.iter().any(|(f, rows)| *f == id && owes(rows))
+    });
+    for inst in owing {
+        let rows = added.iter_mut().find(|(f, _)| *f == inst.func_id);
+        let Some((_, rows)) = rows.filter(|(_, rows)| owes(rows)) else {
             continue;
         };
         let Ok(top) = build_in(program, &inst, own, &written, fns, names) else {
@@ -10998,7 +11021,7 @@ fn place_frames(
                 touched.insert(owner);
                 continue;
             }
-            let added = added.entry(owner).or_default();
+            let added = rows_of(added, owner);
             if added
                 .iter()
                 .any(|r| r.exit == m.exit && r.site == m.site && r.binding == binding)
