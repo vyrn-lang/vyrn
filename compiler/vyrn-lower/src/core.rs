@@ -5918,20 +5918,14 @@ impl<'a> Builder<'a> {
             .then_some(by)
     }
 
-    /// The `FromString` member that builds the string literal `e`, where the
-    /// checker typed it other than `String`.
+    /// The `FromString` member that builds the string literal `e`, where its
+    /// type's impl has one with a body: a built-in impl, whose member is
+    /// intrinsic, leaves the literal as it is.
     fn literal_impl(&self, e: &Expr) -> Option<String> {
         let Expr::Str(..) = e else { return None };
         let ty = self.ty_of(e).ok()?;
         let role = Role::FromString;
-        (!ty.is_string()).then(|| {
-            let key = vyrn_frontend::types::type_key(&ty)?;
-            Some(vyrn_frontend::types::impl_method_name(
-                role.name(),
-                &key,
-                role.member(0),
-            ))
-        })?
+        (self.program.impls).method(role.name(), &ty, role.member(0))
     }
 
     /// The call of the member `name` of protocol `via` that `recv`'s type

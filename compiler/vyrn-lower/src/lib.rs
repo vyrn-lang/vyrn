@@ -899,7 +899,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             _ => None,
         };
         if let Some((role, recv)) = member.filter(|(r, _)| self.impls.any_of(r.name())) {
-            if let Some(ty) = self.recorded(recv).filter(|t| !t.is_string()) {
+            if let Some(ty) = self.recorded(recv) {
                 self.member_instance(role, 0, &ty);
             }
         }
