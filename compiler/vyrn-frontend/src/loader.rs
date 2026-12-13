@@ -6582,6 +6582,7 @@ fn resolve_aliases(
         let mut nr = NsResolver {
             ns: binds,
             foreign_renames: &foreign_renames,
+            spellings: &spellings,
             module_exports: &module_exports,
             module_owned: &module_owned,
             module_variants: &module_variants,
@@ -6828,6 +6829,9 @@ struct NsResolver<'a> {
     /// The module's in-scope namespaces: `ns` name -> target module key.
     ns: HashMap<String, String>,
     foreign_renames: &'a Renames,
+    /// The written name of each renamed declaration: a `T.f(..)` head reads
+    /// as its module wrote it.
+    spellings: &'a Spellings,
     /// Exported decl names (originals) per module: the namespace-reachable surface.
     module_exports: &'a HashMap<String, HashSet<String>>,
     /// The functions of each module's `impl T { .. }` blocks, as `T.f`.
@@ -7039,7 +7043,8 @@ impl BodyVisitMut for NsResolver<'_> {
                     let home = self.types.get(head).filter(|_| !locals.contains(head));
                     if let (CallForm::Method, Some(home)) = (&form, home) {
                         let member = crate::prelude::method_surface(name);
-                        let owned = crate::ast::owned_name(head, member);
+                        let written = self.spellings.written(head);
+                        let owned = crate::ast::owned_name(written, member);
                         let linked = resolved_name(self.foreign_renames, home, &owned);
                         let owns = self.module_owned.get(home);
                         if owns.is_some_and(|s| s.contains(&owned) || s.contains(&linked)) {
@@ -7059,7 +7064,7 @@ impl BodyVisitMut for NsResolver<'_> {
                         if !variants.into_iter().any(|(_, vs)| vs.contains(member)) {
                             let rule = rule!(
                                 TypeLacksFunction,
-                                ty = head,
+                                ty = written,
                                 name = member,
                                 module = spoken(&self.module_key, home, self.opts)
                             );

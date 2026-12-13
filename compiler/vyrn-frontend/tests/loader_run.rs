@@ -1480,6 +1480,29 @@ fn main() -> Int64 { return shape().byteLength }"#;
     }
 
     #[test]
+    fn a_type_call_reads_the_head_its_module_wrote() {
+        // Both modules declare `Cfg`, so the link renames the root's apart.
+        // `Cfg.make()` still finds the root's `impl Cfg`, and a refusal names
+        // `Cfg`, not the linked name.
+        let lib = "export type Cfg = { n: Int64 } \
+                   impl Cfg { fn make() -> Cfg { return Cfg { n: 10 } } } \
+                   export fn open() -> Int64 { return Cfg.make().n }";
+        let root = "import { open } from \"./lib\" \
+                    type Cfg = { n: Int64 } \
+                    impl Cfg { fn make() -> Cfg { return Cfg { n: 2 } } } \
+                    fn main() -> Int64 { return Cfg.make().n + open() }";
+        assert_eq!(run(root, &[("lib.vyrn", lib)]).unwrap(), 12);
+        let e = gen_err(
+            &root.replace("Cfg.make()", "Cfg.mak()"),
+            &[("lib.vyrn", lib)],
+        );
+        assert!(
+            e.contains("`Cfg` has no function `mak`: no `impl Cfg`"),
+            "the written head is named: {e}"
+        );
+    }
+
+    #[test]
     fn a_protocol_method_name_is_never_renamed_apart_for_privacy() {
         // `w.fetch()` parses as `fetch(w)` and dispatches to impls first. The name-privacy
         // rename of a private `fetch` declared in two modules must not turn the call into
