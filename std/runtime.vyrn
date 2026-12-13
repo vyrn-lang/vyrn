@@ -613,7 +613,8 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 // and the key travels as an `Int64`: the value for an `Int64` key, else an
 // address.
 //
-//   0  String       a 4-byte pointer column; FNV-1a over its bytes; `strCmp`
+//   0  bytes        a 4-byte pointer to an `Array<UInt8>` block, which a
+//                   String is; FNV-1a over its bytes; `strCmp`
 //   1  Int64        an 8-byte value column; SplitMix64's finalizer; the bits
 //   2  pack         `klen` canonical bytes inline; FNV-1a; a byte
 //                   compare, which is field-wise equality because the emitter
@@ -622,6 +623,10 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 //                   `klen` bytes, the stored String's hash of the same bytes;
 //                   equal when the stored String is `klen` bytes long and
 //                   they match. Never stored
+//   4  impls        the key's own `Hashable` hash in 8 bytes, then the key
+//                   in `klen` bytes, padded to 8. The emitter calls the
+//                   key type's `hash` and `eq`; the runtime reads only the
+//                   stored hash, through `mapProbe`
 //
 // The hashes are not observable: the columns decide every visible order.
 // `std/hash`'s `fnv1a` works on an `Array<UInt8>`, not an address, so the two
@@ -647,7 +652,27 @@ fn mapKeyStride(kind: Int32, klen: Int32) -> Int32 {
     if kind == 2 {
         return klen
     }
+    if kind == 4 {
+        return 8 + ((klen + 7) & -8)
+    }
     return 4
+}
+
+/// `map_probe`: from bucket `from`, the first bucket that is empty or holds
+/// an entry whose stored hash is `h`, in a kind-4 map whose key column
+/// entries are `ks` bytes. The emitter compares the entry's key through `eq`
+/// and probes on from the next bucket when it differs.
+export fn mapProbe(keys: Int32, ks: Int32, idx: Int32, nb: Int32, h: UInt64, from: Int32) -> Int32 {
+    let mask = nb - 1
+    let mut s = from & mask
+    while true {
+        let ent = Int32(load64(idx + s * 8))
+        if ent == 0 || load64(keys + (ent - 1) * ks) == h {
+            return s
+        }
+        s = (s + 1) & mask
+    }
+    return s
 }
 
 fn mapBytesEq(a: Int32, b: Int32, n: Int32) -> Bool {
@@ -754,6 +779,20 @@ export fn mapPut(kind: Int32, klen: Int32, keys: Int32, idx: Int32, nb: Int32, i
     store64(idx + s * 8, UInt64(Int64(i) + 1))
 }
 
+/// `map_put_hashed`: `mapPut` for kind 4, whose column entries are `ks`
+/// bytes and lead with the key's hash. The key is absent from the index, so
+/// the first empty bucket after its hash takes it. Kind 4 has an entry of its
+/// own so that `mapPut`, which k-nucleotide runs per insert, tests no kind
+/// more.
+export fn mapPutHashed(keys: Int32, ks: Int32, idx: Int32, nb: Int32, i: Int32) {
+    let mask = nb - 1
+    let mut s = Int32(load64(keys + i * ks)) & mask
+    while load64(idx + s * 8) != 0 {
+        s = (s + 1) & mask
+    }
+    store64(idx + s * 8, UInt64(Int64(i) + 1))
+}
+
 /// `map_reindex`: rebuilds the index from the columns, after a grow or a
 /// remove.
 export fn mapReindex(kind: Int32, klen: Int32, keys: Int32, len: Int32, idx: Int32, nb: Int32) {
@@ -762,6 +801,14 @@ export fn mapReindex(kind: Int32, klen: Int32, keys: Int32, len: Int32, idx: Int
     }
     fill(idx, 0, nb * 8)
     let mut i: Int32 = 0
+    if kind == 4 {
+        let ks = mapKeyStride(kind, klen)
+        while i < len {
+            mapPutHashed(keys, ks, idx, nb, i)
+            i = i + 1
+        }
+        return
+    }
     while i < len {
         mapPut(kind, klen, keys, idx, nb, i)
         i = i + 1
@@ -817,10 +864,21 @@ export fn mapRemoveAt(kind: Int32, klen: Int32, hdr: Int32, esz: Int32, i: Int32
 }
 
 /// `map_keys_copy`: the key column copied into an `Array` block of its own.
-/// The emitter dups String keys afterwards.
+/// The emitter copies keys that own heap afterwards.
 export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
     let len = Int32(load64At(hdr, "Map.len"))
     let ks = mapKeyStride(kind, klen)
+    if kind == 4 {
+        let h = arrBlock(Int64(len), klen)
+        let keys = Int32(load32At(hdr, "Map.keys"))
+        let mut i: Int32 = 0
+        while i < len {
+            copy(h + 16 + i * klen, keys + i * ks + 8, klen)
+            i = i + 1
+        }
+        store64At(h, "Array.len", UInt64(len))
+        return h
+    }
     let h = arrBlock(Int64(len), ks)
     copy(h + 16, Int32(load32At(hdr, "Map.keys")), len * ks)
     store64At(h, "Array.len", UInt64(len))

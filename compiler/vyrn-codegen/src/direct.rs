@@ -1170,33 +1170,53 @@ fn abi_section(
     m.custom("vyrn:exports", payload);
 }
 
-/// Which key family a `Map` runs on: `String` pointers, `Int64` values, or packed
-/// user keys of a fixed stride.
+/// Which key family a `Map` runs on: `Int64` values and packed user keys,
+/// which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
+/// impl is the runtime's FNV lane; or any other key, hashed and compared
+/// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MapKey {
-    Str,
+    Bytes,
     I64,
     Pack(u32),
+    Impls(u32),
 }
 
 impl MapKey {
-    /// The `(kind, klen)` pair `std/runtime`'s map body takes: 0 for a `String` column, 1 for an
-    /// `Int64` column, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s alone.
+    /// The `(kind, klen)` pair `std/runtime`'s map body takes: 0 for a byte-block column, 1
+    /// for an `Int64` column, 2 for a packed key of `klen` bytes, 4 for a key of `klen` bytes
+    /// behind its hash. Kind 3 is `tallyBytes`'s alone.
     fn kind(self) -> (i32, i32) {
         match self {
-            MapKey::Str => (0, 0),
+            MapKey::Bytes => (0, 0),
             MapKey::I64 => (1, 8),
             MapKey::Pack(n) => (2, n as i32),
+            MapKey::Impls(n) => (4, n as i32),
         }
     }
 
     /// The bytes one entry of the key column takes.
     fn stride(self) -> i32 {
         match self {
-            MapKey::Str => layout::PTR_BYTES as i32,
+            MapKey::Bytes => layout::PTR_BYTES as i32,
             MapKey::I64 => 8,
             MapKey::Pack(n) => n as i32,
+            MapKey::Impls(n) => 8 + ((n as i32 + 7) & -8),
         }
+    }
+
+    /// Where a key sits in its column entry: behind the hash for kind 4.
+    fn at(self) -> i32 {
+        match self {
+            MapKey::Impls(_) => 8,
+            _ => 0,
+        }
+    }
+
+    /// Whether the map owns heap through its keys: it frees a surplus key and releases a
+    /// removed one.
+    fn owns(self) -> bool {
+        matches!(self, MapKey::Bytes | MapKey::Impls(_))
     }
 }
 
@@ -4553,17 +4573,16 @@ impl<'p> Fn_<'_, 'p> {
                 load_wrapped(b, a, l.fields[map::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 let kstride = mk.stride() as u32;
-                for (col, stride, elem) in [
-                    (map::KEYS, kstride, Type::Str),
-                    (map::VALS, vstride, (*vt).clone()),
+                for (col, stride, elem, at) in [
+                    (map::KEYS, kstride, (*kt).clone(), mk.at()),
+                    (map::VALS, vstride, (*vt).clone(), 0),
                 ] {
                     let buf = b.local(ValType::I32);
                     b.ins(&Instruction::LocalGet(a));
                     b.ins(&Instruction::I32Load(word_at(l.fields[col])));
                     b.ins(&Instruction::LocalSet(buf));
-                    if col == map::VALS || mk == MapKey::Str {
-                        self.each(m, b, ShapeWalk::Rel, buf, n, stride, &elem, line)?;
-                    }
+                    let walk = self.offset_local(b, buf, at);
+                    self.each(m, b, ShapeWalk::Rel, walk, n, stride, &elem, line)?;
                     b.ins(&Instruction::LocalGet(buf))
                         .ins(&Instruction::Call(self.cx.rt.free));
                 }
@@ -9099,9 +9118,9 @@ impl<'p> Fn_<'_, 'p> {
                 load_wrapped(b, a, l.fields[map::CAP]);
                 b.ins(&Instruction::LocalSet(cap));
                 let kstride = mk.stride() as u32;
-                for (col, stride, elem) in [
-                    (map::KEYS, kstride, Type::Str),
-                    (map::VALS, vstride, (*vt).clone()),
+                for (col, stride, elem, at) in [
+                    (map::KEYS, kstride, (*kt).clone(), mk.at()),
+                    (map::VALS, vstride, (*vt).clone(), 0),
                 ] {
                     let (src, live, room) = (
                         b.local(ValType::I32),
@@ -9123,9 +9142,8 @@ impl<'p> Fn_<'_, 'p> {
                     b.ins(&Instruction::LocalGet(a));
                     b.ins(&Instruction::LocalGet(nb));
                     b.ins(&Instruction::I32Store(word_at(l.fields[col])));
-                    if col == map::VALS || mk == MapKey::Str {
-                        self.each(m, b, ShapeWalk::Copy, nb, n, stride, &elem, line)?;
-                    }
+                    let walk = self.offset_local(b, nb, at);
+                    self.each(m, b, ShapeWalk::Copy, walk, n, stride, &elem, line)?;
                 }
                 // The index is copied, not rebuilt: it holds positions, and the
                 // copy keeps capacity and order. `cap * 2` buckets of 8 bytes.
@@ -9761,7 +9779,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(k));
         // The probe found no entry and the key is ours, so it is stored, not copied.
-        self.map_reserve(b, hdr, &l, 8, MapKey::Str);
+        self.map_reserve(b, hdr, &l, 8, MapKey::Bytes);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
         load_wrapped(b, hdr, l.fields[map::LEN]);
@@ -9771,7 +9789,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Add);
         b.ins(&Instruction::LocalGet(k));
         b.ins(&Instruction::I32Store(word()));
-        self.map_put(b, hdr, &l, idx, MapKey::Str);
+        self.map_put(b, hdr, &l, idx, MapKey::Bytes);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
@@ -9822,14 +9840,14 @@ impl<'p> Fn_<'_, 'p> {
         self.core_val(m, b, count, &Type::Int, line)?;
         b.ins(&Instruction::LocalSet(n));
         let idx = b.local(ValType::I32);
-        self.map_scan(b, hdr, &l, k, idx, mk);
+        let key_t = self.map_key_type(mty);
+        let h = self.map_scan(m, b, hdr, &l, k, idx, mk, &key_t, line)?;
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32Const(0));
         b.ins(&Instruction::I32LtS);
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
-        // Miss: reserve, append the key, index it, start the count at `n`. Int64 and
-        // packed keys are stored by value, never dup'd or freed.
+        // Miss: reserve, append a copy of the read key, index it, start the count at `n`.
         self.map_reserve(b, hdr, &l, 8, mk);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
@@ -9838,21 +9856,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(mk.stride()));
         b.ins(&Instruction::I32Mul);
         b.ins(&Instruction::I32Add);
-        match mk {
-            MapKey::I64 => {
-                b.ins(&Instruction::LocalGet(k));
-                b.ins(&Instruction::I64Store(at(0)));
-            }
-            MapKey::Pack(stride) => {
-                b.ins(&Instruction::LocalGet(k));
-                b.copy(stride);
-            }
-            MapKey::Str => {
-                b.ins(&Instruction::LocalGet(k));
-                self.str_dup(b);
-                b.ins(&Instruction::I32Store(word()));
-            }
-        }
+        self.map_store_key(m, b, k, h, mk, &key_t, true, line)?;
         self.map_put(b, hdr, &l, idx, mk);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
@@ -9915,9 +9919,9 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(raw));
                 self.pack_key(b, raw, key_t, line)?
             }
-            MapKey::Str => {
+            MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
-                self.part(m, b, parts, key, &Type::Str, line)?;
+                self.part(m, b, parts, key, key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
@@ -9930,7 +9934,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(v));
 
         let idx = b.local(ValType::I32);
-        self.map_scan(b, hdr, l, k, idx, mk);
+        let h = self.map_scan(m, b, hdr, l, k, idx, mk, key_t, line)?;
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32Const(0));
         b.ins(&Instruction::I32LtS);
@@ -9945,20 +9949,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(mk.stride()));
         b.ins(&Instruction::I32Mul);
         b.ins(&Instruction::I32Add);
-        match mk {
-            MapKey::I64 => {
-                b.ins(&Instruction::LocalGet(k));
-                b.ins(&Instruction::I64Store(at(0)));
-            }
-            MapKey::Pack(stride) => {
-                b.ins(&Instruction::LocalGet(k));
-                b.copy(stride);
-            }
-            MapKey::Str => {
-                b.ins(&Instruction::LocalGet(k));
-                b.ins(&Instruction::I32Store(word()));
-            }
-        }
+        self.map_store_key(m, b, k, h, mk, key_t, false, line)?;
         // `map_reserve` grew and rebuilt the index, so only this entry is missing
         // from it, which keeps the append O(1).
         self.map_put(b, hdr, l, idx, mk);
@@ -9978,10 +9969,14 @@ impl<'p> Fn_<'_, 'p> {
             self.rel_entry(m, b, old, val, line)?;
         }
         // Freed inside a `region` too: an arena block's class word is 0, so `free` leaves it
-        // to the region (`std/runtime`'s ownership test). Int64 keys own nothing.
-        if mk == MapKey::Str {
-            b.ins(&Instruction::LocalGet(k));
-            b.ins(&Instruction::Call(self.cx.rt.free));
+        // to the region (`std/runtime`'s ownership test). Int64 and packed keys own nothing.
+        match mk {
+            MapKey::Bytes => {
+                b.ins(&Instruction::LocalGet(k));
+                b.ins(&Instruction::Call(self.cx.rt.free));
+            }
+            MapKey::Impls(_) => self.rel_entry(m, b, k, key_t, line)?,
+            MapKey::I64 | MapKey::Pack(_) => {}
         }
         self.depth -= 1;
         b.ins(&Instruction::End);
@@ -10001,9 +9996,28 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
-    /// `mapFind(kind, klen, keys, len, key, idx, cap)` into `idx`. `k` holds the key: an `i64`
-    /// for an Int64 key, else an `i32` address, widened to `i64` for the runtime.
-    fn map_scan(&mut self, b: &mut Frame, hdr: u32, l: &Layout, k: u32, idx: u32, mk: MapKey) {
+    /// The entry of the key `k` holds into `idx`, negative on a miss: `mapFind(kind, klen,
+    /// keys, len, key, idx, cap)`, or kind 4's probe ([`Fn_::map_probe`]). `k` holds the key:
+    /// an `i64` for an Int64 key, else an `i32` address, widened to `i64` for the runtime.
+    /// Returns the local holding a kind-4 key's hash, which its store writes.
+    #[allow(clippy::too_many_arguments)]
+    fn map_scan(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        hdr: u32,
+        l: &Layout,
+        k: u32,
+        idx: u32,
+        mk: MapKey,
+        key_t: &Type,
+        line: usize,
+    ) -> Result<Option<u32>, String> {
+        if let MapKey::Impls(_) = mk {
+            return self
+                .map_probe(m, b, hdr, l, k, idx, mk, key_t, line)
+                .map(Some);
+        }
         let (kind, klen) = mk.kind();
         b.ins(&Instruction::I32Const(kind));
         b.ins(&Instruction::I32Const(klen));
@@ -10019,11 +10033,218 @@ impl<'p> Fn_<'_, 'p> {
         load_wrapped(b, hdr, l.fields[map::CAP]);
         b.ins(&Instruction::Call(self.cx.rt.map_find));
         b.ins(&Instruction::LocalSet(idx));
+        Ok(None)
     }
 
-    /// `mapPut(kind, klen, keys, idx, cap * 2, i)`: record the entry at
-    /// position `idx`, whose key is already in the column.
+    /// Kind 4's lookup: hashes the key at the address `k` holds through its type's
+    /// `Hashable` impl, then walks `mapProbe`'s candidates, comparing each through the
+    /// type's `Eq` impl. Leaves the entry's position in `idx`, negative on a miss, and
+    /// returns the local holding the hash.
+    #[allow(clippy::too_many_arguments)]
+    fn map_probe(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        hdr: u32,
+        l: &Layout,
+        k: u32,
+        idx: u32,
+        mk: MapKey,
+        key_t: &Type,
+        line: usize,
+    ) -> Result<u32, String> {
+        let ks = mk.stride();
+        let (h, s, ent, cand) = (
+            b.local(ValType::I64),
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+        );
+        self.call_key_impl(m, b, prelude::Role::Hashable, key_t, &[k], line)?;
+        b.ins(&Instruction::LocalTee(h));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::LocalSet(s));
+        b.ins(&Instruction::I32Const(-1));
+        b.ins(&Instruction::LocalSet(idx));
+        // A map that never grew has no index to probe.
+        load_wrapped(b, hdr, l.fields[map::CAP]);
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        let out = self.depth;
+        b.ins(&Instruction::Block(BlockType::Empty));
+        self.depth += 1;
+        let again = self.depth;
+        b.ins(&Instruction::Loop(BlockType::Empty));
+        self.depth += 1;
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        b.ins(&Instruction::I32Const(ks));
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        load_wrapped(b, hdr, l.fields[map::CAP]);
+        b.ins(&Instruction::I32Const(2));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::LocalGet(h));
+        b.ins(&Instruction::LocalGet(s));
+        b.ins(&Instruction::Call(self.cx.rt.map_probe));
+        b.ins(&Instruction::LocalTee(s));
+        b.ins(&Instruction::I32Const(8));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::I64Load(at(0)));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::I32Const(1));
+        b.ins(&Instruction::I32Sub);
+        b.ins(&Instruction::LocalTee(ent));
+        b.ins(&Instruction::I32Const(0));
+        b.ins(&Instruction::I32LtS);
+        let miss = self.br_to(out);
+        b.ins(&Instruction::BrIf(miss));
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        b.ins(&Instruction::LocalGet(ent));
+        b.ins(&Instruction::I32Const(ks));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::I32Const(mk.at()));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(cand));
+        self.call_key_impl(m, b, prelude::Role::Eq, key_t, &[cand, k], line)?;
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        b.ins(&Instruction::LocalGet(ent));
+        b.ins(&Instruction::LocalSet(idx));
+        let hit = self.br_to(out);
+        b.ins(&Instruction::Br(hit));
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        b.ins(&Instruction::LocalGet(s));
+        b.ins(&Instruction::I32Const(1));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(s));
+        let back = self.br_to(again);
+        b.ins(&Instruction::Br(back));
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        Ok(h)
+    }
+
+    /// Calls the `role` impl member of `key_t` on the key values at the addresses `args`
+    /// hold, leaving its result on the stack. The checker reached the member where it
+    /// admitted `key_t` as a key.
+    fn call_key_impl(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        role: prelude::Role,
+        key_t: &Type,
+        args: &[u32],
+        line: usize,
+    ) -> Result<(), String> {
+        let f = ftypes::type_key(key_t)
+            .map(|key| ftypes::impl_method_name(role.name(), &key, role.member(0)));
+        let Some(sig) = f.as_ref().and_then(|f| self.cx.sigs.get(f)).cloned() else {
+            return unsupported(
+                &format!("the `{}` impl of the key `{key_t}`", role.name()),
+                line,
+            );
+        };
+        for (a, param) in args.iter().zip(&sig.params) {
+            self.push_place(b, Place::Local(*a), key_t, line)?;
+            self.coerce(m, b, key_t, param, line)?;
+        }
+        b.ins(&Instruction::Call(sig.index));
+        Ok(())
+    }
+
+    /// Stores the key `k` holds into the key column entry whose address is on the stack;
+    /// `h` holds a kind-4 key's hash. `dup` gives a read key's copy its own heap; a key the
+    /// map takes moves in.
+    #[allow(clippy::too_many_arguments)]
+    fn map_store_key(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        k: u32,
+        h: Option<u32>,
+        mk: MapKey,
+        key_t: &Type,
+        dup: bool,
+        line: usize,
+    ) -> Result<(), String> {
+        match (mk, h) {
+            (MapKey::I64, _) => {
+                b.ins(&Instruction::LocalGet(k));
+                b.ins(&Instruction::I64Store(at(0)));
+            }
+            (MapKey::Pack(stride), _) => {
+                b.ins(&Instruction::LocalGet(k));
+                b.copy(stride);
+            }
+            (MapKey::Bytes, _) => {
+                b.ins(&Instruction::LocalGet(k));
+                if dup {
+                    self.str_dup(b);
+                }
+                b.ins(&Instruction::I32Store(word()));
+            }
+            (MapKey::Impls(_), Some(h)) => {
+                let e = b.local(ValType::I32);
+                b.ins(&Instruction::LocalTee(e));
+                b.ins(&Instruction::LocalGet(h));
+                b.ins(&Instruction::I64Store(at(0)));
+                b.ins(&Instruction::LocalGet(e));
+                b.ins(&Instruction::I32Const(mk.at()));
+                b.ins(&Instruction::I32Add);
+                b.ins(&Instruction::LocalTee(e));
+                b.ins(&Instruction::LocalGet(k));
+                b.copy(self.cx.layout(key_t, line)?.size);
+                if dup {
+                    self.copy_at(m, b, e, key_t, line)?;
+                }
+            }
+            (MapKey::Impls(_), None) => {
+                return internal("a kind-4 key stored without its hash", line)
+            }
+        }
+        Ok(())
+    }
+
+    /// A local holding `base + at`, or `base` itself for 0.
+    fn offset_local(&self, b: &mut Frame, base: u32, at: i32) -> u32 {
+        if at == 0 {
+            return base;
+        }
+        let l = b.local(ValType::I32);
+        b.ins(&Instruction::LocalGet(base));
+        b.ins(&Instruction::I32Const(at));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(l));
+        l
+    }
+
+    /// `mapPut(kind, klen, keys, idx, cap * 2, i)`, or `mapPutHashed` for kind 4: record the
+    /// entry at position `idx`, whose key is already in the column.
     fn map_put(&mut self, b: &mut Frame, hdr: u32, l: &Layout, idx: u32, mk: MapKey) {
+        if let MapKey::Impls(_) = mk {
+            b.ins(&Instruction::LocalGet(hdr));
+            b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+            b.ins(&Instruction::I32Const(mk.stride()));
+            b.ins(&Instruction::LocalGet(hdr));
+            b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+            load_wrapped(b, hdr, l.fields[map::CAP]);
+            b.ins(&Instruction::I32Const(2));
+            b.ins(&Instruction::I32Mul);
+            b.ins(&Instruction::LocalGet(idx));
+            b.ins(&Instruction::Call(self.cx.rt.map_put_hashed));
+            return;
+        }
         let (kind, klen) = mk.kind();
         b.ins(&Instruction::I32Const(kind));
         b.ins(&Instruction::I32Const(klen));
@@ -10038,14 +10259,27 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::Call(self.cx.rt.map_put));
     }
 
-    /// Which key family a map runs on: `String` pointers, `Int64` values, or packed user keys
-    /// of a fixed stride.
+    /// Which key family a map runs on ([`MapKey`]).
     fn map_key(&mut self, key_t: &Type, line: usize) -> Result<MapKey, String> {
         Ok(match self.cx.resolve(key_t) {
             Type::Int => MapKey::I64,
-            Type::Record(_) | Type::Enum(_) => MapKey::Pack(self.cx.layout(key_t, line)?.size),
-            _ => MapKey::Str,
+            t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_packs(&t, self.cx.types) {
+                Some(true) => MapKey::Pack(self.cx.layout(key_t, line)?.size),
+                _ if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
+                    MapKey::Impls(self.stride(key_t, line)?)
+                }
+                _ => return unsupported(&format!("a `Map` key of `{key_t}`"), line),
+            },
+            _ => MapKey::Bytes,
         })
+    }
+
+    /// The key type of the map type `mty`.
+    fn map_key_type(&self, mty: &Type) -> Type {
+        self.cx
+            .resolve(mty)
+            .into_map()
+            .map_or(Type::Str, |(k, _)| k)
     }
 
     /// Packs a user key into a zeroed frame slot, so a byte compare is field-wise equality.
@@ -10139,7 +10373,8 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(u32, Arc<Layout>, MapKey), String> {
         let (k, l, mk) = self.map_key_local(m, b, mty, key, line)?;
         let idx = b.local(ValType::I32);
-        self.map_scan(b, hdr, &l, k, idx, mk);
+        let key_t = self.map_key_type(mty);
+        self.map_scan(m, b, hdr, &l, k, idx, mk, &key_t, line)?;
         Ok((idx, l, mk))
     }
 
@@ -10153,11 +10388,7 @@ impl<'p> Fn_<'_, 'p> {
         key: &Val,
         line: usize,
     ) -> Result<(u32, Arc<Layout>, MapKey), String> {
-        let key_t = self
-            .cx
-            .resolve(mty)
-            .into_map()
-            .map_or(Type::Str, |(k, _)| k);
+        let key_t = self.map_key_type(mty);
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
         let k = match mk {
@@ -10173,9 +10404,9 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(raw));
                 self.pack_key(b, raw, &key_t, line)?
             }
-            MapKey::Str => {
+            MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
-                self.core_val(m, b, key, &Type::Str, line)?;
+                self.core_val(m, b, key, &key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
@@ -10506,7 +10737,7 @@ impl<'p> Fn_<'_, 'p> {
         };
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
-        let aty = Type::array(key_t);
+        let aty = Type::array(key_t.clone());
         let (len, blk) = (b.local(ValType::I32), b.local(ValType::I32));
         load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalSet(len));
@@ -10516,13 +10747,14 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::Call(self.cx.rt.map_keys_copy));
         b.ins(&Instruction::LocalSet(blk));
-        if mk == MapKey::Str {
+        if mk.owns() {
             let data = b.local(ValType::I32);
             b.ins(&Instruction::LocalGet(blk));
             b.ins(&Instruction::I32Const(arr_data_at() as i32));
             b.ins(&Instruction::I32Add);
             b.ins(&Instruction::LocalSet(data));
-            self.each(m, b, ShapeWalk::Copy, data, len, 4, &Type::Str, line)?;
+            let stride = self.stride(&key_t, line)?;
+            self.each(m, b, ShapeWalk::Copy, data, len, stride, &key_t, line)?;
         }
         b.ins(&Instruction::LocalGet(blk));
         Ok(aty)
@@ -10539,7 +10771,7 @@ impl<'p> Fn_<'_, 'p> {
         key: &Val,
         line: usize,
     ) -> Result<Type, String> {
-        let Some((_, val)) = self.cx.resolve(mty).into_map() else {
+        let Some((key_t, val)) = self.cx.resolve(mty).into_map() else {
             return unsupported(&format!("`remove` on `{mty}`"), line);
         };
         let (idx, l, mk) = self.map_find(m, b, hdr, mty, key, line)?;
@@ -10559,11 +10791,11 @@ impl<'p> Fn_<'_, 'p> {
         // own nothing. Nothing aliases the entry, because `keys()` copies. No `region`
         // check: the arena refuses `String` keys, and a map built in one holds buffers
         // the arena never had.
-        let mut cols = vec![(l.fields[map::VALS], esz, val.clone())];
-        if mk == MapKey::Str {
-            cols.insert(0, (l.fields[map::KEYS], 4i32, Type::Str));
+        let mut cols = vec![(l.fields[map::VALS], esz, val.clone(), 0)];
+        if mk.owns() {
+            cols.insert(0, (l.fields[map::KEYS], mk.stride(), key_t, mk.at()));
         }
-        for (field, stride, ety) in cols {
+        for (field, stride, ety, off) in cols {
             let a = b.local(ValType::I32);
             b.ins(&Instruction::LocalGet(hdr));
             b.ins(&Instruction::I32Load(word_at(field)));
@@ -10571,6 +10803,10 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::I32Const(stride));
             b.ins(&Instruction::I32Mul);
             b.ins(&Instruction::I32Add);
+            if off != 0 {
+                b.ins(&Instruction::I32Const(off));
+                b.ins(&Instruction::I32Add);
+            }
             b.ins(&Instruction::LocalSet(a));
             self.rel_entry(m, b, a, &ety, line)?;
         }

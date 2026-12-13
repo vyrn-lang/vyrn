@@ -22,8 +22,8 @@ pub const EXPECTED_CHECK_FAILURE: &[(&str, &str, &str)] = &[
     ),
     (
         "heapkey.vyrn",
-        "a Map key is String, Int64, or a heapless Hashable user          type; an Array key is none of these",
-        "or a heapless `Hashable` type",
+        "a Map key is String, Int64, or a Hashable record or enum;          an Array key is none of these",
+        "a record or enum with `impl Hashable`",
     ),
     (
         "nohashkey.vyrn",
@@ -31,14 +31,9 @@ pub const EXPECTED_CHECK_FAILURE: &[(&str, &str, &str)] = &[
         "once it declares the obligation",
     ),
     (
-        "payloadkey.vyrn",
-        "a payload-bearing enum key waits for a packer something          real demands; fieldless enums and scalar records key today",
-        "waits for real demand",
-    ),
-    (
         "heapfieldkey.vyrn",
-        "a key is heapless all the way down — a String field          disqualifies the record around it",
-        "heapless all the way down",
+        "a key that owns heap is compared through its Eq impl, so a          record with a String field and no `impl Eq` keys no map",
+        "which it lacks",
     ),
     (
         "blockvalarm.vyrn",

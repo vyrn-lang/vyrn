@@ -5,13 +5,13 @@ R1 sum payload rule	2
 R1 hand-built shapes	5
 R2 literal field index	57
 R3 type-keyed header index	0
-R5 sum tag word	20
-R6 literal block bytes	12
+R5 sum tag word	21
+R6 literal block bytes	13
 R7 runtime heap map in Rust	2
-R8 map key column	6
+R8 map key column	8
 V Array	0
 V Map	0
 V SmallArray	0
-V map key column	3
+V map key column	4
 V heap map	2
-M std/mem calls in std/runtime	398
+M std/mem calls in std/runtime	406

@@ -356,10 +356,8 @@ rules! {
         "duplicate {noun} name {name:?} (already declared on line {prev})";
     MapKeyFloat { key }
         "`{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart";
-    MapKeyPayloadEnum { key }
-        "`{key}` has a variant with a payload, and a payload-bearing enum key waits for real demand: a fieldless enum or a record of scalars keys today";
-    MapKeyOwnsHeap { key }
-        "`{key}` owns heap somewhere in its fields, and a `Map` key is stored, compared and freed by the map: a key must be heapless all the way down";
+    MapKeyNeedsEq { key }
+        "`{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks";
     ChainedProjectionUnresolved {}
         "the inner projection's result is not a concrete named type \
         here, so no engine can resolve the chain: bind the inner \
@@ -440,7 +438,7 @@ rules! {
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
-        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a heapless `Hashable` type, found `{key}`";
+        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
     FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";

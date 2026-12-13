@@ -199,7 +199,7 @@ let ada = scores["ada"]    // Option<Int64>
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user type with no heap that declares `impl Hashable`, a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
+- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or enum that declares `impl Hashable`. The map hashes a record of scalars or a fieldless enum by its bytes and never calls the impl. A key that owns heap or a payload also declares `impl Eq`, and the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
@@ -704,7 +704,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/builtins` implements it for the numbers, whose literals are typed as before; only std implements it, because a run-time natural number does not exist. |
 | `Bytes` | `fn bytes(self) -> Array<UInt8> where value.length == self.byteLength`, `fn byteLength(self) -> Int64` | The byte view of a `String`: `bytes(s)` and `s.byteLength`, and a clause's `byteLength` is a length as `length` is. `std/builtins` implements it for `String`; on a user type `s.bytes()` calls its member, and `x.byteLength` is not read through it. |
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know, `where value == self.data.length`, and is what a clause's `x.length` reads. |
-| `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
+| `Hashable` | `fn hash(self) -> UInt64` | Admits a type as a `Map` key, with `Eq` where it owns heap or a payload. |
 | `Contains` | `fn has(self, k: Key) -> Bool` | `x.has(k)` on a user type, and the call a key type's rule makes. `std/builtins` implements it for `Map`. |
 | `Fallible` | `type Output`, `type Failure`, `isSuccess`, `success`, `failure`, `fn fail(f: consume Failure) -> Self` | `?` on a value of the type, and its failure returned in a function result of the type. `std/option` and `std/result` implement it. |
 | `Num` | none | Every arithmetic operator on a parameter bounded by it. Only std implements it, for the numeric types; a program implements `Add` and `Mul` instead. |
@@ -989,7 +989,7 @@ Each line is a program the compiler refuses, and the reason.
 - `?` in a function whose result type does not implement `Fallible`, fails with a type the operand's failure is not assignable to, or must carry a `Unit` failure as a value.
 - A `Stream` or `MustUse` value that is not disposed on every path.
 - A heap value stored out of a `region`: it would dangle.
-- A float or heap-owning `Map` key, or a user key type without `impl Hashable`.
+- A float `Map` key, a user key type without `impl Hashable`, or one that owns heap or a payload without `impl Eq`.
 - `==` on records or enums: equality is defined for scalars and `String`.
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.

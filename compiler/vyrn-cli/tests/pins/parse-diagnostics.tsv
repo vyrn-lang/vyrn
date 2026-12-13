@@ -1578,7 +1578,7 @@ examples/pages/users/[id].vyrn	0	cbf29ce484222325	20	18	63dd6458a193d1b3
 examples/pagesdemo.vyrn	0	cbf29ce484222325	20	18	4f5d984633110b58
 examples/part_of_a_temporary.vyrn	0	cbf29ce484222325	20	20	9d1fc421403b26ef
 examples/patchdemo.vyrn	0	cbf29ce484222325	20	19	775616f6d328241f
-examples/payloadkey.vyrn	0	cbf29ce484222325	20	18	d99de048400bb914
+examples/payloadkey.vyrn	0	cbf29ce484222325	20	17	c84ef006dfeebf2e
 examples/permute.vyrn	0	cbf29ce484222325	20	16	bf0ab8562551a5b4
 examples/pidigits.vyrn	0	cbf29ce484222325	20	17	c619121947c68cba
 examples/placeorder.vyrn	0	cbf29ce484222325	20	16	e5dd18bd4583beca
@@ -1817,7 +1817,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	18	3878f402b0994daa
 std/result.vyrn	0	cbf29ce484222325	20	18	6a532e3da17e4eab
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	53fbc5a3fb55d1c7
-std/runtime.vyrn	0	cbf29ce484222325	20	18	5a185480dc84c9b0
+std/runtime.vyrn	0	cbf29ce484222325	20	16	3993b300466fc40f
 std/scan.vyrn	0	cbf29ce484222325	20	18	7a0acf68c0acff73
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7

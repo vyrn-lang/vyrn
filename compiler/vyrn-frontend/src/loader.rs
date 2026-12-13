@@ -1404,7 +1404,7 @@ runtime_calls! {
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
     regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
-    // The maps: one body over the three key layouts. `kind` and `klen` lead (see
+    // The maps: one body over the key layouts. `kind` and `klen` lead (see
     // [`MapKey::kind`]). `mapFind`'s key is an `i64`: the value for an `Int64` key, a
     // zero-extended address otherwise.
     map_find = "mapFind" (I32, I32, I32, I32, I64, I32, I32) -> (I32);
@@ -1412,6 +1412,10 @@ runtime_calls! {
     map_reserve = "mapReserve" (I32; 4) -> ();
     map_remove_at = "mapRemoveAt" (I32; 5) -> ();
     map_keys_copy = "mapKeysCopy" (I32; 3) -> (I32);
+    // Kind 4's probe: keys, entry bytes, index, buckets, the key's hash and the bucket to
+    // start from.
+    map_probe = "mapProbe" (I32, I32, I32, I32, I64, I32) -> (I32);
+    map_put_hashed = "mapPutHashed" (I32; 5) -> ();
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrPush`
     // takes the one header it grows and returns the buffer a growth left behind; the emitter
     // frees it after storing the element. `a[i]` stays inline, by measurement.

@@ -368,8 +368,10 @@ runtime	strNew
 runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
+runtime	mapProbe
 runtime	mapFind
 runtime	mapPut
+runtime	mapPutHashed
 runtime	mapReindex
 runtime	mapReserve
 runtime	mapRemoveAt

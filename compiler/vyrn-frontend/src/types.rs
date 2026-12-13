@@ -2087,6 +2087,22 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
 /// Reduces `ty` to its structural form: a named type to its base, an
 /// application to its substituted base, a transformer to a `Record`, and
 /// `lazy T` to `fn() -> T`. An unknown name is `Unit`.
+/// Whether a `Map` key of the resolved type `ty` is its bytes: integers,
+/// `Bool`, records of such and fieldless enums, which a map packs and hashes
+/// inline. Any other key is hashed and compared through its `Hashable` and
+/// `Eq` impls. `None` where it holds a float, which no map keys on.
+pub fn key_packs(ty: &Type, types: &dyn Decls) -> Option<bool> {
+    match ty {
+        Type::Int | Type::IntN { .. } | Type::Bool => Some(true),
+        Type::Float | Type::Float32 => None,
+        Type::Record(fs) => fs.iter().try_fold(true, |packs, f| {
+            Some(key_packs(&resolve(&f.ty, types), types)? && packs)
+        }),
+        Type::Enum(vs) => Some(vs.iter().all(|v| v.payload.is_empty())),
+        _ => Some(false),
+    }
+}
+
 pub fn resolve(ty: &Type, types: &dyn Decls) -> Type {
     resolved(ty, types).into_owned()
 }

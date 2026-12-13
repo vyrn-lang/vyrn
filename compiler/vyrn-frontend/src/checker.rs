@@ -2339,26 +2339,6 @@ impl<'a> Checker<'a> {
         crate::types::resolve(ty, self)
     }
 
-    /// Refuses a user `Map` key that is not heapless all the way down:
-    /// integers, `Bool`, records of such and fieldless enums.
-    fn check_key_shape(&self, key: &Type, ty: &Type, line: usize) -> Result<(), Diagnostic> {
-        match ty {
-            Type::Int | Type::IntN { .. } | Type::Bool => Ok(()),
-            Type::Float | Type::Float32 => Err(cerr!(line, MapKeyFloat, key)),
-            Type::Record(fs) => fs
-                .iter()
-                .try_for_each(|f| self.check_key_shape(key, &self.base(&f.ty), line)),
-            Type::Enum(vs) => {
-                if vs.iter().all(|v| v.payload.is_empty()) {
-                    Ok(())
-                } else {
-                    Err(cerr!(line, MapKeyPayloadEnum, key))
-                }
-            }
-            _ => Err(cerr!(line, MapKeyOwnsHeap, key)),
-        }
-    }
-
     /// Refuses a projection whose receiver is a projection call the engines
     /// cannot resolve: one whose raw declared result is a type parameter, as
     /// `Slots<T>`'s `at` answers `T`. The engines' probes carry no
@@ -3011,8 +2991,9 @@ impl<'a> Checker<'a> {
                 }
             }
             // A key implements `Hashable`: a built-in type where std/builtins
-            // says so, a parameter by its bound, or a heapless user type by
-            // its impl. Floats are refused by name.
+            // says so, a parameter by its bound, or a user type by its impl.
+            // A user key that owns heap or a payload also implements `Eq`,
+            // and the emitter calls both impls. Floats are refused by name.
             ref map_ty if let Some((key, val)) = map_ty.map_of() => {
                 self.ensure_type_exists(key, line)?;
                 self.ensure_type_exists(val, line)?;
@@ -3022,13 +3003,19 @@ impl<'a> Checker<'a> {
                     Type::Param(p) | Type::App(Head::Param(p), _)
                         if self.param_has_bound(&p, hashable) => {}
                     shape @ (Type::Float | Type::Float32 | Type::Record(_) | Type::Enum(_)) => {
-                        self.check_key_shape(key, &shape, line)?;
-                        if self
-                            .impls
-                            .method(hashable, key, Role::Hashable.member(0))
-                            .is_none()
-                        {
+                        let Some(packs) = crate::types::key_packs(&shape, self) else {
+                            return Err(cerr!(line, MapKeyFloat, key));
+                        };
+                        let hash = self.impls.method(hashable, key, Role::Hashable.member(0));
+                        let Some(hash) = hash else {
                             return Err(cerr!(line, MapKeyNeedsHashable, key));
+                        };
+                        if !packs {
+                            let eq = Role::Eq;
+                            let Some(eq) = self.impls.method(eq.name(), key, eq.member(0)) else {
+                                return Err(cerr!(line, MapKeyNeedsEq, key));
+                            };
+                            self.dispatch([hash, eq]);
                         }
                     }
                     _ => {
@@ -3706,12 +3693,16 @@ impl<'a> Checker<'a> {
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
             // or, for a built-in type, in std/builtins. A `T: Ord` body may
-            // also compare with `==`, so a user type needs both impls.
+            // also compare with `==`, and a `T: Hashable` key that owns heap
+            // or a payload is compared through `Eq`, so such a user type
+            // needs both impls.
             _ => {
-                let ord = Role::Ord.name();
+                let compares = bound == Role::Ord.name()
+                    || (bound == Role::Hashable.name()
+                        && crate::types::key_packs(&base, self) != Some(true));
                 crate::prelude::built_in(bound, &base)
                     || (self.declares_an_impl(ty, &base, bound)
-                        && (bound != ord || self.declares_an_impl(ty, &base, Role::Eq.name())))
+                        && (!compares || self.declares_an_impl(ty, &base, Role::Eq.name())))
             }
         }
     }

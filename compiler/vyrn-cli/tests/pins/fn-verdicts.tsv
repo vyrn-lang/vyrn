@@ -926,7 +926,9 @@ examples/part_of_a_temporary.vyrn	main	no, it keeps an index check	no, its effec
 examples/patchdemo.vyrn	row	yes	no, its effect set is alloc
 examples/patchdemo.vyrn	show	no, it calls `derive$json$jsonEncoders$t4b54191ea05c176d`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/patchdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/payloadkey.vyrn		does not check	does not check
+examples/payloadkey.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/payloadkey.vyrn	Shape.hash	yes	no, `self` is Shape, not an integer, Bool or a read array of one
+examples/payloadkey.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one
 examples/permute.vyrn	iota	yes	no, its effect set is alloc
 examples/permute.vyrn	shuffle	yes	no, `p` is Array<Int64>, not an integer, Bool or a read array of one
 examples/permute.vyrn	apply	yes	no, its effect set is alloc
@@ -2983,13 +2985,15 @@ std/runtime.vyrn	strConcat	no, it calls `load64`	no, its effect set is alloc, tr
 std/runtime.vyrn	strAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapHash	no, it calls `load8`	no, its effect set is trap
-std/runtime.vyrn	mapKeyStride	yes	yes, native
+std/runtime.vyrn	mapKeyStride	yes	yes, emulated Int64
+std/runtime.vyrn	mapProbe	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapBytesEq	no, it calls `load8`	no, its effect set is trap
 std/runtime.vyrn	mapKeyEq	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	mapSlotI64	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapSlotBytes	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapFind	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapPut	no, it calls `load64`	no, its effect set is trap
+std/runtime.vyrn	mapPutHashed	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapReindex	no, it calls `fill`	no, its effect set is trap
 std/runtime.vyrn	mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapRemoveAt	no, it calls `load64`	no, its effect set is trap
