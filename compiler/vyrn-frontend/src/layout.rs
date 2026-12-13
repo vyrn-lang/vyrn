@@ -250,7 +250,6 @@ fn header(parts: &[LayoutPart], mut inline: Shape) -> Shape {
 fn part(p: LayoutPart) -> Shape {
     match p {
         LayoutPart::Ptr => Shape::Leaf(Leaf::Ptr),
-        LayoutPart::U32 => Shape::Leaf(Leaf::I32),
         LayoutPart::I64 => Shape::Leaf(Leaf::I64),
         LayoutPart::Inline => Shape::Void,
     }
@@ -333,8 +332,7 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
 /// The offset and size in bytes of the header field `path`, `"Type.field"` as
 /// [`layouts::NAMED`] names it, from the address a value of the type holds;
 /// `None` for a name the table does not hold. The offsets are [`header`]'s
-/// layout. A `String` holds the address
-/// past its header, so its offsets are negative.
+/// layout.
 pub fn header_part(path: &str) -> Option<(i64, u32)> {
     // Measured once: the core builder asks once per header access in std.
     static HEADERS: OnceLock<Vec<Layout>> = OnceLock::new();
@@ -348,9 +346,8 @@ pub fn header_part(path: &str) -> Option<(i64, u32)> {
             .collect::<Result<_, _>>()
             .expect("a header of a few words fits in a u32")
     })[t];
-    let past = if ty == "String" { l.size } else { 0 };
     let size = part(parts[i]).layout().ok()?.size;
-    Some((i64::from(l.fields[i]) - i64::from(past), size))
+    Some((i64::from(l.fields[i]), size))
 }
 
 /// The header of an `Array`'s heap block: `len` and `cap` at the offsets
@@ -548,7 +545,7 @@ mod tests {
         for f in fields {
             assert!(header_part(f).is_some(), "`{f}` names no header field");
         }
-        assert_eq!(header_part("String.len"), Some((-8, 4)));
+        assert_eq!(header_part("Array.cap"), Some((8, 8)));
     }
 
     /// Written out rather than derived, so a change to `shape_of` or to the

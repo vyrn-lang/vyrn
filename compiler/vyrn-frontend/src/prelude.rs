@@ -228,7 +228,6 @@ pub use built_in::BUILT_IN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPart {
     Ptr,
-    U32,
     I64,
     Inline,
 }
@@ -2396,7 +2395,6 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
             let parts: Vec<String> = (fields.iter().enumerate())
                 .map(|(i, (f, ty))| match ty.as_str() {
                     "Int32" => "Ptr",
-                    "UInt32" => "U32",
                     "Int64" => "I64",
                     _ if i == last => "Inline",
                     _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
