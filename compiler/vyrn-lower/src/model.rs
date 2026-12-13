@@ -846,7 +846,10 @@ impl Arrays<'_> {
             let at = (side_ex(&a.l, self.slots).zip(side_ex(&a.r, self.slots)))
                 .map(|(l, r)| Ex::Op("Vyrn.Ex.sub", vec![l, r]))
                 .ok_or("a measure outside the fragment")?;
-            return Ok(Stmt::Block(vec![Stmt::Check(polys, rule), Stmt::Set(x, at)]));
+            return Ok(Stmt::Block(vec![
+                Stmt::Check(polys, rule),
+                Stmt::Set(x, at),
+            ]));
         }
         polys.push(Poly::var(x, 1).plus(&m, -1).shift(-1));
         Ok(Stmt::Check(polys, rule))
