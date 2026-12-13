@@ -220,19 +220,19 @@ fn a_memory_row_names_the_reason_a_binding_is_not_reclaimed() {
     };
     // Rules 1 to 3 reclaim `grown` (mut), `branch` (an if-expression) and
     // `given` (a read argument).
-    has("kept             reclaimed at block exit — freeing the String buffer");
-    has("grown            reclaimed at block exit — freeing the String buffer");
-    has("branch           reclaimed at block exit — freeing the String buffer");
-    has("given            reclaimed at block exit — freeing the String buffer");
-    has("alias            reclaimed at block exit — freeing the String buffer");
+    has("kept             reclaimed at block exit — freeing the array buffer");
+    has("grown            reclaimed at block exit — freeing the array buffer");
+    has("branch           reclaimed at block exit — freeing the array buffer");
+    has("given            reclaimed at block exit — freeing the array buffer");
+    has("alias            reclaimed at block exit — freeing the array buffer");
     // A `region` is not a reason: `free` refuses an arena block by the class
     // word in its header, so the walk asks for a binding inside one like any other.
-    has("arena            reclaimed at block exit — freeing the String buffer");
+    has("arena            reclaimed at block exit — freeing the array buffer");
     // A binding that owns no heap has nothing to reclaim, so no row says so.
     assert!(!text.contains("NOT reclaimed — the type"), "{text}");
     // A lambda's capture is a deep snapshot, so the captured binding reclaims.
-    has("held             reclaimed at block exit — freeing the String buffer");
-    has("sent             reclaimed at block exit — freeing the String buffer");
+    has("held             reclaimed at block exit — freeing the array buffer");
+    has("sent             reclaimed at block exit — freeing the array buffer");
     has("named            NOT reclaimed — it is a borrow of somebody else's value");
     // `let second = ticket` takes the value, so the report names both halves of
     // one move.
@@ -366,7 +366,7 @@ const ROWS: &[Row] = &[
         why: "The container counterpart of `temporaryCall`: `.length` on an unnamed \
               Array the frame owns frees the receiver — buffer and elements — right \
               after the count is read. The producer's return KIND is the filter \
-              (FreeArr/FreeSmallArr/FreeMap join FreeStr); a declared release never \
+              (FreeSmallArr/FreeMap join FreeArr); a declared release never \
               enters the set, so the free is always silent",
     },
     Row {
@@ -1568,7 +1568,7 @@ import { print } from "std/io"
 {text}"
     );
     assert!(
-        text.contains("t                reclaimed at block exit — freeing the String buffer"),
+        text.contains("t                reclaimed at block exit — freeing the array buffer"),
         "{text}"
     );
 }
@@ -1820,7 +1820,7 @@ fn a_call_named_like_a_projection_member_owns_the_function_result() {
     let _ = std::fs::remove_dir_all(&dir);
     let text = memory_rows(SHADOWED_PROJECTION);
     assert!(
-        text.contains("r                reclaimed at block exit — freeing the String buffer"),
+        text.contains("r                reclaimed at block exit — freeing the array buffer"),
         "{text}"
     );
     let audit = String::from_utf8_lossy(&run.stderr);

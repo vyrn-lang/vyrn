@@ -337,7 +337,7 @@ impl Owned {
         };
         let part = |e: &Type| self.kind_within(e, up).is_some();
         let kind = match crate::types::resolve(ty, &*self.types) {
-            Type::Str => Some(DropKind::FreeStr),
+            Type::Str => Some(DropKind::FreeArr),
             // An array owns its elements (every route into one is a store), so
             // an element with a row makes it `Deep`, the release walk. A
             // `Param` element is `Deep` too: the emitters substitute the

@@ -4688,7 +4688,7 @@ fn main() -> Int64 {
             MemoryNote {
                 name: "b".into(),
                 line: 5,
-                text: "reclaimed at block exit \u{2014} freeing the String buffer".into(),
+                text: "reclaimed at block exit \u{2014} freeing the array buffer".into(),
                 last_use: None,
                 moved_into: None,
             },

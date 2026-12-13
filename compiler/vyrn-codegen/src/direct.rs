@@ -4365,7 +4365,7 @@ impl<'p> Fn_<'_, 'p> {
         };
         Ok(match self.cx.world.ownership.proto.release_kind(&t) {
             Some(DropKind::Release(f, _)) => Some(Rel::Call(f, t.clone())),
-            Some(DropKind::FreeStr | DropKind::FreeArr) => Some(Rel::Word),
+            Some(DropKind::FreeArr) => Some(Rel::Word),
             Some(DropKind::FreeMap) => Some(bufs(&[map::KEYS, map::VALS, map::IDX])?),
             // `data` is null until the array spills, and `free` refuses null.
             Some(DropKind::FreeSmallArr) => Some(bufs(&[small_array::DATA])?),
