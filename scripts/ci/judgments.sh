@@ -5,10 +5,11 @@
 set -eu
 [ $# -gt 0 ] || { echo "usage: judgments.sh guardmut | <suite>..." >&2; exit 2; }
 cd compiler
-cargo build --quiet -p vyrn-cli
 if [ "$*" = guardmut ]; then
   exec cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
 fi
+# One build of the suites and the vyrn binary, which resolves the runner.
+cargo test --quiet -p vyrn-cli --no-run
 filter=
 for t in "$@"; do
   [ "$t" != guardmut ] || { echo "guardmut runs alone: its feature build replaces the binary" >&2; exit 2; }
