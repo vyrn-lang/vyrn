@@ -139,7 +139,7 @@ export intrinsic fn fdReaddir(fd: Int32, buf: Int32, len: Int32, cookie: Int64, 
 
 /// `vyrn_gen.read(path, mode) -> (status << 32) | len`: the resource at
 /// `path` resolved, mediated, recorded and stashed by the generator host.
-/// The status is 0 ok, 1 io, 3 an embedded NUL.
+/// The status is 0 ok, 1 io.
 export intrinsic fn genRead(path: Int32, mode: Int32) -> Int64 effects trap
 
 /// `vyrn_gen.fetch(buf)`: the stash of the last `genRead` copied into `buf`,

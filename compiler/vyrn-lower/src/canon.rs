@@ -80,7 +80,7 @@ impl Ty {
             Type::Float => Ty::Float(64),
             Type::Float32 => Ty::Float(32),
             Type::Bool => Ty::Bool,
-            Type::Str => Ty::Str,
+            ref t if t.is_string() => Ty::Str,
             t => Ty::Other(format!("{t:?}")),
         }
     }

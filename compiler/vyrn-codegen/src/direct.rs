@@ -205,7 +205,7 @@ struct Ext {
 fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
     let mut params = Vec::new();
     for p in &f.params {
-        if matches!(p.ty, Type::Str) {
+        if p.ty.is_string() {
             params.push(ValType::I32);
             params.push(ValType::I64);
         } else {
@@ -491,7 +491,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     }
     let aliasing = (globals.iter())
         .filter(|(_, (_, ty))| {
-            cx.resolve(ty) != Type::Str
+            !cx.resolve(ty).is_string()
                 && (vyrn_frontend::declared::owns_heap(&cx.sub(ty), &cx.types)
                     || !matches!(cx.repr(ty, 0), Ok(Repr::Scalar(_))))
         })
@@ -504,7 +504,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // A reservation moves every reservation after it, so the accumulators are an ordered set.
     let mut gappend = HashMap::new();
     for name in &cx.world.ownership.accumulators {
-        if (globals.get(name)).is_some_and(|(_, ty)| cx.resolve(ty) == Type::Str) {
+        if (globals.get(name)).is_some_and(|(_, ty)| cx.resolve(ty).is_string()) {
             gappend.insert(name.clone(), m.reserve(4, 4));
         }
     }
@@ -1030,9 +1030,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // together because the free list belongs to the allocator.
     if net
         || user.iter().any(|f| {
-            f.is_export_extern
-                && (f.params.iter().any(|p| matches!(p.ty, Type::Str))
-                    || matches!(f.ret, Type::Str))
+            f.is_export_extern && (f.params.iter().any(|p| p.ty.is_string()) || f.ret.is_string())
         })
     {
         m.export("__vyrn_malloc", cx.rt.malloc);
@@ -1088,7 +1086,7 @@ fn export_done(m: &mut wasm::Module, v: ValType, task_result: u32) -> u32 {
 /// [`extern_abi_type_ok`]: vyrn_frontend::checker
 fn abi_kind(ty: &Type) -> &'static str {
     match ty {
-        Type::Str => "string",
+        ref t if t.is_string() => "string",
         Type::Bool => "bool",
         Type::Unit => "unit",
         Type::Float => "f64",
@@ -1177,33 +1175,53 @@ fn abi_section(
     m.custom("vyrn:exports", payload);
 }
 
-/// Which key family a `Map` runs on: `String` pointers, `Int64` values, or packed
-/// user keys of a fixed stride.
+/// Which key family a `Map` runs on: `Int64` values and packed user keys,
+/// which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
+/// impl is the runtime's FNV lane; or any other key, hashed and compared
+/// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MapKey {
-    Str,
+    Bytes,
     I64,
     Pack(u32),
+    Impls(u32),
 }
 
 impl MapKey {
-    /// The `(kind, klen)` pair `std/runtime`'s map body takes: 0 for a `String` column, 1 for an
-    /// `Int64` column, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s alone.
+    /// The `(kind, klen)` pair `std/runtime`'s map body takes: 0 for a byte-block column, 1
+    /// for an `Int64` column, 2 for a packed key of `klen` bytes, 4 for a key of `klen` bytes
+    /// behind its hash. Kind 3 is `tallyBytes`'s alone.
     fn kind(self) -> (i32, i32) {
         match self {
-            MapKey::Str => (0, 0),
+            MapKey::Bytes => (0, 0),
             MapKey::I64 => (1, 8),
             MapKey::Pack(n) => (2, n as i32),
+            MapKey::Impls(n) => (4, n as i32),
         }
     }
 
     /// The bytes one entry of the key column takes.
     fn stride(self) -> i32 {
         match self {
-            MapKey::Str => layout::PTR_BYTES as i32,
+            MapKey::Bytes => layout::PTR_BYTES as i32,
             MapKey::I64 => 8,
             MapKey::Pack(n) => n as i32,
+            MapKey::Impls(n) => 8 + ((n as i32 + 7) & -8),
         }
+    }
+
+    /// Where a key sits in its column entry: behind the hash for kind 4.
+    fn at(self) -> i32 {
+        match self {
+            MapKey::Impls(_) => 8,
+            _ => 0,
+        }
+    }
+
+    /// Whether the map owns heap through its keys: it frees a surplus key and releases a
+    /// removed one.
+    fn owns(self) -> bool {
+        matches!(self, MapKey::Bytes | MapKey::Impls(_))
     }
 }
 
@@ -2126,6 +2144,12 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// [`ftypes::represented`] after the substitution: the type a walk over `ty`'s storage
+    /// reads.
+    fn represented(&self, ty: &Type) -> Type {
+        ftypes::represented(&self.sub(ty), &self.types).into_owned()
+    }
+
     /// The slots a payload of type `ty` rides in.
     fn words(&self, ty: &Type) -> usize {
         layout::payload_words(&self.sub(ty), &self.types)
@@ -2351,7 +2375,7 @@ impl<'a> Cx<'a> {
         };
         let proto = &self.world.ownership.proto;
         let ruled = matches!(ty, Type::Named(n)
-            if self.types.get(n).is_some_and(|d| d.predicate.is_some()));
+            if self.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
         if ruled || vyrn_frontend::declared::owns_heap(ty, &self.types) {
             return None;
         }
@@ -2394,10 +2418,11 @@ impl<'a> Cx<'a> {
             Type::Param(p) | Type::App(Head::Param(p), _) => {
                 return Some(format!("the unsolved type parameter `{p}`"));
             }
-            Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n) {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => match self.types.get(n.as_str()) {
                 Some(_) => {}
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
-                None if vyrn_frontend::ast::is_gen_handle(n)
+                None if vyrn_frontend::prelude::ambient_type(n).is_some()
+                    || vyrn_frontend::ast::is_gen_handle(n)
                     || vyrn_frontend::ast::is_gen_record(n) => {}
                 None => return Some(format!("the unknown type `{n}`")),
             },
@@ -3164,7 +3189,7 @@ fn lower_body(
     // The fourth part: the caller's value is released before the copy-out stores over it.
     let deep_in = |t: &Type| {
         touches
-            && cx.resolve(t) != Type::Str
+            && !cx.resolve(t).is_string()
             && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
     };
     let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
@@ -4373,7 +4398,7 @@ impl<'p> Fn_<'_, 'p> {
         };
         Ok(match self.cx.world.ownership.proto.release_kind(&t) {
             Some(DropKind::Release(f, _)) => Some(Rel::Call(f, t.clone())),
-            Some(DropKind::FreeStr | DropKind::FreeArr) => Some(Rel::Word),
+            Some(DropKind::FreeArr) => Some(Rel::Word),
             Some(DropKind::FreeMap) => Some(bufs(&[map::KEYS, map::VALS, map::IDX])?),
             // `data` is null until the array spills, and `free` refuses null.
             Some(DropKind::FreeSmallArr) => Some(bufs(&[small_array::DATA])?),
@@ -4509,15 +4534,10 @@ impl<'p> Fn_<'_, 'p> {
         holes: &[String],
         line: usize,
     ) -> Result<(), String> {
+        // No region test here: `free` refuses an arena block by its class word, so the walk
+        // frees every block and the arena keeps its own.
+        let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
-            // No region test here: `free` refuses an arena block by its class word, so the
-            // walk frees every block and the arena keeps its own.
-            Type::Str => {
-                b.ins(&Instruction::LocalGet(a))
-                    .ins(&Instruction::I32Load(word()));
-                b.ins(&Instruction::Call(self.cx.rt.free));
-                Ok(())
-            }
             // The elements first, then their buffer, which the walk still reads.
             ref arr_ty if arr_ty.array_of().is_some() && self.deep_row(&self.cx.resolve(ty)) => {
                 let inner = arr_ty.array_of().expect("an array");
@@ -4561,17 +4581,16 @@ impl<'p> Fn_<'_, 'p> {
                 load_wrapped(b, a, l.fields[map::LEN]);
                 b.ins(&Instruction::LocalSet(n));
                 let kstride = mk.stride() as u32;
-                for (col, stride, elem) in [
-                    (map::KEYS, kstride, Type::Str),
-                    (map::VALS, vstride, (*vt).clone()),
+                for (col, stride, elem, at) in [
+                    (map::KEYS, kstride, (*kt).clone(), mk.at()),
+                    (map::VALS, vstride, (*vt).clone(), 0),
                 ] {
                     let buf = b.local(ValType::I32);
                     b.ins(&Instruction::LocalGet(a));
                     b.ins(&Instruction::I32Load(word_at(l.fields[col])));
                     b.ins(&Instruction::LocalSet(buf));
-                    if col == map::VALS || mk == MapKey::Str {
-                        self.each(m, b, ShapeWalk::Rel, buf, n, stride, &elem, line)?;
-                    }
+                    let walk = self.offset_local(b, buf, at);
+                    self.each(m, b, ShapeWalk::Rel, walk, n, stride, &elem, line)?;
                     b.ins(&Instruction::LocalGet(buf))
                         .ins(&Instruction::Call(self.cx.rt.free));
                 }
@@ -4698,11 +4717,6 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match w {
-            Word::Ext(ValType::I32) if matches!(*self.cx.resolved(pty), Type::Str) => {
-                load_wrapped(b, a, off);
-                b.ins(&Instruction::Call(self.cx.rt.free));
-                Ok(())
-            }
             Word::Boxed => {
                 let p = b.local(ValType::I32);
                 load_wrapped(b, a, off);
@@ -4895,7 +4909,7 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let ty = Type::result(Type::Str, Type::Str);
+        let ty = Type::result(Type::string(), Type::string());
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
             return internal("`stringFromBytes` returning a non-aggregate", line);
         };
@@ -4976,7 +4990,7 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<Type, String> {
-        let ty = Type::option(Type::Str);
+        let ty = Type::option(Type::string());
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
             return internal("`stringOf` returning a non-aggregate", line);
         };
@@ -5003,7 +5017,7 @@ impl<'p> Fn_<'_, 'p> {
         args: &[(Val, Capability)],
         line: usize,
     ) -> Result<(), String> {
-        self.core_arg(m, b, callee, args, 0, Some(&Type::Str), line)?;
+        self.core_arg(m, b, callee, args, 0, Some(&Type::string()), line)?;
         let s = b.local(ValType::I32);
         b.ins(&Instruction::LocalTee(s));
         let len = |b: &mut Frame| {
@@ -5075,8 +5089,7 @@ impl<'p> Fn_<'_, 'p> {
         arr_length(b, src);
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalGet(fault));
-        b.ins(&Instruction::I32Const(self.cx.rt.bnul as i32))
-            .ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
+        b.ins(&Instruction::I32Const(self.cx.rt.butf8 as i32))
             .ins(&Instruction::Call(self.cx.rt.str_from_bytes));
         let Ok(ret @ Ret::Words(_)) = self.cx.ret(&Type::result(Type::Int, Type::Int), line) else {
             return internal("a `strFromBytes` result that is not two words", line);
@@ -5234,7 +5247,7 @@ impl<'p> Fn_<'_, 'p> {
                     own.addr(b, 0)
                         .ok_or_else(|| defect("an append flag with no address", line))?;
                     b.ins(&Instruction::LocalGet(l));
-                    self.core_val(m, b, v, &Type::Str, line)?;
+                    self.core_val(m, b, v, &Type::string(), line)?;
                     b.ins(&Instruction::Call(self.cx.rt.str_append));
                     b.ins(&Instruction::LocalSet(l));
                 }
@@ -5244,7 +5257,7 @@ impl<'p> Fn_<'_, 'p> {
                         .ok_or_else(|| defect("an append flag with no address", line))?;
                     b.ins(&Instruction::I32Const(at as i32))
                         .ins(&Instruction::I32Load(word()));
-                    self.core_val(m, b, v, &Type::Str, line)?;
+                    self.core_val(m, b, v, &Type::string(), line)?;
                     b.ins(&Instruction::Call(self.cx.rt.str_append));
                     b.ins(&Instruction::I32Store(word()));
                 }
@@ -5587,7 +5600,7 @@ impl<'p> Fn_<'_, 'p> {
             self.arena_route(b, true);
             b.ins(&Instruction::Call(self.cx.rt.concat));
             self.arena_route(b, false);
-            return Ok(Type::Str);
+            return Ok(Type::string());
         }
         b.ins(&Instruction::Call(self.cx.rt.strcmp));
         b.ins(&Instruction::I32Const(0));
@@ -5610,8 +5623,8 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         if let [(l, _), (r, _)] = pieces {
-            self.core_val(m, b, l, &Type::Str, line)?;
-            self.core_val(m, b, r, &Type::Str, line)?;
+            self.core_val(m, b, l, &Type::string(), line)?;
+            self.core_val(m, b, r, &Type::string(), line)?;
             return self.str_bin(b, BinOp::Add, line);
         }
         let at = b.alloc(4 * pieces.len() as u32, 4);
@@ -5619,7 +5632,7 @@ impl<'p> Fn_<'_, 'p> {
         let [p, n, d, to] = [3, 4, 5, 6].map(|i| self.scratch(b, ValType::I32, i));
         let base = b.base();
         for ((v, _), w) in pieces.iter().zip(words.clone()) {
-            self.core_val(m, b, v, &Type::Str, line)?;
+            self.core_val(m, b, v, &Type::string(), line)?;
             b.ins(&Instruction::LocalSet(p))
                 .ins(&Instruction::LocalGet(base))
                 .ins(&Instruction::LocalGet(p))
@@ -5656,7 +5669,7 @@ impl<'p> Fn_<'_, 'p> {
                 .ins(&Instruction::LocalSet(to));
         }
         b.ins(&Instruction::LocalGet(d));
-        Ok(Type::Str)
+        Ok(Type::string())
     }
 
     /// `s =~ pat` with `s` on the stack; leaves a `Bool`.
@@ -5673,12 +5686,12 @@ impl<'p> Fn_<'_, 'p> {
         if vyrn_frontend::regex::backtracks(pat) {
             let f = vyrn_frontend::regex::BACKTRACK_MATCH;
             let Some(index) = (self.cx.sigs.get(f))
-                .filter(|s| s.params == [Type::Str, Type::Str] && s.ret_ty == Type::Bool)
+                .filter(|s| s.params == [Type::string(), Type::string()] && s.ret_ty == Type::Bool)
                 .map(|s| s.index)
             else {
                 return unsupported("a backtracking `=~` with no `std/regex` in the link", line);
             };
-            self.core_val(m, b, r, &Type::Str, line)?;
+            self.core_val(m, b, r, &Type::string(), line)?;
             b.ins(&Instruction::Call(index));
             return Ok(());
         }
@@ -5982,7 +5995,7 @@ impl<'p> Fn_<'_, 'p> {
         let Some(g) = self.cx.gen else {
             return unsupported(&format!("`{name}` outside a generator"), line);
         };
-        let code = Type::Named("Code".to_string());
+        let code = Type::Named("Code".into());
         match (name, args.len()) {
             // A quote: each non-empty part a `text` with the key the loader stamped and
             // the part's position, each hole a `splice`, folded left to right by `concat`.
@@ -6002,8 +6015,8 @@ impl<'p> Fn_<'_, 'p> {
                     let p = q.part(i);
                     let empty = matches!(&args[p].0, Val::Lit(Lit::Str(t)) if t.is_empty());
                     if !empty || q.parts() == 1 {
-                        self.core_arg(m, b, name, args, p, Some(&Type::Str), line)?;
-                        self.core_arg(m, b, name, args, key, Some(&Type::Str), line)?;
+                        self.core_arg(m, b, name, args, p, Some(&Type::string()), line)?;
+                        self.core_arg(m, b, name, args, key, Some(&Type::string()), line)?;
                         self.core_arg(m, b, name, args, p + 1, Some(&Type::Int), line)?;
                         self.core_arg(m, b, name, args, p + 2, Some(&Type::Int), line)?;
                         b.ins(&Instruction::Call(g.text));
@@ -6023,27 +6036,27 @@ impl<'p> Fn_<'_, 'p> {
                 Ok(code)
             }
             ("name", 1) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.name));
-                Ok(Type::Named("Name".to_string()))
+                Ok(Type::Named("Name".into()))
             }
             ("diag", 3) => {
                 for i in 0..3 {
-                    self.core_arg(m, b, name, args, i, Some(&Type::Str), line)?;
+                    self.core_arg(m, b, name, args, i, Some(&Type::string()), line)?;
                 }
                 b.ins(&Instruction::Call(g.diag));
                 Ok(code)
             }
             ("codeAt", 4) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 self.core_arg(m, b, name, args, 1, Some(&Type::Int), line)?;
                 self.core_arg(m, b, name, args, 2, Some(&Type::Int), line)?;
-                self.core_arg(m, b, name, args, 3, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 3, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.code_at));
                 Ok(code)
             }
             ("syntaxParser" | "syntaxReporter", 1) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 let import = match name {
                     "syntaxParser" => g.syntax_parser,
                     _ => g.syntax_reporter,
@@ -6053,7 +6066,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             ("at", 4) => {
                 self.core_arg(m, b, name, args, 0, Some(&code), line)?;
-                self.core_arg(m, b, name, args, 1, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
                 self.core_arg(m, b, name, args, 2, Some(&Type::Int), line)?;
                 self.core_arg(m, b, name, args, 3, Some(&Type::Int), line)?;
                 b.ins(&Instruction::Call(g.at));
@@ -6064,13 +6077,13 @@ impl<'p> Fn_<'_, 'p> {
                 self.core_arg(m, b, name, args, 0, Some(&code), line)?;
                 b.ins(&Instruction::Call(g.render));
                 self.fetch_str(b, g);
-                Ok(Type::Str)
+                Ok(Type::string())
             }
             // `reflect` leaves the value host-side as atoms; the `next` calls pull them back.
             // The synthesized decoder and the host both walk the type.
             (crate::GEN_REFLECT, 2) => {
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
-                self.core_arg(m, b, name, args, 1, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.reflect));
                 Ok(Type::Unit)
             }
@@ -6081,11 +6094,11 @@ impl<'p> Fn_<'_, 'p> {
             (crate::GEN_NEXT_STR, 0) => {
                 b.ins(&Instruction::Call(g.next_str));
                 self.fetch_str(b, g);
-                Ok(Type::Str)
+                Ok(Type::string())
             }
             // A reflected type's spelling as `Code`, the call site's data.
             (crate::GEN_CODE, 1) => {
-                self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+                self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
                 b.ins(&Instruction::Call(g.data));
                 Ok(code)
             }
@@ -6116,7 +6129,7 @@ impl<'p> Fn_<'_, 'p> {
         let (v, _) = &args[h];
         let vty = self.cx.resolve(&self.core_ty(v, &Type::Int));
         let tag = match &vty {
-            Type::Str => crate::TAG_STR,
+            ref t if t.is_string() => crate::TAG_STR,
             // A `Name` is a handle to its identifier's span, spliced as `Code` is.
             Type::Named(n) if vyrn_frontend::ast::is_gen_handle(n) => crate::TAG_CODE,
             Type::Bool => crate::TAG_BOOL,
@@ -6131,9 +6144,9 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(tag));
         // `bits` then `ptr`: a String is a zero word and the pointer, anything else
         // the word and a null pointer.
-        if vty == Type::Str {
+        if vty.is_string() {
             b.ins(&Instruction::I64Const(0));
-            self.core_arg(m, b, name, args, h, Some(&Type::Str), line)?;
+            self.core_arg(m, b, name, args, h, Some(&Type::string()), line)?;
         } else {
             self.core_arg(m, b, name, args, h, Some(&vty), line)?;
             match &vty {
@@ -6158,7 +6171,7 @@ impl<'p> Fn_<'_, 'p> {
             }
             b.ins(&Instruction::I32Const(0));
         }
-        self.core_arg(m, b, name, args, h + 2, Some(&Type::Str), line)?;
+        self.core_arg(m, b, name, args, h + 2, Some(&Type::string()), line)?;
         b.ins(&Instruction::Call(g.splice));
         Ok(())
     }
@@ -6224,7 +6237,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
-            if matches!(*self.cx.resolved(p), Type::Str) {
+            if self.cx.resolved(p).is_string() {
                 // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);
@@ -6263,7 +6276,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(s));
                 b.ins(&Instruction::Call(self.cx.rt.free));
             }
-            Type::Str => {
+            ref t if t.is_string() => {
                 b.ins(&Instruction::Call(self.cx.rt.print_str));
             }
             Type::Bool => {
@@ -6282,7 +6295,7 @@ impl<'p> Fn_<'_, 'p> {
         match self.cx.resolve(t) {
             // Copy, so the result owns its storage: `let t = "\{s}"` is `@str(s)` alone, and
             // passing the pointer through would free one buffer twice.
-            Type::Str => self.str_dup(b),
+            ref t if t.is_string() => self.str_dup(b),
             ref it if Num::of(it).is_some() => {
                 let n = Num::of(it).unwrap();
                 widen(b, n);
@@ -6823,7 +6836,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(None);
         }
         match (field, self.cx.resolve(base)) {
-            (prelude::BYTE_LENGTH, Type::Str) => {
+            (prelude::BYTE_LENGTH, ref t) if t.is_string() => {
                 str_len(b);
             }
             ("length", Type::App(Head::Intrinsic(Intrinsic::Array), _)) => {
@@ -7477,7 +7490,7 @@ impl<'p> Fn_<'_, 'p> {
                     byte: false,
                 }
             }
-            Type::Str => {
+            ref t if t.is_string() => {
                 b.ins(&Instruction::LocalGet(addr));
                 str_len(b);
                 b.ins(&Instruction::LocalSet(len));
@@ -7638,7 +7651,7 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         };
         if row.verdict == Verdict::Kept {
-            let ty = Type::Named(decl.name.clone());
+            let ty = Type::Named(decl.name.clone().into());
             self.core_val(m, b, &Val::Name(n), &ty, line)?;
             self.emit_validation(b, decl, line)?;
             b.ins(&Instruction::Drop);
@@ -7732,7 +7745,7 @@ impl<'p> Fn_<'_, 'p> {
             if row.verdict == Verdict::Kept {
                 let says = Val::Lit(Lit::Str(says.to_string()));
                 s.panic_line(m, b, None, |s, m, b| {
-                    s.core_val(m, b, &says, &Type::Str, line)
+                    s.core_val(m, b, &says, &Type::string(), line)
                 })?;
                 b.ins(&Instruction::Unreachable);
             } else {
@@ -8685,10 +8698,6 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(());
         }
         match self.cx.repr(ty, line)? {
-            Repr::Scalar(ValType::I32) if matches!(*self.cx.resolved(ty), Type::Str) => {
-                self.str_dup(b);
-                Ok(())
-            }
             Repr::Agg(l) => {
                 let src = b.local(ValType::I32);
                 b.ins(&Instruction::LocalSet(src));
@@ -8703,7 +8712,15 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(a));
                 Ok(())
             }
-            // An `Array`'s block: the copy walk writes the fresh block over the word it reads.
+            // An `Array`'s block, copied from the word on the stack.
+            Repr::Scalar(ValType::I32) if let Some(inner) = self.cx.represented(ty).array_of() => {
+                let stride = self.stride(&inner, line)?;
+                let (nb, n) = self.arr_dup(b, stride);
+                self.arr_walk(m, b, nb, n, stride, &inner, line)?;
+                b.ins(&Instruction::LocalGet(nb));
+                Ok(())
+            }
+            // Any other block: the copy walk writes the fresh block over the word it reads.
             Repr::Scalar(_) => {
                 let v = b.local(ValType::I32);
                 b.ins(&Instruction::LocalSet(v));
@@ -9002,6 +9019,57 @@ impl<'p> Fn_<'_, 'p> {
         }
     }
 
+    /// Copies the `Array` block whose header address is on the stack: the header and the
+    /// elements in one copy, the empty array's header being the zero page's. Leaves nothing
+    /// on the stack and returns the locals of the fresh block and of its length.
+    fn arr_dup(&mut self, b: &mut Frame, stride: u32) -> (u32, u32) {
+        let (n, bytes, src) = (
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+        );
+        b.ins(&Instruction::LocalTee(src));
+        b.ins(&Instruction::I64Load(at(arr_len())));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::LocalTee(n));
+        if stride != 1 {
+            b.ins(&Instruction::I32Const(stride as i32));
+            b.ins(&Instruction::I32Mul);
+        }
+        b.ins(&Instruction::I32Const(arr_data_at() as i32));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(bytes));
+        let nb = self.dup_buf(b, src, bytes, bytes);
+        // The copy's capacity is its length: a copy is a fresh block, and the room the
+        // original had spare is not part of its value.
+        b.ins(&Instruction::LocalGet(nb));
+        b.ins(&Instruction::LocalGet(n));
+        b.ins(&Instruction::I64ExtendI32U);
+        b.ins(&Instruction::I64Store(at(arr_cap())));
+        (nb, n)
+    }
+
+    /// Copies each of the `n` elements of the fresh `Array` block `nb` that reach heap.
+    #[allow(clippy::too_many_arguments)]
+    fn arr_walk(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        nb: u32,
+        n: u32,
+        stride: u32,
+        inner: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        if !self.walks(false, inner) {
+            return Ok(());
+        }
+        let data = b.local(ValType::I32);
+        arr_data(b, nb);
+        b.ins(&Instruction::LocalSet(data));
+        self.each(m, b, ShapeWalk::Copy, data, n, stride, inner, line)
+    }
+
     /// Emits the walk that duplicates the storage a `ty` value at `a` owns.
     fn copy_body(
         &mut self,
@@ -9011,48 +9079,17 @@ impl<'p> Fn_<'_, 'p> {
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
+        let ty = &self.cx.represented(ty);
         match self.cx.resolve(ty) {
-            Type::Str => {
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::LocalGet(a));
-                b.ins(&Instruction::I32Load(word()));
-                self.str_dup(b);
-                b.ins(&Instruction::I32Store(word()));
-                Ok(())
-            }
             ref arr_ty if let Some(inner) = arr_ty.array_of() => {
                 let stride = self.stride(&inner, line)?;
-                let (n, bytes, src) = (
-                    b.local(ValType::I32),
-                    b.local(ValType::I32),
-                    b.local(ValType::I32),
-                );
-                // The header and the elements in one copy; the empty array's header is the
-                // zero page's.
+                b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::I32Load(word_at(0)));
-                b.ins(&Instruction::LocalTee(src));
-                b.ins(&Instruction::I64Load(at(arr_len())));
-                b.ins(&Instruction::I32WrapI64);
-                b.ins(&Instruction::LocalTee(n));
-                b.ins(&Instruction::I32Const(stride as i32));
-                b.ins(&Instruction::I32Mul);
-                b.ins(&Instruction::I32Const(arr_data_at() as i32));
-                b.ins(&Instruction::I32Add);
-                b.ins(&Instruction::LocalSet(bytes));
-                let nb = self.dup_buf(b, src, bytes, bytes);
-                // The copy's capacity is its length: a copy is a fresh block,
-                // and the room the original had spare is not part of its value.
-                b.ins(&Instruction::LocalGet(nb));
-                b.ins(&Instruction::LocalGet(n));
-                b.ins(&Instruction::I64ExtendI32U);
-                b.ins(&Instruction::I64Store(at(arr_cap())));
-                b.ins(&Instruction::LocalGet(a));
+                let (nb, n) = self.arr_dup(b, stride);
                 b.ins(&Instruction::LocalGet(nb));
                 b.ins(&Instruction::I32Store(word_at(0)));
-                arr_data(b, nb);
-                b.ins(&Instruction::LocalSet(src));
-                self.each(m, b, ShapeWalk::Copy, src, n, stride, &inner, line)
+                self.arr_walk(m, b, nb, n, stride, &inner, line)
             }
             // A `SmallArray<T, N>` that has not spilled owns no buffer, so the
             // header copy is the whole copy of its storage.
@@ -9109,9 +9146,9 @@ impl<'p> Fn_<'_, 'p> {
                 load_wrapped(b, a, l.fields[map::CAP]);
                 b.ins(&Instruction::LocalSet(cap));
                 let kstride = mk.stride() as u32;
-                for (col, stride, elem) in [
-                    (map::KEYS, kstride, Type::Str),
-                    (map::VALS, vstride, (*vt).clone()),
+                for (col, stride, elem, at) in [
+                    (map::KEYS, kstride, (*kt).clone(), mk.at()),
+                    (map::VALS, vstride, (*vt).clone(), 0),
                 ] {
                     let (src, live, room) = (
                         b.local(ValType::I32),
@@ -9133,9 +9170,8 @@ impl<'p> Fn_<'_, 'p> {
                     b.ins(&Instruction::LocalGet(a));
                     b.ins(&Instruction::LocalGet(nb));
                     b.ins(&Instruction::I32Store(word_at(l.fields[col])));
-                    if col == map::VALS || mk == MapKey::Str {
-                        self.each(m, b, ShapeWalk::Copy, nb, n, stride, &elem, line)?;
-                    }
+                    let walk = self.offset_local(b, nb, at);
+                    self.each(m, b, ShapeWalk::Copy, walk, n, stride, &elem, line)?;
                 }
                 // The index is copied, not rebuilt: it holds positions, and the
                 // copy keeps capacity and order. `cap * 2` buckets of 8 bytes.
@@ -9219,14 +9255,6 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         match w {
-            Word::Ext(ValType::I32) if matches!(*self.cx.resolved(pty), Type::Str) => {
-                b.ins(&Instruction::LocalGet(a));
-                load_wrapped(b, a, off);
-                self.str_dup(b);
-                b.ins(&Instruction::I64ExtendI32U);
-                b.ins(&Instruction::I64Store(at(off)));
-                Ok(())
-            }
             Word::Boxed => {
                 let size = self.cx.layout(pty, line)?.size;
                 let (src, bytes) = (b.local(ValType::I32), b.local(ValType::I32));
@@ -9403,7 +9431,7 @@ impl<'p> Fn_<'_, 'p> {
             .get(name)
             .cloned()
             .ok_or_else(|| gap(&format!("a fallible construction of `{name}`"), line))?;
-        let ty = Type::option(Type::Named(name.to_string()));
+        let ty = Type::option(Type::Named(name.into()));
         let Repr::Agg(l) = self.cx.repr(&ty, line)? else {
             return internal("a fallible construction of a non-aggregate Option", line);
         };
@@ -9748,7 +9776,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         // Miss: build the key; an `Err` from `str_from_bytes` traps.
-        let rty = Type::result(Type::Str, Type::Str);
+        let rty = Type::result(Type::string(), Type::string());
         let rl = self.cx.layout(&rty, line)?;
         let dest = b.alloc(rl.size, rl.align);
         self.str_from_bytes(b, dest, wsrc, line)?;
@@ -9771,7 +9799,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32WrapI64);
         b.ins(&Instruction::LocalSet(k));
         // The probe found no entry and the key is ours, so it is stored, not copied.
-        self.map_reserve(b, hdr, &l, 8, MapKey::Str);
+        self.map_reserve(b, hdr, &l, 8, MapKey::Bytes);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
         load_wrapped(b, hdr, l.fields[map::LEN]);
@@ -9781,7 +9809,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Add);
         b.ins(&Instruction::LocalGet(k));
         b.ins(&Instruction::I32Store(word()));
-        self.map_put(b, hdr, &l, idx, MapKey::Str);
+        self.map_put(b, hdr, &l, idx, MapKey::Bytes);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
@@ -9832,14 +9860,14 @@ impl<'p> Fn_<'_, 'p> {
         self.core_val(m, b, count, &Type::Int, line)?;
         b.ins(&Instruction::LocalSet(n));
         let idx = b.local(ValType::I32);
-        self.map_scan(b, hdr, &l, k, idx, mk);
+        let key_t = self.map_key_type(mty);
+        let h = self.map_scan(m, b, hdr, &l, k, idx, mk, &key_t, line)?;
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32Const(0));
         b.ins(&Instruction::I32LtS);
         b.ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
-        // Miss: reserve, append the key, index it, start the count at `n`. Int64 and
-        // packed keys are stored by value, never dup'd or freed.
+        // Miss: reserve, append a copy of the read key, index it, start the count at `n`.
         self.map_reserve(b, hdr, &l, 8, mk);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
@@ -9848,21 +9876,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(mk.stride()));
         b.ins(&Instruction::I32Mul);
         b.ins(&Instruction::I32Add);
-        match mk {
-            MapKey::I64 => {
-                b.ins(&Instruction::LocalGet(k));
-                b.ins(&Instruction::I64Store(at(0)));
-            }
-            MapKey::Pack(stride) => {
-                b.ins(&Instruction::LocalGet(k));
-                b.copy(stride);
-            }
-            MapKey::Str => {
-                b.ins(&Instruction::LocalGet(k));
-                self.str_dup(b);
-                b.ins(&Instruction::I32Store(word()));
-            }
-        }
+        self.map_store_key(m, b, k, h, mk, &key_t, true, line)?;
         self.map_put(b, hdr, &l, idx, mk);
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::LocalGet(hdr));
@@ -9925,9 +9939,9 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(raw));
                 self.pack_key(b, raw, key_t, line)?
             }
-            MapKey::Str => {
+            MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
-                self.part(m, b, parts, key, &Type::Str, line)?;
+                self.part(m, b, parts, key, key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
@@ -9940,7 +9954,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(v));
 
         let idx = b.local(ValType::I32);
-        self.map_scan(b, hdr, l, k, idx, mk);
+        let h = self.map_scan(m, b, hdr, l, k, idx, mk, key_t, line)?;
         b.ins(&Instruction::LocalGet(idx));
         b.ins(&Instruction::I32Const(0));
         b.ins(&Instruction::I32LtS);
@@ -9955,20 +9969,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I32Const(mk.stride()));
         b.ins(&Instruction::I32Mul);
         b.ins(&Instruction::I32Add);
-        match mk {
-            MapKey::I64 => {
-                b.ins(&Instruction::LocalGet(k));
-                b.ins(&Instruction::I64Store(at(0)));
-            }
-            MapKey::Pack(stride) => {
-                b.ins(&Instruction::LocalGet(k));
-                b.copy(stride);
-            }
-            MapKey::Str => {
-                b.ins(&Instruction::LocalGet(k));
-                b.ins(&Instruction::I32Store(word()));
-            }
-        }
+        self.map_store_key(m, b, k, h, mk, key_t, false, line)?;
         // `map_reserve` grew and rebuilt the index, so only this entry is missing
         // from it, which keeps the append O(1).
         self.map_put(b, hdr, l, idx, mk);
@@ -9988,10 +9989,14 @@ impl<'p> Fn_<'_, 'p> {
             self.rel_entry(m, b, old, val, line)?;
         }
         // Freed inside a `region` too: an arena block's class word is 0, so `free` leaves it
-        // to the region (`std/runtime`'s ownership test). Int64 keys own nothing.
-        if mk == MapKey::Str {
-            b.ins(&Instruction::LocalGet(k));
-            b.ins(&Instruction::Call(self.cx.rt.free));
+        // to the region (`std/runtime`'s ownership test). Int64 and packed keys own nothing.
+        match mk {
+            MapKey::Bytes => {
+                b.ins(&Instruction::LocalGet(k));
+                b.ins(&Instruction::Call(self.cx.rt.free));
+            }
+            MapKey::Impls(_) => self.rel_entry(m, b, k, key_t, line)?,
+            MapKey::I64 | MapKey::Pack(_) => {}
         }
         self.depth -= 1;
         b.ins(&Instruction::End);
@@ -10011,9 +10016,28 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
-    /// `mapFind(kind, klen, keys, len, key, idx, cap)` into `idx`. `k` holds the key: an `i64`
-    /// for an Int64 key, else an `i32` address, widened to `i64` for the runtime.
-    fn map_scan(&mut self, b: &mut Frame, hdr: u32, l: &Layout, k: u32, idx: u32, mk: MapKey) {
+    /// The entry of the key `k` holds into `idx`, negative on a miss: `mapFind(kind, klen,
+    /// keys, len, key, idx, cap)`, or kind 4's probe ([`Fn_::map_probe`]). `k` holds the key:
+    /// an `i64` for an Int64 key, else an `i32` address, widened to `i64` for the runtime.
+    /// Returns the local holding a kind-4 key's hash, which its store writes.
+    #[allow(clippy::too_many_arguments)]
+    fn map_scan(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        hdr: u32,
+        l: &Layout,
+        k: u32,
+        idx: u32,
+        mk: MapKey,
+        key_t: &Type,
+        line: usize,
+    ) -> Result<Option<u32>, String> {
+        if let MapKey::Impls(_) = mk {
+            return self
+                .map_probe(m, b, hdr, l, k, idx, mk, key_t, line)
+                .map(Some);
+        }
         let (kind, klen) = mk.kind();
         b.ins(&Instruction::I32Const(kind));
         b.ins(&Instruction::I32Const(klen));
@@ -10029,11 +10053,218 @@ impl<'p> Fn_<'_, 'p> {
         load_wrapped(b, hdr, l.fields[map::CAP]);
         b.ins(&Instruction::Call(self.cx.rt.map_find));
         b.ins(&Instruction::LocalSet(idx));
+        Ok(None)
     }
 
-    /// `mapPut(kind, klen, keys, idx, cap * 2, i)`: record the entry at
-    /// position `idx`, whose key is already in the column.
+    /// Kind 4's lookup: hashes the key at the address `k` holds through its type's
+    /// `Hashable` impl, then walks `mapProbe`'s candidates, comparing each through the
+    /// type's `Eq` impl. Leaves the entry's position in `idx`, negative on a miss, and
+    /// returns the local holding the hash.
+    #[allow(clippy::too_many_arguments)]
+    fn map_probe(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        hdr: u32,
+        l: &Layout,
+        k: u32,
+        idx: u32,
+        mk: MapKey,
+        key_t: &Type,
+        line: usize,
+    ) -> Result<u32, String> {
+        let ks = mk.stride();
+        let (h, s, ent, cand) = (
+            b.local(ValType::I64),
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+            b.local(ValType::I32),
+        );
+        self.call_key_impl(m, b, prelude::Role::Hashable, key_t, &[k], line)?;
+        b.ins(&Instruction::LocalTee(h));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::LocalSet(s));
+        b.ins(&Instruction::I32Const(-1));
+        b.ins(&Instruction::LocalSet(idx));
+        // A map that never grew has no index to probe.
+        load_wrapped(b, hdr, l.fields[map::CAP]);
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        let out = self.depth;
+        b.ins(&Instruction::Block(BlockType::Empty));
+        self.depth += 1;
+        let again = self.depth;
+        b.ins(&Instruction::Loop(BlockType::Empty));
+        self.depth += 1;
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        b.ins(&Instruction::I32Const(ks));
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        load_wrapped(b, hdr, l.fields[map::CAP]);
+        b.ins(&Instruction::I32Const(2));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::LocalGet(h));
+        b.ins(&Instruction::LocalGet(s));
+        b.ins(&Instruction::Call(self.cx.rt.map_probe));
+        b.ins(&Instruction::LocalTee(s));
+        b.ins(&Instruction::I32Const(8));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::I64Load(at(0)));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::I32Const(1));
+        b.ins(&Instruction::I32Sub);
+        b.ins(&Instruction::LocalTee(ent));
+        b.ins(&Instruction::I32Const(0));
+        b.ins(&Instruction::I32LtS);
+        let miss = self.br_to(out);
+        b.ins(&Instruction::BrIf(miss));
+        b.ins(&Instruction::LocalGet(hdr));
+        b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+        b.ins(&Instruction::LocalGet(ent));
+        b.ins(&Instruction::I32Const(ks));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::I32Const(mk.at()));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(cand));
+        self.call_key_impl(m, b, prelude::Role::Eq, key_t, &[cand, k], line)?;
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        b.ins(&Instruction::LocalGet(ent));
+        b.ins(&Instruction::LocalSet(idx));
+        let hit = self.br_to(out);
+        b.ins(&Instruction::Br(hit));
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        b.ins(&Instruction::LocalGet(s));
+        b.ins(&Instruction::I32Const(1));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(s));
+        let back = self.br_to(again);
+        b.ins(&Instruction::Br(back));
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        Ok(h)
+    }
+
+    /// Calls the `role` impl member of `key_t` on the key values at the addresses `args`
+    /// hold, leaving its result on the stack. The checker reached the member where it
+    /// admitted `key_t` as a key.
+    fn call_key_impl(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        role: prelude::Role,
+        key_t: &Type,
+        args: &[u32],
+        line: usize,
+    ) -> Result<(), String> {
+        let f = ftypes::type_key(key_t)
+            .map(|key| ftypes::impl_method_name(role.name(), &key, role.member(0)));
+        let Some(sig) = f.as_ref().and_then(|f| self.cx.sigs.get(f)).cloned() else {
+            return unsupported(
+                &format!("the `{}` impl of the key `{key_t}`", role.name()),
+                line,
+            );
+        };
+        for (a, param) in args.iter().zip(&sig.params) {
+            self.push_place(b, Place::Local(*a), key_t, line)?;
+            self.coerce(m, b, key_t, param, line)?;
+        }
+        b.ins(&Instruction::Call(sig.index));
+        Ok(())
+    }
+
+    /// Stores the key `k` holds into the key column entry whose address is on the stack;
+    /// `h` holds a kind-4 key's hash. `dup` gives a read key's copy its own heap; a key the
+    /// map takes moves in.
+    #[allow(clippy::too_many_arguments)]
+    fn map_store_key(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        k: u32,
+        h: Option<u32>,
+        mk: MapKey,
+        key_t: &Type,
+        dup: bool,
+        line: usize,
+    ) -> Result<(), String> {
+        match (mk, h) {
+            (MapKey::I64, _) => {
+                b.ins(&Instruction::LocalGet(k));
+                b.ins(&Instruction::I64Store(at(0)));
+            }
+            (MapKey::Pack(stride), _) => {
+                b.ins(&Instruction::LocalGet(k));
+                b.copy(stride);
+            }
+            (MapKey::Bytes, _) => {
+                b.ins(&Instruction::LocalGet(k));
+                if dup {
+                    self.str_dup(b);
+                }
+                b.ins(&Instruction::I32Store(word()));
+            }
+            (MapKey::Impls(_), Some(h)) => {
+                let e = b.local(ValType::I32);
+                b.ins(&Instruction::LocalTee(e));
+                b.ins(&Instruction::LocalGet(h));
+                b.ins(&Instruction::I64Store(at(0)));
+                b.ins(&Instruction::LocalGet(e));
+                b.ins(&Instruction::I32Const(mk.at()));
+                b.ins(&Instruction::I32Add);
+                b.ins(&Instruction::LocalTee(e));
+                b.ins(&Instruction::LocalGet(k));
+                b.copy(self.cx.layout(key_t, line)?.size);
+                if dup {
+                    self.copy_at(m, b, e, key_t, line)?;
+                }
+            }
+            (MapKey::Impls(_), None) => {
+                return internal("a kind-4 key stored without its hash", line)
+            }
+        }
+        Ok(())
+    }
+
+    /// A local holding `base + at`, or `base` itself for 0.
+    fn offset_local(&self, b: &mut Frame, base: u32, at: i32) -> u32 {
+        if at == 0 {
+            return base;
+        }
+        let l = b.local(ValType::I32);
+        b.ins(&Instruction::LocalGet(base));
+        b.ins(&Instruction::I32Const(at));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(l));
+        l
+    }
+
+    /// `mapPut(kind, klen, keys, idx, cap * 2, i)`, or `mapPutHashed` for kind 4: record the
+    /// entry at position `idx`, whose key is already in the column.
     fn map_put(&mut self, b: &mut Frame, hdr: u32, l: &Layout, idx: u32, mk: MapKey) {
+        if let MapKey::Impls(_) = mk {
+            b.ins(&Instruction::LocalGet(hdr));
+            b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+            b.ins(&Instruction::I32Const(mk.stride()));
+            b.ins(&Instruction::LocalGet(hdr));
+            b.ins(&Instruction::I32Load(word_at(l.fields[map::IDX])));
+            load_wrapped(b, hdr, l.fields[map::CAP]);
+            b.ins(&Instruction::I32Const(2));
+            b.ins(&Instruction::I32Mul);
+            b.ins(&Instruction::LocalGet(idx));
+            b.ins(&Instruction::Call(self.cx.rt.map_put_hashed));
+            return;
+        }
         let (kind, klen) = mk.kind();
         b.ins(&Instruction::I32Const(kind));
         b.ins(&Instruction::I32Const(klen));
@@ -10048,14 +10279,27 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::Call(self.cx.rt.map_put));
     }
 
-    /// Which key family a map runs on: `String` pointers, `Int64` values, or packed user keys
-    /// of a fixed stride.
+    /// Which key family a map runs on ([`MapKey`]).
     fn map_key(&mut self, key_t: &Type, line: usize) -> Result<MapKey, String> {
         Ok(match self.cx.resolve(key_t) {
             Type::Int => MapKey::I64,
-            Type::Record(_) | Type::Enum(_) => MapKey::Pack(self.cx.layout(key_t, line)?.size),
-            _ => MapKey::Str,
+            t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_packs(&t, self.cx.types) {
+                Some(true) => MapKey::Pack(self.cx.layout(key_t, line)?.size),
+                _ if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
+                    MapKey::Impls(self.stride(key_t, line)?)
+                }
+                _ => return unsupported(&format!("a `Map` key of `{key_t}`"), line),
+            },
+            _ => MapKey::Bytes,
         })
+    }
+
+    /// The key type of the map type `mty`.
+    fn map_key_type(&self, mty: &Type) -> Type {
+        self.cx
+            .resolve(mty)
+            .into_map()
+            .map_or(Type::string(), |(k, _)| k)
     }
 
     /// Packs a user key into a zeroed frame slot, so a byte compare is field-wise equality.
@@ -10149,7 +10393,8 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(u32, Arc<Layout>, MapKey), String> {
         let (k, l, mk) = self.map_key_local(m, b, mty, key, line)?;
         let idx = b.local(ValType::I32);
-        self.map_scan(b, hdr, &l, k, idx, mk);
+        let key_t = self.map_key_type(mty);
+        self.map_scan(m, b, hdr, &l, k, idx, mk, &key_t, line)?;
         Ok((idx, l, mk))
     }
 
@@ -10163,11 +10408,7 @@ impl<'p> Fn_<'_, 'p> {
         key: &Val,
         line: usize,
     ) -> Result<(u32, Arc<Layout>, MapKey), String> {
-        let key_t = self
-            .cx
-            .resolve(mty)
-            .into_map()
-            .map_or(Type::Str, |(k, _)| k);
+        let key_t = self.map_key_type(mty);
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
         let k = match mk {
@@ -10183,9 +10424,9 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(raw));
                 self.pack_key(b, raw, &key_t, line)?
             }
-            MapKey::Str => {
+            MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
-                self.core_val(m, b, key, &Type::Str, line)?;
+                self.core_val(m, b, key, &key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
@@ -10324,11 +10565,11 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         if name == "logger" {
-            self.core_arg(m, b, name, args, 0, Some(&Type::Str), line)?;
+            self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
             return Ok(Type::Logger);
         }
         self.core_arg(m, b, name, args, 0, Some(&Type::Logger), line)?;
-        self.core_arg(m, b, name, args, 1, Some(&Type::Str), line)?;
+        self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
         if log_internal(name).unwrap_or(0) < self.cx.log_level {
             // Below the threshold: the two values are the only thing this
             // site leaves behind, and `Unit` means nobody consumes them.
@@ -10516,7 +10757,7 @@ impl<'p> Fn_<'_, 'p> {
         };
         let mk = self.map_key(&key_t, line)?;
         let l = self.cx.layout(mty, line)?;
-        let aty = Type::array(key_t);
+        let aty = Type::array(key_t.clone());
         let (len, blk) = (b.local(ValType::I32), b.local(ValType::I32));
         load_wrapped(b, hdr, l.fields[map::LEN]);
         b.ins(&Instruction::LocalSet(len));
@@ -10526,13 +10767,14 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(hdr));
         b.ins(&Instruction::Call(self.cx.rt.map_keys_copy));
         b.ins(&Instruction::LocalSet(blk));
-        if mk == MapKey::Str {
+        if mk.owns() {
             let data = b.local(ValType::I32);
             b.ins(&Instruction::LocalGet(blk));
             b.ins(&Instruction::I32Const(arr_data_at() as i32));
             b.ins(&Instruction::I32Add);
             b.ins(&Instruction::LocalSet(data));
-            self.each(m, b, ShapeWalk::Copy, data, len, 4, &Type::Str, line)?;
+            let stride = self.stride(&key_t, line)?;
+            self.each(m, b, ShapeWalk::Copy, data, len, stride, &key_t, line)?;
         }
         b.ins(&Instruction::LocalGet(blk));
         Ok(aty)
@@ -10549,7 +10791,7 @@ impl<'p> Fn_<'_, 'p> {
         key: &Val,
         line: usize,
     ) -> Result<Type, String> {
-        let Some((_, val)) = self.cx.resolve(mty).into_map() else {
+        let Some((key_t, val)) = self.cx.resolve(mty).into_map() else {
             return unsupported(&format!("`remove` on `{mty}`"), line);
         };
         let (idx, l, mk) = self.map_find(m, b, hdr, mty, key, line)?;
@@ -10569,11 +10811,11 @@ impl<'p> Fn_<'_, 'p> {
         // own nothing. Nothing aliases the entry, because `keys()` copies. No `region`
         // check: the arena refuses `String` keys, and a map built in one holds buffers
         // the arena never had.
-        let mut cols = vec![(l.fields[map::VALS], esz, val.clone())];
-        if mk == MapKey::Str {
-            cols.insert(0, (l.fields[map::KEYS], 4i32, Type::Str));
+        let mut cols = vec![(l.fields[map::VALS], esz, val.clone(), 0)];
+        if mk.owns() {
+            cols.insert(0, (l.fields[map::KEYS], mk.stride(), key_t, mk.at()));
         }
-        for (field, stride, ety) in cols {
+        for (field, stride, ety, off) in cols {
             let a = b.local(ValType::I32);
             b.ins(&Instruction::LocalGet(hdr));
             b.ins(&Instruction::I32Load(word_at(field)));
@@ -10581,6 +10823,10 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::I32Const(stride));
             b.ins(&Instruction::I32Mul);
             b.ins(&Instruction::I32Add);
+            if off != 0 {
+                b.ins(&Instruction::I32Const(off));
+                b.ins(&Instruction::I32Add);
+            }
             b.ins(&Instruction::LocalSet(a));
             self.rel_entry(m, b, a, &ety, line)?;
         }
@@ -11091,8 +11337,7 @@ struct Rt {
     /// `trapAt`'s table: a row of two interned addresses per `trap::Rule`, laid out by
     /// `runtime`.
     trap_table: u32,
-    /// `strFromBytes`'s two failure messages.
-    bnul: u32,
+    /// `strFromBytes`'s failure message.
     butf8: u32,
     /// The injected clock and seed keys, `VYRN_FIXED_TIME=` and `VYRN_FIXED_SEED=`. The name
     /// carries its own `=`, so a lookup is one prefix test.
@@ -11226,9 +11471,8 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
     // argument.
     let utf8d = m.data(&crate::utf8d_table(), 1);
     rt.utf8d = utf8d;
-    // `strFromBytes`'s two failure wordings, from `io_message`: an embedded NUL is refused
-    // before the UTF-8 check. Every call passes them, so the module never spells them.
-    rt.bnul = rt.intern(m, crate::io_message("bnul"));
+    // `strFromBytes`'s failure wording, from `io_message`. Every call passes it, so the
+    // module never spells it.
     rt.butf8 = rt.intern(m, crate::io_message("butf8"));
 
     rt
@@ -11244,10 +11488,10 @@ const OFLAGS_CREAT_TRUNC: i32 = 1 | 8;
 ///
 /// Neither name is a field, so every site that reads one asks this list.
 fn length_ty(field: &str, base: &Type) -> Option<Type> {
-    matches!(
-        (field, base),
-        (prelude::BYTE_LENGTH, Type::Str)
-            | (
+    (field == prelude::BYTE_LENGTH && base.is_string()
+        || matches!(
+            (field, base),
+            (
                 "length",
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(
@@ -11256,7 +11500,7 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
                     )
                     | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             )
-    )
+        ))
     .then_some(Type::Int)
 }
 
@@ -12795,13 +13039,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (None, Type::Unit)
             }
             ("hostFetch", [(req, _)]) => {
-                self.core_val(m, b, req, &Type::Str, line)?;
+                self.core_val(m, b, req, &Type::string(), line)?;
                 let at = b.local(ValType::I32);
                 b.ins(&Instruction::LocalTee(at));
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                (Some(w.fetch), Type::Str)
+                (Some(w.fetch), Type::string())
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };
@@ -12810,7 +13054,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::Call(import));
         }
         b.ins(&Instruction::LocalSet(id));
-        if ret == Type::Str {
+        if ret.is_string() {
             b.ins(&Instruction::I32Const(0));
         }
         // A host's operation is never delivered before its start returns; one of the run
@@ -12824,14 +13068,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 .ins(&Instruction::LocalGet(id))
                 .ins(&Instruction::Call(self.cx.task("waitFor", line)?)),
         };
-        let results: &[ValType] = if ret == Type::Str {
+        let results: &[ValType] = if ret.is_string() {
             &[ValType::I32]
         } else {
             &[]
         };
         let payload = self.cx.task("payloadOf", line)?;
         self.await_close(m, b, r, k, cancel, results, |b, _| {
-            if ret == Type::Str {
+            if ret.is_string() {
                 b.ins(&Instruction::LocalGet(id))
                     .ins(&Instruction::Call(payload))
                     .ins(&Instruction::I32WrapI64);
@@ -12988,7 +13232,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Traps) => Ok(Type::Never),
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
-                Some(Spec::Joins) => Ok(Type::Str),
+                Some(Spec::Joins) => Ok(Type::string()),
                 Some(Spec::Tasks) => at
                     .clone()
                     .ok_or_else(|| defect("a task's block the checker did not type", line)),
@@ -13374,7 +13618,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     [(Val::Lit(Lit::Str(at)), _)] => Some(at.as_str()),
                     _ => None,
                 };
-                self.panic_line(m, b, at, |s, m, b| s.core_val(m, b, v, &Type::Str, line))?;
+                self.panic_line(m, b, at, |s, m, b| {
+                    s.core_val(m, b, v, &Type::string(), line)
+                })?;
                 return Ok(Type::Never);
             }
             // `xs.push(v)` and its siblings, and `m.tally(k, n)`: the call rebuilds the
@@ -13545,7 +13791,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (Callee::Named, _) => self.emit_validation(b, &decl, line)?,
                 _ => {}
             }
-            return Ok(Type::Named(decl.name));
+            return Ok(Type::Named(decl.name.into()));
         }
         if kind.direct() && self.is_extern(callee) {
             return self.extern_call(m, b, callee, args, line);
@@ -13866,10 +14112,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     Some(walk) => walk,
                     None => {
                         let bty = match self.core_place_ty(base) {
-                            Some(t)
-                                if *self.cx.resolved(&t) == Type::Str
-                                    || self.cx.resolved(&t).array_of().is_some() =>
-                            {
+                            Some(t) if self.cx.represented(&t).array_of().is_some() => {
                                 self.core_read(m, b, base, line)?
                             }
                             _ => {
@@ -13933,13 +14176,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 Some(thunk_of(self.field_of(&bty, f, 0).ok()?.1))
             }
-            At::Elem(base, _) => match self.cx.resolve(&self.core_place_ty(base)?) {
-                Type::Str => Some(Type::IntN {
-                    bits: 8,
-                    signed: false,
-                }),
-                t => t.elem().cloned(),
-            },
+            At::Elem(base, _) => self
+                .cx
+                .represented(&self.core_place_ty(base)?)
+                .elem()
+                .cloned(),
             At::Key(..) => None,
         }
     }
@@ -13952,10 +14193,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         info.walked.is_some()
             && info.borrow
             && matches!(
-                *self.cx.resolved(&info.ty),
+                self.cx.represented(&info.ty),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-                    | Type::Str
             )
     }
 
@@ -15009,8 +15249,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let agg = |t: &Type| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)));
         // A record of a validated type is its own: the constructor row after it checks its
         // cross-field `where`, or the checker proved it.
-        let own =
-            matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone()));
+        let own = matches!(ctor, Ctor::Record(name, _) if *self.cx.sub(ty) == Type::Named(name.clone().into()));
         // An `Array` literal is its block's address, a scalar this walk builds the same way.
         let block = self.cx.resolved(ty).array_of().is_some();
         if !((agg(ty) || block) && (own || !self.checks(ty))) {
@@ -15870,19 +16109,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             // A String operator is a call; the builder states its operand releases as rows.
             (Op::Bin(o), [l, r]) if self.core_str_op(*o, l, r) => {
-                self.core_val(m, b, l, &Type::Str, line)?;
+                self.core_val(m, b, l, &Type::string(), line)?;
                 if let (BinOp::Match, Val::Lit(Lit::Str(pat))) = (o, r) {
                     self.str_match(m, b, r, pat, line)?;
                     return Ok(Type::Bool);
                 }
-                self.core_val(m, b, r, &Type::Str, line)?;
+                self.core_val(m, b, r, &Type::string(), line)?;
                 self.str_bin(b, *o, line)
             }
             (Op::Bin(o), [l, r]) if self.core_code_concat(*o, l, r) => {
                 let Some(g) = self.cx.gen else {
                     return unsupported("`+` outside a generator", line);
                 };
-                let code = Type::Named("Code".to_string());
+                let code = Type::Named("Code".into());
                 self.core_val(m, b, l, &code, line)?;
                 self.core_val(m, b, r, &code, line)?;
                 b.ins(&Instruction::Call(g.concat));
@@ -16014,7 +16253,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Lit::Str(s) => {
                     let at = m.intern(s);
                     b.hole(at.0);
-                    Type::Str
+                    Type::string()
                 }
                 Lit::Opaque(_) => return internal("a value the row does not name", line),
             },
@@ -16042,7 +16281,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Val::Name(n) => body.names[n.index()].ty.clone(),
             Val::Lit(Lit::Bool(_)) => Type::Bool,
             Val::Lit(Lit::Float(_)) => Type::Float,
-            Val::Lit(Lit::Str(_)) => Type::Str,
+            Val::Lit(Lit::Str(_)) => Type::string(),
             Val::Lit(_) => lit.clone(),
         }
     }
@@ -16142,7 +16381,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// clause, so a value of it is checked where it is made or stored.
     fn checks(&self, t: &Type) -> bool {
         matches!(&*self.cx.sub(t), Type::Named(n)
-            if self.cx.types.get(n).is_some_and(|d| d.predicate.is_some()))
+            if self.cx.types.get(n.as_str()).is_some_and(|d| d.predicate.is_some()))
     }
 
     /// Whether every statement of `ss` is one [`Fn_::core_stmts`] reads.
@@ -16748,7 +16987,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// [`Fn_::str_match`] writes: a String on the left, and a String or, for
     /// `=~`, the pattern literal on the right.
     fn core_str_op(&self, o: BinOp, l: &Val, r: &Val) -> bool {
-        let is_str = |v: &Val| *self.cx.resolved(&self.core_ty(v, &Type::Int)) == Type::Str;
+        let is_str = |v: &Val| self.cx.resolved(&self.core_ty(v, &Type::Int)).is_string();
         is_str(l)
             && match o {
                 BinOp::Match => matches!(r, Val::Lit(Lit::Str(_))),
@@ -16953,7 +17192,7 @@ fn value_scalar(t: &Type) -> Option<&'static str> {
             signed: true,
         } => Some("IntVal"),
         Type::Bool => Some("BoolVal"),
-        Type::Str => Some("StrVal"),
+        ref t if t.is_string() => Some("StrVal"),
         _ => None,
     }
 }
@@ -17442,7 +17681,10 @@ mod tests {
         assert_eq!(c.repr(&Type::Int, 0).unwrap(), Repr::Scalar(ValType::I64));
         assert_eq!(c.repr(&Type::Bool, 0).unwrap(), Repr::Scalar(ValType::I32));
         // A String is a pointer, so it is a scalar.
-        assert_eq!(c.repr(&Type::Str, 0).unwrap(), Repr::Scalar(ValType::I32));
+        assert_eq!(
+            c.repr(&Type::string(), 0).unwrap(),
+            Repr::Scalar(ValType::I32)
+        );
         assert_eq!(c.repr(&Type::Unit, 0).unwrap(), Repr::Unit);
         let r = c.repr(
             &Type::Record(vec![

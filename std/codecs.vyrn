@@ -1,9 +1,6 @@
 /// Hex, base64 and percent encoding over UTF-8 bytes. These are the
 /// `hexEncode`, `hexDecode`, `base64Encode`, `base64Decode`, `urlEncode` and
 /// `urlDecode` builtins on every engine; `tests/codecs.rs` pins their output.
-///
-/// A decoder whose bytes contain `0x00` returns `None`: a Vyrn `String` cannot
-/// hold a NUL, and `stringFromBytes` enforces it.
 
 import { assertEq } from "std/assert"
 
@@ -36,7 +33,7 @@ fn hexVal(c: UInt8) -> Int64 {
     return -1
 }
 
-/// Decoded bytes as a `String`; `None` when they are not UTF-8 or hold a NUL.
+/// Decoded bytes as a `String`; `None` when they are not UTF-8.
 fn decoded(b: Array<UInt8>) -> Option<String> {
     return match stringFromBytes(b) {
         Ok(s) => Some(s),
@@ -296,11 +293,9 @@ test "percent-encoding keeps the unreserved set and nothing else" {
     assertEq(match urlDecode("%80") { Some(s) => s, None => "None" }, "None")
 }
 
-test "a decoded NUL is refused, because a Vyrn String cannot hold one" {
-    assertEq(match hexDecode("00") { Some(s) => s, None => "None" }, "None")
-    assertEq(match hexDecode("004100") { Some(s) => s, None => "None" }, "None")
-    assertEq(match base64Decode("AA==") { Some(s) => s, None => "None" }, "None")
-    assertEq(match urlDecode("%00") { Some(s) => s, None => "None" }, "None")
-    assertEq(match urlDecode("a%00b") { Some(s) => s, None => "None" }, "None")
+test "a decoded NUL is a String's byte" {
+    assertEq(match hexDecode("004100") { Some(s) => s, None => "None" }, "\u{0}A\u{0}")
+    assertEq(match base64Decode("AA==") { Some(s) => s, None => "None" }, "\u{0}")
+    assertEq(match urlDecode("a%00b") { Some(s) => s, None => "None" }, "a\u{0}b")
 }
 import { stringFromBytes } from "std/text"

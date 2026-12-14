@@ -183,8 +183,7 @@ fn row(b: Array<UInt8>) -> String {
 ///
 /// Every lead byte meets ten continuation bytes straddling each range boundary
 /// (0x7F/0x80, 0x8F/0x90, 0x9F/0xA0, 0xBF/0xC0) at widths two to four: where an
-/// off-by-one in the overlong and surrogate bounds lives. NUL is excluded: it is
-/// valid UTF-8 a `String` cannot hold, pinned in the `test` blocks.
+/// off-by-one in the overlong and surrogate bounds lives.
 #[test]
 fn decodeutf8_and_stringfrombytes_refuse_exactly_what_rust_refuses() {
     let tails: [u8; 10] = [0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xff];
@@ -243,8 +242,6 @@ fn decodeutf8_and_stringfrombytes_refuse_exactly_what_rust_refuses() {
         buffers.push(vec![lead, 0x80, 0x80, 0x80]);
         buffers.push(vec![lead, 0x80, 0x80, 0x80, 0x80]);
     }
-    // `stringFromBytes` refuses NUL before it looks at UTF-8.
-    buffers.retain(|b| !b.contains(&0));
 
     let calls: String = buffers
         .iter()

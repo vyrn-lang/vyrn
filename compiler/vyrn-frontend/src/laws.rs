@@ -83,7 +83,7 @@ pub fn stated(module: &str, program: &Program) -> Vec<Law> {
 }
 
 /// The `&&` operands of `e`, spelled.
-fn conjuncts(e: &Expr) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn conjuncts(e: &Expr) -> impl Iterator<Item = String> + '_ {
     let mut out = Vec::new();
     crate::core::check::split(e, &mut out);
     out.into_iter().map(crate::core::check::spelled)

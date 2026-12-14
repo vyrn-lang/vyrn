@@ -1,19 +1,45 @@
-// Refused on purpose: a payload-bearing enum as a `Map` key.
+// A key that owns heap or a payload is hashed and compared through its
+// type's Hashable and Eq impls, so a payload-bearing enum keys a map.
+
+import { print } from "std/io"
 
 type Shape = enum {
     Dot,
-    Line(Int64) }
+    Line(Int64),
+    Named(String) }
 
 impl Hashable for Shape {
     fn hash(self) -> UInt64 {
         return match self {
             Dot => UInt64(1),
             Line(n) => UInt64(n),
+            Named(s) => UInt64(s.byteLength),
+        }
+    }
+}
+
+impl Eq for Shape {
+    type Other = Shape
+    fn eq(self, other: Shape) -> Bool {
+        return match self {
+            Dot => match other { Dot => true, Line(_) => false, Named(_) => false },
+            Line(a) => match other { Dot => false, Line(b) => a == b, Named(_) => false },
+            Named(a) => match other { Dot => false, Line(_) => false, Named(b) => a == b },
         }
     }
 }
 
 fn main() -> Int64 {
     let mut m: Map<Shape, Int64> = [:]
-    return m.length
+    m[Dot] = 1
+    m[Line(3)] = 2
+    m[Named("x")] = 3
+    m[Line(3)] = 4
+    m.tally(Named("x"), 5)
+    print(m.length)
+    print(m[Line(3)] ?? 0)
+    print(m[Named("x")] ?? 0)
+    print(m.remove(Dot))
+    print(m.keys().length)
+    return 0
 }

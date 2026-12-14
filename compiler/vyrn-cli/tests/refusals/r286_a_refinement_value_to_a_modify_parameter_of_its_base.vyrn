@@ -1,0 +1,16 @@
+// A write through the base could break the rule; `addNine` states no clause
+// that would prove it again.
+import { print } from "std/io"
+
+type Small = Array<Int64> where value.length <= 3
+
+fn addNine(xs: modify Array<Int64>) -> Unit {
+    xs.push(9)
+}
+
+fn main() -> Int64 {
+    let mut s: Small = [1, 2]
+    addNine(s)
+    print(s.length)
+    return 0
+}

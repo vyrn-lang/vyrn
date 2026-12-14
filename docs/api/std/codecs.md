@@ -4,9 +4,6 @@ Hex, base64 and percent encoding over UTF-8 bytes. These are the
 `hexEncode`, `hexDecode`, `base64Encode`, `base64Decode`, `urlEncode` and
 `urlDecode` builtins on every engine; `tests/codecs.rs` pins their output.
 
-A decoder whose bytes contain `0x00` returns `None`: a Vyrn `String` cannot
-hold a NUL, and `stringFromBytes` enforces it.
-
 ## hexEncode
 
 ```vyrn

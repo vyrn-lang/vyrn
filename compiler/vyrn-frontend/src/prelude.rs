@@ -67,6 +67,60 @@ pub fn type_decls() -> &'static [TypeDecl] {
     &prelude().type_decls
 }
 
+/// The declaration of `name` where it is a type every program names
+/// without an import though a std module declares it: `String`, a refinement
+/// type over `Array<UInt8>`. The link drops the home's own copy, so no pass
+/// reads a program's declaration of it. Parsed from the home's declaration
+/// line on the first ask.
+pub fn ambient_type(name: &str) -> Option<&'static TypeDecl> {
+    static DECL: OnceLock<TypeDecl> = OnceLock::new();
+    let decl = || {
+        let home = include_str!("../../../std/strings.vyrn");
+        let head = format!("export type {} = ", crate::ast::STRING);
+        let line = (home.lines().find(|l| l.starts_with(&head))).expect("the home declares it");
+        let tokens = crate::lexer::lex(line).expect("the declaration lexes");
+        let (program, errors) = crate::parser::parse_bare(tokens);
+        assert!(errors.is_empty(), "the declaration parses");
+        (program.type_decls.into_iter().next()).expect("one declaration")
+    };
+    (name == crate::ast::STRING).then(|| DECL.get_or_init(decl))
+}
+
+/// The members of the role impls (`impl FromString for String`) an ambient
+/// type's home writes, each with its protocol and type key. A program that
+/// never loads the home, or loads it cut of its bodies, still reads them, so
+/// a literal of the type needs no load to know what builds it. Parsed from the
+/// home's impl blocks on the first ask.
+pub fn ambient_members() -> &'static [(&'static str, &'static str, Function)] {
+    static MEMBERS: OnceLock<Vec<(&'static str, &'static str, Function)>> = OnceLock::new();
+    MEMBERS.get_or_init(|| {
+        let home: &'static str = include_str!("../../../std/strings.vyrn");
+        let mut out = Vec::new();
+        let mut lines = home.lines();
+        while let Some(l) = lines.next() {
+            let Some((role, ty)) = (l.strip_prefix("impl "))
+                .and_then(|r| r.strip_suffix(" {"))
+                .and_then(|r| r.split_once(" for "))
+            else {
+                continue;
+            };
+            if !plays_role(role) || ambient_type(ty).is_none() {
+                continue;
+            }
+            let mut block = vec![l];
+            block.extend(lines.by_ref().take_while(|l| *l != "}"));
+            block.push("}");
+            let tokens = crate::lexer::lex(&block.join("\n")).expect("the impl lexes");
+            let (program, errors) = crate::parser::parse_bare(tokens);
+            assert!(errors.is_empty(), "the impl parses");
+            for im in program.impls {
+                out.extend(im.methods.into_iter().map(|f| (role, ty, f)));
+            }
+        }
+        out
+    })
+}
+
 /// Returns the protocols the compiler gives a meaning (`Show`, `Owned`, ...)
 /// that `declared`, a program's protocols, does not replace by name, parsing
 /// each on its first ask. None enters a program: the checker reads one as the
@@ -131,16 +185,16 @@ impl Ty {
     fn ty(&self) -> Type {
         match self {
             Ty::Of(t) => t.clone(),
-            Ty::Named(n) => Type::Named(n.to_string()),
-            Ty::Param(n) => Type::Param(n.to_string()),
+            Ty::Named(n) => Type::Named((*n).into()),
+            Ty::Param(n) => Type::Param((*n).into()),
             Ty::App { head, args } => Type::App(
-                Head::Param(head.to_string()),
+                Head::Param((*head).into()),
                 args.iter().map(|a| crate::ast::Arg::Type(a.ty())).collect(),
             ),
             Ty::Fn { params, ret } => {
                 Type::Fn(params.iter().map(Ty::ty).collect(), Box::new(ret.ty()))
             }
-            Ty::Implementer => Type::Named(crate::ast::SELF.to_string()),
+            Ty::Implementer => Type::Named(crate::ast::SELF.into()),
             Ty::Array(e) => Type::array(e.clone()),
         }
     }
@@ -511,7 +565,7 @@ impl Shape {
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
             Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Shape::Map,
-            Type::Str => Shape::Str,
+            ref t if t.is_string() => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
             Type::Record(_) => Shape::Record,
             Type::Enum(_) => Shape::Enum,
@@ -823,9 +877,10 @@ fn table() -> Vec<Builtin> {
     use crate::effects::Effect::{Args, GenOnly, ReadInput, Serve, Trap, WriteOutput};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
-    use Type::{Bool, Float, Int, Str, Unit};
-    let t = || Type::Param("T".to_string());
-    let k = || Type::Param("K".to_string());
+    use Type::{Bool, Float, Int, Unit};
+    let str_ = Type::string;
+    let t = || Type::Param("T".into());
+    let k = || Type::Param("K".into());
     let arr = |e: Type| Type::array(e);
     let opt = |e: Type| Type::option(e);
     let stm = Type::stream;
@@ -886,13 +941,13 @@ fn table() -> Vec<Builtin> {
             }),
         )
     };
-    let code = || Type::Named("Code".to_string());
+    let code = || Type::Named("Code".into());
     let level = |name| {
         b(name)
             .sig(row(
                 name,
                 &[],
-                &[("l", Read, Type::Logger), ("m", Read, Str)],
+                &[("l", Read, Type::Logger), ("m", Read, str_())],
                 Unit,
                 &[],
             ))
@@ -999,7 +1054,7 @@ fn table() -> Vec<Builtin> {
                     (
                         "m",
                         Modify,
-                        Type::map(k(), Type::Param("V".to_string())),
+                        Type::map(k(), Type::Param("V".into())),
                     ),
                     ("k", Read, k()),
                 ],
@@ -1016,7 +1071,7 @@ fn table() -> Vec<Builtin> {
                 &[(
                     "m",
                     Read,
-                    Type::map(k(), Type::Param("V".to_string())),
+                    Type::map(k(), Type::Param("V".into())),
                 )],
                 arr(k()),
                 &[],
@@ -1026,12 +1081,12 @@ fn table() -> Vec<Builtin> {
         // nothing, so a temporary argument is the caller's to release.
         b("@str")
             .sig(bounded(
-                row("@str", &["T"], &[("x", Read, t())], Str, &[]),
+                row("@str", &["T"], &[("x", Read, t())], str_(), &[]),
                 "T",
                 Role::Show.name(),
             ))
             .on(&[Shape::Str, Scalar])
-            .spec(Spec::Renders(Str))
+            .spec(Spec::Renders(str_()))
             .fresh()
             .hover("x.toString() -> String \u{2014} render a number, Bool, or String"),
         b("close")
@@ -1069,11 +1124,11 @@ fn table() -> Vec<Builtin> {
                 "@tallyBytes",
                 &[],
                 &[
-                    ("m", Read, Type::map(Str, Int)),
+                    ("m", Read, Type::map(str_(), Int)),
                     ("w", Read, arr(u8_())),
                     ("n", Read, Int),
                 ],
-                Type::map(Str, Int),
+                Type::map(str_(), Int),
                 &[],
             )),
         // Value methods, not `F32x4.lane(v, k)`: a value-receiver method name is
@@ -1125,12 +1180,12 @@ fn table() -> Vec<Builtin> {
         // lend and its result is owned. One row serves both arities: the
         // offsets change nothing about ownership.
         b("bytes")
-            .sig(row("bytes", &[], &[("s", Read, Str)], arr(u8_()), &[]))
+            .sig(row("bytes", &[], &[("s", Read, str_())], arr(u8_()), &[]))
             .spec(Spec::Builds)
             .hover("bytes(s) -> Array<UInt8> \u{2014} copy the bytes of `s` into a new array, one element per byte; `bytes(s, from, to)` copies a range")
             .takes(&[1, 3], |_, _, got| rule!(BytesArity, got))
             .typed(
-                vec![Str, Int, Int],
+                vec![str_(), Int, Int],
                 arr(u8_()),
                 Some(|_, i, _, t| match i {
                     0 => rule!(BytesType, t),
@@ -1147,8 +1202,8 @@ fn table() -> Vec<Builtin> {
             .sig(row(
                 "stringOf",
                 &[],
-                &[("s", Read, Str), ("start", Read, Int), ("end", Read, Int)],
-                opt(Str),
+                &[("s", Read, str_()), ("start", Read, Int), ("end", Read, Int)],
+                opt(str_()),
                 &[],
             ))
             .spec(Spec::Builds)
@@ -1156,7 +1211,7 @@ fn table() -> Vec<Builtin> {
             .home("std/strings")
             .hover("stringOf(s, start, end) -> Option<String> \u{2014} the bytes of `s` from `start` to `end` as a String, `None` where either falls on a continuation byte; only `std/strings` may call it, and `s.slice(start, end)` is the one to call"),
         b("logger")
-            .sig(row("logger", &[], &[("name", Read, Str)], Type::Logger, &[]))
+            .sig(row("logger", &[], &[("name", Read, str_())], Type::Logger, &[]))
             .spec(Spec::Logs),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
@@ -1165,7 +1220,7 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Traps)
             .effect(Trap)
             .takes(&[1, 2], panic_arity)
-            .typed(vec![Str, Str], Type::Never, Some(panic_type)),
+            .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
         b("blackBox").takes(&[1], takes_one)
             .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))
             .spec(Spec::Barrier),
@@ -1225,7 +1280,7 @@ fn table() -> Vec<Builtin> {
         // frame at a time and `close`s it when a write fails. It is a builtin
         // because the stream escapes the call that made it.
         b("serveStream")
-            .sig(row("serveStream", &[], &[("s", Consume, stm(Str))], Unit, &[]))
+            .sig(row("serveStream", &[], &[("s", Consume, stm(str_()))], Unit, &[]))
             .spec(Spec::Effect(Unit))
             .effect(Serve)
             .hover("serveStream(stream) -> Unit \u{2014} hand a `Stream<String>` of encoded frames to the serving host, which writes each one and closes the stream the first time a write fails; `std/http`'s `sse` is the one to call"),
@@ -1248,30 +1303,30 @@ fn table() -> Vec<Builtin> {
         b("@concat").fresh().spec(Spec::Joins).sig(row(
             "@concat",
             &[],
-            &[("a", Read, Str), ("b", Read, Str)],
-            Str,
+            &[("a", Read, str_()), ("b", Read, str_())],
+            str_(),
             &[],
         )),
         // Every allocating builtin needs a row, or an unannotated binding to its
         // result has no type and leaks. `toJson`'s parameter is a union: inert.
         b("toJson")
             .takes(&[1], |_, _, got| rule!(ToJsonArity, got))
-            .sig(row("toJson", &[], &[("x", Read, Unit)], Str, &[])),
+            .sig(row("toJson", &[], &[("x", Read, Unit)], str_(), &[])),
         // Both fold to literals, whose release is a no-op (`cap == 0`); the
         // rows exist so the declared reading names the type at every site.
-        b("jsonSchema").sig(row("jsonSchema", &["T"], &[], Str, &[])),
+        b("jsonSchema").sig(row("jsonSchema", &["T"], &[], str_(), &[])),
         b("schemaOf").sig(row(
             "schemaOf",
             &["T"],
             &[],
-            Type::Named("Schema".to_string()),
+            Type::Named("Schema".into()),
             &[],
         )),
         b("fromJson").sig(bounded(
             row(
                 "fromJson",
                 &["T"],
-                &[("s", Read, Str)],
+                &[("s", Read, str_())],
                 Type::app("Validation", [t()]),
                 &[],
             ),
@@ -1282,11 +1337,11 @@ fn table() -> Vec<Builtin> {
         // to a typed function over `std/runtime`'s untyped bodies; a generator
         // host reads a resource through the loader's resolver instead of WASI.
         b("args")
-            .sig(row("args", &[], &[], arr(Str), &[]))
+            .sig(row("args", &[], &[], arr(str_()), &[]))
             .route("runtime$argsV")
             .effect(Args),
         b("readLine")
-            .sig(row("readLine", &[], &[], opt(Str), &[]))
+            .sig(row("readLine", &[], &[], opt(str_()), &[]))
             .route("runtime$readLineV")
             .effect(ReadInput),
         b("writeStdout")
@@ -1296,15 +1351,15 @@ fn table() -> Vec<Builtin> {
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath")
-            .sig(row("appPath", &[], &[("p", Read, Str)], Str, &[]))
+            .sig(row("appPath", &[], &[("p", Read, str_())], str_(), &[]))
             .gen_route("runtime$appPathGenV")
             .effect(GenOnly),
         b("moduleInterface")
             .sig(row(
                 "moduleInterface",
                 &[],
-                &[("p", Read, Str)],
-                Type::Named("ModuleInterface".to_string()),
+                &[("p", Read, str_())],
+                Type::Named("ModuleInterface".into()),
                 &[],
             ))
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE))
@@ -1313,8 +1368,8 @@ fn table() -> Vec<Builtin> {
             .sig(row(
                 "moduleCode",
                 &[],
-                &[("p", Read, Str)],
-                Type::Named("ModuleCode".to_string()),
+                &[("p", Read, str_())],
+                Type::Named("ModuleCode".into()),
                 &[],
             ))
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE))
@@ -1326,7 +1381,7 @@ fn table() -> Vec<Builtin> {
                 "contractOf",
                 &[],
                 &[("c", Read, Unit)],
-                Type::Named("ContractInfo".to_string()),
+                Type::Named("ContractInfo".into()),
                 &[],
             ))
             .effect(GenOnly),
@@ -1334,67 +1389,67 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_LEX))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], arr(Type::Named("Token".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("Token".into())), None),
         b("vyrnModule")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_MODULE))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], arr(Type::Named("VyrnNode".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
         b("vyrnType")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_TYPE))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], arr(Type::Named("VyrnNode".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
         b("testImports")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_TEST_IMPORTS))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], arr(Type::Int), None),
+            .typed(vec![str_()], arr(Type::Int), None),
         b("codeRuns")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], arr(Type::Named("CodeRun".to_string())), None),
+            .typed(vec![str_()], arr(Type::Named("CodeRun".into())), None),
         // The parser a grammar writes, or the report of why it writes none.
         b("syntaxParser")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], code(), None),
+            .typed(vec![str_()], code(), None),
         // The reports of a grammar's refusals, as a module over its parser.
         b("syntaxReporter")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], code(), None),
+            .typed(vec![str_()], code(), None),
         b("render")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![code()], Str, Some(|_, _, _, t| rule!(RenderType, t)))
+            .typed(vec![code()], str_(), Some(|_, _, _, t| rule!(RenderType, t)))
             .stops(0),
         b("name")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![Str], Type::Named("Name".to_string()), None),
+            .typed(vec![str_()], Type::Named("Name".into()), None),
         b("diag")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[3], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![Str, Str, Str], code(), None),
+            .typed(vec![str_(), str_(), str_()], code(), None),
         // Input copied as code, checked against the bytes the host read.
         b("codeAt")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[4], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![Str, Int, Int, Str], code(), None),
+            .typed(vec![str_(), Int, Int, str_()], code(), None),
         // Where errors in a `Code` show; never its author.
         b("at")
             .spec(Spec::Host)
             .effect(GenOnly)
             .takes(&[4], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![code(), Str, Int, Int], code(), None),
+            .typed(vec![code(), str_(), Int, Int], code(), None),
         b(crate::ast::QUOTE).spec(Spec::Host).effect(GenOnly),
         b(crate::checker::GEN_REFLECT).spec(Spec::Host),
         b(crate::checker::GEN_NEXT_INT).spec(Spec::Host),
@@ -1590,7 +1645,8 @@ impl IntrinsicOp {
 pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
     static OPS: OnceLock<Vec<IntrinsicOp>> = OnceLock::new();
     OPS.get_or_init(|| {
-        use Type::{Float, Float32, Str, Unit};
+        use Type::{Float, Float32, Unit};
+        let str_ = Type::string;
         let uint = |bits| Type::IntN {
             bits,
             signed: false,
@@ -1617,7 +1673,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("concat", Spec::Builds),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
-            op("hostFetch", Spec::HostWait(Str)),
+            op("hostFetch", Spec::HostWait(str_())),
             op("task$hostCancel", Spec::Effect(Unit)),
             op("task$hostDone", Spec::Effect(Unit)),
             op("task$taskId", Spec::Tasks),
@@ -2025,7 +2081,7 @@ mod tests {
             let length = Some(LENGTH);
             // A String receiver's length is its `byteLength`.
             let of = match f.params.first().map(|p| &p.ty) {
-                Some(Type::Str) => Some(BYTE_LENGTH),
+                Some(ref t) if t.is_string() => Some(BYTE_LENGTH),
                 _ => length,
             };
             let one = |c: usize| move |d: usize| d == c;
@@ -2091,7 +2147,7 @@ mod tests {
             Type::Float => "Type::Float".into(),
             Type::Float32 => "Type::Float32".into(),
             Type::Bool => "Type::Bool".into(),
-            Type::Str => "Type::Str".into(),
+            ref t if t.is_string() => "Type::string()".into(),
             Type::Unit => "Type::Unit".into(),
             Type::IntN { bits, signed } => {
                 format!("Type::IntN {{ bits: {bits}, signed: {signed} }}")
@@ -2222,8 +2278,12 @@ mod tests {
                         && (program.every_protocol(|n| n == i.protocol)).any(|(_, p)| p.is_ctor())
                 })
             };
+            let inherent = |t: &str| {
+                (program.functions.iter())
+                    .any(|f| crate::ast::owner_of(&f.name).is_some_and(|(o, _)| o == t))
+            };
             let declared = (program.type_decls.iter())
-                .filter(|t| t.exported && ctor(&t.name))
+                .filter(|t| t.exported && (ctor(&t.name) || inherent(&t.name)))
                 .map(|t| (t.name.clone(), format!("std/{stem}")));
             let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));

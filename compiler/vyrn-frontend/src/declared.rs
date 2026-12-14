@@ -88,7 +88,9 @@ impl Owned {
     pub fn may_hold_generic_release(&self, ty: &Type) -> bool {
         fn go<'t>(o: &'t Owned, ty: &'t Type, up: &mut [&'t str; 16], n_up: usize) -> bool {
             match ty {
-                Type::Named(n) | Type::App(Head::Decl(n), _) if o.generic.contains(n) => true,
+                Type::Named(n) | Type::App(Head::Decl(n), _) if o.generic.contains(n.as_str()) => {
+                    true
+                }
                 Type::Named(n) | Type::App(Head::Decl(n), _) => {
                     if let Type::App(_, args) = ty {
                         if args.iter().filter_map(Arg::ty).any(|a| go(o, a, up, n_up)) {
@@ -98,7 +100,7 @@ impl Owned {
                     if up[..n_up].contains(&n.as_str()) {
                         return false;
                     }
-                    let Some(d) = o.types.get(n) else {
+                    let Some(d) = o.types.get(n.as_str()) else {
                         return false;
                     };
                     if n_up == up.len() {
@@ -135,7 +137,7 @@ impl Owned {
         let mut owned = ty.clone();
         crate::types::walk_type_mut(&mut owned, &mut |t| {
             if matches!(t, Type::Param(_) | Type::App(Head::Param(_), _)) {
-                *t = Type::Str;
+                *t = Type::string();
             }
         });
         std::borrow::Cow::Owned(owned)
@@ -162,9 +164,9 @@ impl Owned {
         let here;
         let up = match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
-                if let Some(&copies) = self.linear.get(n) {
+                if let Some(&copies) = self.linear.get(n.as_str()) {
                     return Some(Linear {
-                        by: n.clone().into(),
+                        by: n.to_string().into(),
                         copies,
                     });
                 }
@@ -257,8 +259,8 @@ impl Owned {
                 return;
             }
             if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
-                if !seen.contains(n) && o.types.contains_key(n) {
-                    seen.push(n.clone());
+                if !seen.iter().any(|s| n == s) && o.types.contains_key(n.as_str()) {
+                    seen.push(n.to_string());
                     go(o, &crate::types::resolved(ty, &*o.types), seen, out);
                 }
                 return;
@@ -336,8 +338,7 @@ impl Owned {
             _ => up,
         };
         let part = |e: &Type| self.kind_within(e, up).is_some();
-        let kind = match crate::types::resolve(ty, &*self.types) {
-            Type::Str => Some(DropKind::FreeStr),
+        let kind = match crate::types::represented(ty, &*self.types).into_owned() {
             // An array owns its elements (every route into one is a store), so
             // an element with a row makes it `Deep`, the release walk. A
             // `Param` element is `Deep` too: the emitters substitute the
@@ -420,13 +421,18 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
     fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>) -> Option<String> {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
             if seen.iter().any(|s| s == n) {
-                return Some(n.clone());
+                return Some(n.to_string());
             }
             if types.decl(n).is_none() {
                 return None;
             }
-            seen.push(n.clone());
-            let r = go(&crate::types::resolved(ty, types), types, seen);
+            // A name that resolves to itself (`String`) is a leaf.
+            let resolved = crate::types::resolved(ty, types);
+            if *resolved == *ty {
+                return None;
+            }
+            seen.push(n.to_string());
+            let r = go(&resolved, types, seen);
             seen.pop();
             return r;
         }
@@ -457,7 +463,8 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
         // A name that reaches itself owns heap: the recursive field must be
         // boxed. A depth limit here answered `false` for `type Tree` and leaked
         // every tree's boxes; do not bring one back.
-        if let Type::Named(n) | Type::App(Head::Decl(n), _) = ty {
+        // `String` names no declaration a program holds and owns its block.
+        if let (Type::Named(n) | Type::App(Head::Decl(n), _), false) = (ty, ty.is_string()) {
             if seen.iter().any(|x| x == n) {
                 return true;
             }
@@ -466,16 +473,15 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             if types.decl(n).is_none() {
                 return false;
             }
-            seen.push(n.clone());
+            seen.push(n.to_string());
             let r = go(&crate::types::resolved(ty, types), types, seen, params_own);
             seen.pop();
             return r;
         }
         // `go` pops what it pushes, so the children share one `seen`.
         let mut deeper = |t: &Type| go(t, types, seen, params_own);
-        match &*crate::types::resolved(ty, types) {
-            Type::Str
-            | Type::App(Head::Intrinsic(Intrinsic::Array), _)
+        match &*crate::types::represented(ty, types) {
+            Type::App(Head::Intrinsic(Intrinsic::Array), _)
             | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             | Type::App(Head::Intrinsic(Intrinsic::Stream), _)
@@ -706,7 +712,7 @@ mod tests {
             })
         );
         assert_eq!(
-            owned.linear_kind(&Type::option(Type::map(Type::Str, txn))),
+            owned.linear_kind(&Type::option(Type::map(Type::string(), txn))),
             Some(Linear {
                 by: "Txn".into(),
                 copies: true
@@ -772,10 +778,7 @@ mod tests {
                     },
                     EnumVariant {
                         name: "Node".to_string(),
-                        payload: vec![
-                            Type::Named("Tree".to_string()),
-                            Type::Named("Tree".to_string()),
-                        ],
+                        payload: vec![Type::Named("Tree".into()), Type::Named("Tree".into())],
                     },
                 ]),
                 exported: false,
@@ -792,7 +795,7 @@ mod tests {
             },
         );
         assert!(
-            owns_heap(&Type::Named("Tree".to_string()), &types),
+            owns_heap(&Type::Named("Tree".into()), &types),
             "a recursive enum owns the boxes its payloads travel in"
         );
         assert!(

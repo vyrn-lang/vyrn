@@ -93,18 +93,14 @@ pub const ROWS: &[Row] = &[
     // The check over the bytes is `std/text`'s `stringFault`, which every engine
     // calls; each engine keeps only the build, which allocates.
     Row {
-        rule: "string-nul",
-        carriers: &[Carrier::Vyrn],
-    },
-    Row {
         rule: "string-utf8",
         carriers: &[Carrier::Vyrn],
     },
     // The file rows keep their carriers: their bytes are never an `Array<UInt8>`,
     // so calling `stringFault` would copy every file read.
     Row {
-        rule: "file-nul",
-        carriers: &[Carrier::Native, Carrier::Vyrn],
+        rule: "path-nul",
+        carriers: &[Carrier::Native, Carrier::Wasm],
     },
     Row {
         rule: "file-utf8",
