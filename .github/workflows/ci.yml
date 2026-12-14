@@ -6,7 +6,9 @@
 # WHO RUNS WHAT, since 2026-12-14. A pull request and a dispatch run every
 # gate job on ubuntu-latest alone, all at once. The merge queue runs the same
 # jobs on the pull request merged onto main, with ubuntu-24.04-arm and
-# windows-latest added, and a push to main adds macos-latest. Before this a
+# windows-latest added. A push to main runs what nothing before it ran: the
+# macos-latest legs, `bench` and `check-speed`. So a commit that reaches main
+# around the queue gets no Linux, arm or Windows run. Before this a
 # pull request ran a Linux quick tier, then waited for it and ran arm and
 # Windows: over the 12 green runs from 49137108229 to 49176982099 the quick
 # tier ended at a median 11 min and the full tier started at 15 and ended at
@@ -243,10 +245,11 @@ jobs:
       fail-fast: false
       matrix:
         # The platforms release.yml ships. A pull request and a dispatch run
-        # Linux x86 alone; the merge queue adds arm and Windows, and a push to
-        # main adds macOS, of which the free plan runs few at once (a pull
+        # Linux x86 alone and the merge queue adds arm and Windows. A push to
+        # main runs macOS alone: the queue tested that commit on the other
+        # three, and the free plan runs few macOS jobs at once (a pull
         # request's macOS jobs queued past their timeout on 2026-12-09).
-        os: &hosts ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || (github.event_name == 'merge_group' || inputs.every-host) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: &hosts ${{ fromJSON(github.event_name == 'push' && '["macos-latest"]' || (github.event_name == 'merge_group' || inputs.every-host) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest"]') }}
         shard: [1, 2, 3, 4, 5, 6]
     defaults: &bash
       run:
@@ -540,7 +543,9 @@ jobs:
     name: corpus judgments
     # The ignored corpus judgments and the refusal-guard mutation run
     # (scripts/ci/judgments.sh). Linux x86 only: they judge the compiler's
-    # verdicts, which no host changes.
+    # verdicts, which no host changes. Not on a push to main, nor are the
+    # other Linux-only gates below: the merge queue ran them on that commit.
+    if: &not-push github.event_name != 'push'
     runs-on: ubuntu-latest
     env:
       # A missing external tool fails a test instead of skipping it.
@@ -564,6 +569,7 @@ jobs:
     # compiler decides. Two parts at once: on PR run 49181054539 the one job
     # took 12.6 min, 5 of them building, then route 112 s, residue 75 s,
     # shapesweep 178 s, codegen and pages 22 s, and benching 63 s, in series.
+    if: *not-push
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -595,6 +601,7 @@ jobs:
     # Its own job rather than a step in `test`: it is the only thing in CI that
     # builds wasmtime + cranelift, which is minutes of compile the other jobs
     # must not wait on or share a cache with.
+    if: *not-push
     runs-on: ubuntu-latest
     steps:
       # actions/checkout@v7.0.1
@@ -818,10 +825,10 @@ jobs:
   base:
     name: the commit this run compares against
     # One home for the base `check-allocs` and `corpus` compare against: the
-    # pull request's base, the main a merge group is merged onto, the commit a
-    # push to main replaced, or, for a track's `gh workflow run ci.yml --ref
-    # <branch>`, the branch's merge base with main, which no event field
-    # carries.
+    # pull request's base, the main a merge group is merged onto, or, for a
+    # track's `gh workflow run ci.yml --ref <branch>`, the branch's merge base
+    # with main, which no event field carries.
+    if: *not-push
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.base.outputs.sha }}
@@ -829,7 +836,7 @@ jobs:
       - id: base
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -eu
           [ -n "$BASE" ] || BASE=$(gh api "repos/${{ github.repository }}/compare/main...${{ github.sha }}" --jq .merge_base_commit.sha)
@@ -844,6 +851,7 @@ jobs:
     # binary reads its own tree's `std/`, whose runtime its emitter calls.
     # `compiler_scaling` runs here because it needs the same feature build.
     needs: base
+    if: *not-push
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -909,9 +917,8 @@ jobs:
     # in a root both sides hold fails the job. A root only one side holds is a
     # witness added or removed on purpose, pinned by its own suite: it is
     # listed, not failed. `corpus-diff` holds every line either way.
-    # Not on a push to main: the pull request already ran it.
     needs: base
-    if: github.event_name != 'push'
+    if: *not-push
     runs-on: ubuntu-latest
     defaults:
       run:
