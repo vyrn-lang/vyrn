@@ -694,6 +694,9 @@ fn ex_poly(e: &Ex) -> Option<Poly> {
 const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
+/// One past a `Vyrn.Word`'s greatest value, `2^64`.
+const WORD: i128 = 1 << 64;
+
 /// `range`: `l` within `Int64`.
 fn range(l: &Poly) -> F {
     and(
@@ -703,10 +706,10 @@ fn range(l: &Poly) -> F {
 }
 
 /// `window`: `l` within the `m` values from `lo`.
-fn window(lo: i128, m: u64, l: &Poly) -> F {
+fn window(lo: i128, m: u128, l: &Poly) -> F {
     and(
         F::Atom(l.clone().shift(-lo), Ob::Fits),
-        F::Atom(l.scale(-1).shift(lo + i128::from(m) - 1), Ob::Fits),
+        F::Atom(l.scale(-1).shift(lo + m as i128 - 1), Ob::Fits),
     )
 }
 
@@ -758,7 +761,7 @@ fn div_q(x: usize, l: &Poly, d: i128, q: &F) -> F {
             imp(hyp(dx.plus(l, -1)), q.clone()),
         ),
     );
-    let (lo, hi) = (Poly::constant(MIN), Poly::constant(MAX + 1));
+    let (lo, hi) = (Poly::constant(MIN), Poly::constant(WORD));
     F::Bind(false, x, lo, hi, Box::new(and(up, down)), Ob::Set)
 }
 
@@ -767,7 +770,7 @@ fn eq_q(x: usize, l: &Poly, q: &F) -> F {
     let hyp = |p: Poly| F::Atom(p, Ob::Never);
     let v = Poly::var(x, 1);
     let b = imp(hyp(v.plus(l, -1)), imp(hyp(l.plus(&v, -1)), q.clone()));
-    let (lo, hi) = (Poly::constant(MIN), Poly::constant(MAX + 1));
+    let (lo, hi) = (Poly::constant(MIN), Poly::constant(WORD));
     F::Bind(false, x, lo, hi, Box::new(b), Ob::Set)
 }
 
@@ -1714,48 +1717,51 @@ enum End {
     Next,
     Brk,
     Cont,
-    Ret(i64),
+    Ret(i128),
     Trap(Option<Raises>),
     Out,
 }
 
 /// The value of `e` at the locals `env` with every array empty, as
-/// `Vyrn.Env.zero` holds them.
-fn eval(e: &Ex, env: &[i64]) -> i64 {
+/// `Vyrn.Env.zero` holds them: a `Vyrn.Word`, so an operation wraps into
+/// `Int64` and a `fit` into its window.
+fn eval(e: &Ex, env: &[i128]) -> i128 {
     let at = |i: usize, a: &[Ex]| eval(&a[i], env);
-    let truth = |v: i64| v != 0;
+    // `Vyrn.Word.wrap` reads its value modulo `2^64`, as `as i64` does.
+    let wrap = |v: i64| i128::from(v);
+    let truth = |v: i128| v != 0;
     match e {
         Ex::Var(x) => env[*x],
-        Ex::Lit(v) => *v as i64,
+        Ex::Lit(v) => *v,
         Ex::Len(_) | Ex::Get(..) => 0,
-        Ex::Div(a, d) => eval(a, env) / *d as i64,
+        Ex::Div(a, d) => eval(a, env) / i128::from(*d),
         Ex::Fit(lo, m, a) => {
-            let m = i128::from(*m);
-            ((i128::from(eval(a, env)) - lo).rem_euclid(m) + lo) as i64
+            let m = *m as i128;
+            (eval(a, env) - lo).rem_euclid(m) + lo
         }
         Ex::Op(op, a) => match *op {
-            "Vyrn.Ex.add" => at(0, a).wrapping_add(at(1, a)),
-            "Vyrn.Ex.sub" => at(0, a).wrapping_sub(at(1, a)),
-            "Vyrn.Ex.mul" => at(0, a).wrapping_mul(at(1, a)),
-            "Vyrn.Ex.neg" => at(0, a).wrapping_neg(),
-            "Vyrn.Ex.lt" => i64::from(at(0, a) < at(1, a)),
-            "Vyrn.Ex.le" => i64::from(at(0, a) <= at(1, a)),
-            "Vyrn.Ex.eq" => i64::from(at(0, a) == at(1, a)),
-            "Vyrn.Ex.ne" => i64::from(at(0, a) != at(1, a)),
-            "Vyrn.Ex.and" => i64::from(truth(at(0, a)) && truth(at(1, a))),
-            "Vyrn.Ex.or" => i64::from(truth(at(0, a)) || truth(at(1, a))),
-            _ => i64::from(!truth(at(0, a))),
+            "Vyrn.Ex.add" => wrap((at(0, a) as i64).wrapping_add(at(1, a) as i64)),
+            "Vyrn.Ex.sub" => wrap((at(0, a) as i64).wrapping_sub(at(1, a) as i64)),
+            "Vyrn.Ex.mul" => wrap((at(0, a) as i64).wrapping_mul(at(1, a) as i64)),
+            "Vyrn.Ex.neg" => wrap((at(0, a) as i64).wrapping_neg()),
+            "Vyrn.Ex.lt" => i128::from(at(0, a) < at(1, a)),
+            "Vyrn.Ex.le" => i128::from(at(0, a) <= at(1, a)),
+            "Vyrn.Ex.eq" => i128::from(at(0, a) == at(1, a)),
+            "Vyrn.Ex.ne" => i128::from(at(0, a) != at(1, a)),
+            "Vyrn.Ex.and" => i128::from(truth(at(0, a)) && truth(at(1, a))),
+            "Vyrn.Ex.or" => i128::from(truth(at(0, a)) || truth(at(1, a))),
+            _ => i128::from(!truth(at(0, a))),
         },
     }
 }
 
-fn holds(ls: &[Poly], env: &[i64]) -> bool {
+fn holds(ls: &[Poly], env: &[i128]) -> bool {
     ls.iter().all(|l| l.eval(env).is_some_and(|v| v >= 0))
 }
 
 /// The run of `ss` from `env` with `fuel` turns, as `Vyrn.Stmt.run` takes
 /// them; a check of a rule `skip` names passes.
-fn run(ss: &[Stmt], env: &mut Vec<i64>, fuel: u64, skip: Option<Raises>) -> End {
+fn run(ss: &[Stmt], env: &mut Vec<i128>, fuel: u64, skip: Option<Raises>) -> End {
     for s in ss {
         let end = match s {
             Stmt::Set(x, e) => {
@@ -1811,7 +1817,7 @@ const SAMPLES: usize = 256;
 #[derive(Debug)]
 pub struct Refuted {
     pub args: Vec<String>,
-    pub value: i64,
+    pub value: i128,
     pub line: usize,
 }
 
@@ -1838,7 +1844,7 @@ pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
             .collect();
         let mut env = vec![0; slots.bound()];
         for (x, v) in &args {
-            env[*x] = *v;
+            env[*x] = i128::from(*v);
         }
         if !holds(&pre, &env) {
             continue;

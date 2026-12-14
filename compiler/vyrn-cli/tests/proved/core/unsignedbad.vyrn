@@ -1,0 +1,5 @@
+// A UInt64's `-` wraps at 64 bits: 0 - 1 is the greatest UInt64, past every
+// Int64, so the result clause fails at 0.
+export fn dec(n: UInt64) -> UInt64 where value < n {
+    return n - 1
+}

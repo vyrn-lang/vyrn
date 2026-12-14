@@ -9476,7 +9476,7 @@ fn typed(
             .and_then(|f| f.ret_clause.as_ref())
             .map(vyrn_frontend::core::check::spelled)
             .unwrap_or_default();
-        let rule = rule!(ResultFalse, name, clause, call, value = r.value);
+        let rule = rule!(ResultFalse, name, clause, call, value = r.value.to_string());
         Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone())
     };
     if ended || proved || clause {
