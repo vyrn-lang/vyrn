@@ -194,6 +194,33 @@ fn past(b: Array<Int64>) -> Int64 {
     );
 }
 
+/// `Resizable` and `Store` state the clauses of `push`, `pop`, `swapRemove`
+/// and `replace` once, and each array's impl takes them: a push onto a
+/// `SmallArray` proves the read of its new last slot, while after a `pop` the
+/// slot past the end stays a check.
+#[test]
+fn each_array_takes_its_protocols_clauses() {
+    let src = "fn grown(xs: consume SmallArray<Int64, 4>) -> Int64 {
+    let mut ys = xs
+    ys.push(7)
+    return ys[ys.length - 1]
+}
+fn appended(xs: consume Array<Int64>) -> Int64 {
+    let mut ys = xs
+    ys.push(7)
+    return ys[ys.length - 1]
+}
+fn shrunk(xs: consume SmallArray<Int64, 4>) -> Int64 {
+    let mut ys = xs
+    let x = ys.pop()
+    return ys[ys.length]
+}
+";
+    assert_eq!(verdicts(src, "grown"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "appended"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "shrunk"), ["check array-index"]);
+}
+
 /// A result's `Option` of a value type states its rule of the integer a
 /// `Some` holds: each return proves it with no run-time check, a `None`
 /// holds it, and a caller's `Some` arm reads with no index check.

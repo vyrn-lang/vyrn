@@ -98,6 +98,18 @@ pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     }
 }
 
+/// The key that names the functions an `impl` of `ty` declares (`Array.push`,
+/// `SmallArray.push`): an inline array's own, where [`home_key`] gives the
+/// home's.
+pub fn owner_key(ty: &Type) -> Option<Cow<'static, str>> {
+    match ty {
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+            Some(Cow::Borrowed(k.key()))
+        }
+        t => home_key(t),
+    }
+}
+
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
 /// [`type_key`], or the name of a sized integer, a float, a vector or mask,
 /// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.

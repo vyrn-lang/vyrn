@@ -1504,19 +1504,69 @@ pub fn declares_method(f: &Function) -> bool {
 static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sources.rs"));
 
 /// The declarations of builtins' methods ([`declares_method`]), in their
-/// homes' order. Parsed on the first call: `vyrn why --postulates`, the
-/// tests, and a checker or judgment that reads a clause calling a method
-/// ([`method_decl`]) ask.
+/// homes' order, then the members std/arrayprotocols gives them. Parsed on
+/// the first call: `vyrn why --postulates`, the tests, and a checker or
+/// judgment that reads a clause calling a method ([`method_decl`]) ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
+    home_methods().iter().chain(given_methods())
+}
+
+/// The methods the homes declare, each parsed once.
+fn home_methods() -> &'static [Function] {
     static METHODS: OnceLock<Vec<Function>> = OnceLock::new();
-    let all = METHODS.get_or_init(|| {
+    METHODS.get_or_init(|| {
         let parsed = METHOD_SOURCES.iter().flat_map(|src| {
             let tokens = crate::lexer::lex(src).expect("a std home lexes");
             crate::parser::parse_accum(tokens).0.functions
         });
         parsed.filter(declares_method).collect()
-    });
-    all.iter()
+    })
+}
+
+/// [`built_in_methods`], built once, apart from [`home_methods`] so a
+/// clause read of a home's method parses no protocol.
+fn given_methods() -> &'static [Function] {
+    static GIVEN: OnceLock<Vec<Function>> = OnceLock::new();
+    GIVEN.get_or_init(|| built_in_methods().collect())
+}
+
+/// [`built_in_methods`] of the types whose home declares `intrinsic_types`
+/// (`Array.push` in std/arrays): a home's API and laws list them with its own.
+pub fn home_built_in_methods(
+    intrinsic_types: &[crate::ast::IntrinsicType],
+) -> impl Iterator<Item = Function> + '_ {
+    built_in_methods().filter(move |f| {
+        let home = (f.params.first()).and_then(|p| crate::types::home_key(&p.ty));
+        home.is_some_and(|h| intrinsic_types.iter().any(|t| t.name == h))
+    })
+}
+
+/// The members of std/arrayprotocols' impls (`Resizable` and `Store`), each as
+/// its owner's method (`SmallArray.push`) with its protocol member's clause
+/// and, where it writes none, its doc.
+fn built_in_methods() -> impl Iterator<Item = Function> {
+    let ArrayProtocols { impls, protocols } = array_protocols();
+    impls.iter().flat_map(move |imp| {
+        let decl = protocols.iter().find(|p| p.name == imp.protocol);
+        let key = crate::types::owner_key(&imp.ty);
+        let members = decl.zip(key).into_iter().flat_map(move |(decl, key)| {
+            imp.methods.iter().filter_map(move |f| {
+                let sig = decl.methods.iter().find(|m| m.name == f.name)?;
+                let clause = (sig.clause.clone()).map(|c| crate::loader::member_clause(sig, c, f));
+                // The member's own parameters first, as a home's `impl<T>` binds them.
+                let mut type_params = f.type_params.clone();
+                type_params.rotate_left(imp.type_params.len());
+                Some(Function {
+                    name: crate::ast::owned_name(&key, &f.name).into(),
+                    type_params,
+                    doc: f.doc.clone().or_else(|| sig.doc.clone()),
+                    ret_clause: clause,
+                    ..f.clone()
+                })
+            })
+        });
+        members
+    })
 }
 
 /// The declaration in its home of the builtin method whose calls are the row
@@ -1530,7 +1580,8 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     match (rows.next(), rows.next()) {
         (Some(m), None) => {
             let name = crate::ast::owned_name(m.owner, m.name);
-            methods().find(|f| f.name == name)
+            let home = home_methods().iter().find(|f| f.name == name);
+            home.or_else(|| given_methods().iter().find(|f| f.name == name))
         }
         (None, _) => {
             let role = row_role(internal)?;
@@ -1553,6 +1604,28 @@ pub fn built_in_impls() -> &'static [crate::ast::ImplBlock] {
         let src = include_str!("../../../std/builtins.vyrn");
         let tokens = crate::lexer::lex(src).expect("the built-in impls lex");
         crate::parser::parse_accum(tokens).0.impls
+    })
+}
+
+/// std/arrayprotocols: the protocols the arrays' clause-carrying methods
+/// implement and their built-in impls, which no module imports. Apart from
+/// std/builtins, so a compile that reads a role's member parses none of it.
+struct ArrayProtocols {
+    impls: Vec<crate::ast::ImplBlock>,
+    protocols: Vec<crate::ast::ProtocolDecl>,
+}
+
+/// std/arrayprotocols, parsed once from the copy the compiler embeds.
+fn array_protocols() -> &'static ArrayProtocols {
+    static PARSED: OnceLock<ArrayProtocols> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let src = include_str!("../../../std/arrayprotocols.vyrn");
+        let tokens = crate::lexer::lex(src).expect("the array protocols lex");
+        let program = crate::parser::parse_accum(tokens).0;
+        ArrayProtocols {
+            impls: program.impls.into_iter().collect(),
+            protocols: program.protocols,
+        }
     })
 }
 
@@ -2032,17 +2105,17 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Array.push",
-                "Array.pop",
-                "Array.swapRemove",
-                "Array.replace",
                 "Array.reserve",
                 "Array.clear",
                 "Array.copyFrom",
                 "Array.append",
+                "Array.push",
+                "Array.pop",
+                "Array.swapRemove",
                 "SmallArray.push",
                 "SmallArray.pop",
                 "SmallArray.swapRemove",
+                "Array.replace",
                 "SmallArray.replace",
                 "ArrayN.replace"
             ]
@@ -2355,6 +2428,19 @@ mod tests {
         let (mut rows, mut keyed) = (Vec::new(), Vec::new());
         for (stem, program) in std_modules() {
             for imp in program.impls.iter().filter(|i| i.is_built_in()) {
+                // A protocol std declares for its own built-in impls is no
+                // row: no program names it ([`built_in_methods`]).
+                if let Some(own) = program.protocols.iter().find(|p| p.name == imp.protocol) {
+                    let mut got: Vec<&str> = imp.methods.iter().map(|f| f.name.as_str()).collect();
+                    let mut want: Vec<&str> = own.methods.iter().map(|m| m.name.as_str()).collect();
+                    (got.sort(), want.sort());
+                    assert_eq!(
+                        got, want,
+                        "std/{stem}: impl {} for {}",
+                        imp.protocol, imp.ty
+                    );
+                    continue;
+                }
                 let p = protocol_named(&[], &imp.protocol)
                     .map(protocol)
                     .unwrap_or_else(|| {

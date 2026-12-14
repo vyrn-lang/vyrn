@@ -1,0 +1,53 @@
+/// The protocols the arrays' clause-carrying methods implement, and their
+/// built-in impls: `push`, `pop` and `swapRemove` of `Resizable`, and
+/// `replace` of `Store`, each clause stated once for every array that has the
+/// member. The compiler reads them from tables written from this module
+/// (`prelude::methods`, `prelude::resizes`), and no module imports it.
+
+/// An array that grows and shrinks at its end. A member's clause is the
+/// postulate of each impl's member, which the prover reads from
+/// `prelude::resizes`; a clause states the call the compiler writes:
+/// `xs.push(v)` is `xs = push(xs, v)`.
+protocol Resizable {
+    /// Appends `v`: the array the call hands back is `self` followed by `v`.
+    fn push<A>(self: Self<A>, v: consume A) -> Self<A> where value.length == self.length + 1 && prefix(value, self.length) == self && value[self.length] == v
+
+    /// Removes the last element and returns it, or `None` on an empty array, which
+    /// stays empty.
+    fn pop<A>(modify self: Self<A>) -> Option<A> where (self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)) && (isSome(value) ==> self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length]) && (isNone(value) ==> self.length == 0)
+
+    /// Moves the last element into slot `i` and returns the element `i` held. An
+    /// index out of range traps, so a call that returns removed one.
+    fn swapRemove<A>(modify self: Self<A>, i: Int64) -> A where self.length == old(self.length) - 1 && self == prefix(update(old(self), i, old(self)[self.length]), self.length) && value == old(self)[i]
+}
+
+/// An array whose slots a call may overwrite in place.
+protocol Store {
+    /// Stores `v` at `i` and returns the element `i` held. An index out of range
+    /// traps.
+    fn replace<A>(modify self: Self<A>, i: Int64, v: consume A) -> A where self.length == old(self.length) && self == update(old(self), i, v) && value == old(self)[i]
+}
+
+impl Resizable for Array<_> {
+    intrinsic fn push<T>(self: Array<T>, v: consume T) -> Array<T>
+    intrinsic fn pop<T>(modify self: Array<T>) -> Option<T>
+    intrinsic fn swapRemove<T>(modify self: Array<T>, i: Int64) -> T
+}
+
+impl<N: UInt32> Resizable for SmallArray<_, N> {
+    intrinsic fn push<T>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N>
+    intrinsic fn pop<T>(modify self: SmallArray<T, N>) -> Option<T>
+    intrinsic fn swapRemove<T>(modify self: SmallArray<T, N>, i: Int64) -> T
+}
+
+impl Store for Array<_> {
+    intrinsic fn replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T
+}
+
+impl<N: UInt32> Store for SmallArray<_, N> {
+    intrinsic fn replace<T>(modify self: SmallArray<T, N>, i: Int64, v: consume T) -> T
+}
+
+impl<N: UInt32> Store for Array<_, N> {
+    intrinsic fn replace<T>(modify self: Array<T, N>, i: Int64, v: consume T) -> T
+}
