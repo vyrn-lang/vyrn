@@ -1544,22 +1544,63 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
     }
 }
 
-/// The impls of std/builtins, parsed once from the copy the compiler embeds.
-/// Only a judgment that reads a member no call spells (`atSet` of
-/// `m[k] = v`, [`built_in_member`]) and `vyrn why --postulates` ask.
+/// The copy of std/builtins the compiler embeds.
+const BUILT_IN_SRC: &str = include_str!("../../../std/builtins.vyrn");
+
+/// The impls of std/builtins, parsed once from [`BUILT_IN_SRC`]. Only
+/// `vyrn why --postulates` and a judgment's census ask; a reader of one
+/// protocol's impls parses those alone ([`built_in_impls_of`]).
 pub fn built_in_impls() -> &'static [crate::ast::ImplBlock] {
     static IMPLS: OnceLock<crate::types::Impls> = OnceLock::new();
-    IMPLS.get_or_init(|| {
-        let src = include_str!("../../../std/builtins.vyrn");
-        let tokens = crate::lexer::lex(src).expect("the built-in impls lex");
-        crate::parser::parse_accum(tokens).0.impls
-    })
+    IMPLS.get_or_init(|| parse_impls(BUILT_IN_SRC))
+}
+
+fn parse_impls(src: &str) -> crate::types::Impls {
+    let tokens = crate::lexer::lex(src).expect("the built-in impls lex");
+    crate::parser::parse_accum(tokens).0.impls
+}
+
+/// The impls of `protocol` in std/builtins, parsed on the first ask for that
+/// protocol from their blocks' text alone: `Key<m: Contains>` in a module
+/// every program loads reads `Contains`'s one impl (its predicate's `m.has`
+/// and the kind's associated `Key`), and parsing all of std/builtins for it
+/// cost each check about 2,200 allocations. A block runs
+/// from a line that starts `impl` to its `}`: the line's own end, or a line
+/// that is `}` alone.
+pub fn built_in_impls_of(protocol: &str) -> &'static [crate::ast::ImplBlock] {
+    static OF: std::sync::Mutex<Vec<(String, &'static [crate::ast::ImplBlock])>> =
+        std::sync::Mutex::new(Vec::new());
+    let mut of = OF.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, impls)) = of.iter().find(|(p, _)| p == protocol) {
+        return impls;
+    }
+    let head = format!(" {protocol} for ");
+    let mut text = String::new();
+    let mut inside = false;
+    for line in BUILT_IN_SRC.lines() {
+        if line.starts_with("impl") {
+            inside = line.contains(&head);
+            if inside && line.trim_end().ends_with('}') {
+                text.extend([line, "\n"]);
+                inside = false;
+                continue;
+            }
+        }
+        if inside {
+            text.extend([line, "\n"]);
+            inside = line != "}";
+        }
+    }
+    let impls: &'static [crate::ast::ImplBlock] =
+        Vec::leak(parse_impls(&text).into_iter().collect());
+    of.push((protocol.to_string(), impls));
+    impls
 }
 
 /// The member `member` of the impl of `protocol` that std/builtins declares
 /// for the built-in type whose key is `key`.
 pub fn built_in_member(protocol: &str, key: &str, member: &str) -> Option<&'static Function> {
-    let imp = (built_in_impls().iter())
+    let imp = (built_in_impls_of(protocol).iter())
         .find(|i| i.protocol == protocol && crate::types::built_in_key(&i.ty) == Some(key))?;
     (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)
 }
@@ -2004,6 +2045,25 @@ pub fn lends(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_protocols_impls_parse_alone_as_in_the_whole() {
+        let all = built_in_impls();
+        let mut protocols: Vec<&str> = all.iter().map(|i| i.protocol.as_str()).collect();
+        protocols.sort_unstable();
+        protocols.dedup();
+        for p in protocols {
+            let whole: Vec<_> = (all.iter().filter(|i| i.protocol == p))
+                .map(|i| (format!("{:?}", i.ty), i.methods.len() + i.places.len()))
+                .collect();
+            let alone: Vec<_> = (built_in_impls_of(p).iter())
+                .map(|i| (format!("{:?}", i.ty), i.methods.len() + i.places.len()))
+                .collect();
+            assert_eq!(whole, alone, "the impls of {p}");
+        }
+    }
+
     use super::*;
 
     /// The table [`resizes`] reads is the declarations' clauses. A clause the
