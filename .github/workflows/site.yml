@@ -9,6 +9,8 @@ on:
     branches: [main]
   workflow_dispatch:
   pull_request:
+  # Branch protection requires `build`, so it reports in the merge queue too.
+  merge_group:
   schedule:
     - cron: '17 6 * * *'
 
@@ -26,9 +28,9 @@ jobs:
     # Per job, not per workflow: a skipped job joins no group, so a run that
     # builds nothing (CI cancelled or failed) cancels nothing. Every deploying
     # event shares one group, so the newest started build cancels an older one
-    # in progress; a pull request cancels only its own older build.
+    # in progress; a pull request or a merge group cancels only its own older build.
     concurrency:
-      group: site-build-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+      group: site-build-${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.ref || 'deploy' }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     outputs:
@@ -165,7 +167,7 @@ jobs:
 
       # actions/upload-pages-artifact@v5.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         with:
           path: out
 
