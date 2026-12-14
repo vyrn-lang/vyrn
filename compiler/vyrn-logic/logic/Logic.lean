@@ -2978,3 +2978,376 @@ def decOr (p q : Prop) (dp : Decidable p) (dq : Decidable q) : Decidable (p \/ q
 def decImp (p q : Prop) (dp : Decidable p) (dq : Decidable q) : Decidable (p -> q) := inferInstance
 
 end std.logic
+
+/-
+The facts of sequences under a `before` relation, which the fact judgment's
+certificates read: `sorted` and `strict` of std/order, the rules the walk
+applies to a push, a pop and an order chain, and the strict weak order each
+order of std/order is. A value is a `V`; `d` stands for an element outside a
+sequence.
+-/
+namespace Vyrn
+namespace Seq
+
+/-- Element `i` of `xs`, or `d` where `i` is outside it. -/
+def get {V : Type} (d : V) (xs : List V) (i : Int) : V :=
+  if i < 0 then d else xs.getD i.toNat d
+
+/-- The last element of `xs`, or `d` where it is empty. -/
+def last {V : Type} (d : V) (xs : List V) : V := get d xs (xs.length - 1)
+
+/-- `xs` followed by `v`: a push. -/
+def snoc {V : Type} (xs : List V) (v : V) : List V := xs ++ [v]
+
+/-- At most one element: every order holds of it. -/
+def small {V : Type} (xs : List V) : Prop := xs.length <= 1
+
+/-- `a` is not after `b` under `before`. -/
+def le {V : Type} (r : V -> V -> Bool) (a b : V) : Prop := r b a = false
+
+/-- `a` is before `b`. -/
+def lt {V : Type} (r : V -> V -> Bool) (a b : V) : Prop := r a b = true
+
+/-- `sorted<O>(xs)`: no value is before the one ahead of it. -/
+def Sorted {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) : Prop :=
+  forall i : Int, 1 <= i -> i < xs.length -> le r (get d xs (i - 1)) (get d xs i)
+
+/-- `strict<O>(xs)`: each value is before the next. -/
+def Strict {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) : Prop :=
+  forall i : Int, 1 <= i -> i < xs.length -> lt r (get d xs (i - 1)) (get d xs i)
+
+/-- A rewrite: what holds of `b` holds of `a = b`. -/
+theorem back {A : Type} (P : A -> Prop) (a b : A) (h : a = b) (p : P b) : P a := by
+  subst h; exact p
+
+/-- What holds of `a` holds of what `a` equals. -/
+theorem fwd {A : Type} (P : A -> Prop) (a b : A) (h : a = b) (p : P a) : P b := by
+  subst h; exact p
+
+/-- A guard on an empty sequence never holds. -/
+theorem vacuous {V : Type} (P : Prop) (xs : List V) (h : xs = []) (g : Ne xs []) : P :=
+  absurd h g
+
+theorem get_append_left {V : Type} (d : V) (xs ys : List V) (i : Int) (h : i < xs.length) :
+    get d (xs ++ ys) i = get d xs i := by
+  unfold get
+  split
+  . rfl
+  . simp only [List.getD_eq_getElem?_getD]
+    rw [List.getElem?_append_left (by omega)]
+
+theorem get_snoc {V : Type} (d : V) (xs : List V) (v : V) : get d (snoc xs v) xs.length = v := by
+  unfold get snoc
+  simp only [Int.toNat_natCast, List.getD_eq_getElem?_getD, List.getElem?_concat_length, Option.getD_some]
+  split <;> first | rfl | omega
+
+theorem last_snoc {V : Type} (d : V) (xs : List V) (v : V) : last d (snoc xs v) = v := by
+  unfold last; simp only [snoc, List.length_append, List.length_singleton]
+  have : ((xs.length + 1 : Nat) : Int) - 1 = (xs.length : Int) := by omega
+  rw [this]; exact get_snoc d xs v
+
+theorem snoc_ne {V : Type} (xs : List V) (v : V) : Ne (snoc xs v) [] := by simp [snoc]
+
+/-- What holds of `v` holds of the last of a push of `v`. -/
+theorem snoc_last {V : Type} (d : V) (xs : List V) (v : V) (P : V -> Prop) (h : P v) :
+    Ne (snoc xs v) [] -> P (last d (snoc xs v)) := fun _ => by rw [last_snoc]; exact h
+
+theorem small_nil {V : Type} (xs : List V) (h : xs = []) : small xs := by subst h; simp [small]
+
+theorem small_snoc {V : Type} (xs : List V) (v : V) (h : xs = []) : small (snoc xs v) := by
+  subst h; simp [small, snoc]
+
+theorem sorted_small {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (h : small xs) :
+    Sorted r d xs := by
+  intro i h1 h2; unfold small at h; omega
+
+theorem strict_small {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (h : small xs) :
+    Strict r d xs := by
+  intro i h1 h2; unfold small at h; omega
+
+theorem sorted_prefix {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (y : V)
+    (h : Sorted r d (snoc xs y)) : Sorted r d xs := by
+  intro i h1 h2
+  have := h i h1 (by simp [snoc]; omega)
+  unfold snoc at this
+  rwa [get_append_left d xs [y] i h2, get_append_left d xs [y] (i - 1) (by omega)] at this
+
+theorem strict_prefix {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (y : V)
+    (h : Strict r d (snoc xs y)) : Strict r d xs := by
+  intro i h1 h2
+  have := h i h1 (by simp [snoc]; omega)
+  unfold snoc at this
+  rwa [get_append_left d xs [y] i h2, get_append_left d xs [y] (i - 1) (by omega)] at this
+
+theorem sorted_snoc {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (v : V)
+    (h : Sorted r d xs) (hv : Ne xs [] -> le r (last d xs) v) : Sorted r d (snoc xs v) := by
+  intro i h1 h2
+  simp [snoc] at h2
+  by_cases e : i = xs.length
+  . subst e
+    have ne : Ne xs [] := by intro n; subst n; simp at h1
+    rw [get_snoc]; unfold snoc; rw [get_append_left d xs [v] _ (by omega)]
+    exact hv ne
+  . unfold snoc
+    rw [get_append_left d xs [v] i (by omega), get_append_left d xs [v] (i - 1) (by omega)]
+    exact h i h1 (by omega)
+
+theorem strict_snoc {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (v : V)
+    (h : Strict r d xs) (hv : Ne xs [] -> lt r (last d xs) v) : Strict r d (snoc xs v) := by
+  intro i h1 h2
+  simp [snoc] at h2
+  by_cases e : i = xs.length
+  . subst e
+    have ne : Ne xs [] := by intro n; subst n; simp at h1
+    rw [get_snoc]; unfold snoc; rw [get_append_left d xs [v] _ (by omega)]
+    exact hv ne
+  . unfold snoc
+    rw [get_append_left d xs [v] i (by omega), get_append_left d xs [v] (i - 1) (by omega)]
+    exact h i h1 (by omega)
+
+theorem sorted_last {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (y : V)
+    (h : Sorted r d (snoc xs y)) (ne : Ne xs []) : le r (last d xs) y := by
+  have l : 1 <= xs.length := by cases xs <;> simp_all
+  have := h xs.length (by omega) (by simp only [snoc, List.length_append, List.length_singleton]; omega)
+  rw [get_snoc] at this; unfold snoc at this
+  rwa [get_append_left d xs [y] _ (by omega)] at this
+
+theorem strict_last {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) (y : V)
+    (h : Strict r d (snoc xs y)) (ne : Ne xs []) : lt r (last d xs) y := by
+  have l : 1 <= xs.length := by cases xs <;> simp_all
+  have := h xs.length (by omega) (by simp only [snoc, List.length_append, List.length_singleton]; omega)
+  rw [get_snoc] at this; unfold snoc at this
+  rwa [get_append_left d xs [y] _ (by omega)] at this
+
+/-- A strict weak order, as a `before` relation. -/
+structure Weak {V : Type} (r : V -> V -> Bool) : Prop where
+  irrefl : forall a, r a a = false
+  trans : forall a b c, r a b = true -> r b c = true -> r a c = true
+  split : forall a b c, r a c = true -> r a b = true \/ r b c = true
+
+theorem le_refl {V : Type} (r : V -> V -> Bool) (w : Weak r) (a : V) : le r a a := w.irrefl a
+
+theorem le_of_lt {V : Type} (r : V -> V -> Bool) (w : Weak r) (a b : V) (h : lt r a b) :
+    le r a b := by
+  unfold le; unfold lt at h
+  cases e : r b a
+  . rfl
+  . have := w.irrefl a; rw [w.trans a b a h e] at this; simp at this
+
+theorem le_trans {V : Type} (r : V -> V -> Bool) (w : Weak r) (a b c : V)
+    (h1 : le r a b) (h2 : le r b c) : le r a c := by
+  unfold le at *
+  cases e : r c a
+  . rfl
+  . rcases w.split c b a e with x | x <;> simp_all
+
+theorem lt_le {V : Type} (r : V -> V -> Bool) (w : Weak r) (a b c : V)
+    (h1 : lt r a b) (h2 : le r b c) : lt r a c := by
+  unfold le lt at *
+  rcases w.split a c b h1 with x | x <;> simp_all
+
+theorem le_lt {V : Type} (r : V -> V -> Bool) (w : Weak r) (a b c : V)
+    (h1 : le r a b) (h2 : lt r b c) : lt r a c := by
+  unfold le lt at *
+  rcases w.split b a c h2 with x | x <;> simp_all
+
+theorem lt_lt {V : Type} (r : V -> V -> Bool) (w : Weak r) (a b c : V)
+    (h1 : lt r a b) (h2 : lt r b c) : lt r a c := w.trans a b c h1 h2
+
+theorem strict_sorted {V : Type} (r : V -> V -> Bool) (w : Weak r) (d : V) (xs : List V)
+    (h : Strict r d xs) : Sorted r d xs := fun i h1 h2 => le_of_lt r w _ _ (h i h1 h2)
+
+/-- `r` with its operands swapped: the order reversed. -/
+def flip {V : Type} (r : V -> V -> Bool) : V -> V -> Bool := fun a b => r b a
+
+theorem weak_flip {V : Type} (r : V -> V -> Bool) (w : Weak r) : Weak (flip r) where
+  irrefl a := w.irrefl a
+  trans a b c h1 h2 := w.trans c b a h2 h1
+  split a b c h := (w.split c b a h).symm
+
+/-- The order that compares by `ks` in turn: the first key on which two values
+differ decides. -/
+def lex {V : Type} : List (V -> V -> Bool) -> V -> V -> Bool
+  | [], _, _ => false
+  | k :: ks, a, b => k a b || (!k b a && lex ks a b)
+
+theorem weak_nil {V : Type} : Weak (lex ([] : List (V -> V -> Bool))) where
+  irrefl _ := rfl
+  trans _ _ _ h _ := by simp [lex] at h
+  split _ _ _ h := by simp [lex] at h
+
+theorem weak_cons {V : Type} (k : V -> V -> Bool) (ks : List (V -> V -> Bool)) (hk : Weak k)
+    (hs : Weak (lex ks)) : Weak (lex (k :: ks)) := by
+  have lt_le := fun a b c (h1 : k a b = true) (h2 : k c b = false) =>
+    Seq.lt_le k hk a b c h1 h2
+  have le_lt := fun a b c (h1 : k b a = false) (h2 : k b c = true) =>
+    Seq.le_lt k hk a b c h1 h2
+  have le_tr := fun a b c (h1 : k b a = false) (h2 : k c b = false) =>
+    Seq.le_trans k hk a b c h1 h2
+  constructor
+  . intro a; simp [lex, hk.irrefl, hs.irrefl]
+  . intro a b c h1 h2
+    simp only [lex, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at *
+    rcases h1 with x | ⟨x1, x2⟩ <;> rcases h2 with y | ⟨y1, y2⟩
+    . exact .inl (hk.trans _ _ _ x y)
+    . exact .inl (lt_le _ _ _ x y1)
+    . exact .inl (le_lt _ _ _ x1 y)
+    . right; exact ⟨le_tr a b c x1 y1, hs.trans _ _ _ x2 y2⟩
+  . intro a b c h
+    simp only [lex, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at *
+    rcases h with x | ⟨x1, x2⟩
+    . rcases hk.split a b c x with y | y
+      . exact .inl (.inl y)
+      . exact .inr (.inl y)
+    . cases e1 : k a b
+      . cases e2 : k b a
+        . cases e3 : k b c
+          . have e4 : k c b = false := by
+              cases e5 : k c b
+              . rfl
+              . have := lt_le c b a e5 e1
+                unfold lt at this; rw [x1] at this; simp at this
+            rcases hs.split a b c x2 with y | y
+            . exact .inl (.inr ⟨rfl, y⟩)
+            . exact .inr (.inr ⟨e4, y⟩)
+          . exact .inr (.inl rfl)
+        . exact .inr (.inl (lt_le b a c e2 x1))
+      . exact .inl (.inl rfl)
+
+theorem lex_append {V : Type} : forall (ks ks' : List (V -> V -> Bool)) (a b : V),
+    lex ks a b = true -> lex (ks ++ ks') a b = true
+  | [], _, _, _, h => by simp [lex] at h
+  | k :: ks, ks', a, b, h => by
+    simp only [lex, List.cons_append, Bool.or_eq_true, Bool.and_eq_true] at *
+    rcases h with x | ⟨x1, x2⟩
+    . exact .inl x
+    . exact .inr ⟨x1, lex_append ks ks' a b x2⟩
+
+/-- An array sorted by an order is sorted by each order it refines. -/
+theorem sorted_coarse {V : Type} (ks ks' : List (V -> V -> Bool)) (d : V) (xs : List V)
+    (h : Sorted (lex (ks ++ ks')) d xs) : Sorted (lex ks) d xs := by
+  intro i h1 h2
+  have := h i h1 h2; unfold le at *
+  cases e : lex ks (get d xs i) (get d xs (i - 1))
+  . rfl
+  . rw [lex_append ks ks' _ _ e] at this; exact this
+
+theorem sorted_coarse_flip {V : Type} (ks ks' : List (V -> V -> Bool)) (d : V) (xs : List V)
+    (h : Sorted (flip (lex (ks ++ ks'))) d xs) : Sorted (flip (lex ks)) d xs := by
+  intro i h1 h2
+  have := h i h1 h2; unfold le flip at *
+  cases e : lex ks (get d xs (i - 1)) (get d xs i)
+  . rfl
+  . rw [lex_append ks ks' _ _ e] at this; exact this
+
+/-- An array strict by an order is strict by each order that refines it. -/
+theorem strict_fine {V : Type} (ks ks' : List (V -> V -> Bool)) (d : V) (xs : List V)
+    (h : Strict (lex ks) d xs) : Strict (lex (ks ++ ks')) d xs :=
+  fun i h1 h2 => lex_append ks ks' _ _ (h i h1 h2)
+
+theorem strict_fine_flip {V : Type} (ks ks' : List (V -> V -> Bool)) (d : V) (xs : List V)
+    (h : Strict (flip (lex ks)) d xs) : Strict (flip (lex (ks ++ ks'))) d xs :=
+  fun i h1 h2 => lex_append ks ks' _ _ (h i h1 h2)
+
+/-- An integer key: `a` before `b` where `g a < g b`. -/
+def keyInt {V : Type} (g : V -> Int) : V -> V -> Bool := fun a b => decide (g a < g b)
+/-- A `Bool` key: `false` before `true`. -/
+def keyBool {V : Type} (g : V -> Bool) : V -> V -> Bool := fun a b => !g a && g b
+/-- A byte-string key, compared bytewise. -/
+def keyBytes {V : Type} (g : V -> List Nat) : V -> V -> Bool := fun a b => decide (g a < g b)
+
+theorem weak_int {V : Type} (g : V -> Int) : Weak (keyInt g) where
+  irrefl a := by simp [keyInt]
+  trans a b c h1 h2 := by simp [keyInt] at *; omega
+  split a b c h := by simp [keyInt] at *; omega
+
+theorem weak_bool {V : Type} (g : V -> Bool) : Weak (keyBool g) where
+  irrefl a := by simp [keyBool]
+  trans a b c h1 h2 := by simp [keyBool] at *; simp_all
+  split a b c h := by cases e : g b <;> simp_all [keyBool]
+
+theorem weak_bytes {V : Type} (g : V -> List Nat) : Weak (keyBytes g) where
+  irrefl a := by simp [keyBytes]
+  trans a b c h1 h2 := by simp [keyBytes] at *; exact List.lt_trans h1 h2
+  split a b c h := by
+    simp only [keyBytes, decide_eq_true_eq] at *
+    by_cases x : g a < g b
+    . exact .inl x
+    . exact .inr (List.lt_of_le_of_lt (List.not_lt.mp x) h)
+
+/-- A pop: `t` is `none` and both are empty, or `t` holds the last of `a`
+and `b` is the rest. -/
+def Pop {V : Type} (a b : List V) : Option V -> Prop
+  | none => a = [] /\ b = []
+  | some y => a = snoc b y
+
+theorem pop_sorted {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
+    (hp : Pop a b t) (h : Sorted r d a) : Sorted r d b := by
+  cases t with
+  | none => exact sorted_small r d b (by simp [Pop] at hp; simp [small, hp.2])
+  | some y => simp only [Pop] at hp; subst hp; exact sorted_prefix r d b y h
+
+theorem pop_strict {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
+    (hp : Pop a b t) (h : Strict r d a) : Strict r d b := by
+  cases t with
+  | none => exact strict_small r d b (by simp [Pop] at hp; simp [small, hp.2])
+  | some y => simp only [Pop] at hp; subst hp; exact strict_prefix r d b y h
+
+/-- The new last of a sorted pop is not after the element it took. -/
+theorem pop_sorted_le {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
+    (hp : Pop a b t) (h : Sorted r d a) :
+    forall y, t = some y -> Ne b [] -> le r (last d b) y := by
+  intro y e ne; subst e; simp only [Pop] at hp; subst hp; exact sorted_last r d b y h ne
+
+theorem pop_strict_lt {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
+    (hp : Pop a b t) (h : Strict r d a) :
+    forall y, t = some y -> Ne b [] -> lt r (last d b) y := by
+  intro y e ne; subst e; simp only [Pop] at hp; subst hp; exact strict_last r d b y h ne
+
+/-- What holds of the last of `a` holds of the element a pop of `a` took. -/
+theorem pop_last {V : Type} (d : V) (a b : List V) (t : Option V) (P : V -> Prop)
+    (hp : Pop a b t) (h : Ne a [] -> P (last d a)) : forall y, t = some y -> P y := by
+  intro y e; subst e; simp only [Pop] at hp; subst hp
+  have := h (snoc_ne b y); rwa [last_snoc] at this
+
+theorem pop_none {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) :
+    t = none -> b = [] := by
+  intro e; subst e; exact hp.2
+
+theorem pop_of_nil {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h : a = []) :
+    t = none := by
+  cases t with
+  | none => rfl
+  | some y => simp only [Pop] at hp; subst h; simp [snoc] at hp
+
+theorem pop_small {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h : small a) :
+    b = [] := by
+  cases t with
+  | none => exact hp.2
+  | some y =>
+    simp only [Pop] at hp; subst hp; simp [small, snoc] at h; exact h
+
+/-- An arm that binds `some y` of an `Option` known `none` never runs. -/
+theorem some_none {V : Type} (P : Prop) (t : Option V) (y : V) (h1 : t = none) (h2 : t = some y) :
+    P := by subst h1; exact nomatch h2
+
+/-- A Bool a row bound to `y` answers `b` where it answers it. -/
+theorem cond_of (x y b : Bool) (g : x = y) (h : x = b) : y = b := by subst g; exact h
+
+theorem eq_snoc_ne {V : Type} (a xs : List V) (v : V) (h : a = snoc xs v) : Ne a [] := by
+  subst h; exact snoc_ne xs v
+
+theorem eq_last_snoc {V : Type} (d : V) (a xs : List V) (v : V) (h : a = snoc xs v) :
+    last d a = v := by
+  subst h; exact last_snoc d xs v
+
+theorem pop_ne {V : Type} (a b : List V) (t : Option V) (y : V) (hp : Pop a b t) (e : t = some y) :
+    Ne a [] := by
+  subst e; simp only [Pop] at hp; subst hp; exact snoc_ne b y
+
+theorem pop_last_eq {V : Type} (d : V) (a b : List V) (t : Option V) (y : V) (hp : Pop a b t)
+    (e : t = some y) : last d a = y := by
+  subst e; simp only [Pop] at hp; subst hp; exact last_snoc d b y
+
+end Seq
+end Vyrn

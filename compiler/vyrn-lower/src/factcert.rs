@@ -1,0 +1,1899 @@
+//! The certificates of the fact judgment: every fact the walk of
+//! [`crate::fact_flow`] derives is proved in the logic and checked by the
+//! logic kernel, so the walk is search and the kernel decides.
+//!
+//! The recording walk logs [`Step`]s: each row with the state before and
+//! after it and what its semantics gives ([`Given`]), each branch and arm,
+//! each join and loop head, and each fact a call, a return or a promise
+//! needs. A step is an obligation over its own variables: every fact of the
+//! state after it that the state before it does not already state of the
+//! same values is a goal, proved from the facts before it and the givens
+//! by the theorems of std/logic's `Vyrn.Seq` (`seq.image`). Checking each
+//! step alone checks the walk's states as an inductive invariant: entry,
+//! every row, every join and every loop head's entry and back edge.
+//!
+//! A value is a `V`; `arr`, `opt` and `bool` read one as a sequence, an
+//! `Option` and a `Bool`; each order key reads a field through a getter.
+//! The givens and [`writes`] are the model the certificates trust: what a
+//! row means and which names it writes.
+
+use std::collections::HashMap;
+
+use vyrn_frontend::ast::Capability;
+use vyrn_frontend::ast::Type;
+use vyrn_frontend::core::{Name, Rhs, St};
+use vyrn_frontend::order::{Key, Order};
+use vyrn_frontend::types::Decls;
+use vyrn_logic::{image, Env, Expr, ExprId, LevelId, Session};
+
+use crate::fact_flow::{Atom, Held, State, Term};
+
+static SEQ: &[u8] = include_bytes!("../../vyrn-logic/logic/seq.image");
+
+/// What a row's semantics gives about its names, in the walk's names: `pre`
+/// names hold their value before the row, `post` names after it.
+#[derive(Debug, Clone)]
+pub(crate) enum Given {
+    /// `t` (post) is `xs` (pre) followed by `v` (pre), or by a value no
+    /// name holds.
+    Extend { t: Name, xs: Name, v: Option<Name> },
+    /// `t` (post) is what a pop of `xs` took: `xs` before and after.
+    Pop { xs: Name, t: Name },
+    /// `n` (post) is empty.
+    Nil(Name),
+    /// `to` (post) holds the value of `from` (pre).
+    Copy { to: Name, from: Name },
+    /// `c` (post) answers `before` of `a` and `b` (pre) under the order.
+    Before {
+        c: Name,
+        order: usize,
+        a: Name,
+        b: Name,
+    },
+    /// `n` (post) holds the fact: a callee's result clause states it.
+    Fact { n: Name, held: Held },
+    /// The Bool `c` answered `b`: a branch on it.
+    Branch { c: Name, b: bool },
+    /// The `Option` `t` is `Some` of `bind` (post), or `None`.
+    Arm { t: Name, bind: Option<Name> },
+    /// The `Option` `t` is `None`.
+    ArmNone { t: Name },
+}
+
+/// One obligation of the recording walk.
+#[derive(Debug, Clone)]
+pub(crate) enum Step {
+    /// A row, branch or arm: `post` follows from `pre` and `given`, the
+    /// names `writes` names holding new values.
+    Row {
+        line: usize,
+        pre: State,
+        writes: Vec<Name>,
+        given: Vec<Given>,
+        post: State,
+    },
+    /// A join or a loop head: `out` follows from each of `ins`.
+    Join {
+        line: usize,
+        ins: Vec<State>,
+        out: State,
+    },
+    /// `n` holds `want` where the state is `st`.
+    Need {
+        line: usize,
+        st: State,
+        n: Name,
+        want: Held,
+    },
+}
+
+/// The names a row writes: a `let`'s name, a store's root and each name a
+/// call modifies. A consumed name keeps its value; it is only out of reach.
+pub(crate) fn writes(s: &St) -> Vec<Name> {
+    let mut out = Vec::new();
+    let rhs = |r: &Rhs, out: &mut Vec<Name>| {
+        if let Rhs::Call { args, .. } = r {
+            for (a, cap) in args {
+                if *cap == Capability::Modify {
+                    out.extend(a.root());
+                }
+            }
+        }
+        if let Rhs::Take(p) = r {
+            out.extend(p.root());
+        }
+    };
+    match s {
+        St::Let(n, r) => {
+            out.push(*n);
+            rhs(r, &mut out);
+        }
+        St::Do { rhs: r, .. } => rhs(r, &mut out),
+        St::Store { place, .. } => out.extend(place.root()),
+        _ => {}
+    }
+    out
+}
+
+/// The kind of value an order key compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyKind {
+    Int,
+    Bool,
+    Bytes,
+}
+
+/// A term of an atom over an obligation's variables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tm {
+    Val(u32),
+    Last(u32),
+    Taken(u32),
+}
+
+/// A proposition of the fact language over an obligation's variables.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum P {
+    Sorted {
+        strict: bool,
+        ord: usize,
+        xs: u32,
+    },
+    Nil(u32),
+    Small(u32),
+    /// `arr xs` is nonempty.
+    Full(u32),
+    /// `lo <= hi`, or `lo < hi`, under the canonical order `ord`, each
+    /// `Last` and `Taken` term guarding it.
+    Rel(Rel),
+    /// Where `bool c` is `yes`, the atom holds.
+    Cond {
+        c: u32,
+        yes: bool,
+        rel: Rel,
+    },
+    /// Where `opt t` is `none`, `arr xs` is empty.
+    NoneEmpties {
+        t: u32,
+        xs: u32,
+    },
+    IsNone(u32),
+    SnocEq {
+        t: u32,
+        xs: u32,
+        v: u32,
+    },
+    Pop {
+        a: u32,
+        b: u32,
+        t: u32,
+    },
+    BoolEq {
+        c: u32,
+        ord: usize,
+        a: u32,
+        b: u32,
+    },
+    BoolIs {
+        c: u32,
+        b: bool,
+    },
+    OptSome {
+        t: u32,
+        y: u32,
+    },
+    False,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Rel {
+    lo: Tm,
+    hi: Tm,
+    strict: bool,
+    ord: usize,
+}
+
+/// The certifier of one program: the logic with `Vyrn.Seq` loaded and the
+/// key kinds of the orders the walk met.
+pub(crate) struct Certifier {
+    env: Env,
+    cache: Cache,
+}
+
+/// The names the certifier cites, and the constants one `check` built.
+#[derive(Default)]
+struct Cache {
+    names: HashMap<&'static str, vyrn_logic::Name>,
+    consts: HashMap<(&'static str, usize), ExprId>,
+}
+
+impl Certifier {
+    pub(crate) fn new() -> Certifier {
+        let _pp = vyrn_frontend::prof::phase("factcert: load");
+        Certifier {
+            env: image::load(SEQ).expect("seq.image is an image vyrn_logic::image wrote"),
+            cache: Cache::default(),
+        }
+    }
+
+    /// The steps the kernel does not accept, each as its line and why.
+    pub(crate) fn check(
+        &mut self,
+        steps: &[Step],
+        orders: &[Order],
+        decls: &dyn Decls,
+    ) -> Vec<(usize, String)> {
+        let _pp = vyrn_frontend::prof::phase("factcert");
+        let (all, shapes) = shapes(orders, decls);
+        let mut failed = Vec::new();
+        // The steps share their terms; the store drops them all at the end.
+        let mark = self.env.store.mark();
+        // One session checks every term: its caches serve the next goal.
+        let mut session = self.env.session();
+        for s in steps.iter().filter(|s| !settled(s)) {
+            let mut ob = Ob::new(&mut session, &mut self.cache, &all, &shapes);
+            if let Err(why) = ob.step(s) {
+                let line = match s {
+                    Step::Row { line, .. } | Step::Join { line, .. } | Step::Need { line, .. } => {
+                        *line
+                    }
+                };
+                failed.push((line, why));
+            }
+        }
+        drop(session);
+        self.env.store.release(mark);
+        self.cache.consts.clear();
+        failed
+    }
+}
+
+/// Whether `s` derives no fact: each fact after it held before it, over
+/// names it does not write, so the fact's hypothesis is its proof.
+pub(crate) fn settled(s: &Step) -> bool {
+    match s {
+        Step::Row {
+            pre,
+            writes,
+            given,
+            post,
+            ..
+        } => {
+            let copied = |n: Name| {
+                given
+                    .iter()
+                    .any(|g| matches!(g, Given::Copy { to, .. } if *to == n))
+            };
+            pre.dead || (!post.dead && within(post, pre, &|n| writes.contains(&n) || copied(n)))
+        }
+        Step::Join { ins, out, .. } => {
+            out.dead || ins.iter().all(|i| i.dead || within(out, i, &|_| false))
+        }
+        Step::Need { st, n, want, .. } => {
+            st.dead || st.held.get(n).is_some_and(|h| h.contains(want))
+        }
+    }
+}
+
+/// Whether every fact of `a` is a fact of `b` and names nothing `touched`.
+fn within(a: &State, b: &State, touched: &dyn Fn(Name) -> bool) -> bool {
+    let atom = |x: &Atom| [x.lo, x.hi].iter().all(|t| !(t.names_any(touched)));
+    let sets = [
+        (&a.empty, &b.empty),
+        (&a.single, &b.single),
+        (&a.full, &b.full),
+    ];
+    (a.held.iter()).all(|(n, hs)| !touched(*n) && b.held.get(n).is_some_and(|g| hs.is_subset(g)))
+        && sets
+            .iter()
+            .all(|(x, y)| x.iter().all(|n| !touched(*n) && y.contains(n)))
+        && a.atoms.iter().all(|x| atom(x) && b.atoms.contains(x))
+        && a.conds.iter().all(|(c, cs)| {
+            !touched(*c) && cs.iter().flatten().all(atom) && b.conds.get(c) == Some(cs)
+        })
+        && (a.taken.iter()).all(|(t, v)| !touched(*t) && !touched(v.0) && b.taken.get(t) == Some(v))
+}
+
+/// What the certifier reads of one order: its canonical order's index in
+/// the orders, whether it is that order flipped, and each canonical key as
+/// its getter's index, its kind and whether it descends, or `None` where a
+/// key's type is none of the kinds.
+struct Shape {
+    canon: usize,
+    flipped: bool,
+    keys: Option<Vec<(usize, KeyKind, bool)>>,
+}
+
+/// The orders the walk met with each canonical one they lack, and the
+/// shape of each.
+fn shapes(orders: &[Order], decls: &dyn Decls) -> (Vec<Order>, Vec<Shape>) {
+    let mut all = orders.to_vec();
+    let mut getters: Vec<(String, Option<String>)> = Vec::new();
+    let mut shapes = Vec::new();
+    let mut i = 0;
+    while i < all.len() {
+        let (c, flipped) = all[i].canonical();
+        let canon = match all.iter().position(|o| *o == c) {
+            Some(k) => k,
+            None => {
+                all.push(c.clone());
+                all.len() - 1
+            }
+        };
+        let keys = key_kinds(&c, decls).map(|kinds| {
+            (c.keys().iter().zip(kinds))
+                .map(|(k, kind)| {
+                    let key = (c.elem().to_string(), k.field.clone());
+                    let g = match getters.iter().position(|x| *x == key) {
+                        Some(g) => g,
+                        None => {
+                            getters.push(key);
+                            getters.len() - 1
+                        }
+                    };
+                    (g, kind, k.desc)
+                })
+                .collect()
+        });
+        shapes.push(Shape {
+            canon,
+            flipped,
+            keys,
+        });
+        i += 1;
+    }
+    (all, shapes)
+}
+
+/// The key kinds of `o`, or `None` where a key's type is none of them.
+fn key_kinds(o: &Order, decls: &dyn Decls) -> Option<Vec<KeyKind>> {
+    (o.keys().iter())
+        .map(|k: &Key| match o.key_type(k, decls).ok()? {
+            Type::Int | Type::IntN { .. } => Some(KeyKind::Int),
+            Type::Bool => Some(KeyKind::Bool),
+            t if t.is_string() => Some(KeyKind::Bytes),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One obligation's context: its locals, its variables and hypotheses.
+struct Ob<'e, 's> {
+    env: &'e mut Session<'s>,
+    cache: &'e mut Cache,
+    orders: &'e [Order],
+    shapes: &'e [Shape],
+    lctx: Vec<ExprId>,
+    /// `V`, `d`, `arr`, `opt`, `bool`.
+    v: ExprId,
+    d: ExprId,
+    arr: ExprId,
+    opt: ExprId,
+    boolf: ExprId,
+    /// Every local in binding order, the hypotheses after the variables.
+    binders: Vec<ExprId>,
+    vars: Vec<ExprId>,
+    /// The getter of each (element type, field) key.
+    getters: Vec<Option<ExprId>>,
+    /// Each order's relation and its `Weak` proof, once built.
+    built: Vec<Option<(ExprId, ExprId)>>,
+    hyps: Vec<(P, ExprId)>,
+    /// Each element known equal to another, with the proof of `a = b`.
+    depth: u32,
+}
+
+type Res<T> = Result<T, String>;
+
+impl<'e, 's> Ob<'e, 's> {
+    fn new(
+        env: &'e mut Session<'s>,
+        cache: &'e mut Cache,
+        orders: &'e [Order],
+        shapes: &'e [Shape],
+    ) -> Ob<'e, 's> {
+        let z = env.store().bvar(0);
+        let mut ob = Ob {
+            env,
+            cache,
+            orders,
+            shapes,
+            lctx: Vec::new(),
+            v: z,
+            d: z,
+            arr: z,
+            opt: z,
+            boolf: z,
+            binders: Vec::new(),
+            vars: Vec::new(),
+            getters: Vec::new(),
+            built: vec![None; shapes.len()],
+            hyps: Vec::new(),
+            depth: 0,
+        };
+        let z = ob.env.store().zero();
+        let one = ob.env.store().succ(z);
+        let ty = ob.env.store().sort(one);
+        ob.v = ob.local(ty);
+        ob.d = ob.local(ob.v);
+        let list = ob.list_ty();
+        ob.arr = ob.local_arrow(list);
+        let o = ob.opt_ty();
+        ob.opt = ob.local_arrow(o);
+        let b = ob.bool_ty();
+        ob.boolf = ob.local_arrow(b);
+        ob
+    }
+
+    // Terms.
+
+    /// The constant `name` at level 0 for each of its `levels` parameters.
+    fn k(&mut self, name: &'static str, levels: usize) -> ExprId {
+        self.konst(name, levels, false)
+    }
+
+    /// `Eq` and `Ne` at a type in `Type`: level 1.
+    fn k1(&mut self, name: &'static str) -> ExprId {
+        self.konst(name, 1, true)
+    }
+
+    fn konst(&mut self, name: &'static str, levels: usize, one: bool) -> ExprId {
+        let key = (name, if one { usize::MAX } else { levels });
+        if let Some(&e) = self.cache.consts.get(&key) {
+            return e;
+        }
+        let s = self.env.store();
+        let n = *self.cache.names.entry(name).or_insert_with(|| s.name(name));
+        let z = s.zero();
+        let l: LevelId = if one { s.succ(z) } else { z };
+        let e = s.cnst(n, &[l; 2][..levels]);
+        self.cache.consts.insert(key, e);
+        e
+    }
+
+    fn app(&mut self, f: ExprId, args: &[ExprId]) -> ExprId {
+        self.env.store().apps(f, args)
+    }
+
+    fn seq(&mut self, name: &'static str, args: &[ExprId]) -> ExprId {
+        let f = self.k(name, 0);
+        self.app(f, args)
+    }
+
+    /// Takes the bound locals `xs` out of `binders`.
+    fn unbind(&mut self, xs: &[ExprId]) {
+        self.binders.retain(|b| !xs.contains(b));
+    }
+
+    fn local(&mut self, ty: ExprId) -> ExprId {
+        let i = self.lctx.len() as u32;
+        self.lctx.push(ty);
+        let x = self.env.store().mk(Expr::FVar(i));
+        self.binders.push(x);
+        x
+    }
+
+    /// A local of type `V -> to`.
+    fn local_arrow(&mut self, to: ExprId) -> ExprId {
+        let ty = self.arrow(self.v, to);
+        self.local(ty)
+    }
+
+    fn arrow(&mut self, a: ExprId, b: ExprId) -> ExprId {
+        let b = self.env.store().lift(b, 1);
+        self.env.store().pi(a, b)
+    }
+
+    fn bind(&mut self, pi: bool, fvars: &[ExprId], body: ExprId) -> ExprId {
+        let ids: Vec<u32> = fvars.iter().map(|&f| self.fvar(f)).collect();
+        let mut r = self.env.store().abstract_fvars(body, &ids);
+        for i in (0..ids.len()).rev() {
+            let ty = self.lctx[ids[i] as usize];
+            let ty = self.env.store().abstract_fvars(ty, &ids[..i]);
+            r = match pi {
+                true => self.env.store().pi(ty, r),
+                false => self.env.store().lam(ty, r),
+            };
+        }
+        r
+    }
+
+    fn fvar(&self, f: ExprId) -> u32 {
+        match self.env.env().store.node(f) {
+            Expr::FVar(i) => i,
+            _ => unreachable!("a local"),
+        }
+    }
+
+    fn list_ty(&mut self) -> ExprId {
+        self.list_of(self.v)
+    }
+
+    /// `List ty`.
+    fn list_of(&mut self, ty: ExprId) -> ExprId {
+        let l = self.k("List", 1);
+        self.app(l, &[ty])
+    }
+
+    fn eq(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
+        let e = self.k1("Eq");
+        self.app(e, &[ty, a, b])
+    }
+
+    fn nil(&mut self) -> ExprId {
+        let n = self.k("List.nil", 1);
+        self.app(n, &[self.v])
+    }
+
+    fn arr_of(&mut self, x: u32) -> ExprId {
+        let v = self.vars[x as usize];
+        self.app(self.arr, &[v])
+    }
+
+    fn opt_of(&mut self, x: u32) -> ExprId {
+        let v = self.vars[x as usize];
+        self.app(self.opt, &[v])
+    }
+
+    fn bool_of(&mut self, x: u32) -> ExprId {
+        let v = self.vars[x as usize];
+        self.app(self.boolf, &[v])
+    }
+
+    fn is_nil(&mut self, x: u32) -> ExprId {
+        let (l, a, n) = (self.list_ty(), self.arr_of(x), self.nil());
+        self.eq(l, a, n)
+    }
+
+    fn ne_nil(&mut self, a: ExprId) -> ExprId {
+        let (l, n) = (self.list_ty(), self.nil());
+        let ne = self.k1("Ne");
+        self.app(ne, &[l, a, n])
+    }
+
+    fn opt_ty(&mut self) -> ExprId {
+        let o = self.k("Option", 1);
+        self.app(o, &[self.v])
+    }
+
+    fn some(&mut self, y: ExprId) -> ExprId {
+        let s = self.k("Option.some", 1);
+        self.app(s, &[self.v, y])
+    }
+
+    fn none(&mut self) -> ExprId {
+        let s = self.k("Option.none", 1);
+        self.app(s, &[self.v])
+    }
+
+    fn boolean(&mut self, b: bool) -> ExprId {
+        self.k(if b { "Bool.true" } else { "Bool.false" }, 0)
+    }
+
+    fn bool_ty(&mut self) -> ExprId {
+        self.k("Bool", 0)
+    }
+
+    fn var(&mut self) -> u32 {
+        let x = self.local(self.v);
+        self.vars.push(x);
+        (self.vars.len() - 1) as u32
+    }
+
+    fn last(&mut self, x: u32) -> ExprId {
+        let a = self.arr_of(x);
+        self.seq("Vyrn.Seq.last", &[self.v, self.d, a])
+    }
+
+    // Orders.
+
+    fn getter(&mut self, g: usize, kind: KeyKind) -> ExprId {
+        if let Some(Some(e)) = self.getters.get(g) {
+            return *e;
+        }
+        let to = match kind {
+            KeyKind::Int => self.k("Int", 0),
+            KeyKind::Bool => self.bool_ty(),
+            KeyKind::Bytes => {
+                let n = self.k("Nat", 0);
+                self.list_of(n)
+            }
+        };
+        let e = self.local_arrow(to);
+        if self.getters.len() <= g {
+            self.getters.resize(g + 1, None);
+        }
+        self.getters[g] = Some(e);
+        e
+    }
+
+    /// The relation of a canonical key of a shape, and its `Weak` proof.
+    fn key_rel(&mut self, (g, kind, desc): (usize, KeyKind, bool)) -> (ExprId, ExprId) {
+        let g = self.getter(g, kind);
+        let (name, weak) = match kind {
+            KeyKind::Int => ("Vyrn.Seq.keyInt", "Vyrn.Seq.weak_int"),
+            KeyKind::Bool => ("Vyrn.Seq.keyBool", "Vyrn.Seq.weak_bool"),
+            KeyKind::Bytes => ("Vyrn.Seq.keyBytes", "Vyrn.Seq.weak_bytes"),
+        };
+        let mut r = self.seq(name, &[self.v, g]);
+        let mut w = self.seq(weak, &[self.v, g]);
+        if desc {
+            w = self.seq("Vyrn.Seq.weak_flip", &[self.v, r, w]);
+            r = self.seq("Vyrn.Seq.flip", &[self.v, r]);
+        }
+        (r, w)
+    }
+
+    fn rel_ty(&mut self) -> ExprId {
+        let b = self.bool_ty();
+        let vb = self.arrow(self.v, b);
+        self.arrow(self.v, vb)
+    }
+
+    /// The relation of the order `o` and the proof that it is a strict
+    /// weak order: a canonical order is `lex` of its keys, any other the
+    /// canonical one flipped.
+    fn order(&mut self, o: usize) -> Res<(ExprId, ExprId)> {
+        if let Some(b) = self.built[o] {
+            return Ok(b);
+        }
+        let shapes = self.shapes;
+        let sh = &shapes[o];
+        let keys = sh
+            .keys
+            .as_ref()
+            .ok_or("an order key has a type no key reads")?;
+        let rel_ty = self.rel_ty();
+        let keys: Vec<(ExprId, ExprId)> = keys.iter().map(|k| self.key_rel(*k)).collect();
+        let lnil = self.k("List.nil", 1);
+        let mut ks = self.app(lnil, &[rel_ty]);
+        let mut w = self.seq("Vyrn.Seq.weak_nil", &[self.v]);
+        for (r, wr) in keys.into_iter().rev() {
+            let tail = ks;
+            w = self.seq("Vyrn.Seq.weak_cons", &[self.v, r, tail, wr, w]);
+            let cons = self.k("List.cons", 1);
+            ks = self.app(cons, &[rel_ty, r, tail]);
+        }
+        let mut r = self.seq("Vyrn.Seq.lex", &[self.v, ks]);
+        if sh.flipped {
+            w = self.seq("Vyrn.Seq.weak_flip", &[self.v, r, w]);
+            r = self.seq("Vyrn.Seq.flip", &[self.v, r]);
+        }
+        self.built[o] = Some((r, w));
+        Ok((r, w))
+    }
+
+    // Propositions.
+
+    fn elem(&mut self, t: Tm, at: &HashMap<Tm, ExprId>) -> ExprId {
+        match t {
+            Tm::Val(x) => self.vars[x as usize],
+            Tm::Last(x) => self.last(x),
+            Tm::Taken(_) => at[&t],
+        }
+    }
+
+    /// The relation of `r` between its terms, with no guard.
+    fn rel_body(&mut self, r: Rel, at: &HashMap<Tm, ExprId>) -> Res<ExprId> {
+        let (rel, _) = self.order(r.ord)?;
+        let (lo, hi) = (self.elem(r.lo, at), self.elem(r.hi, at));
+        let name = if r.strict {
+            "Vyrn.Seq.lt"
+        } else {
+            "Vyrn.Seq.le"
+        };
+        Ok(self.seq(name, &[self.v, rel, lo, hi]))
+    }
+
+    /// The guards of `r`'s terms, in order: each `Taken` binds its element.
+    fn guards(r: Rel) -> Vec<Tm> {
+        let mut out = Vec::new();
+        for t in [r.lo, r.hi] {
+            if !matches!(t, Tm::Val(_)) && !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    /// The type of `p`.
+    fn prop(&mut self, p: &P) -> Res<ExprId> {
+        Ok(match *p {
+            P::Sorted { strict, ord, xs } => {
+                let (r, _) = self.order(ord)?;
+                let a = self.arr_of(xs);
+                let name = if strict {
+                    "Vyrn.Seq.Strict"
+                } else {
+                    "Vyrn.Seq.Sorted"
+                };
+                self.seq(name, &[self.v, r, self.d, a])
+            }
+            P::Nil(x) => self.is_nil(x),
+            P::Full(x) => {
+                let a = self.arr_of(x);
+                self.ne_nil(a)
+            }
+            P::Small(x) => {
+                let a = self.arr_of(x);
+                self.seq("Vyrn.Seq.small", &[self.v, a])
+            }
+            P::Rel(r) => self.guarded(r)?,
+            P::Cond { c, yes, rel } => {
+                let (b, ty) = (self.bool_of(c), self.bool_ty());
+                let lit = self.boolean(yes);
+                let h = self.eq(ty, b, lit);
+                let body = self.guarded(rel)?;
+                self.arrow(h, body)
+            }
+            P::NoneEmpties { t, xs } => {
+                let (o, ty, n) = (self.opt_of(t), self.opt_ty(), self.none());
+                let h = self.eq(ty, o, n);
+                let body = self.is_nil(xs);
+                self.arrow(h, body)
+            }
+            P::IsNone(t) => {
+                let (o, ty, n) = (self.opt_of(t), self.opt_ty(), self.none());
+                self.eq(ty, o, n)
+            }
+            P::SnocEq { t, xs, v } => {
+                let (l, a) = (self.list_ty(), self.arr_of(t));
+                let b = self.arr_of(xs);
+                let y = self.vars[v as usize];
+                let s = self.seq("Vyrn.Seq.snoc", &[self.v, b, y]);
+                self.eq(l, a, s)
+            }
+            P::Pop { a, b, t } => {
+                let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
+                self.seq("Vyrn.Seq.Pop", &[self.v, x, y, o])
+            }
+            P::BoolEq { c, ord, a, b } => {
+                let (r, _) = self.order(ord)?;
+                let (x, y) = (self.vars[a as usize], self.vars[b as usize]);
+                let rab = self.app(r, &[x, y]);
+                let (bc, ty) = (self.bool_of(c), self.bool_ty());
+                self.eq(ty, bc, rab)
+            }
+            P::BoolIs { c, b } => {
+                let (bc, ty, lit) = (self.bool_of(c), self.bool_ty(), self.boolean(b));
+                self.eq(ty, bc, lit)
+            }
+            P::OptSome { t, y } => {
+                let (o, ty) = (self.opt_of(t), self.opt_ty());
+                let y = self.vars[y as usize];
+                let s = self.some(y);
+                self.eq(ty, o, s)
+            }
+            P::False => self.k("False", 0),
+        })
+    }
+
+    /// `r` under its guards: for each `Taken(t)` term, every `y` that
+    /// `opt t = some y`, then for each `Last(m)` term, `arr m` nonempty.
+    fn guarded(&mut self, r: Rel) -> Res<ExprId> {
+        let mut at = HashMap::new();
+        let mut bound = Vec::new();
+        let guards = Self::guards(r);
+        for g in &guards {
+            if let Tm::Taken(t) = *g {
+                let y = self.local(self.v);
+                let (o, ty) = (self.opt_of(t), self.opt_ty());
+                let s = self.some(y);
+                let h = self.eq(ty, o, s);
+                let hy = self.local(h);
+                bound.extend([y, hy]);
+                at.insert(*g, y);
+            }
+        }
+        for g in &guards {
+            if let Tm::Last(m) = *g {
+                let a = self.arr_of(m);
+                let ne = self.ne_nil(a);
+                let h = self.local(ne);
+                bound.push(h);
+            }
+        }
+        let body = self.rel_body(r, &at);
+        // The locals made here are bound, so they leave `binders`.
+        self.unbind(&bound);
+        let body = body?;
+        Ok(self.bind(true, &bound, body))
+    }
+
+    fn hyp(&mut self, p: P) -> Res<()> {
+        let ty = self.prop(&p)?;
+        let h = self.local(ty);
+        self.hyps.push((p, h));
+        Ok(())
+    }
+
+    // Steps.
+
+    fn step(&mut self, s: &Step) -> Res<()> {
+        match s {
+            Step::Row {
+                pre,
+                writes,
+                given,
+                post,
+                ..
+            } => {
+                if pre.dead {
+                    return Ok(());
+                }
+                let mut pre_v: HashMap<Name, u32> = HashMap::new();
+                let mut post_v: HashMap<Name, u32> = HashMap::new();
+                let pre_props = self.props(pre, &mut pre_v)?;
+                for (_, h) in &pre_props {
+                    let _ = h;
+                }
+                // Each written name takes a fresh variable; a copy takes its
+                // source's.
+                for n in writes {
+                    let x = self.var();
+                    post_v.insert(*n, x);
+                }
+                let mut gs = Vec::new();
+                for g in given {
+                    if let Given::Copy { to, from } = g {
+                        let x = self.name_var(&mut pre_v, *from);
+                        post_v.insert(*to, x);
+                    }
+                }
+                for g in given {
+                    gs.extend(self.given(g, &mut pre_v, &mut post_v));
+                }
+                for p in pre_props.iter().map(|(p, _)| p.clone()).chain(gs) {
+                    self.hyp(p)?;
+                }
+                let mut at = |n: Name, ob: &mut Self| match post_v.get(&n) {
+                    Some(x) => *x,
+                    None => ob.name_var(&mut pre_v, n),
+                };
+                let goals = match post.dead {
+                    true => vec![P::False],
+                    false => {
+                        let mut out = Vec::new();
+                        self.each_prop(post, &mut |n, ob| at(n, ob), &mut out);
+                        out
+                    }
+                };
+                self.goals(goals)
+            }
+            Step::Join { ins, out, .. } => {
+                if out.dead {
+                    return Ok(());
+                }
+                for i in ins.iter().filter(|i| !i.dead) {
+                    let mark = (self.lctx.len(), self.binders.len(), self.hyps.len());
+                    let (getters, vars) = (self.getters.clone(), self.vars.len());
+                    let built = self.built.clone();
+                    let mut vs = HashMap::new();
+                    let ps = self.props(i, &mut vs)?;
+                    for (p, _) in ps {
+                        self.hyp(p)?;
+                    }
+                    let mut goals = Vec::new();
+                    self.each_prop(out, &mut |n, ob| ob.name_var(&mut vs, n), &mut goals);
+                    self.goals(goals)?;
+                    self.lctx.truncate(mark.0);
+                    self.binders.truncate(mark.1);
+                    self.hyps.truncate(mark.2);
+                    self.vars.truncate(vars);
+                    self.getters = getters;
+                    self.built = built;
+                }
+                Ok(())
+            }
+            Step::Need { st, n, want, .. } => {
+                if st.dead {
+                    return Ok(());
+                }
+                let mut vs = HashMap::new();
+                let ps = self.props(st, &mut vs)?;
+                for (p, _) in ps {
+                    self.hyp(p)?;
+                }
+                let xs = self.name_var(&mut vs, *n);
+                self.goals(vec![P::Sorted {
+                    strict: want.strict,
+                    ord: want.order,
+                    xs,
+                }])
+            }
+        }
+    }
+
+    fn name_var(&mut self, vs: &mut HashMap<Name, u32>, n: Name) -> u32 {
+        if let Some(x) = vs.get(&n) {
+            return *x;
+        }
+        let x = self.var();
+        vs.insert(n, x);
+        x
+    }
+
+    /// The propositions `st` states, over `vs`.
+    fn props(&mut self, st: &State, vs: &mut HashMap<Name, u32>) -> Res<Vec<(P, ())>> {
+        let mut out = Vec::new();
+        self.each_prop(st, &mut |n, ob| ob.name_var(vs, n), &mut out);
+        Ok(out.into_iter().map(|p| (p, ())).collect())
+    }
+
+    fn each_prop(
+        &mut self,
+        st: &State,
+        at: &mut dyn FnMut(Name, &mut Self) -> u32,
+        out: &mut Vec<P>,
+    ) {
+        let tm = |t: Term, ob: &mut Self, at: &mut dyn FnMut(Name, &mut Self) -> u32| match t {
+            Term::Val(n) => Tm::Val(at(n, ob)),
+            Term::Last(n) => Tm::Last(at(n, ob)),
+            Term::Taken(n) => Tm::Taken(at(n, ob)),
+        };
+        let rel = |a: &Atom, ob: &mut Self, at: &mut dyn FnMut(Name, &mut Self) -> u32| Rel {
+            lo: tm(a.lo, ob, at),
+            hi: tm(a.hi, ob, at),
+            strict: a.strict,
+            ord: a.order,
+        };
+        for (n, hs) in &st.held {
+            for h in hs {
+                let xs = at(*n, self);
+                out.push(P::Sorted {
+                    strict: h.strict,
+                    ord: h.order,
+                    xs,
+                });
+            }
+        }
+        for n in &st.empty {
+            let x = at(*n, self);
+            out.push(P::Nil(x));
+        }
+        for n in &st.single {
+            let x = at(*n, self);
+            out.push(P::Small(x));
+        }
+        for n in &st.full {
+            let x = at(*n, self);
+            out.push(P::Full(x));
+        }
+        for a in &st.atoms {
+            let r = rel(a, self, at);
+            out.push(P::Rel(r));
+        }
+        for (c, [yes, no]) in &st.conds {
+            for (b, atoms) in [(true, yes), (false, no)] {
+                for a in atoms {
+                    let x = at(*c, self);
+                    let r = rel(a, self, at);
+                    out.push(P::Cond {
+                        c: x,
+                        yes: b,
+                        rel: r,
+                    });
+                }
+            }
+        }
+        for (t, (xs, _, none)) in &st.taken {
+            let (x, y) = (at(*t, self), at(*xs, self));
+            out.push(P::NoneEmpties { t: x, xs: y });
+            if *none {
+                out.push(P::IsNone(x));
+            }
+        }
+    }
+
+    fn given(
+        &mut self,
+        g: &Given,
+        pre: &mut HashMap<Name, u32>,
+        post: &mut HashMap<Name, u32>,
+    ) -> Vec<P> {
+        let mut pv = |n: Name, ob: &mut Self| ob.name_var(pre, n);
+        let qv = |n: Name, ob: &mut Self, pre: &mut HashMap<Name, u32>| match post.get(&n) {
+            Some(x) => *x,
+            None => ob.name_var(pre, n),
+        };
+        match *g {
+            Given::Extend { t, xs, v } => {
+                let a = pv(xs, self);
+                let v = match v {
+                    Some(v) => pv(v, self),
+                    None => self.var(),
+                };
+                let t = qv(t, self, pre);
+                vec![P::SnocEq { t, xs: a, v }]
+            }
+            Given::Pop { xs, t } => {
+                let a = pv(xs, self);
+                let b = qv(xs, self, pre);
+                let t = qv(t, self, pre);
+                vec![P::Pop { a, b, t }]
+            }
+            Given::Nil(n) => vec![P::Nil(qv(n, self, pre))],
+            Given::Copy { .. } => Vec::new(),
+            Given::Before { c, order, a, b } => {
+                let (a, b) = (pv(a, self), pv(b, self));
+                let c = qv(c, self, pre);
+                vec![P::BoolEq {
+                    c,
+                    ord: order,
+                    a,
+                    b,
+                }]
+            }
+            Given::Fact { n, held } => vec![P::Sorted {
+                strict: held.strict,
+                ord: held.order,
+                xs: qv(n, self, pre),
+            }],
+            Given::Branch { c, b } => vec![P::BoolIs { c: pv(c, self), b }],
+            Given::Arm { t, bind } => {
+                let t = pv(t, self);
+                match bind {
+                    Some(y) => vec![P::OptSome {
+                        t,
+                        y: qv(y, self, pre),
+                    }],
+                    None => Vec::new(),
+                }
+            }
+            Given::ArmNone { t } => vec![P::IsNone(pv(t, self))],
+        }
+    }
+
+    /// Proves each goal no hypothesis states, and checks each proof.
+    fn goals(&mut self, goals: Vec<P>) -> Res<()> {
+        for g in goals {
+            if self.hyps.iter().any(|(p, _)| *p == g) {
+                continue;
+            }
+            let ty = self.prop(&g)?;
+            let pf = self
+                .prove(&g)
+                .ok_or_else(|| format!("no proof of `{}`", self.show(&g)))?;
+            let binders = self.binders.clone();
+            let t = self.bind(true, &binders, ty);
+            let v = self.bind(false, &binders, pf);
+            self.kernel(t, v).map_err(|e| {
+                format!("the kernel refuses the proof of `{}`: {e:?}", self.show(&g))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Checks that the closed `v` has the type `t`, a proposition.
+    fn kernel(&mut self, t: ExprId, v: ExprId) -> Result<(), String> {
+        let st = self.env.store();
+        if st.bvars(t) > 0 || st.has_fvar(t) || st.bvars(v) > 0 || st.has_fvar(v) {
+            return Err("a term with a free variable".into());
+        }
+        let sort = self.env.infer(t).map_err(|e| e.to_string())?;
+        let sort = self.env.whnf(sort).map_err(|e| e.to_string())?;
+        if !matches!(self.env.store().node(sort), Expr::Sort(_)) {
+            return Err("a statement that is no type".into());
+        }
+        let found = self.env.infer(v).map_err(|e| e.to_string())?;
+        match self.env.is_def_eq(found, t).map_err(|e| e.to_string())? {
+            true => Ok(()),
+            false => Err("a proof of another statement".into()),
+        }
+    }
+
+    fn show(&self, p: &P) -> String {
+        format!("{p:?}")
+    }
+
+    fn find(&self, p: &P) -> Option<ExprId> {
+        self.hyps.iter().find(|(q, _)| q == p).map(|(_, h)| *h)
+    }
+
+    // Proof search.
+
+    fn prove(&mut self, g: &P) -> Option<ExprId> {
+        if let Some(h) = self.find(g) {
+            return Some(h);
+        }
+        if self.depth > 12 {
+            return None;
+        }
+        self.depth += 1;
+        let out = self.prove_by_rule(g);
+        self.depth -= 1;
+        out
+    }
+
+    fn prove_by_rule(&mut self, g: &P) -> Option<ExprId> {
+        match *g {
+            P::Sorted { strict, ord, xs } => self.sorted(strict, ord, xs),
+            P::Nil(x) => self.nil_of(x),
+            P::Full(x) => {
+                let mut ctx = Ctx {
+                    at: HashMap::new(),
+                    known: Vec::new(),
+                };
+                self.term(Tm::Last(x), &mut ctx)?.1
+            }
+            P::Small(x) => self.small_of(x),
+            P::Rel(r) => self.rel(r),
+            P::Cond { c, yes, rel } => self.cond(c, yes, rel),
+            P::NoneEmpties { t, xs } => {
+                let (a, hp) = self.pop_into(xs, t)?;
+                let (aa, b, o) = (self.arr_of(a), self.arr_of(xs), self.opt_of(t));
+                Some(self.seq("Vyrn.Seq.pop_none", &[self.v, aa, b, o, hp]))
+            }
+            P::IsNone(t) => {
+                let (a, b, hp) = self.pop_of(t)?;
+                let hn = self.prove(&P::Nil(a))?;
+                let (aa, bb, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
+                Some(self.seq("Vyrn.Seq.pop_of_nil", &[self.v, aa, bb, o, hp, hn]))
+            }
+            P::False => self.absurd(),
+            _ => None,
+        }
+    }
+
+    /// The pop given that left `b` and bound `t`: its `a` and its proof.
+    fn pop_into(&self, b: u32, t: u32) -> Option<(u32, ExprId)> {
+        self.hyps.iter().find_map(|(p, h)| match *p {
+            P::Pop { a, b: b2, t: t2 } if b2 == b && t2 == t => Some((a, *h)),
+            _ => None,
+        })
+    }
+
+    fn pop_of(&self, t: u32) -> Option<(u32, u32, ExprId)> {
+        self.hyps.iter().find_map(|(p, h)| match *p {
+            P::Pop { a, b, t: t2 } if t2 == t => Some((a, b, *h)),
+            _ => None,
+        })
+    }
+
+    fn pop_left(&self, b: u32) -> Option<(u32, u32, ExprId)> {
+        self.hyps.iter().find_map(|(p, h)| match *p {
+            P::Pop { a, b: b2, t } if b2 == b => Some((a, t, *h)),
+            _ => None,
+        })
+    }
+
+    fn snoc_of(&self, t: u32) -> Option<(u32, u32, ExprId)> {
+        self.hyps.iter().find_map(|(p, h)| match *p {
+            P::SnocEq { t: t2, xs, v } if t2 == t => Some((xs, v, *h)),
+            _ => None,
+        })
+    }
+
+    /// `arr x` is empty.
+    fn nil_of(&mut self, x: u32) -> Option<ExprId> {
+        if let Some(h) = self.find(&P::Nil(x)) {
+            return Some(h);
+        }
+        // The rest of a pop of an array of at most one element.
+        if let Some((a, t, hp)) = self.pop_left(x) {
+            let (aa, b, o) = (self.arr_of(a), self.arr_of(x), self.opt_of(t));
+            if let Some(hs) = self.find(&P::Small(a)) {
+                return Some(self.seq("Vyrn.Seq.pop_small", &[self.v, aa, b, o, hp, hs]));
+            }
+            if let Some(hn) = self.find(&P::IsNone(t)) {
+                let pn = self.seq("Vyrn.Seq.pop_none", &[self.v, aa, b, o, hp]);
+                return Some(self.app(pn, &[hn]));
+            }
+            if let Some(hn) = self.find(&P::Nil(a)) {
+                let hs = self.seq("Vyrn.Seq.small_nil", &[self.v, aa, hn]);
+                return Some(self.seq("Vyrn.Seq.pop_small", &[self.v, aa, b, o, hp, hs]));
+            }
+        }
+        // A `None` arm of an `Option` whose `None` leaves `x` empty.
+        let found = self.hyps.iter().find_map(|(p, h)| match *p {
+            P::NoneEmpties { t, xs } if xs == x => Some((t, *h)),
+            _ => None,
+        });
+        if let Some((t, h)) = found {
+            if let Some(hn) = self.find(&P::IsNone(t)) {
+                return Some(self.app(h, &[hn]));
+            }
+        }
+        None
+    }
+
+    fn small_of(&mut self, x: u32) -> Option<ExprId> {
+        let a = self.arr_of(x);
+        if let Some(h) = self.nil_of(x) {
+            return Some(self.seq("Vyrn.Seq.small_nil", &[self.v, a, h]));
+        }
+        if let Some((xs, v, he)) = self.snoc_of(x) {
+            let hn = self.nil_of(xs)?;
+            let (b, y) = (self.arr_of(xs), self.vars[v as usize]);
+            let s = self.seq("Vyrn.Seq.snoc", &[self.v, b, y]);
+            let ps = self.seq("Vyrn.Seq.small_snoc", &[self.v, b, y, hn]);
+            let p = self.pred(|ob, l| ob.seq("Vyrn.Seq.small", &[ob.v, l]));
+            let l = self.list_ty();
+            return Some(self.back(l, p, a, s, he, ps));
+        }
+        if let Some((a2, t, hp)) = self.pop_left(x) {
+            let hs = self.small_of(a2)?;
+            let (aa, o) = (self.arr_of(a2), self.opt_of(t));
+            let hn = self.seq("Vyrn.Seq.pop_small", &[self.v, aa, a, o, hp, hs]);
+            return Some(self.seq("Vyrn.Seq.small_nil", &[self.v, a, hn]));
+        }
+        None
+    }
+
+    /// `fun l => f l` over a list.
+    fn pred(&mut self, f: impl FnOnce(&mut Self, ExprId) -> ExprId) -> ExprId {
+        let l = self.list_ty();
+        let x = self.local(l);
+        let body = f(self, x);
+        self.unbind(&[x]);
+        self.bind(false, &[x], body)
+    }
+
+    /// `fun z => f z` over an element.
+    fn pred_v(&mut self, f: impl FnOnce(&mut Self, ExprId) -> Res<ExprId>) -> Res<ExprId> {
+        let z = self.local(self.v);
+        let body = f(self, z);
+        self.unbind(&[z]);
+        Ok(self.bind(false, &[z], body?))
+    }
+
+    /// `back ty p a b (h : a = b) (q : p b) : p a`.
+    fn back(
+        &mut self,
+        ty: ExprId,
+        p: ExprId,
+        a: ExprId,
+        b: ExprId,
+        h: ExprId,
+        q: ExprId,
+    ) -> ExprId {
+        self.seq("Vyrn.Seq.back", &[ty, p, a, b, h, q])
+    }
+
+    fn sorted(&mut self, strict: bool, ord: usize, x: u32) -> Option<ExprId> {
+        let (r, w) = self.order(ord).ok()?;
+        let a = self.arr_of(x);
+        let (small, prefix_pop, snoc) = match strict {
+            true => (
+                "Vyrn.Seq.strict_small",
+                "Vyrn.Seq.pop_strict",
+                "Vyrn.Seq.strict_snoc",
+            ),
+            false => (
+                "Vyrn.Seq.sorted_small",
+                "Vyrn.Seq.pop_sorted",
+                "Vyrn.Seq.sorted_snoc",
+            ),
+        };
+        // Another fact of the same array: strict gives sorted, and an order
+        // gives the orders it refines or that refine it.
+        let held: Vec<(bool, usize, ExprId)> = (self.hyps.iter())
+            .filter_map(|(p, h)| match *p {
+                P::Sorted {
+                    strict: s,
+                    ord: o,
+                    xs,
+                } if xs == x => Some((s, o, *h)),
+                _ => None,
+            })
+            .collect();
+        for (s, o, h) in held {
+            if let Some(pf) = self.from_held(strict, ord, s, o, h, x) {
+                return Some(pf);
+            }
+        }
+        if let Some(hs) = self.small_of(x) {
+            return Some(self.seq(small, &[self.v, r, self.d, a, hs]));
+        }
+        if let Some((xs, v, he)) = self.snoc_of(x) {
+            let hb = self.prove(&P::Sorted { strict, ord, xs })?;
+            let rel = Rel {
+                lo: Tm::Last(xs),
+                hi: Tm::Val(v),
+                strict,
+                ord,
+            };
+            let hv = self.rel_any(rel)?;
+            let (b, y) = (self.arr_of(xs), self.vars[v as usize]);
+            let s = self.seq("Vyrn.Seq.snoc", &[self.v, b, y]);
+            let q = self.seq(snoc, &[self.v, r, self.d, b, y, hb, hv]);
+            let name = if strict {
+                "Vyrn.Seq.Strict"
+            } else {
+                "Vyrn.Seq.Sorted"
+            };
+            let p = self.pred(|ob, l| ob.seq(name, &[ob.v, r, ob.d, l]));
+            let l = self.list_ty();
+            return Some(self.back(l, p, a, s, he, q));
+        }
+        if let Some((a2, t, hp)) = self.pop_left(x) {
+            let h = self.prove(&P::Sorted {
+                strict,
+                ord,
+                xs: a2,
+            })?;
+            let (aa, o) = (self.arr_of(a2), self.opt_of(t));
+            return Some(self.seq(prefix_pop, &[self.v, r, self.d, aa, a, o, hp, h]));
+        }
+        let _ = w;
+        None
+    }
+
+    /// The fact `want` of `x` from a held fact `(s, o)` of it, proved `h`.
+    fn from_held(
+        &mut self,
+        strict: bool,
+        ord: usize,
+        s: bool,
+        o: usize,
+        h: ExprId,
+        x: u32,
+    ) -> Option<ExprId> {
+        let a = self.arr_of(x);
+        let orders = self.orders;
+        let (want, have) = (&orders[ord], &orders[o]);
+        // A strict fact is the sorted one of its own order.
+        let (h, o, s) = match (strict, s, o == ord) {
+            (_, _, true) if s == strict => return Some(h),
+            (false, true, _) => {
+                let (r, w) = self.order(o).ok()?;
+                (
+                    self.seq("Vyrn.Seq.strict_sorted", &[self.v, r, w, self.d, a, h]),
+                    o,
+                    false,
+                )
+            }
+            _ => (h, o, s),
+        };
+        if o == ord && s == strict {
+            return Some(h);
+        }
+        let shapes = self.shapes;
+        let (sw, sh) = (&shapes[ord], &shapes[o]);
+        if sw.flipped != sh.flipped {
+            return None;
+        }
+        let fh = sh.flipped;
+        let rel_ty = self.rel_ty();
+        // Split the finer order's canonical keys at the coarser one's.
+        let (fine, coarse) = match s {
+            false if have.refines(want) => (sh, sw),
+            true if want.refines(have) => (sw, sh),
+            _ => return None,
+        };
+        let n = orders[coarse.canon].keys().len();
+        let (ks, ks2) = self.key_lists(fine, n, rel_ty)?;
+        let name = match (s, fh) {
+            (false, false) => "Vyrn.Seq.sorted_coarse",
+            (false, true) => "Vyrn.Seq.sorted_coarse_flip",
+            (true, false) => "Vyrn.Seq.strict_fine",
+            (true, true) => "Vyrn.Seq.strict_fine_flip",
+        };
+        let pf = self.seq(name, &[self.v, ks, ks2, self.d, a, h]);
+        if strict == s {
+            return Some(pf);
+        }
+        None
+    }
+
+    /// The canonical key relations of `o`, split after `n` keys, as two
+    /// lists.
+    fn key_lists(&mut self, sh: &Shape, n: usize, rel_ty: ExprId) -> Option<(ExprId, ExprId)> {
+        let keys = sh.keys.as_ref()?;
+        let rs: Vec<ExprId> = keys.iter().map(|k| self.key_rel(*k).0).collect();
+        let mk = |ob: &mut Self, xs: &[ExprId]| {
+            let lnil = ob.k("List.nil", 1);
+            let mut l = ob.app(lnil, &[rel_ty]);
+            for r in xs.iter().rev() {
+                let cons = ob.k("List.cons", 1);
+                l = ob.app(cons, &[rel_ty, *r, l]);
+            }
+            l
+        };
+        let a = mk(self, &rs[..n]);
+        let b = mk(self, &rs[n..]);
+        Some((a, b))
+    }
+
+    /// `False`, from the hypotheses: an arm of `Some` on an `Option` known
+    /// `None`.
+    fn absurd(&mut self) -> Option<ExprId> {
+        let somes: Vec<(u32, u32, ExprId)> = (self.hyps.iter())
+            .filter_map(|(p, h)| match *p {
+                P::OptSome { t, y } => Some((t, y, *h)),
+                _ => None,
+            })
+            .collect();
+        for (t, y, hs) in somes {
+            if let Some(hn) = self.prove(&P::IsNone(t)) {
+                let (f, o, yv) = (self.k("False", 0), self.opt_of(t), self.vars[y as usize]);
+                return Some(self.seq("Vyrn.Seq.some_none", &[self.v, f, o, yv, hn, hs]));
+            }
+        }
+        None
+    }
+
+    fn cond(&mut self, c: u32, yes: bool, rel: Rel) -> Option<ExprId> {
+        // `bool c = R a b`, read under the canonical order.
+        let found = self.hyps.iter().find_map(|(p, h)| match *p {
+            P::BoolEq { c: c2, ord, a, b } if c2 == c => Some((ord, a, b, *h)),
+            _ => None,
+        });
+        let (ord, a, b, hg) = found?;
+        let (bc, ty) = (self.bool_of(c), self.bool_ty());
+        let lit = self.boolean(yes);
+        let hty = self.eq(ty, bc, lit);
+        let h = self.local(hty);
+        let order = self.order(ord);
+        self.unbind(&[h]);
+        let (r, _) = order.ok()?;
+        let (x, y) = (self.vars[a as usize], self.vars[b as usize]);
+        let rab = self.app(r, &[x, y]);
+        // `R a b = yes`, which is `lt R a b` or `le R b a`.
+        let fact = self.seq("Vyrn.Seq.cond_of", &[bc, rab, lit, hg, h]);
+        let stated = Rel {
+            lo: if yes { Tm::Val(a) } else { Tm::Val(b) },
+            hi: if yes { Tm::Val(b) } else { Tm::Val(a) },
+            strict: yes,
+            ord,
+        };
+        let out = (self.canon(stated) == self.canon(rel)).then_some(fact)?;
+        Some(self.bind(false, &[h], out))
+    }
+
+    /// `r` in its canonical order's direction.
+    fn canon(&self, r: Rel) -> Rel {
+        let sh = &self.shapes[r.ord];
+        let ord = sh.canon;
+        match sh.flipped {
+            true => Rel {
+                lo: r.hi,
+                hi: r.lo,
+                ord,
+                ..r
+            },
+            false => Rel { ord, ..r },
+        }
+    }
+
+    /// `r`, with its guards: introduces each, then finds a chain.
+    fn rel(&mut self, r: Rel) -> Option<ExprId> {
+        let guards = Self::guards(r);
+        let mut at: HashMap<Tm, ExprId> = HashMap::new();
+        let mut known: Vec<(Tm, ExprId)> = Vec::new();
+        let mut bound = Vec::new();
+        for g in &guards {
+            if let Tm::Taken(t) = *g {
+                let y = self.local(self.v);
+                let (o, ty) = (self.opt_of(t), self.opt_ty());
+                let s = self.some(y);
+                let h = self.eq(ty, o, s);
+                let hy = self.local(h);
+                bound.extend([y, hy]);
+                at.insert(*g, y);
+                known.push((*g, hy));
+            }
+        }
+        for g in &guards {
+            if let Tm::Last(m) = *g {
+                let a = self.arr_of(m);
+                let ne = self.ne_nil(a);
+                let h = self.local(ne);
+                bound.push(h);
+                known.push((*g, h));
+            }
+        }
+        let body = self.rel_in(r, &at, &known);
+        self.unbind(&bound);
+        let body = body?;
+        Some(self.bind(false, &bound, body))
+    }
+
+    /// `r`'s relation, unguarded, where the guards `known` hold: a guard on
+    /// an empty array never holds, an atom relates a term to itself, or a
+    /// chain of atoms relates them.
+    fn rel_in(
+        &mut self,
+        r: Rel,
+        at: &HashMap<Tm, ExprId>,
+        known: &[(Tm, ExprId)],
+    ) -> Option<ExprId> {
+        let goal = self.rel_body(r, at).ok()?;
+        for (t, h) in known {
+            if let Tm::Last(m) = *t {
+                if let Some(hn) = self.nil_of(m) {
+                    let a = self.arr_of(m);
+                    let l = self.list_ty();
+                    let _ = l;
+                    return Some(self.seq("Vyrn.Seq.vacuous", &[self.v, goal, a, hn, *h]));
+                }
+            }
+        }
+        let mut ctx = Ctx {
+            at: at.clone(),
+            known: known.to_vec(),
+        };
+        self.chain(r, &mut ctx)
+    }
+
+    /// `r` where its guards may not hold: proves it guarded.
+    fn rel_any(&mut self, r: Rel) -> Option<ExprId> {
+        self.prove(&P::Rel(r))
+    }
+}
+
+/// The element each guarded term stands for where its guard holds, and the
+/// guard's proof.
+struct Ctx {
+    at: HashMap<Tm, ExprId>,
+    known: Vec<(Tm, ExprId)>,
+}
+
+/// An edge of an order chain: `from <= to` or `from < to`, proved.
+struct Edge {
+    from: ExprId,
+    to: ExprId,
+    strict: bool,
+    pf: ExprId,
+}
+
+impl<'e, 's> Ob<'e, 's> {
+    /// The element of `t` where its guard holds in `ctx`, with what proves
+    /// the guard: the context's, or a push or pop given.
+    fn term(&mut self, t: Tm, ctx: &mut Ctx) -> Option<(ExprId, Option<ExprId>)> {
+        match t {
+            Tm::Val(x) => Some((self.vars[x as usize], None)),
+            Tm::Last(m) => {
+                let e = self.last(m);
+                if let Some((_, h)) = ctx.known.iter().find(|(k, _)| *k == t) {
+                    return Some((e, Some(*h)));
+                }
+                if let Some(h) = self.find(&P::Full(m)) {
+                    return Some((e, Some(h)));
+                }
+                // A push leaves its array nonempty.
+                if let Some((xs, v, he)) = self.snoc_of(m) {
+                    let (a, b, y) = (self.arr_of(m), self.arr_of(xs), self.vars[v as usize]);
+                    let h = self.seq("Vyrn.Seq.eq_snoc_ne", &[self.v, a, b, y, he]);
+                    return Some((e, Some(h)));
+                }
+                // A pop that took `y` leaves what it popped nonempty.
+                let pops: Vec<(u32, u32, ExprId)> = (self.hyps.iter())
+                    .filter_map(|(p, h)| match *p {
+                        P::Pop { a, b, t } if a == m => Some((b, t, *h)),
+                        _ => None,
+                    })
+                    .collect();
+                for (b, tt, hp) in pops {
+                    if let Some((y, hy)) = self.taken(tt, ctx) {
+                        let (aa, bb, o) = (self.arr_of(m), self.arr_of(b), self.opt_of(tt));
+                        let h = self.seq("Vyrn.Seq.pop_ne", &[self.v, aa, bb, o, y, hp, hy]);
+                        return Some((e, Some(h)));
+                    }
+                }
+                None
+            }
+            Tm::Taken(tt) => {
+                let (y, h) = self.taken(tt, ctx)?;
+                Some((y, Some(h)))
+            }
+        }
+    }
+
+    /// The element `opt t` holds, with `opt t = some y`.
+    fn taken(&mut self, t: u32, ctx: &Ctx) -> Option<(ExprId, ExprId)> {
+        if let (Some(y), Some((_, h))) = (
+            ctx.at.get(&Tm::Taken(t)),
+            ctx.known.iter().find(|(k, _)| *k == Tm::Taken(t)),
+        ) {
+            return Some((*y, *h));
+        }
+        self.hyps.iter().find_map(|(p, h)| match *p {
+            P::OptSome { t: t2, y } if t2 == t => Some((self.vars[y as usize], *h)),
+            _ => None,
+        })
+    }
+
+    /// Instantiates the guarded atom proof `h` of `r` in `ctx`.
+    fn open(&mut self, r: Rel, h: ExprId, ctx: &mut Ctx) -> Option<(ExprId, ExprId, ExprId)> {
+        let guards = Self::guards(r);
+        let mut args = Vec::new();
+        for g in &guards {
+            if let Tm::Taken(t) = *g {
+                let (y, hy) = self.taken(t, ctx)?;
+                args.extend([y, hy]);
+            }
+        }
+        for g in &guards {
+            if let Tm::Last(_) = *g {
+                let (_, h) = self.term(*g, ctx)?;
+                args.push(h?);
+            }
+        }
+        let lo = self.term(r.lo, ctx)?.0;
+        let hi = self.term(r.hi, ctx)?.0;
+        Some((lo, hi, self.app(h, &args)))
+    }
+
+    /// The edges of `ord`'s chains in `ctx`: each atom hypothesis whose
+    /// guards hold, each branch atom whose condition a given answers, each
+    /// pop's new last against what it took, and each element equality.
+    fn edges(&mut self, ord: usize, ctx: &mut Ctx) -> Vec<Edge> {
+        let mut out = Vec::new();
+        let hyps = self.hyps.clone();
+        for (p, h) in &hyps {
+            match *p {
+                P::Rel(r) if self.canon(r).ord == ord => {
+                    let r = self.canon(r);
+                    if let Some((lo, hi, pf)) = self.open(r, *h, ctx) {
+                        out.push(Edge {
+                            from: lo,
+                            to: hi,
+                            strict: r.strict,
+                            pf,
+                        });
+                    }
+                }
+                P::Cond { c, yes, rel } if self.canon(rel).ord == ord => {
+                    let is = P::BoolIs { c, b: yes };
+                    if let Some(hb) = self.find(&is) {
+                        let r = self.canon(rel);
+                        let h = self.app(*h, &[hb]);
+                        if let Some((lo, hi, pf)) = self.open(r, h, ctx) {
+                            out.push(Edge {
+                                from: lo,
+                                to: hi,
+                                strict: r.strict,
+                                pf,
+                            });
+                        }
+                    }
+                }
+                P::Pop { a, b, t } => {
+                    // Each fact of `a` puts the new last not after `y`.
+                    let facts: Vec<(bool, usize, ExprId)> = (hyps.iter())
+                        .filter_map(|(q, hq)| match *q {
+                            P::Sorted { strict, ord: o, xs } if xs == a => Some((strict, o, *hq)),
+                            _ => None,
+                        })
+                        .collect();
+                    for (strict, o, hf) in facts {
+                        let r = self.canon(Rel {
+                            lo: Tm::Last(b),
+                            hi: Tm::Taken(t),
+                            strict,
+                            ord: o,
+                        });
+                        if r.ord != ord {
+                            continue;
+                        }
+                        let Ok((rel, _)) = self.order(o) else {
+                            continue;
+                        };
+                        let (aa, bb, oo) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
+                        let name = if strict {
+                            "Vyrn.Seq.pop_strict_lt"
+                        } else {
+                            "Vyrn.Seq.pop_sorted_le"
+                        };
+                        let g = self.seq(name, &[self.v, rel, self.d, aa, bb, oo, *h, hf]);
+                        let Some((y, hy)) = self.taken(t, ctx) else {
+                            continue;
+                        };
+                        let Some((last, Some(hne))) = self.term(Tm::Last(b), ctx) else {
+                            continue;
+                        };
+                        let pf = self.app(g, &[y, hy, hne]);
+                        let (from, to) = match r.lo {
+                            Tm::Last(_) => (last, y),
+                            _ => (y, last),
+                        };
+                        out.push(Edge {
+                            from,
+                            to,
+                            strict,
+                            pf,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The element equalities of `ctx`: the last of a push is what it
+    /// pushed, and the last of what a pop took from is what it took.
+    fn equalities(&mut self, ctx: &mut Ctx) -> Vec<(ExprId, ExprId, ExprId)> {
+        let mut out = Vec::new();
+        let hyps = self.hyps.clone();
+        for (p, h) in &hyps {
+            match *p {
+                P::SnocEq { t, xs, v } => {
+                    let (a, b, y) = (self.arr_of(t), self.arr_of(xs), self.vars[v as usize]);
+                    let pf = self.seq("Vyrn.Seq.eq_last_snoc", &[self.v, self.d, a, b, y, *h]);
+                    let l = self.last(t);
+                    out.push((l, y, pf));
+                }
+                P::Pop { a, b, t } => {
+                    if let Some((y, hy)) = self.taken(t, ctx) {
+                        let (aa, bb, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
+                        let pf = self.seq(
+                            "Vyrn.Seq.pop_last_eq",
+                            &[self.v, self.d, aa, bb, o, y, *h, hy],
+                        );
+                        let l = self.last(a);
+                        out.push((l, y, pf));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// A chain from `r.lo` to `r.hi` under `r`'s order: a search over the
+    /// edges, each element moved to its representative through the
+    /// equalities.
+    fn chain(&mut self, r: Rel, ctx: &mut Ctx) -> Option<ExprId> {
+        let r = self.canon(r);
+        let (rel, w) = self.order(r.ord).ok()?;
+        let lo = self.term(r.lo, ctx)?.0;
+        let hi = self.term(r.hi, ctx)?.0;
+        let eqs = self.equalities(ctx);
+        let edges = self.edges(r.ord, ctx);
+        // Representatives: each `a = b` maps `a` to `b`.
+        let rep = |e: ExprId| -> ExprId {
+            let mut e = e;
+            for _ in 0..eqs.len() {
+                match eqs.iter().find(|(a, _, _)| *a == e) {
+                    Some((_, b, _)) => e = *b,
+                    None => break,
+                }
+            }
+            e
+        };
+        // Moves a proof of `P(rep x)` to `P(x)`, rewriting each step.
+        let (rlo, rhi) = (rep(lo), rep(hi));
+        if rlo == rhi && !r.strict {
+            let p = self.seq("Vyrn.Seq.le_refl", &[self.v, rel, w, rlo]);
+            return self.unrep(r, lo, hi, rlo, rhi, p, &eqs, rel);
+        }
+        // Breadth-first: (element, strict so far, proof of lo ~ element).
+        let mut todo: Vec<(ExprId, bool, Option<ExprId>)> = vec![(rlo, false, None)];
+        let mut seen: Vec<(ExprId, bool)> = Vec::new();
+        let mut i = 0;
+        while i < todo.len() {
+            let (e, strict, pf) = todo[i];
+            i += 1;
+            if e == rhi && (strict || !r.strict) {
+                let pf = match (pf, strict, r.strict) {
+                    (Some(p), true, false) => {
+                        self.seq("Vyrn.Seq.le_of_lt", &[self.v, rel, w, rlo, rhi, p])
+                    }
+                    (Some(p), _, _) => p,
+                    (None, _, _) => continue,
+                };
+                return self.unrep(r, lo, hi, rlo, rhi, pf, &eqs, rel);
+            }
+            if seen.contains(&(e, strict)) || seen.len() > 64 {
+                continue;
+            }
+            seen.push((e, strict));
+            for k in 0..edges.len() {
+                let (from, to) = (rep(edges[k].from), rep(edges[k].to));
+                if from != e {
+                    continue;
+                }
+                let step = self.unrep_edge(&edges[k], from, to, &eqs, rel)?;
+                let s2 = strict || edges[k].strict;
+                let next = match pf {
+                    None => step,
+                    Some(p) => {
+                        let name = match (strict, edges[k].strict) {
+                            (false, false) => "Vyrn.Seq.le_trans",
+                            (true, false) => "Vyrn.Seq.lt_le",
+                            (false, true) => "Vyrn.Seq.le_lt",
+                            (true, true) => "Vyrn.Seq.lt_lt",
+                        };
+                        self.seq(name, &[self.v, rel, w, rlo, e, to, p, step])
+                    }
+                };
+                todo.push((to, s2, Some(next)));
+            }
+        }
+        None
+    }
+
+    /// The proof of `edge` between the representatives of its ends.
+    fn unrep_edge(
+        &mut self,
+        edge: &Edge,
+        from: ExprId,
+        to: ExprId,
+        eqs: &[(ExprId, ExprId, ExprId)],
+        rel: ExprId,
+    ) -> Option<ExprId> {
+        let name = if edge.strict {
+            "Vyrn.Seq.lt"
+        } else {
+            "Vyrn.Seq.le"
+        };
+        let mut pf = edge.pf;
+        let mut cur = (edge.from, edge.to);
+        // Rewrite the left end forward to its representative.
+        while cur.0 != from {
+            let (a, b, h) = *eqs.iter().find(|(a, _, _)| *a == cur.0)?;
+            let other = cur.1;
+            let p = self
+                .pred_v(|ob, z| Ok(ob.seq(name, &[ob.v, rel, z, other])))
+                .ok()?;
+            pf = self.fwd(p, a, b, h, pf)?;
+            cur.0 = b;
+        }
+        while cur.1 != to {
+            let (a, b, h) = *eqs.iter().find(|(a, _, _)| *a == cur.1)?;
+            let other = cur.0;
+            let p = self
+                .pred_v(|ob, z| Ok(ob.seq(name, &[ob.v, rel, other, z])))
+                .ok()?;
+            pf = self.fwd(p, a, b, h, pf)?;
+            cur.1 = b;
+        }
+        Some(pf)
+    }
+
+    /// From `h : a = b` and `q : P a`, a proof of `P b`.
+    fn fwd(&mut self, p: ExprId, a: ExprId, b: ExprId, h: ExprId, q: ExprId) -> Option<ExprId> {
+        Some(self.seq("Vyrn.Seq.fwd", &[self.v, p, a, b, h, q]))
+    }
+
+    /// Moves a proof between the representatives back to `lo` and `hi`.
+    #[allow(clippy::too_many_arguments)]
+    fn unrep(
+        &mut self,
+        r: Rel,
+        lo: ExprId,
+        hi: ExprId,
+        rlo: ExprId,
+        rhi: ExprId,
+        pf: ExprId,
+        eqs: &[(ExprId, ExprId, ExprId)],
+        rel: ExprId,
+    ) -> Option<ExprId> {
+        let name = if r.strict {
+            "Vyrn.Seq.lt"
+        } else {
+            "Vyrn.Seq.le"
+        };
+        // `lo` rewrites to `rlo` through a path of equations; `back` takes
+        // each step from the representative back to the term.
+        let mut path = Vec::new();
+        let mut e = lo;
+        while e != rlo {
+            let (a, b, h) = *eqs.iter().find(|(a, _, _)| *a == e)?;
+            path.push((a, b, h));
+            e = b;
+        }
+        let mut pf = pf;
+        for (a, b, h) in path.into_iter().rev() {
+            let p = self
+                .pred_v(|ob, z| Ok(ob.seq(name, &[ob.v, rel, z, rhi])))
+                .ok()?;
+            pf = self.back(self.v, p, a, b, h, pf);
+        }
+        let mut path = Vec::new();
+        let mut e = hi;
+        while e != rhi {
+            let (a, b, h) = *eqs.iter().find(|(a, _, _)| *a == e)?;
+            path.push((a, b, h));
+            e = b;
+        }
+        for (a, b, h) in path.into_iter().rev() {
+            let p = self
+                .pred_v(|ob, z| Ok(ob.seq(name, &[ob.v, rel, lo, z])))
+                .ok()?;
+            pf = self.back(self.v, p, a, b, h, pf);
+        }
+        Some(pf)
+    }
+}

@@ -450,6 +450,16 @@ parameter's clause at entry, from the `if` on a call of a function that
 answers `Bool`, and from a store `xs[i] = v`, and drops each one a write of a
 name it reads. A program without `std/order` is judged only where some
 clause states an opaque atom.
+The walk is search, not trust: its last pass over a body records each row,
+join and loop head with the state before and after it (`factcert::Step`),
+and `factcert::Certifier` proves each order fact a step derives from the
+facts before it and the row's own givens (a push, a pop, a `before` answer,
+a copy), with the theorems of `Vyrn.Seq` from std/logic (`seq.image`). The
+logic kernel checks every term; a step no term proves is refused
+(`FactUnproved`), so the walk's states are an inductive invariant. An atom
+about the last element of an array that may be empty is vacuous, so a chain
+of atoms passes only through arrays the state knows nonempty
+(`State::full`).
 No later pass reads a fact, and the check prover takes none as a premise.
 
 `movecheck.rs` states no rule. It orders refusals by source

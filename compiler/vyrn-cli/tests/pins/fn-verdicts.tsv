@@ -598,6 +598,7 @@ examples/input.vyrn	isWord	yes	no, `line` is String, not an integer, Bool or a r
 examples/input.vyrn	main	yes	no, its effect set is alloc, read-input, write-output
 examples/intkeys.vyrn	countRolling	no, it keeps a division check	no, its effect set is alloc
 examples/intkeys.vyrn	main	no, it calls `countRolling`, which is not trap-free	no, its effect set is alloc, write-output
+examples/isort.vyrn	main	yes	yes, emulated Int64
 examples/jchain.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
 examples/jsonbytes.vyrn	ctl	yes	no, its effect set is alloc
 examples/jsonbytes.vyrn	ctlJson	no, it calls `derive$json$jsonEncoders$t43085a5614edeee8`, which is not trap-free	no, its effect set is alloc, trap
@@ -864,11 +865,6 @@ examples/namedplace.vyrn	ensureBench	yes	no, its effect set is alloc, module-sta
 examples/namedplace.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/namespace.vyrn	colorName	yes	no, `c` is Color, not an integer, Bool or a read array of one
 examples/namespace.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$td626a623af1d62f2`, which is not trap-free	no, its effect set is alloc, write-output
-examples/narrowfits.vyrn	next	no, it keeps a where clause check	no, it is not trap-free
-examples/narrowfits.vyrn	countTo	yes	yes, native
-examples/narrowfits.vyrn	half	no, it keeps a where clause check	no, it is not trap-free
-examples/narrowfits.vyrn	high	no, it keeps a where clause check	no, it is not trap-free
-examples/narrowfits.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output
 examples/nbody.vyrn	fixed9	yes	no, its effect set is alloc
 examples/nbody.vyrn	solarMass	yes	no, the value of line 36 is Float64, and WGSL has no 64-bit float
 examples/nbody.vyrn	daysPerYear	yes	no, the result is Float64, and WGSL has no 64-bit float
