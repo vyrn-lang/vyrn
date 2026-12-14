@@ -17,7 +17,7 @@
 //! A function with no clause keeps a row, so a first parameter clause reads
 //! as a stronger requirement, not as a new function.
 
-use crate::ast::{Expr, Program};
+use crate::ast::{Expr, Function, Program};
 use crate::rules::{rule, Rule};
 use std::path::{Path, PathBuf};
 
@@ -55,9 +55,12 @@ pub struct Law {
 /// its file stem.
 pub fn stated(module: &str, program: &Program) -> Vec<Law> {
     // An `intrinsic fn` of `std/methods` is a builtin every program calls
-    // unexported.
+    // unexported, and so is a member std/builtins gives a home's type.
     let exported = (program.functions.iter()).filter(|f| f.exported || f.is_intrinsic);
+    let given: Vec<Function> =
+        crate::prelude::home_built_in_methods(&program.intrinsic_types).collect();
     exported
+        .chain(&given)
         .map(|f| {
             let params = f
                 .params

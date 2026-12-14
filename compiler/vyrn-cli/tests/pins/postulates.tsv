@@ -1,7 +1,7 @@
 kind	count
 prelude row	98
-intrinsic fn	121
+intrinsic fn	112
 extern fn	0
 empty std body	1
 noBody stub	0
-postulated clause	17
+postulated clause	12
