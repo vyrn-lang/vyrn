@@ -432,6 +432,11 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 ### The `emit-*` commands dump to stdout
 
 - `vyrn emit-wat [file]`: the module `build --target wasm` writes, as WAT.
+- `vyrn emit-lean [file]`: each theorem of the root module and every declaration
+  it reaches, std/logic's and Lean's `Init`'s included, in Lean's NDJSON export
+  format (`lean4export` 3.1.0), so a checker that shares no code with the logic
+  kernel re-checks them. Binder names are anonymous. Stderr counts what it wrote;
+  a refused theorem exits 1.
 - `vyrn emit-lowered [file]`: the named core the emitter reads, root module only.
   The text is deterministic and starts with a version line; its format promises
   no stability, and nothing parses it.
@@ -458,7 +463,7 @@ policy.
 | `main` | the entry file for commands given no file |
 | `server`, `client`, `public` | `vyrn dev`'s server module, client module and static directory |
 | `dependencies` | alias to import specifier; `import { x } from "alias"` |
-| `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen` |
+| `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen`, `lean` |
 | `nativeTarget` | the default for `--native-target` |
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
