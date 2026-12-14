@@ -1,0 +1,17 @@
+// `m.get(k)` takes a `Key<m>`: an insert and a branch on `has` prove it, and
+// hand back the value with no `None` to handle. A key no fact shows, and one a
+// remove dropped, are refused.
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut ages: Map<String, Int64> = [:]
+    ages["ada"] = 36
+    print(ages.get("ada"))
+    if ages.has("bob") {
+        print(ages.get("bob"))
+    }
+    print(ages.get("cy"))
+    ages.remove("ada")
+    print(ages.get("ada"))
+    return 0
+}

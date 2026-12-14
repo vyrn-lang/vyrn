@@ -68,6 +68,10 @@ impl<K, V> Iterate for Map<K, V> {
     intrinsic fn nth(read self, i: Int64) -> read K
 }
 
+/// A key `m` holds, for any type that implements `Contains`: a branch on
+/// `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it.
+export type Key<m: Contains> = m.Key where m.has(value)
+
 /// `m.has(k)` answers whether the map holds an entry for `k`.
 impl<K, V> Contains for Map<K, V> {
     type Key = K

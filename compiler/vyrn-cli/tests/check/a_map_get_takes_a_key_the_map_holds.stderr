@@ -1,0 +1,2 @@
+a_map_get_takes_a_key_the_map_holds.vyrn:13:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
+a_map_get_takes_a_key_the_map_holds.vyrn:14:0: this call drops `self.has(value)`, which the call to `Map.get` on line 15 needs
