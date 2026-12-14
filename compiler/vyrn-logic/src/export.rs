@@ -8,8 +8,8 @@
 //! inductive line carries Lean's recursors; the kernel derives its own and
 //! the reader compares them, so a recursor is never taken from the file.
 
-use crate::expr::{Expr, ExprId, Level, LevelId, Name};
-use crate::{Decl, Env, Hint, IndType, Inductive, KernelError, Kind};
+use crate::expr::{Expr, ExprId, Level, LevelId, Name, NamePart};
+use crate::{Const, Decl, Env, Hint, IndType, Inductive, KernelError, Kind, QuotKind};
 use num_bigint::BigUint;
 use std::borrow::Cow;
 use std::io::BufRead;
@@ -629,5 +629,400 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// What [`write`] wrote: declaration lines, and the constants they declare,
+/// counting each type, constructor and recursor of an inductive block.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Written {
+    pub decls: usize,
+    pub constants: usize,
+}
+
+/// Writes the constants `roots` name and every constant they reach in the
+/// format [`check`] reads, so a checker that shares no code with this
+/// kernel can re-check them. Each declaration comes after what it names, in
+/// the order `env` added them; an inductive block is one line with the
+/// recursors the kernel derived. Binder names are not stored, so every
+/// binder is anonymous and explicit, which no judgment reads.
+///
+/// # Errors
+///
+/// A root that names no constant, or the writer's error.
+pub fn write(env: &Env, roots: &[Name], out: &mut impl std::io::Write) -> std::io::Result<Written> {
+    let reached = Closure::of(env, roots)?;
+    let mut w = Writer {
+        env,
+        names: vec![Some(0)],
+        levels: vec![None; env.store.levels.items.len()],
+        exprs: vec![None; env.store.exprs.items.len()],
+        counts: [1, 0, 0],
+        buf: String::new(),
+    };
+    w.names.resize(env.store.names.items.len(), None);
+    w.levels[0] = Some(0);
+    w.counts[1] = 1;
+    w.buf.push_str(concat!(
+        r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"#,
+        r#""format":{"version":"3.1.0"},"lean":{"githash":"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9","#,
+        r#""version":"4.36.0"}}}"#,
+        "\n"
+    ));
+    let mut written = Written::default();
+    for c in env.consts.iter().filter(|c| reached.has(c.name)) {
+        let constants = match &c.kind {
+            Kind::Inductive { all, .. } if all[0] == c.name => w.inductive(all),
+            Kind::Inductive { .. } | Kind::Ctor { .. } | Kind::Rec(_) => continue,
+            _ => w.plain(c),
+        };
+        written.decls += 1;
+        written.constants += constants;
+        out.write_all(w.buf.as_bytes())?;
+        w.buf.clear();
+    }
+    Ok(written)
+}
+
+/// The constants a set of roots reaches, by name.
+struct Closure(Vec<bool>);
+
+impl Closure {
+    fn has(&self, n: Name) -> bool {
+        self.0.get(n.0 as usize).copied().unwrap_or(false)
+    }
+
+    fn of(env: &Env, roots: &[Name]) -> std::io::Result<Closure> {
+        let s = &env.store;
+        let mut named = Closure(vec![false; s.names.items.len()]);
+        let mut walked = vec![false; s.exprs.items.len()];
+        let mut todo: Vec<Name> = Vec::new();
+        for &r in roots {
+            if env.get(r).is_none() {
+                return Err(std::io::Error::other(format!(
+                    "`{}` names no constant",
+                    s.show_name(r)
+                )));
+            }
+            todo.push(r);
+        }
+        let k = &env.k;
+        while let Some(n) = todo.pop() {
+            let Some(c) = env.get(n).filter(|_| !named.has(n)) else {
+                continue;
+            };
+            named.0[n.0 as usize] = true;
+            let mut terms = vec![c.ty];
+            match &c.kind {
+                Kind::Axiom => {}
+                Kind::Def { value, .. } | Kind::Theorem { value } | Kind::Opaque { value } => {
+                    terms.push(*value)
+                }
+                Kind::Quot(_) => todo.extend(k.quot.iter().chain([&k.eq])),
+                Kind::Inductive { all, ctors, .. } => todo.extend(all.iter().chain(ctors.iter())),
+                Kind::Ctor { induct, .. } => todo.push(*induct),
+                Kind::Rec(r) => todo.extend(r.all.iter()),
+            }
+            while let Some(x) = terms.pop() {
+                if std::mem::replace(&mut walked[x.0 as usize], true) {
+                    continue;
+                }
+                match s.node(x) {
+                    Expr::Const(n, _) => todo.push(n),
+                    Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => terms.extend([a, b]),
+                    Expr::Let(a, b, v) => terms.extend([a, b, v]),
+                    Expr::Proj(t, _, a) => {
+                        todo.push(t);
+                        terms.push(a);
+                    }
+                    Expr::Nat(_) => todo.push(k.nat),
+                    Expr::Str(_) => todo.extend([
+                        k.string,
+                        k.string_of_list,
+                        k.char_of_nat,
+                        k.list_nil,
+                        k.list_cons,
+                    ]),
+                    Expr::BVar(_) | Expr::FVar(_) | Expr::Sort(_) => {}
+                }
+            }
+        }
+        Ok(named)
+    }
+}
+
+/// The export's index of each name, level and expression written so far.
+struct Writer<'e> {
+    env: &'e Env,
+    names: Vec<Option<u64>>,
+    levels: Vec<Option<u64>>,
+    exprs: Vec<Option<u64>>,
+    /// The next index of names, levels and expressions.
+    counts: [u64; 3],
+    buf: String,
+}
+
+/// `s` as a JSON string.
+fn quoted(s: &str) -> String {
+    let mut q = String::with_capacity(s.len() + 2);
+    q.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => q.push_str("\\\""),
+            '\\' => q.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => q.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => q.push(c),
+        }
+    }
+    q.push('"');
+    q
+}
+
+impl Writer<'_> {
+    fn next(&mut self, k: usize) -> u64 {
+        self.counts[k] += 1;
+        self.counts[k] - 1
+    }
+
+    fn name(&mut self, n: Name) -> u64 {
+        if let Some(i) = self.names[n.0 as usize] {
+            return i;
+        }
+        let line = match self.env.store.name_part(n) {
+            NamePart::Anon => unreachable!("the anonymous name is index 0"),
+            NamePart::Str(pre, s) => {
+                let (pre, s) = (*pre, quoted(s));
+                let p = self.name(pre);
+                format!(r#""str":{{"pre":{p},"str":{s}}}"#)
+            }
+            NamePart::Num(pre, i) => {
+                let (pre, i) = (*pre, *i);
+                let p = self.name(pre);
+                format!(r#""num":{{"i":{i},"pre":{p}}}"#)
+            }
+        };
+        let i = self.next(0);
+        self.buf.push_str(&format!("{{\"in\":{i},{line}}}\n"));
+        self.names[n.0 as usize] = Some(i);
+        i
+    }
+
+    fn names(&mut self, ns: &[Name]) -> String {
+        let is: Vec<String> = ns.iter().map(|&n| self.name(n).to_string()).collect();
+        format!("[{}]", is.join(","))
+    }
+
+    fn level(&mut self, l: LevelId) -> u64 {
+        if let Some(i) = self.levels[l.0 as usize] {
+            return i;
+        }
+        let line = match self.env.store.level_node(l) {
+            Level::Zero => unreachable!("level zero is index 0"),
+            Level::Succ(a) => format!(r#""succ":{}"#, self.level(a)),
+            Level::Max(a, b) => format!(r#""max":[{},{}]"#, self.level(a), self.level(b)),
+            Level::IMax(a, b) => format!(r#""imax":[{},{}]"#, self.level(a), self.level(b)),
+            Level::Param(n) => format!(r#""param":{}"#, self.name(n)),
+        };
+        let i = self.next(1);
+        self.buf.push_str(&format!("{{\"il\":{i},{line}}}\n"));
+        self.levels[l.0 as usize] = Some(i);
+        i
+    }
+
+    fn expr(&mut self, e: ExprId) -> u64 {
+        if let Some(i) = self.exprs[e.0 as usize] {
+            return i;
+        }
+        let s = &self.env.store;
+        let line = match s.node(e) {
+            Expr::BVar(i) => format!(r#""bvar":{i}"#),
+            Expr::FVar(_) => unreachable!("a stored term is closed"),
+            Expr::Sort(l) => format!(r#""sort":{}"#, self.level(l)),
+            Expr::Const(n, ls) => {
+                let ls: Vec<String> = s
+                    .levels(ls)
+                    .to_vec()
+                    .into_iter()
+                    .map(|l| self.level(l).to_string())
+                    .collect();
+                let n = self.name(n);
+                format!(r#""const":{{"name":{n},"us":[{}]}}"#, ls.join(","))
+            }
+            Expr::App(f, a) => {
+                let (f, a) = (self.expr(f), self.expr(a));
+                format!(r#""app":{{"arg":{a},"fn":{f}}}"#)
+            }
+            Expr::Lam(t, b) | Expr::Pi(t, b) => {
+                let key = if matches!(s.node(e), Expr::Lam(..)) {
+                    "lam"
+                } else {
+                    "forallE"
+                };
+                let (t, b) = (self.expr(t), self.expr(b));
+                format!(r#""{key}":{{"binderInfo":"default","body":{b},"name":0,"type":{t}}}"#)
+            }
+            Expr::Let(t, v, b) => {
+                let (t, v, b) = (self.expr(t), self.expr(v), self.expr(b));
+                format!(r#""letE":{{"body":{b},"name":0,"nondep":false,"type":{t},"value":{v}}}"#)
+            }
+            Expr::Nat(i) => format!(r#""natVal":"{}""#, s.nat_value(i)),
+            Expr::Str(i) => format!(r#""strVal":{}"#, quoted(s.str_value(i))),
+            Expr::Proj(t, i, x) => {
+                let (t, x) = (self.name(t), self.expr(x));
+                format!(r#""proj":{{"idx":{i},"struct":{x},"typeName":{t}}}"#)
+            }
+        };
+        let i = self.next(2);
+        self.buf.push_str(&format!("{{\"ie\":{i},{line}}}\n"));
+        self.exprs[e.0 as usize] = Some(i);
+        i
+    }
+
+    /// The line of a constant declared alone; answers 1, its constants.
+    fn plain(&mut self, c: &Const) -> usize {
+        let (name, ty) = (self.name(c.name), self.expr(c.ty));
+        let params = self.names(&c.params);
+        let head = format!(r#""levelParams":{params},"name":{name},"type":{ty}"#);
+        let (kind, line) = match &c.kind {
+            Kind::Axiom => ("axiom", format!(r#""isUnsafe":false,{head}"#)),
+            Kind::Def { value, height } => {
+                let hints = match *height {
+                    0 => r#""opaque""#.to_string(),
+                    u32::MAX => r#""abbrev""#.to_string(),
+                    h => format!(r#"{{"regular":{}}}"#, h - 1),
+                };
+                let v = self.expr(*value);
+                let line =
+                    format!(r#""all":[{name}],"hints":{hints},{head},"safety":"safe","value":{v}"#);
+                ("def", line)
+            }
+            Kind::Theorem { value } => {
+                let v = self.expr(*value);
+                ("thm", format!(r#""all":[{name}],{head},"value":{v}"#))
+            }
+            Kind::Opaque { value } => {
+                let v = self.expr(*value);
+                (
+                    "opaque",
+                    format!(r#""all":[{name}],"isUnsafe":false,{head},"value":{v}"#),
+                )
+            }
+            Kind::Quot(q) => {
+                let q = match q {
+                    QuotKind::Type => "type",
+                    QuotKind::Mk => "ctor",
+                    QuotKind::Lift => "lift",
+                    QuotKind::Ind => "ind",
+                };
+                ("quot", format!(r#""kind":"{q}",{head}"#))
+            }
+            Kind::Inductive { .. } | Kind::Ctor { .. } | Kind::Rec(_) => {
+                unreachable!("an inductive block is written by `inductive`")
+            }
+        };
+        self.buf.push_str(&format!("{{\"{kind}\":{{{line}}}}}\n"));
+        1
+    }
+
+    /// The one line of the block whose types are `all`, with every
+    /// constructor and every recursor the kernel derived for it: one per
+    /// type, then one per nested occurrence. Answers how many constants the
+    /// line declares.
+    fn inductive(&mut self, all: &[Name]) -> usize {
+        let env = self.env;
+        let recs: Vec<&Const> = (env.consts.iter())
+            .filter(|c| matches!(&c.kind, Kind::Rec(r) if r.all[..] == all[..]))
+            .collect();
+        let num_nested = recs.len() - all.len();
+        let block = self.names(all);
+        let (mut types, mut ctor_lines) = (Vec::new(), Vec::new());
+        let mut reflexive = false;
+        for &t in all {
+            let c = env.get(t).expect("a block's type is declared");
+            let Kind::Inductive {
+                num_params,
+                num_indices,
+                ctors,
+                is_rec,
+                ..
+            } = &c.kind
+            else {
+                unreachable!("a block's type is an inductive")
+            };
+            for &k in ctors.iter() {
+                let x = env.get(k).expect("a block's constructor is declared");
+                let Kind::Ctor {
+                    cidx, num_fields, ..
+                } = x.kind
+                else {
+                    unreachable!("a constructor is a `Ctor`")
+                };
+                reflexive |= self.reflexive(x.ty, *num_params, all);
+                let (n, ty, ind) = (self.name(k), self.expr(x.ty), self.name(t));
+                let params = self.names(&x.params);
+                ctor_lines.push(format!(
+                    r#"{{"cidx":{cidx},"induct":{ind},"isUnsafe":false,"levelParams":{params},"name":{n},"numFields":{num_fields},"numParams":{num_params},"type":{ty}}}"#
+                ));
+            }
+            let (n, ty) = (self.name(t), self.expr(c.ty));
+            let params = self.names(&c.params);
+            let cs = self.names(ctors);
+            types.push((
+                format!(
+                    r#""all":{block},"ctors":{cs},"isRec":{is_rec},"isReflexive":"#
+                ),
+                format!(
+                    r#","isUnsafe":false,"levelParams":{params},"name":{n},"numIndices":{num_indices},"numNested":{num_nested},"numParams":{num_params},"type":{ty}"#
+                ),
+            ));
+        }
+        let mut rec_lines = Vec::new();
+        for r in recs {
+            let Kind::Rec(x) = &r.kind else {
+                unreachable!("filtered to recursors")
+            };
+            let rules: Vec<String> = (x.rules.iter())
+                .map(|u| {
+                    let (c, rhs) = (self.name(u.ctor), self.expr(u.rhs));
+                    format!(r#"{{"ctor":{c},"nfields":{},"rhs":{rhs}}}"#, u.num_fields)
+                })
+                .collect();
+            let (n, ty) = (self.name(r.name), self.expr(r.ty));
+            let params = self.names(&r.params);
+            rec_lines.push(format!(
+                r#"{{"all":{block},"isUnsafe":false,"k":{},"levelParams":{params},"name":{n},"numIndices":{},"numMinors":{},"numMotives":{},"numParams":{},"rules":[{}],"type":{ty}}}"#,
+                x.k, x.num_indices, x.num_minors, x.num_motives, x.num_params, rules.join(",")
+            ));
+        }
+        let types: Vec<String> = (types.into_iter())
+            .map(|(a, b)| format!("{{{a}{reflexive}{b}}}"))
+            .collect();
+        self.buf.push_str(&format!(
+            "{{\"inductive\":{{\"ctors\":[{}],\"recs\":[{}],\"types\":[{}]}}}}\n",
+            ctor_lines.join(","),
+            rec_lines.join(","),
+            types.join(",")
+        ));
+        all.len() + ctor_lines.len() + rec_lines.len()
+    }
+
+    /// Whether a field of the constructor type `ty`, after its `params`
+    /// parameters, is a function into a type of the block `all`.
+    fn reflexive(&self, ty: ExprId, params: u32, all: &[Name]) -> bool {
+        let s = &self.env.store;
+        let (mut t, mut i) = (ty, 0);
+        while let Expr::Pi(d, b) = s.node(t) {
+            if i >= params && matches!(s.node(d), Expr::Pi(..)) {
+                let mut r = d;
+                while let Expr::Pi(_, b) = s.node(r) {
+                    r = b;
+                }
+                if s.head_const(r).is_some_and(|(n, _)| all.contains(&n)) {
+                    return true;
+                }
+            }
+            (t, i) = (b, i + 1);
+        }
+        false
     }
 }

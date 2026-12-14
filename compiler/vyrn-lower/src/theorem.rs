@@ -138,6 +138,31 @@ pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagno
     Ok(out.into_iter().collect())
 }
 
+/// Writes every theorem of `program` and each declaration it reaches, those
+/// of std/logic's export included, in Lean's export format
+/// ([`vyrn_logic::export::write`]), so a checker independent of the logic
+/// kernel can re-check them. Answers what it wrote.
+///
+/// # Errors
+///
+/// The refusal of the first theorem its tactics do not prove, or the
+/// writer's error as text.
+pub fn export(
+    program: &Program,
+    out: &mut impl std::io::Write,
+) -> Result<vyrn_logic::export::Written, String> {
+    let mut e = Elab::new(program);
+    for t in &program.theorems {
+        if let Some(refusal) = e.judge(t, false, &mut Vec::new()) {
+            return Err(refusal.message);
+        }
+    }
+    let roots: Vec<Name> = (program.theorems.iter())
+        .map(|t| e.env.store.name(t.name.as_str()))
+        .collect();
+    vyrn_logic::export::write(&e.env, &roots, out).map_err(|e| e.to_string())
+}
+
 /// Each step of `steps`, under the case `case`, in the preorder
 /// [`vyrn_prove::Seen`] counts from 1, with its case: the script's 0th tactic
 /// introduces the parameters, and no step spells it.

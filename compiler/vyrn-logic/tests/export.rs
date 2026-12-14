@@ -213,3 +213,21 @@ fn std_logic_is_the_export_of_its_source() {
         );
     }
 }
+
+/// The image the elaborator embeds, written back as an export, checks to
+/// the same constants: the writer is the reader's inverse up to binder names.
+#[test]
+fn an_image_writes_back_as_its_export() {
+    for image_file in ["prove.image"] {
+        let kept = std::fs::read(logic_dir().join(image_file)).expect("the committed image");
+        let env = image::load(&kept).expect("the committed image loads");
+        let roots: Vec<_> = env.consts().iter().map(|c| c.name).collect();
+        let mut out = Vec::new();
+        export::write(&env, &roots, &mut out).expect("every root is a constant");
+        let mut again = Env::default();
+        let report = export::check(&mut again, &out[..]).expect("a well-formed export");
+        let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(refused, Vec::<&str>::new(), "{image_file}");
+        assert_eq!(report.constants, env.consts().len(), "{image_file}");
+    }
+}
