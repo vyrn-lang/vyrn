@@ -366,7 +366,7 @@ fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
 /// `stringFromBytes` is declared in `std/text`, beside its check `stringFault`, so a
 /// program built with no std root cannot import it and says which module is missing. The
 /// roundtrip and refusal wordings are pinned by `tests/boundaries/string-utf8.vyrn`
-/// and `tests/text.rs`.
+/// and `tests/all/text.rs`.
 #[test]
 fn string_from_bytes_names_the_module_its_check_lives_in() {
     let src = "import { stringFromBytes } from \"std/text\"\n\

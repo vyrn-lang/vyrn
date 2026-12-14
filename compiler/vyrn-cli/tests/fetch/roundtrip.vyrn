@@ -1,4 +1,4 @@
-// The round trips `tests/fetch.rs` runs on every host. The test serves
+// The round trips `tests/all/fetch.rs` runs on every host. The test serves
 // `upstream` and gives `closed` a port nothing listens on; the ports here are
 // placeholders it replaces.
 import { fetch, fetchText, FetchRequest, FetchError } from "std/fetch"

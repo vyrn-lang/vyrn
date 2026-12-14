@@ -1,0 +1,173 @@
+//! `vyrn why --cost` over nine programs, each pinned in `tests/cost/`.
+//!
+//! The pin is the command's whole standard output, run from the repository
+//! root so the header names a relative path. `VYRN_PIN=write` rewrites it.
+//! Each test saves profiles in a directory of its own (`VYRN_PROFILE_DIR`), so the
+//! pins do not depend on the profiles the machine's user has saved.
+
+use crate::common;
+use common::*;
+use std::path::Path;
+
+fn root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// An empty directory for the profiles of the test `name`, owned by the guard.
+fn profiles(name: &str) -> Scratch {
+    scratch(&format!("cost-{name}"))
+}
+
+/// The standard output of `vyrn why --cost file`, from the repository root.
+fn cost(file: &str, profiles: &Path) -> String {
+    let out = vyrn()
+        .current_dir(root())
+        .env("VYRN_PROFILE_DIR", profiles)
+        .args(["why", "--cost", file])
+        .output()
+        .expect("vyrn why --cost");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    norm(&out.stdout)
+}
+
+/// Holds the output of `vyrn why --cost file` equal to `tests/cost/<name>.txt`, with no profile
+/// saved.
+fn holds(name: &str, file: &str) {
+    holds_with(name, file, &profiles(name));
+}
+
+fn holds_with(name: &str, file: &str, profiles: &Path) {
+    let got = cost(file, profiles);
+    let pin = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/cost/{name}.txt"));
+    if pin_write() {
+        std::fs::write(&pin, &got).expect("write the pin");
+        return;
+    }
+    let want = std::fs::read_to_string(&pin).unwrap_or_default();
+    if let Some(diff) = first_diff(name, "pinned", &want, "reported", &got) {
+        panic!("tests/cost/{name}.txt has moved; rewrite it with VYRN_PIN=write\n{diff}");
+    }
+}
+
+/// A call into a generated module names it as a diagnostic does, and a `where` type a
+/// generated module declares states no row and no verdict under the root's lines.
+#[test]
+fn a_generated_module_is_named_and_its_rules_stay_its_own() {
+    holds("generated", "examples/dsl/calc.editor.vyrn");
+}
+
+/// A function that reaches a wait has `waits` in its effect set.
+#[test]
+fn a_waiting_function_has_waits_in_its_effect_set() {
+    holds(
+        "waits",
+        "compiler/vyrn-cli/tests/check/a_function_that_reaches_a_wait_waits.vyrn",
+    );
+}
+
+/// Nothing in `advance` or `energy` allocates, copies or keeps a check.
+#[test]
+fn nbody_costs_nothing_in_its_hot_loops() {
+    holds("nbody", "examples/nbody.vyrn");
+}
+
+/// A call into `std/strings` counts at the calling line.
+#[test]
+fn knucleotide_counts_a_std_call_at_its_line() {
+    holds("knucleotide", "examples/knucleotide.vyrn");
+}
+
+#[test]
+fn binarytrees_allocates_in_its_constructor_call() {
+    holds("binarytrees", "examples/binarytrees.vyrn");
+}
+
+/// A `mut` name rebound to a borrow stores a copy, and the report shows it.
+#[test]
+fn a_name_rebound_to_a_borrow_copies() {
+    holds(
+        "rebound",
+        "compiler/vyrn-cli/tests/shapes/a-name-rebound-to-a-borrow-keeps-its-copy.vyrn",
+    );
+}
+
+/// Each kept check says why it stays: one function per reason (input, a call's result, a
+/// parameter, a resize, a field read, a counter, unproved).
+#[test]
+fn a_kept_check_says_why_it_stays() {
+    holds("reasons", "compiler/vyrn-cli/tests/cost/reasons.vyrn");
+}
+
+/// A parameter clause's check stands at each call: proved where the caller shows it, kept with
+/// the caller's reason where it does not. The exported body proves its index from the clause.
+#[test]
+fn a_parameter_clause_checks_at_the_call() {
+    holds("clauses", "compiler/vyrn-cli/tests/cost/clauses.vyrn");
+}
+
+/// Each cause a function that is not trap-free gives, once: a `panic`, a kept check, a call
+/// through a function value, an extern, a callee and a `=~` that backtracks, whose line says it
+/// backtracks; and recursion with no cause is trap-free.
+#[test]
+fn a_function_that_is_not_trap_free_names_its_first_cause() {
+    holds("traps", "compiler/vyrn-cli/tests/cost/traps.vyrn");
+}
+
+/// Each rule a function fails as a kernel, once and in the order checked, and a kernel of each
+/// form: native with 32-bit integers alone and with a counter loop and a `read` array, packed,
+/// emulated, and emulated by a callee's form.
+#[test]
+fn a_function_that_is_no_kernel_names_its_first_rule() {
+    holds("kernels", "compiler/vyrn-cli/tests/cost/kernels.vyrn");
+}
+
+/// `vyrn run --profile` saves its counts, and `why --cost` prints them beside the rows whose
+/// source and imports it ran.
+#[test]
+fn the_last_run_shows_beside_the_rows() {
+    let dir = profiles("last-run");
+    let run = vyrn()
+        .current_dir(root())
+        .env("VYRN_PROFILE_DIR", &*dir)
+        .args(["run", "--profile", "examples/knucleotide.vyrn"])
+        .stdin(std::fs::File::open(root().join("examples/knucleotide.stdin")).unwrap())
+        .output()
+        .expect("vyrn run --profile");
+    assert!(run.status.success(), "{}", norm(&run.stderr));
+    holds_with("knucleotide-last-run", "examples/knucleotide.vyrn", &dir);
+}
+
+/// `word` renders a number into a String and concatenates: 3 blocks, 40 bytes per call.
+const WORD: &str = "fn word(n: Int64) -> String {
+    return \"w\\{n}\"
+}
+
+fn main() -> Int64 {
+    print(word(7))
+    return 0
+}
+import { print } from \"std/io\"\n";
+
+/// An edit to the source after the run makes the profile stale: one line says so, and no row
+/// carries a count.
+#[test]
+fn an_edited_source_makes_the_last_run_stale() {
+    let dir = profiles("stale");
+    let src_dir = scratch("cost-stale-src");
+    let src = src_dir.join("stale.vyrn");
+    let text = WORD;
+    std::fs::write(&src, text).unwrap();
+    let file = src.to_string_lossy().replace('\\', "/");
+    let run = vyrn()
+        .env("VYRN_PROFILE_DIR", &*dir)
+        .args(["run", "--profile", &file])
+        .output()
+        .expect("vyrn run --profile");
+    assert!(run.status.success(), "{}", norm(&run.stderr));
+    let fresh = cost(&file, &dir);
+    assert!(fresh.contains("last run: 3 blocks, 72 bytes"), "{fresh}");
+    std::fs::write(&src, format!("{text}\n")).unwrap();
+    let stale = cost(&file, &dir);
+    assert!(stale.contains("profile: stale"), "{stale}");
+    assert!(!stale.contains("last run"), "{stale}");
+}

@@ -373,7 +373,7 @@ the emitter refuses the body. A gap is a compiler defect.
 `vyrn emit-lowered <file>` prints the core of the root module: the bodies the
 emitter reads (`World::body_of`), never a second build. Its format carries a
 version line (`vyrn_lower::VERSION`) and promises no stability;
-`tests/lowered_dump.rs` pins a few snapshots. `tests/verdicts.rs` holds its
+`tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
 
 ## The kernel: three judgments over the core
@@ -410,7 +410,7 @@ The kernel knows no surface syntax. It judges core bodies.
   unchecked, an exit outside a loop, a `drop` that releases nothing, and the
   rules the builder met at its construct. A value of a refinement type is
   produced only by that type's constructor, a name already of that type, or
-  a literal the checker proved; the census `tests/typed.rs` walks each store
+  a literal the checker proved; the census `tests/all/typed.rs` walks each store
   into a place of a refinement type and judges its producer.
   `vyrn_frontend::validate` says which types carry a rule; a sized integer is
   judged by width and signedness.
@@ -608,7 +608,7 @@ of a certificate, `Cert::Dead` and the division step of
 `Cert::Scaled` stay in Rust: `State::norm` rewrites the divided goal, and
 std/logic does not model the state.
 
-The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/modelgate.rs`)
+The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/all/modelgate.rs`)
 runs each toy-fragment function of the corpus on sampled arguments twice: its
 model, evaluated by the kernel, and its wasm. A difference in value, or a trap
 on one side only, fails it. The test `count_up_is_proved_and_its_wrong_body_is_refuted`
@@ -649,7 +649,7 @@ time.
 
 The emitter writes the shape each engine optimizes well: a field read is one
 scalar load at a computed offset, never a copy of the aggregate
-(`tests/fieldstore.rs` counts the instructions). An optimization of its own
+(`tests/all/fieldstore.rs` counts the instructions). An optimization of its own
 lands where a benchmark licenses it (`docs/decisions.md`). `--wasm-opt` runs
 Binaryen's `wasm-opt -O3` over the written module, after the emitter and
 before wasm2c; `toolchain::WASM_OPT_FEATURES` names the features it
@@ -760,7 +760,7 @@ The module's shape:
   (`Fn_::task_op`); `taskWait` waits on one of the run queue's own operations.
 - Traps: a failed check stores its row and value and branches to the one
   `trapAt` call per function. The wording is `vyrn_frontend::trap`'s table,
-  laid out as data; `std/runtime` prints it. `tests/traps.rs` fails if any
+  laid out as data; `std/runtime` prints it. `tests/all/traps.rs` fails if any
   other source file spells a wording.
 - Boundaries: `layout::coerce_plan` picks the rung a value takes into a declared type
   (`Rung`): validate, resize, cross the float line, rebuild a record, reshape
@@ -841,7 +841,7 @@ applies itself: names lower-case and sorted by bytes, the values of one name
 joined by `, `, and `set-cookie` left out. A body or a value that is not UTF-8
 makes the reply `badResponse`. The embedded host (`vyrn-cli/src/fetch.rs`),
 the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
-and `tests/fetch.rs` holds the three to one output.
+and `tests/all/fetch.rs` holds the three to one output.
 
 `vyrn test` and `vyrn bench --check` compile the selected bodies into one
 module, each an exported `__vyrn_body_<k>`, and run them in one instance, so
@@ -1025,7 +1025,7 @@ rules read the effect set the judgment kept (`World::state_use`), the call
 graph's components (`fixpoint::components`), callees first, and the loop form
 `elide::counter_loop`, beside the `elide::bound_test` it starts from. A
 kernel's `verdict::Form` joins its own types' forms with its callees'.
-`tests/fnverdicts.rs` pins both verdicts of every function of the corpus.
+`tests/all/fnverdicts.rs` pins both verdicts of every function of the corpus.
 
 `verdict::erased` judges every row a call for its effect (`St::Do`) enters, in
 the bodies `World` serves, by the kernel's walk with the kernel's types
@@ -1045,14 +1045,14 @@ displaced. A builtin's effect on positions is its `ShapeMap`
 (`prelude::shape_map`). A loop
 whose head test is its only exit, whose counter steps by one, and which
 pushes one element of a parameter at the counter every turn covers the
-parameter from the counter's start to the bound. `tests/provenance.rs` pins
+parameter from the counter's start to the bound. `tests/all/provenance.rs` pins
 the classes of the functions the analytic report classified by hand.
 
 ## Relation identity
 
 `canon.rs` decides when two relations a fact names are one: a predicate, a
 key lambda, a loop-free function, or a condition. No compiler pass
-reads it; `tests/canon.rs` is its census. It reads the decided bodies.
+reads it; `tests/all/canon.rs` is its census. It reads the decided bodies.
 `Table::relation` replaces each name of a body by the tree of its value,
 numbers the parameters by position and names a capture by its spelling; an
 `if` with a branch that returns runs the rest of the body under each branch.

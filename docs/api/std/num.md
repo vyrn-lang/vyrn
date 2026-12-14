@@ -96,7 +96,7 @@ fn f64Str(x: Float64) -> String
 
 A `Float64` as exactly `%f`'s six decimal places. `@str` and `print` on a
 float lower to this on both compiled backends; the interpreter's `{:.6}` is
-the oracle `tests/numbers.rs` compares it against.
+the oracle `tests/all/numbers.rs` compares it against.
 
 The value is `M * 2^E` with `M < 2^53`, so `x * 10^6` is the exact integer
 `M * 10^6 * 2^E` when `E >= 0`, and `M * 10^6 * 5^k / 10^k` with `k = -E`

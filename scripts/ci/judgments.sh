@@ -9,11 +9,11 @@ if [ "$*" = guardmut ]; then
   exec cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
 fi
 # One build of the suites and the vyrn binary, which resolves the runner.
-cargo test --quiet -p vyrn-cli --no-run
+cargo test --quiet -p vyrn-cli --test all --no-run
 filter=
 for t in "$@"; do
   [ "$t" != guardmut ] || { echo "guardmut runs alone: its feature build replaces the binary" >&2; exit 2; }
-  filter="${filter:+$filter | }binary($t)"
+  filter="${filter:+$filter|}$t"
 done
-sh ../scripts/ci/nextest.sh run -p vyrn-cli --no-fail-fast --status-level fail \
-  --success-output final --run-ignored only -E "$filter"
+sh ../scripts/ci/nextest.sh run -p vyrn-cli --test all --no-fail-fast --status-level fail \
+  --success-output final --run-ignored only -E "test(/^($filter)::/)"

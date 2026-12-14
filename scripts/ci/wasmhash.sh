@@ -3,4 +3,4 @@
 # build wrote: a leg that differs names the example. Run from the root.
 set -eu
 cd compiler
-VYRN_WASM_MANIFEST=check cargo test --quiet -p vyrn-cli --test wasmhash -- --ignored
+VYRN_WASM_MANIFEST=check cargo test --quiet -p vyrn-cli --test all -- --ignored wasmhash::

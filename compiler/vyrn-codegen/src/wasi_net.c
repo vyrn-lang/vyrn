@@ -3,7 +3,7 @@
    module imports that function; `wasi_host.c` calls it under `VYRN_FETCH`.
 
    It does what `vyrn-cli/src/fetch.rs` does, byte for byte, because
-   `tests/fetch.rs` compares this binary's output with the embedded engine's:
+   `tests/all/fetch.rs` compares this binary's output with the embedded engine's:
    HTTP/1.1 with one request per connection (`Connection: close`), no redirect
    followed, no compression asked for, and the reply packed as fields (each its
    byte length in decimal, `:`, its bytes) with the headers sorted by name and
