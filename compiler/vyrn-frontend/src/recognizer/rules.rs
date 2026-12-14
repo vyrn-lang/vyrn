@@ -3314,6 +3314,12 @@ impl Recognizer<'_> {
                     && (me.attempt(|me| Ok(({
                     let p0 = me.save();
                     (me._type_args()?
+                        && ({ let _ = ({
+                        let p0 = me.save();
+                        ((matches!(me.peek(), Tok::Question) && matches!(me.ahead(1), Tok::LParen))
+                            && (me._fallible()? || (me.committed(p0) && me.expected("Question")?)))
+                        || { me.back(p0); false }
+                    }); true })
                         && (matches!(me.peek(), Tok::LParen) || (me.committed(p0) && me.expected("LParen")?)))
                     || { me.back(p0); false }
                 }))) || (me.committed(p0) && me.expected("Lt")?)))

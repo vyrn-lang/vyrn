@@ -112,11 +112,7 @@ fn predicate_fn(decl: &TypeDecl) -> Function {
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
-    let fail = Stmt::expr(Expr::call(
-        "panic",
-        vec![Expr::str(crate::trap::validation_of(decl))],
-        0,
-    ));
+    let fail = failure(decl, 0);
     Function::synth(
         ctor_name(&decl.name),
         vec![Param::synth("value", decl.base.clone())],
@@ -137,6 +133,12 @@ fn constructor_fn(decl: &TypeDecl) -> Function {
             line: 0,
         }],
     )
+}
+
+/// `panic(..)` with the sentence a failed rule of `decl` prints.
+fn failure(decl: &TypeDecl, line: usize) -> Stmt {
+    let says = Expr::str(crate::trap::validation_of(decl));
+    Stmt::expr(Expr::call("panic", vec![says], line))
 }
 
 /// The declaration of the union of `members`, each a validated scalar type
@@ -449,6 +451,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     assoc_params(program);
     named_consts(program);
     fill_defaults(program);
+    value_ctors(program);
     let refused = erase_values(program);
     name_unions(program);
     measures(program);
@@ -500,6 +503,246 @@ fn self_part(clause: &Expr) -> Option<String> {
     match (&**lhs, &**rhs) {
         (Expr::Var { name, .. }, e) | (e, Expr::Var { name, .. }) if name == "value" => path(e),
         _ => None,
+    }
+}
+
+/// Returns the name of the checked constructor of the value type `name`,
+/// `Index<xs>(i)` ([`value_ctors`]).
+pub fn checked_name(name: &str) -> String {
+    format!("{PREFIX}v{name}")
+}
+
+/// Returns the name of the fallible constructor of the value type `name`,
+/// `Index<xs>?(i)` ([`value_ctors`]).
+pub fn try_name(name: &str) -> String {
+    format!("{PREFIX}t{name}")
+}
+
+/// Rewrites each construction of a value type, `Index<xs>(i)` and
+/// `Index<xs>?(i)`, into a call of a function this appends once per type
+/// and form: the value, then each value argument as a `read` parameter of
+/// its kind, named as the declaration names it. The checked one returns the
+/// value type itself, `fn(value: consume Int64, xs: Array<T>) -> Index<xs>`,
+/// and traps with the type's sentence where the rule fails; the fallible one
+/// returns `None` there, and an `Option` of the value type, whose `Some` keeps
+/// the rule, where the base is an integer type. A declaration with a
+/// constant parameter, or a value parameter whose kind is a protocol, has
+/// neither, and its constructions stay the checker's to refuse.
+fn value_ctors(program: &mut Program) {
+    if !program.type_decls.iter().any(valued) {
+        return;
+    }
+    let makes = |d: &TypeDecl| {
+        valued(d)
+            && d.predicate.is_some()
+            && d.type_params.iter().all(|tp| match &tp.kind {
+                Kind::Type => true,
+                Kind::Value(Type::Named(k)) => {
+                    !program.protocols.iter().any(|p| p.name == *k)
+                        && crate::prelude::protocol_named(&program.protocols, k).is_none()
+                }
+                Kind::Value(_) => true,
+                _ => false,
+            })
+    };
+    let made: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| makes(d))
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    if made.is_empty() {
+        return;
+    }
+    let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
+    let mut wanted: Vec<(String, bool)> = Vec::new();
+    let mut fresh = Numbering::unit(program.units);
+    crate::project::walk_program(program, &mut |e| {
+        let (name, type_args, args, line, fallible) = match e {
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                line,
+                ..
+            } => (name, type_args, args, *line, false),
+            Expr::TryConstruct {
+                name,
+                type_args,
+                args,
+                line,
+                ..
+            } => (name, type_args, args, *line, true),
+            _ => return,
+        };
+        let Some(d) = made.get(name.as_str()) else {
+            return;
+        };
+        if args.len() != 1 || type_args.len() != d.type_params.len() {
+            return;
+        }
+        let mut values = Vec::new();
+        for (tp, a) in d.type_params.iter().zip(type_args.iter()) {
+            match (&tp.kind, a) {
+                (Kind::Value(_), Arg::Type(Type::Named(path))) => {
+                    let mut segs = path.split('.');
+                    let root = Expr::var(segs.next().unwrap_or_default(), line);
+                    let mut place = segs.fold(root, |e, seg| Expr::field(e, seg, line));
+                    fresh.expr(&mut place);
+                    values.push(place);
+                }
+                (Kind::Value(_), _) => return,
+                _ => {}
+            }
+        }
+        if !wanted.contains(&(d.name.clone(), fallible)) {
+            wanted.push((d.name.clone(), fallible));
+        }
+        *name = match fallible {
+            true => try_name(&d.name),
+            false => checked_name(&d.name),
+        };
+        type_args.clear();
+        args.extend(values);
+        if fallible {
+            let Expr::TryConstruct {
+                id,
+                name,
+                args,
+                line,
+                ..
+            } = std::mem::replace(e, Expr::int(0))
+            else {
+                unreachable!("matched above")
+            };
+            *e = Expr::Call {
+                id,
+                form: crate::ast::CallForm::Plain,
+                mark: crate::ast::Mark::Plain,
+                name,
+                args,
+                type_args: Vec::new(),
+                line,
+            };
+        }
+    });
+    if wanted.is_empty() {
+        return;
+    }
+    program.units += 1;
+    let at = program.functions.len();
+    for (name, fallible) in wanted {
+        let d = &made[&name];
+        let f = value_ctor_fn(d, fallible, &declared);
+        program.functions.push(Function {
+            module: d.module.clone(),
+            line: d.line,
+            ..f
+        });
+    }
+    program.number_appended(at);
+}
+
+/// Whether `p` is a value argument of a constructor [`value_ctors`]
+/// appends: its type is the kind the declaration states, whose names the
+/// argument's type fixes, as at the declaration.
+pub fn valued_param(f: &Function, p: &Param) -> bool {
+    let synthesized =
+        (f.name.strip_prefix(PREFIX)).is_some_and(|n| n.starts_with('v') || n.starts_with('t'));
+    synthesized && p.name != "value"
+}
+
+/// The constructor [`value_ctors`] appends for `d`: checked, or `fallible`.
+fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Function {
+    let line = d.line;
+    let mut type_params: Vec<TypeParam> = Vec::new();
+    let mut param = |n: &str| {
+        if !type_params.iter().any(|tp| tp.name == n) {
+            type_params.push(TypeParam {
+                name: n.to_string(),
+                kind: Kind::Type,
+                default: None,
+                refined: None,
+            });
+        }
+    };
+    let mut params = vec![Param {
+        capability: crate::ast::Capability::Consume,
+        ..Param::synth("value", d.base.clone())
+    }];
+    let mut args = Vec::new();
+    for tp in &d.type_params {
+        match &tp.kind {
+            Kind::Value(kind) => {
+                let mut kind = kind.clone();
+                free_params(&mut kind, declared);
+                crate::types::walk_type(&kind, &mut |t| {
+                    if let Type::Param(n) = t {
+                        param(n);
+                    }
+                });
+                params.push(Param::synth(tp.name.as_str(), kind));
+                args.push(Arg::Type(Type::Named(tp.name.clone().into())));
+            }
+            _ => {
+                param(&tp.name);
+                args.push(Arg::Type(Type::Param(tp.name.clone().into())));
+            }
+        }
+    }
+    let mut base = d.base.clone();
+    crate::types::walk_type_mut(&mut base, &mut |t| match t {
+        Type::Named(n) if type_params.iter().any(|tp| tp.name == *n) => {
+            *t = Type::Param(std::mem::take(n))
+        }
+        _ => {}
+    });
+    params[0].ty = base.clone();
+    let own = Type::App(Head::Decl(d.name.clone().into()), args);
+    let holds = d.predicate.clone().expect("a value type with a rule");
+    let value = || Expr::var("value", line);
+    let (ret, stmts) = match fallible {
+        false => {
+            let fail = failure(d, line);
+            let pass = Stmt::If {
+                id: Id::NEW,
+                cond: holds,
+                then_block: Block {
+                    id: Id::NEW,
+                    stmts: vec![Stmt::ret(value(), line)],
+                },
+                else_block: None,
+                line,
+            };
+            (own, vec![pass, fail])
+        }
+        true => {
+            let option = crate::sums::option();
+            let some = Expr::call(option.success(), vec![value()], line);
+            let none = Expr::var(option.failure(), line);
+            let held = match crate::validate::width(&base) {
+                Some(_) => own,
+                None => base,
+            };
+            let ret = Type::option(held);
+            let pick = Stmt::If {
+                id: Id::NEW,
+                cond: holds,
+                then_block: Block {
+                    id: Id::NEW,
+                    stmts: vec![Stmt::ret(some, line)],
+                },
+                else_block: None,
+                line,
+            };
+            (ret, vec![pick, Stmt::ret(none, line)])
+        }
+    };
+    let name = match fallible {
+        true => try_name(&d.name),
+        false => checked_name(&d.name),
+    };
+    Function {
+        type_params,
+        ..Function::synth(name, params, ret, stmts)
     }
 }
 
@@ -643,6 +886,9 @@ fn erase_site(
     kinds: &Kinds,
     refused: &mut Vec<(usize, Rule)>,
 ) -> bool {
+    if let Roots::Result(_) = roots {
+        payload_site(ty, clause, line, roots, kinds, refused);
+    }
     let Type::App(Head::Decl(name), args) = &*ty else {
         return false;
     };
@@ -674,6 +920,62 @@ fn erase_site(
         });
     }
     open
+}
+
+/// Erases the value type `V` of the result type `Option<V>` to its base,
+/// where that is an integer type, and joins its rule, with `@some(value)` in
+/// place of `value`, to the result clause `clause`: the integer prover reads
+/// it of the integer a `Some` holds ([`crate::core::check::PAYLOAD`]), and no
+/// build checks it.
+fn payload_site(
+    ty: &mut Type,
+    clause: &mut Option<Expr>,
+    line: usize,
+    roots: Roots<'_>,
+    kinds: &Kinds,
+    refused: &mut Vec<(usize, Rule)>,
+) {
+    let option = crate::sums::option();
+    let inner = match ty {
+        Type::App(Head::Decl(name), args) if name.as_str() == option.name => match &mut args[..] {
+            [Arg::Type(inner)] => inner,
+            _ => return,
+        },
+        Type::Enum(vs) if option.is(vs) => {
+            let success = vs.iter_mut().find(|v| v.name == option.success());
+            match success.map(|v| &mut v.payload[..]) {
+                Some([inner]) => inner,
+                _ => return,
+            }
+        }
+        _ => return,
+    };
+    // Only the integer prover reads a payload, so a value type over another
+    // base stays where it is, and is refused there.
+    let (mut base, mut rule, mut own) = (inner.clone(), None, Vec::new());
+    erase_site(&mut base, &mut rule, line, roots, kinds, &mut own);
+    if crate::validate::width(&base).is_none() {
+        return;
+    }
+    *inner = base;
+    refused.append(&mut own);
+    let Some(mut rule) = rule else { return };
+    crate::project::walk_bare(&mut rule, &mut |e| {
+        if matches!(e, Expr::Var { name, .. } if name == "value") {
+            let value = Expr::var("value", line);
+            *e = Expr::call(crate::core::check::PAYLOAD, vec![value], line);
+        }
+    });
+    *clause = Some(match clause.take() {
+        Some(c) => Expr::Binary {
+            op: BinOp::And,
+            lhs: Box::new(rule),
+            rhs: Box::new(c),
+            line,
+            id: Id::NEW,
+        },
+        None => rule,
+    });
 }
 
 /// Erases each field of the record `d` whose type is a value type over

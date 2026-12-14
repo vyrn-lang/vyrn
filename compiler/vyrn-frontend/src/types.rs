@@ -262,10 +262,15 @@ impl Impls {
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.
     /// The linked name of the static member `name`, one with no `self`, of
-    /// the impl of the constructor `c`'s head.
-    pub fn static_member(&self, c: &Ctor, name: &str) -> Option<String> {
-        let bare = Type::App(c.head.clone(), Vec::new());
-        let key = type_key(&bare)?;
+    /// the impl of the type `b`, or of the constructor `b`'s head.
+    pub fn static_member(&self, b: &Bound, name: &str) -> Option<String> {
+        let key = match b {
+            Bound::Type(ty) => type_key(ty)?,
+            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), Vec::new()))?
+                .into_owned()
+                .into(),
+            _ => return None,
+        };
         let imp = self.statics(&key, name).next()?;
         Some(impl_method_name(&imp.protocol, &key, name))
     }

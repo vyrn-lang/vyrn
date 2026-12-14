@@ -833,8 +833,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r129_a_construction_of_a_value_type.vyrn",
-            "a value type has no constructor",
-            "`Index` depends on a value and has no constructor: a `let` of the type checks a value",
+            "a construction of a value type writes each argument",
+            "`Index` depends on a value, so its construction writes each argument: `Index<xs>(..)`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1041,7 +1041,7 @@ fn census() -> Vec<Row> {
         row(
             "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
             "a measure the proof cannot show falls on each turn is refused, with its goal",
-            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, mid + 9223372036854775808 >= 0, -mid + 9223372036854775807 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, the value of line 9 + 9223372036854775808 >= 0, -the value of line 9 + 9223372036854775807 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, mid + 9223372036854775808 >= 0, -mid + 9223372036854775807 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, the value of line 9 + 9223372036854775808 >= 0, -the value of line 9 + 18446744073709551615 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1162,6 +1162,35 @@ fn census() -> Vec<Row> {
             "r287_a_removal_from_a_refinement_value.vyrn",
             "a refinement value takes no store into its places and no removal",
             "cannot write into `s` in place: a write could break the rule of `NonEmpty`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r366_a_some_the_result_clause_cannot_show.vyrn",
+            "a returned `Some` proves the rule of a result's `Option` of a value type",
+            "the result clause of `find`, `payload(value) >= 0 && payload(value) < xs.length`, \
+             states the value a `Some` holds, which no build checks, and this return may break \
+             it: it needs `i + 1 < xs.length`, and `xs` is a parameter, so the function cannot \
+             know what its callers pass",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r367_a_construction_of_a_protocol_kind_value_type.vyrn",
+            "a value type over a protocol kind has no constructor",
+            "`Key` takes a value of a protocol kind, whose associated type no signature names, so \
+             it has no constructor: a `let` of the type checks a value",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r368_a_static_call_on_an_unbound_type_parameter.vyrn",
+            "a static call on a type parameter needs a bound that declares the member",
+            "`T.unit(..)` calls a static member of `T`'s bound, and `T` has no bound: bound it \
+             by a protocol that declares `unit`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r369_a_string_literal_into_a_type_parameter_with_no_from_string.vyrn",
+            "a string literal is a type parameter only under a `FromString` bound",
+            "`y` declared T but initializer is String",
             Kernel::Elsewhere,
         ),
     ]
@@ -3663,6 +3692,18 @@ fn a_std_fromstring_impl_reached_by_a_literal_runs() {
         std_module_run("std-fromstring-reach", "tag", lib, root),
         (3, String::new())
     );
+}
+
+/// A type parameter calls a static member of its bound, and a string literal
+/// expected as one calls its `FromString` member: each instance runs its own
+/// impl member.
+#[test]
+fn a_type_parameter_calls_its_bounds_members() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_type_parameter_calls_its_bounds_members.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), err.as_ref()), (Some(14), ""));
 }
 
 /// `vyrn run root` over a std copy that holds `module` as `lib`: its exit code
