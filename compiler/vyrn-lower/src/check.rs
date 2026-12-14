@@ -386,6 +386,7 @@ fn promised(body: &Body, s: &St, live: &Names, moves: &Moves) -> Vec<(Raises, Gu
         let guard = || Guard::Clause {
             atoms: atoms.clone(),
             or: Vec::new(),
+            products: Vec::new(),
             says: p.says.clone(),
         };
         if wrote.contains(n) {
@@ -420,15 +421,17 @@ fn proofs(
         Raises::Measure { .. } => (inv.nonnegative()).map(|a| Guard::Clause {
             atoms: vec![a],
             or: Vec::new(),
+            products: Vec::new(),
             says: inv
                 .measure
                 .as_ref()
                 .map(|(_, m)| m.clone())
                 .unwrap_or_default(),
         }),
-        _ => (!inv.atoms.is_empty()).then(|| Guard::Clause {
+        _ => (!inv.atoms.is_empty() || !inv.products.is_empty()).then(|| Guard::Clause {
             atoms: inv.atoms.clone(),
             or: Vec::new(),
+            products: inv.products.clone(),
             says: inv.says.clone(),
         }),
     };
@@ -517,9 +520,13 @@ fn ensured(body: &Body, value: Option<&Val>) -> Guard {
         1 => (cases.next().expect("one case"), Vec::new()),
         _ => (Vec::new(), cases.collect()),
     };
+    let products = (e.products_over(value, &param, &old))
+        .map(|p| p.expect("a result clause's operands are on hand"))
+        .collect();
     Guard::Clause {
         atoms,
         or,
+        products,
         says: e.says.clone(),
     }
 }
@@ -578,6 +585,7 @@ fn clause_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs) -> Vec<Guard> {
                 .map(|a| a.with(&arg).expect("a `read` argument is a value"))
                 .collect(),
             or: Vec::new(),
+            products: Vec::new(),
             says: vyrn_frontend::trap::clause(body.spelled(&f.name), &f.params[k].name).into(),
         })
         .collect()

@@ -1493,11 +1493,8 @@ impl<'a> Build<'a> {
             false => self.ident(),
         };
         self.eat(&Tok::LParen);
-        // `fn *(..) -> R` constrains the return type only. `..` is two `.` tokens.
-        let variadic = self.eat(&Tok::Dot);
-        if variadic {
-            self.at += 1;
-        }
+        // `fn *(..) -> R` constrains the return type only.
+        let variadic = self.eat(&Tok::DotDot);
         let mut params = Vec::new();
         self.list_to(&Tok::RParen, |b| {
             b.at += 1;
@@ -1812,6 +1809,7 @@ impl<'a> Build<'a> {
                 caller_line: false,
                 is_intrinsic: intrinsic,
                 effects: Vec::new(),
+                proof: Vec::new(),
             },
             result_cap,
         )
@@ -1899,6 +1897,7 @@ impl<'a> Build<'a> {
             "ring" => Tactic::Ring,
             "rfl" => Tactic::Rfl,
             "omega" => Tactic::Omega,
+            "bounds" => Tactic::Bounds,
             "decide" => Tactic::Decide,
             "induction" => {
                 let on = self.ident();
@@ -2444,6 +2443,7 @@ impl<'a> Build<'a> {
         };
         let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
         let body = self.skimmable_block((line, col), start, skips, bodies);
+        let proof = self.proof_block();
         self.consts.truncate(mark);
         Function {
             name,
@@ -2467,7 +2467,42 @@ impl<'a> Build<'a> {
             caller_line: false,
             is_intrinsic: false,
             effects: Vec::new(),
+            proof,
         }
+    }
+
+    /// `proof { case name => tactics .. }` after a function's body, or nothing.
+    fn proof_block(&mut self) -> Vec<ProofCase> {
+        let mut out = Vec::new();
+        if !self.eat_word("proof") {
+            return out;
+        }
+        self.eat(&Tok::LBrace);
+        while self.eat_word("case") {
+            let line = self.line();
+            let mut name = self.ident();
+            if self.eat(&Tok::Dot) {
+                name = format!("{name}.{}", self.ident());
+            } else if self.eat(&Tok::LParen) {
+                name = format!("{name}({})", self.ident());
+                self.eat(&Tok::RParen);
+            }
+            self.eat(&Tok::FatArrow);
+            let mut tactics = Vec::new();
+            while !self.at_word("case") && !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+                match self.peek() {
+                    Tok::Semi => self.at += 1,
+                    _ => tactics.push(self.tactic()),
+                }
+            }
+            out.push(ProofCase {
+                name,
+                tactics,
+                line,
+            });
+        }
+        self.eat(&Tok::RBrace);
+        out
     }
 
     /// `intrinsic fn name<T>(params) -> Ret effects a, b`: a signature with no
@@ -2561,6 +2596,7 @@ impl<'a> Build<'a> {
             caller_line: false,
             is_intrinsic: false,
             effects: Vec::new(),
+            proof: Vec::new(),
         }
     }
 
@@ -3433,6 +3469,28 @@ impl<'a> Build<'a> {
             return Expr::Forall {
                 var,
                 ty,
+                body,
+                line,
+                id: Id::NEW,
+            };
+        }
+        if self.at_word("all") || self.at_word("any") {
+            let any = self.at_word("any");
+            self.at += 1;
+            self.eat(&Tok::LParen);
+            let var = self.ident();
+            self.eat(&Tok::In);
+            let lo = Box::new(self.expr());
+            self.eat(&Tok::DotDot);
+            let hi = Box::new(self.expr());
+            self.eat(&Tok::Comma);
+            let body = Box::new(self.expr());
+            self.eat(&Tok::RParen);
+            return Expr::Bounded {
+                any,
+                var,
+                lo,
+                hi,
                 body,
                 line,
                 id: Id::NEW,

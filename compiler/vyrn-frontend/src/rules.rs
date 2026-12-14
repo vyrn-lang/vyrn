@@ -786,8 +786,8 @@ rules! {
         one, the `.length` of a field of one, and integer literals, of one integer \
         type, or sums and literal multiples of them over `Int64`, joined by `&&`";
     ClauseProduct { a, b }
-        "a `where` clause multiplies `{a}` by `{b}`, and only a literal factor keeps \
-        the comparison linear";
+        "a `where` clause multiplies `{a}` by `{b}`, and only a conjunct of a result \
+        clause or a loop invariant of a function with a `proof` block multiplies two values";
     ClauseLater { param, name }
         "the `where` clause of parameter `{param}` names `{name}`, which is no \
         parameter declared before it";
@@ -1029,6 +1029,9 @@ rules! {
     ExpectedIdent { found } "expected identifier, found {found}";
     DuplicateLogging {} "duplicate `logging` config block";
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
+    ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
+    ResultFalse { name, clause, call, value }
+        "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
     TacticExpected { found }
         "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omega`, \
         `decide`, `induction` or `cases`), found {found}";
@@ -1110,6 +1113,10 @@ rules! {
         "a `forall` stands only as a frame conjunct of a result clause: \
         `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a \
         parameter and `s` a `modify` parameter";
+    BoundedForm {}
+        "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
+        conjunct of a loop invariant or a result clause, and `P` is a conjunction \
+        of comparisons of `Int64` sums";
     FrameOfBody { name }
         "the `forall` frame of `{name}` needs an `intrinsic` declaration: \
         the prover cannot show a body keeps it, and it is no run-time check";

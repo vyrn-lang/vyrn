@@ -638,6 +638,20 @@ note: the lowering is the worklist now. A body only a              backend knows
 
 /// The plan at the pairs the corpus does not reach: the ends of the ladder, and
 /// the rung order, which a green corpus cannot see.
+/// The lowering's worklist already stopped past the limit, so the emitter
+/// refuses before it emits a body: each instance below the limit would emit
+/// a copy as large as its type, 2^k parts at depth k.
+#[test]
+fn a_program_past_the_instantiation_limit_emits_no_body() {
+    let program = load(&repo_root().join("examples/polyrecursion.vyrn")).expect("it loads");
+    observe::start();
+    let wasm = vyrn_codegen::direct::compile(&program, vyrn_lower::analyze(&program));
+    observe::stop();
+    let e = wasm.expect_err("past the limit");
+    assert!(e.contains(vyrn_codegen::MONO_LIMIT_NEEDLE), "{e}");
+    assert_eq!(observe::take_insts().len(), 0);
+}
+
 #[test]
 fn the_plan_places_the_rungs_the_two_ladders_were_read_at() {
     use vyrn_frontend::layout::Rung as R;

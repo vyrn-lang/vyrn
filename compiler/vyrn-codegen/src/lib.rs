@@ -393,8 +393,9 @@ pub fn check_inst_depth<'a>(
     Ok(())
 }
 
-/// Reports the monomorphization limit's refusal, for `vyrn check`; other
-/// codegen errors stay outside `check`'s contract. Of the calls the worklist
+/// Reports the monomorphization limit's refusal, for `vyrn check` and before
+/// [`crate::direct::compile`] emits; other codegen errors stay outside
+/// `check`'s contract. Of the calls the worklist
 /// stopped at past the limit ([`vyrn_lower::World::unresolved`]), it words the
 /// first by the callee's line, then its name and type arguments.
 /// `vyrn-cli/tests/lowered.rs` asserts over the corpus that every instance the

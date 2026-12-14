@@ -225,11 +225,18 @@ fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
 /// Refuses a program whose expansions are unshared
 /// ([`vyrn_frontend::project::Expansions::shared`]): in it a projection or a `schemaOf` has no row
 /// in the core. `world` is `program`'s: the load's ([`vyrn_lower::load_warned`]) or a new one
-/// ([`vyrn_lower::analyze`]).
+/// ([`vyrn_lower::analyze`]). Refuses a program the lowering's worklist stopped past the
+/// instantiation limit ([`crate::check_instantiations`]) before it emits a body, because each
+/// instance up to the limit can emit a body as large as its type.
+///
+/// # Panics
+///
+/// `world` was judged under an armed judgment memo, which only the editor arms.
 pub fn compile(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec<u8>, String> {
     if !program.expansions.is_shared() {
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
+    crate::check_instantiations(&world)?;
     compile_inner(program, world)
 }
 
@@ -2832,6 +2839,7 @@ fn f_shell(line: usize) -> Function {
         caller_line: false,
         is_intrinsic: false,
         effects: Vec::new(),
+        proof: Vec::new(),
     }
 }
 
@@ -7722,7 +7730,8 @@ impl<'p> Fn_<'_, 'p> {
         says: &str,
     ) -> Result<(), String> {
         let line = c.site.line;
-        // A proof row runs nowhere: a program that keeps one is refused.
+        // A proof row runs nowhere: a program keeps one only where the logic
+        // kernel proved its body (`vyrn_lower::vcgen`), and is refused otherwise.
         if c.rule.proof() {
             return Ok(());
         }
@@ -12114,9 +12123,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             if let St::Check(c) = s {
                 match &c.guard {
-                    Guard::Clause { atoms, or, says } => {
-                        self.clause_check(m, b, c, atoms, or, says)?
-                    }
+                    Guard::Clause {
+                        atoms, or, says, ..
+                    } => self.clause_check(m, b, c, atoms, or, says)?,
                     _ => self.core_w.checks.push((c.clone(), false)),
                 }
                 continue;

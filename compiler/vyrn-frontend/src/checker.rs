@@ -85,9 +85,10 @@ pub(crate) fn line_of(l: impl std::borrow::Borrow<usize>) -> usize {
 /// states that line and no column. A callee with no spelling of its own (`@at`,
 /// whose column is its `]`) and a call no source spells (`col` 0) keep the whole
 /// line. A refusal of an argument on the call's line that states no column also
-/// lands on the callee's name.
-fn spelled_at(d: Diagnostic, line: usize, col: usize, name: &str) -> Diagnostic {
-    let spelled = crate::prelude::method_surface(name);
+/// lands on the callee's name. The span measures the name the source wrote,
+/// not the linked one (`grow`, not `grow__from0`).
+fn spelled_at(d: Diagnostic, line: usize, col: usize, name: &str, sp: &Spellings) -> Diagnostic {
+    let spelled = crate::prelude::method_surface(sp.written(name));
     match d.col == 0 && d.line == line && d.file.is_none() && col > 0 && !spelled.starts_with('@') {
         true => d.at(col, col + spelled.chars().count()),
         false => d,
@@ -686,11 +687,11 @@ fn check_accum_inner(
         let rule = if reserved(name) {
             rule!(ReservedName, name)
         } else if variants.contains_key(name.as_str()) {
-            rule!(FunctionIsVariant, name)
+            rule!(FunctionIsVariant, name = DeclName(name))
         } else if fn_decls.contains_key(name.as_str()) {
-            rule!(FunctionDefinedTwice, name)
+            rule!(FunctionDefinedTwice, name = DeclName(name))
         } else if types.contains_key(name.as_str()) {
-            rule!(FunctionIsType, name)
+            rule!(FunctionIsType, name = DeclName(name))
         } else {
             fn_decls.insert(name, DeclId::nth(DeclKind::Fn, i));
             continue;
@@ -699,7 +700,7 @@ fn check_accum_inner(
             refused.insert(name.to_string());
         }
         in_bodies += 1;
-        let (col, end_col) = f.name_span();
+        let (col, end_col) = f.name_span(&program.spellings);
         out.push(
             cerr!(f.line; rule)
                 .at(col, end_col)
@@ -743,7 +744,7 @@ fn check_accum_inner(
         } else {
             continue;
         };
-        let (col, end_col) = f.name_span();
+        let (col, end_col) = f.name_span(&program.spellings);
         out.push(
             cerr!(f.line; rule)
                 .at(col, end_col)
@@ -998,7 +999,7 @@ fn check_accum_inner(
                         let (got, want) = rendered(f);
                         out.push(cerr_at!(
                             f.line,
-                            f.name_span(),
+                            f.name_span(&program.spellings),
                             ProjectionMismatchesProtocol,
                             name = f.name,
                             protocol = imp.protocol,
@@ -1023,7 +1024,7 @@ fn check_accum_inner(
                     let (got, want) = rendered(f);
                     out.push(cerr_at!(
                         f.line,
-                        f.name_span(),
+                        f.name_span(&program.spellings),
                         MethodMismatchesProtocol,
                         head = render_impl_head(imp),
                         protocol = imp.protocol,
@@ -1033,7 +1034,7 @@ fn check_accum_inner(
                 } else if demands_more(f) {
                     out.push(cerr_at!(
                         f.line,
-                        f.name_span(),
+                        f.name_span(&program.spellings),
                         ImplDemandsMore,
                         head = render_impl_head(imp),
                         protocol = imp.protocol,
@@ -1075,7 +1076,7 @@ fn check_accum_inner(
                 let recv = own.map(|p| (p.capability, None));
                 out.push(cerr_at!(
                     m.line,
-                    m.name_span(),
+                    m.name_span(&program.spellings),
                     ImplMethodUndeclared,
                     head = render_impl_head(imp),
                     sig = render_method_sig(&m.name, recv, &got, &got_caps, &m.ret),
@@ -1102,7 +1103,7 @@ fn check_accum_inner(
                 if m.name == Role::Show.member(0) && !m.ret.is_string() {
                     out.push(cerr_at!(
                         m.line,
-                        m.name_span(),
+                        m.name_span(&program.spellings),
                         ShowReturnsString,
                         ret = m.ret
                     ));
@@ -1494,7 +1495,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             {
                 push(cerr_at!(
                     f.line,
-                    f.name_span(),
+                    f.name_span(checker.spellings),
                     ProjectionOneReturn,
                     name = f.name
                 ));
@@ -1506,7 +1507,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             if crate::project::has_try(body) {
                 push(cerr_at!(
                     f.line,
-                    f.name_span(),
+                    f.name_span(checker.spellings),
                     ProjectionUsesTry,
                     name = f.name
                 ));
@@ -1526,7 +1527,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             if root.is_none() || read_root {
                 push(cerr_at!(
                     f.line,
-                    f.name_span(),
+                    f.name_span(checker.spellings),
                     ProjectionReturnsValue,
                     name = f.name
                 ));
@@ -1540,7 +1541,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
                 true => &body.stmts[..0],
                 false => &body.stmts[..body.stmts.len() - 1],
             };
-            rooted_where_the_site_owns(f, y, prologue.iter(), &mut push);
+            rooted_where_the_site_owns(f, y, prologue.iter(), checker.spellings, &mut push);
             let r = checker.function(f);
             if let Err(s) = r {
                 push(s);
@@ -1563,7 +1564,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
     if ["at", "atSet", "nth"].contains(&f.name.as_str()) {
         push(cerr_at!(
             f.line,
-            f.name_span(),
+            f.name_span(checker.spellings),
             OptionalProjectionSugarName,
             name = f.name
         ));
@@ -1572,7 +1573,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
     if f.params.first().map(|p| p.capability) != Some(crate::ast::Capability::Read) {
         push(cerr_at!(
             f.line,
-            f.name_span(),
+            f.name_span(checker.spellings),
             OptionalProjectionReadSelf,
             name = f.name
         ));
@@ -1580,7 +1581,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
     }
     let shape = cerr_at!(
         f.line,
-        f.name_span(),
+        f.name_span(checker.spellings),
         OptionalProjectionShape,
         name = f.name
     );
@@ -1614,7 +1615,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
     if crate::project::has_try(body) {
         push(cerr_at!(
             f.line,
-            f.name_span(),
+            f.name_span(checker.spellings),
             ProjectionUsesTry,
             name = f.name
         ));
@@ -1623,7 +1624,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
     if crate::project::place_root(y).is_none() {
         push(cerr_at!(
             f.line,
-            f.name_span(),
+            f.name_span(checker.spellings),
             OptionalProjectionReturnsValue,
             name = f.name
         ));
@@ -1636,7 +1637,7 @@ fn check_optional_place(checker: &Checker, f: &Function, push: &mut impl FnMut(D
         .enumerate()
         .filter(|(i, _)| *i != at)
         .map(|(_, s)| s);
-    rooted_where_the_site_owns(f, y, prologue, push);
+    rooted_where_the_site_owns(f, y, prologue, checker.spellings, push);
     if let Err(s) = checker.function(f) {
         push(s);
     }
@@ -1651,6 +1652,7 @@ fn rooted_where_the_site_owns<'s>(
     f: &Function,
     y: &Expr,
     prologue: impl Iterator<Item = &'s Stmt>,
+    sp: &Spellings,
     push: &mut impl FnMut(Diagnostic),
 ) {
     let mut roots: std::collections::HashSet<String> =
@@ -1669,7 +1671,7 @@ fn rooted_where_the_site_owns<'s>(
         Some(root) if roots.contains(&root) => {}
         Some(root) => push(cerr_at!(
             f.line,
-            f.name_span(),
+            f.name_span(sp),
             ProjectionForeignRoot,
             name = f.name,
             root
@@ -2101,6 +2103,9 @@ struct Frame {
     /// or a protocol member's and `Self` while
     /// [`Checker::check_protocol_decl`] reads its signature.
     ctors: Vec<String>,
+    /// Whether the function has a `proof` block, so its loop invariants may
+    /// multiply values ([`crate::core::check::Product`]).
+    proof: bool,
 }
 
 impl Frame {
@@ -2117,6 +2122,7 @@ impl Frame {
                 .collect(),
             consts: consts_of(&f.type_params),
             ctors: ctors_of(&f.type_params).collect(),
+            proof: !f.proof.is_empty(),
         }
     }
 }
@@ -3730,7 +3736,7 @@ impl<'a> Checker<'a> {
             if !extern_abi_type_ok(&p.ty, false) {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
-                    f.name_span(),
+                    f.name_span(self.spellings),
                     ExternParamType,
                     func = f.name,
                     param = p.name,
@@ -3742,7 +3748,7 @@ impl<'a> Checker<'a> {
             if matches!(p.capability, Capability::Consume) && p.ty.is_string() {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
-                    f.name_span(),
+                    f.name_span(self.spellings),
                     ExternConsume,
                     func = f.name,
                     param = p.name
@@ -3752,7 +3758,7 @@ impl<'a> Checker<'a> {
         if !extern_abi_type_ok(&f.ret, true) {
             self.errors.borrow_mut().push(cerr_at!(
                 f.line,
-                f.name_span(),
+                f.name_span(self.spellings),
                 ExternReturnType,
                 name = f.name,
                 ret = f.ret
@@ -3893,18 +3899,22 @@ impl<'a> Checker<'a> {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
                 if self.contains_fn(&p.ty) && (f.is_extern || f.is_export_extern) {
-                    return Err(cerr_at!(f.line, f.name_span(), ExternTakesFn));
+                    return Err(cerr_at!(f.line, f.name_span(self.spellings), ExternTakesFn));
                 }
                 if self.contains_fn(&p.ty) && f.is_gen {
-                    return Err(cerr_at!(f.line, f.name_span(), GenTakesFn));
+                    return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
                 self.ensure_type_exists(&p.ty, f.line)?;
             }
             if self.contains_fn(&f.ret) && (f.is_extern || f.is_export_extern) {
-                return Err(cerr_at!(f.line, f.name_span(), ExternReturnsFn));
+                return Err(cerr_at!(
+                    f.line,
+                    f.name_span(self.spellings),
+                    ExternReturnsFn
+                ));
             }
             if self.contains_fn(&f.ret) && f.is_gen {
-                return Err(cerr_at!(f.line, f.name_span(), GenReturnsFn));
+                return Err(cerr_at!(f.line, f.name_span(self.spellings), GenReturnsFn));
             }
             self.ensure_type_exists(&f.ret, f.line)?;
             crate::core::check::clauses(f, self, self.orders)
@@ -4467,9 +4477,10 @@ impl<'a> Checker<'a> {
                 self.expr(cond, scope, None, Some(ret))?;
                 if let Some(e) = invariant {
                     let names = self.invariant_names(e, body, scope, *line)?;
-                    let inv =
-                        crate::core::check::Invariant::of(e, *line, 0, &names, self, self.orders)
-                            .map_err(|rule| cerr!(*line; rule))?;
+                    use crate::core::check::Invariant;
+                    let proof = self.frame.borrow().proof;
+                    let inv = Invariant::of(e, *line, 0, &names, proof, self, self.orders)
+                        .map_err(|rule| cerr!(*line; rule))?;
                     self.predicates(&inv.opaque, *line)?;
                 }
                 self.block(body, ret, scope);
@@ -4850,7 +4861,7 @@ impl<'a> Checker<'a> {
             // Ownership is movecheck's question.
             Expr::Consume { place, .. } => self.expr(place, scope, expected, fn_ret),
             // A frame in a result clause is `core::check`'s; a body holds none.
-            Expr::Forall { line, .. } => Err(cerr!(*line, ForallForm)),
+            Expr::Forall { line, .. } | Expr::Bounded { line, .. } => Err(cerr!(*line, ForallForm)),
             // An integer literal takes the expected sized type or type with a
             // `FromNat` impl, else `Int`. The lexer wraps literals above
             // i64::MAX into the i64 bit pattern, so a negative `n` here is one,
@@ -5087,10 +5098,10 @@ impl<'a> Checker<'a> {
                 };
                 let t = self
                     .call(name, at, args, type_args, *line, scope, expected, fn_ret)
-                    .map_err(|d| spelled_at(d, *line, id.col(), name))?;
+                    .map_err(|d| spelled_at(d, *line, id.col(), name, self.spellings))?;
                 if *mark == Mark::Fork {
                     self.forkable(name, form, &t, *line, scope)
-                        .map_err(|d| spelled_at(d, *line, id.col(), name))?;
+                        .map_err(|d| spelled_at(d, *line, id.col(), name, self.spellings))?;
                 }
                 let t = match mark {
                     Mark::Fork => Type::task(t),
@@ -8675,6 +8686,20 @@ pub fn pred_summary(expr: &Expr) -> String {
         Expr::Bool(b, _) => b.to_string(),
         Expr::Str(s, _) => format!("{s:?}"),
         Expr::Forall { var, ty, body, .. } => format!("forall {var}: {ty}, {}", pred_summary(body)),
+        Expr::Bounded {
+            any,
+            var,
+            lo,
+            hi,
+            body,
+            ..
+        } => format!(
+            "{}({var} in {}..{}, {})",
+            if *any { "any" } else { "all" },
+            pred_summary(lo),
+            pred_summary(hi),
+            pred_summary(body)
+        ),
         Expr::Var { name, .. } => name.clone(),
         Expr::Unary { op, expr, .. } => {
             let s = pred_summary(expr);

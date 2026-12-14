@@ -1,0 +1,13 @@
+/// A proved module whose result clause multiplies values and a call breaks:
+/// refused with the call.
+export fn sumOdd(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == n * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n where 0 <= i && i <= n && s == i * i && decreases(n - i) {
+        s = s + 2 * i + 1
+        i = i + 1
+    }
+    return s + i
+} proof {
+    case loop.keeps => ring
+}

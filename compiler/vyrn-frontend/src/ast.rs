@@ -698,6 +698,8 @@ pub enum Tactic {
     Ring,
     Rfl,
     Omega,
+    /// Closes a body's goal from its premises and their products.
+    Bounds,
     Decide,
     Induction(String, Vec<TacticArm>),
     /// Splits on a hypothesis by its name, or on a proposition.
@@ -1441,6 +1443,17 @@ pub struct Function {
     /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
+    /// The cases of the `proof` block after the body; empty without one.
+    pub proof: Vec<ProofCase>,
+}
+
+/// `case name => tactics` of a function's `proof` block: the tactics that
+/// close the obligation `vcgen` names `name` (`loop.keeps`, `result`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProofCase {
+    pub name: String,
+    pub tactics: Vec<Tactic>,
+    pub line: usize,
 }
 
 /// A function's body as the load holds it.
@@ -1564,13 +1577,15 @@ impl Function {
             caller_line: false,
             is_intrinsic: false,
             effects: Vec::new(),
+            proof: Vec::new(),
         }
     }
 
-    /// Returns the name's column span, or `(0, 0)` (the whole line) for a
-    /// synthesized function.
-    pub fn name_span(&self) -> (usize, usize) {
-        let name = owner_of(&self.name).map_or(self.name.as_str(), |(_, f)| f);
+    /// Returns the column span of the name the source wrote, or `(0, 0)` (the
+    /// whole line) for a synthesized function.
+    pub fn name_span(&self, sp: &Spellings) -> (usize, usize) {
+        let written = sp.written(&self.name);
+        let name = owner_of(written).map_or(written, |(_, f)| f);
         match self.col {
             0 => (0, 0),
             c => (c, c + name.chars().count()),
@@ -3091,6 +3106,18 @@ pub enum Expr {
         line: usize,
         id: Id,
     },
+    /// `all(var in lo..hi, body)`, or `any(..)` where `any`, in a clause
+    /// only: `body` holds for each `Int64` `var` with `lo <= var < hi`, or
+    /// for one.
+    Bounded {
+        any: bool,
+        var: String,
+        lo: Box<Expr>,
+        hi: Box<Expr>,
+        body: Box<Expr>,
+        line: usize,
+        id: Id,
+    },
     /// `consume place`: moves the value out; the place is dead from here.
     /// `movecheck` refuses a `place` that is not a `Var` or a
     /// `Field` chain. Backends lower it as its operand, without a copy.
@@ -3203,6 +3230,7 @@ macro_rules! slot {
             | Expr::MapLit { id, .. }
             | Expr::Lambda { id, .. }
             | Expr::Forall { id, .. }
+            | Expr::Bounded { id, .. }
             | Expr::Consume { id, .. } => $($ref_)+ *id,
         }
     };
@@ -3718,6 +3746,11 @@ impl Numbering {
             }
             Expr::Consume { place, .. } => self.expr(place),
             Expr::Forall { body, .. } => self.expr(body),
+            Expr::Bounded { lo, hi, body, .. } => {
+                self.expr(lo);
+                self.expr(hi);
+                self.expr(body);
+            }
             Expr::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
@@ -3823,6 +3856,7 @@ impl Expr {
             | Expr::MapLit { line, .. }
             | Expr::Consume { line, .. }
             | Expr::Forall { line, .. }
+            | Expr::Bounded { line, .. }
             | Expr::Lambda { line, .. } => *line,
         }
     }
@@ -4133,6 +4167,17 @@ macro_rules! body_scope_descent {
                 }
                 // The bound name shadows a declaration as a lambda's does.
                 Expr::Forall { var, body, .. } => {
+                    let mut inner = locals.clone();
+                    if V::SCOPED && v.shadows(var) {
+                        inner.insert(var.clone());
+                    }
+                    $ex(body, &inner, v);
+                }
+                Expr::Bounded {
+                    var, lo, hi, body, ..
+                } => {
+                    $ex(lo, locals, v);
+                    $ex(hi, locals, v);
                     let mut inner = locals.clone();
                     if V::SCOPED && v.shadows(var) {
                         inner.insert(var.clone());
