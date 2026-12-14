@@ -1031,6 +1031,20 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r316_a_quantifier_is_only_a_clause_conjunct.vyrn",
+            "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
+            "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
+             a loop invariant or a result clause, and `P` is a conjunction of comparisons of \
+             `Int64` sums",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
+            "a measure the proof cannot show falls on each turn is refused, with its goal",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, mid + 9223372036854775808 >= 0, -mid + 9223372036854775807 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, the value of line 9 + 9223372036854775808 >= 0, -the value of line 9 + 9223372036854775807 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
             "decide closes only a proposition the kernel evaluates to true",
             "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",
