@@ -3,9 +3,9 @@
 # clang against the wasmtime CLI), the exit-residue ratchet, the ownership
 # shape sweep, the codegen tests that need wasmtime, universal pages and the
 # native bench harness. Run from the repository root with one part: "route"
-# runs the route harness and the residue ratchet, "sweep" the rest, so CI
-# runs the two halves at once. Each tool resolves through vyrn.lock; clang is
-# discovered, and installed where it is missing.
+# runs the route harness, the residue ratchet and the bench harness, "sweep"
+# the rest, so CI runs the two halves at once. Each tool resolves through
+# vyrn.lock; clang is discovered, and installed where it is missing.
 # On failure it keeps fnvalarg's route build, its stderr and any refused
 # module in $RUNNER_TEMP/i444, or /tmp/i444 (#444: fnvalarg flakes on Linux).
 set -eu
@@ -21,8 +21,10 @@ if [ $status -ne 0 ]; then
 fi' EXIT
 command -v clang > /dev/null || { sudo apt-get update -qq && sudo apt-get install -yqq clang; }
 cd compiler
-cargo build --quiet -p vyrn-cli
-vyrn=target/debug/vyrn
+# Release throughout: each part then builds the compiler once. The debug
+# profile's checks reach a gate in the workspace suite.
+cargo build --quiet --release -p vyrn-cli
+vyrn=target/release/vyrn
 # Fetches only what vyrn.lock pins for this platform and verifies each byte.
 $vyrn update --locked
 case $part in
@@ -31,11 +33,6 @@ route)
   # Every corpus program under the accounting allocator, on both engines,
   # against tests/pins/residue-baseline.tsv.
   cargo test --quiet --release -p vyrn-cli --test residue -- --ignored --nocapture
-  ;;
-sweep)
-  cargo test --quiet --release -p vyrn-cli --test shapesweep -- --ignored --nocapture
-  cargo test --quiet -p vyrn-codegen -- --ignored --nocapture
-  cargo test --quiet -p vyrn-cli --test universal_pages -- --ignored
   # The bench harness builds in scratch projects, which pin nothing.
   VYRN_WASM2C=$($vyrn deps | awk '$1 == "wasm2c" { print $2 }')
   VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')
@@ -46,6 +43,11 @@ sweep)
   export VYRN_WASM2C VYRN_SIMDE
   # Names a root program picks can collide with what the harness injects;
   # these tests pick them on purpose.
-  cargo test --quiet -p vyrn-cli --test benching -- --ignored
+  cargo test --quiet --release -p vyrn-cli --test benching -- --ignored
+  ;;
+sweep)
+  cargo test --quiet --release -p vyrn-cli --test shapesweep -- --ignored --nocapture
+  cargo test --quiet --release -p vyrn-codegen -- --ignored --nocapture
+  cargo test --quiet --release -p vyrn-cli --test universal_pages -- --ignored
   ;;
 esac

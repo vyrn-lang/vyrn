@@ -586,6 +586,8 @@ jobs:
     # compiler decides. Two parts at once: on PR run 49181054539 the one job
     # took 12.6 min, 5 of them building, then route 112 s, residue 75 s,
     # shapesweep 178 s, codegen and pages 22 s, and benching 63 s, in series.
+    # Both parts build in release alone: on run 49196730968 the sweep part
+    # spent 2.3 min on a debug build for codegen, pages and benching.
     if: *not-push
     runs-on: ubuntu-latest
     strategy:
