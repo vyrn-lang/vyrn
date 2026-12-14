@@ -141,7 +141,11 @@ fn std_logic_rechecks() {
 const IMAGES: [(&str, &str, Option<&[&str]>); 3] = [
     ("cert.ndjson", "cert.image", Some(&["Vyrn.check_sound"])),
     ("prove.ndjson", "prove.image", None),
-    ("toy.ndjson", "toy.image", None),
+    (
+        "toy.ndjson",
+        "toy.image",
+        Some(&["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"]),
+    ),
 ];
 
 /// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
