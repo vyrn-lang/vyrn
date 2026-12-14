@@ -3165,22 +3165,86 @@ theorem weak_bytes {V : Type} (g : V -> List Nat) : Weak (keyBytes g) where
     . exact .inl x
     . exact .inr (List.lt_of_le_of_lt (List.not_lt.mp x) h)
 
-/-- A pop: `t` is `none` and both are empty, or `t` holds the last of `a`
-and `b` is the rest. -/
+/-- A pop: `t` is `none` and `b` is empty, or `t` holds the last of `a` and
+`b` is the rest. -/
 def Pop {V : Type} (a b : List V) : Option V -> Prop
-  | none => a = [] /\ b = []
+  | none => b = []
   | some y => a = snoc b y
+
+/-- std/option's `prefix(xs, n)`: the first `n` elements of `xs`, none where
+`n < 0`. -/
+def pre {V : Type} (xs : List V) (n : Int) : List V := xs.take n.toNat
+
+/-- std/option's `suffix(xs, n)`: `xs` without its first `n` elements. -/
+def suf {V : Type} (xs : List V) (n : Int) : List V := xs.drop n.toNat
+
+/-- std/option's `update(xs, i, v)`: `xs` with element `i` replaced by `v`;
+an `i` out of range replaces nothing. -/
+def upd {V : Type} (xs : List V) (i : Int) (v : V) : List V :=
+  if i < 0 then xs else xs.set i.toNat v
+
+/-- std/option's `payload(o)`: the value `Some` holds, or `d`. -/
+def payload {V : Type} (d : V) (o : Option V) : V := o.getD d
+
+/-- What a result clause of an extension states (`Flow::Extend`):
+`value.length == xs.length + 1`, `prefix(value, xs.length) == xs` and
+`value[xs.length] == v`. -/
+def Extends {V : Type} (d : V) (t xs : List V) (v : V) : Prop :=
+  t.length = xs.length + 1 /\ pre t xs.length = xs /\ get d t xs.length = v
+
+/-- What the clauses of a truncation state (`Flow::Truncate`): under
+`isSome(value)`, `xs.length == old(xs.length) - 1`,
+`xs == prefix(old(xs), xs.length)` and
+`payload(value) == old(xs)[xs.length]`; under `isNone(value)`,
+`xs.length == 0`. -/
+def Truncates {V : Type} (d : V) (old xs : List V) (o : Option V) : Prop :=
+  (o.isSome = true -> (xs.length : Int) = old.length - 1 /\ xs = pre old xs.length /\
+      payload d o = get d old xs.length) /\
+    (o.isNone = true -> xs.length = 0)
+
+theorem one_drop {V : Type} (t : List V) (n : Nat) (h : t.length = n + 1) :
+    t.drop n = [t[n]'(by omega)] := by
+  apply List.ext_getElem
+  . simp; omega
+  . intro i h1 h2
+    simp at h2; subst h2; simp
+
+/-- An extension's clause makes its result a push. -/
+theorem extends_snoc {V : Type} (d : V) (t xs : List V) (v : V) (h : Extends d t xs v) :
+    t = snoc xs v := by
+  obtain ⟨hl, hp, hv⟩ := h
+  have hp' : t.take xs.length = xs := hp
+  have hv' : t[xs.length]'(by omega) = v := by
+    have z : ¬ ((xs.length : Int) < 0) := by omega
+    simp [get, List.getD_eq_getElem?_getD, hl, z] at hv; exact hv
+  rw [<- List.take_append_drop xs.length t, hp', one_drop t xs.length hl, hv']; rfl
+
+/-- A truncation's clauses make it a pop. -/
+theorem truncates_pop {V : Type} (d : V) (old xs : List V) (o : Option V)
+    (h : Truncates d old xs o) : Pop old xs o := by
+  cases o with
+  | none => simp only [Pop]; exact List.eq_nil_of_length_eq_zero (h.2 rfl)
+  | some y =>
+    obtain ⟨hl, hp, hv⟩ := h.1 rfl
+    simp only [Pop]
+    have hl' : old.length = xs.length + 1 := by omega
+    have hp' : old.take xs.length = xs := hp.symm
+    have hv' : old[xs.length]'(by omega) = y := by
+      have z : ¬ ((xs.length : Int) < 0) := by omega
+      simp [get, List.getD_eq_getElem?_getD, hl', z, payload] at hv; simp [hv]
+    conv => lhs; rw [<- List.take_append_drop xs.length old]
+    rw [hp', one_drop old xs.length hl', hv']; rfl
 
 theorem pop_sorted {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
     (hp : Pop a b t) (h : Sorted r d a) : Sorted r d b := by
   cases t with
-  | none => exact sorted_small r d b (by simp [Pop] at hp; simp [small, hp.2])
+  | none => exact sorted_small r d b (by simp [Pop] at hp; simp [small, hp])
   | some y => simp only [Pop] at hp; subst hp; exact sorted_prefix r d b y h
 
 theorem pop_strict {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
     (hp : Pop a b t) (h : Strict r d a) : Strict r d b := by
   cases t with
-  | none => exact strict_small r d b (by simp [Pop] at hp; simp [small, hp.2])
+  | none => exact strict_small r d b (by simp [Pop] at hp; simp [small, hp])
   | some y => simp only [Pop] at hp; subst hp; exact strict_prefix r d b y h
 
 /-- The new last of a sorted pop is not after the element it took. -/
@@ -3202,7 +3266,7 @@ theorem pop_last {V : Type} (d : V) (a b : List V) (t : Option V) (P : V -> Prop
 
 theorem pop_none {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) :
     t = none -> b = [] := by
-  intro e; subst e; exact hp.2
+  intro e; subst e; exact hp
 
 theorem pop_of_nil {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h : a = []) :
     t = none := by
@@ -3213,7 +3277,7 @@ theorem pop_of_nil {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h 
 theorem pop_small {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h : small a) :
     b = [] := by
   cases t with
-  | none => exact hp.2
+  | none => exact hp
   | some y =>
     simp only [Pop] at hp; subst hp; simp [small, snoc] at h; exact h
 
