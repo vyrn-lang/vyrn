@@ -341,7 +341,7 @@ one owner is not enough:
 | A region value that escapes the region | ``cannot store a heap value into `kept`, which outlives the enclosing `region` `` |
 | A take of module state | `` module state `names` may not be passed to a `consume` parameter `` |
 
-Each sentence is followed by `fix:` lines. `compiler/vyrn-cli/tests/refusals.rs`
+Each sentence is followed by `fix:` lines. `compiler/vyrn-cli/tests/all/refusals.rs`
 holds one minimal program per refusal and pins its whole sentence.
 
 Module state is not released at exit; it lives until the process ends.
@@ -532,7 +532,7 @@ which `memory.grow` runs is the plain build's.
 The audit is a test instrument, not a language rule. `tests/residue.rs` runs
 every corpus program under it on both engines against a baseline of `clean`,
 `leak N` and `other` rows. A double free fails whatever the baseline says; a
-`clean` row that leaks fails; a `leak N` row may only shrink. `tests/memory.rs`
+`clean` row that leaks fails; a `leak N` row may only shrink. `tests/all/memory.rs`
 runs selected shapes under it, and `tests/shapesweep.rs` generates the shapes of
 stores, reads and removals and runs each accepted one under it on both engines.
 The audit stays until the kernel has a second oracle that catches what the

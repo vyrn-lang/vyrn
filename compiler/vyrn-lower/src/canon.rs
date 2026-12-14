@@ -1,6 +1,6 @@
 //! Relation identity: the canonical form of a loop-free, state-free body, so
 //! that two relations a fact names are one relation when their forms agree.
-//! The census `vyrn-cli/tests/canon.rs` reads it; nothing in the compiler does.
+//! The census `vyrn-cli/tests/all/canon.rs` reads it; nothing in the compiler does.
 //!
 //! [`Table::relation`] turns a predicate, a key lambda or a loop-free function
 //! into a tree over its parameters by position: each name becomes the tree of

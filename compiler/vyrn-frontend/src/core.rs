@@ -1765,7 +1765,7 @@ impl Body {
 
 /// The core's statements folded into side tables keyed by AST node, as the
 /// plan keys them, so an emitter walking the AST can look them up. Built once
-/// per compile; `compiler/vyrn-cli/tests/coretables.rs` counts every row over
+/// per compile; `compiler/vyrn-cli/tests/all/coretables.rs` counts every row over
 /// the corpus.
 #[derive(Default, Clone, Debug)]
 pub struct Facts {

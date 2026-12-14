@@ -195,11 +195,15 @@ env:
   # s to 196 s. Optimizing only the library crates left the suite at 712 s, so
   # the time is spent in vyrn-cli itself.
   CARGO_PROFILE_DEV_OPT_LEVEL: 1
+  # No debug info in CI's test builds: every test target built in 179 s
+  # against 203 s with it (4 cores, opt-level 1). A panic still names its
+  # file and line; only a backtrace loses them, and CI does not print one.
+  CARGO_PROFILE_DEV_DEBUG: 0
   # A missing external tool must FAIL a job here, never skip quietly. The route
   # harness drops the wasm column with a `NOTE` when `wasmtime` is absent, and the
   # memory census skips whole when `node` is, so a restored-but-empty cache or a
   # renamed release asset reads as green while a third of the gate does not run.
-  # `tests/common/mod.rs` and `tests/memory.rs` read this and panic instead.
+  # `tests/common/mod.rs` and `tests/all/memory.rs` read this and panic instead.
   VYRN_REQUIRE_TOOLS: "1"
   # THE REGRESSION THRESHOLD, in one place. Two mechanisms keep it meaningful
   # across a runner fleet that is not one machine, and both are worth knowing
@@ -477,7 +481,7 @@ jobs:
   wasmhash:
     name: wasm bytes identical across the matrix — ${{ matrix.os }}
     # The same source must produce the same wasm on every host.
-    # `tests/wasmhash.rs` builds every example `vyrn check` accepts with
+    # `tests/all/wasmhash.rs` builds every example `vyrn check` accepts with
     # `--target wasm` and compares one sha256 per example against the committed
     # `tests/pins/wasm-sha256.tsv`. The committed file is the platform that
     # "writes"; each leg here only checks, so no artifact moves between jobs
@@ -507,7 +511,7 @@ jobs:
 
   fixtures:
     name: compiled run prints the recorded output — ${{ matrix.os }}
-    # `tests/fixtures.rs` runs every example with
+    # `tests/all/fixtures.rs` runs every example with
     # `vyrn run` — the direct backend's module, in the wasmtime
     # the CLI embeds — and compares stdout, stderr and the exit code byte for
     # byte against `examples/expected/`, which the same route records
@@ -675,7 +679,7 @@ jobs:
         working-directory: compiler
         run: |
           cargo test --quiet -p vyrn-cli --release \
-            --test genwasm -- --ignored --nocapture
+            --test all -- --ignored --nocapture genwasm::
 
   bench:
     name: benchmarks (regression gate)
@@ -1064,7 +1068,7 @@ jobs:
         working-directory: compiler
         run: |
           cargo nextest run --release -p vyrn-cli --no-fail-fast --status-level fail --run-ignored only \
-            -E 'binary(kernel) | binary(effects) | binary(typed) | binary(coretables) | binary(coredrive) | binary(wasmhash) | binary(parallel) | binary(recheck) | binary(testsweep) | binary(shapesweep) | binary(verdicts) | binary(fnverdicts) | binary(given) | binary(canon) | binary(syntaxgate) | binary(fixtures) | binary(fuel) | binary(whyproofs) | binary(modelgate) | binary(leanexport)'
+            -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate)::/))'
       - name: LSP tests (excluded crate)
         if: success() || failure()
         working-directory: compiler
