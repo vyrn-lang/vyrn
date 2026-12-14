@@ -4,7 +4,7 @@ serve, dev	707	6
 bench	500	11
 dev	408	15
 build	355	20
-(dispatch)	347	4
+(dispatch)	348	4
 doc	299	9
 routes	226	1
 run	208	2
@@ -19,8 +19,8 @@ test	76	0
 vendor	64	6
 add	62	3
 new	54	5
+emit-wat, emit-lean, emit-lowered	48	3
 emit-gen	33	3
 laws	33	2
-emit-wat, emit-lowered	23	0
 serve	15	2
 check	11	0

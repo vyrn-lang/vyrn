@@ -599,14 +599,18 @@ emitted check requires. A clause `Product` becomes its facts alone: no
 check runs it, so it is a fact of mathematical integers. `model::Logic` holds the logic kernel with an export
 of std/logic loaded and evaluates terms in it.
 
-`facts::Cert::verify` asks the logic kernel whether a `Cert::Sum` closes its
-goal: it reflects the uses and the goal, each term numbered by its order, and
-evaluates `Vyrn.Cert.check`, which `Vyrn.check_sound` proves sound. The
-kernel loads `cert.image` on a process's first question, under one lock
-with the answers, so a process that asks none pays nothing. The premises
-of a certificate, `Cert::Dead` and the division step of
-`Cert::Scaled` stay in Rust: `State::norm` rewrites the divided goal, and
-std/logic does not model the state.
+`facts::Cert::verify` has the logic kernel check a proof that a certificate
+closes its goal: it reflects a `Cert::Sum` and each `Cert::Scaled` around it
+as `Vyrn.Cert`, each term numbered by its order, and checks the term
+`Vyrn.check_sound c g rfl` against `Vyrn.Valid c.hyps g`; the `rfl` holds
+only where `Vyrn.Cert.check c g` evaluates to `true`. The kernel loads
+`cert.image`, which keeps `check_sound` as its statement alone, on a
+process's first question, under one lock with the answers, so a process
+that asks none pays nothing. A check row the walk removes is removed only
+on such a term for each of its goals; a literal divisor's goal is its
+magnitude less one. The premises of a certificate, `State::norm`'s
+rewrite of the goal, `Cert::Dead`, and a divisor's disequality stay in
+Rust: std/logic does not model the state.
 
 The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/all/modelgate.rs`)
 runs each toy-fragment function of the corpus on sampled arguments twice: its
