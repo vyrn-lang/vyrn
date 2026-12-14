@@ -1394,10 +1394,9 @@ fn prove_by<E>(
     let pre = precondition(body, slots)?;
     let post = model::post(body, slots).ok()?;
     let r = slots.r;
-    let t = typing(&ss, body, slots);
     // Most bodies close without the typing's facts, whose premises cost each
     // certificate's search; a body that does not tries again with them.
-    let attempt = |only: Option<&[usize]>| {
+    let attempt = |t: &Typing, only: Option<&[usize]>| {
         let mut cands: Vec<Vec<Poly>> = Vec::new();
         candidates(&ss, &pre, &mut Vec::new(), &mut cands);
         let ((goals, cs), ss) = loop {
@@ -1407,7 +1406,7 @@ fn prove_by<E>(
                 r,
                 tags: tags_of(&ss, &cands),
             };
-            let (goals, cs) = goals(&vc, &annotated, &pre, &post, &t, only)?;
+            let (goals, cs) = goals(&vc, &annotated, &pre, &post, t, only)?;
             let mut dropped = false;
             for g in goals.iter().flat_map(|g| g.leaves(r + 2)) {
                 if let Ob::Inv {
@@ -1436,12 +1435,18 @@ fn prove_by<E>(
         }
         Some(Ok((ss, cs, pfs)))
     };
-    let (ss, cs, pfs) = match attempt(Some(&[]))? {
-        Ok(found) => found,
-        Err(_) => match attempt(None)? {
-            Ok(found) => found,
-            Err(e) => return Some(Err(e)),
-        },
+    // A proof that reads no fact needs no typing, whose check the kernel
+    // would run for nothing: the empty typing holds of every state.
+    let none = Typing::default();
+    let (ss, cs, pfs, t) = match attempt(&none, Some(&[]))? {
+        Ok((ss, cs, pfs)) => (ss, cs, pfs, none),
+        Err(_) => {
+            let t = typing(&ss, body, slots);
+            match attempt(&t, None)? {
+                Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
+                Err(e) => return Some(Err(e)),
+            }
+        }
     };
     lg.scoped(|lg| {
         let p = model::term(lg, &ss);
@@ -2037,7 +2042,8 @@ pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
         let shown = (body.params.iter())
             .map(|p| slots.spell(p.index(), &body.names[p.index()].ty, &at))
             .collect();
-        let t = typing(&ss, body, &slots);
+        // The run refutes the triple from every state, which needs no typing.
+        let t = Typing::default();
         return confirm(&ss, &pre, slots.r, &t, &args).then_some(Refuted {
             args: shown,
             value,
