@@ -3303,5 +3303,91 @@ theorem pop_last_eq {V : Type} (d : V) (a b : List V) (t : Option V) (y : V) (hp
     (e : t = some y) : last d a = y := by
   subst e; simp only [Pop] at hp; subst hp; exact last_snoc d b y
 
+/-! A `Map<K, V>` as the logic reads it: its entries in insertion order.
+`has`, `set` and `remove` are `m.has(k)`, `m[k] = v` and `m.remove(k)`;
+the frame theorems are the clauses std/builtins and std/map state of them. -/
+namespace Map
+
+/-- A `Map<K, V>`: its entries in insertion order, each key once. -/
+def get {K V : Type} [DecidableEq K] : List (K × V) -> K -> Option V
+  | [], _ => none
+  | (j, v) :: t, k => if j = k then some v else get t k
+
+/-- `m.has(k)`. -/
+def has {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) : Bool := (get m k).isSome
+
+/-- `m[k] = v`: updates the entry of `k` in place, or appends one. -/
+def set {K V : Type} [DecidableEq K] : List (K × V) -> K -> V -> List (K × V)
+  | [], k, v => [(k, v)]
+  | (j, w) :: t, k, v => if j = k then (j, v) :: t else (j, w) :: set t k v
+
+/-- `m.remove(k)`. -/
+def remove {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) : List (K × V) :=
+  m.filter (fun e => !decide (e.1 = k))
+
+/-- `sameKeys(a, b)`: `a` holds exactly the keys `b` holds. -/
+def SameKeys {K V : Type} [DecidableEq K] (a b : List (K × V)) : Prop :=
+  forall k, has a k = has b k
+
+theorem get_set {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K) (v : V) :
+    get (set m k v) j = if k = j then some v else get m j := by
+  induction m with
+  | nil => simp [set, get]
+  | cons e t ih =>
+    obtain ⟨i, w⟩ := e
+    by_cases h : i = k
+    . subst h; by_cases h2 : i = j <;> simp [set, get, h2]
+    . simp only [set, h, ite_false, get]
+      by_cases h3 : i = j
+      . subst h3; simp [Ne.symm h]
+      . simp [h3, ih]
+
+/-- `atSet`'s clause: the map holds `k` ... -/
+theorem has_set_self {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) (v : V) :
+    has (set m k v) k = true := by simp [has, get_set]
+
+/-- ... and every other key exactly where it held it before. -/
+theorem has_set_other {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K) (v : V)
+    (h : j ≠ k) : has (set m k v) j = has m j := by
+  simp [has, get_set, Ne.symm h]
+
+theorem get_remove {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K) :
+    get (remove m k) j = if k = j then none else get m j := by
+  induction m with
+  | nil => simp [remove, get]
+  | cons e t ih =>
+    obtain ⟨i, w⟩ := e
+    simp only [remove] at ih
+    by_cases h : i = k
+    . subst h; simp [remove, List.filter, ih]
+      by_cases h2 : i = j <;> simp [get, h2]
+    . simp [remove, List.filter, h, get, ih]
+      by_cases h3 : i = j <;> by_cases h4 : k = j <;> simp_all
+
+theorem has_remove_self {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) :
+    has (remove m k) k = false := by simp [has, get_remove]
+
+theorem has_remove_other {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K)
+    (h : j ≠ k) : has (remove m k) j = has m j := by
+  simp [has, get_remove, Ne.symm h]
+
+/-- An update of a key the map holds keeps its keys. -/
+theorem same_keys_set {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) (v : V)
+    (h : has m k = true) : SameKeys (set m k v) m := by
+  intro j; by_cases e : j = k
+  . subst e; rw [has_set_self, h]
+  . exact has_set_other m k j v e
+
+/-- `m.get(k)` of a `Key<m>`: a key the map holds has a value. -/
+theorem get_of_has {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K)
+    (h : has m k = true) : exists v, get m k = some v := by
+  simp only [has, Option.isSome_iff_exists] at h; exact h
+
+/-- A key of `b` is a key of a map with `b`'s keys. -/
+theorem has_same_keys {K V : Type} [DecidableEq K] (a b : List (K × V)) (k : K)
+    (s : SameKeys a b) (h : has b k = true) : has a k = true := by rw [s k]; exact h
+
+end Map
+
 end Seq
 end Vyrn
