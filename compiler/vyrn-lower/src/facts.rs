@@ -11,8 +11,8 @@
 //! [`State::ge0`] answers with a [`Cert`]: the premises it used, each a fact of
 //! the state or a length axiom taken a whole number of times, whose sum the
 //! goal exceeds by a constant.
-//! [`Cert::verify`] checks that sum again in `i128`, sharing no code with the
-//! search.
+//! [`Cert::verify`] has the logic kernel check a proof term over that sum,
+//! `Vyrn.check_sound`, sharing no code with the search.
 //!
 //! A traced state ([`Tags`]) also names where each fact comes from, for
 //! `vyrn why --proofs` (`elide::proofs`). Every insert takes a [`Src`], so no
@@ -433,38 +433,34 @@ pub enum Cert {
 }
 
 impl Cert {
-    /// Whether the certificate proves `goal` in `st`: each use is a
-    /// premise of `st` taken at least once, and `goal - sum(k * use)` is a
-    /// constant `>= 0`, which the logic kernel decides as `Vyrn.Cert.check`
-    /// (`model`); `Vyrn.check_sound` proves that a sum it accepts holds.
+    /// Whether the certificate proves `goal` in `st`: a dead state, or each
+    /// use is a premise of `st` and the logic kernel accepts the term
+    /// `Vyrn.check_sound c goal rfl`, a proof that the premises give `goal`
+    /// ([`kernel_accepts`]).
     pub fn verify(&self, st: &State, goal: &Lin) -> bool {
-        match self {
-            Cert::Dead => st.dead,
-            Cert::Sum { uses, .. } => {
-                let Some(goal) = st.norm(goal) else {
-                    return false;
-                };
-                uses.iter().all(|(k, u)| *k >= 1 && st.premise(u)) && sum_checks(uses, &goal)
+        let mut divisors = Vec::new();
+        let mut c = self;
+        let uses = loop {
+            match c {
+                Cert::Dead => return st.dead,
+                Cert::Sum { uses, .. } => break uses,
+                Cert::Scaled { by, inner } => {
+                    divisors.push(*by);
+                    c = inner;
+                }
             }
-            Cert::Scaled { by, inner } => {
-                let Some(goal) = st.norm(goal) else {
-                    return false;
-                };
-                let terms: Option<Vec<(Term, i64)>> = (goal.terms.iter())
-                    .map(|&(t, k)| (*by > 1 && k % by == 0).then_some((t, k / by)))
-                    .collect();
-                terms.is_some_and(|terms| {
-                    let c = goal.c.div_euclid(*by);
-                    inner.verify(st, &Lin { terms, c })
-                })
-            }
-        }
+        };
+        let Some(goal) = st.norm(goal) else {
+            return false;
+        };
+        uses.iter().all(|(_, u)| st.premise(u)) && kernel_accepts(&divisors, uses, &goal)
     }
 }
 
-/// std/logic's certificate check, loaded from the image a test wrote from
-/// the checked export, and what it answered for each question. One lock holds both, so
-/// each distinct question is evaluated once whatever the threads' order.
+/// std/logic's certificate soundness theorem, loaded from the image a test
+/// wrote from the checked export, and what the kernel answered for each
+/// question. One lock holds both, so each distinct question is checked once
+/// whatever the threads' order.
 static CERT: std::sync::OnceLock<
     std::sync::Mutex<(crate::model::Logic, HashMap<Box<[i128]>, bool>)>,
 > = std::sync::OnceLock::new();
@@ -474,12 +470,14 @@ thread_local! {
     static ASK: RefCell<(Vec<Term>, Vec<i128>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// Whether `Vyrn.Cert.check (Cert.sum uses) goal` evaluates to `true`, each
-/// term numbered by its order. The kernel answers each question once, because
-/// an evaluation takes about 1 ms and the prover repeats questions. The key is
-/// the use count, then each use's factor, constant and coefficients, then the
-/// goal's constant and coefficients.
-fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
+/// Whether the logic kernel accepts `Vyrn.check_sound c goal rfl` as a
+/// proof of `Vyrn.Valid c.hyps goal`, for `c` the sum of `uses` inside a
+/// `Vyrn.Cert.scaled` for each of `divisors`, outermost first; each term is
+/// numbered by its order. The kernel answers each question once, because a
+/// check takes about 1 ms and the prover repeats questions. The key is the
+/// divisor count and the divisors, the use count, then each use's factor,
+/// constant and coefficients, then the goal's constant and coefficients.
+fn kernel_accepts(divisors: &[i64], uses: &[(i64, Lin)], goal: &Lin) -> bool {
     ASK.with_borrow_mut(|(slots, key)| {
         slots.clear();
         slots.extend(
@@ -491,6 +489,8 @@ fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
         slots.dedup();
         let width = slots.len();
         key.clear();
+        key.push(divisors.len() as i128);
+        key.extend(divisors.iter().map(|d| i128::from(*d)));
         key.push(uses.len() as i128);
         let dense = |key: &mut Vec<i128>, l: &Lin| {
             key.push(i128::from(l.c));
@@ -524,12 +524,13 @@ fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
             c: row[0],
             ts: row[1..].to_vec(),
         };
-        let mut rows = key[1..].chunks(width + 2);
+        let at = 2 + divisors.len();
+        let mut rows = key[at..].chunks(width + 2);
         let used: Vec<(i128, crate::model::Lin)> = (rows.by_ref().take(uses.len()))
             .map(|r| (r[0], lin(&r[1..])))
             .collect();
         let goal = lin(&key[key.len() - width - 1..]);
-        let holds = lg.scoped(|lg| {
+        let accepted = lg.scoped(|lg| {
             let int = lg.k("Int", 0);
             let lin = lg.k("Vyrn.Lin", 0);
             let pair = lg.app("Prod", 2, &[int, lin]);
@@ -540,13 +541,20 @@ fn sum_checks(uses: &[(i64, Lin)], goal: &Lin) -> bool {
                 })
                 .collect();
             let uses = lg.list(pair, &uses);
-            let cert = lg.app("Vyrn.Cert.sum", 0, &[uses]);
+            let mut cert = lg.app("Vyrn.Cert.sum", 0, &[uses]);
+            for d in divisors.iter().rev() {
+                let d = lg.int(i128::from(*d));
+                cert = lg.app("Vyrn.Cert.scaled", 0, &[d, cert]);
+            }
             let goal = lg.lin(&goal);
-            let check = lg.app("Vyrn.Cert.check", 0, &[cert, goal]);
-            lg.holds(check)
+            let hyps = lg.app("Vyrn.Cert.hyps", 0, &[cert]);
+            let claim = lg.app("Vyrn.Valid", 0, &[hyps, goal]);
+            let yes = lg.refl_true();
+            let proof = lg.app("Vyrn.check_sound", 0, &[cert, goal, yes]);
+            lg.check(claim, proof).is_ok()
         });
-        decided.insert(key[..].into(), holds);
-        holds
+        decided.insert(key[..].into(), accepted);
+        accepted
     })
 }
 

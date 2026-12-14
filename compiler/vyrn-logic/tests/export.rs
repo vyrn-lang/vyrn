@@ -70,8 +70,9 @@ fn init_rechecks() {
 }
 
 /// The std/logic exports and the declarations each closes over. `logic.ndjson`
-/// holds every theorem the compiler applies; `cert.ndjson` holds only what a
-/// certificate check evaluates, which the compiler loads at run time;
+/// holds every theorem the compiler applies; `cert.ndjson` holds only a
+/// certificate's soundness theorem and what its check evaluates, which the
+/// compiler loads at run time;
 /// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
 /// holds what `vyrn_lower::vcgen` applies to a body's model.
 const LOGIC: [(&str, &[&str]); 4] = [
@@ -86,7 +87,7 @@ const LOGIC: [(&str, &[&str]); 4] = [
             "Vyrn.Env.zero",
         ],
     ),
-    ("cert.ndjson", &["Vyrn.Cert.check"]),
+    ("cert.ndjson", &["Vyrn.check_sound"]),
     (
         "prove.ndjson",
         &[
@@ -138,7 +139,7 @@ fn std_logic_rechecks() {
 /// instead, and, for an image that keeps its theorems as statements alone,
 /// its roots: a check the compiler runs needs no proof's value.
 const IMAGES: [(&str, &str, Option<&[&str]>); 3] = [
-    ("cert.ndjson", "cert.image", Some(&["Vyrn.Cert.check"])),
+    ("cert.ndjson", "cert.image", Some(&["Vyrn.check_sound"])),
     ("prove.ndjson", "prove.image", None),
     ("toy.ndjson", "toy.image", None),
 ];
