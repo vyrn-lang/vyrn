@@ -557,12 +557,18 @@ jobs:
         run: sh scripts/ci/judgments.sh
 
   route:
-    name: native route, residue and shape sweep
+    name: native route — ${{ matrix.part }}
     # The route harness, the residue ratchet, the shape sweep and the tests
     # that need wasmtime, wasm2c and clang (scripts/ci/route.sh). x86 only:
     # the module targets wasm32, so a second host adds only what the C
-    # compiler decides.
+    # compiler decides. Two parts at once: on PR run 49181054539 the one job
+    # took 12.6 min, 5 of them building, then route 112 s, residue 75 s,
+    # shapesweep 178 s, codegen and pages 22 s, and benching 63 s, in series.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [route, sweep]
     env:
       VYRN_REQUIRE_TOOLS: "1"
     steps:
@@ -574,13 +580,13 @@ jobs:
         with:
           workspaces: compiler
       - name: Native route and what needs its tools
-        run: sh scripts/ci/route.sh
+        run: sh scripts/ci/route.sh ${{ matrix.part }}
       - name: Upload fnvalarg's route build (#444)
         if: failure()
         # actions/upload-artifact@v7.0.1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: fnvalarg-route
+          name: fnvalarg-route-${{ matrix.part }}
           path: ${{ runner.temp }}/i444
           if-no-files-found: ignore
 
