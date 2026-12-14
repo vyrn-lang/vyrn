@@ -2269,6 +2269,11 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 Arg::Bool(b)
             }
+            // A member's receiver as a value type's argument: `Key<self>`.
+            Tok::Vself => {
+                self.at += 1;
+                Arg::Type(Type::Named("self".into()))
+            }
             Tok::Ident(_) if self.at_word(Norm::MIN) || self.at_word(Norm::MAX) => {
                 Arg::Const(self.const_sum())
             }

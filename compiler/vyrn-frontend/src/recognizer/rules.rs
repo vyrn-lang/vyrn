@@ -2130,6 +2130,7 @@ impl Recognizer<'_> {
             })
             || me.eat(&Tok::True)
             || me.eat(&Tok::False)
+            || me.eat(&Tok::Vself)
             || me._type()?;
         Ok(hit)
     }

@@ -117,11 +117,13 @@ struct Roles {
 
 /// Whether `t` can end a type, so a tight `>`/`>>` after it can close a generic
 /// list: a name, a generic close, a const-generic size, a Unit-return function
-/// type's `)`, or a record type's `}`.
+/// type's `)`, or a record type's `}`. `self` ends `Key<self>`.
 fn is_type_end(t: Option<&Tok>) -> bool {
     matches!(
         t,
-        Some(Tok::Ident(_) | Tok::Gt | Tok::Shr | Tok::Int(_) | Tok::RParen | Tok::RBrace)
+        Some(
+            Tok::Ident(_) | Tok::Vself | Tok::Gt | Tok::Shr | Tok::Int(_) | Tok::RParen | Tok::RBrace
+        )
     )
 }
 
@@ -187,7 +189,7 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
                 let prev_ok = matches!(prev, Some(Tok::Ident(_)) | Some(Tok::Gt) | Some(Tok::Impl));
                 let next_ok = matches!(
                     next,
-                    Some(Tok::Ident(_)) | Some(Tok::Fn) | Some(Tok::LBrace)
+                    Some(Tok::Ident(_) | Tok::Vself | Tok::Fn | Tok::LBrace)
                 );
                 if tight_before && tight_after && prev_ok && next_ok {
                     roles[idx].generic_angle = true;

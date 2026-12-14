@@ -1,0 +1,29 @@
+// A member's value type may name its receiver: `Key<self>` is a key the
+// receiver holds. A branch on `has` proves it; a bare call is refused.
+import { print } from "std/io"
+
+type Key<m: Contains> = m.Key where m.has(value)
+
+type Shelf = { slots: Array<Int64> }
+
+impl Contains for Shelf {
+    type Key = Int64
+    fn has(self, k: Int64) -> Bool {
+        return k >= 0 && k < self.slots.length
+    }
+}
+
+impl Shelf {
+    fn slot(self, at: Key<self>) -> Int64 {
+        return self.slots[at]
+    }
+}
+
+fn main() -> Int64 {
+    let s = Shelf { slots: [4, 5] }
+    if s.has(1) {
+        print(s.slot(1))
+    }
+    print(s.slot(2))
+    return 0
+}
