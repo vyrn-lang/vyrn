@@ -505,6 +505,7 @@ inductive Ex where
   | len (a : Nat)
   | get (a : Nat) (i : Ex)
   | div (a : Ex) (d : Nat)
+  | fit (lo : Int) (m : Nat) (a : Ex)
 
 /-- `v / d` rounded toward zero, as Vyrn's `/` divides. -/
 def Ex.tdiv (v : Int) (d : Nat) : Int := if v < 0 then -((-v) / (d : Int)) else v / (d : Int)
@@ -526,6 +527,7 @@ def Ex.eval (rho : Env) : Ex -> Int64
   | .len a => Int64.wrap (rho.a a).length
   | .get a i => if (i.eval rho).val < 0 then Int64.wrap 0 else (rho.a a).getD (i.eval rho).val.toNat (Int64.wrap 0)
   | .div a d => Int64.wrap (Ex.tdiv (a.eval rho).val d)
+  | .fit lo m a => Int64.wrap (((a.eval rho).val - lo) % (m : Int) + lo)
 
 /-- A formula over the locals' values. `tru x a b` reads local `x` as a
 Boolean; `all k lo hi b` and `any k lo hi b` bind local `k` to each `Int64`
@@ -697,13 +699,21 @@ def Ex.poly : Ex -> Option Poly
   | .sub a b => do some ((<- a.poly).add ((<- b.poly).scale (-1)))
   | .neg a => do some ((<- a.poly).scale (-1))
   | .mul a b => do some ((<- a.poly).mul (<- b.poly))
+  | .fit _ _ a => a.poly
   | _ => none
 
 def range (l : Poly) : F :=
   .and (.atom (l.add (Poly.const 9223372036854775808)))
     (.atom ((l.scale (-1)).add (Poly.const 9223372036854775807)))
 
-/-- Every intermediate value of `e` stays in `Int64`, so no operation wraps. -/
+/-- `lo <= l < lo + m`: `l` within the window a width of `m` values from `lo`
+holds, so wrapping into it keeps `l`. -/
+def window (lo : Int) (m : Nat) (l : Poly) : F :=
+  .and (.atom (l.add (Poly.const (-lo))))
+    (.atom ((l.scale (-1)).add (Poly.const (lo + (m : Int) - 1))))
+
+/-- Every intermediate value of `e` stays in `Int64`, and each value `fit`
+wraps stays in its window, so no operation wraps. -/
 def Ex.fits : Ex -> F
   | .var _ => .tt
   | .lit v => range (Poly.const v)
@@ -713,6 +723,7 @@ def Ex.fits : Ex -> F
   | .mul a b => .and (.and a.fits b.fits) (match (Ex.mul a b).poly with | some l => range l | none => F.ff)
   | .len _ => .tt
   | .get _ i => i.fits
+  | .fit lo m a => .and a.fits (match a.poly with | some l => .and (range l) (window lo m l) | none => F.ff)
   | _ => F.ff
 
 /-- `q` with each `tru x` resolved by the comparison `0 <= t` (true) or `0 <= f`
@@ -1305,6 +1316,10 @@ theorem range_val {l : Poly} {rho : Env} (h : (range l).holds rho) :
     -9223372036854775808 <= l.eval rho.vals /\ l.eval rho.vals <= 9223372036854775807 := by
   simp only [range, F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_const] at h; omega
 
+theorem window_val {lo : Int} {m : Nat} {l : Poly} {rho : Env} (h : (window lo m l).holds rho) :
+    lo <= l.eval rho.vals /\ l.eval rho.vals < lo + (m : Int) := by
+  simp only [window, F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_const] at h; omega
+
 theorem Ex.poly_sound (rho : Env) : forall (e : Ex) (l : Poly), e.poly = some l -> e.fits.holds rho ->
     (e.eval rho).val = l.eval rho.vals
   | .var k, l, h, _ => by
@@ -1393,6 +1408,14 @@ theorem Ex.poly_sound (rho : Env) : forall (e : Ex) (l : Poly), e.poly = some l 
   | .or _ _, _, h, _ => by simp [Ex.poly] at h
   | .not _, _, h, _ => by simp [Ex.poly] at h
   | .div _ _, _, h, _ => by simp [Ex.poly] at h
+  | .fit lo m a, l, h, hf => by
+    simp only [Ex.poly] at h
+    simp only [Ex.fits, F.holds, h] at hf
+    have r := range_val hf.2.1
+    have w := window_val hf.2.2
+    simp only [Ex.eval, Ex.poly_sound rho a l h hf.1]
+    rw [Int.emod_eq_of_lt (by omega) (by omega), Int.sub_add_cancel]
+    exact Int64.wrap_val r.1 r.2
 
 theorem F.conj_holds (rho : Env) : forall (l : List Poly), (F.conj l).holds rho <-> ∀ a ∈ l, 0 <= a.eval rho.vals
   | [] => by simp [F.conj, F.holds]

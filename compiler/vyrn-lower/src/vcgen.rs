@@ -686,6 +686,7 @@ fn ex_poly(e: &Ex) -> Option<Poly> {
         Ex::Op("Vyrn.Ex.sub", a) => Some(at(0, a)?.plus(&at(1, a)?, -1)),
         Ex::Op("Vyrn.Ex.neg", a) => Some(at(0, a)?.scale(-1)),
         Ex::Op("Vyrn.Ex.mul", a) => at(0, a)?.mul(&at(1, a)?),
+        Ex::Fit(_, _, a) => ex_poly(a),
         _ => None,
     }
 }
@@ -701,9 +702,24 @@ fn range(l: &Poly) -> F {
     )
 }
 
+/// `window`: `l` within the `m` values from `lo`.
+fn window(lo: i128, m: u64, l: &Poly) -> F {
+    and(
+        F::Atom(l.clone().shift(-lo), Ob::Fits),
+        F::Atom(l.scale(-1).shift(lo + i128::from(m) - 1), Ob::Fits),
+    )
+}
+
 /// `Ex.fits`.
 fn fits(e: &Ex) -> F {
     match e {
+        Ex::Fit(lo, m, a) => and(
+            fits(a),
+            match ex_poly(a) {
+                Some(l) => and(range(&l), window(*lo, *m, &l)),
+                None => ff(Ob::Fits),
+            },
+        ),
         Ex::Var(_) | Ex::Len(_) => F::Tt,
         Ex::Lit(v) => range(&Poly::constant(*v)),
         Ex::Get(_, i) => fits(i),
@@ -1713,6 +1729,10 @@ fn eval(e: &Ex, env: &[i64]) -> i64 {
         Ex::Lit(v) => *v as i64,
         Ex::Len(_) | Ex::Get(..) => 0,
         Ex::Div(a, d) => eval(a, env) / *d as i64,
+        Ex::Fit(lo, m, a) => {
+            let m = i128::from(*m);
+            ((i128::from(eval(a, env)) - lo).rem_euclid(m) + lo) as i64
+        }
         Ex::Op(op, a) => match *op {
             "Vyrn.Ex.add" => at(0, a).wrapping_add(at(1, a)),
             "Vyrn.Ex.sub" => at(0, a).wrapping_sub(at(1, a)),

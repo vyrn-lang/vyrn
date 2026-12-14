@@ -587,10 +587,14 @@ recursing, and a call of a function from its own elaboration is refused.
 
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
-`Stmt.run` in std/logic. The fragment is every body whose names are `Int64`
-or `Bool` (a `Bool` is an `Int64` holding 0 or 1), with lets, stores,
+`Stmt.run` in std/logic. The fragment is every body whose names are integers
+an `Int64` holds or `Bool` (a `Bool` is an `Int64` holding 0 or 1), with lets, stores,
 integer and Boolean operators, `if`, loops, `break`, `continue`, `return`,
-traps and clause checks. A value and a clause atom read as `Poly`; `*` of
+traps and clause checks. An operation or a conversion whose result is
+narrower than `Int64` is `Vyrn.Ex.fit lo m e`: `e` wrapped into the `m`
+values from `lo`, its type's window, and its `fits` goal holds `e` in the
+window, so one constructor serves every width and signedness. `UInt64`
+stays outside: its values pass `Int64`'s. A value and a clause atom read as `Poly`; `*` of
 two locals is a monomial, so a body that multiplies has a model. A `PCert` scales premises
 and products of premises, and the residual must be a constant at least 0.
 A clause atom becomes the facts `0 <= p` that make

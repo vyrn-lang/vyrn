@@ -2,9 +2,11 @@
 //! std/logic (`vyrn-logic/logic/Logic.lean`), and the logic kernel that
 //! evaluates such terms.
 //!
-//! The toy fragment: every name of the body is an `Int64`, a `Bool`, an
-//! `Array<Int64>`, or a record whose fields are `Int64` and `Bool`; a `Bool`
-//! is an `Int64` holding 0 or 1. Its rows are lets and stores of a value or
+//! The toy fragment: every name of the body is an integer whose values an
+//! `Int64` holds, a `Bool`, an `Array<Int64>`, or a record whose fields are
+//! `Int64` and `Bool`; a `Bool` is an `Int64` holding 0 or 1. An integer
+//! narrower than `Int64` keeps its value in its slot, and an operation or a
+//! conversion that makes one wraps into its type's [`window`] (`Vyrn.Ex.fit`). Its rows are lets and stores of a value or
 //! of `+ - * == != < <= > >= && || ! -`, lets of an array's length or
 //! element, a store of an element, `push` and `pop`, lets, stores and reads
 //! of a record's fields, a record literal, `if`, loops, blocks, `break`,
@@ -88,7 +90,10 @@ enum Kind {
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let scalar = |t: &Type| matches!(t, Type::Int | Type::Bool);
-    let outside = "a name of a type other than Int64, Bool, Array<Int64>, a record and a sum";
+    let outside = "a name of a type other than an integer, Bool, Array<Int64>, a record and a sum";
+    if let Type::IntN { .. } = ty {
+        return window(ty).map(|_| Kind::Scalar);
+    }
     // A declaration reads as its base, each type parameter as the argument
     // at its position.
     let base = match ty {
@@ -166,6 +171,21 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     }
 }
 
+/// The window an integer type's values fill: its least value and how many
+/// there are; `None` for `Int64` and every other type, whose slot holds it
+/// as it is. `Err` for a type whose values the `Int64` slot cannot hold.
+fn window(ty: &Type) -> Result<Option<(i128, u64)>, Unfit> {
+    let Type::IntN { bits, signed } = *ty else {
+        return Ok(None);
+    };
+    let m = 1u64
+        .checked_shl(u32::from(bits))
+        .filter(|_| bits < 64)
+        .ok_or("an integer type whose values an Int64 slot cannot hold")?;
+    let lo = if signed { -i128::from(m / 2) } else { 0 };
+    Ok(Some((lo, m)))
+}
+
 /// Where the model keeps each name of a body in `Vyrn.Env`: a scalar or an
 /// array at the name's index in [`Body::names`]; past the names, a record's
 /// fields and a sum's tag and payloads one slot each, then the slot a
@@ -175,6 +195,8 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
 /// A returned sum's tag is the result itself.
 pub struct Slots {
     kinds: Vec<Kind>,
+    /// Each name's [`window`].
+    windows: Vec<Option<(i128, u64)>>,
     /// What the result holds: its parts precede [`Slots::r`].
     result: Kind,
     /// The slot a switch sets to whether its arm's tag is the scrutinee's.
@@ -193,6 +215,9 @@ impl Slots {
         let mut next = body.names.len();
         let kinds = (body.names.iter())
             .map(|n| kind_of(&n.ty, types, &mut next))
+            .collect::<Result<Vec<_>, _>>()?;
+        let windows = (body.names.iter())
+            .map(|n| window(&n.ty))
             .collect::<Result<Vec<_>, _>>()?;
         let test = next;
         next += 1;
@@ -222,6 +247,7 @@ impl Slots {
         };
         Ok(Slots {
             kinds,
+            windows,
             result,
             test,
             measures,
@@ -294,9 +320,20 @@ impl Slots {
         }
     }
 
+    /// The [`window`] of name `x`'s type.
+    fn window(&self, x: usize) -> Option<(i128, u64)> {
+        self.windows.get(x).copied().flatten()
+    }
+
     /// What every value of name `x` holds besides its type's rule: a sum's
-    /// tag names one of its variants.
+    /// tag names one of its variants, and an integer lies in its window.
     pub fn facts(&self, x: usize) -> Vec<Poly> {
+        if let Some((lo, m)) = self.window(x) {
+            return vec![
+                Poly::var(x, 1).shift(-lo),
+                Poly::var(x, -1).shift(lo + i128::from(m) - 1),
+            ];
+        }
         match self.sum(x) {
             Some((tag, vs)) => vec![
                 Poly::var(tag, 1),
@@ -543,7 +580,15 @@ const MAX: i128 = i64::MAX as i128;
 /// The facts that make atom `a` hold, as the emitted check decides it.
 /// `None` for an atom outside the toy fragment.
 pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
-    if !matches!(a.ty, Type::Int | Type::Bool) {
+    // A comparison of another width compares two lone values, each its
+    // integer, so its emitted check reads no sum.
+    let lone = a.l.alone().is_some() && a.r.alone().is_some();
+    let read = match &a.ty {
+        Type::Int | Type::Bool => true,
+        t @ Type::IntN { .. } => lone && window(t).is_ok(),
+        _ => false,
+    };
+    if !read {
         return None;
     }
     let (l, r) = (side_poly(&a.l, slots)?, side_poly(&a.r, slots)?);
@@ -764,6 +809,9 @@ pub enum Ex {
     /// `Vyrn.Ex.div`: the operand over a positive literal, rounded toward
     /// zero.
     Div(Box<Ex>, u64),
+    /// `Vyrn.Ex.fit`: the operand wrapped into the `m` values from `lo`, as
+    /// an operation of a type narrower than `Int64` wraps at its width.
+    Fit(i128, u64, Box<Ex>),
     Op(&'static str, Vec<Ex>),
 }
 
@@ -1110,7 +1158,25 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), Ex::Len(self.of(p)?))
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,
-            St::Let(n, rhs) => Stmt::Set(n.index(), ex(rhs, self.slots)?),
+            St::Let(n, rhs) => {
+                let e = ex(rhs, self.slots)?;
+                // An operation or a conversion wraps at its result's width.
+                let wraps = matches!(rhs, Rhs::Prim(Op::Conv(_), ..))
+                    || matches!(
+                        e,
+                        Ex::Op(
+                            "Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg",
+                            _
+                        )
+                    );
+                Stmt::Set(
+                    n.index(),
+                    match self.slots.window(n.index()) {
+                        Some((lo, m)) if wraps => Ex::Fit(lo, m, Box::new(e)),
+                        _ => e,
+                    },
+                )
+            }
             St::Store {
                 place: Place::Name(n),
                 value: Val::Name(m),
@@ -1246,6 +1312,8 @@ fn ex(rhs: &Rhs, slots: &Slots) -> Result<Ex, Unfit> {
     };
     let mut args = (args.iter().map(|v| val(v, slots))).collect::<Result<Vec<_>, _>>()?;
     let head = match (op, args.len()) {
+        // An integer's conversion is its value, wrapped by the let's width.
+        (Op::Conv(Type::Int | Type::IntN { .. }), 1) => return Ok(args.remove(0)),
         (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
         (Op::Un(UnOp::Not), 1) => "Vyrn.Ex.not",
         (Op::Bin(b), 2) => match b {
@@ -1365,6 +1433,10 @@ fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
         Ex::Div(a, d) => {
             let (a, d) = (ex_term(lg, a), lg.nat(*d));
             lg.app("Vyrn.Ex.div", 0, &[a, d])
+        }
+        Ex::Fit(lo, m, a) => {
+            let (lo, m, a) = (lg.int(*lo), lg.nat(*m), ex_term(lg, a));
+            lg.app("Vyrn.Ex.fit", 0, &[lo, m, a])
         }
         Ex::Op(head, args) => {
             let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();

@@ -10,3 +10,4 @@ law:core/maxbad	maxOf	xs: value.length >= 1	-> all(k in 0..xs.length, xs[k] <= v
 law:core/fillbad	fill	-> all(k in 0..xs.length, xs[k] == n)
 law:core/spanbad	width	s: 0 <= value.lo	s: value.lo <= value.hi	s: value.hi <= 1000	-> value == s.hi - s.lo
 law:core/optionbad	amount	-> value >= 0
+law:core/narrowbad	next	-> value >= 1

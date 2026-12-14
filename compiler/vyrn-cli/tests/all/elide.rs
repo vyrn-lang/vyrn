@@ -8349,6 +8349,21 @@ fn a_proved_module_refuses_a_product_clause_a_call_breaks() {
     assert!(err.ends_with(says), "{err}");
 }
 
+/// A byte's sum wraps at 8 bits in the model as in the wasm, so a result
+/// clause that holds only without the wrap is refuted at 255.
+#[test]
+fn a_proved_module_refutes_a_clause_a_narrow_sum_wraps_past() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/narrowbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "4:0: the result clause of `next`, `value >= 1`, is false: `next(255)` returns 0\n";
+    assert!(err.ends_with(says), "{err}");
+}
+
 /// An array read the model reaches is an index goal of the proof, so a read
 /// one past the end is refused with the goal.
 #[test]

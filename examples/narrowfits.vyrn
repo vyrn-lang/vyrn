@@ -1,0 +1,26 @@
+// Sized integers in the model: each operation wraps at its type's width, and
+// a proof shows it never does. `next` adds one to a byte below 255, and
+// `countTo` counts an Int32 up to its bound, each sum within 32 bits.
+import { print } from "std/io"
+
+fn next(n: UInt8 where value < 255) -> UInt8 where value >= 1 {
+    return n + 1
+} proof {
+    case fits => omega
+}
+
+fn countTo(n: Int32 where value >= 0) -> Int32 where value == n {
+    let mut c: Int32 = 0
+    while c < n where 0 <= c && c <= n {
+        c = c + 1
+    }
+    return c
+} proof {
+    case fits => omega
+}
+
+fn main() -> Int64 {
+    print(next(41).toString())
+    print(countTo(7).toString())
+    return 0
+}
