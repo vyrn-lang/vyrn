@@ -8,7 +8,7 @@
 /// are the compiler's.
 export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int64, idx: Int32 }
 
-import { Key } from "std/builtins"
+import { Key } from "std/keys"
 import { panic } from "std/assert"
 
 // The map builtins. The machine supplies each body; a module that imports

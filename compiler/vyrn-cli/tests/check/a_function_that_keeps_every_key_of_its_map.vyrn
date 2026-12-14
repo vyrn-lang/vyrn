@@ -2,7 +2,7 @@
 // of `m`: a store at a key `m` holds keeps them, so a caller still holds each
 // key it held before the call.
 import { print } from "std/io"
-import { Key } from "std/builtins"
+import { Key } from "std/keys"
 
 fn bump(m: modify Map<Int64, Int64>, k: Key<m>) -> Unit where forall j: Int64, m.has(j) == old(m).has(j) {
     m[k] = m.get(k) + 1

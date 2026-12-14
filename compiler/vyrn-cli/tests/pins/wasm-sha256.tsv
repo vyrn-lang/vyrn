@@ -1,5 +1,5 @@
 # sha256 of the wasm the direct backend emits, one row per example.
-# regenerate: VYRN_WASM_MANIFEST=write cargo test -p vyrn-cli --test wasmhash -- --ignored
+# regenerate: VYRN_WASM_MANIFEST=write cargo test -p vyrn-cli --test all -- --ignored wasmhash::
 aliascontext.vyrn	6543442060078047d6ad3c073a1c30ea413d43993df15492b14c24763bfa1062
 appendreserve.vyrn	1a1928ea9c715d8bde426d739a18fd7544a6a6bdcfc1603f70f569a6355c999b
 arenas.vyrn	eb9d4cbc804b4f97d231509a3a8065c74844b16b6302903006cd07b917713041
