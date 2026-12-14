@@ -32,6 +32,6 @@ VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')
 export VYRN_WASM2C VYRN_SIMDE
 # nextest runs every test binary at once; cargo test runs them in series.
 # Called by path, because a Windows path in PATH splits at its drive colon.
-# VYRN_SHARD, "hash:k/N", runs only shard k of N; unset runs every test.
+# VYRN_SHARD, "slice:k/N", runs only shard k of N; unset runs every test.
 "$dir/cargo-nextest" nextest run --no-fail-fast --status-level fail \
   --final-status-level slow ${VYRN_SHARD:+--partition "$VYRN_SHARD"}
