@@ -1,14 +1,22 @@
 #!/bin/sh
-# The ignored corpus judgments: kernel, core tables, effects, typed, the
-# test sweep, the parallel placer, the check verdicts, fn verdicts, given,
-# canon and the syntax gate, then the refusal-guard mutation run. Run from
-# the repository root.
+# The ignored corpus judgments named as arguments, then, if guardmut is one
+# of them, the refusal-guard mutation run. CI splits the suites over parallel
+# jobs, and its matrix names each job's suites. Run from the repository root.
 set -eu
+[ $# -gt 0 ] || { echo "usage: judgments.sh <suite>..." >&2; exit 2; }
 cd compiler
-for t in kernel coretables effects typed testsweep parallel verdicts fnverdicts given canon syntaxgate; do
-  echo "== $t =="
-  cargo test --quiet -p vyrn-cli --test "$t" -- --ignored --nocapture
+mut=
+for t in "$@"; do
+  case $t in
+  guardmut) mut=1 ;;
+  *)
+    echo "== $t =="
+    cargo test --quiet -p vyrn-cli --test "$t" -- --ignored --nocapture
+    ;;
+  esac
 done
 # Last: its feature build replaces the binary the suites above test.
-echo "== guardmut =="
-cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
+if [ -n "$mut" ]; then
+  echo "== guardmut =="
+  cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
+fi
