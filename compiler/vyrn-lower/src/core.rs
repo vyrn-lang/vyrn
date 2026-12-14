@@ -1603,9 +1603,9 @@ struct Builder<'a> {
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Bound>,
-    /// The instance's type and constructor parameters, by name, each with
-    /// the type or constructor it is: `T.unit()` calls that type's impl member.
-    statics: HashMap<String, Bound>,
+    /// The instance's solution, by parameter name: `T.unit()` calls the impl
+    /// member of the type or constructor it fixes `T` to.
+    statics: Option<&'a BTreeMap<String, Bound>>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1792,11 +1792,8 @@ impl<'a> Builder<'a> {
             _ => HashMap::new(),
         };
         let statics = match source {
-            Source::Instance(inst) => (inst.subst.iter())
-                .filter(|(_, a)| matches!(a, Bound::Type(_) | Bound::Ctor(_)))
-                .map(|(p, a)| (p.clone(), a.clone()))
-                .collect(),
-            _ => HashMap::new(),
+            Source::Instance(inst) => Some(&inst.subst),
+            _ => None,
         };
         Builder {
             program,
@@ -8476,7 +8473,9 @@ impl<'a> Builder<'a> {
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
     fn static_member(&self, f: &str, name: &str) -> Option<String> {
-        self.program.impls.static_member(self.statics.get(f)?, name)
+        self.program
+            .impls
+            .static_member(self.statics?.get(f)?, name)
     }
 
     /// Whether the program declares `f` as a non-generic function.

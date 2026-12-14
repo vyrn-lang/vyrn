@@ -192,7 +192,9 @@ pub fn body(
     let (events, mut holes) = recognizer::block(&tokens, Cx::plain(answers), &scope, &ctors)?;
     let mut b = Build::take(&mut tokens, &mut holes, &events, answers);
     b.scope(type_params);
-    Ok(b.block())
+    let block = b.block();
+    std::mem::take(&mut b.consts).release();
+    Ok(block)
 }
 
 fn parse_with(
@@ -793,6 +795,7 @@ fn build(
         b.item(&mut program, &mut bodies, imported, &run.skips);
         b.at += 1;
     }
+    std::mem::take(&mut b.consts).release();
     (program, bodies)
 }
 
@@ -838,7 +841,56 @@ struct Build<'a> {
     /// ([`Build::type_arg`]); `T.unit()` and `F.wrap(x)` call the static
     /// member of a type one's bound. A declaration pushes its binder's and
     /// truncates them as it closes.
-    consts: Vec<(String, bool)>,
+    consts: Params,
+}
+
+/// The parameters [`Build::consts`] holds: each name's span in one buffer, so
+/// a declaration's binder copies no name into a string of its own, and
+/// whether it names a type.
+#[derive(Default)]
+struct Params {
+    names: String,
+    spans: Vec<(std::ops::Range<usize>, bool)>,
+}
+
+thread_local! {
+    /// The buffers of the last [`Params`] a parse handed back, so the next
+    /// module's or body's parse reuses them.
+    static SPARE: std::cell::Cell<Params> = std::cell::Cell::new(Params::default());
+}
+
+impl Params {
+    /// Empty buffers, reused from the last parse on this thread.
+    fn lease() -> Params {
+        SPARE.with(|s| s.take())
+    }
+
+    /// Hands the buffers back for the next [`Params::lease`].
+    fn release(mut self) {
+        self.close((0, 0));
+        SPARE.with(|s| s.set(self));
+    }
+
+    /// Whether `name` is in scope, naming a type where `typed`.
+    fn has(&self, name: &str, typed: bool) -> bool {
+        (self.spans.iter()).any(|(r, t)| *t == typed && &self.names[r.clone()] == name)
+    }
+
+    fn push(&mut self, name: &str, typed: bool) {
+        let at = self.names.len();
+        self.names.push_str(name);
+        self.spans.push((at..self.names.len(), typed));
+    }
+
+    /// The mark [`Params::close`] truncates to.
+    fn mark(&self) -> (usize, usize) {
+        (self.names.len(), self.spans.len())
+    }
+
+    fn close(&mut self, (names, spans): (usize, usize)) {
+        self.names.truncate(names);
+        self.spans.truncate(spans);
+    }
 }
 
 /// What [`Build::peek`] returns where the next event holds no token.
@@ -876,7 +928,7 @@ impl<'a> Build<'a> {
             field_preds: None,
             member_anns: Vec::new(),
             extra_stmts: Vec::new(),
-            consts: Vec::new(),
+            consts: Params::lease(),
         }
     }
 
@@ -891,7 +943,7 @@ impl<'a> Build<'a> {
             field_preds: None,
             member_anns: Vec::new(),
             extra_stmts: Vec::new(),
-            consts: Vec::new(),
+            consts: Params::default(),
         }
     }
 
@@ -1392,7 +1444,7 @@ impl<'a> Build<'a> {
             };
             let clause = self.eat(&Tok::Where).then(|| self.expr());
             self.eat_semi();
-            self.consts.truncate(mark);
+            self.consts.close(mark);
             let mut sig = MethodSig {
                 name: mname,
                 doc,
@@ -1558,7 +1610,7 @@ impl<'a> Build<'a> {
             type_params,
             type_bounds,
         );
-        self.consts.truncate(mark);
+        self.consts.close(mark);
     }
 
     /// The rest of [`Build::impl_block`], after its binder.
@@ -1786,7 +1838,7 @@ impl<'a> Build<'a> {
             }
             false => self.skimmable_block((line, col), start, skips, bodies),
         };
-        self.consts.truncate(mark);
+        self.consts.close(mark);
         (
             Function {
                 exported: false,
@@ -1848,7 +1900,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let tactics = self.tactics(&Tok::RBrace);
         self.eat(&Tok::RBrace);
-        self.consts.truncate(mark);
+        self.consts.close(mark);
         Theorem {
             name,
             type_params,
@@ -2111,7 +2163,7 @@ impl<'a> Build<'a> {
         let preds = self.field_preds.take().unwrap_or_default();
         let predicate = self.eat(&Tok::Where).then(|| self.expr());
         self.eat_semi();
-        self.consts.truncate(mark);
+        self.consts.close(mark);
         TypeParts {
             line,
             name,
@@ -2243,9 +2295,9 @@ impl<'a> Build<'a> {
 
     /// Puts the const, type and constructor parameters of `type_params` in scope, and returns
     /// the mark a declaration truncates [`Build::consts`] to as it closes.
-    fn scope(&mut self, type_params: &[TypeParam]) -> usize {
+    fn scope(&mut self, type_params: &[TypeParam]) -> (usize, usize) {
         use crate::ast::Kind;
-        let mark = self.consts.len();
+        let mark = self.consts.mark();
         // A refined parameter's kind is `Type` until `ctor::refine_kinds` reads its
         // refinement, and it is a constant.
         let typed = |tp: &TypeParam| match tp.kind {
@@ -2255,8 +2307,9 @@ impl<'a> Build<'a> {
         };
         let consts = (type_params.iter())
             .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || typed(tp));
-        self.consts
-            .extend(consts.map(|tp| (tp.name.clone(), typed(tp))));
+        for tp in consts {
+            self.consts.push(&tp.name, typed(tp));
+        }
         mark
     }
 
@@ -2284,8 +2337,7 @@ impl<'a> Build<'a> {
                 Arg::Const(self.const_sum())
             }
             Tok::Ident(n)
-                if self.consts.iter().any(|(c, typed)| *c == **n && !typed)
-                    && matches!(self.event(), Event::Bound(_)) =>
+                if self.consts.has(n, false) && matches!(self.event(), Event::Bound(_)) =>
             {
                 Arg::Const(Norm::param(self.ident()))
             }
@@ -2451,7 +2503,7 @@ impl<'a> Build<'a> {
         let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
-        self.consts.truncate(mark);
+        self.consts.close(mark);
         Function {
             name,
             exported: false,
@@ -2543,7 +2595,7 @@ impl<'a> Build<'a> {
             }
         }
         self.eat_semi();
-        self.consts.truncate(mark);
+        self.consts.close(mark);
         Function {
             type_params,
             type_bounds,
@@ -3364,9 +3416,7 @@ impl<'a> Build<'a> {
                 // `T.unit()` calls the static member of a type or constructor parameter's
                 // bound.
                 let form = match args.first() {
-                    Some(Expr::Var { name: f, .. })
-                        if self.consts.iter().any(|(c, typed)| c == f && *typed) =>
-                    {
+                    Some(Expr::Var { name: f, .. }) if self.consts.has(f, true) => {
                         let Expr::Var { name: f, .. } = args.remove(0) else {
                             unreachable!("matched as a variable above")
                         };
@@ -3678,10 +3728,11 @@ impl<'a> Build<'a> {
             field_preds: None,
             member_anns: Vec::new(),
             extra_stmts: Vec::new(),
-            consts: self.consts.clone(),
+            consts: std::mem::take(&mut self.consts),
         };
         let e = sub.expr();
         self.aliases = sub.aliases;
+        self.consts = sub.consts;
         e
     }
 

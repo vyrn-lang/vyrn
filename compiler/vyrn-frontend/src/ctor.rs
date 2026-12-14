@@ -532,15 +532,13 @@ fn value_ctors(program: &mut Program) {
     if !program.type_decls.iter().any(valued) {
         return;
     }
-    let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
-    let protocols: HashSet<&str> = program.protocols.iter().map(|p| p.name.as_str()).collect();
     let makes = |d: &TypeDecl| {
         valued(d)
             && d.predicate.is_some()
             && d.type_params.iter().all(|tp| match &tp.kind {
                 Kind::Type => true,
                 Kind::Value(Type::Named(k)) => {
-                    !protocols.contains(k.as_str())
+                    !program.protocols.iter().any(|p| p.name == *k)
                         && crate::prelude::protocol_named(&program.protocols, k).is_none()
                 }
                 Kind::Value(_) => true,
@@ -554,6 +552,7 @@ fn value_ctors(program: &mut Program) {
     if made.is_empty() {
         return;
     }
+    let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
     let mut wanted: Vec<(String, bool)> = Vec::new();
     let mut fresh = Numbering::unit(program.units);
     crate::project::walk_program(program, &mut |e| {

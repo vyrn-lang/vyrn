@@ -2123,9 +2123,6 @@ struct Frame {
     /// or a protocol member's and `Self` while
     /// [`Checker::check_protocol_decl`] reads its signature.
     ctors: Vec<String>,
-    /// The function's type parameters, bounded or not: `T.unit()` calls a
-    /// static member of a bound of one.
-    types: Vec<String>,
     /// Whether the function has a `proof` block, so its loop invariants may
     /// multiply values ([`crate::core::check::Product`]).
     proof: bool,
@@ -2145,10 +2142,6 @@ impl Frame {
                 .collect(),
             consts: consts_of(&f.type_params),
             ctors: ctors_of(&f.type_params).collect(),
-            types: (f.type_params.iter())
-                .filter(|p| p.kind == Kind::Type)
-                .map(|p| p.name.clone())
-                .collect(),
             proof: !f.proof.is_empty(),
         }
     }
@@ -6208,8 +6201,17 @@ impl<'a> Checker<'a> {
             );
         }
         if let CallForm::Static(f) = form {
-            if !self.is_ctor(f) && !self.frame.borrow().types.contains(f) {
-                let callee = self.type_static(f, name, line)?;
+            if !self.is_ctor(f) && self.frame.borrow().bounds.get(f).is_none() {
+                // The parser writes `T.f(..)` for a type parameter in scope,
+                // and the loader for a declared type: a name no type declares
+                // is a parameter with no bound.
+                let callee = (self.type_static(f, name, line)).map_err(|e| {
+                    let named = Type::Named(f.into());
+                    match self.decl(f).is_some() || self.ensure_type_exists(&named, line).is_ok() {
+                        true => e,
+                        false => cerr!(line, StaticUnbound, tp = f, name),
+                    }
+                })?;
                 if let Some(r) = &mut self.acc.borrow_mut().record {
                     r.owned.insert(node, callee.clone());
                 }
@@ -6415,12 +6417,10 @@ impl<'a> Checker<'a> {
         let mut found = (self.protocol_methods.get(name).into_iter())
             .filter(|(p, sig)| sig.recv.is_none() && self.param_has_bound(f, p));
         let Some((proto, sig)) = found.next() else {
-            return Err(
-                match (self.frame.borrow().bounds.get(f)).and_then(|bs| bs.first()) {
-                    Some(bound) => cerr!(line, ProtocolLacksMethod, protocol = bound, name),
-                    None => cerr!(line, StaticUnbound, tp = f, name),
-                },
-            );
+            let bound = (self.frame.borrow().bounds.get(f))
+                .and_then(|bs| bs.first().cloned())
+                .unwrap_or_default();
+            return Err(cerr!(line, ProtocolLacksMethod, protocol = bound, name));
         };
         if let Some((other, _)) = found.next() {
             let recv = f;
