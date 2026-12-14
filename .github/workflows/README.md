@@ -27,9 +27,11 @@ and the release goes through.
 `outbox.yml` writes with the repository secret `OUTBOX_TOKEN`, so its pull
 requests, issues and comments carry that token owner's name. Create a
 fine-grained personal access token with the repository as its only resource,
-and grant it three permissions: Pull requests read and write, Issues read and
-write, Contents read. Store it under Settings, Secrets and variables, Actions.
-Without the secret every delivery fails and every file stays queued.
+and grant it: Pull requests read and write, Issues read and write, Contents
+read and write, and Merge queues read and write where the token page lists
+it. A `kind: queue` file adds a pull request to the merge queue, which needs
+write access to contents. Store it under Settings, Secrets and variables,
+Actions. Without the secret every delivery fails and every file stays queued.
 
 The `outbox` branch holds queued files and the workflow file alone. Never
 merge it, and never open a pull request from it.

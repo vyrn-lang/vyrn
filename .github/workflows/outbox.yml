@@ -41,7 +41,8 @@ jobs:
         run: scripts/ci/outbox.sh
         env:
           # A fine-grained token of a maintainer, for this repository alone:
-          # Pull requests and Issues read and write, Contents read. A pull
+          # Pull requests, Issues and Contents read and write (Contents
+          # write lets a queue file add to the merge queue). A pull
           # request it opens runs CI; one GITHUB_TOKEN opened would not.
           GH_TOKEN: ${{ secrets.OUTBOX_TOKEN }}
           GH_REPO: ${{ github.repository }}

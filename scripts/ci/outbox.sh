@@ -10,13 +10,14 @@
 #
 # A file is a header, one blank line, then the body, sent byte for byte:
 #
-#   kind: pr | issue | comment
+#   kind: pr | issue | comment | queue
 #   number: N        the pull request or issue to write to
 #   head: BRANCH     pr only, instead of number
 #   base: BRANCH     pr with head only; main if absent
 #   title: TEXT      pr and issue; comment takes none
 #   state: open | closed
 #                    pr and issue with number; the state is unchanged if absent
+#   sha: SHA         queue only: the head commit that was reviewed
 #
 # Each key appears at most once. A header states the whole result, so a
 # delivery is safe to repeat:
@@ -26,6 +27,10 @@
 #                 title, or opens one; with number, sets issue N
 #   comment       comments on issue or pull request N, unless the token
 #                 owner already left a comment with this body
+#   queue         adds pull request N to the merge queue, unless it is
+#                 already queued or merged; refused while its head is not
+#                 SHA, so a push after the review is never queued. The body
+#                 is empty.
 # A file that fails stays queued, and the job fails. Queue a corrected file
 # under the same name to replace it.
 set -eu
@@ -85,14 +90,14 @@ sed '/^$/q' "$f" | sed '/^$/d' > "$tmp/header"
 sed '1,/^$/d' "$f" > "$tmp/body"
 [ -s "$tmp/header" ] || fail "no header"
 
-kind='' number='' head='' base='' title='' state=''
+kind='' number='' head='' base='' title='' state='' sha=''
 while IFS= read -r line; do
   case $line in *:*) ;; *) fail "header line without a colon: $line" ;; esac
   key=${line%%:*}
   value=${line#*:}
   value=${value#"${value%%[! ]*}"}
   case $key in
-    kind | number | head | base | title | state) ;;
+    kind | number | head | base | title | state | sha) ;;
     *) fail "unknown key: $key" ;;
   esac
   eval "[ -z \"\$$key\" ]" || fail "key given twice: $key"
@@ -102,6 +107,9 @@ done < "$tmp/header"
 
 case $number in *[!0-9]*) fail "number is not a number: $number" ;; esac
 case $state in '' | open | closed) ;; *) fail "state is not open or closed: $state" ;; esac
+case $sha in '' | ????????????????????????????????????????) ;; *) fail "sha is not 40 hex digits: $sha" ;; esac
+case $sha in *[!0-9a-f]*) fail "sha is not 40 hex digits: $sha" ;; esac
+[ -z "$sha" ] || [ "$kind" = queue ] || fail "only kind queue takes sha"
 [ -z "$state" ] || [ -n "$number" ] || fail "state needs number"
 need() { [ -n "$2" ] || fail "kind $kind needs $1"; }
 none() { [ -z "$2" ] || fail "kind $kind takes no $1"; }
@@ -116,6 +124,10 @@ case $kind in
   comment)
     need number "$number"; none title "$title"; none state "$state"; none head "$head"; none base "$base"
     [ -s "$tmp/body" ] || fail "kind comment needs a body"
+    ;;
+  queue)
+    need number "$number"; need sha "$sha"; none title "$title"; none state "$state"; none head "$head"; none base "$base"
+    [ ! -s "$tmp/body" ] || fail "kind queue takes no body"
     ;;
   '') fail "no kind" ;;
   *) fail "unknown kind: $kind" ;;
@@ -163,5 +175,20 @@ case $kind in
     else
       send POST "$repo/issues/$number/comments" '{body: $body}'
     fi
+    ;;
+  queue)
+    pr=$(gh api "$repo/pulls/$number")
+    url=$(echo "$pr" | jq -r .html_url)
+    if [ "$(echo "$pr" | jq -r .merged)" = true ]; then echo "$url (already merged)"; exit 0; fi
+    [ "$(echo "$pr" | jq -r .state)" = open ] || fail "pull request $number is closed"
+    [ "$(echo "$pr" | jq -r .head.sha)" = "$sha" ] || fail "head of $number is not $sha"
+    queued=$(gh api graphql -f id="$(echo "$pr" | jq -r .node_id)" \
+      -f query='query($id: ID!) { node(id: $id) { ... on PullRequest { isInMergeQueue } } }' \
+      --jq .data.node.isInMergeQueue)
+    if [ "$queued" = true ]; then echo "$url (already queued)"; exit 0; fi
+    gh api graphql -f id="$(echo "$pr" | jq -r .node_id)" -f sha="$sha" \
+      -f query='mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) { mergeQueueEntry { position } } }' \
+      --jq '.data.enqueuePullRequest.mergeQueueEntry.position' > "$tmp/position"
+    echo "$url (queued at position $(cat "$tmp/position"))"
     ;;
 esac
