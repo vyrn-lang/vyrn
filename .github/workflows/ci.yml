@@ -195,6 +195,10 @@ env:
   # s to 196 s. Optimizing only the library crates left the suite at 712 s, so
   # the time is spent in vyrn-cli itself.
   CARGO_PROFILE_DEV_OPT_LEVEL: 1
+  # No debug info in CI's test builds: every test target built in 179 s
+  # against 203 s with it (4 cores, opt-level 1). A panic still names its
+  # file and line; only a backtrace loses them, and CI does not print one.
+  CARGO_PROFILE_DEV_DEBUG: 0
   # A missing external tool must FAIL a job here, never skip quietly. The route
   # harness drops the wasm column with a `NOTE` when `wasmtime` is absent, and the
   # memory census skips whole when `node` is, so a restored-but-empty cache or a
