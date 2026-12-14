@@ -36,7 +36,7 @@ fn rows_of(file: &std::path::Path, body: &str) -> Vec<String> {
             inside = head.split('(').next() == Some(body);
         } else if inside {
             let w: Vec<&str> = l.split_whitespace().collect();
-            if matches!(w.first(), Some(&"proved" | &"check")) {
+            if matches!(w.first(), Some(&"proved" | &"check" | &"proof")) {
                 rows.push(format!("{} {}", w[0], w[1]));
             }
         }
@@ -582,7 +582,7 @@ fn a_loop_invariant_proves_the_read_it_bounds() {
         )
     };
     assert_eq!(verdicts(&src(""), "lag"), ["check array-index"]);
-    let held = ["proved invariant", "proved array-index", "proved invariant"];
+    let held = ["proof invariant", "proved array-index", "proof invariant"];
     assert_eq!(verdicts(&src(" where i < j"), "lag"), held);
     let (err, rows) = oracle(&src(" where i < j"), "    print(lag(xs).toString())", "lag");
     assert_eq!((err.as_str(), rows.len()), ("", 1));
@@ -8317,6 +8317,125 @@ fn a_proved_module_refuses_a_kept_check_with_its_fix() {
     assert!(norm(&why.stdout).contains("    3           index check refused: it needs `i >= 0`"));
 }
 
+/// A proved module's result clause that a sampled call breaks is refused with
+/// the call, which the logic kernel confirms by running the body's model.
+#[test]
+fn a_proved_module_refuses_a_result_clause_a_call_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/countbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "9:0: the result clause of `countUp`, `value == 2 * n`, is false: \
+                `countUp(1)` returns 3\n";
+    assert!(err.ends_with(says), "{err}");
+}
+
+/// A proved module's result clause that multiplies values keeps no check, so
+/// a call that breaks it is refused through the body's proof.
+#[test]
+fn a_proved_module_refuses_a_product_clause_a_call_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/sumoddbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "10:0: the result clause of `sumOdd`, `value == n * n`, is false: \
+                `sumOdd(1)` returns 2\n";
+    assert!(err.ends_with(says), "{err}");
+}
+
+/// An array read the model reaches is an index goal of the proof, so a read
+/// one past the end is refused with the goal.
+#[test]
+fn a_proved_module_refuses_a_read_past_the_end() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/belowbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `countBelow` does not hold: `omega` finds no linear proof of \
+                `index`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(err.contains("|- -i + xs.length >= 1`\n"), "{err}");
+}
+
+/// A loop invariant's quantifier is a goal of the proof, so a loop that
+/// keeps the smaller element is refused at the invariant.
+#[test]
+fn a_proved_module_refuses_a_quantified_invariant_the_loop_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/maxbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `maxOf` does not hold: `omega; bounds` finds no polynomial proof \
+                of `loop.keeps`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(
+        err.contains("|- all(k in 0..i + 1, xs[i] - xs[k] >= 0)`"),
+        "{err}"
+    );
+}
+
+/// A store writes the array a quantified invariant reads, so a loop that
+/// stores the wrong value breaks the invariant at the store.
+#[test]
+fn a_proved_module_refuses_a_store_that_breaks_a_quantified_invariant() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/fillbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `fill` does not hold: `omega; bounds` finds no polynomial proof \
+                of `loop.keeps`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(err.contains("(i - k >= 0 ==> n >= 0)"), "{err}");
+}
+
+/// The model keeps a record's fields one slot each, so a sampled call
+/// that breaks a result clause over a record parameter is refused with the
+/// record spelled field by field.
+#[test]
+fn a_proved_module_refutes_a_result_clause_with_a_record_argument() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/spanbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the result clause of `width`, `value == s.hi - s.lo`, is false: \
+                `width(Span { lo: 0, hi: 0 })` returns 1";
+    assert!(err.contains(says), "{err}");
+}
+
+/// The model keeps a sum's tag and payloads, so a sampled call that breaks
+/// a result clause over an `Option` parameter is refused with the variant.
+#[test]
+fn a_proved_module_refutes_a_result_clause_with_a_variant_argument() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/optionbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the result clause of `amount`, `value >= 0`, is false: \
+                `amount(Some(-1))` returns -1";
+    assert!(err.contains(says), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]
@@ -8489,6 +8608,36 @@ fn why_goals_names_each_goal_by_its_case() {
     for line in lines {
         assert!(out.contains(line), "{out}");
     }
+}
+
+/// A loop invariant's row runs nowhere once the proof block closes it, so
+/// `--cost` counts it proved and the function trap-free.
+#[test]
+fn why_cost_counts_a_row_the_proof_block_closes_as_proved() {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/countcases.vyrn");
+    let why = vyrn().args(["why", "--cost"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    assert!(
+        out.contains("checks kept 0 (0 in loops), checks proved 4 (1 in loops)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  countUp: trap-free: yes; kernel: yes"),
+        "{out}"
+    );
+}
+
+/// A goal `simp` leaves names each local as the theorem wrote it, also inside
+/// a term no Vyrn expression maps to.
+#[test]
+fn why_goals_names_the_locals_simp_leaves() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/branch.vyrn");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    let split = "maxLeft: split by `cases` into 2 cases: `a: Nat, b: Nat |- a <= \
+        ((((((ite std.logic.Nat) ((std.logic.Nat.le a) b)) ((std.logic.Nat.le.dec a) b)) b) a))`\n";
+    assert!(out.contains(split), "{out}");
 }
 
 /// `--axioms` lists what a theorem rests on, and refuses a name the file

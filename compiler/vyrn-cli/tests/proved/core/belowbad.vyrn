@@ -1,0 +1,15 @@
+/// A proved module whose loop reads one element past the end: the index
+/// goal names the read.
+export fn countBelow(xs: Array<Int64>, t: Int64) -> Int64 where value >= 0 && value <= xs.length {
+    let mut c = 0
+    let mut i = 0
+    while i <= xs.length where 0 <= i && i <= xs.length && 0 <= c && c <= i && decreases(xs.length - i) {
+        if xs[i] < t {
+            c = c + 1
+        }
+        i = i + 1
+    }
+    return c
+} proof {
+    case index => omega
+}

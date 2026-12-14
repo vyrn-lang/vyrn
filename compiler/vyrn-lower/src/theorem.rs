@@ -432,9 +432,12 @@ impl<'a> Elab<'a> {
     /// maps to is spelled as the kernel prints it.
     fn unelab(&self, e: ExprId, names: &[(ExprId, String)]) -> Expr {
         let st = &self.env.store;
-        if let Some((_, n)) = names.iter().find(|(x, _)| *x == e) {
-            return Expr::var(n.clone(), 0);
+        let named = |x: ExprId| names.iter().find(|(l, _)| *l == x).map(|(_, n)| n.clone());
+        if let Some(n) = named(e) {
+            return Expr::var(n, 0);
         }
+        // The kernel's print, each local by its name.
+        let kernel = |x: ExprId| st.show_named(x, &named);
         match st.node(e) {
             vyrn_logic::Expr::Nat(i) => return Expr::var(st.nat_value(i).to_string(), 0),
             vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
@@ -455,7 +458,7 @@ impl<'a> Elab<'a> {
         }
         let (head, args) = st.spine(e);
         let Some((n, _)) = st.head_const(head) else {
-            return Expr::var(format!("({})", st.show(e)), 0);
+            return Expr::var(format!("({})", kernel(e)), 0);
         };
         let shown_name = st.show_name(n);
         if let [p] = &args[..] {
@@ -492,7 +495,7 @@ impl<'a> Elab<'a> {
         let written = |linked: &str| self.program.spellings.written(linked).to_string();
         let (prefix, last) = match st.name_part(n) {
             vyrn_logic::NamePart::Str(p, s) => (*p, s.to_string()),
-            _ => return Expr::var(format!("({})", st.show(e)), 0),
+            _ => return Expr::var(format!("({})", kernel(e)), 0),
         };
         let unswapped = (ORDERS.into_iter())
             .find(|op| order(*op).is_some_and(|(rel, swap)| rel == last && !swap));
@@ -546,7 +549,7 @@ impl<'a> Elab<'a> {
                 }
             };
         let Some((name, types)) = spelled.filter(|(_, types)| *types <= args.len()) else {
-            return Expr::var(format!("({})", self.env.store.show(e)), 0);
+            return Expr::var(format!("({})", kernel(e)), 0);
         };
         match args.len() == types {
             true => Expr::var(name, 0),
@@ -566,6 +569,9 @@ impl<'a> Elab<'a> {
             ast::Tactic::Rfl => T::Rfl,
             ast::Tactic::Omega => T::Omega,
             ast::Tactic::Decide => T::Decide,
+            ast::Tactic::Bounds => {
+                return Err("`bounds` closes the goals of a body's `proof` block".into())
+            }
             ast::Tactic::Induction(x, arms) => T::Induction(x.clone(), self.arms(arms, scope)?),
             ast::Tactic::Cases(Expr::Var { name, .. }, arms) => T::Cases(
                 vyrn_prove::Term::Name(name.clone()),

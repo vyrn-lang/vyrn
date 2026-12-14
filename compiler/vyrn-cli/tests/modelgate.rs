@@ -76,6 +76,7 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
         return;
     };
     let scalar = |ty: &Type| matches!(ty, Type::Int | Type::Bool);
+    let types = vyrn_frontend::types::decl_map(&program);
     let toy: Vec<usize> = (0..program.functions.len())
         .filter(|&i| {
             let f = &program.functions[i];
@@ -85,11 +86,16 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
                 && !f.is_gen
                 && f.name != "main"
                 && scalar(&f.ret)
-                && f.params.iter().all(|p| scalar(&p.ty));
+                && f.params.iter().all(|p| scalar(&p.ty))
+                // The harness exports each toy function, and the host checks
+                // no parameter clause, so the checker refuses one there.
+                && f.params.iter().all(|p| p.clause.is_none());
             let Some(body) = world.body_of(&f.name).filter(|_| fits) else {
                 return false;
             };
-            match logic.scoped(|lg| model::stmt(lg, body).map(drop)) {
+            let built = model::Slots::of(body, &types)
+                .and_then(|slots| logic.scoped(|lg| model::stmt(lg, body, &slots).map(drop)));
+            match built {
                 Ok(()) => true,
                 Err(why) => {
                     *t.unfit.entry(why).or_default() += 1;
@@ -136,7 +142,8 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
                 .zip(args.iter().copied())
                 .collect();
             let model = logic.scoped(|lg| {
-                let p = model::stmt(lg, body).expect("the model was built once");
+                let at = model::Slots::of(body, &types).expect("the model was built once");
+                let p = model::stmt(lg, body, &at).expect("the model was built once");
                 lg.exec(p, &slots, FUEL)
             });
             let model = match model {
@@ -331,6 +338,8 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
     *lp.expect("countUp has a loop") = Some(Box::new(Invariant {
         atoms,
         opaque: Vec::new(),
+        products: Vec::new(),
+        bounded: Vec::new(),
         says: "0 <= i && s == 2 * i && i <= n && n <= 999".into(),
         measure: None,
         line: 0,
@@ -341,17 +350,13 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
 
 /// A certificate for `0 <= g` from `0 <= h` for `h` in `hs`: coefficients in
 /// 0 to 2, the residual a constant at least 0.
-fn certificate(hs: &[model::Lin], g: &model::Lin) -> Option<Vec<(i128, usize)>> {
-    let width = (hs.iter().map(|h| h.ts.len())).chain([g.ts.len()]).max()?;
-    let at = |l: &model::Lin, i: usize| l.ts.get(i).copied().unwrap_or(0);
+fn certificate(hs: &[model::Poly], g: &model::Poly) -> Option<Vec<(i128, usize)>> {
     (0..3usize.pow(hs.len() as u32)).find_map(|code| {
         let ks: Vec<i128> = (0..hs.len())
             .map(|j| (code / 3usize.pow(j as u32) % 3) as i128)
             .collect();
-        let term =
-            |i: usize| at(g, i) - (ks.iter().zip(hs)).map(|(k, h)| k * at(h, i)).sum::<i128>();
-        let c = g.c - (ks.iter().zip(hs)).map(|(k, h)| k * h.c).sum::<i128>();
-        ((0..width).all(|i| term(i) == 0) && c >= 0).then(|| {
+        let r = (ks.iter().zip(hs)).fold(g.clone(), |r, (k, h)| r.plus(h, -k));
+        (r.ts.is_empty() && r.c >= 0).then(|| {
             (ks.iter().enumerate())
                 .filter(|(_, k)| **k > 0)
                 .map(|(j, k)| (*k, j))
@@ -360,58 +365,32 @@ fn certificate(hs: &[model::Lin], g: &model::Lin) -> Option<Vec<(i128, usize)>> 
     })
 }
 
-/// The type `toy_sound` gives: `Triple (fun s => (F.all pre).holds s) p
-/// (fun v s' => post.holds (s'.set r v))`.
-fn triple(lg: &mut Logic, r: usize, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
-    let env = lg.k("Vyrn.Env", 0);
-    let int64 = lg.k("Vyrn.Int64", 0);
-    let all = lg.app("Vyrn.F.all", 0, &[pre]);
-    let s = lg.store().bvar(0);
-    let holds = lg.app("Vyrn.F.holds", 0, &[s, all]);
-    let pre_fn = lg.store().lam(env, holds);
-    let (v, s1) = (lg.store().bvar(1), lg.store().bvar(0));
-    let r = lg.nat(r as u64);
-    let set = lg.app("Vyrn.Env.set", 0, &[s1, r, v]);
-    let holds = lg.app("Vyrn.F.holds", 0, &[set, post]);
-    let inner = lg.store().lam(env, holds);
-    let post_fn = lg.store().lam(int64, inner);
-    lg.app("Vyrn.Triple", 0, &[pre_fn, p, post_fn])
-}
-
-/// `@Eq.refl Bool true`.
-fn refl_true(lg: &mut Logic) -> ExprId {
-    let one = {
-        let z = lg.store().zero();
-        lg.store().succ(z)
-    };
-    let refl = lg.store().name("Eq.refl");
-    let refl = lg.store().cnst(refl, &[one]);
-    let (bool, yes) = (lg.k("Bool", 0), lg.k("Bool.true", 0));
-    lg.store().apps(refl, &[bool, yes])
+/// The slots of a body that names no record.
+fn scalar_slots(body: &vyrn_frontend::core::Body) -> model::Slots {
+    model::Slots::of(body, &model::Types::new()).expect("a body of scalars")
 }
 
 /// The pre- and postcondition of `countUp` over `body`'s slots, the result
 /// in slot `r`: `0 <= n <= 999` and `r == 2 * n`.
 fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, ExprId, ExprId) {
-    let r = body.names.len();
+    let slots = scalar_slots(body);
+    let r = slots.r;
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
-    let pre: Vec<model::Lin> = (body.assumes.iter().chain(promised))
-        .flat_map(|a| model::atom_lins(a).expect("a toy clause"))
+    let pre: Vec<model::Poly> = (body.assumes.iter().chain(promised))
+        .flat_map(|a| model::atom_polys(a, &slots).expect("a toy clause"))
         .collect();
     let n = slot(body, "n").index();
     let lin = |c: i128, ks: &[(usize, i128)]| {
-        let mut ts = vec![0; r + 1];
-        for (x, k) in ks {
-            ts[*x] = *k;
-        }
-        model::Lin { c, ts }
+        (ks.iter()).fold(model::Poly::constant(c), |p, (x, k)| {
+            p.plus(&model::Poly::var(*x, *k), 1)
+        })
     };
     let post = [lin(0, &[(r, 1), (n, -2)]), lin(0, &[(r, -1), (n, 2)])];
-    let pre = lg.lins(&pre);
-    let post = lg.lins(&post);
-    let post = lg.app("Vyrn.F.all", 0, &[post]);
+    let pre = lg.polys(&pre);
+    let post = lg.polys(&post);
+    let post = lg.app("Vyrn.F.conj", 0, &[post]);
     (r, pre, post)
 }
 
@@ -421,7 +400,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
         let mut lg = std_logic();
         let body = with_invariant(count_up(2));
         lg.scoped(|lg| {
-            let p = model::stmt(lg, &body).expect("countUp is in the toy fragment");
+            let p = model::stmt(lg, &body, &scalar_slots(&body))
+                .expect("countUp is in the toy fragment");
             let (r, pre, post) = count_up_spec(lg, &body);
             let ff = lg.k("Vyrn.F.ff", 0);
             let q = lg.app("Vyrn.Post.mk", 0, &[ff, ff, ff, post]);
@@ -429,7 +409,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             let wp = lg.app("Vyrn.wp", 0, &[rn, p, q]);
             let (_, args) = lg.ctor(wp).expect("wp evaluates");
             let (_, qo) = lg.ctor(args[1]).expect("wp gives a pair");
-            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imps", 0, &[pre, qo[2]]));
+            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
+            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imp", 0, &[pre, qo[2]]));
             let fs = lg.app("List.cons", 1, &[fty, imps, qo[3]]);
             let goals = lg.app("Vyrn.goalsAll", 0, &[fs]);
             let (some, args) = lg.ctor(goals).expect("the goals evaluate");
@@ -442,29 +423,25 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             for goal in &goals {
                 let (_, hg) = lg.ctor(*goal).expect("a goal is a pair");
                 let hs = lg.list_value(hg[2]).expect("a list of premises");
-                let hs: Vec<model::Lin> = (hs.into_iter())
-                    .map(|h| lg.lin_value(h).expect("a premise"))
-                    .collect();
-                let g = lg.lin_value(hg[3]).expect("a goal");
+                let mut atom = |f| {
+                    let (head, l) = lg.ctor(f).expect("a formula");
+                    assert_eq!(head, "Vyrn.F.atom", "countUp's goals are comparisons");
+                    lg.poly_value(l[0]).expect("a comparison")
+                };
+                let hs: Vec<model::Poly> = hs.into_iter().map(&mut atom).collect();
+                let g = atom(hg[3]);
                 let found = certificate(&hs, &g)
                     .unwrap_or_else(|| panic!("no certificate for {g:?} from {hs:?}"));
-                let int = lg.k("Int", 0);
-                let lin = lg.k("Vyrn.Lin", 0);
-                let pair = lg.app("Prod", 2, &[int, lin]);
-                let uses: Vec<ExprId> = (found.iter())
-                    .map(|(k, j)| {
-                        let (k, h) = (lg.int(*k), lg.lin(&hs[*j]));
-                        lg.app("Prod.mk", 2, &[int, lin, k, h])
-                    })
-                    .collect();
-                let uses = lg.list(pair, &uses);
-                certs.push(lg.app("Vyrn.Cert.sum", 0, &[uses]));
+                let uses: Vec<(i128, Vec<usize>)> =
+                    found.iter().map(|(k, j)| (*k, vec![*j])).collect();
+                let c = lg.pcert(&uses);
+                certs.push(lg.app("Vyrn.Pf.arith", 0, &[c]));
             }
-            let cert = lg.k("Vyrn.Cert", 0);
+            let cert = lg.k("Vyrn.Pf", 0);
             let certs = lg.list(cert, &certs);
-            let yes = refl_true(lg);
+            let yes = lg.refl_true();
             let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre, post, certs, yes]);
-            let ty = triple(lg, r, p, pre, post);
+            let ty = lg.triple(r, p, pre, post);
             lg.check(ty, proof)
                 .expect("the kernel accepts the proof of countUp");
             println!(
@@ -475,7 +452,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
 
         let body = count_up(3);
         lg.scoped(|lg| {
-            let p = model::stmt(lg, &body).expect("the wrong body is in the toy fragment");
+            let p = model::stmt(lg, &body, &scalar_slots(&body))
+                .expect("the wrong body is in the toy fragment");
             let (r, pre, post) = count_up_spec(lg, &body);
             let n = slot(&body, "n").index();
             assert_eq!(
@@ -504,14 +482,15 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             let eq = lg.store().cnst(eq, &[one]);
             let claim = lg.store().apps(eq, &[outcome, run, trap]);
             lg.check(claim, hrun).expect("the run of countUp(1) traps");
-            let yes = refl_true(lg);
+            let yes = lg.refl_true();
             let rn = lg.nat(r as u64);
             let refute = lg.app(
                 "Vyrn.Toy.refute",
                 0,
                 &[rn, p, pre, post, s, f, t, hrun, yes],
             );
-            let triple = triple(lg, r, p, pre, post);
+            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
+            let triple = lg.triple(r, p, pre, post);
             let not = lg.app("Not", 0, &[triple]);
             lg.check(not, refute)
                 .expect("the kernel accepts the refutation");

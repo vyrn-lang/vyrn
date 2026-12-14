@@ -1336,6 +1336,13 @@ pub struct Body {
     /// row before each return states it, and a direct caller assumes it
     /// over its arguments.
     pub ensures: Option<check::Ensures>,
+    /// The bounded quantifiers of the result's `where` clause, numbered as
+    /// [`check::Ensures`] numbers its comparisons. Nothing checks them at run
+    /// time; only `vyrn_lower::vcgen` reads them.
+    pub post: Vec<check::Bounded>,
+    /// Whether the result clause or a loop invariant states a bounded
+    /// quantifier, so that only `vyrn_lower::vcgen` proves the body.
+    pub bounded: bool,
     /// The name bound where the body starts to each `old(..)` operand of
     /// `ensures`, in [`check::Ensures::olds`] order.
     pub olds: Vec<Name>,
@@ -1587,7 +1594,10 @@ impl Body {
             }
         };
         let at = c.site;
+        // A proof row runs nowhere, and a body is lowered only once every
+        // one of them is proved, by the integer prover or the logic kernel.
         let word = match c.verdict {
+            _ if c.rule.proof() => "proof",
             check::Verdict::Kept => "check",
             check::Verdict::Proved => "proved",
         };

@@ -24,8 +24,21 @@ struct Derived {
 /// Nonnegative multipliers, one per row of `rows`, whose weighted sum has
 /// every coefficient zero and a negative constant: no point satisfies every
 /// row. `None` where no such sum exists over the rationals, or where the
-/// elimination passes [`LIMIT`] rows or overflows.
+/// elimination passes [`LIMIT`] rows or overflows. It removes the variables
+/// in index order.
 pub fn refute(rows: &[Row]) -> Option<Vec<i128>> {
+    eliminate(rows, false)
+}
+
+/// [`refute`], removing first, at each turn, the variable whose removal
+/// derives the fewest rows. The integer prover keeps [`refute`]'s order, so
+/// its certificates do not move; a product of premises needs this one, or
+/// the rows pass [`LIMIT`].
+pub fn refute_fewest(rows: &[Row]) -> Option<Vec<i128>> {
+    eliminate(rows, true)
+}
+
+fn eliminate(rows: &[Row], fewest: bool) -> Option<Vec<i128>> {
     let n = rows.iter().map(|r| r.ts.len()).max().unwrap_or(0);
     let mut live: Vec<Derived> = (rows.iter().enumerate())
         .map(|(i, r)| {
@@ -36,8 +49,18 @@ pub fn refute(rows: &[Row]) -> Option<Vec<i128>> {
             Derived { ts, c: r.c, why }
         })
         .collect();
+    let mut left: Vec<usize> = (0..n).collect();
     // Each turn removes the variable `x` from every row.
-    for x in 0..n {
+    while !left.is_empty() {
+        let derived = |x: usize| {
+            let count = |sign: i128| live.iter().filter(|r| r.ts[x].signum() == sign).count();
+            count(1) * count(-1)
+        };
+        let at = match fewest {
+            true => (0..left.len()).min_by_key(|&k| derived(left[k]))?,
+            false => 0,
+        };
+        let x = left.remove(at);
         if let Some(r) = live
             .iter()
             .find(|r| r.c < 0 && r.ts.iter().all(|k| *k == 0))

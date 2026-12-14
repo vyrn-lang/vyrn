@@ -1,0 +1,8 @@
+/// A proved module whose result clause forgets a negative payload: the
+/// sampled call that breaks it passes a variant with its payload.
+export fn amount(at: Option<Int64>) -> Int64 where value >= 0 {
+    if let Some(n) = at {
+        return n
+    }
+    return 0
+}

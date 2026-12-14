@@ -1,0 +1,20 @@
+// A linear obligation is closed by omega.
+import { print } from "std/io"
+
+fn countUp(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == 2 * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n where s == 2 * i && i <= n {
+        s = s + 2
+        i = i + 1
+    }
+    return s
+} proof {
+    case loop.keeps => omega
+    case result => simp
+}
+
+fn main() -> Int64 {
+    print(countUp(10).toString())
+    return 0
+}

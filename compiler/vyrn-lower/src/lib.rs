@@ -25,6 +25,7 @@ pub mod rules;
 pub mod stdrows;
 pub mod theorem;
 pub mod typed;
+pub mod vcgen;
 pub mod verdict;
 mod world;
 
@@ -96,6 +97,7 @@ pub fn kind(e: &Expr) -> &'static str {
         Expr::MapLit { .. } => "map",
         Expr::Lambda { .. } => "lambda",
         Expr::Forall { .. } => "forall",
+        Expr::Bounded { .. } => "bounded",
         Expr::Consume { .. } => "consume",
     }
 }

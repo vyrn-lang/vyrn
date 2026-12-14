@@ -1,0 +1,24 @@
+// A proof block names the obligations `vcgen` states for the body and closes
+// each with its tactics: `case loop.keeps => omega` closes the turn of the
+// loop, and an obligation no case names is closed by `omega` too. The logic
+// kernel checks the whole proof; `vyrn check` refuses the file otherwise.
+
+import { print } from "std/io"
+
+fn countUp(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == 2 * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n where s == 2 * i && i <= n {
+        s = s + 2
+        i = i + 1
+    }
+    return s
+} proof {
+    case loop.keeps => omega
+    case result => omega
+}
+
+fn main() -> Int64 {
+    print(countUp(10).toString())
+    return 0
+}
