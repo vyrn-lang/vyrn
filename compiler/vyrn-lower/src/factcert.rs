@@ -34,10 +34,12 @@ static SEQ: &[u8] = include_bytes!("../../vyrn-logic/logic/seq.image");
 /// names hold their value before the row, `post` names after it.
 #[derive(Debug, Clone)]
 pub(crate) enum Given {
-    /// `t` (post) is `xs` (pre) followed by `v` (pre), or by a value no
-    /// name holds.
+    /// `t` (post) is what the callee's clause states of an extension of `xs`
+    /// (pre) by `v` (pre), or by a value no name holds
+    /// (`Vyrn.Seq.Extends`).
     Extend { t: Name, xs: Name, v: Option<Name> },
-    /// `t` (post) is what a pop of `xs` took: `xs` before and after.
+    /// `t` (post) is what a truncation of `xs` answers, `xs` before and
+    /// after under the callee's clauses (`Vyrn.Seq.Truncates`).
     Pop { xs: Name, t: Name },
     /// `n` (post) is empty.
     Nil(Name),
@@ -162,6 +164,20 @@ enum P {
         t: u32,
         xs: u32,
         v: u32,
+    },
+    /// The result clause of an extension (`Vyrn.Seq.Extends`), in
+    /// std/option's `prefix` and the element read.
+    Extends {
+        t: u32,
+        xs: u32,
+        v: u32,
+    },
+    /// The clauses of a truncation (`Vyrn.Seq.Truncates`): `a` before, `b`
+    /// after, `t` the `Option` it answers.
+    Truncates {
+        a: u32,
+        b: u32,
+        t: u32,
     },
     Pop {
         a: u32,
@@ -746,6 +762,15 @@ impl<'e, 's> Ob<'e, 's> {
                 let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
                 self.seq("Vyrn.Seq.Pop", &[self.v, x, y, o])
             }
+            P::Extends { t, xs, v } => {
+                let (a, b) = (self.arr_of(t), self.arr_of(xs));
+                let y = self.vars[v as usize];
+                self.seq("Vyrn.Seq.Extends", &[self.v, self.d, a, b, y])
+            }
+            P::Truncates { a, b, t } => {
+                let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
+                self.seq("Vyrn.Seq.Truncates", &[self.v, self.d, x, y, o])
+            }
             P::BoolEq { c, ord, a, b } => {
                 let (r, _) = self.order(ord)?;
                 let (x, y) = (self.vars[a as usize], self.vars[b as usize]);
@@ -799,10 +824,26 @@ impl<'e, 's> Ob<'e, 's> {
         Ok(self.bind(true, &bound, body))
     }
 
+    /// Assumes `p`. A callee's clause also gives what its definitions make
+    /// of it: an extension's result is a push (`extends_snoc`), and a
+    /// truncation is a pop (`truncates_pop`).
     fn hyp(&mut self, p: P) -> Res<()> {
         let ty = self.prop(&p)?;
         let h = self.local(ty);
-        self.hyps.push((p, h));
+        self.hyps.push((p.clone(), h));
+        match p {
+            P::Extends { t, xs, v } => {
+                let (a, b, y) = (self.arr_of(t), self.arr_of(xs), self.vars[v as usize]);
+                let e = self.seq("Vyrn.Seq.extends_snoc", &[self.v, self.d, a, b, y, h]);
+                self.hyps.push((P::SnocEq { t, xs, v }, e));
+            }
+            P::Truncates { a, b, t } => {
+                let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
+                let e = self.seq("Vyrn.Seq.truncates_pop", &[self.v, self.d, x, y, o, h]);
+                self.hyps.push((P::Pop { a, b, t }, e));
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -1003,13 +1044,13 @@ impl<'e, 's> Ob<'e, 's> {
                     None => self.var(),
                 };
                 let t = qv(t, self, pre);
-                vec![P::SnocEq { t, xs: a, v }]
+                vec![P::Extends { t, xs: a, v }]
             }
             Given::Pop { xs, t } => {
                 let a = pv(xs, self);
                 let b = qv(xs, self, pre);
                 let t = qv(t, self, pre);
-                vec![P::Pop { a, b, t }]
+                vec![P::Truncates { a, b, t }]
             }
             Given::Nil(n) => vec![P::Nil(qv(n, self, pre))],
             Given::Copy { .. } => Vec::new(),
