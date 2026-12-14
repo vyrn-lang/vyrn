@@ -426,8 +426,11 @@ rules! {
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
     LetValueType { want, got }
         "the value type's rule takes a value of {want} here, and this value is {got}";
-    ValueConstruct { name }
-        "`{name}` depends on a value and has no constructor: a `let` of the type checks a value";
+    ValueConstruct { name, form }
+        "`{name}` depends on a value, so its construction writes each argument: `{form}`";
+    ValueConstructKind { name }
+        "`{name}` takes a value of a protocol kind, whose associated type no signature names, so \
+        it has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";

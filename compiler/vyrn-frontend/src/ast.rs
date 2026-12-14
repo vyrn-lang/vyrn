@@ -3067,8 +3067,10 @@ pub enum Expr {
         id: Id,
     },
     /// `Age?(n)`: yields `None` when the refinement fails instead of aborting.
+    /// A value type writes its arguments, `Index<xs>?(i)`.
     TryConstruct {
         name: String,
+        type_args: Vec<Arg>,
         args: Vec<Expr>,
         line: usize,
         id: Id,

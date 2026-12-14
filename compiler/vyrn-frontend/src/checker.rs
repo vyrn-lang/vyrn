@@ -95,6 +95,26 @@ fn spelled_at(d: Diagnostic, line: usize, col: usize, name: &str, sp: &Spellings
     }
 }
 
+/// The refusal of a construction of the value type `d` with the type
+/// arguments `written`, which `ctor::value_ctors` left: one without each
+/// value argument, a value argument that is no name, or a type whose
+/// constructor no signature can state.
+fn value_construct(d: &TypeDecl, written: &[Arg], line: usize) -> Diagnostic {
+    let name = DeclName(&d.name);
+    if written.len() != d.type_params.len() {
+        let params: Vec<&str> = d.type_params.iter().map(|tp| tp.name.as_str()).collect();
+        let form = format!("{}<{}>(..)", d.name, params.join(", "));
+        return cerr!(line, ValueConstruct, name, form);
+    }
+    let named = |tp: &crate::ast::TypeParam, a: &Arg| {
+        !matches!(tp.kind, Kind::Value(_)) || matches!(a, Arg::Type(Type::Named(_)))
+    };
+    match (d.type_params.iter().zip(written)).find(|(tp, a)| !named(tp, a)) {
+        Some((_, arg)) => cerr!(line, ValueArgNotName, name, arg),
+        None => cerr!(line, ValueConstructKind, name),
+    }
+}
+
 /// `d` on the name spelled at `col` (0 for none), where `d` has no column.
 /// The editor spans the token there.
 fn on_name(mut d: Diagnostic, col: usize) -> Diagnostic {
@@ -3904,6 +3924,11 @@ impl<'a> Checker<'a> {
                 if self.contains_fn(&p.ty) && f.is_gen {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
+                // A value type's constructor takes each value argument at the
+                // kind its declaration states, which a site's argument meets.
+                if crate::ctor::valued_param(f, p) {
+                    continue;
+                }
                 self.ensure_type_exists(&p.ty, f.line)?;
             }
             if self.contains_fn(&f.ret) && (f.is_extern || f.is_export_extern) {
@@ -5187,11 +5212,19 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::TryConstruct {
-                name, args, line, ..
+                name,
+                type_args,
+                args,
+                line,
+                ..
             } => {
                 let base = match self.decl(name) {
                     Some(d) if crate::ctor::valued(d) => {
-                        return Err(cerr!(*line, ValueConstruct, name = DeclName(&d.name)));
+                        return Err(value_construct(d, type_args, *line));
+                    }
+                    Some(d) if !type_args.is_empty() => {
+                        let (want, got) = (d.type_params.len(), type_args.len());
+                        return Err(cerr!(*line, TypeArity, name = DeclName(&d.name), want, got));
                     }
                     Some(d)
                         if d.members.is_empty()
@@ -7259,6 +7292,9 @@ impl<'a> Checker<'a> {
             return self.judged();
         }
         if let Some(decl) = self.decl(name).filter(|d| d.predicate.is_some()) {
+            if crate::ctor::valued(decl) {
+                return Err(value_construct(decl, written, line));
+            }
             return self.check_construction(decl, args, line, scope, fn_ret);
         }
 
@@ -8492,9 +8528,6 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        if crate::ctor::valued(decl) {
-            return Err(cerr!(line, ValueConstruct, name = DeclName(&decl.name)));
-        }
         if args.len() != 1 {
             return self.judged();
         }

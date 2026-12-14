@@ -3595,6 +3595,11 @@ impl<'a> Build<'a> {
             }
             self.at += 2;
         }
+        // `Index<xs>?(i)`: the arguments of a value type, then `?`.
+        let fallible = fallible || self.at_rule(Kind::Fallible);
+        if self.at_rule(Kind::Fallible) {
+            self.at += 3;
+        }
         if self.eat(&Tok::LParen) {
             let mut args = Vec::new();
             self.exprs_to_paren(&mut args);
@@ -3607,6 +3612,7 @@ impl<'a> Build<'a> {
                 Expr::TryConstruct {
                     id: Id::NEW,
                     name,
+                    type_args,
                     args,
                     line,
                 }

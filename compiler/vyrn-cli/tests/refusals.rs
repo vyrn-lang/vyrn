@@ -833,8 +833,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r129_a_construction_of_a_value_type.vyrn",
-            "a value type has no constructor",
-            "`Index` depends on a value and has no constructor: a `let` of the type checks a value",
+            "a construction of a value type writes each argument",
+            "`Index` depends on a value, so its construction writes each argument: `Index<xs>(..)`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1165,6 +1165,13 @@ fn census() -> Vec<Row> {
              states the value a `Some` holds, which no build checks, and this return may break \
              it: it needs `i + 1 < xs.length`, and `xs` is a parameter, so the function cannot \
              know what its callers pass",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r367_a_construction_of_a_protocol_kind_value_type.vyrn",
+            "a value type over a protocol kind has no constructor",
+            "`Key` takes a value of a protocol kind, whose associated type no signature names, so \
+             it has no constructor: a `let` of the type checks a value",
             Kernel::Elsewhere,
         ),
     ]
