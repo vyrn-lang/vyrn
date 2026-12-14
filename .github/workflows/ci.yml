@@ -3,38 +3,41 @@
 # 32316020952, 32387445497), from `gh run view --json jobs`. Every job then
 # started at once, so the wall clock was the slowest job and that was `test`.
 #
-# THE TIERS, since 2026-12-09. The free plan runs about 20 jobs at once for
-# the organization and one run is about 25, so a run waits for runners. The
-# quick tier is Linux only and holds what failed most on that day's pull
-# requests: `test` and `checks` on ubuntu-latest, `base`, `corpus`,
-# `check-allocs` and `gen-engine`. The full tier (`test-full`, `checks-full`,
-# `wasmhash` and `fixtures` off Linux x86) needs it, and on a pull request or
-# a dispatch it is skipped when a quick job fails. `corpus` is not a need: it
-# fails on every moved byte, which a feature moves on purpose and the lead
-# reads, so it must not skip the platforms that gate the merge. On a push to main it runs
-# whatever the quick tier says, so main reports every platform.
-#
-# THE HEAVY LINUX X86 JOBS, `judgments`, `route` and the ubuntu-latest legs
-# of `wasmhash` and `fixtures`, ran on CircleCI from 2026-12-10 until its
-# credits ran out on 2026-12-13; they run here again, in the full tier. Each
-# job's steps live once, in scripts/ci/.
-# The wall clock is the quick tier's slowest job plus the full tier's. The
-# columns below are per platform and still hold; a matrix leg is a job.
+# WHO RUNS WHAT, since 2026-12-14. A pull request and a dispatch run every
+# gate job on ubuntu-latest alone, all at once. The merge queue runs the same
+# jobs on the pull request merged onto main, with ubuntu-24.04-arm and
+# windows-latest added. A push to main runs what nothing before it ran: the
+# macos-latest legs, `bench` and `check-speed`. So a commit that reaches main
+# around the queue gets no Linux, arm or Windows run. Before this a
+# pull request ran a Linux quick tier, then waited for it and ran arm and
+# Windows: over the 12 green runs from 49137108229 to 49176982099 the quick
+# tier ended at a median 11 min and the full tier started at 15 and ended at
+# 30 to 33, so two thirds of a pull request's wait was hosts it did not need
+# until the merge. `gate`, named `CI gate`, is the one check branch
+# protection requires, so a renamed or added job needs no new setting. The
+# heavy Linux x86 jobs, `judgments`, `route` and the ubuntu-latest legs of
+# `wasmhash` and `fixtures`, ran on CircleCI from 2026-12-10 until its
+# credits ran out on 2026-12-13. Each job's steps live once, in scripts/ci/.
+# The columns below are per platform and still hold; a matrix leg is a job.
 #
 # THE SHARDS, since 2026-12-12. On pull request run 48980347846 the workspace
 # suite was the wall clock: 16.6 min on ubuntu-latest, then 25.3 min on
 # windows-latest (arm 16.0), 42 min in all, of which the build was 1-2 min a
-# job. `test` and `test-full` split it into four shards a host with
-# nextest's `--partition hash:k/4`, and `tests-summary` and
-# `tests-full-summary` report each host under the name branch protection
-# requires. `count:` put every test over 60 s in one shard, and hash puts at
-# most three in any of four. `compiler/.config/nextest.toml` starts those
+# job. `test` splits it into four shards a host with nextest's
+# `--partition hash:k/4`. `count:` put every test over 60 s in one shard,
+# and hash puts at most three in any of four. `compiler/.config/nextest.toml` starts those
 # tests first, so none starts late and holds its shard open alone.
 # Run 48994352690 measured it: a shard job took 6.5 to 12.9 min on ubuntu,
-# 7.1 to 10.2 on arm and 6.9 to 11.7 on Windows. The long shard of each host
-# holds `lowered`'s corpus gate, one serial test of 346 to 544 s, which no
-# partition splits. The next lever is that test, or runners: the full tier
-# waited up to 12 min for runners the other branches' runs held.
+# 7.1 to 10.2 on arm and 6.9 to 11.7 on Windows.
+#
+# SIX SLICE SHARDS, since 2026-12-14. Hash shards were uneven: on run
+# 49176982099 the ubuntu shards' test steps took 359 to 603 s. One local run
+# timed all 2026 tests on 4 threads (junit, 2863 s of tests, 722 s wall), and
+# a 4-slot schedule of each partition's tests, slow tests first, gives the
+# longest shard: hash:k/4 245 s, slice:k/4 210 s, hash:k/6 164 s, slice:k/6
+# 154 s, and k/8 154 s for both. 154 s is `lowered`'s corpus gate alone, one
+# serial test no partition splits, so eight shards buy nothing over six and
+# cost two more builds a host. `lowered` is the next lever.
 #
 #   step                          ubuntu  arm    windows  macos
 #   Rust cache (restore)              10    6        14      10
@@ -141,6 +144,15 @@ on:
   # docs-only commit (see `paths-ignore`) has no run at all. Re-run CI here
   # against the tagged commit and the release goes through.
   workflow_dispatch:
+    inputs:
+      every-host:
+        description: Run the merge queue's hosts too (arm, Windows), not Linux alone
+        type: boolean
+        default: false
+  # The merge queue tests each queued pull request merged onto main, with
+  # every host. Branch protection requires `CI gate`, which reports here and
+  # on the pull request.
+  merge_group:
   push:
     branches: [main]
     # Docs-only commits don't need a build.
@@ -226,15 +238,19 @@ jobs:
   test:
     # One of four shards of the workspace suite. Each shard builds for itself,
     # because a build job and a test archive would put a build and a transfer
-    # in series before the first test. `tests-summary` reports the old name.
-    name: &shard-name tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/4)
-    # The quick tier's leg. `test-full` runs the same steps on the other hosts.
+    # in series before the first test.
+    name: tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/6)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        shard: &shards [1, 2, 3, 4]
+        # The platforms release.yml ships. A pull request and a dispatch run
+        # Linux x86 alone and the merge queue adds arm and Windows. A push to
+        # main runs macOS alone: the queue tested that commit on the other
+        # three, and the free plan runs few macOS jobs at once (a pull
+        # request's macOS jobs queued past their timeout on 2026-12-09).
+        os: &hosts ${{ fromJSON(github.event_name == 'push' && '["macos-latest"]' || (github.event_name == 'merge_group' || inputs.every-host) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest"]') }}
+        shard: [1, 2, 3, 4, 5, 6]
     defaults: &bash
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
@@ -283,78 +299,8 @@ jobs:
           key: vyrn-nextest-v2-${{ matrix.os }}-${{ hashFiles('vyrn.lock') }}
       - name: Formatting gate and workspace tests
         env:
-          VYRN_SHARD: hash:${{ matrix.shard }}/4
+          VYRN_SHARD: slice:${{ matrix.shard }}/6
         run: sh scripts/ci/test.sh
-
-  test-full:
-    name: *shard-name
-    needs: &quick [test, checks, base, check-allocs, gen-engine]
-    if: &after-quick ${{ !cancelled() && (github.event_name == 'push' || !contains(needs.*.result, 'failure')) }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      # The opposite of the release matrix's setting, for the opposite reason:
-      # there a partial matrix must not publish, so the first failure cancels the
-      # rest. Here the whole point is to learn WHICH platforms are broken. One
-      # red leg cancelling the other three would hide a second bug behind the
-      # first and cost another round trip to find it.
-      fail-fast: false
-      matrix:
-        # The platforms release.yml ships, and only those: every published binary
-        # is now built by a machine whose tests ran. Before this, no test had
-        # ever executed on macOS, and Windows was covered only by the
-        # maintainer's dev machine — informally, and never on a pull request.
-        #
-        # This is the cheap tier on purpose: pure Rust, no clang, no wasi
-        # sysroot, no wasmtime download. The expensive jobs below stay on
-        # ubuntu-latest, where a second architecture buys little: the module
-        # targets wasm32, so the HOST architecture does not change its layout.
-        # macOS runs only for main and tags: the free plan runs few macOS
-        # jobs at once, and a pull request's macOS jobs queued past their
-        # timeout on 2026-12-09. A push to main still runs all four.
-        os: &others ${{ fromJSON((github.event_name == 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '["ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || '["ubuntu-24.04-arm", "windows-latest"]') }}
-        shard: *shards
-    defaults: *bash
-    steps: *test-steps
-
-  # The names branch protection requires, one per host. Each fails unless
-  # every shard of its host ran and passed; a host whose shards were skipped
-  # reports a failure, not a pending check.
-  tests-summary:
-    name: tests (workspace) — ${{ matrix.os }}
-    needs: test
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    steps: &summary-steps
-      - name: Every shard of this host passed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOST: tests (workspace) — ${{ matrix.os }}
-        run: |
-          set -eu
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
-            --jq '.jobs[] | select(.name | startswith(env.HOST + " (")) | "\(.conclusion) \(.name)"' > shards
-          cat shards
-          # A shard's name ends in "(k/N)": N shards, all passed.
-          of=$(sed -n '1s|.*/\([0-9]*\))$|\1|p' shards)
-          [ -n "$of" ] && [ "$(grep -c '^success ' shards)" = "$of" ] && [ "$(wc -l < shards)" = "$of" ]
-  tests-full-summary:
-    name: tests (workspace) — ${{ matrix.os }}
-    needs: test-full
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: *others
-    steps: *summary-steps
 
   checks:
     name: checks (bench, LSP, genwasm, docs, install) — ${{ matrix.os }}
@@ -379,14 +325,13 @@ jobs:
     # this job's `compiler` slot with the test job's via rust-cache's
     # `shared-key` is the first thing to try.
     #
-    # This is the quick tier's leg; `checks-full` runs the same steps on the
-    # other hosts.
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: *hosts
     defaults: *bash
-    steps: &checks-steps
+    steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Rust cache
@@ -523,18 +468,6 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  checks-full:
-    name: checks (bench, LSP, genwasm, docs, install) — ${{ matrix.os }}
-    needs: *quick
-    if: *after-quick
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: *others
-    defaults: *bash
-    steps: *checks-steps
-
   wasmhash:
     name: wasm bytes identical across the matrix — ${{ matrix.os }}
     # The same source must produce the same wasm on every host.
@@ -549,15 +482,11 @@ jobs:
     # emits the module itself. The debug `vyrn` is the one the test spawns; the
     # manifest was written by a release build, so a leg that differs also
     # catches a compiler whose output depends on its optimization level.
-    needs: *quick
-    if: *after-quick
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: *others
-        include:
-          - os: ubuntu-latest
+        os: *hosts
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -585,15 +514,11 @@ jobs:
     # Its own job for the reason `wasmhash` is one: no clang, no sysroot, no
     # external wasmtime, and the whole matrix, since the host it runs under is
     # hand-written and each platform's file and stream calls are its own.
-    needs: *quick
-    if: *after-quick
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: *others
-        include:
-          - os: ubuntu-latest
+        os: *hosts
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -615,13 +540,25 @@ jobs:
           if-no-files-found: ignore
 
   judgments:
-    name: corpus judgments
+    name: corpus judgments — ${{ matrix.suites }}
     # The ignored corpus judgments and the refusal-guard mutation run
     # (scripts/ci/judgments.sh). Linux x86 only: they judge the compiler's
-    # verdicts, which no host changes.
-    needs: *quick
-    if: *after-quick
+    # verdicts, which no host changes. In one job on PR run 49181054539 they
+    # took 32.9 min in series: given 467 s, guardmut 219 s with its build,
+    # fnverdicts 170, canon 165, parallel 158, effects 151, typed 148,
+    # verdicts 125, kernel 100 after an 80 s build, coretables 98, testsweep
+    # 66 and syntaxgate 18. Four jobs of 442 to 489 s run them at once. Not on a push to main, nor are the
+    # other Linux-only gates below: the merge queue ran them on that commit.
+    if: &not-push github.event_name != 'push'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suites:
+          - given
+          - fnverdicts coretables guardmut
+          - canon parallel kernel testsweep
+          - effects typed verdicts syntaxgate
     env:
       # A missing external tool fails a test instead of skipping it.
       VYRN_REQUIRE_TOOLS: "1"
@@ -634,17 +571,22 @@ jobs:
         with:
           workspaces: compiler
       - name: Corpus judgments and guard mutations
-        run: sh scripts/ci/judgments.sh
+        run: sh scripts/ci/judgments.sh ${{ matrix.suites }}
 
   route:
-    name: native route, residue and shape sweep
+    name: native route — ${{ matrix.part }}
     # The route harness, the residue ratchet, the shape sweep and the tests
     # that need wasmtime, wasm2c and clang (scripts/ci/route.sh). x86 only:
     # the module targets wasm32, so a second host adds only what the C
-    # compiler decides.
-    needs: *quick
-    if: *after-quick
+    # compiler decides. Two parts at once: on PR run 49181054539 the one job
+    # took 12.6 min, 5 of them building, then route 112 s, residue 75 s,
+    # shapesweep 178 s, codegen and pages 22 s, and benching 63 s, in series.
+    if: *not-push
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [route, sweep]
     env:
       VYRN_REQUIRE_TOOLS: "1"
     steps:
@@ -656,13 +598,13 @@ jobs:
         with:
           workspaces: compiler
       - name: Native route and what needs its tools
-        run: sh scripts/ci/route.sh
+        run: sh scripts/ci/route.sh ${{ matrix.part }}
       - name: Upload fnvalarg's route build (#444)
         if: failure()
         # actions/upload-artifact@v7.0.1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: fnvalarg-route
+          name: fnvalarg-route-${{ matrix.part }}
           path: ${{ runner.temp }}/i444
           if-no-files-found: ignore
 
@@ -671,6 +613,7 @@ jobs:
     # Its own job rather than a step in `test`: it is the only thing in CI that
     # builds wasmtime + cranelift, which is minutes of compile the other jobs
     # must not wait on or share a cache with.
+    if: *not-push
     runs-on: ubuntu-latest
     steps:
       # actions/checkout@v7.0.1
@@ -894,9 +837,10 @@ jobs:
   base:
     name: the commit this run compares against
     # One home for the base `check-allocs` and `corpus` compare against: the
-    # pull request's base, the commit a push to main replaced, or, for a
+    # pull request's base, the main a merge group is merged onto, or, for a
     # track's `gh workflow run ci.yml --ref <branch>`, the branch's merge base
     # with main, which no event field carries.
+    if: *not-push
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.base.outputs.sha }}
@@ -904,7 +848,7 @@ jobs:
       - id: base
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -eu
           [ -n "$BASE" ] || BASE=$(gh api "repos/${{ github.repository }}/compare/main...${{ github.sha }}" --jq .merge_base_commit.sha)
@@ -919,6 +863,7 @@ jobs:
     # binary reads its own tree's `std/`, whose runtime its emitter calls.
     # `compiler_scaling` runs here because it needs the same feature build.
     needs: base
+    if: *not-push
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -984,9 +929,8 @@ jobs:
     # in a root both sides hold fails the job. A root only one side holds is a
     # witness added or removed on purpose, pinned by its own suite: it is
     # listed, not failed. `corpus-diff` holds every line either way.
-    # Not on a push to main: the pull request already ran it.
     needs: base
-    if: github.event_name != 'push'
+    if: *not-push
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -1114,3 +1058,21 @@ jobs:
         with:
           name: pins
           path: ${{ runner.temp }}/pins
+
+  gate:
+    name: CI gate
+    # The one check branch protection requires, on the pull request and in
+    # the merge queue. It fails when any job it needs failed or was
+    # cancelled. A skipped job passes: the hosts a pull request does not run
+    # skip, and `pins` and `bench` are not gates. So a job added here or
+    # renamed needs no change to branch protection.
+    needs: [test, checks, wasmhash, fixtures, judgments, route, gen-engine, base, check-allocs, corpus]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job this run needs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
