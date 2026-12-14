@@ -14,7 +14,7 @@ out=$(cd "$1" && pwd)
 rm -f "$out/counts.tsv"
 suites() {
   cargo nextest run --release -p vyrn-cli --no-fail-fast --status-level fail \
-    --run-ignored all -E 'binary(fixtures) | binary(benchgame)' >"$out/suites-$1.log" 2>&1 ||
+    --run-ignored all -E 'binary(all) & test(/^(fixtures|benchgame)::/)' >"$out/suites-$1.log" 2>&1 ||
     { echo "suites under $1: FAILED, see $out/suites-$1.log"; status=1; }
 }
 export_site() {

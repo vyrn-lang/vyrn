@@ -13,4 +13,4 @@ if [ $status -ne 0 ]; then
   cp /tmp/vyrn-invalid-*.wasm "${TEMP:-/tmp}"/vyrn-invalid-*.wasm "$keep/" 2> /dev/null || true
 fi' EXIT
 cd compiler
-cargo test --quiet -p vyrn-cli --test fixtures -- --ignored --nocapture
+cargo test --quiet -p vyrn-cli --test all -- --ignored --nocapture fixtures::

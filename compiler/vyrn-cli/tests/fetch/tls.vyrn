@@ -1,4 +1,4 @@
-// The HTTPS request `tests/fetch.rs` runs against its own TLS server, whose
+// The HTTPS request `tests/all/fetch.rs` runs against its own TLS server, whose
 // certificate only the test's root signs. The port is a placeholder it
 // replaces.
 import { fetchText, FetchError } from "std/fetch"

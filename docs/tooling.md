@@ -56,7 +56,7 @@ wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
 runtime, as every native binary does. No switch turns certificate verification
 off. A native build also trusts the PEM root that `VYRN_TEST_TLS_ROOT` names and
-says so on stderr; `tests/fetch.rs` uses it for its own server. The shim sends each request with the page's `fetch` and
+says so on stderr; `tests/all/fetch.rs` uses it for its own server. The shim sends each request with the page's `fetch` and
 aborts it with an `AbortController`, so a page reads only what CORS lets it.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake

@@ -39,7 +39,7 @@
 //!
 //! A body's typing reads the declarations and the module state, never what
 //! an earlier body left on the checker: the typing workers take bodies in any
-//! order and give one output (`tests/parallel.rs`). So a replayed body leaves
+//! order and give one output (`tests/all/parallel.rs`). So a replayed body leaves
 //! the next body's typing as it was. Function bodies are replayed or queued
 //! for the workers on the loading thread ([`Checker::replayed`]), and the
 //! merge stores each typed one ([`Checker::store`]); projection, test and

@@ -189,7 +189,7 @@ pub const EXPECTED_CHECK_FAILURE: &[(&str, &str, &str)] = &[
 /// Examples whose behavior only a browser page provides: the `extern` `vyrn` import
 /// namespace (`web/externdemo.html` runs it). Only the harnesses that drive an outside
 /// tool skip these, because wasm2c and the `wasmtime` CLI do not know the namespace.
-/// `tests/fixtures.rs` runs them: its embedded host answers with the canonical
+/// `tests/all/fixtures.rs` runs them: its embedded host answers with the canonical
 /// `extern` trap. The build is pinned by its row in `tests/pins/wasm-sha256.tsv`.
 pub const WASM_ONLY: &[(&str, &str)] = &[(
     "externdemo.vyrn",
@@ -224,7 +224,7 @@ pub fn waiting() -> Vec<String> {
 pub const WAITS: &str = "waits on the host's event loop";
 
 /// Project entries under `examples/*/` that their artifact's floor refuses,
-/// with text the refusal must contain. `tests/floor.rs` asserts each; the corpus
+/// with text the refusal must contain. `tests/all/floor.rs` asserts each; the corpus
 /// harnesses that walk project entries skip them.
 pub const EXPECTED_PROJECT_CHECK_FAILURE: &[(&str, &str, &str)] = &[
     (

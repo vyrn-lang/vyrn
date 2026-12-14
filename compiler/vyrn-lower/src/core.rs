@@ -448,7 +448,7 @@ pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
 /// source order, each once; empty means the rows carry the body end to end.
 /// Tags: `Call:<who>:<name>` for a callee the emitter's function table does
 /// not answer, `Read:<kind>` and `Take:<kind>` for a place, `Opaque:<what>`
-/// for a row that names no value, and `Lambda`. `tests/coredrive.rs` ranks
+/// for a row that names no value, and `Lambda`. `tests/all/coredrive.rs` ranks
 /// them.
 pub fn gaps(body: &Body) -> Vec<String> {
     let mut out = Vec::new();

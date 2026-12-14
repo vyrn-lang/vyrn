@@ -1,0 +1,107 @@
+//! One test binary for the CLI's tests: one crate and one link instead of one
+//! per file, so a build of every test target takes 151 s where it took 198 s.
+//! A file here is a module, and a test's name starts with it (`given::`).
+//! The suites only release jobs run stay their own binaries next to this
+//! directory, so those jobs do not build this one in release.
+
+#[path = "../common/mod.rs"]
+mod common;
+#[path = "../serving/mod.rs"]
+mod serving;
+
+mod action_pins;
+mod audience;
+mod benchgame;
+mod boundaries;
+mod bytesink;
+mod calls;
+mod canon;
+mod check;
+mod checker_census;
+mod cli;
+mod cli_census;
+mod codecs;
+mod codequotes;
+mod columns;
+mod contracts;
+mod coredrive;
+mod coretables;
+mod cost;
+mod derived;
+mod doc;
+mod effects;
+mod elide;
+mod emitter_census;
+mod exports;
+mod fallible;
+mod fetch;
+mod fieldstore;
+mod fix;
+mod fixtures;
+mod floor;
+mod fmt;
+mod fnverdicts;
+mod forms;
+mod frontend_census;
+mod genwasm;
+mod given;
+mod hints;
+mod html;
+mod http;
+mod i18n;
+mod icons;
+mod json;
+mod jsondec;
+mod kernel;
+mod lazyfield;
+mod limits;
+mod lowered;
+mod lowered_dump;
+mod memory;
+mod modelgate;
+mod mustuse;
+mod nullish;
+mod numbers;
+mod pages;
+mod parallel;
+mod parser_census;
+mod places;
+mod plan;
+mod project;
+mod provenance;
+mod reads;
+mod recheck;
+mod refusals;
+mod reload;
+mod reproducible;
+mod reserved;
+mod roles;
+mod rpc;
+mod serve;
+mod simd;
+mod std_names;
+mod std_suite;
+mod stdnames;
+mod stdrows;
+mod stdsyntax;
+mod stores;
+mod strpred;
+mod surface;
+mod symbolmap;
+mod syntaxgate;
+mod testing;
+mod testsweep;
+mod text;
+mod traps;
+mod tw;
+mod typed;
+mod unary;
+mod verdicts;
+mod von;
+mod vyx;
+mod waits;
+mod warnings;
+mod wasmabi;
+mod wasmhash;
+mod wasmio;
+mod whyproofs;
