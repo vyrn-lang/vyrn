@@ -291,6 +291,9 @@ pub enum Premise {
     Raised,
     /// A fact moved by a length change.
     Moved,
+    /// The body's proof, which the logic kernel checked
+    /// ([`crate::vcgen::covered`]).
+    Logic,
     /// A premise the traced walk found no tag for: a defect of the trace.
     Untraced,
 }
