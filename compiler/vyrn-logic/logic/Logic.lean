@@ -1173,11 +1173,15 @@ def Typing.fact (T : Typing) (c : Nat) : List Poly :=
 /-- The facts `T` gives of each atom of `cs`, which hold at every typed state. -/
 def Typing.facts (T : Typing) (cs : List Nat) : F := F.conj (cs.flatMap T.fact)
 
+/-- Whether `p` keeps typing `T`: the empty typing holds of every state, so it
+skips the walk (`Typing.keeps_typed`). -/
+def Typing.keeps (T : Typing) (p : Stmt) : Bool := (T.v.isEmpty && T.a.isEmpty) || p.typed T
+
 /-- The toy verifier: `p` keeps typing `T`, and each goal of its weakest
 precondition, with the facts `T` gives of the atoms `cs` as premises, closes
 by its certificate in `pfs`. `post` reads the returned value as local `R`. -/
 def Toy.check (T : Typing) (cs : List Nat) (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf) : Bool :=
-  p.typed T &&
+  T.keeps p &&
   match wp R p ⟨F.ff, F.ff, F.ff, post⟩ with
   | some (q, os) =>
     match goalsAll ((.imp pre q :: os).map (F.imp (T.facts cs))) with
@@ -2948,6 +2952,23 @@ theorem Typing.facts_holds (T : Typing) (cs : List Nat) (rho : Env) (ht : rho.ty
       . exact Env.at_typed ht _ _
       . exact Env.read_typed ht _ _
 
+/-- The empty typing types every program: each `winT` lies in `Word`. -/
+theorem Stmt.typed_nil : (p : Stmt) -> p.typed ⟨[], []⟩ = true
+  | .set _ e | .store _ _ e | .push _ e => by
+    have := Ex.winT_ok ⟨[], []⟩ e
+    show winSub _ (winOf [] _) = true
+    simp only [winOf, List.find?_nil, winSub, wordWin, Bool.and_eq_true]
+    exact ⟨decide_eq_true this.1, decide_eq_true this.2.2.2⟩
+  | .seq a b | .ite _ a b => by simp only [Stmt.typed, Stmt.typed_nil a, Stmt.typed_nil b, Bool.and_self]
+  | .loop _ b => by simp only [Stmt.typed, Stmt.typed_nil b]
+  | .skip | .brk | .cont | .ret _ | .check _ | .pop _ | .trap => rfl
+
+theorem Typing.keeps_typed (T : Typing) (p : Stmt) (h : T.keeps p = true) : p.typed T = true := by
+  simp only [Typing.keeps, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff] at h
+  rcases h with ⟨hv, ha⟩ | h
+  . obtain ⟨v, a⟩ := T; simp only at hv ha; subst hv; subst ha; exact Stmt.typed_nil p
+  . exact h
+
 /-- The toy verifier is sound: what it accepts is a valid triple from every
 typed state. -/
 theorem toy_sound (T : Typing) (cs : List Nat) (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf)
@@ -2956,6 +2977,7 @@ theorem toy_sound (T : Typing) (cs : List Nat) (R : Nat) (p : Stmt) (pre post : 
   unfold Toy.check at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨hp, h⟩ := h
+  have hp := Typing.keeps_typed T p hp
   split at h
   . rename_i q os hw
     split at h
