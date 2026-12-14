@@ -2,9 +2,12 @@
 //! std/logic (`vyrn-logic/logic/Logic.lean`), and the logic kernel that
 //! evaluates such terms.
 //!
-//! The toy fragment: every name of the body is an `Int64`, a `Bool`, an
-//! `Array<Int64>`, or a record whose fields are `Int64` and `Bool`; a `Bool`
-//! is an `Int64` holding 0 or 1. Its rows are lets and stores of a value or
+//! The toy fragment: every name of the body is an integer of any width, a
+//! `Bool`, an `Array<Int64>`, or a record whose fields are integers and
+//! `Bool`; a slot is a `Vyrn.Word`, an integer in `[-2^63, 2^64)`, and a
+//! `Bool` is a slot holding 0 or 1. An integer keeps its value in its slot,
+//! and an operation whose result is not an `Int64`, or any conversion,
+//! wraps into its type's [`window`] (`Vyrn.Ex.fit`). Its rows are lets and stores of a value or
 //! of `+ - * == != < <= > >= && || ! -`, lets of an array's length or
 //! element, a store of an element, `push` and `pop`, lets, stores and reads
 //! of a record's fields, a record literal, `if`, loops, blocks, `break`,
@@ -70,7 +73,7 @@ pub type Types = HashMap<String, TypeDecl>;
 
 /// What a name of the body holds in the model.
 enum Kind {
-    /// An `Int64` or a `Bool`, in the name's own slot.
+    /// An integer or a `Bool`, in the name's own slot.
     Scalar,
     /// An `Array<Int64>`, the list `Vyrn.Env.a` holds at the name's slot.
     Array,
@@ -88,7 +91,10 @@ enum Kind {
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let scalar = |t: &Type| matches!(t, Type::Int | Type::Bool);
-    let outside = "a name of a type other than Int64, Bool, Array<Int64>, a record and a sum";
+    let outside = "a name of a type other than an integer, Bool, Array<Int64>, a record and a sum";
+    if let Type::IntN { .. } = ty {
+        return Ok(Kind::Scalar);
+    }
     // A declaration reads as its base, each type parameter as the argument
     // at its position.
     let base = match ty {
@@ -166,6 +172,30 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     }
 }
 
+/// The window a value of `Int64` fills: the `2^64` values from `-2^63`.
+pub const INT64: (i128, u128) = (i64::MIN as i128, 1 << 64);
+
+/// The window an integer type's values fill: its least value and how many
+/// there are; `None` for `Int64`, whose operations wrap in the slot as
+/// `Vyrn.Word.wrap`, and for every type that is no integer. A slot holds
+/// `[-2^63, 2^64)`, every width's window.
+fn window(ty: &Type) -> Option<(i128, u128)> {
+    let Type::IntN { bits, signed } = *ty else {
+        return None;
+    };
+    let m = 1u128 << bits;
+    Some((if signed { -((m / 2) as i128) } else { 0 }, m))
+}
+
+/// The value literal `v` of a type with window `w` holds: the one in the
+/// window its bits give, so a `UInt64` literal past `Int64` reads as itself.
+fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
+    match w {
+        Some((lo, m)) => (i128::from(v) - lo).rem_euclid(m as i128) + lo,
+        None => i128::from(v),
+    }
+}
+
 /// Where the model keeps each name of a body in `Vyrn.Env`: a scalar or an
 /// array at the name's index in [`Body::names`]; past the names, a record's
 /// fields and a sum's tag and payloads one slot each, then the slot a
@@ -175,6 +205,11 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
 /// A returned sum's tag is the result itself.
 pub struct Slots {
     kinds: Vec<Kind>,
+    /// Each name's [`window`].
+    windows: Vec<Option<(i128, u128)>>,
+    /// The result's [`window`]; `None` where every `return` hands back a
+    /// literal, whose type the body does not say.
+    result_window: Option<Option<(i128, u128)>>,
     /// What the result holds: its parts precede [`Slots::r`].
     result: Kind,
     /// The slot a switch sets to whether its arm's tag is the scrutinee's.
@@ -194,6 +229,7 @@ impl Slots {
         let kinds = (body.names.iter())
             .map(|n| kind_of(&n.ty, types, &mut next))
             .collect::<Result<Vec<_>, _>>()?;
+        let windows = body.names.iter().map(|n| window(&n.ty)).collect();
         let test = next;
         next += 1;
         let mut measures = Vec::new();
@@ -220,8 +256,11 @@ impl Slots {
             Some(ty) => kind_of(ty, types, &mut next)?,
             None => Kind::Scalar,
         };
+        let result_window = returned.map(window);
         Ok(Slots {
             kinds,
+            windows,
+            result_window,
             result,
             test,
             measures,
@@ -294,9 +333,54 @@ impl Slots {
         }
     }
 
+    /// The [`window`] literal `v` returned reads in; `Err` for a negative
+    /// one where no `return` names the result's type, which could be a
+    /// `UInt64` past `Int64`.
+    fn result_window(&self, v: &Val) -> Result<Option<(i128, u128)>, Unfit> {
+        match (self.result_window, v) {
+            (Some(w), _) => Ok(w),
+            (None, Val::Lit(Lit::Int(i))) if *i < 0 => {
+                Err("a negative literal whose type no return names")
+            }
+            (None, _) => Ok(None),
+        }
+    }
+
+    /// The [`window`] of the type of what slot `x` holds: a name, a field
+    /// or a payload.
+    fn slot_window(&self, x: usize) -> Option<(i128, u128)> {
+        if x < self.windows.len() {
+            return self.window(x);
+        }
+        let mut parts = self.kinds.iter().chain([&self.result]);
+        parts
+            .find_map(|k| match k {
+                Kind::Record { first, fields } => {
+                    let f = fields.get(x.checked_sub(*first)?)?;
+                    Some(window(&f.ty))
+                }
+                Kind::Sum { variants, .. } => variants
+                    .iter()
+                    .find_map(|(_, first, ps)| Some(window(ps.get(x.checked_sub(*first)?)?))),
+                Kind::Scalar | Kind::Array => None,
+            })
+            .flatten()
+    }
+
+    /// The [`window`] of name `x`'s type.
+    fn window(&self, x: usize) -> Option<(i128, u128)> {
+        self.windows.get(x).copied().flatten()
+    }
+
     /// What every value of name `x` holds besides its type's rule: a sum's
-    /// tag names one of its variants.
+    /// tag names one of its variants, and an integer lies in its window.
     pub fn facts(&self, x: usize) -> Vec<Poly> {
+        if let Some((lo, m)) = self.window(x) {
+            return vec![
+                Poly::var(x, 1).shift(-lo),
+                Poly::var(x, -1).shift(lo + m as i128 - 1),
+            ];
+        }
         match self.sum(x) {
             Some((tag, vs)) => vec![
                 Poly::var(tag, 1),
@@ -525,9 +609,9 @@ impl Poly {
 
     /// The value at the locals `env` with every array empty, as
     /// `Vyrn.Env.zero` holds them; `None` past `i128`.
-    pub fn eval(&self, env: &[i64]) -> Option<i128> {
+    pub fn eval(&self, env: &[i128]) -> Option<i128> {
         let at = |c: usize| match atomic(c) {
-            Atomic::Local(x) => i128::from(env[x]),
+            Atomic::Local(x) => env[x],
             Atomic::Read { .. } => 0,
         };
         (self.ts.iter()).try_fold(self.c, |acc, (m, k)| {
@@ -543,10 +627,19 @@ const MAX: i128 = i64::MAX as i128;
 /// The facts that make atom `a` hold, as the emitted check decides it.
 /// `None` for an atom outside the toy fragment.
 pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
-    if !matches!(a.ty, Type::Int | Type::Bool) {
+    // A comparison of another width compares two lone values, each its
+    // integer, so its emitted check reads no sum.
+    let lone = a.l.alone().is_some() && a.r.alone().is_some();
+    let read = match &a.ty {
+        Type::Int | Type::Bool => true,
+        Type::IntN { .. } => lone,
+        _ => false,
+    };
+    if !read {
         return None;
     }
-    let (l, r) = (side_poly(&a.l, slots)?, side_poly(&a.r, slots)?);
+    let w = window(&a.ty);
+    let (l, r) = (side_poly(&a.l, slots, w)?, side_poly(&a.r, slots, w)?);
     let mut out = match a.op {
         BinOp::LtEq => vec![r.plus(&l, -1)],
         BinOp::Lt => vec![r.plus(&l, -1).shift(-1)],
@@ -570,7 +663,7 @@ pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
 fn product_polys(p: &Product, slots: &Slots) -> Option<Vec<Poly>> {
     let mono = |(k, m): &(i64, Vec<Operand>)| {
         (m.iter()).try_fold(Poly::constant(i128::from(*k)), |acc, o| {
-            acc.mul(&operand_poly(1, o, slots)?)
+            acc.mul(&operand_poly(1, o, slots, None)?)
         })
     };
     let sum = (p.sum.iter()).try_fold(Poly::constant(0), |acc, t| Some(acc.plus(&mono(t)?, 1)))?;
@@ -591,7 +684,9 @@ fn clause_polys(atoms: &[Atom], products: &[Product], slots: &Slots) -> Option<V
     Some(atoms.chain(products).collect::<Option<Vec<_>>>()?.concat())
 }
 
-fn operand_poly(k: i64, o: &Operand, slots: &Slots) -> Option<Poly> {
+/// Operand `o` times `k`, a literal read in the window `w` of the
+/// comparison's type.
+fn operand_poly(k: i64, o: &Operand, slots: &Slots, w: Option<(i128, u128)>) -> Option<Poly> {
     let k = i128::from(k);
     match (&o.of, o.part.as_deref()) {
         (Val::Name(n), None) if !slots.whole(n.index()) => Some(Poly::var(n.index(), k)),
@@ -599,7 +694,7 @@ fn operand_poly(k: i64, o: &Operand, slots: &Slots) -> Option<Poly> {
             Some(Poly::var(len_at(n.index())?, k))
         }
         (Val::Name(n), Some(f)) => Some(Poly::var(slots.field(n.index(), f)?, k)),
-        (Val::Lit(Lit::Int(v)), None) => Some(Poly::constant(k * i128::from(*v))),
+        (Val::Lit(Lit::Int(v)), None) => Some(Poly::constant(k * lit_in(*v, w))),
         _ => None,
     }
 }
@@ -630,9 +725,9 @@ fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
     Some(out.unwrap_or(Ex::Lit(0)))
 }
 
-fn side_poly(s: &Side, slots: &Slots) -> Option<Poly> {
+fn side_poly(s: &Side, slots: &Slots, w: Option<(i128, u128)>) -> Option<Poly> {
     s.terms().try_fold(Poly::constant(0), |acc, (k, o)| {
-        Some(acc.plus(&operand_poly(*k, o, slots)?, 1))
+        Some(acc.plus(&operand_poly(*k, o, slots, w)?, 1))
     })
 }
 
@@ -645,7 +740,7 @@ fn side_ranges(s: &Side, slots: &Slots) -> Option<Vec<Poly>> {
         out.push(Poly::constant(MAX).plus(l, -1));
     };
     for (k, o) in s.terms() {
-        let t = operand_poly(*k, o, slots)?;
+        let t = operand_poly(*k, o, slots, None)?;
         if *k != 1 {
             within(&t, &mut out);
         }
@@ -686,7 +781,7 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
         a.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
             let t = match t {
                 Arm::Bound => Poly::var(k, i128::from(*f)),
-                Arm::Of(o) => operand_poly(*f, &name(o)?, slots)?,
+                Arm::Of(o) => operand_poly(*f, &name(o)?, slots, None)?,
                 Arm::At(xs, i) => {
                     let Val::Name(xs) = name(xs)?.of else {
                         return None;
@@ -714,7 +809,7 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
     };
     let side = |s: &Side| {
         let by = |j: usize| Some(Val::Name(Name(at(Name(j as u32))? as u32)));
-        side_poly(&s.with(&by)?, slots)
+        side_poly(&s.with(&by)?, slots, None)
     };
     let mut body = Vec::new();
     for (l, op, r) in &q.atoms {
@@ -764,6 +859,9 @@ pub enum Ex {
     /// `Vyrn.Ex.div`: the operand over a positive literal, rounded toward
     /// zero.
     Div(Box<Ex>, u64),
+    /// `Vyrn.Ex.fit`: the operand wrapped into the `m` values from `lo`, as
+    /// an operation of a type other than `Int64` wraps at its width.
+    Fit(i128, u128, Box<Ex>),
     Op(&'static str, Vec<Ex>),
 }
 
@@ -852,7 +950,7 @@ impl Arrays<'_> {
             return Err("a measure of more than one comparison");
         };
         let mut polys = atom_polys(a, self.slots).ok_or("a measure outside the fragment")?;
-        let m = (side_poly(&a.l, self.slots).zip(side_poly(&a.r, self.slots)))
+        let m = (side_poly(&a.l, self.slots, None).zip(side_poly(&a.r, self.slots, None)))
             .map(|(l, r)| l.plus(&r, -1))
             .ok_or("a measure outside the fragment")?;
         if start {
@@ -877,7 +975,12 @@ impl Arrays<'_> {
     }
 
     fn val(&self, v: &Val) -> Result<Ex, Unfit> {
-        val(v, self.slots)
+        val(v, self.slots, None)
+    }
+
+    /// Value `v` set into slot `x`: a literal reads in the slot's window.
+    fn val_at(&self, v: &Val, x: usize) -> Result<Ex, Unfit> {
+        val(v, self.slots, self.slots.slot_window(x))
     }
 
     /// The slot of field `f` of the record `p` names.
@@ -1030,7 +1133,7 @@ impl Arrays<'_> {
                 let op = if *b { "Vyrn.Ex.le" } else { "Vyrn.Ex.lt" };
                 Ex::Op(op, vec![Ex::Lit(0), Ex::Lit(0)])
             }
-            v => self.settle(self.val(v)?),
+            v => self.settle(self.val_at(v, n)?),
         };
         Ok(Stmt::Set(n, e))
     }
@@ -1061,7 +1164,7 @@ impl Arrays<'_> {
                 }
                 for (j, (a, _)) in args.iter().enumerate() {
                     let v = match a {
-                        Arg::Val(v) => self.val(v)?,
+                        Arg::Val(v) => self.val_at(v, first + j)?,
                         Arg::Place(Place::Name(x)) => self.val(&Val::Name(*x))?,
                         Arg::Place(_) => return Err("a payload of a part"),
                     };
@@ -1074,7 +1177,7 @@ impl Arrays<'_> {
                 for (x, f) in self.slots.fields(n.index()) {
                     let at = (fs.iter().position(|g| *g == f.name))
                         .ok_or("a record literal that fills no field")?;
-                    sets.push(Stmt::Set(x, self.val(&vs[at])?));
+                    sets.push(Stmt::Set(x, self.val_at(&vs[at], x)?));
                 }
                 Stmt::Block(sets)
             }
@@ -1110,7 +1213,29 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), Ex::Len(self.of(p)?))
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,
-            St::Let(n, rhs) => Stmt::Set(n.index(), ex(rhs, self.slots)?),
+            St::Let(n, rhs) => {
+                let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
+                // An operation or a conversion wraps at its result's width.
+                // `Int64`'s operations wrap in the slot already; a
+                // conversion to it wraps a `UInt64` past it.
+                let conv = matches!(rhs, Rhs::Prim(Op::Conv(_), ..));
+                let wraps = conv
+                    || matches!(
+                        e,
+                        Ex::Op(
+                            "Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg",
+                            _
+                        )
+                    );
+                Stmt::Set(
+                    n.index(),
+                    match (self.slots.window(n.index()), conv) {
+                        (Some((lo, m)), _) if wraps => Ex::Fit(lo, m, Box::new(e)),
+                        (None, true) => Ex::Fit(INT64.0, INT64.1, Box::new(e)),
+                        _ => e,
+                    },
+                )
+            }
             St::Store {
                 place: Place::Name(n),
                 value: Val::Name(m),
@@ -1120,7 +1245,10 @@ impl Arrays<'_> {
                 place: Place::Field(p, f),
                 value,
                 ..
-            } => Stmt::Set(self.field(p, f)?, self.val(value)?),
+            } => {
+                let x = self.field(p, f)?;
+                Stmt::Set(x, self.val_at(value, x)?)
+            }
             St::Store {
                 place: Place::Name(n),
                 value,
@@ -1194,7 +1322,10 @@ impl Arrays<'_> {
                 value: Some(v),
                 is_try: false,
                 ..
-            } => Stmt::Ret(self.val(v)?),
+            } => Stmt::Ret(match v {
+                Val::Name(_) => self.val(v)?,
+                v => val(v, self.slots, self.slots.result_window(v)?)?,
+            }),
             St::Switch {
                 on: Val::Name(on),
                 arms,
@@ -1238,14 +1369,46 @@ impl Arrays<'_> {
     }
 }
 
-fn ex(rhs: &Rhs, slots: &Slots) -> Result<Ex, Unfit> {
+/// The expression of `rhs`, set into a slot of window `w`: an operation's
+/// literals read in its operands' window, which a comparison takes from a
+/// name it compares and every other operation from `w`.
+fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
-        Rhs::Val(v) => return val(v, slots),
+        Rhs::Val(v) => return val(v, slots, w),
         Rhs::Prim(op, args, _) => (op, args),
         _ => return Err("a right-hand side other than a value or an operator"),
     };
-    let mut args = (args.iter().map(|v| val(v, slots))).collect::<Result<Vec<_>, _>>()?;
+    let named = args.iter().find_map(|v| match v {
+        Val::Name(n) => Some(slots.window(n.index())),
+        Val::Lit(_) => None,
+    });
+    let w = match op {
+        Op::Bin(
+            BinOp::Eq
+            | BinOp::NotEq
+            | BinOp::Lt
+            | BinOp::LtEq
+            | BinOp::Gt
+            | BinOp::GtEq
+            | BinOp::And
+            | BinOp::Or,
+        ) => named,
+        Op::Conv(_) => named,
+        _ => Some(w),
+    };
+    // Literals alone carry no type: one past `Int64` could be a `UInt64`'s.
+    let w = w.or_else(|| {
+        (args.iter())
+            .all(|v| !matches!(v, Val::Lit(Lit::Int(i)) if *i < 0))
+            .then_some(None)
+    });
+    let Some(w) = w else {
+        return Err("an operation on negative literals alone");
+    };
+    let mut args = (args.iter().map(|v| val(v, slots, w))).collect::<Result<Vec<_>, _>>()?;
     let head = match (op, args.len()) {
+        // An integer's conversion is its value, wrapped by the let's width.
+        (Op::Conv(Type::Int | Type::IntN { .. }), 1) => return Ok(args.remove(0)),
         (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
         (Op::Un(UnOp::Not), 1) => "Vyrn.Ex.not",
         (Op::Bin(b), 2) => match b {
@@ -1278,11 +1441,12 @@ fn ex(rhs: &Rhs, slots: &Slots) -> Result<Ex, Unfit> {
     Ok(Ex::Op(head, args))
 }
 
-fn val(v: &Val, slots: &Slots) -> Result<Ex, Unfit> {
+/// Value `v`; a literal reads in window `w` of its type.
+fn val(v: &Val, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     match v {
         Val::Name(n) if slots.whole(n.index()) => Err("a record or a sum as a value"),
         Val::Name(n) => Ok(Ex::Var(n.index())),
-        Val::Lit(Lit::Int(i)) => Ok(Ex::Lit(i128::from(*i))),
+        Val::Lit(Lit::Int(i)) => Ok(Ex::Lit(lit_in(*i, w))),
         Val::Lit(Lit::Bool(b)) => Ok(Ex::Lit(i128::from(*b))),
         Val::Lit(_) => Err("a literal other than an integer or a Boolean"),
     }
@@ -1366,6 +1530,10 @@ fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
             let (a, d) = (ex_term(lg, a), lg.nat(*d));
             lg.app("Vyrn.Ex.div", 0, &[a, d])
         }
+        Ex::Fit(lo, m, a) => {
+            let (lo, m, a) = (lg.int(*lo), lg.nat_wide(*m), ex_term(lg, a));
+            lg.app("Vyrn.Ex.fit", 0, &[lo, m, a])
+        }
         Ex::Op(head, args) => {
             let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();
             lg.app(head, 0, &args)
@@ -1418,6 +1586,11 @@ impl Logic {
     }
 
     pub fn nat(&mut self, n: u64) -> ExprId {
+        self.env.store.nat_lit(BigUint::from(n))
+    }
+
+    /// The natural `n`, which may pass `u64`.
+    pub fn nat_wide(&mut self, n: u128) -> ExprId {
         self.env.store.nat_lit(BigUint::from(n))
     }
 
@@ -1615,7 +1788,7 @@ impl Logic {
     /// (fun v s' => post.holds (s'.set r v))`.
     pub fn triple(&mut self, r: usize, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
         let env = self.k("Vyrn.Env", 0);
-        let int64 = self.k("Vyrn.Int64", 0);
+        let int64 = self.k("Vyrn.Word", 0);
         let s = self.env.store.bvar(0);
         let holds = self.app("Vyrn.F.holds", 0, &[s, pre]);
         let pre_fn = self.env.store.lam(env, holds);
@@ -1633,7 +1806,7 @@ impl Logic {
         let mut env = self.k("Vyrn.Env.zero", 0);
         for (x, v) in args {
             let (x, v) = (self.nat(*x as u64), self.int(i128::from(*v)));
-            let v = self.app("Vyrn.Int64.wrap", 0, &[v]);
+            let v = self.app("Vyrn.Word.ofInt", 0, &[v]);
             env = self.app("Vyrn.Env.set", 0, &[env, x, v]);
         }
         env

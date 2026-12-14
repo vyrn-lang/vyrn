@@ -597,10 +597,20 @@ recursing, and a call of a function from its own elaboration is refused.
 
 `vyrn_lower::model` is the model: `model::stmt` writes a core body of the
 toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
-`Stmt.run` in std/logic. The fragment is every body whose names are `Int64`
-or `Bool` (a `Bool` is an `Int64` holding 0 or 1), with lets, stores,
+`Stmt.run` in std/logic. A slot is a `Vyrn.Word`, an integer in
+`[-2^63, 2^64)`, which holds a value of every integer width. The fragment
+is every body whose names are integers or `Bool` (a `Bool` is a slot
+holding 0 or 1), with lets, stores,
 integer and Boolean operators, `if`, loops, `break`, `continue`, `return`,
-traps and clause checks. A value and a clause atom read as `Poly`; `*` of
+traps and clause checks. `+`, `-` and `*` wrap into `Int64`; an operation
+whose result has another width, and every conversion, is
+`Vyrn.Ex.fit lo m e`: `e` wrapped into the `m` values from `lo`, its
+type's window, and its `fits` goal holds `e` in the window, so one
+constructor serves every width and signedness. A literal reads in the
+window of its type, taken from the slot it is set into, the name it is
+compared with or the clause atom's type, so a `UInt64` literal past
+`Int64` is itself; a negative literal whose type nothing names is outside
+the fragment. A value and a clause atom read as `Poly`; `*` of
 two locals is a monomial, so a body that multiplies has a model. A `PCert` scales premises
 and products of premises, and the residual must be a constant at least 0.
 A clause atom becomes the facts `0 <= p` that make

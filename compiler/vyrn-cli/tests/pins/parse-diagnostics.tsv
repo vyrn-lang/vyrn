@@ -990,10 +990,12 @@ compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84
 compiler/vyrn-cli/tests/proved/core/fillbad.vyrn	0	cbf29ce484222325	20	20	105e489eac85c4d6
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
 compiler/vyrn-cli/tests/proved/core/maxbad.vyrn	0	cbf29ce484222325	20	17	b79fd0feb3fa7923
+compiler/vyrn-cli/tests/proved/core/narrowbad.vyrn	0	cbf29ce484222325	20	15	0f3ffabe8140aaa8
 compiler/vyrn-cli/tests/proved/core/optionbad.vyrn	0	cbf29ce484222325	20	17	b1db473633cc9bfc
 compiler/vyrn-cli/tests/proved/core/scan.vyrn	0	cbf29ce484222325	20	17	0c125e9d3180c6c2
 compiler/vyrn-cli/tests/proved/core/spanbad.vyrn	0	cbf29ce484222325	20	16	ad852e2f7e338eec
 compiler/vyrn-cli/tests/proved/core/sumoddbad.vyrn	0	cbf29ce484222325	20	16	054cf21c569b511b
+compiler/vyrn-cli/tests/proved/core/unsignedbad.vyrn	0	cbf29ce484222325	20	14	548b688043c1fa85
 compiler/vyrn-cli/tests/proved/main.vyrn	0	cbf29ce484222325	20	18	eecd06e1e9f301d8
 compiler/vyrn-cli/tests/refusals/apart/kid.vyrn	0	cbf29ce484222325	20	15	33857300c8327a01
 compiler/vyrn-cli/tests/refusals/gen/badcopy.vyrn	0	cbf29ce484222325	20	16	89dd776dfe36290e
@@ -1591,6 +1593,7 @@ examples/mustuse.vyrn	0	cbf29ce484222325	20	18	4f9e55376082fae3
 examples/mustuse_abandoned.vyrn	0	cbf29ce484222325	20	17	977e0279734b1cb6
 examples/namedplace.vyrn	0	cbf29ce484222325	20	18	4d77759de447549e
 examples/namespace.vyrn	0	cbf29ce484222325	20	19	c11133aadb9bcc36
+examples/narrowfits.vyrn	0	cbf29ce484222325	20	17	d23842bc7b481d32
 examples/nbody.vyrn	0	cbf29ce484222325	20	18	e383f622da25a0bd
 examples/nbodycols.vyrn	0	cbf29ce484222325	20	17	ef17a9b9bfd38585
 examples/nestedsum.vyrn	0	cbf29ce484222325	20	15	98779292cd80a2c0
