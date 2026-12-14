@@ -9384,8 +9384,9 @@ pub fn refuses() -> bool {
 }
 
 /// Whether `b` or a lambda in it states a proof row: a loop's clause, a
-/// promise over another name than its binding ([`Raises::Depends`]), or the
-/// rule of a record type `proved` answers for ([`Raises::Fields`]). It
+/// promise over another name than its binding ([`Raises::Depends`]), the
+/// rule of a record type `proved` answers for ([`Raises::Fields`]), or a
+/// result clause over the payload of the result ([`Raises::Payload`]). It
 /// allocates nothing: it runs for every body the typed judgment judges.
 fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
     let any = |ss: &[St]| {
@@ -9408,7 +9409,11 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
         any(ss, b, proved)
     };
     let other = |(n, p): &(Name, Promise)| p.reaches(*n);
-    any(&b.stmts) || b.rechecked().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
+    let payload = (b.ensures.as_ref()).is_some_and(|e| e.states_payload());
+    any(&b.stmts)
+        || payload
+        || b.rechecked().any(other)
+        || b.lambdas.iter().any(|l| proves(l, proved))
 }
 
 /// Judges one built body with the typed judgment and answers whether it
@@ -9526,6 +9531,10 @@ fn typed(
                     Raises::Fields { record } => {
                         let ty = &f.names[record.index()].ty;
                         rule!(ValueFieldUnproved, ty, why)
+                    }
+                    Raises::Payload => {
+                        let name = f.spelled(&f.name);
+                        rule!(PayloadUnshown, name, clause = inv(), why)
                     }
                     _ => rule!(ProvedKept, what = crate::insight::guarded(&c.guard), why),
                 };

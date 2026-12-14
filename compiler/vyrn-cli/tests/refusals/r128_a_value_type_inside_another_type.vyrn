@@ -1,8 +1,8 @@
-// A value type inside an `Option` has no clause to carry its rule.
+// A value type inside an `Array` has no clause to carry its rule.
 type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
 
-fn first(xs: Array<Int64>) -> Option<Index<xs>> {
-    return None
+fn all(xs: Array<Int64>) -> Array<Index<xs>> {
+    return []
 }
 
 fn main() -> Int64 {

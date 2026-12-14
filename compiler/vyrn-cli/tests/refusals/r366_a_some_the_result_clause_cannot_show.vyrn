@@ -1,0 +1,17 @@
+// A `Some` of a result's `Option<Index<xs>>` must be proved in range.
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn find(xs: Array<Int64>, x: Int64) -> Option<Index<xs>> {
+    let mut i = 0
+    while i < xs.length {
+        if xs[i] == x {
+            return Some(i + 1)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1158,6 +1158,15 @@ fn census() -> Vec<Row> {
             "cannot write into `s` in place: a write could break the rule of `NonEmpty`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r366_a_some_the_result_clause_cannot_show.vyrn",
+            "a returned `Some` proves the rule of a result's `Option` of a value type",
+            "the result clause of `find`, `payload(value) >= 0 && payload(value) < xs.length`, \
+             states the value a `Some` holds, which no build checks, and this return may break \
+             it: it needs `i + 1 < xs.length`, and `xs` is a parameter, so the function cannot \
+             know what its callers pass",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

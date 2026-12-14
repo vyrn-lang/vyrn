@@ -643,6 +643,9 @@ fn erase_site(
     kinds: &Kinds,
     refused: &mut Vec<(usize, Rule)>,
 ) -> bool {
+    if let Roots::Result(_) = roots {
+        payload_site(ty, clause, line, roots, kinds, refused);
+    }
     let Type::App(Head::Decl(name), args) = &*ty else {
         return false;
     };
@@ -674,6 +677,61 @@ fn erase_site(
         });
     }
     open
+}
+
+/// Erases the value type `V` of the result type `Option<V>` to its base,
+/// where that is an integer type, and joins its rule, with `@payload(value)` in place of `value`, to the
+/// result clause `clause`: the integer prover reads it of the integer a
+/// `Some` holds ([`crate::core::check::PAYLOAD`]), and no build checks it.
+fn payload_site(
+    ty: &mut Type,
+    clause: &mut Option<Expr>,
+    line: usize,
+    roots: Roots<'_>,
+    kinds: &Kinds,
+    refused: &mut Vec<(usize, Rule)>,
+) {
+    let option = crate::sums::option();
+    let inner = match ty {
+        Type::App(Head::Decl(name), args) if name.as_str() == option.name => match &mut args[..] {
+            [Arg::Type(inner)] => inner,
+            _ => return,
+        },
+        Type::Enum(vs) if option.is(vs) => {
+            let success = vs.iter_mut().find(|v| v.name == option.success());
+            match success.map(|v| &mut v.payload[..]) {
+                Some([inner]) => inner,
+                _ => return,
+            }
+        }
+        _ => return,
+    };
+    // Only the integer prover reads a payload, so a value type over another
+    // base stays where it is, and is refused there.
+    let (mut base, mut rule, mut own) = (inner.clone(), None, Vec::new());
+    erase_site(&mut base, &mut rule, line, roots, kinds, &mut own);
+    if crate::validate::width(&base).is_none() {
+        return;
+    }
+    *inner = base;
+    refused.append(&mut own);
+    let Some(mut rule) = rule else { return };
+    crate::project::walk_bare(&mut rule, &mut |e| {
+        if matches!(e, Expr::Var { name, .. } if name == "value") {
+            let value = Expr::var("value", line);
+            *e = Expr::call(crate::core::check::PAYLOAD, vec![value], line);
+        }
+    });
+    *clause = Some(match clause.take() {
+        Some(c) => Expr::Binary {
+            op: BinOp::And,
+            lhs: Box::new(rule),
+            rhs: Box::new(c),
+            line,
+            id: Id::NEW,
+        },
+        None => rule,
+    });
 }
 
 /// Erases each field of the record `d` whose type is a value type over

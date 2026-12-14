@@ -1547,6 +1547,9 @@ rules! {
         than `{name}.{short}`, which breaks the `where` rule of `{n}`"
         fix "store into `{name}.{short}` before any statement after line {k} that does not \
             store into `{name}`";
+    PayloadUnshown { name, clause, why }
+        "the result clause of `{name}`, `{clause}`, states the value a `Some` holds, \
+        which no build checks, and this return may break it: {why}";
     ProvedKept { what, why }
         "the {what} check stays at run time, and this module is in `proved` (vyrn.json): {why}";
     RemoveNotMut { op, name } "cannot `{op}` from `{name}` (declared without `mut`)";

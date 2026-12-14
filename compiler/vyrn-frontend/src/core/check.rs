@@ -111,6 +111,11 @@ pub enum Raises {
     /// [`Guard::Rule`] carries. No build runs it: a program that keeps one is
     /// refused.
     Fields { record: crate::core::Name },
+    /// The comparisons of the function's own result clause over the
+    /// integer a returned `Some` holds ([`Ensures::payload_over`]), which
+    /// [`Guard::Clause`] carries with the clause as its `says`. No build
+    /// runs it: a program that keeps one is refused.
+    Payload,
 }
 
 impl Raises {
@@ -126,6 +131,7 @@ impl Raises {
             Raises::Measure { .. } => "measure",
             Raises::Depends { .. } => "depends",
             Raises::Fields { .. } => "fields",
+            Raises::Payload => "payload",
         }
     }
 
@@ -139,6 +145,7 @@ impl Raises {
                 | Raises::Measure { .. }
                 | Raises::Depends { .. }
                 | Raises::Fields { .. }
+                | Raises::Payload
         )
     }
 }
@@ -224,6 +231,14 @@ pub struct Ensures {
     or: Vec<Vec<Atom>>,
     /// The comparisons that multiply values, outside every case.
     products: Vec<Product>,
+    /// The comparisons over the integer a `Some` result holds
+    /// ([`PAYLOAD`]), outside every case. A `None` holds each. Nothing
+    /// checks one at run time, so a body that cannot show one at a return
+    /// is refused.
+    payload: Vec<Atom>,
+    /// The clause in source form, which a refusal of a payload comparison
+    /// quotes.
+    pub clause: Arc<str>,
     /// How many parameters the function takes.
     params: usize,
     /// The sentence a failure prints ([`crate::trap::result_clause`]).
@@ -659,6 +674,11 @@ impl Opaque {
 }
 
 impl Atom {
+    /// Whether a side reads the payload of the result ([`PAYLOAD`]).
+    pub fn reads_payload(&self) -> bool {
+        (self.l.terms().chain(self.r.terms())).any(|(_, o)| o.part.as_deref() == Some(PAYLOAD))
+    }
+
     /// The atom with each `Val::Name(Name(k))` of [`clauses`] replaced by
     /// `by(k)`: a call's argument or a body's parameter. `None` when `by`
     /// has none.
@@ -1103,6 +1123,9 @@ pub fn spelled(e: &Expr) -> String {
         } => format!("!({})", spelled(expr)),
         Expr::Call { name, args, .. } if name == AT && args.len() == 2 => {
             format!("{}[{}]", spelled(&args[0]), spelled(&args[1]))
+        }
+        Expr::Call { name, args, .. } if name == PAYLOAD && args.len() == 1 => {
+            format!("payload({})", spelled(&args[0]))
         }
         Expr::Call { name, args, .. }
             if crate::prelude::method_surface(name) != name && !args.is_empty() =>
@@ -1691,7 +1714,8 @@ impl Ensures {
         }
         // A fact is only a conjunct, so no case of `or` is empty.
         let products = std::mem::take(&mut facts.products);
-        if atoms.is_empty() && or.is_empty() && products.is_empty() {
+        let payload = std::mem::take(&mut facts.payload);
+        if atoms.is_empty() && or.is_empty() && products.is_empty() && payload.is_empty() {
             return Ok(None);
         }
         let says = crate::trap::result_clause(func).into();
@@ -1700,6 +1724,8 @@ impl Ensures {
             atoms,
             or,
             products,
+            payload,
+            clause: spelled(e).into(),
             params,
             says,
             line,
@@ -1723,6 +1749,18 @@ impl Ensures {
             true => std::mem::take(&mut rest.bounded),
             false => Vec::new(),
         }
+    }
+
+    /// Whether a return checks a comparison or a product, besides the
+    /// payload's.
+    pub fn checks(&self) -> bool {
+        !(self.atoms.is_empty() && self.or.is_empty() && self.products.is_empty())
+    }
+
+    /// Whether the clause compares the payload of the result: each return
+    /// states a proof row ([`Raises::Payload`]).
+    pub fn states_payload(&self) -> bool {
+        !self.payload.is_empty()
     }
 
     /// How many cases the clause states: one without `||`.
@@ -1764,6 +1802,18 @@ impl Ensures {
     ) -> impl Iterator<Item = Option<Product>> + 'a {
         let by = self.operands(result, param, old);
         self.products.iter().map(move |p| p.map(&by))
+    }
+
+    /// The comparisons over the payload of the result, over the names of
+    /// [`Ensures::over`]: each reads the payload of `result`.
+    pub fn payload_over<'a>(
+        &'a self,
+        result: Option<&'a Val>,
+        param: &'a dyn Fn(usize) -> Option<Val>,
+        old: &'a dyn Fn(usize, Option<&str>) -> Option<Val>,
+    ) -> impl Iterator<Item = Option<Atom>> + 'a {
+        let by = self.operands(result, param, old);
+        self.payload.iter().map(move |a| a.map(&by))
     }
 
     /// Each operand of the clause over the names of [`Ensures::over`].
@@ -1912,7 +1962,8 @@ impl Ensures {
     /// parameter, the part, and its integer type.
     pub fn olds(&self) -> Vec<(usize, Option<String>, Type)> {
         let mut out: Vec<(usize, Option<String>, Type)> = Vec::new();
-        for a in self.atoms.iter().chain(self.or.iter().flatten()) {
+        let atoms = self.atoms.iter().chain(self.or.iter().flatten());
+        for a in atoms.chain(&self.payload) {
             for (_, o) in a.l.terms().chain(a.r.terms()) {
                 let Val::Name(j) = &o.of else { continue };
                 let Some(k) = j.index().checked_sub(1 + self.params) else {
@@ -2014,6 +2065,7 @@ struct Rest<'o> {
     facts: Vec<(Word, Type)>,
     opaque: Vec<Stated>,
     products: Vec<Product>,
+    payload: Vec<Atom>,
     bounded: Vec<Bounded>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
@@ -2027,6 +2079,7 @@ impl<'o> Rest<'o> {
             facts: Vec::new(),
             opaque: Vec::new(),
             products: Vec::new(),
+            payload: Vec::new(),
             bounded: Vec::new(),
             implied: Vec::new(),
             frames: Vec::new(),
@@ -2172,16 +2225,17 @@ fn conj(
         if neg || rest.joined || !matches!(of, Of::Result(_)) {
             return Err(form());
         }
+        let orders = rest.orders;
         // `then` may also compare integers, as an opaque atom: the fact
         // judgment shows it where a variant's facts state it.
         let side = |x: &Expr, then: bool| -> Result<Vec<Stated>, crate::rules::Rule> {
             let mut parts = Vec::new();
             split(x, &mut parts);
             let each = parts.into_iter().map(|p| {
-                let atom = match (opaque(of, p, false, decls, rest.orders)?, p) {
+                let atom = match (opaque(of, p, false, decls, orders)?, p) {
                     (Some(atom), _) => atom,
                     (None, Expr::Binary { op, lhs, rhs, .. }) if then && op.compare().is_some() => {
-                        let args = [lhs, rhs].map(|t| term(of, t, decls, rest.orders));
+                        let args = [lhs, rhs].map(|t| term(of, t, decls, orders));
                         let [l, r] = args;
                         Opaque {
                             neg: false,
@@ -2198,7 +2252,45 @@ fn conj(
             });
             each.collect()
         };
-        let (when, then) = (side(lhs, false)?, side(rhs, true)?);
+        let when = side(lhs, false)?;
+        // Under `isSome(value)` alone, a comparison of integers that reads
+        // `payload(value)` reads it as [`PAYLOAD`], a comparison of the
+        // integer prover's.
+        let some = match when.as_slice() {
+            [Stated {
+                atom:
+                    Opaque {
+                        neg: false,
+                        head: Head::Call(n, _),
+                        args,
+                    },
+                ..
+            }] => {
+                let value = Operand {
+                    of: Val::Name(Name(0)),
+                    part: None,
+                };
+                orders.known(n) == Some(crate::order::Known::IsSome)
+                    && matches!(args.as_slice(), [Term::Side(s)] if s.alone() == Some(&value))
+            }
+            _ => false,
+        };
+        let mut parts = Vec::new();
+        split(rhs, &mut parts);
+        let mut opaque_parts = Vec::new();
+        for p in parts {
+            match some.then(|| payload_read(p, orders)).flatten() {
+                Some(q) => conj(of, &q, false, decls, &mut Vec::new(), rest)?,
+                None => opaque_parts.push(p),
+            }
+        }
+        if opaque_parts.is_empty() {
+            return Ok(());
+        }
+        let then = (opaque_parts.into_iter())
+            .map(|p| side(p, true))
+            .collect::<Result<Vec<_>, _>>()?
+            .concat();
         rest.implied.push(Implied {
             when,
             then,
@@ -2299,12 +2391,38 @@ fn conj(
     if ty != Type::Int && (sum(&l) || sum(&r)) {
         return Err(of.form());
     }
-    out.push(Atom { l, op, r, ty });
-    Ok(())
+    let atom = Atom { l, op, r, ty };
+    match atom.reads_payload() {
+        true if rest.joined => Err(of.form()),
+        true => Ok(rest.payload.push(atom)),
+        false => Ok(out.push(atom)),
+    }
 }
 
 /// The read of an element, `xs[i]`, as the parser writes it.
 const AT: &str = "@at";
+
+/// `e`, a comparison of a result clause under `isSome(value)`, with each
+/// `payload(value)` written [`PAYLOAD`]: `None` where it reads none, or
+/// reads an element, a prefix or another payload, so it stays opaque.
+fn payload_read(e: &Expr, orders: &crate::order::Names) -> Option<Expr> {
+    let Expr::Binary { op, .. } = e else {
+        return None;
+    };
+    op.compare()?;
+    let mut q = e.clone();
+    let mut read = false;
+    crate::project::walk_bare(&mut q, &mut |x| {
+        if let Expr::Call { name, args, .. } = x {
+            let value = matches!(args.as_slice(), [Expr::Var { name, .. }] if name == "value");
+            if value && orders.known(name) == Some(crate::order::Known::Payload) {
+                *name = PAYLOAD.to_string();
+                read = true;
+            }
+        }
+    });
+    (read && !is_opaque(&q, orders)).then_some(q)
+}
 
 /// Whether `name` is a clause-only intrinsic of `std/option`
 /// ([`crate::order::Known::clause_only`]), which only a term of an opaque
@@ -2626,11 +2744,45 @@ fn operand(
     else {
         return read(of, e, decls, false);
     };
+    if name == PAYLOAD {
+        return payload(of, args, decls);
+    }
     match (name == OLD, of, type_args.as_slice(), args.as_slice()) {
         (true, Of::Result(_), [], [e]) => read(of, e, decls, true),
         (true, Of::Result(_), _, _) => Err(of.form()),
         (true, ..) => Err(rule!(OldOutside)),
         (false, ..) => Err(of.form()),
+    }
+}
+
+/// The spelling of the integer a `Some` result holds in a result clause:
+/// `@payload(value)`. `std/option`'s `payload(value)` under `isSome(value)
+/// ==>` reads as it. `@` is no identifier character, so only the erasure of
+/// a value type writes it ([`crate::ctor`]): `Option<Index<xs>>` states
+/// `@payload(value) < xs.length`.
+pub const PAYLOAD: &str = "@payload";
+
+/// [`operand`] of `@payload(value)` in the clause `of`: the integer the
+/// result holds where it is `Some`, as the part [`PAYLOAD`] of `Name(0)`.
+fn payload(
+    of: Of,
+    args: &[Expr],
+    decls: &dyn Decls,
+) -> Result<(Operand, Option<Type>), crate::rules::Rule> {
+    let (Of::Result(_), [Expr::Var { name, .. }]) = (of, args) else {
+        return Err(of.form());
+    };
+    let ty = crate::types::resolve(of.subject(), decls);
+    let int = crate::types::option_payload(&ty).map(|p| crate::types::resolve(p, decls));
+    match int.filter(|p| name == "value" && crate::validate::width(p).is_some()) {
+        Some(p) => Ok((
+            Operand {
+                of: Val::Name(Name(0)),
+                part: Some(PAYLOAD.to_string()),
+            },
+            Some(p),
+        )),
+        None => Err(of.form()),
     }
 }
 
