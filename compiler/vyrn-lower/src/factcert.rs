@@ -2039,7 +2039,10 @@ impl Certifier {
             Head::Call(n, _) => {
                 let n = n.trim_start_matches('@');
                 let member = vyrn_frontend::ast::owner_of(n).map_or(n, |(_, m)| m);
-                MODEL_ATOMS.iter().find(|(a, _)| *a == member).map(|(_, d)| *d)
+                MODEL_ATOMS
+                    .iter()
+                    .find(|(a, _)| *a == member)
+                    .map(|(_, d)| *d)
             }
             Head::Compare(_) => None,
         };
@@ -2047,7 +2050,8 @@ impl Certifier {
         let bool_ty = ob.bool_ty();
         for (_, s) in &atoms {
             let o = &s.atom;
-            let def = model(&o.head).ok_or_else(|| format!("an atom the model does not define: {:?}", o.head))?;
+            let def = model(&o.head)
+                .ok_or_else(|| format!("an atom the model does not define: {:?}", o.head))?;
             let args = (o.args.iter().map(|a| name(a).and_then(term)))
                 .collect::<Option<Vec<_>>>()
                 .ok_or("an argument the model does not name")?;
@@ -2109,7 +2113,8 @@ impl Modeled {
     /// std/builtins.
     pub fn decl(&self) -> Option<&'static vyrn_frontend::ast::Function> {
         use vyrn_frontend::prelude;
-        let row = (prelude::METHODS.iter()).find(|r| r.owner == self.owner && r.name == self.member);
+        let row =
+            (prelude::METHODS.iter()).find(|r| r.owner == self.owner && r.name == self.member);
         if let Some(r) = row {
             return prelude::method_decl(r.internal());
         }

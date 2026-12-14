@@ -378,8 +378,8 @@ fn the_postulate_census_only_shrinks() {
             if func.is_extern || func.is_intrinsic {
                 let params = func.params.iter().filter(|p| p.clause.is_some()).count();
                 let owned = vyrn_frontend::ast::owner_of(&func.name);
-                let modeled = (vyrn_lower::MODELED.iter())
-                    .any(|m| owned == Some((m.owner, m.member)));
+                let modeled =
+                    (vyrn_lower::MODELED.iter()).any(|m| owned == Some((m.owner, m.member)));
                 clauses += params + usize::from(func.ret_clause.is_some() && !modeled);
             }
             if func.is_extern {

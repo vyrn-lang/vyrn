@@ -122,7 +122,13 @@ fn is_type_end(t: Option<&Tok>) -> bool {
     matches!(
         t,
         Some(
-            Tok::Ident(_) | Tok::Vself | Tok::Gt | Tok::Shr | Tok::Int(_) | Tok::RParen | Tok::RBrace
+            Tok::Ident(_)
+                | Tok::Vself
+                | Tok::Gt
+                | Tok::Shr
+                | Tok::Int(_)
+                | Tok::RParen
+                | Tok::RBrace
         )
     )
 }
