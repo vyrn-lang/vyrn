@@ -1,0 +1,191 @@
+// An insertion sort with its comparison swapped sorts nothing: the proof that
+// its result is sorted is refused.
+
+import { Nat, List } from "std/logic"
+
+fn insert(x: Nat, xs: List<Nat>) -> List<Nat> {
+    return match xs {
+        Nil => Cons(x, xs),
+        Cons(h, t) => if h <= x { Cons(x, Cons(h, t)) } else { Cons(h, insert(x, t)) },
+    }
+}
+
+fn isort(xs: List<Nat>) -> List<Nat> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => insert(h, isort(t)),
+    }
+}
+
+/// Every element of `xs` is at least `x`.
+fn atLeast(x: Nat, xs: List<Nat>) -> Bool {
+    return match xs {
+        Nil => true,
+        Cons(h, t) => if x <= h { atLeast(x, t) } else { false },
+    }
+}
+
+/// Each element is at most every element after it.
+fn sorted(xs: List<Nat>) -> Bool {
+    return match xs {
+        Nil => true,
+        Cons(h, t) => if atLeast(h, t) { sorted(t) } else { false },
+    }
+}
+
+/// Each claim below that splits on a decision closes its impossible arms
+/// with one of these two.
+theorem exFalso(b: Bool) where false == true ==> b == true {
+    intro(h)
+    cases b {
+        true => rfl,
+        false => exact h,
+    }
+}
+
+theorem fromZeroOne(b: Bool) where Zero == Succ(Zero) ==> b == true {
+    cases b {
+        true => intro(h) rfl,
+        false => decide,
+    }
+}
+
+/// `atLeast(h, t)` gives `atLeast(x, t)` where `x <= h`, as a value: a
+/// claim names each of its parameters in its conclusion, so `apply` finds
+/// them all.
+fn transOk(x: Nat, h: Nat, t: List<Nat>) -> Bool {
+    return if x <= h { if atLeast(h, t) { atLeast(x, t) } else { true } } else { true }
+}
+
+theorem transStep(x: Nat, h: Nat, k: Nat, r: List<Nat>)
+where transOk(x, h, r) == true ==> transOk(x, h, Cons(k, r)) == true {
+    simp(transOk, atLeast)
+    cases x <= h {
+        false, a => intro(i) rfl,
+        true, a => cases h <= k {
+            false, b => intro(i) rfl,
+            true, b => cases x <= k {
+                true, c => intro(i) exact i,
+                false, c => intro(i) apply fromZeroOne omega,
+            },
+        },
+    }
+}
+
+theorem transAll(x: Nat, h: Nat, t: List<Nat>) where transOk(x, h, t) == true {
+    induction t {
+        Nil => simp(transOk, atLeast) cases x <= h {
+            true, a => rfl,
+            false, a => rfl,
+        },
+        Cons(k, r), ih => apply transStep exact ih,
+    }
+}
+
+/// Inserting a value not below `y` into a list whose elements are all at
+/// least `y` keeps them so.
+fn insOk(y: Nat, x: Nat, t: List<Nat>) -> Bool {
+    return if y <= x { if atLeast(y, t) { atLeast(y, insert(x, t)) } else { true } } else { true }
+}
+
+theorem insStep(y: Nat, x: Nat, k: Nat, r: List<Nat>)
+where insOk(y, x, r) == true ==> insOk(y, x, Cons(k, r)) == true {
+    simp(insOk, insert)
+    cases k <= x {
+        true, a => simp(atLeast) cases y <= x {
+            false, b => intro(i) rfl,
+            true, b => cases y <= k {
+                false, c => intro(i) rfl,
+                true, c => cases atLeast(y, r) == true {
+                    true, d => intro(i) exact d,
+                    false, d => intro(i) rfl,
+                },
+            },
+        },
+        false, a => simp(atLeast) cases y <= x {
+            false, b => intro(i) rfl,
+            true, b => cases y <= k {
+                false, c => intro(i) rfl,
+                true, c => intro(i) exact i,
+            },
+        },
+    }
+}
+
+theorem insAll(y: Nat, x: Nat, t: List<Nat>) where insOk(y, x, t) == true {
+    induction t {
+        Nil => simp(insOk, insert, atLeast) cases y <= x {
+            true, a => rfl,
+            false, a => rfl,
+        },
+        Cons(k, r), ih => apply insStep exact ih,
+    }
+}
+
+fn sortedOk(x: Nat, xs: List<Nat>) -> Bool {
+    return if sorted(xs) { sorted(insert(x, xs)) } else { true }
+}
+
+theorem sortedStep(x: Nat, h: Nat, t: List<Nat>)
+where transOk(x, h, t) == true ==> insOk(h, x, t) == true ==> sortedOk(x, t) == true
+==> sortedOk(x, Cons(h, t)) == true {
+    simp(sortedOk, transOk, insOk, insert)
+    cases h <= x {
+        true, a => simp(sorted, atLeast) cases atLeast(h, t) == true {
+            false, b => intro(p1, p2, p3) rfl,
+            true, b => cases sorted(t) == true {
+                false, c => intro(p1, p2, p3) rfl,
+                true, c => intro(p1, p2, p3) rw(p1) cases x <= h {
+                    true, e => exact c,
+                    false, e => apply fromZeroOne omega,
+                },
+            },
+        },
+        false, a => simp(sorted) cases h <= x {
+            false, b => intro(p1, p2, p3) apply fromZeroOne omega,
+            true, b => cases atLeast(h, t) == true {
+                false, c => intro(p1, p2, p3) rfl,
+                true, c => cases sorted(t) == true {
+                    false, d => intro(p1, p2, p3) rfl,
+                    true, d => intro(p1, p2, p3) rw(p2, p3) rfl,
+                },
+            },
+        },
+    }
+}
+
+theorem sortedAll(x: Nat, xs: List<Nat>) where sortedOk(x, xs) == true {
+    induction xs {
+        Nil => simp(sortedOk, sorted, insert, atLeast),
+        Cons(h, t), ih => apply sortedStep apply transAll apply insAll exact ih,
+    }
+}
+
+theorem fromOk(x: Nat, xs: List<Nat>)
+where sorted(xs) == true ==> sortedOk(x, xs) == true ==> sorted(insert(x, xs)) == true {
+    intro(q)
+    simp(sortedOk)
+    rw(q)
+    intro(p)
+    exact p
+}
+
+theorem sortedInsert(x: Nat, xs: List<Nat>)
+where sorted(xs) == true ==> sorted(insert(x, xs)) == true {
+    intro(q)
+    apply fromOk
+    exact q
+    apply sortedAll
+}
+
+/// Sorting gives a sorted list.
+theorem isortSorted(xs: List<Nat>) where sorted(isort(xs)) == true {
+    induction xs {
+        Nil => simp(isort, sorted),
+        Cons(h, t), ih => simp(isort) apply sortedInsert exact ih,
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

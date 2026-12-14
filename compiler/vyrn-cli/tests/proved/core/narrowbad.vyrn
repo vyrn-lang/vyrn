@@ -1,0 +1,5 @@
+// A byte's `+` wraps at 8 bits: 255 + 1 is 0, so the result clause fails, and
+// the proof is refused at the window of the sum, n + 1 <= 255.
+export fn next(n: UInt8) -> UInt8 where value >= 1 {
+    return n + 1
+}

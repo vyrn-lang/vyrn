@@ -13,6 +13,7 @@ pub mod core;
 pub mod effects;
 pub mod elide;
 mod fact_flow;
+mod factcert;
 pub mod facts;
 mod fixpoint;
 pub mod insight;

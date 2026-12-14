@@ -74,8 +74,9 @@ fn init_rechecks() {
 /// certificate's soundness theorem and what its check evaluates, which the
 /// compiler loads at run time;
 /// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
-/// holds what `vyrn_lower::vcgen` applies to a body's model.
-const LOGIC: [(&str, &[&str]); 4] = [
+/// holds what `vyrn_lower::vcgen` applies to a body's model; `seq.ndjson`
+/// holds the rules the fact judgment's certificates apply.
+const LOGIC: [(&str, &[&str]); 5] = [
     (
         "logic.ndjson",
         &[
@@ -118,6 +119,61 @@ const LOGIC: [(&str, &[&str]); 4] = [
         "toy.ndjson",
         &["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"],
     ),
+    (
+        "seq.ndjson",
+        &[
+            "Vyrn.Seq.back",
+            "Vyrn.Seq.fwd",
+            "Vyrn.Seq.vacuous",
+            "Vyrn.Seq.get_append_left",
+            "Vyrn.Seq.get_snoc",
+            "Vyrn.Seq.last_snoc",
+            "Vyrn.Seq.snoc_ne",
+            "Vyrn.Seq.snoc_last",
+            "Vyrn.Seq.small_nil",
+            "Vyrn.Seq.small_snoc",
+            "Vyrn.Seq.sorted_small",
+            "Vyrn.Seq.strict_small",
+            "Vyrn.Seq.sorted_prefix",
+            "Vyrn.Seq.strict_prefix",
+            "Vyrn.Seq.sorted_snoc",
+            "Vyrn.Seq.strict_snoc",
+            "Vyrn.Seq.sorted_last",
+            "Vyrn.Seq.strict_last",
+            "Vyrn.Seq.le_refl",
+            "Vyrn.Seq.le_of_lt",
+            "Vyrn.Seq.le_trans",
+            "Vyrn.Seq.lt_le",
+            "Vyrn.Seq.le_lt",
+            "Vyrn.Seq.lt_lt",
+            "Vyrn.Seq.strict_sorted",
+            "Vyrn.Seq.weak_flip",
+            "Vyrn.Seq.weak_nil",
+            "Vyrn.Seq.weak_cons",
+            "Vyrn.Seq.lex_append",
+            "Vyrn.Seq.sorted_coarse",
+            "Vyrn.Seq.sorted_coarse_flip",
+            "Vyrn.Seq.strict_fine",
+            "Vyrn.Seq.strict_fine_flip",
+            "Vyrn.Seq.weak_int",
+            "Vyrn.Seq.weak_bool",
+            "Vyrn.Seq.weak_bytes",
+            "Vyrn.Seq.pop_sorted",
+            "Vyrn.Seq.pop_strict",
+            "Vyrn.Seq.pop_sorted_le",
+            "Vyrn.Seq.pop_strict_lt",
+            "Vyrn.Seq.pop_last",
+            "Vyrn.Seq.pop_none",
+            "Vyrn.Seq.pop_of_nil",
+            "Vyrn.Seq.pop_small",
+            "Vyrn.Seq.some_none",
+            "Vyrn.Seq.cond_of",
+            "Vyrn.Seq.eq_snoc_ne",
+            "Vyrn.Seq.eq_last_snoc",
+            "Vyrn.Seq.pop_ne",
+            "Vyrn.Seq.pop_last_eq",
+        ],
+    ),
 ];
 
 fn logic_dir() -> PathBuf {
@@ -135,30 +191,53 @@ fn std_logic_rechecks() {
     }
 }
 
+/// What an image keeps of its export.
+enum Keep {
+    /// Every constant, with its proofs.
+    All,
+    /// The constants these names reach, each theorem by its statement alone
+    /// ([`image::statements`]): a check the compiler runs needs no proof's
+    /// value.
+    Names(&'static [&'static str]),
+    /// As `Names`, from every constant whose name starts with the prefix.
+    Prefix(&'static str),
+}
+
 /// Each export the compiler embeds, the image of it checked that it embeds
-/// instead, and, for an image that keeps its theorems as statements alone,
-/// its roots: a check the compiler runs needs no proof's value.
-const IMAGES: [(&str, &str, Option<&[&str]>); 3] = [
-    ("cert.ndjson", "cert.image", Some(&["Vyrn.check_sound"])),
-    ("prove.ndjson", "prove.image", None),
-    ("toy.ndjson", "toy.image", None),
+/// instead, and what the image keeps.
+const IMAGES: [(&str, &str, Keep); 4] = [
+    (
+        "cert.ndjson",
+        "cert.image",
+        Keep::Names(&["Vyrn.check_sound"]),
+    ),
+    ("prove.ndjson", "prove.image", Keep::All),
+    ("toy.ndjson", "toy.image", Keep::All),
+    ("seq.ndjson", "seq.image", Keep::Prefix("Vyrn.Seq.")),
 ];
 
 /// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
 /// image; otherwise a stale image fails.
 #[test]
 fn each_image_is_the_checked_export() {
-    for (file, image_file, roots) in IMAGES {
+    for (file, image_file, keep) in IMAGES {
         let mut env = Env::default();
         let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
         let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
         assert!(report.refused.is_empty(), "{file} checks");
-        let made = match roots {
-            Some(rs) => {
+        let made = match keep {
+            Keep::All => image::write(&env),
+            Keep::Names(rs) => {
                 let rs: Vec<_> = rs.iter().map(|r| env.store.name(r)).collect();
                 image::statements(&env, &rs)
             }
-            None => image::write(&env),
+            Keep::Prefix(ns) => {
+                let rs: Vec<_> = (env.consts().iter())
+                    .filter(|c| env.store.show_name(c.name).starts_with(ns))
+                    .map(|c| c.name)
+                    .collect();
+                image::statements(&env, &rs)
+            }
         };
         let path = logic_dir().join(image_file);
         if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
