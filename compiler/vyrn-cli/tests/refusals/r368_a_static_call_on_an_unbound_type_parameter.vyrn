@@ -1,0 +1,8 @@
+// `T.unit()` calls the static member of a bound of `T`, and `T` has none.
+fn made<T>(x: T) -> T {
+    return T.unit()
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -194,6 +194,60 @@ fn past(b: Array<Int64>) -> Int64 {
     );
 }
 
+/// A result's `Option` of a value type states its rule of the integer a
+/// `Some` holds: each return proves it with no run-time check, a `None`
+/// holds it, and a caller's `Some` arm reads with no index check.
+#[test]
+fn a_result_option_of_a_value_type_proves_its_payload() {
+    let src = "type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+fn find(xs: Array<Int64>, x: Int64) -> Option<Index<xs>> {
+    let mut i = 0
+    while i < xs.length {
+        if xs[i] == x {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+fn pick(b: Array<Int64>) -> Int64 {
+    return match find(b, 20) {
+        Some(i) => b[i],
+        None => 0,
+    }
+}
+";
+    assert_eq!(
+        verdicts(src, "find"),
+        ["proved array-index", "proof where-some", "proof where-some"]
+    );
+    assert_eq!(verdicts(src, "pick"), ["proved array-index"]);
+}
+
+/// A construction of a value type is an expression: the checked one
+/// returns the type itself, so the index after it has no check, and the
+/// fallible one's `Some` arm keeps the rule.
+#[test]
+fn a_value_type_construction_states_its_rule() {
+    let src = "type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+fn at(b: Array<Int64>, k: Int64) -> Int64 {
+    let i = Index<b>(k)
+    return b[i]
+}
+fn maybe(b: Array<Int64>, k: Int64) -> Int64 {
+    return match Index<b>?(k) {
+        Some(i) => b[i],
+        None => 0,
+    }
+}
+";
+    assert_eq!(verdicts(src, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "maybe"), ["proved array-index"]);
+    let calls = "    print(maybe(xs, 7).toString())\n    print(at(xs, 5).toString())";
+    let (err, _) = oracle(src, calls, "at");
+    assert_eq!(err, "error: validation failed for `Index`\n");
+}
+
 /// A result clause is a check before each return: proved where the body's
 /// facts show it, kept and trapping where they do not.
 #[test]

@@ -1,0 +1,19 @@
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    let i = Index<xs>(1)
+    let total = match Index<xs>?(7) {
+        Some(j) => xs[j],
+        None => 100,
+    }
+    let m: Map<String, Int64> = ["a": 1, "b": 2]
+    let k = Key<m>("a")
+    let found = match Key<m>?("z") {
+        Some(_) => 10,
+        None => 0,
+    }
+    return xs[i] + total + found
+}

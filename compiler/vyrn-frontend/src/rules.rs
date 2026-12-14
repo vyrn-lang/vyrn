@@ -426,8 +426,11 @@ rules! {
         "`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`";
     LetValueType { want, got }
         "the value type's rule takes a value of {want} here, and this value is {got}";
-    ValueConstruct { name }
-        "`{name}` depends on a value and has no constructor: a `let` of the type checks a value";
+    ValueConstruct { name, form }
+        "`{name}` depends on a value, so its construction writes each argument: `{form}`";
+    ValueConstructKind { name }
+        "`{name}` takes a value of a protocol kind, whose associated type no signature names, so \
+        it has no constructor: a `let` of the type checks a value";
     TransformerBaseNotRecord {} "the transformer's base must be a record type";
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
@@ -1306,6 +1309,9 @@ rules! {
         "`impl {ty} {{ .. }}` is refused here: a type's own functions live in the module that declares it, `{module}`";
     OwnedNamesField { ty, name }
         "`{ty}.{name}` is refused: `{ty}` has a field `{name}`, and `.{name}` on a `{ty}` names one or the other";
+    StaticUnbound { tp, name }
+        "`{tp}.{name}(..)` calls a static member of `{tp}`'s bound, and `{tp}` has no bound: \
+        bound it by a protocol that declares `{name}`";
     TypeLacksFunction { ty, name, module }
         "`{ty}` has no function `{name}`: no `impl {ty}` in `{module}` declares one";
     NamespacedVariant { head, enum_name, variant }
@@ -1547,6 +1553,9 @@ rules! {
         than `{name}.{short}`, which breaks the `where` rule of `{n}`"
         fix "store into `{name}.{short}` before any statement after line {k} that does not \
             store into `{name}`";
+    PayloadUnshown { name, clause, why }
+        "the result clause of `{name}`, `{clause}`, states the value a `Some` holds, \
+        which no build checks, and this return may break it: {why}";
     ProvedKept { what, why }
         "the {what} check stays at run time, and this module is in `proved` (vyrn.json): {why}";
     RemoveNotMut { op, name } "cannot `{op}` from `{name}` (declared without `mut`)";

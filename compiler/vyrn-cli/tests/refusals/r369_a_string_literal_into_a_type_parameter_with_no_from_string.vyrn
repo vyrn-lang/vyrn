@@ -1,0 +1,9 @@
+// A string literal is a `T` only where `T: FromString` bounds it.
+fn named<T>(x: T) -> T {
+    let y: T = "lit"
+    return y
+}
+
+fn main() -> Int64 {
+    return 0
+}

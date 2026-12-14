@@ -1,0 +1,20 @@
+type Index<xs: Array<Int64>> = Int64 where value >= 0 && value < xs.length
+
+fn find(xs: Array<Int64>, x: Int64) -> Option<Index<xs>> {
+    let mut i = 0
+    while i < xs.length {
+        if xs[i] == x {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    return match find(xs, 2) {
+        Some(i) => xs[i],
+        None => 0,
+    }
+}
