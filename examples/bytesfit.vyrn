@@ -1,0 +1,29 @@
+// Arrays of any integer element in the model: the typing keeps every element
+// within its type's bounds, so a byte widened to Int64 lies in 0..=255, and a
+// sum of bytes stays below 255 times the count.
+import { print } from "std/io"
+
+fn byteAt(xs: Array<UInt8>, i: Int64 where 0 <= value && value < xs.length) -> Int64 where value >= 0 && value <= 255 {
+    return Int64(xs[i])
+} proof {
+    case index => omega
+}
+
+fn sumBytes(xs: Array<UInt8> where value.length <= 1000000) -> Int64 where value >= 0 && value <= 255 * xs.length {
+    let mut s = 0
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && 0 <= s && s <= 255 * i {
+        s = s + Int64(xs[i])
+        i = i + 1
+    }
+    return s
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    let xs: Array<UInt8> = [1, 2, 250]
+    print(byteAt(xs, 2).toString())
+    print(sumBytes(xs).toString())
+    return 0
+}

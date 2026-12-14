@@ -984,6 +984,7 @@ compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	20	592954c98c
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	3e78f102cd75ff56
 compiler/vyrn-cli/tests/proved/core/belowbad.vyrn	0	cbf29ce484222325	20	20	9d162cfb81c42a3a
+compiler/vyrn-cli/tests/proved/core/bytebad.vyrn	0	cbf29ce484222325	20	19	26f3e26388b643ee
 compiler/vyrn-cli/tests/proved/core/countbad.vyrn	0	cbf29ce484222325	20	16	b9d84f6fc7485f7d
 compiler/vyrn-cli/tests/proved/core/fillbad.vyrn	0	cbf29ce484222325	20	20	105e489eac85c4d6
 compiler/vyrn-cli/tests/proved/core/locality.vyrn	0	cbf29ce484222325	20	18	42226872f07f34d6
@@ -1415,6 +1416,7 @@ examples/branch.vyrn	0	cbf29ce484222325	20	17	8df0b015df5f4f41
 examples/branchtypes.vyrn	0	cbf29ce484222325	20	19	31a14f08b9e2258a
 examples/bsearch.vyrn	0	cbf29ce484222325	20	17	690e8be941d779aa
 examples/bytecount.vyrn	0	cbf29ce484222325	20	16	3db06fa1b0261cb3
+examples/bytesfit.vyrn	0	cbf29ce484222325	20	16	6bfa839cbda4ebe6
 examples/bytesrange.vyrn	0	cbf29ce484222325	20	15	74c4663b77efda48
 examples/call_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	18	2e6085155783d4f9
 examples/capture_copy.vyrn	0	cbf29ce484222325	20	19	3f33baaa13423fb7

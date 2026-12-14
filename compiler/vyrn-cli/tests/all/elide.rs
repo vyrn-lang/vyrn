@@ -8433,6 +8433,21 @@ fn a_proved_module_refutes_a_clause_an_unsigned_difference_wraps_past() {
     assert!(err.ends_with(says), "{err}");
 }
 
+/// A byte read keeps its type's bounds in the model and no closer ones, so a
+/// clause one below the greatest byte is refused at its goal.
+#[test]
+fn a_proved_module_refuses_a_clause_a_byte_element_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/bytebad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "3:11: the proof of `byteAt` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `-xs.length + 9223372036854775807 >= 0, xs.length >= 0, -i + xs.length >= 1, i >= 0 |- -xs[i] + 254 >= 0`\n";
+    assert!(err.contains(says), "{err}");
+}
+
 /// An array read the model reaches is an index goal of the proof, so a read
 /// one past the end is refused with the goal.
 #[test]
