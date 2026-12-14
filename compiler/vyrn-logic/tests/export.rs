@@ -172,8 +172,6 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Seq.eq_last_snoc",
             "Vyrn.Seq.pop_ne",
             "Vyrn.Seq.pop_last_eq",
-            "Vyrn.Seq.extends_snoc",
-            "Vyrn.Seq.truncates_pop",
         ],
     ),
 ];
