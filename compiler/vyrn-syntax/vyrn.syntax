@@ -122,7 +122,7 @@ number = digit+ ('.' digit+)?
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
        / q:'"' (!'"' strItem)* ('"' / ^UnterminatedString@q)
-strItem = '\0' ^NulInString@q / '\\' esc / .
+strItem = '\\' esc / .
 esc = eof ^UnterminatedEscape@q / '{' hole / 'u' uni / [ntr\\"] / ^UnknownEscape(other=.)@q
 uni = ('{' / ^UnicodeEscapeBrace@q) (!'}' .)* ('}' / ^UnterminatedUnicodeEscape@q)
 hole = ws* &'}' ^EmptyInterp@q

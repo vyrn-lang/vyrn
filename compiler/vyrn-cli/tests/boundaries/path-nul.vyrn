@@ -1,0 +1,17 @@
+/// Row `path-nul`. A path reaches the host as a C string, so a path that holds
+/// a NUL names no file: the read is an `Err`, not a read of the shorter path.
+/// The file itself holds a NUL, which a `String` keeps.
+
+fn main() -> Int64 {
+    print(match readFile("data/embeddednul.bin") {
+        Ok(s) => "ok \{s.byteLength}",
+        Err(e) => "err",
+    })
+    print(match readFile("data/embeddednul.bin\u{0}x") {
+        Ok(_) => "ok",
+        Err(e) => "err",
+    })
+    return 0
+}
+import { print } from "std/io"
+import { readFile } from "std/fs"

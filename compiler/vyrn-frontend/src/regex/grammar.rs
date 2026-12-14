@@ -25,7 +25,6 @@ pub enum Rule {
     HexDigits { e: String },
     NoCountTerm {  },
     NoTerm {  },
-    NulEscape {  },
     OctalEscape {  },
     PatternBackslash {  },
     PcreControl { form: String },
@@ -59,7 +58,6 @@ impl Rule {
             Rule::HexDigits { e } => ("HexDigits", vec![("e", e.as_str())]),
             Rule::NoCountTerm {  } => ("NoCountTerm", vec![]),
             Rule::NoTerm {  } => ("NoTerm", vec![]),
-            Rule::NulEscape {  } => ("NulEscape", vec![]),
             Rule::OctalEscape {  } => ("OctalEscape", vec![]),
             Rule::PatternBackslash {  } => ("PatternBackslash", vec![]),
             Rule::PcreControl { form } => ("PcreControl", vec![("form", form.as_str())]),
@@ -1126,18 +1124,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
         let start = self.pos;
         let hit = (matches!(self.peek_byte(), Some(b'x')) && {
                 let p0 = self.pos;
-                (self.eat_byte(b'x') && { if !({
-                        let p0 = self.pos;
-                        ({ let p = self.pos; let m = (
-                            (matches!(self.peek_byte(), Some(b'0')) && self.eat_lit(b"00"))
-                            || (matches!(self.peek_byte(), Some(b'{')) && {
-                                let p0 = self.pos;
-                                (self.eat_byte(b'{') && (self.eat_byte(b'0') && { self.eat_while(|c| c == '0'); true }) && self.eat_byte(b'}'))
-                                || { self.pos = p0; false }
-                            })
-                        ); self.pos = p; m } && { let rule = rule!(NulEscape); return Err(self.hooks.refuse(self.pos, rule)); })
-                        || { self.pos = p0; false }
-                    } || (matches!(self.peek_byte(), Some(b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f')) && {
+                (self.eat_byte(b'x') && { if !((matches!(self.peek_byte(), Some(b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f')) && {
                         let p0 = self.pos;
                         (self.eat_one(|c| c.is_ascii_hexdigit()) && self.eat_one(|c| c.is_ascii_hexdigit()))
                         || { self.pos = p0; false }
@@ -1150,18 +1137,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
             })
             || (matches!(self.peek_byte(), Some(b'u')) && {
                 let p0 = self.pos;
-                (self.eat_byte(b'u') && { if !({
-                        let p0 = self.pos;
-                        ({ let p = self.pos; let m = (
-                            (matches!(self.peek_byte(), Some(b'0')) && self.eat_lit(b"0000"))
-                            || (matches!(self.peek_byte(), Some(b'{')) && {
-                                let p0 = self.pos;
-                                (self.eat_byte(b'{') && (self.eat_byte(b'0') && { self.eat_while(|c| c == '0'); true }) && self.eat_byte(b'}'))
-                                || { self.pos = p0; false }
-                            })
-                        ); self.pos = p; m } && { let rule = rule!(NulEscape); return Err(self.hooks.refuse(self.pos, rule)); })
-                        || { self.pos = p0; false }
-                    } || (matches!(self.peek_byte(), Some(b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f')) && {
+                (self.eat_byte(b'u') && { if !((matches!(self.peek_byte(), Some(b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f')) && {
                         let p0 = self.pos;
                         (self.eat_one(|c| c.is_ascii_hexdigit()) && self.eat_one(|c| c.is_ascii_hexdigit()) && self.eat_one(|c| c.is_ascii_hexdigit()) && self.eat_one(|c| c.is_ascii_hexdigit()))
                         || { self.pos = p0; false }
@@ -1174,15 +1150,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
             })
             || (matches!(self.peek_byte(), Some(b'o')) && {
                 let p0 = self.pos;
-                (self.eat_byte(b'o') && { if !({
-                        let p0 = self.pos;
-                        ({ let p = self.pos; let m = {
-                            let p0 = self.pos;
-                            (self.eat_byte(b'{') && (self.eat_byte(b'0') && { self.eat_while(|c| c == '0'); true }) && self.eat_byte(b'}'))
-                            || { self.pos = p0; false }
-                        }; self.pos = p; m } && { let rule = rule!(NulEscape); return Err(self.hooks.refuse(self.pos, rule)); })
-                        || { self.pos = p0; false }
-                    } || (matches!(self.peek_byte(), Some(b'{')) && {
+                (self.eat_byte(b'o') && { if !((matches!(self.peek_byte(), Some(b'{')) && {
                         let p0 = self.pos;
                         (self.eat_byte(b'{') && (self.eat_one(|c| matches!(c, '0'..='7')) && { self.eat_while(|c| matches!(c, '0'..='7')); true }) && self.eat_byte(b'}'))
                         || { self.pos = p0; false }
@@ -1191,11 +1159,11 @@ impl<'s, H: Hooks> Scanner<'s, H> {
             })
             || (matches!(self.peek_byte(), Some(b'0')) && {
                 let p0 = self.pos;
-                (self.eat_byte(b'0') && { if !({
-                        let p0 = self.pos;
-                        ({ let p = self.pos; let m = self.eat_one(|c| matches!(c, '0'..='9')); self.pos = p; m } && { let rule = rule!(OctalEscape); return Err(self.hooks.refuse(self.pos, rule)); })
-                        || { self.pos = p0; false }
-                    }) { { let rule = rule!(NulEscape); return Err(self.hooks.refuse(self.pos, rule)); } } true })
+                (self.eat_byte(b'0') && { let _ = {
+                    let p0 = self.pos;
+                    ({ let p = self.pos; let m = self.eat_one(|c| matches!(c, '0'..='9')); self.pos = p; m } && { let rule = rule!(OctalEscape); return Err(self.hooks.refuse(self.pos, rule)); })
+                    || { self.pos = p0; false }
+                }; true })
                 || { self.pos = p0; false }
             });
         if !hit {

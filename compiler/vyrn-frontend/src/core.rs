@@ -1104,7 +1104,7 @@ impl Rhs {
         }
         match args.as_slice() {
             [(Arg::Val(Val::Name(n)), _)]
-                if callee == "@str" && names[n.index()].ty == Type::Str =>
+                if callee == "@str" && names[n.index()].ty.is_string() =>
             {
                 Some(Copied::Render)
             }
@@ -1128,7 +1128,7 @@ impl Rhs {
         let [(Arg::Val(Val::Name(c)), Capability::Read)] = args.as_slice() else {
             return None;
         };
-        (names[c.index()].ty == Type::Named(callee.clone())).then_some(*c)
+        (names[c.index()].ty == Type::Named(callee.clone().into())).then_some(*c)
     }
 
     fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {

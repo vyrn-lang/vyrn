@@ -210,8 +210,7 @@ export fn readJsonString(p: modify JsonReader) -> String {
     // The string alternates runs of bytes held as they are with escapes. A
     // string that is one run is cut from the source at ASCII bytes, so `slice`
     // copies it with no UTF-8 check. Otherwise each run is copied into the
-    // decoded bytes, which `stringFromBytes` checks. A `\u0000` is refused
-    // at its escape, because a String holds no NUL.
+    // decoded bytes, which `stringFromBytes` checks.
     let mut out: Array<UInt8> = []
     while true {
         let from = p.pos
@@ -299,9 +298,6 @@ export fn readJsonString(p: modify JsonReader) -> String {
                 pushUtf8(out, cp)
             } else if hi >= 56320 && hi <= 57343 {
                 return refusedString(p, "unexpected low surrogate in \\u escape")
-            } else if hi == 0 {
-                refuse(p, 6, "string holds \\u0000, which a String cannot hold")
-                return ""
             } else {
                 pushUtf8(out, hi)
             }
@@ -725,9 +721,9 @@ test "rejects a lone low surrogate" {
     assertEq(parseErr("\"\\uDE00\""), "line 1, col 8: unexpected low surrogate in \\u escape")
 }
 
-test "rejects a NUL escape at its backslash, since a String holds no NUL" {
-    assertEq(parseErr("\"\\u0000\""), "line 1, col 2: string holds \\u0000, which a String cannot hold")
-    assertEq(parseErr("[\"a\\n\\u0000\"]"), "line 1, col 6: string holds \\u0000, which a String cannot hold")
+test "decodes a NUL escape" {
+    assert(jsonEq(parseOr("\"a\\u0000b\""), JStr("a\u{0}b")))
+    assertEq(emit(parseOr("\"\\u0000\"")), "\"\\u0000\"")
 }
 
 test "rejects a trailing comma in an array" {

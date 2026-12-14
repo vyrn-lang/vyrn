@@ -279,8 +279,8 @@ impl Records {
         while let Some(t) = stack.pop() {
             vyrn_frontend::types::walk_type(t, &mut |x| {
                 if let Type::Named(n) | Type::App(Head::Decl(n), _) = x {
-                    if let Some(d) = decls.get(n).filter(|_| !host.contains(n)) {
-                        host.insert(n.clone());
+                    if let Some(d) = decls.get(n.as_str()).filter(|_| !host.contains(n.as_str())) {
+                        host.insert(n.to_string());
                         stack.push(&d.base);
                     }
                 }
@@ -291,7 +291,7 @@ impl Records {
                 (f.params.iter().enumerate()).filter_map(move |(k, p)| {
                     match (&p.capability, &p.ty) {
                         (Capability::Modify, Type::Named(d) | Type::App(Head::Decl(d), _)) => {
-                            Some(((g, k), d.clone()))
+                            Some(((g, k), d.to_string()))
                         }
                         _ => None,
                     }
@@ -401,7 +401,7 @@ impl RecordFacts {
             return facts;
         }
         for name in decls.keys() {
-            let ty = Type::Named(name.clone());
+            let ty = Type::Named(name.clone().into());
             let Some(fields) = vyrn_frontend::types::record_fields(&ty, decls) else {
                 continue;
             };
@@ -448,7 +448,7 @@ impl RecordFacts {
         }
         match ty {
             Type::Named(d) | Type::App(Head::Decl(d), _) => {
-                self.by_decl.get(d).into_iter().flatten().collect()
+                self.by_decl.get(d.as_str()).into_iter().flatten().collect()
             }
             Type::Record(fs) => self.within(&record_node(ty), fs, decls),
             _ => Vec::new(),
@@ -1727,7 +1727,7 @@ fn invariants(
         of.extend(element_facts(fs, decls, &through, &loose, &shrunk));
     }
     for name in host {
-        let ty = Type::Named(name.clone());
+        let ty = Type::Named(name.clone().into());
         if let Some(fs) = vyrn_frontend::types::record_fields(&ty, decls) {
             of.retain(|f| !binds(f, &fs, decls));
         }
@@ -3041,7 +3041,7 @@ fn templates(
             .filter(|&k| usable(k))
             .filter(|&k| {
                 matches!(&body.names[body.params[k].index()].ty,
-                    Type::Named(u) if pairs.contains(&(d.clone(), u.clone())))
+                    Type::Named(u) if pairs.contains(&(d.to_string(), u.to_string())))
             })
             .flat_map(|k| {
                 array_lengths(
@@ -3081,7 +3081,7 @@ fn indexed_pairs(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<Pair> {
     for (k, _) in indexed_fields(b, decls, &b.stmts) {
         let p = b.params[k];
         if let Type::Named(t) = &b.names[p.index()].ty {
-            out.extend(holders(b, decls, p, t).map(|u| (t.clone(), u)));
+            out.extend(holders(b, decls, p, t).map(|u| (t.to_string(), u)));
         }
     }
     out
@@ -3093,7 +3093,7 @@ fn made_pairs(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<Pair> {
     match returned_type(b) {
         Some(ty @ Type::Named(t)) if kind_of(ty, decls) == Kind::Other => {
             holders(b, decls, Name(u32::MAX), t)
-                .map(|u| (t.clone(), u))
+                .map(|u| (t.to_string(), u))
                 .collect()
         }
         _ => Vec::new(),
@@ -3126,7 +3126,7 @@ fn holders<'b>(
             Type::Named(u)
                 if u != t && vyrn_frontend::types::record_fields(ty, decls).is_some() =>
             {
-                Some(u.clone())
+                Some(u.to_string())
             }
             _ => None,
         })
@@ -3437,7 +3437,7 @@ fn entry_templates(
             let a = Lin::of(Term::Col(Name(k as u32 + 1), i));
             for j in (0..params.len()).filter(|&j| j != k && used(j)) {
                 let ty = &body.names[body.params[j].index()].ty;
-                if matches!(ty, Type::Named(u) if pairs.contains(&(t.clone(), u.clone()))) {
+                if matches!(ty, Type::Named(u) if pairs.contains(&(t.to_string(), u.to_string()))) {
                     let xs = array_lengths(ty, Name(j as u32 + 1), decls);
                     out.extend(xs.iter().filter_map(|x| a.sub(x)));
                 }
@@ -4819,12 +4819,12 @@ impl<'a> Walk<'a> {
     /// Whether the rule of record name `r` is one no build checks
     /// ([`TypeDecl::proved`]).
     fn proved(&self, r: Name) -> bool {
-        matches!(&self.body.names[r.index()].ty, Type::Named(n) if self.decls.get(n).is_some_and(|d| d.proved))
+        matches!(&self.body.names[r.index()].ty, Type::Named(n) if self.decls.get(n.as_str()).is_some_and(|d| d.proved))
     }
 
     fn rule(&self, r: Name) -> Option<&vyrn_frontend::ast::Expr> {
         match &self.body.names[r.index()].ty {
-            Type::Named(n) => self.decls.get(n)?.predicate.as_ref(),
+            Type::Named(n) => self.decls.get(n.as_str())?.predicate.as_ref(),
             _ => None,
         }
     }
@@ -5462,7 +5462,7 @@ impl<'a> Walk<'a> {
                 let Type::Named(t) = &self.body.names[r.index()].ty else {
                     return None;
                 };
-                let d = self.decls.get(t)?;
+                let d = self.decls.get(t.as_str())?;
                 let atoms = record_atoms(d, self.decls, &Default::default()).ok()?;
                 let atoms: Vec<Atom> = (atoms.iter())
                     .map(|a| a.with(&|_| Some(Val::Name(*r))))
@@ -7453,7 +7453,7 @@ fn col(ty: &Type, f: &str, decls: &HashMap<String, TypeDecl>) -> Option<(u32, u3
     let own = at(f)?;
     let mut class = BTreeSet::from([own]);
     let rule = match ty {
-        Type::Named(n) => decls.get(n).and_then(|d| d.predicate.as_ref()),
+        Type::Named(n) => decls.get(n.as_str()).and_then(|d| d.predicate.as_ref()),
         _ => None,
     };
     let pairs = rule
