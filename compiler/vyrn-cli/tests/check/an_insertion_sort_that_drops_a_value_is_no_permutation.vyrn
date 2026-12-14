@@ -1,0 +1,67 @@
+// An insertion sort that drops the value it inserts before a larger one is
+// no permutation: the proof that it keeps every count is refused.
+
+import { Nat, List } from "std/logic"
+
+fn insert(x: Nat, xs: List<Nat>) -> List<Nat> {
+    return match xs {
+        Nil => Cons(x, xs),
+        Cons(h, t) => if x <= h { Cons(h, t) } else { Cons(h, insert(x, t)) },
+    }
+}
+
+fn isort(xs: List<Nat>) -> List<Nat> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => insert(h, isort(t)),
+    }
+}
+
+/// How many times `v` occurs in `xs`.
+fn count(v: Nat, xs: List<Nat>) -> Nat {
+    return match xs {
+        Nil => 0,
+        Cons(h, t) => if h <= v && v <= h { count(v, t) + 1 } else { count(v, t) },
+    }
+}
+
+theorem countInsertStep(v: Nat, x: Nat, h: Nat, t: List<Nat>)
+where count(v, insert(x, t)) == count(v, Cons(x, t))
+==> count(v, insert(x, Cons(h, t))) == count(v, Cons(x, Cons(h, t))) {
+    intro(ih)
+    simp(insert)
+    cases x <= h {
+        true, hle => rfl,
+        false, hgt => simp(count, ih) cases h <= v && v <= h {
+            true, a => cases x <= v && v <= x {
+                true, b => rfl,
+                false, b => rfl,
+            },
+            false, a => cases x <= v && v <= x {
+                true, b => rfl,
+                false, b => rfl,
+            },
+        },
+    }
+}
+
+theorem countInsert(v: Nat, x: Nat, xs: List<Nat>)
+where count(v, insert(x, xs)) == count(v, Cons(x, xs)) {
+    induction xs {
+        Nil => simp(insert),
+        Cons(h, t), ih => apply countInsertStep exact ih,
+    }
+}
+
+/// Sorting keeps how many times each value occurs: the result is a
+/// permutation of the input.
+theorem isortPerm(v: Nat, xs: List<Nat>) where count(v, isort(xs)) == count(v, xs) {
+    induction xs {
+        Nil => simp(isort),
+        Cons(h, t), ih => simp(isort, countInsert, count, ih),
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}
