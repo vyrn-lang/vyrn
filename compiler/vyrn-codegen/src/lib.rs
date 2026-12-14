@@ -398,7 +398,7 @@ pub fn check_inst_depth<'a>(
 /// `check`'s contract. Of the calls the worklist
 /// stopped at past the limit ([`vyrn_lower::World::unresolved`]), it words the
 /// first by the callee's line, then its name and type arguments.
-/// `vyrn-cli/tests/lowered.rs` asserts over the corpus that every instance the
+/// `vyrn-cli/tests/all/lowered.rs` asserts over the corpus that every instance the
 /// emitter builds is one the lowering's worklist has.
 ///
 /// # Panics

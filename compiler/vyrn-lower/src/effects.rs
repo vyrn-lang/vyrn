@@ -1,7 +1,7 @@
 //! The effect judgment: a body's effect set is the join
 //! of its own atoms and its callees' sets, taken to a fixpoint so recursion
 //! ends. [`atoms`] is the second column of the effect table;
-//! `tests/effects.rs` refuses to run if the two differ. The judgment sees a
+//! `tests/all/effects.rs` refuses to run if the two differ. The judgment sees a
 //! call by callee name, an owned name born of a primitive or literal (an
 //! allocation), a global place (module state), and a trap. For a call through
 //! a function value the caller answers with the closed set of functions its
@@ -821,7 +821,7 @@ fn placed_reach(
 /// The effect judgment over every instance of `program` that builds, judged
 /// as the placer judges it: each instance with its set, and each call the
 /// judgment could not attribute or answered with an empty set. A survey of a
-/// corpus reads it (`vyrn-cli/tests/effects.rs`).
+/// corpus reads it (`vyrn-cli/tests/all/effects.rs`).
 pub struct Survey<'p> {
     pub sets: Vec<(&'p crate::Instance<'p>, Effects)>,
     /// `(body, callee, line)` for every [`Callee::Unknown`] call.

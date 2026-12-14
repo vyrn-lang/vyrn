@@ -5,7 +5,7 @@ UTF-8 decoding and byte-offset line and column, in Vyrn.
 `lineAt` and `colAt` read a byte offset as a line and a column;
 `decodeUtf8` decodes. `utf8Width` is the one
 statement of what UTF-8 admits, and `decodeUtf8` and `stringFault` both ask it,
-so `tests/text.rs` checks them against Rust's `std::str::from_utf8`, not against
+so `tests/all/text.rs` checks them against Rust's `std::str::from_utf8`, not against
 each other.
 
 `decodeUtf8` and `stringFromBytes` accept the same bytes.

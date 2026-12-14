@@ -54,7 +54,7 @@ rustls-ffi = { version = "=0.15.7", default-features = false, features = ["ring"
 [build-dependencies]
 webpki-root-certs = "1"
 
-# The grammar reader, which `tests/syntaxgate.rs` calls directly.
+# The grammar reader, which `tests/all/syntaxgate.rs` calls directly.
 [dev-dependencies]
 vyrn-syntax = { path = "../vyrn-syntax" }
 

@@ -3,14 +3,14 @@
 # as test 531 of 1008, and its shard took 841 s against its twin's 412 s).
 [[profile.default.overrides]]
 filter = '''
-test(=the_backend_agrees_with_the_lowering_and_the_checker)
-| test(=the_lowering_is_the_same_bytes_on_every_run)
-| test(=every_test_block_in_std_runs_and_passes)
-| test(=every_boundary_row_says_the_same_thing_in_every_engine)
-| test(=a_std_body_whose_calls_open_is_judged_with_the_programs_callbacks)
-| test(=polymorphic_recursion_is_refused_by_check_and_by_the_backends)
-| test(=every_program_prints_its_stderr)
-| test(=a_pages_ssr_half_may_load_from_the_server_that_mounts_it)
+test(=lowered::the_backend_agrees_with_the_lowering_and_the_checker)
+| test(=lowered_dump::the_lowering_is_the_same_bytes_on_every_run)
+| test(=std_suite::every_test_block_in_std_runs_and_passes)
+| test(=boundaries::every_boundary_row_says_the_same_thing_in_every_engine)
+| test(=stdrows::a_std_body_whose_calls_open_is_judged_with_the_programs_callbacks)
+| test(=limits::polymorphic_recursion_is_refused_by_check_and_by_the_backends)
+| test(=check::every_program_prints_its_stderr)
+| test(=audience::a_pages_ssr_half_may_load_from_the_server_that_mounts_it)
 | test(=regex::tests::nested_counted_repetition_hits_the_expansion_budget)
 '''
 priority = 100

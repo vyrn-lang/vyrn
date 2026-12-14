@@ -8,7 +8,7 @@
 //! ([`ARRAY_INDEX`] and the [`IO`] entries, whose `%s` is a path, so the pair
 //! is the primitive), or filled by a compile-time constant
 //! ([`region_depth`]). [`line`] frames a trap: a runtime chooses how to write
-//! the line, never what it says. `vyrn-cli/tests/traps.rs` fails if running
+//! the line, never what it says. `vyrn-cli/tests/all/traps.rs` fails if running
 //! code outside this file spells a trap wording; a comment may quote one.
 
 use std::fmt::Display;

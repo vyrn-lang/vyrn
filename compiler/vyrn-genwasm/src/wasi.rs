@@ -4,7 +4,7 @@
 //! `wasmtime-wasi`, which brings an async runtime.
 //!
 //! A [`Policy`] decides what the guest sees of this process. A program sees it
-//! as `wasmtime run --dir . --env ..` shows it (`vyrn-cli/tests/fixtures.rs`
+//! as `wasmtime run --dir . --env ..` shows it (`vyrn-cli/tests/all/fixtures.rs`
 //! checks the two agree); a generator sees nothing ([`Policy::generator`]).
 //! Enter through [`instantiate`]; read the outcome with [`exit_code`].
 

@@ -90,7 +90,7 @@ Small:
 - Every file is LF. A CRLF copy breaks the include scans and skews the census counts.
 
 Safe:
-- A refusal is the kernel's or the checker's, stated once, witnessed in `compiler/vyrn-cli/tests/refusals.rs`.
+- A refusal is the kernel's or the checker's, stated once, witnessed in `compiler/vyrn-cli/tests/all/refusals.rs`.
 - A panic in a pass is a defect in the pass; a silent acceptance is worse. The refusal driver panics on an empty slot; keep it so.
 - Never order a placement by a hash map. Order is the source's: line, column, then key. The lowering pin runs each root ten times to catch this.
 
@@ -132,7 +132,7 @@ cargo nextest run --release --workspace --no-fail-fast --status-level fail
 cargo test --release --manifest-path vyrn-play/Cargo.toml
 VYRN_WASM_MANIFEST=check cargo nextest run --release -p vyrn-cli --no-fail-fast \
   --status-level fail --success-output final --run-ignored only \
-  -E 'binary(kernel) | binary(effects) | binary(typed) | binary(coretables) | binary(coredrive) | binary(wasmhash) | binary(parallel) | binary(recheck) | binary(testsweep) | binary(shapesweep) | binary(verdicts) | binary(fnverdicts) | binary(given) | binary(canon) | binary(syntaxgate) | binary(fixtures) | binary(fuel) | binary(whyproofs) | binary(modelgate)'
+  -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate)::/))'
 cargo nextest run --release -p vyrn-cli --features guardmut --no-fail-fast \
   --status-level fail --run-ignored only -E 'binary(guardmut)'
 cargo nextest run --release -p vyrn-cli --features allocs --no-fail-fast \
