@@ -428,11 +428,7 @@ fn convert(
             let target = root.ok_or_else(|| {
                 format!("{module}: type `{name}`: `$ref` `#` needs a root `title`")
             })?;
-            return Ok((
-                Type::Named(target.to_string()),
-                None,
-                vec![target.to_string()],
-            ));
+            return Ok((Type::Named(target.into()), None, vec![target.to_string()]));
         }
         let target = r.strip_prefix("#/$defs/").ok_or_else(|| {
             format!(
@@ -440,11 +436,7 @@ fn convert(
                  `#/$defs/..` are supported)"
             )
         })?;
-        return Ok((
-            Type::Named(target.to_string()),
-            None,
-            vec![target.to_string()],
-        ));
+        return Ok((Type::Named(target.into()), None, vec![target.to_string()]));
     }
 
     // An `enum` of strings is a payload-less enum, the inverse of the emitter.
@@ -639,7 +631,7 @@ fn convert(
                     }
                 }
             }
-            Ok((Type::Str, conjoin(clauses), refs))
+            Ok((Type::string(), conjoin(clauses), refs))
         }
         "array" => {
             let items = schema
@@ -667,7 +659,7 @@ fn convert(
                     measure: None,
                     line: 1,
                 });
-                Type::Named(format!("{name}.item"))
+                Type::Named(format!("{name}.item").into())
             } else {
                 inner
             };
@@ -704,11 +696,11 @@ fn convert(
                         measure: None,
                         line: 1,
                     });
-                    Type::Named(format!("{name}.value"))
+                    Type::Named(format!("{name}.value").into())
                 } else {
                     inner
                 };
-                return Ok((Type::map(Type::Str, inner), None, refs));
+                return Ok((Type::map(Type::string(), inner), None, refs));
             }
             let props = match schema.get("properties") {
                 Some(Json::Obj(props)) => props.clone(),
@@ -775,7 +767,7 @@ fn convert(
                         measure: None,
                         line: 1,
                     });
-                    Type::Named(sub_name)
+                    Type::Named(sub_name.into())
                 } else {
                     fty
                 };
@@ -916,7 +908,7 @@ fn convert_payload_type(
             measure: None,
             line: 1,
         });
-        Ok(Type::Named(sub_name.to_string()))
+        Ok(Type::Named(sub_name.into()))
     } else {
         Ok(pty)
     }
@@ -1171,7 +1163,7 @@ mod tests {
             panic!("record")
         };
         assert_eq!(fields[0].ty, Type::Named("User.age".into()));
-        assert_eq!(fields[1].ty, Type::option(Type::Str));
+        assert_eq!(fields[1].ty, Type::option(Type::string()));
         let age = decls.iter().find(|d| d.name == "User.age").unwrap();
         assert!(age.predicate.is_some());
         assert!(!age.exported, "synthetic helpers stay private");
@@ -1282,7 +1274,10 @@ mod tests {
         };
         // The field's synthetic type resolves to a Map with a String key.
         let fty = crate::types::resolve(&fields[0].ty, &reimported);
-        assert!(fty.map_of() == Some((&Type::Str, &Type::Int)), "{fty:?}");
+        assert!(
+            fty.map_of() == Some((&Type::string(), &Type::Int)),
+            "{fty:?}"
+        );
     }
 
     #[test]

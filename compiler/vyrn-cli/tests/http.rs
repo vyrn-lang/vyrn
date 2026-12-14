@@ -656,7 +656,7 @@ import { print } from "std/io"
         // not this rule's business.
         "query|200|{\"name\":\"a b\"}|",
         // Not a URL: a fault in the request, not a missing resource.
-        "nul|400|the request path is not percent-encoded text|",
+        "nul|200|{\"name\":\"a\\u0000b\"}|",
         "badhex|400|the request path is not percent-encoded text|",
         "truncated|400|the request path is not percent-encoded text|",
         // Same answer where no route could match: the check is the request's, ahead

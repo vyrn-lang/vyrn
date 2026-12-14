@@ -8,9 +8,7 @@ statement of what UTF-8 admits, and `decodeUtf8` and `stringFault` both ask it,
 so `tests/text.rs` checks them against Rust's `std::str::from_utf8`, not against
 each other.
 
-`decodeUtf8` accepts `0x00` and `stringFromBytes` refuses it: a `String`
-holds no NUL, so the two differ in what a `String` can hold, not in what
-UTF-8 means.
+`decodeUtf8` and `stringFromBytes` accept the same bytes.
 
 ## decodeUtf8
 
@@ -40,13 +38,11 @@ needs 0x90+ and 0xF4 stops at 0x8F (past U+10FFFF).
 fn stringFault(b: Array<UInt8>) -> Int64
 ```
 
-What is wrong with `b` if it were made into a `String`: 0 nothing, 1 a NUL
-byte, 2 not UTF-8.
+What is wrong with `b` if it were made into a `String`: 0 nothing, 1 not
+UTF-8.
 
 Every engine calls this as the check half of `stringFromBytes` and keeps only
-the build. The NUL scan covers the whole array first, so
-`[0xFF, 0x00]` is a NUL error. ASCII steps inline so the digits `intStr` hands
-in cost no call.
+the build. ASCII steps inline so the digits `intStr` hands in cost no call.
 
 ## lineAt
 
@@ -81,6 +77,5 @@ values.
 fn stringFromBytes(b: Array<UInt8>) -> Result<String, String>
 ```
 
-The `String` of the UTF-8 bytes `b`, or `Err` naming why `b` is not one: a
-NUL byte or invalid UTF-8. The check is `stringFault`; the copy is the
-compiler's.
+The `String` of the UTF-8 bytes `b`, or `Err` when they are not UTF-8. The
+check is `stringFault`; the copy is the compiler's.

@@ -6,9 +6,7 @@
 /// so `tests/text.rs` checks them against Rust's `std::str::from_utf8`, not against
 /// each other.
 ///
-/// `decodeUtf8` accepts `0x00` and `stringFromBytes` refuses it: a `String`
-/// holds no NUL, so the two differ in what a `String` can hold, not in what
-/// UTF-8 means.
+/// `decodeUtf8` and `stringFromBytes` accept the same bytes.
 
 import { assertEq } from "std/assert"
 
@@ -93,30 +91,21 @@ export fn utf8Width(b: Array<UInt8>, i: Int64 where value >= 0 && value < b.leng
     return w
 }
 
-/// What is wrong with `b` if it were made into a `String`: 0 nothing, 1 a NUL
-/// byte, 2 not UTF-8.
+/// What is wrong with `b` if it were made into a `String`: 0 nothing, 1 not
+/// UTF-8.
 ///
 /// Every engine calls this as the check half of `stringFromBytes` and keeps only
-/// the build. The NUL scan covers the whole array first, so
-/// `[0xFF, 0x00]` is a NUL error. ASCII steps inline so the digits `intStr` hands
-/// in cost no call.
+/// the build. ASCII steps inline so the digits `intStr` hands in cost no call.
 export fn stringFault(b: Array<UInt8>) -> Int64 {
     let n = b.length
     let mut i = 0
-    while i < n {
-        if b[i] == 0 {
-            return 1
-        }
-        i = i + 1
-    }
-    i = 0
     while i < n {
         if b[i] < 128 {
             i = i + 1
         } else {
             let w = utf8Width(b, i)
             if w == 0 {
-                return 2
+                return 1
             }
             i = i + w
         }
@@ -197,14 +186,13 @@ test "every malformed shape the validator distinguishes is refused" {
         match decodeUtf8(['\xf4', '\x90', '\x80', '\x80']) { Some(cs) => "?", None => "reject" },
         "reject",
     )
-    // NUL is valid UTF-8, and `stringFromBytes` refuses it.
     assertEq(
         match decodeUtf8(['h', '\x00', 'i']) { Some(cs) => showCps(cs), None => "reject" },
         "104,0,105",
     )
     assertEq(
-        match stringFromBytes(['h', '\x00', 'i']) { Ok(s) => "ok", Err(e) => e },
-        "bytes contain a NUL byte",
+        match stringFromBytes(['h', '\x00', 'i']) { Ok(s) => s.byteLength.toString(), Err(e) => e },
+        "3",
     )
 }
 
@@ -228,7 +216,6 @@ test "line and column are 1-based, and the column counts bytes" {
     assertEq(colAt(acc, 2).toString(), "3")
 }
 
-/// The `String` of the UTF-8 bytes `b`, or `Err` naming why `b` is not one: a
-/// NUL byte or invalid UTF-8. The check is `stringFault`; the copy is the
-/// compiler's.
+/// The `String` of the UTF-8 bytes `b`, or `Err` when they are not UTF-8. The
+/// check is `stringFault`; the copy is the compiler's.
 export intrinsic fn stringFromBytes(b: Array<UInt8>) -> Result<String, String>

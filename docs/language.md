@@ -37,7 +37,7 @@ Literals:
 | `[1, 2, 3]` | `Array<Int64, 3>` | Becomes `Array<T>` where the context wants one. |
 | `[:]`, `["a": 1]` | `Map<K, V>` | The context gives the value type. |
 
-Integer literals are decimal only: there is no hex, binary or `_` separator form. A string cannot hold a NUL byte, so `\u{0}` is refused.
+Integer literals are decimal only: there is no hex, binary or `_` separator form. `\u{0}` writes a NUL, which a string holds like any other character.
 
 ## Declarations
 
@@ -140,10 +140,10 @@ Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `
 
 ### Strings
 
-A `String` is UTF-8 bytes with no NUL.
+A `String` is UTF-8 bytes.
 
 - `s.byteLength` is the length in bytes, read in constant time. `s.charCount()` walks the string and counts Unicode scalar values.
-- `s[i]` is the byte at offset `i`, a `UInt8`. `bytes(s)` is the whole `Array<UInt8>`. `std/text`'s `stringFromBytes(b)` answers `Result<String, String>` and refuses invalid UTF-8 and NUL.
+- `s[i]` is the byte at offset `i`, a `UInt8`. `bytes(s)` is the whole `Array<UInt8>`. `std/text`'s `stringFromBytes(b)` answers `Result<String, String>` and refuses invalid UTF-8.
 - `+` concatenates. `==`, `!=`, `<` and the other comparisons compare bytes.
 - `s =~ "pattern"` is a whole-string regular-expression match against a string literal, compiled at build time to one exact DFA. The literal is an island of `std/regex.syntax`: the editor colours it with that grammar, and a refusal stands at its place inside the literal. Lookahead `(?=..)` `(?!..)` and lookbehind `(?<=..)` `(?<!..)` nest to any depth; `^` and `$` are the string's ends, or a line's under `(?m)`; `\A`, `\z` and `\Z` are the string's ends; `\b`, `\B`, `\<`, `\>` and the `\b{..}` forms are ASCII word boundaries. A repeat after an assertion and a capturing group inside a lookaround are refused. A pattern with a backreference, an atomic group `(?>..)` or a possessive repeat has no DFA: `=~` runs `std/regex`'s backtracking search at run time, which the build links for it and which traps past its step budget, and a refinement type over such a pattern is never proved, so a constant keeps its run-time check. [std/regex](std.md#text) searches, counts and replaces.
 - `x.toString()` renders a number, a `Bool`, a `String` or a type with `impl Show`.
@@ -199,7 +199,7 @@ let ada = scores["ada"]    // Option<Int64>
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`: a branch on `m.has(k)`, an insert `m[k] = v` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`).
 - `for k in m` walks a snapshot of the keys in order, the array `m.keys()` hands back, so the body may store into `m`.
 - `m.tally(k, n)` adds `n` to a count map in one probe. `m.tallyBytes(w, n)` keys a `Map<String, Int64>` by raw bytes and builds the `String` only on a miss.
-- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user type with no heap that declares `impl Hashable`, a record of scalars or a fieldless enum. The map hashes the key's bytes itself and never calls the impl.
+- A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or enum that declares `impl Hashable`. The map hashes a record of scalars or a fieldless enum by its bytes and never calls the impl. A key that owns heap or a payload also declares `impl Eq`, and the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
 On the wire a map is a JSON object.
@@ -286,7 +286,8 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - A run of consecutive statements that store into (assign, push onto, or otherwise modify) the fields of one record with a trailing `where` is a group. The rule is checked once, after the group's last statement, with the trap of any boundary; the prover drops the check where it proves the rule, as when each column grows by one from equal lengths. Any other statement ends the group, so `c.a.push(1)` then `print(c.a.length)` checks `c` before the `print`. An `if` or a `match` whose branches store into a group open before it continues the group, which is checked at the end of each branch that falls through, so a path that leaves the rule false is refused; a loop body checks its own. A group whose check fails on every run that reaches it is refused: after that push, `c.a` is longer than `c.b`.
 - Between a group's first store and its check, nothing reads the record whole. When the record is a `modify` parameter, the group also calls no function the program declares and no function value, and has no `?`, because the caller would see the record with the rule unchecked. A `?` or a trap inside the group leaves a record the function owns unobserved, so both are allowed there. A `return` statement ends the group, so the check runs before it.
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
-- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`.
+- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
+- A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
 - Branches of an `if` or arms of a `match` of different scalar refinement types over one base join to their union. `if fast { Port(8080) } else { Age(30) }` is a `Port | Age`: an `Int64` where `Port`'s rule or `Age`'s holds. Each branch proved its own side, so the join adds no check.
 - A union is written `Port | Age` in any type position: an annotation, a parameter, a return, a record field, a type argument and an alias (`type Open = Port | Age`). `|` binds loosest in a type, so `Option<Port | Age>` holds a union and `fn() -> Port | Age` returns one.
 - Each member is a scalar refinement type, or a union of them, over one base. A record, an array, an enum, a type parameter, a generic refinement type and a member over another base are refused, each with one sentence. A union lists each member once, in source order, and a union of unions flattens. A member equal to the base absorbs the rest, so `Port | Int64` is `Int64`, and a union of one member is that member. Record and array refinement types, and types over different bases, do not join.
@@ -653,7 +654,7 @@ fn label<T: Pretty>(x: T) -> String {
 - A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
 - A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
 - A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`. A caller with its own parameter `C: Block` satisfies the bound and passes `C.SIZE` on: `fn outer<C: Block>(c: C)` may call `pad(c)` and name `SmallArray<UInt8, C.SIZE>`.
-- An impl for a scalar refinement type is refused. Give the type a record shape instead.
+- A refinement type's home may implement a protocol for it. Dispatch is static, by the type the checker gives the value, so a `Port` renders by its own `impl Show` and an `Int64` by `Int64`'s.
 - A bare `Self` in a protocol member is the implementing type, and each impl writes its own type there: `protocol Make { fn make(n: Int64) -> Self }`. A member with no receiver is static: `Box.make(3)` calls the one `impl Make for Box` declares, as `T.f(..)` calls a function of `impl T`. `Self` anywhere else is refused.
 - A protocol member may carry a `where` clause over `value`, `self` and its parameters. Every impl member is held to it as its own result clause, in its own parameter names: a body proves it or keeps it as a run-time check, which `vyrn why --cost` lists. An `intrinsic` impl member's clause is a postulate. A caller of the member reads the clause.
 
@@ -685,7 +686,7 @@ fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
-An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A program declares none for a built-in type. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Copy` for `String`, `Array<T>` and `Map`, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, `Length` for the arrays and `Map`, `Contains` for `Map`, `Add`, `Mul` and `FromNat` for the numbers, and `Add`, `FromString` and `Bytes` for `String`. `impl P for T` lives in the package that declares `P` or the one that declares `T`; std is one package. So a program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Wrap a foreign type in a record to implement a foreign protocol for it. Only std declares an `intrinsic fn` member.
+An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares its type, so no program changes how another module's code treats it. A program declares none for a built-in type. `std/builtins` states what the built-in types can do, as impls whose members are `intrinsic fn`: `Show` for every scalar, `Copy` for `String`, `Array<T>` and `Map`, `Index` for `String`, every array (`Array<T>`, `Array<T, N>`, `SmallArray<T, N>`) and `Map`, `IndexStore` for the arrays and `Map`, `Iterate` for `String`, the arrays and `Map`, `Length` for the arrays and `Map`, `Contains` for `Map`, `Add`, `Mul` and `FromNat` for the numbers, and `Add` and `Bytes` for `String`. `impl P for T` lives in the package that declares `P` or the one that declares `T`; std is one package. So a program's impl of a prelude protocol for a built-in type is refused, whatever std states for it. Wrap a foreign type in a record to implement a foreign protocol for it. Only std declares an `intrinsic fn` member.
 
 | Protocol | Members | Effect |
 |---|---|---|
@@ -700,11 +701,11 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Ord` | `fn less(self, other: Other) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
 | `Add` | `fn add(self, other: Other) -> Other` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
 | `Mul` | `fn mul(self, other: Other) -> Other` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
-| `FromString` | `fn fromString(s: String) -> Self` | A string literal where a user type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. `std/builtins` implements it for `String`. |
+| `FromString` | `fn fromString(s: consume String) -> Self` | A string literal where a type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`, which owns the literal. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. A member whose body is `return s` builds nothing, so its literal costs no call: `std/strings` implements it so for `String`. |
 | `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/builtins` implements it for the numbers, whose literals are typed as before; only std implements it, because a run-time natural number does not exist. |
 | `Bytes` | `fn bytes(self) -> Array<UInt8> where value.length == self.byteLength`, `fn byteLength(self) -> Int64` | The byte view of a `String`: `bytes(s)` and `s.byteLength`, and a clause's `byteLength` is a length as `length` is. `std/builtins` implements it for `String`; on a user type `s.bytes()` calls its member, and `x.byteLength` is not read through it. |
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know, `where value == self.data.length`, and is what a clause's `x.length` reads. |
-| `Hashable` | `fn hash(self) -> UInt64` | Admits a heapless type as a `Map` key. |
+| `Hashable` | `fn hash(self) -> UInt64` | Admits a type as a `Map` key, with `Eq` where it owns heap or a payload. |
 | `Contains` | `fn has(self, k: Key) -> Bool` | `x.has(k)` on a user type, and the call a key type's rule makes. `std/builtins` implements it for `Map`. |
 | `Fallible` | `type Output`, `type Failure`, `isSuccess`, `success`, `failure`, `fn fail(f: consume Failure) -> Self` | `?` on a value of the type, and its failure returned in a function result of the type. `std/option` and `std/result` implement it. |
 | `Num` | none | Every arithmetic operator on a parameter bounded by it. Only std implements it, for the numeric types; a program implements `Add` and `Mul` instead. |
@@ -989,7 +990,7 @@ Each line is a program the compiler refuses, and the reason.
 - `?` in a function whose result type does not implement `Fallible`, fails with a type the operand's failure is not assignable to, or must carry a `Unit` failure as a value.
 - A `Stream` or `MustUse` value that is not disposed on every path.
 - A heap value stored out of a `region`: it would dangle.
-- A float or heap-owning `Map` key, or a user key type without `impl Hashable`.
+- A float `Map` key, a user key type without `impl Hashable`, or one that owns heap or a payload without `impl Eq`.
 - `==` on records or enums: equality is defined for scalars and `String`.
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.
@@ -998,7 +999,6 @@ Each line is a program the compiler refuses, and the reason.
 - Two modules' exports of one name imported flat into one module.
 - An enum variant name declared twice.
 - A function or type name declared twice. Every body is still checked, under each declaration, so one run prints every error.
-- An `impl` of a protocol for a scalar refinement type.
 - `x.m()` where two protocols declare `m` for the receiver: name one, `x::P.m()`.
 - `T.f(..)` where no `impl T` declares `f`, and `x.f()` where `f` is static.
 - `x.f()` where only a plain function `f` exists: write `f(x)`.

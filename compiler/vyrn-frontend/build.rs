@@ -5,7 +5,8 @@
 //! rows (`prelude::TYPE_HOME_FNS`), and the text of each such module that
 //! declares an `intrinsic fn` in such a block (`prelude::methods`). A
 //! module is also the home of a type it declares `export type` and writes a
-//! constructor protocol's impl for (`impl Mappable for Option<_>`). A
+//! constructor protocol's impl for (`impl Mappable for Option<_>`) or an
+//! inherent impl for (`impl String { .. }`). A
 //! block's head line starts with `impl`, its type is the one after ` for `
 //! where it names a protocol, each function's line starts `    fn ` or
 //! `    intrinsic fn `, and its `}` stands alone on a line. A home's protocol
@@ -42,7 +43,7 @@ fn main() {
         let text = std::fs::read_to_string(&path).expect("a std module reads");
         let mut homes = Vec::new();
         // Each type the module declares `export type`, and each it writes a
-        // constructor protocol's impl for (`impl P for T<_>`).
+        // constructor protocol's impl (`impl P for T<_>`) or an inherent impl for.
         let (mut declared, mut ctor) = (Vec::new(), Vec::new());
         // Whether the module holds module state.
         let mut stateful = false;
@@ -79,7 +80,7 @@ fn main() {
                     .take_while(|c| c.is_ascii_alphanumeric())
                     .collect();
                 let args = head[ty.len()..].split('{').next().unwrap_or("");
-                if protocol && args.contains('_') {
+                if !protocol || args.contains('_') {
                     ctor.push(ty.clone());
                 }
                 block = Some((ty, protocol));
@@ -104,7 +105,8 @@ fn main() {
             }
         }
         // A module is also the home of a type it declares and writes a
-        // constructor protocol's impl for (`Option` in `std/option`).
+        // constructor protocol's impl or an inherent impl for (`Option` in
+        // `std/option`, `String` in `std/strings`).
         for name in declared.into_iter().filter(|t| ctor.contains(t)) {
             rows.push(format!("    (\"{name}\", \"std/{stem}\"),\n"));
             homes.push(name);

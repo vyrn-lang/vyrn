@@ -1,0 +1,11 @@
+// Nothing checks the rule after a removal, so the removal is refused.
+import { print } from "std/io"
+
+type NonEmpty = Array<Int64> where value.length > 0
+
+fn main() -> Int64 {
+    let mut s: NonEmpty = [1]
+    let last = s.pop()
+    print(s.length)
+    return 0
+}

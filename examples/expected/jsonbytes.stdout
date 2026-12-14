@@ -1,4 +1,4 @@
-{"s":"<rejected: bytes contain a NUL byte>"}
+{"s":"a\u0000z"}
 {"s":"a\u0001z"}
 {"s":"a\u0002z"}
 {"s":"a\u0003z"}

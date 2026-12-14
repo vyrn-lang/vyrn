@@ -1099,8 +1099,8 @@ mod tests {
         let ex = Expansions::shared();
         for ty in [
             Type::array(Type::Int),
-            Type::Str,
-            Type::map(Type::Str, Type::Int),
+            Type::string(),
+            Type::map(Type::string(), Type::Int),
         ] {
             for method in ["at", "atSet"] {
                 assert!(

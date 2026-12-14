@@ -343,19 +343,19 @@ fn load_or_defaults() {
 }
 
 #[test]
-fn read_file_rejects_invalid_utf8_and_nul_canonically() {
+fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
     let bad = temp_path("badutf8");
     let nul = temp_path("nul");
     std::fs::write(&bad, [0x63u8, 0xE9, 0x21]).unwrap();
     std::fs::write(&nul, [0x61u8, 0x00, 0x62]).unwrap();
     let src = format!(
         "fn msgOf(r: Result<String, String>) -> String {{ \
-                 return match r {{ Ok(s) => \"ok\", Err(e) => e.copy() }} }} \
+                 return match r {{ Ok(s) => s.byteLength.toString(), Err(e) => e.copy() }} }} \
              fn main() -> Int64 {{ \
                  let a = msgOf(readFile(\"{bad}\")) \
                  let b = msgOf(readFile(\"{nul}\")) \
                  if a != \"`{bad}` is not valid UTF-8\" {{ return 1 }} \
-                 if b != \"`{nul}` contains a NUL byte\" {{ return 2 }} \
+                 if b != \"3\" {{ return 2 }} \
                  return 0 }} import {{ readFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 0);
@@ -365,8 +365,8 @@ fn read_file_rejects_invalid_utf8_and_nul_canonically() {
 
 /// `stringFromBytes` is declared in `std/text`, beside its check `stringFault`, so a
 /// program built with no std root cannot import it and says which module is missing. The
-/// roundtrip and refusal wordings are pinned by `tests/boundaries/string-nul.vyrn`,
-/// `string-utf8.vyrn` and `tests/text.rs`.
+/// roundtrip and refusal wordings are pinned by `tests/boundaries/string-utf8.vyrn`
+/// and `tests/text.rs`.
 #[test]
 fn string_from_bytes_names_the_module_its_check_lives_in() {
     let src = "import { stringFromBytes } from \"std/text\"\n\

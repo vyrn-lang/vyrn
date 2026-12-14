@@ -689,6 +689,16 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
         Ok(())
     }
 
+    /// A raw NUL in a code quote's text is a hole (`parser::skeleton_refusal`
+    /// writes the quote's own NULs as `\u{0}`), and a hole cannot stand in a
+    /// string literal of the text.
+    fn str_item(&mut self, start: usize, _end: usize, q: usize) -> Result<(), Box<Diagnostic>> {
+        if self.quote && self.src.as_bytes()[start] == 0 {
+            return Err(self.refuse(q, Rule::SkeletonUnparsable {}));
+        }
+        Ok(())
+    }
+
     /// An escape after its backslash, at `start`; `q` is its string's opening quote.
     fn esc(&mut self, start: usize, end: usize, q: usize) -> Result<(), Box<Diagnostic>> {
         let src = self.src;
@@ -705,10 +715,6 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
                     .map_err(|_| self.refuse(q, Rule::UnicodeEscapeDigits {}))?;
                 let c = char::from_u32(c)
                     .ok_or_else(|| self.refuse(q, Rule::UnicodeEscapeScalar {}))?;
-                // A String holds no NUL (`Rule::NulInString`), so it cannot hold `\u{0}`.
-                if c == '\0' {
-                    return Err(self.refuse(q, Rule::NulInString {}));
-                }
                 Escape::Char(c)
             }
             other => unreachable!("vyrn.syntax's esc rule admits no {:?}", other as char),
@@ -987,7 +993,6 @@ mod tests {
         for (src, why) in [
             ("  \"\n", "unterminated"),
             ("  \"a\nb\\q\"", "unknown escape"),
-            ("  \"a\nb\\u{0}\"", "NUL"),
             ("  \"a\nb\\{\"", "unterminated interpolation"),
         ] {
             let d = scan(src)
@@ -1182,30 +1187,21 @@ mod tests {
     }
 
     #[test]
-    fn a_nul_byte_in_a_string_literal_is_rejected() {
-        const MSG: &str = "string literal contains a NUL byte; a Vyrn String cannot hold one";
+    fn a_string_literal_holds_a_nul() {
         for src in [
-            "\"a\0b\"",                   // plain string
-            "\"\"\"a\0b\"\"\"",           // triple-quoted
-            "\"a\0b \\{x}\"",             // template literal part
-            "vyrn\"\"\"let s = \0\"\"\"", // inside a code quote
+            "\"a\0b\"",
+            "\"\"\"a\0b\"\"\"",
+            "\"a\\u{0}b\"",
+            "\"a\\u{00}b\"",
         ] {
-            let e = lex(src).unwrap_err();
-            assert_eq!(e.message, MSG, "{src:?}");
+            assert_eq!(lex(src).unwrap()[0].tok, Tok::Str("a\0b".into()), "{src:?}");
         }
-        // `\u{0}` spells the same NUL; there is no `\0` escape.
-        assert_eq!(lex("\"a\\u{0}b\"").unwrap_err().message, MSG);
-        assert_eq!(lex("\"\\u{00}\"").unwrap_err().message, MSG);
-        // The formatter's reader refuses it too.
-        assert_eq!(lex_with_trivia("\"a\0b\"").unwrap_err().message, MSG);
-        // Every other control character is fine: only NUL is unrepresentable.
-        assert_eq!(
-            lex("\"a\\u{1}b\"").unwrap()[0].tok,
-            Tok::Str("a\u{1}b".into())
-        );
-        assert_eq!(lex("\"a\\nb\"").unwrap()[0].tok, Tok::Str("a\nb".into()));
-        // A NUL byte literal is fine: a byte is not a String, and `std/text`'s
-        // `decodeUtf8` depends on it.
-        assert!(lex("'\\x00'").is_ok());
+        assert!(lex_with_trivia("\"a\0b\"").is_ok());
+    }
+
+    #[test]
+    fn a_hole_in_a_quoted_string_literal_is_refused() {
+        assert!(lex_quote("let s = \"a\0b\"").is_err());
+        assert!(lex_quote("let s = \"a\\u{0}b\"").is_ok());
     }
 }

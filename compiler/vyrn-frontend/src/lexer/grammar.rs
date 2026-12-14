@@ -748,12 +748,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
 
     fn str_item(&mut self, q: usize) -> Result<bool, Box<Diagnostic>> {
         let start = self.pos;
-        let hit = (matches!(self.peek_byte(), Some(b'\x00')) && {
-                let p0 = self.pos;
-                (self.eat_byte(b'\x00') && { let rule = rule!(NulInString); return Err(self.hooks.refuse(q, rule)); })
-                || { self.pos = p0; false }
-            })
-            || (matches!(self.peek_byte(), Some(b'\\')) && {
+        let hit = (matches!(self.peek_byte(), Some(b'\\')) && {
                 let p0 = self.pos;
                 (self.eat_byte(b'\\') && { self.esc(q)?; true })
                 || { self.pos = p0; false }

@@ -368,8 +368,10 @@ runtime	strNew
 runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
+runtime	mapProbe
 runtime	mapFind
 runtime	mapPut
+runtime	mapPutHashed
 runtime	mapReindex
 runtime	mapReserve
 runtime	mapRemoveAt
@@ -450,6 +452,7 @@ stream	unfold
 stream	take
 stream	merge
 stream	Stream.close
+strings	validUtf8
 sum	sum
 symbolmap	symbol
 symbolmap	strField

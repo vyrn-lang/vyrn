@@ -126,9 +126,9 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
     {
         if is_root_fn(f) {
             for p in &f.params {
-                crate::loader::type_heads(&p.ty, &mut |n| work.push(n.clone()));
+                crate::loader::type_heads(&p.ty, &mut |n| work.push(n.to_string()));
             }
-            crate::loader::type_heads(&f.ret, &mut |n| work.push(n.clone()));
+            crate::loader::type_heads(&f.ret, &mut |n| work.push(n.to_string()));
         }
     }
     while let Some(n) = work.pop() {
@@ -137,7 +137,7 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
         }
         if let Some(decl) = types.get(n.as_str()) {
             // A predicate references `value`, never a type, so only the base adds names.
-            crate::loader::type_heads(&decl.base, &mut |n| work.push(n.clone()));
+            crate::loader::type_heads(&decl.base, &mut |n| work.push(n.to_string()));
         }
     }
 
@@ -501,7 +501,7 @@ pub fn annotated_lit(
     };
     let mut seen: HashSet<&str> = HashSet::from([t.name.as_str()]);
     let mut work: Vec<String> = Vec::new();
-    crate::loader::type_heads(&t.base, &mut |n| work.push(n.clone()));
+    crate::loader::type_heads(&t.base, &mut |n| work.push(n.to_string()));
     let mut closure = Vec::new();
     while let Some(n) = work.pop() {
         let Some((name, d)) = types.get_key_value(&n) else {
@@ -510,7 +510,7 @@ pub fn annotated_lit(
         if !seen.insert(name) {
             continue;
         }
-        crate::loader::type_heads(&d.base, &mut |n| work.push(n.clone()));
+        crate::loader::type_heads(&d.base, &mut |n| work.push(n.to_string()));
         if d.line != 0 && !is_synthetic(&d.name) {
             closure.push(info(d).0);
         }
@@ -568,13 +568,10 @@ fn push_node(
             .collect()
     };
     let (kind, name, args, members): (&str, &str, Vec<Type>, Vec<(String, Vec<Type>)>) = match ty {
-        Type::Int
-        | Type::IntN { .. }
-        | Type::Float
-        | Type::Float32
-        | Type::Bool
-        | Type::Str
-        | Type::Unit => ("", "", Vec::new(), Vec::new()),
+        Type::Int | Type::IntN { .. } | Type::Float | Type::Float32 | Type::Bool | Type::Unit => {
+            ("", "", Vec::new(), Vec::new())
+        }
+        t if t.is_string() => ("", "", Vec::new(), Vec::new()),
         Type::Named(n) => ("named", n, Vec::new(), Vec::new()),
         Type::App(Head::Decl(n), ts) => {
             let ts = ts.iter().filter_map(Arg::ty).cloned().collect();
@@ -805,14 +802,14 @@ impl ArgWalk<'_> {
                 Wire::Float => scalar(Type::Float),
                 Wire::Float32 => scalar(Type::Float32),
                 Wire::Bool => scalar(Type::Bool),
-                Wire::Str => scalar(Type::Str),
+                Wire::Str => scalar(Type::string()),
                 Wire::Option(t) => ("option".into(), vec![self.node(&t)?], Vec::new()),
                 Wire::Array(t) | Wire::FixedArray(t, _) => {
                     ("array".into(), vec![self.node(&t)?], Vec::new())
                 }
                 Wire::Map(v) => (
                     "map".into(),
-                    vec![self.node(&Type::Str)?, self.node(&v)?],
+                    vec![self.node(&Type::string())?, self.node(&v)?],
                     Vec::new(),
                 ),
                 Wire::MapI(v) => (
@@ -849,7 +846,11 @@ impl ArgWalk<'_> {
     /// its own node over its base.
     fn refined(&self, ty: &Type) -> Option<TypeDecl> {
         match ty {
-            Type::Named(n) => self.types.get(n).filter(|d| d.predicate.is_some()).cloned(),
+            Type::Named(n) => self
+                .types
+                .get(n.as_str())
+                .filter(|d| d.predicate.is_some())
+                .cloned(),
             _ => None,
         }
     }
@@ -901,7 +902,7 @@ fn arg_node(shape: Expr, spelling: String) -> Expr {
 /// [`crate::types::schema_struct_lit`], any other gets its spelling alone.
 fn schema_lit_for_type(ty: &Type, types: &HashMap<String, TypeDecl>) -> Expr {
     if let Type::Named(n) = ty {
-        if let Some(decl) = types.get(n) {
+        if let Some(decl) = types.get(n.as_str()) {
             return crate::types::schema_struct_lit(decl);
         }
     }
@@ -1221,7 +1222,12 @@ mod tests {
         let node = Type::Named("Node".into());
         let unencodable = Type::Fn(Vec::new(), Box::new(Type::Int));
         let (lit, placed) = type_arg_lit(
-            &[node.clone(), Type::option(Type::Str), unencodable, node],
+            &[
+                node.clone(),
+                Type::option(Type::string()),
+                unencodable,
+                node,
+            ],
             &t,
         );
         assert_eq!(placed, [Some(0), Some(3), None, Some(0)]);

@@ -1146,6 +1146,18 @@ fn census() -> Vec<Row> {
             "the value type's rule takes a value of Int64 here, and this value is String",
             Kernel::Elsewhere,
         ),
+        row(
+            "r286_a_refinement_value_to_a_modify_parameter_of_its_base.vyrn",
+            "a refinement value is written through its base only where the callee restates its rule",
+            "`addNine` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r287_a_removal_from_a_refinement_value.vyrn",
+            "a refinement value takes no store into its places and no removal",
+            "cannot write into `s` in place: a write could break the rule of `NonEmpty`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -1382,10 +1394,6 @@ fn the_regex_refusals_are_the_catalogues_sentences() {
         (
             "x06_a_code_point_escape_with_no_digits.vyrn",
             "a code point escape (`\\u`) with no digits of its form: `\\xHH`, `\\uHHHH`, `\\x{H..}`, `\\u{H..}` or `\\o{O..}`",
-        ),
-        (
-            "x07_a_nul_escape.vyrn",
-            "a NUL escape, which no `String` holds",
         ),
         (
             "x08_an_octal_escape.vyrn",
@@ -4154,7 +4162,7 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("map-key-unbounded", src),
-        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a heapless `Hashable` type, found `K`\n"
+        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `K`\n"
     );
 }
 

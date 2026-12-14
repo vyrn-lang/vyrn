@@ -86,7 +86,7 @@ test "the two validators agree on every malformed shape" {
     assertEq(verdict(['\xf0', '\x80', '\x80', '\x80']), "reject | reject: bytes are not valid UTF-8")
     assertEq(verdict(['\xf4', '\x8f', '\xbf', '\xbf']), "accept 1114111 | accept 1114111")
     assertEq(verdict([]), "accept  | accept ")
-    assertEq(verdict(['h', '\x00', 'i']), "accept 104,0,105 | reject: bytes contain a NUL byte")
+    assertEq(verdict(['h', '\x00', 'i']), "accept 104,0,105 | accept 104,0,105")
 }
 
 test "line and column are 1-based, and the column is in bytes" {
