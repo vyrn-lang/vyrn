@@ -22,7 +22,7 @@ const PLATFORMS: [&str; 4] = [
 
 /// The tools the table knows. Any other name is refused, never looked up on
 /// PATH.
-pub const KNOWN_TOOLS: [&str; 5] = [
+pub const KNOWN_TOOLS: [&str; 6] = [
     "wasmtime",
     "cargo-nextest",
     // The native route's two: `wasm2c` from a wabt release, and the
@@ -31,6 +31,9 @@ pub const KNOWN_TOOLS: [&str; 5] = [
     "simde",
     // `wasm-opt`, the post-pass `--wasm-opt` asks for.
     "binaryen",
+    // Lean's toolchain, whose `nanoda_bin` re-checks what `vyrn emit-lean`
+    // writes in CI; nothing here runs it.
+    "lean",
 ];
 
 /// Returns this machine in [`PLATFORMS`]' vocabulary, which Rust's `ARCH` and
@@ -148,6 +151,19 @@ pub fn tool_url(name: &str, version: &str, platform: &str) -> Result<String, Str
                 "https://github.com/WebAssembly/binaryen/releases/download/version_{version}/binaryen-version_{version}-{asset}.tar.gz"
             ))
         }
+        // Lean names its assets by OS, then arch where it is not x86_64.
+        "lean" => {
+            let asset = match platform {
+                "x86_64-linux" => "linux",
+                "aarch64-linux" => "linux_aarch64",
+                "aarch64-macos" => "darwin_aarch64",
+                "x86_64-windows" => "windows",
+                other => return Err(format!("this table records no lean asset for {other}")),
+            };
+            Ok(format!(
+                "https://releases.lean-lang.org/lean4/v{version}/lean-{version}-{asset}.tar.zst"
+            ))
+        }
         // A source tag: simde is a header library, and the route needs only
         // `simde/wasm/simd128.h`.
         "simde" => Ok(format!(
@@ -193,7 +209,8 @@ fn verified(dir: &Path, sha: &str) -> bool {
 /// directory if it already certifies itself (see [`verified`]).
 ///
 /// It runs `tar`, which every supported host ships (Windows 10 and later,
-/// Linux, macOS); `tar -xf` detects `.tar.gz`, `.tar.xz` and `.zip`.
+/// Linux, macOS); `tar -xf` detects `.tar.gz`, `.tar.xz`, `.zip` and, where
+/// `zstd` is installed, `.tar.zst`.
 fn unpack_tool(sha: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     if !is_sha256(sha) {
         return Err(format!(
@@ -437,7 +454,7 @@ mod tests {
         assert_eq!(
             e,
             "unknown tool `wasm2js` in vyrn.json's `toolchain` \u{2014} the tools vyrn can pin \
-             are wasmtime, cargo-nextest, wabt, simde, binaryen"
+             are wasmtime, cargo-nextest, wabt, simde, binaryen, lean"
         );
 
         // wabt names its assets `<os>-<arch>`, and a platform outside the table is
@@ -457,6 +474,11 @@ mod tests {
             "https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz"
         );
         assert_eq!(tool_platforms("simde"), ["any"]);
+        assert_eq!(
+            tool_url("lean", "4.36.0", "aarch64-linux").unwrap(),
+            "https://releases.lean-lang.org/lean4/v4.36.0/lean-4.36.0-linux_aarch64.tar.zst"
+        );
+        assert!(tool_url("lean", "4.36.0", "riscv64-linux").is_err());
         assert_eq!(
             tool_url("binaryen", "133", "aarch64-macos").unwrap(),
             "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-arm64-macos.tar.gz"

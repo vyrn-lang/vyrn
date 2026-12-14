@@ -582,6 +582,30 @@ jobs:
       - name: Corpus judgments and guard mutations
         run: sh scripts/ci/judgments.sh ${{ matrix.suites }}
 
+  lean:
+    name: theorems re-checked by Lean's nanoda_bin
+    # Stage 8 of the Lean-level proof plan: an independent check that each
+    # theorem the logic kernel accepts is a Lean theorem. `vyrn emit-lean`
+    # writes every theorem-bearing root that tests/pins/lean-export.tsv
+    # lists, and nanoda_bin, the external checker Lean 4.36.0 ships, which
+    # shares no code with vyrn-logic, re-checks it whole, then the std/logic
+    # exports (scripts/ci/lean.sh). Linux x86 only: no host changes a proof.
+    # The toolchain is pinned in compiler/vyrn-logic/logic/vyrn.json and
+    # vyrn.lock, apart from the root manifest, so the jobs that fetch every
+    # root tool do not fetch its 600 MB archive.
+    if: *not-push
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+      - name: Every theorem re-checked by nanoda_bin
+        run: sh scripts/ci/lean.sh
+
   route:
     name: native route — ${{ matrix.part }}
     # The route harness, the residue ratchet, the shape sweep and the tests
@@ -1044,7 +1068,7 @@ jobs:
         working-directory: compiler
         run: |
           cargo nextest run --release -p vyrn-cli --no-fail-fast --status-level fail --run-ignored only \
-            -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate)::/))'
+            -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate|leanexport)::/))'
       - name: LSP tests (excluded crate)
         if: success() || failure()
         working-directory: compiler
@@ -1077,7 +1101,7 @@ jobs:
     # cancelled. A skipped job passes: the hosts a pull request does not run
     # skip, and `pins` and `bench` are not gates. So a job added here or
     # renamed needs no change to branch protection.
-    needs: [test, checks, wasmhash, fixtures, judgments, route, gen-engine, base, check-allocs, corpus]
+    needs: [test, checks, wasmhash, fixtures, judgments, lean, route, gen-engine, base, check-allocs, corpus]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
