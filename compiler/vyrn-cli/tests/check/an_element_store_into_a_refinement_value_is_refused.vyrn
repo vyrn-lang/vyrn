@@ -1,0 +1,14 @@
+import { print } from "std/io"
+
+fn firstPos(xs: Array<Int64>) -> Bool {
+    return xs.length > 0 && xs[0] > 0
+}
+
+type P = Array<Int64> where firstPos(value)
+
+fn main() -> Int64 {
+    let mut p: P = [1, 2]
+    p[0] = 0 - 5
+    print(p[0])
+    return 0
+}

@@ -6,7 +6,7 @@ import { print } from "std/io"
 type Name = { text: String }
 
 impl FromString for Name {
-    fn fromString(s: String) -> Name {
+    fn fromString(s: consume String) -> Name {
         return Name { text: s + "!" }
     }
 }

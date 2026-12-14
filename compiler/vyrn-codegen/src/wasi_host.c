@@ -296,10 +296,10 @@ static int under_root(const char* p, uint32_t len) {
 }
 
 /* The path bytes at `at`, NUL-terminated in a fresh buffer, or NULL when they
-   are out of bounds. */
+   are out of bounds or hold a NUL, which would cut the path short. */
 static char* path_at(uint32_t at, uint32_t len) {
     const char* raw = mem_at(at, len);
-    if (!raw) return NULL;
+    if (!raw || memchr(raw, 0, len)) return NULL;
     char* s = malloc(len + 1);
     if (!s) return NULL;
     memcpy(s, raw, len);

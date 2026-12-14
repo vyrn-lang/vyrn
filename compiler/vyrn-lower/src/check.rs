@@ -234,7 +234,7 @@ fn list(
 /// proof where a field's value type stated it.
 fn ruling(body: &Body, tys: &Types<'_>, g: &Guard) -> Raises {
     let proved = |n: &Name| match &body.names[n.index()].ty {
-        Type::Named(t) => tys.decls.get(t).is_some_and(|d| d.proved),
+        Type::Named(t) => tys.decls.get(t.as_str()).is_some_and(|d| d.proved),
         _ => false,
     };
     match g {
@@ -649,7 +649,7 @@ fn place_guards(body: &Body, tys: &Types<'_>, p: &Place, out: &mut Vec<(Rule, Gu
             place_guards(body, tys, b, out);
             let rule = match place_ty(body, tys, b) {
                 Some(t) if t.is_seq() => Rule::ArrayIndex,
-                Some(Type::Str) => Rule::StringIndex,
+                Some(ref t) if t.is_string() => Rule::StringIndex,
                 _ => return,
             };
             out.push((rule, Guard::Index((**b).clone(), i.clone())));

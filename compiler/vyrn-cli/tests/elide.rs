@@ -8349,6 +8349,93 @@ fn a_proved_module_refuses_a_product_clause_a_call_breaks() {
     assert!(err.ends_with(says), "{err}");
 }
 
+/// An array read the model reaches is an index goal of the proof, so a read
+/// one past the end is refused with the goal.
+#[test]
+fn a_proved_module_refuses_a_read_past_the_end() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/belowbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `countBelow` does not hold: `omega` finds no linear proof of \
+                `index`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(err.contains("|- -i + xs.length >= 1`\n"), "{err}");
+}
+
+/// A loop invariant's quantifier is a goal of the proof, so a loop that
+/// keeps the smaller element is refused at the invariant.
+#[test]
+fn a_proved_module_refuses_a_quantified_invariant_the_loop_breaks() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/maxbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `maxOf` does not hold: `omega; bounds` finds no polynomial proof \
+                of `loop.keeps`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(
+        err.contains("|- all(k in 0..i + 1, xs[i] - xs[k] >= 0)`"),
+        "{err}"
+    );
+}
+
+/// A store writes the array a quantified invariant reads, so a loop that
+/// stores the wrong value breaks the invariant at the store.
+#[test]
+fn a_proved_module_refuses_a_store_that_breaks_a_quantified_invariant() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/fillbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the proof of `fill` does not hold: `omega; bounds` finds no polynomial proof \
+                of `loop.keeps`, at the goal ";
+    assert!(err.contains(says), "{err}");
+    assert!(err.contains("(i - k >= 0 ==> n >= 0)"), "{err}");
+}
+
+/// The model keeps a record's fields one slot each, so a sampled call
+/// that breaks a result clause over a record parameter is refused with the
+/// record spelled field by field.
+#[test]
+fn a_proved_module_refutes_a_result_clause_with_a_record_argument() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/spanbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the result clause of `width`, `value == s.hi - s.lo`, is false: \
+                `width(Span { lo: 0, hi: 0 })` returns 1";
+    assert!(err.contains(says), "{err}");
+}
+
+/// The model keeps a sum's tag and payloads, so a sampled call that breaks
+/// a result clause over an `Option` parameter is refused with the variant.
+#[test]
+fn a_proved_module_refutes_a_result_clause_with_a_variant_argument() {
+    let out = vyrn()
+        .arg("check")
+        .arg(proved("core/optionbad.vyrn"))
+        .output()
+        .unwrap();
+    let err = norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let says = "the result clause of `amount`, `value >= 0`, is false: \
+                `amount(Some(-1))` returns -1";
+    assert!(err.contains(says), "{err}");
+}
+
 /// A proved module reads a callee's declared result clause and not its
 /// inferred summary, so only the call through the unstated clamp is refused.
 #[test]

@@ -265,12 +265,10 @@ pub const IO: &[(&str, &str)] = &[
     // `listDir`, reached from compiled code only on the generator
     // host path.
     ("listerr", "cannot list `%s`"),
-    ("nulerr", "`%s` contains a NUL byte"),
     // A cross-device (`EXDEV`) rename is reported, not degraded to a copy.
     // Other rename failures use `writeerr`.
     ("xdeverr", "cannot rename `%s` across devices"),
     // Byte-bridge errors, with no path: fixed payloads for `stringFromBytes`.
-    ("bnul", "bytes contain a NUL byte"),
     // `tallyBytes` traps where `stringFromBytes` answers: a count
     // map's key must be a `String`, and `stringFromBytes` gives the reason.
     (

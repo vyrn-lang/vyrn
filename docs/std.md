@@ -27,7 +27,7 @@ When the compiler releases each value is the subject of [memory.md](memory.md).
 
 ### Maps
 
-A `Map` is an insertion-ordered entry array with a power-of-two open-addressing index. An `Int64` key hashes with the SplitMix64 finalizer and compares by value. A `String` or packed record key hashes with FNV-1a and compares by bytes. The runtime never calls a user `Hashable` impl.
+A `Map` is an insertion-ordered entry array with a power-of-two open-addressing index. An `Int64` key hashes with the SplitMix64 finalizer and compares by value. A `String` or packed record key hashes with FNV-1a and compares by bytes. Any other key stores its `Hashable` hash before its bytes; the emitted code calls the key's `hash` and `eq`, and the runtime probes by the stored hash.
 
 ### The host boundary
 
@@ -101,7 +101,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/inline` | `concat(a, b)` and `append(a, x)`: an `Array<T, N + M>` or an `Array<T, N + 1>` built by moving inline arrays and an element. The emitter writes `concat`, and `append` is `concat(a, [x])`. A separate module, so `std/arrays` users do not parse them. |
 | `std/map` | The home of `Map`: `has`, `remove`, `keys`, `tally` and `tallyBytes`, and `Mappable`, `Filterable` and `Foldable` over its values. |
 | `std/log` | The home of `Logger`: the levels `trace` to `error`. |
-| `std/builtins` | What the built-in types can do: `Show`, `Hashable`, `Index`, `IndexStore`, `Iterate`, `Length`, `Add`, `Mul`, `FromString` and `Bytes` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN` and `prelude::KEYED`, and no module imports it. |
+| `std/builtins` | What the built-in types can do: `Show`, `Hashable`, `Index`, `IndexStore`, `Iterate`, `Length`, `Add`, `Mul` and `Bytes` impls with `intrinsic fn` members. The compiler reads them from `prelude::BUILT_IN` and `prelude::KEYED`, and no module imports it. |
 | `std/logic` | The logic's own types, whose values exist only in proofs: `Nat`, `Zero` or `Succ(n)`, which an integer literal builds through `FromNat`, and `List<T>`, `Nil` or `Cons(head, tail)`, with `append` and `reverse`. |
 | `std/option` | The home of `Option`, which every program names without an import. `isSome(o)` and `isNone(o)` answer its variant, and need one. It implements `Mappable`, `Filterable`, `Foldable`, `Zip` and `Chain`, which need none. `payload(o)`, `prefix(xs, n)`, `suffix(xs, n)` and `update(xs, i, v)` are intrinsics only a clause calls: `isSome(value) ==> payload(value) == old(xs)[xs.length]`. |
 | `std/result` | The home of `Result`, which every program names without an import. It implements `Mappable`, `Zip` and `Chain`, which need none. |
@@ -115,8 +115,8 @@ The compiler injects these declarations into every program, so a file names them
 | Module | Provides |
 |---|---|
 | `std/json` | The `Json` tree (`JNum` keeps the number's text, objects keep field order), `emit`, `emitPretty`, `jsonEq`, `sortKeys`. `j.tryField(k)` and `j[i]` read in place. It imports nothing, so a program that only writes JSON links no parser. |
-| `std/jsonread` | `parseJson`: strict JSON. Commas are required, trailing commas and duplicate keys are refused, and every error starts `line N, col M:`. A `\u0000` escape is refused at its backslash, because a `String` holds no NUL. The `JsonReader` functions it reads with are exported, so `fromJson` reads the same grammar. |
-| `std/json5` | `parseJson5` into the same tree. A NUL escape is refused at its backslash, as `std/jsonread` refuses one. There is no JSON5 writer. |
+| `std/jsonread` | `parseJson`: strict JSON. Commas are required, trailing commas and duplicate keys are refused, and every error starts `line N, col M:`. The `JsonReader` functions it reads with are exported, so `fromJson` reads the same grammar. |
+| `std/json5` | `parseJson5` into the same tree. There is no JSON5 writer. |
 | `std/jsondec` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |
 | `std/von` | VON, Vyrn's literal grammar as a file format: `parseVon` (a `gen fn`, so a config error is a build error), `toVon`, `emitVon`, `jsonToVon`. |
 | `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. The builtins `save`, `load` and `loadOr` expand to it with `toJson` and `fromJson`. |

@@ -14,8 +14,8 @@ result, the error half included, is the caller's.
 fn readFile(p: String) -> Result<String, String>
 ```
 
-The text of the file at `p`, or why it cannot be read: it is missing, holds
-a NUL, or is not UTF-8.
+The text of the file at `p`, or why it cannot be read: it is missing or is
+not UTF-8. A path that holds a NUL names no file.
 
 ## readFileBytes
 

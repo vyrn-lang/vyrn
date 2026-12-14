@@ -156,7 +156,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
     let st = Shape::Struct;
-    match &*resolved(ty, types) {
+    match &*crate::types::represented(ty, types) {
         Type::Int => leaf(Leaf::I64),
         Type::IntN { bits, .. } => leaf(match *bits {
             8 => Leaf::I8,
@@ -172,9 +172,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => leaf(Leaf::V128),
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
-        Type::Str | Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => {
-            leaf(Leaf::Ptr)
-        }
+        Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
         // The address of its heap block ([`array_block`]); 0 is the empty array.
@@ -296,12 +294,16 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             let i = params.iter().position(|t| &t.name == p)?;
             return bound(args.get(i)?.ty()?, types, up, d);
         }
+        // An ambient refinement (`String`) is laid out as its base.
+        Type::Named(n) if let Some(decl) = crate::prelude::ambient_type(n) => {
+            return bound(&decl.base, types, &Env::Root, d);
+        }
         Type::Named(n) => {
-            let decl = types.get(n).filter(|t| t.type_params.is_empty())?;
+            let decl = types.get(n.as_str()).filter(|t| t.type_params.is_empty())?;
             return bound(&decl.base, types, &Env::Root, d);
         }
         Type::App(Head::Decl(n), args) => {
-            let decl = types.get(n)?;
+            let decl = types.get(n.as_str())?;
             let env = Env::Decl {
                 params: &decl.type_params,
                 args,
@@ -406,17 +408,18 @@ pub fn payload_boxed(ty: &Type, types: &dyn Decls) -> bool {
     if payload_words(ty, types) == 2 {
         return false;
     }
-    !matches!(
-        *resolved(ty, types),
-        Type::Int
-            | Type::IntN { bits: 64, .. }
-            | Type::Bool
-            | Type::Str
-            | Type::Unit
-            | Type::Never
-            | Type::Param(_)
-            | Type::App(Head::Param(_), _)
-    )
+    let t = resolved(ty, types);
+    !t.is_string()
+        && !matches!(
+            *t,
+            Type::Int
+                | Type::IntN { bits: 64, .. }
+                | Type::Bool
+                | Type::Unit
+                | Type::Never
+                | Type::Param(_)
+                | Type::App(Head::Param(_), _)
+        )
 }
 
 /// One rung of the boundary ladder: how a value crosses into a declared type.
@@ -575,23 +578,34 @@ mod tests {
             (Type::Bool, 1, 1, &[]),
             (Type::Float, 8, 8, &[]),
             (Type::Float32, 4, 4, &[]),
-            (Type::Str, 4, 4, &[]),
+            (Type::string(), 4, 4, &[]),
             (Type::F32X4, 16, 16, &[]),
             (Type::Unit, 0, 1, &[]),
             // The built-in sums: an `i64` tag plus one slot per payload word.
             (Type::option(Type::Int), 16, 8, &[0, 8]),
-            (Type::result(Type::Int, Type::Str), 16, 8, &[0, 8]),
+            (Type::result(Type::Int, Type::string()), 16, 8, &[0, 8]),
             (Type::option(fn0()), 24, 8, &[0, 8, 16]),
             // One word: the address of its block.
-            (Type::array(Type::Str), 4, 4, &[]),
+            (Type::array(Type::string()), 4, 4, &[]),
             (Type::stream(Type::Int), 48, 8, &[0, 8, 16, 24, 32, 40]),
             // The trailing index pointer pads the size to 32, not 28.
-            (Type::map(Type::Str, Type::Int), 32, 8, &[0, 4, 8, 16, 24]),
+            (
+                Type::map(Type::string(), Type::Int),
+                32,
+                8,
+                &[0, 4, 8, 16, 24],
+            ),
             (fn0(), 16, 8, &[0, 8]),
             (rec(&[]), 0, 1, &[]),
             // Descending alignment, then name: f2, f4, f1, f0, f3, with no hole.
             (
-                rec(&[Type::Bool, Type::Str, Type::Int, u8t.clone(), Type::Float]),
+                rec(&[
+                    Type::Bool,
+                    Type::string(),
+                    Type::Int,
+                    u8t.clone(),
+                    Type::Float,
+                ]),
                 24,
                 8,
                 &[0, 8, 16, 20, 21],
@@ -615,7 +629,7 @@ mod tests {
                 &[0, 8, 16, 20],
             ),
             (
-                Type::inline(Intrinsic::SmallArray, Type::Str, 2),
+                Type::inline(Intrinsic::SmallArray, Type::string(), 2),
                 32,
                 8,
                 &[0, 8, 16, 20],
@@ -639,8 +653,16 @@ mod tests {
             name: name.into(),
             ty,
         };
-        let a = [f("b", Type::Bool), f("x", Type::Int), f("y", Type::Str)];
-        let b = [f("y", Type::Str), f("x", Type::Int), f("b", Type::Bool)];
+        let a = [
+            f("b", Type::Bool),
+            f("x", Type::Int),
+            f("y", Type::string()),
+        ];
+        let b = [
+            f("y", Type::string()),
+            f("x", Type::Int),
+            f("b", Type::Bool),
+        ];
         let names = |fs: &[Field]| -> Vec<String> {
             let order = in_layout_order(fs, &types);
             order.into_iter().map(|(f, _)| f.name.clone()).collect()
@@ -715,7 +737,7 @@ mod tests {
             Type::MASK32X4,
             Type::MASK64X2,
             Type::Bool,
-            Type::Str,
+            Type::string(),
             Type::Unit,
             Type::Named("Nowhere".into()),
             Type::Union(vec![Type::Named("Nowhere".into())]),
@@ -730,7 +752,7 @@ mod tests {
             Type::array(Type::Int),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
             Type::inline(Intrinsic::SmallArray, Type::Int, 3),
-            Type::map(Type::Str, Type::Int),
+            Type::map(Type::string(), Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
             Type::Logger,

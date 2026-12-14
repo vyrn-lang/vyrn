@@ -1124,6 +1124,9 @@ pub struct Receiver {
 /// `Self<A>` is `Type::App(Head::Param(SELF), [A])`.
 pub const SELF: &str = "Self";
 
+/// The name of [`Type::string`].
+pub const STRING: &str = "String";
+
 impl MethodSig {
     /// The capability a call demands of each argument, the receiver's first.
     pub fn caps(&self) -> Vec<Capability> {
@@ -1264,7 +1267,7 @@ impl ContractMember {
         let mut push = |t: &Type| {
             crate::types::walk_type(t, &mut |t| {
                 if let Type::Param(n) = t {
-                    out.push(n.clone());
+                    out.push(n.to_string());
                 }
             })
         };
@@ -1347,6 +1350,20 @@ pub struct ImplBlock {
     /// 1-based column of the `impl` keyword, in Unicode scalar values; `0` for a
     /// synthesized block. See [`crate::diagnostics`] for the convention.
     pub col: usize,
+}
+
+impl Function {
+    /// Whether the body is `return p` of the one parameter `p`: the function
+    /// hands back what it is handed.
+    pub fn returns_its_parameter(&self) -> bool {
+        let ([p], Some(b)) = (&self.params[..], self.body.written()) else {
+            return false;
+        };
+        matches!(
+            &b.stmts[..],
+            [Stmt::Return { value: Some(Expr::Var { name, .. }), .. }] if *name == p.name
+        )
+    }
 }
 
 impl ImplBlock {
@@ -1693,10 +1710,10 @@ pub enum Type {
     /// Rounds to single precision at each step.
     Float32,
     Bool,
-    Str,
     Unit,
-    /// Resolved against the program's [`TypeDecl`]s.
-    Named(String),
+    /// Resolved against the program's [`TypeDecl`]s. The name is shared, so a
+    /// clone of a type allocates nothing for it.
+    Named(Name),
     /// `A | B`: a value of any member's type, so the base with the `||` of
     /// the members' rules. The checker keeps it canonical (`Checker::union`):
     /// each member a validated scalar type over one base, listed once, in
@@ -1715,7 +1732,7 @@ pub enum Type {
     /// Ordered variants.
     Enum(Vec<EnumVariant>),
     /// A type parameter: opaque in the body, substituted at each call site.
-    Param(String),
+    Param(Name),
     /// A constructor applied to arguments, such as `Box<Int64>` or
     /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
@@ -1755,9 +1772,9 @@ pub enum Type {
 /// `F<_>`), which a substitution replaces by a [`crate::types::Ctor`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Head {
-    Decl(String),
+    Decl(Name),
     Intrinsic(Intrinsic),
-    Param(String),
+    Param(Name),
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
@@ -2080,8 +2097,8 @@ impl TypeParam {
     pub fn bound(&self) -> crate::types::Bound {
         use crate::types::{Bound, Ctor};
         match self.kind {
-            Kind::Type => Bound::Type(Type::Param(self.name.clone())),
-            Kind::Value(_) => Bound::Type(Type::Named(self.name.clone())),
+            Kind::Type => Bound::Type(Type::Param(self.name.clone().into())),
+            Kind::Value(_) => Bound::Type(Type::Named(self.name.clone().into())),
             Kind::Const { .. } | Kind::Bool | Kind::Enum => {
                 Bound::Const(Norm::param(self.name.clone()))
             }
@@ -2237,7 +2254,6 @@ macro_rules! children {
             | Type::Float
             | Type::Float32
             | Type::Bool
-            | Type::Str
             | Type::Unit
             | Type::Named(_)
             | Type::Param(_)
@@ -2292,7 +2308,7 @@ impl Type {
     /// Returns the declaration `name` applied to the types `args`.
     pub fn app(name: impl Into<String>, args: impl IntoIterator<Item = Type>) -> Type {
         Type::App(
-            Head::Decl(name.into()),
+            Head::Decl(name.into().into()),
             args.into_iter().map(Arg::Type).collect(),
         )
     }
@@ -2343,12 +2359,25 @@ impl Type {
     /// A number, `Bool` or `String`: a value the language compares, renders and
     /// validates itself.
     pub fn is_scalar(&self) -> bool {
-        self.is_numeric() || matches!(self, Type::Bool | Type::Str)
+        self.is_numeric() || matches!(self, Type::Bool) || self.is_string()
     }
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
         self.intrinsic()?.lanes()
+    }
+
+    /// Returns `String`, the refinement type `std/strings` declares over
+    /// `Array<UInt8>` ([`crate::prelude::ambient_type`]).
+    pub fn string() -> Type {
+        static NAME: std::sync::OnceLock<Name> = std::sync::OnceLock::new();
+        Type::Named(NAME.get_or_init(|| STRING.into()).clone())
+    }
+
+    /// Whether this is `String`. [`crate::types::resolve`] keeps the name, so
+    /// a resolved type answers too.
+    pub fn is_string(&self) -> bool {
+        matches!(self, Type::Named(n) if n == STRING)
     }
 
     /// Returns `Array<t>`.
@@ -2446,9 +2475,9 @@ impl Type {
     /// has no case (PR #173). `vyrn-codegen` asserts every variant has a layout,
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
-        "Int", "IntN", "Float", "Float32", "Bool", "Str", "Unit", "Named", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
-        "Fn", "Lazy", "Never", "Err",
+        "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Union", "Record", "Omit",
+        "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger", "Fn",
+        "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -2460,7 +2489,6 @@ impl Type {
             Type::Float => "Float",
             Type::Float32 => "Float32",
             Type::Bool => "Bool",
-            Type::Str => "Str",
             Type::Unit => "Unit",
             Type::Named(_) => "Named",
             Type::Union(_) => "Union",
@@ -2517,7 +2545,6 @@ impl<'a> std::fmt::Display for Said<'a> {
             Type::Float => write!(f, "Float64"),
             Type::Float32 => write!(f, "Float32"),
             Type::Bool => write!(f, "Bool"),
-            Type::Str => write!(f, "String"),
             Type::Unit => write!(f, "Unit"),
             Type::Named(n) => write!(f, "{}", name(n)),
             Type::Union(ms) => {
@@ -2706,7 +2733,7 @@ impl<'a> Speech<'a> {
     pub fn sentence(&self, types: &[&Type], names: &[&str]) -> Speech<'a> {
         let mut shown: Vec<String> = names.iter().map(|n| n.to_string()).collect();
         for t in types {
-            crate::loader::type_heads(t, &mut |n| shown.push(n.clone()));
+            crate::loader::type_heads(t, &mut |n| shown.push(n.to_string()));
         }
         shown.sort();
         shown.dedup();
@@ -3079,6 +3106,18 @@ pub enum Expr {
         line: usize,
         id: Id,
     },
+    /// `all(var in lo..hi, body)`, or `any(..)` where `any`, in a clause
+    /// only: `body` holds for each `Int64` `var` with `lo <= var < hi`, or
+    /// for one.
+    Bounded {
+        any: bool,
+        var: String,
+        lo: Box<Expr>,
+        hi: Box<Expr>,
+        body: Box<Expr>,
+        line: usize,
+        id: Id,
+    },
     /// `consume place`: moves the value out; the place is dead from here.
     /// `movecheck` refuses a `place` that is not a `Var` or a
     /// `Field` chain. Backends lower it as its operand, without a copy.
@@ -3191,6 +3230,7 @@ macro_rules! slot {
             | Expr::MapLit { id, .. }
             | Expr::Lambda { id, .. }
             | Expr::Forall { id, .. }
+            | Expr::Bounded { id, .. }
             | Expr::Consume { id, .. } => $($ref_)+ *id,
         }
     };
@@ -3453,7 +3493,7 @@ impl Program {
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
                 let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
                 if self.type_decls.iter().any(logic) {
-                    found = Some(k.clone());
+                    found = Some(k.to_string());
                 }
             }
         });
@@ -3706,6 +3746,11 @@ impl Numbering {
             }
             Expr::Consume { place, .. } => self.expr(place),
             Expr::Forall { body, .. } => self.expr(body),
+            Expr::Bounded { lo, hi, body, .. } => {
+                self.expr(lo);
+                self.expr(hi);
+                self.expr(body);
+            }
             Expr::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
@@ -3811,6 +3856,7 @@ impl Expr {
             | Expr::MapLit { line, .. }
             | Expr::Consume { line, .. }
             | Expr::Forall { line, .. }
+            | Expr::Bounded { line, .. }
             | Expr::Lambda { line, .. } => *line,
         }
     }
@@ -4121,6 +4167,17 @@ macro_rules! body_scope_descent {
                 }
                 // The bound name shadows a declaration as a lambda's does.
                 Expr::Forall { var, body, .. } => {
+                    let mut inner = locals.clone();
+                    if V::SCOPED && v.shadows(var) {
+                        inner.insert(var.clone());
+                    }
+                    $ex(body, &inner, v);
+                }
+                Expr::Bounded {
+                    var, lo, hi, body, ..
+                } => {
+                    $ex(lo, locals, v);
+                    $ex(hi, locals, v);
                     let mut inner = locals.clone();
                     if V::SCOPED && v.shadows(var) {
                         inner.insert(var.clone());

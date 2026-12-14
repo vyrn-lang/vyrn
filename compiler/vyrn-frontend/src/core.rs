@@ -1104,7 +1104,7 @@ impl Rhs {
         }
         match args.as_slice() {
             [(Arg::Val(Val::Name(n)), _)]
-                if callee == "@str" && names[n.index()].ty == Type::Str =>
+                if callee == "@str" && names[n.index()].ty.is_string() =>
             {
                 Some(Copied::Render)
             }
@@ -1128,7 +1128,7 @@ impl Rhs {
         let [(Arg::Val(Val::Name(c)), Capability::Read)] = args.as_slice() else {
             return None;
         };
-        (names[c.index()].ty == Type::Named(callee.clone())).then_some(*c)
+        (names[c.index()].ty == Type::Named(callee.clone().into())).then_some(*c)
     }
 
     fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
@@ -1336,6 +1336,13 @@ pub struct Body {
     /// row before each return states it, and a direct caller assumes it
     /// over its arguments.
     pub ensures: Option<check::Ensures>,
+    /// The bounded quantifiers of the result's `where` clause, numbered as
+    /// [`check::Ensures`] numbers its comparisons. Nothing checks them at run
+    /// time; only `vyrn_lower::vcgen` reads them.
+    pub post: Vec<check::Bounded>,
+    /// Whether the result clause or a loop invariant states a bounded
+    /// quantifier, so that only `vyrn_lower::vcgen` proves the body.
+    pub bounded: bool,
     /// The name bound where the body starts to each `old(..)` operand of
     /// `ensures`, in [`check::Ensures::olds`] order.
     pub olds: Vec<Name>,

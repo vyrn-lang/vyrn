@@ -1,0 +1,19 @@
+import { print } from "std/io"
+
+type Small = Array<Int64> where value.length <= 3
+
+protocol Size {
+    fn size(self: Self) -> Int64
+}
+
+impl Size for Small {
+    fn size(self: Small) -> Int64 {
+        return self.length
+    }
+}
+
+fn main() -> Int64 {
+    let s: Small = [1, 2]
+    print(s.size())
+    return 0
+}

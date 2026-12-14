@@ -1031,6 +1031,20 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
+            "r316_a_quantifier_is_only_a_clause_conjunct.vyrn",
+            "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
+            "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
+             a loop invariant or a result clause, and `P` is a conjunction of comparisons of \
+             `Int64` sums",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
+            "a measure the proof cannot show falls on each turn is refused, with its goal",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, mid + 9223372036854775808 >= 0, -mid + 9223372036854775807 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, the value of line 9 + 9223372036854775808 >= 0, -the value of line 9 + 9223372036854775807 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
+            Kernel::Elsewhere,
+        ),
+        row(
             "r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn",
             "decide closes only a proposition the kernel evaluates to true",
             "theorem `wrong` is not proved: the kernel evaluates the proposition to false, at the goal `|- double(2) != 4`",
@@ -1130,6 +1144,18 @@ fn census() -> Vec<Row> {
             "r243_a_let_key_takes_the_key_type_its_impl_fixes.vyrn",
             "a let key takes the key type its container's impl fixes",
             "the value type's rule takes a value of Int64 here, and this value is String",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r286_a_refinement_value_to_a_modify_parameter_of_its_base.vyrn",
+            "a refinement value is written through its base only where the callee restates its rule",
+            "`addNine` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r287_a_removal_from_a_refinement_value.vyrn",
+            "a refinement value takes no store into its places and no removal",
+            "cannot write into `s` in place: a write could break the rule of `NonEmpty`",
             Kernel::Elsewhere,
         ),
     ]
@@ -1368,10 +1394,6 @@ fn the_regex_refusals_are_the_catalogues_sentences() {
         (
             "x06_a_code_point_escape_with_no_digits.vyrn",
             "a code point escape (`\\u`) with no digits of its form: `\\xHH`, `\\uHHHH`, `\\x{H..}`, `\\u{H..}` or `\\o{O..}`",
-        ),
-        (
-            "x07_a_nul_escape.vyrn",
-            "a NUL escape, which no `String` holds",
         ),
         (
             "x08_an_octal_escape.vyrn",
@@ -4140,7 +4162,7 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("map-key-unbounded", src),
-        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a heapless `Hashable` type, found `K`\n"
+        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `K`\n"
     );
 }
 
