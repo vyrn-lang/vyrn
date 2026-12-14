@@ -8,7 +8,9 @@ cd compiler
 cargo fmt --check
 cargo fmt --check --manifest-path vyrn-lsp/Cargo.toml
 cargo fmt --check --manifest-path vyrn-genwasm/Cargo.toml
-cargo build --quiet -p vyrn-cli
+# One build of every test target and the vyrn binary, so the crates compile
+# side by side; the binary resolves the pinned runner, which finds them built.
+cargo test --quiet --workspace --no-run
 # nextest runs every test binary at once; cargo test runs them in series.
 # VYRN_SHARD, "slice:k/N", runs only shard k of N; unset runs every test.
 sh ../scripts/ci/nextest.sh run --no-fail-fast --status-level fail \
