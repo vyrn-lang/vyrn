@@ -25,7 +25,8 @@
 
 use vyrn_frontend::ast::{self, ProofCase};
 use vyrn_frontend::core::check::Raises;
-use vyrn_frontend::core::Body;
+use vyrn_frontend::core::check::{Guard, Site, Verdict, Why};
+use vyrn_frontend::core::{rows, Body, St};
 use vyrn_frontend::trap::Rule;
 use vyrn_prove::omega::{self, Row};
 
@@ -1141,6 +1142,45 @@ fn gcd(a: u128, b: u128) -> u128 {
     } else {
         gcd(b, a % b)
     }
+}
+
+/// The run-time checks of `body` its proof covers, where `cases` prove it
+/// ([`cases`]): every kept row the model reads as a check, which the proof
+/// shows never fails, so the emitter runs none of them.
+pub fn covered(body: &Body, types: &Types, cases: &[ProofCase]) -> Vec<Site> {
+    if !body.lambdas.is_empty() || self::cases(body, types, cases).is_err() {
+        return Vec::new();
+    }
+    (rows(&body.stmts))
+        .filter_map(|(s, _)| match s {
+            St::Check(c) if c.runs() && model::reads(&c.guard) => Some(c.site),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Marks each kept check of `body` at a site of `covered` proved, and
+/// returns each with its guard.
+pub fn mark(body: &mut Body, covered: &[Site]) -> Vec<(Site, Guard)> {
+    fn walk(ss: &mut [St], covered: &[Site], out: &mut Vec<(Site, Guard)>) {
+        for s in ss {
+            if let St::Check(c) = s {
+                if c.runs() && covered.contains(&c.site) {
+                    c.verdict = Verdict::Proved;
+                    c.why = Why::default();
+                    out.push((c.site, c.guard.clone()));
+                }
+            }
+            for l in s.lists_mut() {
+                walk(l, covered, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !covered.is_empty() {
+        walk(&mut body.stmts, covered, &mut out);
+    }
+    out
 }
 
 /// Whether the logic kernel accepts the proof [`prove`] finds for `body`,
