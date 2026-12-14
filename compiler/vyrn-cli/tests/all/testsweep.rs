@@ -29,6 +29,7 @@ fn test_sources() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     [
         "tests",
+        "tests/all",
         "../vyrn-frontend/tests",
         "../vyrn-frontend/src",
         "../vyrn-lsp/tests",
