@@ -1603,9 +1603,9 @@ struct Builder<'a> {
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Bound>,
-    /// The instance's constructor parameters, by name, each with the
-    /// constructor it is: `F.wrap(x)` calls that constructor's impl member.
-    ctors: HashMap<String, vyrn_frontend::types::Ctor>,
+    /// The instance's solution, by parameter name: `T.unit()` calls the impl
+    /// member of the type or constructor it fixes `T` to.
+    statics: Option<&'a BTreeMap<String, Bound>>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1791,14 +1791,9 @@ impl<'a> Builder<'a> {
                 .collect(),
             _ => HashMap::new(),
         };
-        let ctors = match source {
-            Source::Instance(inst) => (inst.subst.iter())
-                .filter_map(|(p, a)| match a {
-                    Bound::Ctor(c) => Some((p.clone(), c.clone())),
-                    _ => None,
-                })
-                .collect(),
-            _ => HashMap::new(),
+        let statics = match source {
+            Source::Instance(inst) => Some(&inst.subst),
+            _ => None,
         };
         Builder {
             program,
@@ -1812,7 +1807,7 @@ impl<'a> Builder<'a> {
             solved: &all.solved,
             placed,
             consts,
-            ctors,
+            statics,
             body: Body {
                 id,
                 name,
@@ -7996,7 +7991,7 @@ impl<'a> Builder<'a> {
                 });
             }
         }
-        // `F.wrap(x)` calls the impl member in an instance, and the bound's
+        // `T.unit()` calls the impl member in an instance, and the bound's
         // member in the generic body.
         let stat = match dest {
             Some(Expr::Call {
@@ -8478,7 +8473,9 @@ impl<'a> Builder<'a> {
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
     fn static_member(&self, f: &str, name: &str) -> Option<String> {
-        self.program.impls.static_member(self.ctors.get(f)?, name)
+        self.program
+            .impls
+            .static_member(self.statics?.get(f)?, name)
     }
 
     /// Whether the program declares `f` as a non-generic function.
@@ -9384,8 +9381,9 @@ pub fn refuses() -> bool {
 }
 
 /// Whether `b` or a lambda in it states a proof row: a loop's clause, a
-/// promise over another name than its binding ([`Raises::Depends`]), or the
-/// rule of a record type `proved` answers for ([`Raises::Fields`]). It
+/// promise over another name than its binding ([`Raises::Depends`]), the
+/// rule of a record type `proved` answers for ([`Raises::Fields`]), or a
+/// result clause over the payload of the result ([`Raises::Payload`]). It
 /// allocates nothing: it runs for every body the typed judgment judges.
 fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
     let any = |ss: &[St]| {
@@ -9408,7 +9406,11 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
         any(ss, b, proved)
     };
     let other = |(n, p): &(Name, Promise)| p.reaches(*n);
-    any(&b.stmts) || b.rechecked().any(other) || b.lambdas.iter().any(|l| proves(l, proved))
+    let payload = (b.ensures.as_ref()).is_some_and(|e| e.states_payload());
+    any(&b.stmts)
+        || payload
+        || b.rechecked().any(other)
+        || b.lambdas.iter().any(|l| proves(l, proved))
 }
 
 /// Judges one built body with the typed judgment and answers whether it
@@ -9526,6 +9528,10 @@ fn typed(
                     Raises::Fields { record } => {
                         let ty = &f.names[record.index()].ty;
                         rule!(ValueFieldUnproved, ty, why)
+                    }
+                    Raises::Payload => {
+                        let name = f.spelled(&f.name);
+                        rule!(PayloadUnshown, name, clause = inv(), why)
                     }
                     _ => rule!(ProvedKept, what = crate::insight::guarded(&c.guard), why),
                 };

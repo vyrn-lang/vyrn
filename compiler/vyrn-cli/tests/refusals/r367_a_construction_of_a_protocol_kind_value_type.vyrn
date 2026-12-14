@@ -1,0 +1,9 @@
+// A protocol kind's associated type has no spelling in a signature, so
+// `Key<m>(k)` has no constructor to call.
+type Key<m: Contains> = m.Key where m.has(value)
+
+fn main() -> Int64 {
+    let m: Map<String, Int64> = ["a": 1]
+    let k = Key<m>("a")
+    return 0
+}

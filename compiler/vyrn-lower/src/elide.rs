@@ -49,7 +49,7 @@ use crate::effects::StateUse;
 use crate::facts::{Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, EXACT};
 use vyrn_frontend::core::check::{
     record_atoms, scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand, Raises,
-    Side, Site, Verdict, Why,
+    Side, Site, Verdict, Why, PAYLOAD,
 };
 use vyrn_frontend::core::{
     rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, Op, Place, Rhs, St,
@@ -3616,6 +3616,10 @@ struct Walk<'a> {
     /// ([`extents`]): after that row the walk drops the name's conditions,
     /// which only a row naming it reads.
     ends: Vec<Option<u32>>,
+    /// The names every write binds to `None`, where the body's result clause
+    /// compares the payload of the result ([`nones`]): a return of one
+    /// holds every such comparison.
+    nones: BTreeSet<Name>,
     /// The source line of the row being walked, which a fact's [`Src`] names.
     line: u32,
     /// In a traced walk ([`proofs`]): the proofs of the checks removed so far.
@@ -3758,6 +3762,22 @@ fn some_part(rhs: &Rhs) -> Option<Name> {
     }
 }
 
+/// The names of `ss` that every write binds to `None`, whatever the type of
+/// the payload: a bare `None` types none.
+fn nones(ss: &[St], names: usize) -> BTreeSet<Name> {
+    let writes = writes_count(ss, names);
+    let mut made = vec![0u32; names];
+    for (s, _) in rows(ss) {
+        if let St::Let(n, rhs) = s {
+            made[n.index()] += u32::from(none_row(rhs));
+        }
+    }
+    (0..names)
+        .filter(|&k| made[k] > 0 && made[k] == writes[k])
+        .map(|k| Name(k as u32))
+        .collect()
+}
+
 /// Whether `rhs` makes a `None`.
 fn none_row(rhs: &Rhs) -> bool {
     let none = vyrn_frontend::sums::option().failure();
@@ -3881,6 +3901,10 @@ impl<'a> Walk<'a> {
             rows: None,
             wraps: BTreeSet::new(),
             ends: extents(stmts, body.names.len()),
+            nones: match body.ensures.as_ref().is_some_and(|e| e.states_payload()) {
+                true => nones(stmts, body.names.len()),
+                false => BTreeSet::new(),
+            },
             line: 0,
             proofs: None,
         };
@@ -4357,6 +4381,7 @@ impl<'a> Walk<'a> {
     fn operand(&self, o: &Operand) -> Option<Lin> {
         match (&o.of, o.part.as_deref()) {
             (v, None) => self.lin(v),
+            (Val::Name(n), Some(PAYLOAD)) if self.payload(*n) => Some(Lin::of(Term::Val(*n))),
             (Val::Lit(Lit::Str(s)), Some(prelude::BYTE_LENGTH)) => Some(Lin::k(s.len() as i64)),
             (Val::Name(n), Some(p)) if prelude::is_length(p) => {
                 self.length(&Place::Name(*n)).map(Lin::of)
@@ -5443,8 +5468,11 @@ impl<'a> Walk<'a> {
             Guard::NonZero(d) => {
                 let d = self.lin(d)?;
                 match d.is_const() {
-                    true if d.c != 0 => vec![],
-                    true => return None,
+                    // A literal's goal is its magnitude less one, a constant
+                    // the logic kernel checks; a zero has none.
+                    true => vec![Lin::k(
+                        i64::try_from(d.c.unsigned_abs().checked_sub(1)?).ok()?,
+                    )],
                     false if st.differs(&d) => vec![],
                     // Otherwise only a divisor of one sign proves nonzero.
                     false => vec![d.plus(-1)?],
@@ -5491,7 +5519,16 @@ impl<'a> Walk<'a> {
                 (_, false) => return None,
             },
             Guard::Clause { atoms, or, .. } => {
-                let mut out = self.atom_goals(st, atoms)?;
+                // A `None` holds every comparison over its payload.
+                let none = |o: &Operand| matches!((&o.of, o.part.as_deref()), (Val::Name(m), Some(PAYLOAD)) if self.nones.contains(m));
+                let some = |a: &&Atom| !a.l.terms().chain(a.r.terms()).any(|(_, o)| none(o));
+                let mut out = match atoms.iter().all(|a| some(&a)) {
+                    true => self.atom_goals(st, atoms)?,
+                    false => {
+                        let held: Vec<Atom> = atoms.iter().filter(some).cloned().collect();
+                        self.atom_goals(st, &held)?
+                    }
+                };
                 // A case the state proves, or else the first, whose goals fail.
                 let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
                 let mut each = or.iter().filter_map(|c| self.atom_goals(st, c));
@@ -5753,6 +5790,12 @@ impl<'a> Walk<'a> {
         // the state does not refute holds.
         let src = self.src(Premise::Ensures(g));
         let over = |c: usize| e.over(c, result.as_ref(), &param, &|_, _| None).flatten();
+        for a in e
+            .payload_over(result.as_ref(), &param, &|_, _| None)
+            .flatten()
+        {
+            self.holds(st, &a, src);
+        }
         if e.cases() == 1 {
             for a in over(0) {
                 self.holds(st, &a, src);
