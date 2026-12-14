@@ -432,6 +432,11 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 ### The `emit-*` commands dump to stdout
 
 - `vyrn emit-wat [file]`: the module `build --target wasm` writes, as WAT.
+- `vyrn emit-lean [file]`: each theorem of the root module and every declaration
+  it reaches, std/logic's and Lean's `Init`'s included, in Lean's NDJSON export
+  format (`lean4export` 3.1.0), so a checker that shares no code with the logic
+  kernel re-checks them. Binder names are anonymous. Stderr counts what it wrote;
+  a refused theorem exits 1.
 - `vyrn emit-lowered [file]`: the named core the emitter reads, root module only.
   The text is deterministic and starts with a version line; its format promises
   no stability, and nothing parses it.

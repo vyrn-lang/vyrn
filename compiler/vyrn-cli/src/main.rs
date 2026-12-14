@@ -435,6 +435,7 @@ const COMMANDS: &[Cmd] = &[
     ]),
     cmd("emit-wat", Host::Emit, Pos::File, emit_wat, "the module `build --target wasm` writes, as WAT", &[]),
     cmd("emit-lowered", Host::Report, Pos::File, emit_lowered, "the named core the emitter reads, root module only", &[]),
+    cmd("emit-lean", Host::Check, Pos::File, emit_lean, "each theorem of the root module and every declaration it reaches, in Lean's export format (NDJSON), for a checker independent of Vyrn's to re-check", &[]),
     cmd("emit-gen", Host::Report, Pos::File, emit_gen, "the source of every generated module, each under a banner naming its call site", &[
         Flag("--maps", None, "each generated module's symbol map instead, one JSON document per line"),
     ]),
@@ -664,6 +665,31 @@ fn emit_wat(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let (program, world) = p.checked(&path, &read_source(&path)?)?;
     print!("{}", failed(vyrn_codegen::direct::wat(&program, world))?);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `vyrn emit-lean [file]`: the root module's theorems in Lean's export format,
+/// and on stderr how many it wrote. Exit 1 where a theorem is refused.
+fn emit_lean(call: &Call) -> Outcome {
+    let (p, path) = call.root()?;
+    let (program, _) = p.checked(&path, &read_source(&path)?)?;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    match vyrn_lower::theorem::export(&program, &mut out) {
+        Ok(w) => eprintln!(
+            "{} theorems of the root module; {} declarations, {} constants",
+            program.theorems.len(),
+            w.decls,
+            w.constants
+        ),
+        Err(why) => {
+            eprintln!("error: {why}");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    std::io::Write::flush(&mut out).map_err(|e| {
+        eprintln!("error: {e}");
+        ExitCode::FAILURE
+    })?;
     Ok(ExitCode::SUCCESS)
 }
 
