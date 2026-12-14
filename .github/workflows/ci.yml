@@ -26,9 +26,16 @@
 # and hash puts at most three in any of four. `compiler/.config/nextest.toml` starts those
 # tests first, so none starts late and holds its shard open alone.
 # Run 48994352690 measured it: a shard job took 6.5 to 12.9 min on ubuntu,
-# 7.1 to 10.2 on arm and 6.9 to 11.7 on Windows. The long shard of each host
-# holds `lowered`'s corpus gate, one serial test of 346 to 544 s, which no
-# partition splits. The next lever is that test.
+# 7.1 to 10.2 on arm and 6.9 to 11.7 on Windows.
+#
+# SIX SLICE SHARDS, since 2026-12-14. Hash shards were uneven: on run
+# 49176982099 the ubuntu shards' test steps took 359 to 603 s. One local run
+# timed all 2026 tests on 4 threads (junit, 2863 s of tests, 722 s wall), and
+# a 4-slot schedule of each partition's tests, slow tests first, gives the
+# longest shard: hash:k/4 245 s, slice:k/4 210 s, hash:k/6 164 s, slice:k/6
+# 154 s, and k/8 154 s for both. 154 s is `lowered`'s corpus gate alone, one
+# serial test no partition splits, so eight shards buy nothing over six and
+# cost two more builds a host. `lowered` is the next lever.
 #
 #   step                          ubuntu  arm    windows  macos
 #   Rust cache (restore)              10    6        14      10
@@ -230,7 +237,7 @@ jobs:
     # One of four shards of the workspace suite. Each shard builds for itself,
     # because a build job and a test archive would put a build and a transfer
     # in series before the first test.
-    name: tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/4)
+    name: tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/6)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -240,7 +247,7 @@ jobs:
         # main adds macOS, of which the free plan runs few at once (a pull
         # request's macOS jobs queued past their timeout on 2026-12-09).
         os: &hosts ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest"]' || (github.event_name == 'merge_group' || inputs.every-host) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest"]') }}
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults: &bash
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
@@ -289,7 +296,7 @@ jobs:
           key: vyrn-nextest-v2-${{ matrix.os }}-${{ hashFiles('vyrn.lock') }}
       - name: Formatting gate and workspace tests
         env:
-          VYRN_SHARD: hash:${{ matrix.shard }}/4
+          VYRN_SHARD: slice:${{ matrix.shard }}/6
         run: sh scripts/ci/test.sh
 
   checks:
