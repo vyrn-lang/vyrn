@@ -36,11 +36,12 @@ pub enum Known {
     /// `before<O>(a, b)`: `a` strictly before `b` under `O`.
     Before,
     /// `sorted<O>(xs)` and `strict<O>(xs)`, the facts the prover tracks
-    /// ([`crate::core::check::Word`]). The engine reads them by three rules,
-    /// none about a call (`vyrn_lower::fact_flow`): a prefix of a sorted
-    /// array is sorted; a sorted array followed by one element not before
-    /// its last is sorted; each element of a sorted array is not after the
-    /// next.
+    /// ([`crate::core::check::Word`]): `Vyrn.Seq.Sorted` and `Strict` in
+    /// std/logic. The walk (`vyrn_lower::fact_flow`) applies three theorems,
+    /// none about a call, and the kernel checks each step: a prefix of a
+    /// sorted array is sorted (`sorted_prefix`); a sorted array followed by
+    /// one element not before its last is sorted (`sorted_snoc`); each
+    /// element of a sorted array is not after the next (`pop_sorted_le`).
     Sorted,
     Strict,
     /// `std/option`'s `isSome(o)` and `isNone(o)`: a result clause

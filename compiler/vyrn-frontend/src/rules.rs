@@ -852,6 +852,8 @@ rules! {
     ResultFactMissing { name, word, order }
         "the result of `{name}` is {word} by `{order}`, and nothing shows the value \
         returned here is";
+    FactUnproved { why }
+        "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
         "the result of `{name}` is {word} by `{order}`, and the {write} on line {at} \
         may break it";

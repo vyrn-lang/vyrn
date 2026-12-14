@@ -1,5 +1,7 @@
 root	verdict	theorems	declarations	constants
 compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r226_an_open_goal_names_its_hypotheses_as_written.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn	refused	-	-	-
@@ -12,6 +14,7 @@ compiler/vyrn-cli/tests/refusals/r233_a_logic_function_recurses_on_a_field_of_it
 compiler/vyrn-cli/tests/refusals/r234_a_logic_function_recurses_only_in_its_whole_body_match.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r302_bounds_closes_only_a_body_goal.vyrn	refused	-	-	-
 examples/branch.vyrn	exported	4	1693	1887
+examples/isort.vyrn	exported	14	1722	1919
 examples/linear.vyrn	exported	7	1702	1896
 examples/oddsum.vyrn	exported	1	508	594
 examples/reverse.vyrn	exported	4	12	17
