@@ -1,22 +1,18 @@
 #!/bin/sh
-# The ignored corpus judgments named as arguments, then, if guardmut is one
-# of them, the refusal-guard mutation run. CI splits the suites over parallel
-# jobs, and its matrix names each job's suites. Run from the repository root.
+# The ignored corpus judgments named as arguments, all at once under the
+# pinned cargo-nextest, or with guardmut, the refusal-guard mutation run,
+# which needs its own feature build. Run from the repository root.
 set -eu
-[ $# -gt 0 ] || { echo "usage: judgments.sh <suite>..." >&2; exit 2; }
+[ $# -gt 0 ] || { echo "usage: judgments.sh guardmut | <suite>..." >&2; exit 2; }
 cd compiler
-mut=
-for t in "$@"; do
-  case $t in
-  guardmut) mut=1 ;;
-  *)
-    echo "== $t =="
-    cargo test --quiet -p vyrn-cli --test "$t" -- --ignored --nocapture
-    ;;
-  esac
-done
-# Last: its feature build replaces the binary the suites above test.
-if [ -n "$mut" ]; then
-  echo "== guardmut =="
-  cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
+cargo build --quiet -p vyrn-cli
+if [ "$*" = guardmut ]; then
+  exec cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
 fi
+filter=
+for t in "$@"; do
+  [ "$t" != guardmut ] || { echo "guardmut runs alone: its feature build replaces the binary" >&2; exit 2; }
+  filter="${filter:+$filter | }binary($t)"
+done
+sh ../scripts/ci/nextest.sh run -p vyrn-cli --no-fail-fast --status-level fail \
+  --success-output final --run-ignored only -E "$filter"
