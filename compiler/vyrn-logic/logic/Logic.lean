@@ -3383,6 +3383,18 @@ theorem get_of_has {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K)
     (h : has m k = true) : exists v, get m k = some v := by
   simp only [has, Option.isSome_iff_exists] at h; exact h
 
+/-- `m[k] = v`'s clause in std/builtins (`IndexStore for Map`'s `atSet`):
+`self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)`. -/
+theorem atSet_clause {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) (v : V) :
+    has (set m k v) k = true /\ forall j, j ≠ k -> has (set m k v) j = has m j :=
+  ⟨has_set_self m k v, fun j h => has_set_other m k j v h⟩
+
+/-- `m.remove(k)`'s clause in std/map:
+`!self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)`. -/
+theorem remove_clause {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) :
+    has (remove m k) k = false /\ forall j, j ≠ k -> has (remove m k) j = has m j :=
+  ⟨has_remove_self m k, fun j h => has_remove_other m k j h⟩
+
 /-- A key of `b` is a key of a map with `b`'s keys. -/
 theorem has_same_keys {K V : Type} [DecidableEq K] (a b : List (K × V)) (k : K)
     (s : SameKeys a b) (h : has b k = true) : has a k = true := by rw [s k]; exact h

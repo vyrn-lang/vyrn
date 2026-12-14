@@ -358,10 +358,18 @@ fn the_postulate_census_only_shrinks() {
         let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
         // A built-in type's protocol member, as `Map`'s `atSet`, is no
         // function of the module.
-        let members = (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
-        for func in members.filter(|f| f.is_intrinsic && !program.functions.contains(f)) {
+        // A clause the logic proves of its model is no postulate
+        // (`vyrn_lower::factcert::MODELED`, which a vyrn-lower test checks).
+        let modeled = |i: &vyrn_frontend::ast::ImplBlock, f: &vyrn_frontend::ast::Function| {
+            let key = vyrn_frontend::types::built_in_key(&i.ty);
+            (vyrn_lower::MODELED.iter()).any(|m| Some(m.owner) == key && m.member == f.name)
+        };
+        let members = (program.impls.iter())
+            .flat_map(|i| (i.methods.iter().chain(&i.places)).map(move |f| (i, f)));
+        for (i, func) in members.filter(|(_, f)| f.is_intrinsic && !program.functions.contains(f)) {
             let params = func.params.iter().filter(|p| p.clause.is_some()).count();
-            clauses += params + usize::from(func.ret_clause.is_some());
+            let ret = func.ret_clause.is_some() && !modeled(i, func);
+            clauses += params + usize::from(ret);
         }
         for func in &program.functions {
             let vyrn_frontend::ast::Body::Written(block) = &func.body else {
@@ -369,7 +377,10 @@ fn the_postulate_census_only_shrinks() {
             };
             if func.is_extern || func.is_intrinsic {
                 let params = func.params.iter().filter(|p| p.clause.is_some()).count();
-                clauses += params + usize::from(func.ret_clause.is_some());
+                let owned = vyrn_frontend::ast::owner_of(&func.name);
+                let modeled = (vyrn_lower::MODELED.iter())
+                    .any(|m| owned == Some((m.owner, m.member)));
+                clauses += params + usize::from(func.ret_clause.is_some() && !modeled);
             }
             if func.is_extern {
                 externs.push(func.name.clone());

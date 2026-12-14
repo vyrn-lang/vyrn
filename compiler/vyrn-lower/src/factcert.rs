@@ -1938,3 +1938,196 @@ impl<'e, 's> Ob<'e, 's> {
         Some(pf)
     }
 }
+
+/// A std intrinsic whose clause the logic proves of its model: the clause is
+/// a theorem, no postulate. The model of a `Map` is `Vyrn.Seq.Map`, its
+/// entries in insertion order.
+pub struct Modeled {
+    /// The type key of the `impl` the member is declared in, and its name.
+    pub owner: &'static str,
+    pub member: &'static str,
+    /// The model's receiver after the call, of the receiver before, the key
+    /// and, where `valued`, a value of any choice.
+    write: &'static str,
+    valued: bool,
+    /// The theorem whose statement is the clause over the model.
+    theorem: &'static str,
+}
+
+/// Every std intrinsic whose clause is a theorem of its model.
+pub const MODELED: &[Modeled] = &[
+    Modeled {
+        owner: "Map",
+        member: "atSet",
+        write: "Vyrn.Seq.Map.set",
+        valued: true,
+        theorem: "Vyrn.Seq.Map.atSet_clause",
+    },
+    Modeled {
+        owner: "Map",
+        member: "remove",
+        write: "Vyrn.Seq.Map.remove",
+        valued: false,
+        theorem: "Vyrn.Seq.Map.remove_clause",
+    },
+];
+
+/// The model of each function an atom of a modeled clause calls, by the
+/// member name its builtin row or link spells.
+const MODEL_ATOMS: &[(&str, &str)] = &[("has", "Vyrn.Seq.Map.has")];
+
+impl Certifier {
+    /// Whether the kernel accepts `m.theorem` as a proof of `f`'s result
+    /// clause read over the model: each atom `f(self, k)` as the model's
+    /// function over the receiver after the call, `old(self)` as the receiver
+    /// before, and each frame as `forall j, j ≠ k -> g(after, j) = g(before, j)`.
+    pub fn models(&mut self, f: &vyrn_frontend::ast::Function, m: &Modeled) -> Result<(), String> {
+        use vyrn_frontend::core::check::{frames, opaques, Head, Term as Element};
+        let decls: HashMap<String, vyrn_frontend::ast::TypeDecl> = HashMap::new();
+        let orders = vyrn_frontend::order::Names::default();
+        let atoms = opaques(f, &decls, &orders).map_err(|(_, r)| r.render())?;
+        let atoms: Vec<_> = atoms.into_iter().filter(|(k, _)| k.is_none()).collect();
+        let frames = frames(f, &decls, &orders).map_err(|(_, r)| r.render())?;
+        let params = f.params.len();
+        let mark = self.env.store.mark();
+        let mut session = self.env.session();
+        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &[]);
+        let z = ob.env.store().zero();
+        let one = ob.env.store().succ(z);
+        let ty = ob.env.store().sort(one);
+        let (key, val) = (ob.local(ty), ob.local(ty));
+        let dec = ob.k1("DecidableEq");
+        let dec = ob.app(dec, &[key]);
+        let inst = ob.local(dec);
+        let pair = ob.k("Prod", 2);
+        let pair = ob.app(pair, &[key, val]);
+        let map = ob.list_of(pair);
+        let before = ob.local(map);
+        let k = ob.local(key);
+        let mut binders = vec![key, val, inst, before, k];
+        let mut write = vec![key, val, inst, before, k];
+        if m.valued {
+            let v = ob.local(val);
+            binders.push(v);
+            write.push(v);
+        }
+        let after = ob.seq(m.write, &write);
+        // A name of the clause: `self` after the call, `old(self)` and `k`.
+        let name = |e: &Element| match e {
+            Element::Side(s) => match s.alone() {
+                Some(o) if o.part.is_none() => match o.of {
+                    vyrn_frontend::core::Val::Name(n) => Some(n.index()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let term = |i: usize| match i {
+            1 => Some(after),
+            2 => Some(k),
+            i if i == 1 + params => Some(before),
+            _ => None,
+        };
+        let model = |h: &Head| match h {
+            Head::Call(n, _) => {
+                let n = n.trim_start_matches('@');
+                let member = vyrn_frontend::ast::owner_of(n).map_or(n, |(_, m)| m);
+                MODEL_ATOMS.iter().find(|(a, _)| *a == member).map(|(_, d)| *d)
+            }
+            Head::Compare(_) => None,
+        };
+        let mut parts = Vec::new();
+        let bool_ty = ob.bool_ty();
+        for (_, s) in &atoms {
+            let o = &s.atom;
+            let def = model(&o.head).ok_or_else(|| format!("an atom the model does not define: {:?}", o.head))?;
+            let args = (o.args.iter().map(|a| name(a).and_then(term)))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("an argument the model does not name")?;
+            let mut all = vec![key, val, inst];
+            all.extend(args);
+            let lhs = ob.seq(def, &all);
+            let rhs = ob.boolean(!o.neg);
+            parts.push(ob.eq(bool_ty, lhs, rhs));
+        }
+        for fr in &frames {
+            let def = model(&fr.atom.head).ok_or("a frame the model does not define")?;
+            let j = ob.local(key);
+            let mut at = |s: ExprId, ob: &mut Ob| {
+                let mut all = vec![key, val, inst];
+                for (i, a) in fr.atom.args.iter().enumerate() {
+                    match i == fr.key {
+                        true => all.push(j),
+                        false => all.push(match name(a).and_then(term) {
+                            Some(x) if x == after => s,
+                            Some(x) => x,
+                            None => return None,
+                        }),
+                    }
+                }
+                Some(ob.seq(def, &all))
+            };
+            let now = at(after, &mut ob).ok_or("a frame argument the model does not name")?;
+            let was = at(before, &mut ob).ok_or("a frame argument the model does not name")?;
+            let same = ob.eq(bool_ty, now, was);
+            let body = match fr.every {
+                true => same,
+                false => {
+                    let ne = ob.k1("Ne");
+                    let kk = term(2).ok_or("a frame with no key")?;
+                    let ne = ob.app(ne, &[key, j, kk]);
+                    ob.arrow(ne, same)
+                }
+            };
+            parts.push(ob.bind(true, &[j], body));
+            ob.unbind(&[j]);
+        }
+        let mut conj = parts.pop().ok_or("a clause with no part")?;
+        while let Some(p) = parts.pop() {
+            let and = ob.k("And", 0);
+            conj = ob.app(and, &[p, conj]);
+        }
+        let statement = ob.bind(true, &binders, conj);
+        let proof = ob.k(m.theorem, 0);
+        let out = ob.kernel(statement, proof);
+        drop(session);
+        self.env.store.release(mark);
+        out
+    }
+}
+
+impl Modeled {
+    /// The declaration: a member of a builtin's home, or of a role impl in
+    /// std/builtins.
+    pub fn decl(&self) -> Option<&'static vyrn_frontend::ast::Function> {
+        use vyrn_frontend::prelude;
+        let row = (prelude::METHODS.iter()).find(|r| r.owner == self.owner && r.name == self.member);
+        if let Some(r) = row {
+            return prelude::method_decl(r.internal());
+        }
+        (prelude::built_in_impls().iter())
+            .filter(|i| vyrn_frontend::types::built_in_key(&i.ty) == Some(self.owner))
+            .flat_map(|i| i.methods.iter().chain(&i.places))
+            .find(|f| f.name == self.member)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Map`'s `atSet` and `remove` state their clauses as postulates of a
+    /// builtin; each is the statement of a theorem over `Vyrn.Seq.Map`.
+    #[test]
+    fn each_modeled_clause_is_its_theorem() {
+        let mut c = Certifier::new();
+        for m in MODELED {
+            let f = m.decl().expect("the modeled member is declared");
+            assert!(f.ret_clause.is_some(), "{} states a clause", m.member);
+            if let Err(why) = c.models(f, m) {
+                panic!("{}.{}: {why}", m.owner, m.member);
+            }
+        }
+    }
+}

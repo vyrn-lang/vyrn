@@ -183,6 +183,8 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Seq.Map.same_keys_set",
             "Vyrn.Seq.Map.get_of_has",
             "Vyrn.Seq.Map.has_same_keys",
+            "Vyrn.Seq.Map.atSet_clause",
+            "Vyrn.Seq.Map.remove_clause",
         ],
     ),
 ];
