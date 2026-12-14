@@ -29,7 +29,9 @@ use vyrn_frontend::ast::{BinOp, Capability, Function, Type, TypeDecl};
 use vyrn_frontend::prelude::{self, Indexes, Role};
 use vyrn_frontend::trap::Rule;
 
-use vyrn_frontend::core::check::{scalar_arg, Check, Guard, Invariant, Raises, Site, Verdict, Why};
+use vyrn_frontend::core::check::{
+    scalar_arg, Atom, Check, Guard, Invariant, Raises, Site, Verdict, Why,
+};
 use vyrn_frontend::core::{Arg, Body, Callee, Name, Op, Place, Rhs, Span, St, Use, Val};
 
 /// What a build does with its check rows, from the environment variable
@@ -79,12 +81,9 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
     };
     let mut moves = Moves::new();
     list(body, tys, &mut stmts, &mut lines, &none, &exits, &mut moves);
-    if let Some(e) = body
-        .ensures
-        .as_ref()
-        .filter(|_| !crate::core::returns(&stmts))
+    if let Some(e) = (body.ensures.as_ref()).filter(|e| e.checks() && !crate::core::returns(&stmts))
     {
-        let guard = ensured(body, None);
+        let guard = clause_check(body, None);
         stmts.push(St::Check(row(
             &mut lines,
             e.line,
@@ -128,7 +127,7 @@ fn list(
         let mut guards = Vec::new();
         let mut clauses = Vec::new();
         let mut ruled = None;
-        let mut returned = None;
+        let mut returned = [None, None];
         let line = match &s {
             St::Let(n, rhs) => {
                 rhs_guards(body, tys, rhs, &mut guards);
@@ -153,7 +152,7 @@ fn list(
                 *line
             }
             St::Return { value, line, .. } => {
-                returned = body.ensures.as_ref().map(|_| ensured(body, value.as_ref()));
+                returned = ensured(body, value.as_ref());
                 *line
             }
             _ => 0,
@@ -162,7 +161,7 @@ fn list(
             .map(|(r, g)| (Raises::Row(r), g))
             .chain(ruled.map(|g| (ruling(body, tys, &g), g)))
             .chain(clauses.into_iter().map(|g| (Raises::Clause, g)))
-            .chain(returned.map(|g| (Raises::Result, g)));
+            .chain(returned.into_iter().flatten());
         let span = s.span(&body.names);
         for (rule, guard) in guards {
             out.push(St::Check(row(lines, line, span, rule, guard)));
@@ -497,9 +496,43 @@ fn row(
     }
 }
 
+/// The rows of `body`'s result clause before a return of `value`, `None`
+/// for a return of nothing: its check, where it states a comparison or a
+/// product, and the proof of its comparisons over the payload of `value`,
+/// where it states one. Empty for a body without a clause.
+fn ensured(body: &Body, value: Option<&Val>) -> [Option<(Raises, Guard)>; 2] {
+    let Some(e) = body.ensures.as_ref() else {
+        return [None, None];
+    };
+    let param = |k: usize| body.params.get(k).map(|n| Val::Name(*n));
+    let olds = e.olds();
+    let old = |k: usize, part: Option<&str>| {
+        let at = olds
+            .iter()
+            .position(|(m, p, _)| *m == k && p.as_deref() == part)?;
+        Some(Val::Name(body.olds[at]))
+    };
+    let payload: Vec<Atom> = (e.payload_over(value, &param, &old))
+        .map(|a| a.expect("a payload comparison's operands are on hand"))
+        .collect();
+    let proof = (e.clause.clone()).map(|says| {
+        let guard = Guard::Clause {
+            atoms: payload,
+            or: Vec::new(),
+            products: Vec::new(),
+            says,
+        };
+        (Raises::Payload, guard)
+    });
+    let check = e
+        .checks()
+        .then(|| (Raises::Result, clause_check(body, value)));
+    [check, proof]
+}
+
 /// The check of `body`'s result clause before a return of `value`, `None`
 /// for a return of nothing. The body has a clause.
-fn ensured(body: &Body, value: Option<&Val>) -> Guard {
+fn clause_check(body: &Body, value: Option<&Val>) -> Guard {
     let e = body.ensures.as_ref().expect("a body with a result clause");
     let param = |k: usize| body.params.get(k).map(|n| Val::Name(*n));
     let olds = e.olds();

@@ -700,11 +700,16 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the impl member the static call `f.name(args)` of `e` runs
     /// under this walk's constructor for `f`.
     fn static_call(&mut self, e: &Expr, f: &str, name: &str, args: &[Expr]) {
-        let param = Bound::Ctor(vyrn_frontend::types::Ctor::param(f.to_string()));
-        let Bound::Ctor(c) = apply_arg(&param, &self.chain) else {
-            return;
+        // `f` is a constructor parameter where the chain fixes it as one, and
+        // a type parameter otherwise.
+        let ctor = Bound::Ctor(vyrn_frontend::types::Ctor::param(f.to_string()));
+        let fixed = match apply_arg(&ctor, &self.chain) {
+            Bound::Ctor(c) if !matches!(c.head, vyrn_frontend::ast::Head::Param(_)) => {
+                Bound::Ctor(c)
+            }
+            _ => apply_arg(&Bound::Type(Type::Param(f.into())), &self.chain),
         };
-        let Some(callee) = self.impls.static_member(&c, name) else {
+        let Some(callee) = self.impls.static_member(&fixed, name) else {
             return;
         };
         let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
