@@ -144,7 +144,7 @@ fn a_lambda_capture_reclaims() {
 fn an_alias_moves_the_owner_rather_than_duplicating_it() {
     let src = "fn main() -> Int64 { let a = \"x\"; let b = \"y\"; \
                let s = a + b; let t = s; return t.byteLength; }";
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr]);
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn a_value_stored_into_an_outer_container_escapes() {
                return xs.length; }";
     assert_eq!(
         drop_kinds(src, "main"),
-        vec![DropKind::Deep(Type::array(Type::Str))]
+        vec![DropKind::Deep(Type::array(Type::string()))]
     );
 }
 
@@ -186,7 +186,7 @@ fn a_binding_inside_a_region_is_droppable_like_any_other() {
 fn a_mutable_string_is_reclaimed() {
     let src = "fn main() -> Int64 { let a = \"x\"; let b = \"y\"; \
                let mut s = a + b; return s.byteLength; }";
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr]);
 }
 
 #[test]
@@ -230,7 +230,7 @@ fn a_shadowed_string_is_still_freed() {
     let src = "fn main() -> Int64 { let a = \"x\"; \
                let s = a + \"y\"; print(s); \
                if true { let s = a + \"z\"; print(s); } return 0; }\nimport { print } from \"std/io\"\n";
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr; 2]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr; 2]);
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn an_inner_let_shadowing_a_non_string_is_a_string() {
     // integer concatenates.
     let src = "fn main() -> Int64 { let s = 1; print(s); \
                if true { let s = \"a\"; let t = s + \"b\"; print(t); } return 0; }\nimport { print } from \"std/io\"\n";
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr]);
 }
 
 /// `copy` is a producer, so the copy is the caller's to release, and the
@@ -258,7 +258,7 @@ fn passing_to_a_read_parameter_keeps_the_caller_the_owner() {
     let src = "fn tail(s: String) -> String { return s + \"!\"; } \
                fn main() -> Int64 { let a = \"x\"; let b = \"y\"; \
                    let s = a + b; let y = tail(s); return y.byteLength; }";
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr; 2]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr; 2]);
 }
 
 /// An arm that hands its payload out gives the scrutinee up, so the binding
@@ -269,7 +269,7 @@ fn a_payload_that_leaves_its_arm_leaves_the_scrutinee_unreclaimed() {
                fn main() -> Int64 { let o = maybe(1) \
                let s = match o { Some(v) => v, None => \"\", } \
                return Int64(s.byteLength) }";
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr]);
 }
 
 /// The module that declares a release takes its type apart: the record is
@@ -347,8 +347,8 @@ fn a_fresh_key_snapshot_is_released() {
     assert_eq!(
         kinds,
         vec![
-            DropKind::Deep(Type::array(Type::Str)),
-            DropKind::Deep(Type::map(Type::Str, Type::Int)),
+            DropKind::Deep(Type::array(Type::string())),
+            DropKind::Deep(Type::map(Type::string(), Type::Int)),
         ]
     );
 }
@@ -401,7 +401,7 @@ fn a_bare_file_with_no_imports_still_frees_its_string() {
     let src = "fn main() -> Int64 { let a = \"x\"; let s = a + \"y\"; \
                return s.byteLength; }";
     assert!(!src.contains("import"));
-    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeStr]);
+    assert_eq!(drop_kinds(src, "main"), vec![DropKind::FreeArr]);
 }
 
 #[test]
@@ -518,14 +518,14 @@ fn a_record_with_a_taken_field_is_reclaimed_minus_the_hole() {
             Some(DropKind::Deep(Type::Record(vec![
                 Field {
                     name: "title".into(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
                 Field {
                     name: "body".into(),
-                    ty: Type::Str,
+                    ty: Type::string(),
                 },
             ]))),
-            Some(DropKind::FreeStr),
+            Some(DropKind::FreeArr),
         ]
     );
 }
@@ -537,9 +537,9 @@ fn a_sum_owns_its_payload() {
                fn main() -> Int64 { let a = \"x\"; let b = \"y\"; \
                    let o = pick(a, b); return 0; }";
     let (o, _) = analyze_src(src);
-    let want = opt_row(Type::Str);
+    let want = opt_row(Type::string());
     assert_eq!(
-        o.proto.release_kind(&Type::option(Type::Str)),
+        o.proto.release_kind(&Type::option(Type::string())),
         Some(want.clone())
     );
     assert_eq!(drop_kinds(src, "main"), vec![want]);

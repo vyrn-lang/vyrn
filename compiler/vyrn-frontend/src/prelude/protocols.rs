@@ -22,7 +22,7 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
     Protocol { name: "Scoped", assoc: &[], ctor: false, line: 302, members: &[
     ] },
     Protocol { name: "Show", assoc: &[], ctor: false, line: 304, members: &[
-        Member { name: "toString", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Of(Type::Str), result_cap: None, line: 305 },
+        Member { name: "toString", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Named("String"), result_cap: None, line: 305 },
     ] },
     Protocol { name: "Hashable", assoc: &[], ctor: false, line: 308, members: &[
         Member { name: "hash", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Of(Type::IntN { bits: 64, signed: false }), result_cap: None, line: 309 },
@@ -64,7 +64,7 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
         Member { name: "mul", recv: Some((Capability::Read, None)), binder: &[], params: &[(Ty::Param("Other"), Capability::Read)], ret: Ty::Param("Other"), result_cap: None, line: 367 },
     ] },
     Protocol { name: "FromString", assoc: &[], ctor: false, line: 370, members: &[
-        Member { name: "fromString", recv: None, binder: &[], params: &[(Ty::Of(Type::Str), Capability::Read)], ret: Ty::Implementer, result_cap: None, line: 371 },
+        Member { name: "fromString", recv: None, binder: &[], params: &[(Ty::Named("String"), Capability::Consume)], ret: Ty::Implementer, result_cap: None, line: 371 },
     ] },
     Protocol { name: "Bytes", assoc: &[], ctor: false, line: 374, members: &[
         Member { name: "bytes", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Array(Type::IntN { bits: 8, signed: false }), result_cap: None, line: 375 },

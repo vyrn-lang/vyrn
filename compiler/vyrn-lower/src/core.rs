@@ -850,7 +850,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                         let ty = sp.ty(recorded(expr)?).to_string();
                         rule!(NoField, ty, field)
                     }
-                    Type::Str if field == prelude::LENGTH => rule!(StringLength),
+                    ref t if t.is_string() && field == prelude::LENGTH => rule!(StringLength),
                     other => {
                         let ([other], []) = sp.say([&other], []);
                         rule!(FieldOnNonRecord, field, other)
@@ -868,7 +868,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 if union {
                     return Some(rule!(UnionConstruct, name).render());
                 }
-                if tries && !matches!(base, Type::Int | Type::Bool | Type::Str) {
+                if tries && !(matches!(base, Type::Int | Type::Bool) || base.is_string()) {
                     return Some(rule!(TryConstructNotScalar, name).render());
                 }
                 let [arg] = &args[..] else {
@@ -887,7 +887,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 if !decls.contains_key(name) {
                     return Some(rule!(UnknownType, n = name).render());
                 }
-                let named = Type::Named(name.clone());
+                let named = Type::Named(name.clone().into());
                 let declared = vyrn_frontend::types::record_fields(&named, decls);
                 let ([], [name]) = sp.say([], [name]);
                 let Some(declared) = declared else {
@@ -998,7 +998,7 @@ fn unbound(
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
             _ if bound == show => match &*base {
                 Type::Param(p) => !outer.get(p).is_some_and(|bs| bs.iter().any(|b| b == show)),
-                _ => !types::renders(&base) && types::show_dispatch(impls, t, &base).is_none(),
+                _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
             },
             _ => false,
         }
@@ -1346,7 +1346,7 @@ fn seeded<'a>(
                 if !b.consts.contains_key(&tp.name) {
                     let ty = match (&tp.kind, &tp.refined) {
                         (Kind::Bool, _) => Type::Bool,
-                        (Kind::Enum, Some(e)) => Type::Named(e.clone()),
+                        (Kind::Enum, Some(e)) => Type::Named(e.clone().into()),
                         _ => Type::Int,
                     };
                     let n = b.name(&tp.name, ty, false, f.line);
@@ -1415,7 +1415,7 @@ fn seeded<'a>(
             assumed.extend((params.iter()).flat_map(|n| {
                 let ty = &b.body.names[n.index()].ty;
                 let d = match ty {
-                    Type::Named(t) => b.proto.types().get(t).filter(|d| d.proved),
+                    Type::Named(t) => b.proto.types().get(t.as_str()).filter(|d| d.proved),
                     _ => None,
                 };
                 let atoms = d.and_then(|d| {
@@ -2618,11 +2618,14 @@ impl<'a> Builder<'a> {
         }
         let spelled = match to {
             Type::Named(s) => s.clone(),
-            t => t.to_string(),
+            t => t.to_string().into(),
         };
         let r = self.temp(to.clone(), line);
         let fields = tf.into_iter().map(|(f, _)| f).collect();
-        out.push(St::Let(r, Rhs::Make(Ctor::Record(spelled, fields), parts)));
+        out.push(St::Let(
+            r,
+            Rhs::Make(Ctor::Record(spelled.to_string(), fields), parts),
+        ));
         if owns {
             let holes = taken.iter().map(|f| format!(".{f}")).collect();
             out.push(St::Drop(n, Site::None, 0, Some(holes)));
@@ -2644,7 +2647,7 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Name, Gap> {
         let rhs = self.check(to, value, line, out)?;
-        let t = self.temp(Type::Named(to.to_string()), line);
+        let t = self.temp(Type::Named(to.into()), line);
         if over_a_literal(&rhs) {
             self.body.names[t.index()].releases = false;
             self.body.names[t.index()].not_owned = Some(NotOwned::Static);
@@ -2661,7 +2664,7 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
-        let ty = Type::Named(to.to_string());
+        let ty = Type::Named(to.into());
         self.call(to, std::slice::from_ref(value), line, Some(ty), None, out)
     }
 
@@ -3618,7 +3621,7 @@ impl<'a> Builder<'a> {
         // A crossing into a validated type is its constructor:
         // `let a: Age = n` is `let a = Age(n)`.
         let (rhs, ty) = match check {
-            Some(to) => (self.check(&to, value, line, out)?, Type::Named(to)),
+            Some(to) => (self.check(&to, value, line, out)?, Type::Named(to.into())),
             None if copied => {
                 let outer = std::mem::take(&mut self.frame.after);
                 let rhs = self.copy_of(value, out);
@@ -3781,10 +3784,11 @@ impl<'a> Builder<'a> {
                     (None, None)
                         if self.frame.region == 0
                             && self.own.accumulators.contains(name)
-                            && *vyrn_frontend::types::resolved(
+                            && vyrn_frontend::types::resolved(
                                 &*self.ty_of(value)?,
                                 self.proto.types(),
-                            ) == Type::Str =>
+                            )
+                            .is_string() =>
                     {
                         match crate::append::self_append_spine(name, value) {
                             Some(parts) => {
@@ -4425,7 +4429,7 @@ impl<'a> Builder<'a> {
     fn grows(&mut self, n: Name, name: &str) {
         let info = &mut self.body.names[n.index()];
         info.grows = self.frame.appends.contains(name)
-            && *vyrn_frontend::types::resolved(&info.ty, self.proto.types()) == Type::Str;
+            && vyrn_frontend::types::resolved(&info.ty, self.proto.types()).is_string();
     }
 
     /// An interpolation `e`: one `@concat` row ([`Spec::Joins`]) that reads
@@ -4439,7 +4443,7 @@ impl<'a> Builder<'a> {
             let p = match p {
                 Expr::Call { name, args, .. } if name == "@str" => match args.as_slice() {
                     [s] if self.ty_of(s).is_ok_and(|t| {
-                        *vyrn_frontend::types::resolved(&t, self.proto.types()) == Type::Str
+                        vyrn_frontend::types::resolved(&t, self.proto.types()).is_string()
                     }) =>
                     {
                         s
@@ -4490,7 +4494,7 @@ impl<'a> Builder<'a> {
         self.frame.drain -= 1;
         self.frame.after_of_rhs = std::mem::replace(&mut self.frame.after, outer);
         read?;
-        let t = self.temp(Type::Str, line);
+        let t = self.temp(Type::string(), line);
         out.push(St::Let(
             t,
             Rhs::Call {
@@ -4498,7 +4502,7 @@ impl<'a> Builder<'a> {
                 args,
                 write_back: false,
                 kind: Callee::Reserved,
-                ret: Some(Type::Str),
+                ret: Some(Type::string()),
                 solved: Vec::new(),
                 targets: Vec::new(),
                 awaits: None,
@@ -4511,16 +4515,14 @@ impl<'a> Builder<'a> {
     /// buffer, so `s = s + x` displaces the old one rather than handing it
     /// back.
     fn fresh_str(&self, ty: &Type, value: &Expr) -> bool {
-        matches!(
-            &*vyrn_frontend::types::resolved(ty, self.proto.types()),
-            Type::Str
-        ) && matches!(
-            value,
-            Expr::Binary {
-                op: vyrn_frontend::ast::BinOp::Add,
-                ..
-            }
-        )
+        vyrn_frontend::types::resolved(ty, self.proto.types()).is_string()
+            && matches!(
+                value,
+                Expr::Binary {
+                    op: vyrn_frontend::ast::BinOp::Add,
+                    ..
+                }
+            )
     }
 
     /// What a store of `value` into a part of `root` displaces. The
@@ -4726,7 +4728,7 @@ impl<'a> Builder<'a> {
                         return Ok(());
                     };
                     let validated = matches!(fty, Type::Named(n)
-                        if decls.get(n).is_some_and(|d| d.predicate.is_some()));
+                        if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
                     let fits = match validated {
                         true => vyrn_frontend::types::assignable(&vty, fty, decls),
                         false => vyrn_frontend::types::coercible(&vty, fty, decls),
@@ -5141,10 +5143,9 @@ impl<'a> Builder<'a> {
                 ty = t;
             }
             let indexed = matches!(
-                &*vyrn_frontend::types::resolved(&ty, &decls),
+                &*vyrn_frontend::types::represented(&ty, &decls),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
-                    | Type::Str
             );
             if !indexed
                 || !heap
@@ -5213,7 +5214,7 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let field = |f: &str| Rhs::Read(Place::Field(Box::new(Place::Name(it)), f.to_string()));
         Ok(match vyrn_frontend::types::resolve(ity, &decls) {
-            Type::Str => field(prelude::BYTE_LENGTH),
+            ref t if t.is_string() => field(prelude::BYTE_LENGTH),
             t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
                 field(prelude::LENGTH)
             }
@@ -5331,7 +5332,7 @@ impl<'a> Builder<'a> {
             (Some(e), _) => Ok(e.clone()),
             // A `for` over a String yields each byte as an `Int64`, the
             // checker's type; `s[i]` is a `UInt8` and never reaches here.
-            (None, Type::Str) => Ok(Type::Int),
+            (None, t) if t.is_string() => Ok(Type::Int),
             (None, t) => match prelude::keyed(Role::IndexStore, t) {
                 Some((_, item)) => Ok(item.of(t)),
                 None => gap_d("an element of a non-container", &t.to_string(), line),
@@ -5932,20 +5933,19 @@ impl<'a> Builder<'a> {
             .then_some(by)
     }
 
-    /// The `FromString` member that builds the string literal `e`, where the
-    /// checker typed it other than `String`.
+    /// The `FromString` member that builds the string literal `e`, where its
+    /// type's impl has one that does work: a built-in impl, whose member is
+    /// intrinsic, and a member that only returns its parameter
+    /// ([`vyrn_frontend::types::Impls::builds_nothing`]) leave the literal as it is.
     fn literal_impl(&self, e: &Expr) -> Option<String> {
         let Expr::Str(..) = e else { return None };
         let ty = self.ty_of(e).ok()?;
-        let role = Role::FromString;
-        (*ty != Type::Str).then(|| {
-            let key = vyrn_frontend::types::type_key(&ty)?;
-            Some(vyrn_frontend::types::impl_method_name(
-                role.name(),
-                &key,
-                role.member(0),
-            ))
-        })?
+        let (role, impls) = (Role::FromString, &self.program.impls);
+        let (name, member) = (role.name(), role.member(0));
+        if !impls.has_member(name, &ty, member) || impls.builds_nothing(name, &ty, member) {
+            return None;
+        }
+        impls.method(name, &ty, member)
     }
 
     /// The call of the member `name` of protocol `via` that `recv`'s type
@@ -6683,7 +6683,7 @@ impl<'a> Builder<'a> {
             return None;
         };
         let types = self.proto.types();
-        let decl = types.get(t).filter(|_| name == "jsonSchema")?;
+        let decl = types.get(t.as_str()).filter(|_| name == "jsonSchema")?;
         Some(Lit::Str(vyrn_frontend::types::json_schema_string(
             decl, types,
         )))
@@ -6764,11 +6764,8 @@ impl<'a> Builder<'a> {
             && args.len() == 2
             && self.ty_of(e).is_ok_and(|t| !self.owns(&t))
             && self.ty_of(&args[0]).is_ok_and(|t| {
-                let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-                matches!(
-                    &*t,
-                    Type::Str | Type::App(Head::Intrinsic(Intrinsic::Map), _)
-                ) || t.is_seq()
+                let t = vyrn_frontend::types::represented(&t, self.proto.types());
+                matches!(&*t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) || t.is_seq()
             })
     }
 
@@ -7006,7 +7003,8 @@ impl<'a> Builder<'a> {
             Expr::Str(s, _) if self.literal_impl(e).is_some() => {
                 let f = self.literal_impl(e).unwrap_or_default();
                 let ty = self.ty_of(e)?.into_owned();
-                let solved = self.impl_args(&f, vec![Some(Cow::Owned(Type::Str))], Some(&ty), &[]);
+                let solved =
+                    self.impl_args(&f, vec![Some(Cow::Owned(Type::string()))], Some(&ty), &[]);
                 let (Some(id), Some(solved)) = (self.fn_id(&f), solved) else {
                     return gap_d(
                         "a string literal whose `FromString` member has no body",
@@ -7185,11 +7183,11 @@ impl<'a> Builder<'a> {
                 // `impl Show`. `print` releases the String after; `value`
                 // takes it.
                 if let Some(f) = self.render_callee(name, args) {
-                    let r = self.call(&f, args, *line, Some(Type::Str), None, out)?;
+                    let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
                     if name == "@str" {
                         return Ok(r);
                     }
-                    let t = self.temp(Type::Str, *line);
+                    let t = self.temp(Type::string(), *line);
                     out.push(St::Let(t, r));
                     let cap = if name == "value" {
                         Capability::Consume
@@ -7327,7 +7325,7 @@ impl<'a> Builder<'a> {
                     let fty = ty.as_ref().and_then(|t| self.field_ty(t, f, *line).ok());
                     vs.push(self.proven_val(a, fty.as_ref(), *line, out)?);
                 }
-                let to = Type::Named(name.clone());
+                let to = Type::Named(name.clone().into());
                 if self
                     .proto
                     .types()
@@ -7974,13 +7972,13 @@ impl<'a> Builder<'a> {
         // `value(s)` of a String: the box owns its payload (#512), so a String
         // read out of a place is copied first.
         if let ("value", [arg]) = (name, args) {
-            let string = self.ty_of(arg).is_ok_and(|t| {
-                *vyrn_frontend::types::resolved(&t, self.proto.types()) == Type::Str
-            });
+            let string = self
+                .ty_of(arg)
+                .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
             if string {
                 let v = if prelude::boxes_a_copy(arg, string) {
-                    let copy = self.call("@copy", args, line, Some(Type::Str), None, out)?;
-                    let c = self.temp(Type::Str, line);
+                    let copy = self.call("@copy", args, line, Some(Type::string()), None, out)?;
+                    let c = self.temp(Type::string(), line);
                     self.bind(c, copy, out);
                     Val::Name(c)
                 } else {
@@ -8127,7 +8125,7 @@ impl<'a> Builder<'a> {
         } else if decls.contains_key(name) {
             kind = match args {
                 [v] if decls[name].predicate.is_some()
-                    && self.proven(v, &Type::Named(name.to_string())) =>
+                    && self.proven(v, &Type::Named(name.into())) =>
                 {
                     Callee::Proven
                 }
@@ -8448,7 +8446,7 @@ impl<'a> Builder<'a> {
     /// selected here: a type the language renders (`types::renders`), or a
     /// type parameter bounded by `Show`, whose instance selects.
     fn renders(&self, args: &[Expr]) -> bool {
-        use vyrn_frontend::types::{renders, resolved};
+        use vyrn_frontend::types::{renders_written, resolved};
         let show = Role::Show.name();
         let [recv] = args else {
             return false;
@@ -8459,7 +8457,7 @@ impl<'a> Builder<'a> {
         }
         let decls = self.proto.types();
         self.ty_of(recv)
-            .is_ok_and(|t| renders(&resolved(&t, decls)))
+            .is_ok_and(|t| renders_written(&self.program.impls, &t, &resolved(&t, decls)))
     }
 
     /// The member of `role` with a body that `recv`'s type declares an impl
@@ -9422,12 +9420,20 @@ fn typed(
     let projected = |t: &Type| program.impls.place(t, "atSet").is_some();
     let ruled_within = |t: &Type, path: &[&Place]| ruled_within(&own.proto, t, path);
     let grouped = |t: &Type, path: &[&Place]| grouped(&own.proto, t, path);
+    let refined = |t: &Type| {
+        let decls = own.proto.types();
+        let Type::Named(n) = t else { return None };
+        (decls.get(n.as_str())?.predicate.is_some()
+            && vyrn_frontend::types::record_fields(t, decls).is_none())
+        .then(|| n.to_string())
+    };
     let rules = crate::typed::StoreRules {
         global_mutable: &global_mutable,
         global_ty: &global_ty,
         projected: &projected,
         ruled_within: &ruled_within,
         grouped: &grouped,
+        refined: &refined,
     };
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
@@ -9444,7 +9450,8 @@ fn typed(
     // manifest proves, states its own copy and decides it by the demanded walk.
     let proved = program.proved.contains(file);
     let types = own.proto.types();
-    let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
+    let ruled =
+        |t: &Type| matches!(t, Type::Named(n) if types.get(n.as_str()).is_some_and(|d| d.proved));
     let clause = proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
@@ -9631,7 +9638,7 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
     let mut at = Cow::Borrowed(ty);
     for (k, step) in path.iter().enumerate() {
         if let Type::Named(n) = &*at {
-            let pred = decls.get(n).and_then(|d| d.predicate.as_ref());
+            let pred = decls.get(n.as_str()).and_then(|d| d.predicate.as_ref());
             if let (Some(pred), Some(fields)) =
                 (pred, vyrn_frontend::types::record_fields(&at, decls))
             {
@@ -9644,7 +9651,7 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
                     _ => false,
                 };
                 if !elem_of_length_only {
-                    out.push((k, n.clone()));
+                    out.push((k, n.to_string()));
                 }
             }
         }
@@ -9675,7 +9682,7 @@ fn start_col(e: &Expr) -> usize {
 fn rule_check(to: String, n: Name, line: usize) -> St {
     St::Do {
         rhs: Rhs::Call {
-            ret: Some(Type::Named(to.clone())),
+            ret: Some(Type::Named(to.clone().into())),
             callee: to,
             args: vec![(Arg::Val(Val::Name(n)), Capability::Read)],
             write_back: false,

@@ -94,12 +94,14 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let base = match ty {
         t if scalar(t) || *t == Type::Unit => return Ok(Kind::Scalar),
         t if t.array_of() == Some(&Type::Int) => return Ok(Kind::Array),
-        Type::Named(n) => match types.get(n) {
+        Type::Named(n) => match types.get(n.as_str()) {
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Err(outside),
         },
         Type::App(vyrn_frontend::ast::Head::Decl(n), args) => {
-            let d = types.get(n).filter(|d| d.type_params.len() == args.len());
+            let d = types
+                .get(n.as_str())
+                .filter(|d| d.type_params.len() == args.len());
             let d = d.ok_or(outside)?;
             let at = |t: &Type| match t {
                 Type::Param(p) => {

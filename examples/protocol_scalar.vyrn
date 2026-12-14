@@ -1,15 +1,15 @@
-// Refused on purpose: a protocol impl for a scalar refinement type.
+// A refinement type's home implements a protocol for it: a value of `Age`
+// renders by its own impl, and as an Int64 by Int64's.
 
 import { print } from "std/io"
 
 type Age = Int64 where value >= 18
 
-protocol Show {
-    fn toString(self) -> String
-}
-
 impl Show for Age {
-    fn toString(self) -> String { return "age " + self.toString() }
+    fn toString(self) -> String {
+        let years: Int64 = self
+        return "age " + years.toString()
+    }
 }
 
 fn main() -> Int64 {

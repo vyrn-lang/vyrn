@@ -1,4 +1,4 @@
-// Refused on purpose: a `Map` key with a heap field.
+// Refused on purpose: a `Map` key with a heap field and no `impl Eq`.
 
 type Tag = { name: String, n: Int64 }
 

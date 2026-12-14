@@ -52,7 +52,8 @@ pub struct Release {
 /// How a binding is reclaimed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum DropKind {
-    FreeStr,
+    /// Frees the one block of an array of scalars or a String, which is an
+    /// `Array<UInt8>` block at run time.
     FreeArr,
     /// Frees the `data` buffer, which is null while inline, so the site is the
     /// same whether it spilled or not.
@@ -77,7 +78,6 @@ impl DropKind {
     /// prints, as `sp` spells a type.
     pub fn words(&self, sp: &crate::ast::Speech) -> String {
         match self {
-            DropKind::FreeStr => "freeing the String buffer".into(),
             DropKind::FreeArr => "freeing the array buffer".into(),
             DropKind::FreeSmallArr => "freeing the spilled buffer, if it spilled".into(),
             DropKind::FreeMap => "freeing both map buffers".into(),

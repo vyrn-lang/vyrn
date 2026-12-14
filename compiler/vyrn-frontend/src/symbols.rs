@@ -1691,7 +1691,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     }
     // `str.byteLength`: the UTF-8 byte count. `String` has no
     // `.length`; `.charCount()` counts scalars.
-    if matches!(ty, Type::Str) {
+    if ty.is_string() {
         out.push(Completion {
             label: crate::prelude::BYTE_LENGTH.to_string(),
             kind: SymbolKind::Field,
@@ -2050,7 +2050,7 @@ fn expected_string_type(
                                 .find(|(n, _)| *callee == *n)
                                 .map(|(_, p)| p)?;
                             if let Some(Type::Named(tn)) = params.get(arg_index) {
-                                return Some(tn.clone());
+                                return Some(tn.to_string());
                             }
                         }
                     }
@@ -3208,7 +3208,7 @@ fn infer_literal_type(e: &Expr) -> Option<Type> {
         }),
         Expr::Float(_, _) => Some(Type::Float),
         Expr::Bool(_, _) => Some(Type::Bool),
-        Expr::Str(_, _) => Some(Type::Str),
+        Expr::Str(_, _) => Some(Type::string()),
         Expr::Unary { expr, .. } => infer_literal_type(expr),
         Expr::ArrayLit { elems, .. } => elems
             .first()
@@ -4741,7 +4741,7 @@ fn main() -> Int64 {
             MemoryNote {
                 name: "b".into(),
                 line: 5,
-                text: "reclaimed at block exit \u{2014} freeing the String buffer".into(),
+                text: "reclaimed at block exit \u{2014} freeing the array buffer".into(),
                 last_use: None,
                 moved_into: None,
             },

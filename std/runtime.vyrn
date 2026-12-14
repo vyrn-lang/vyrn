@@ -590,14 +590,11 @@ export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
 
 /// `str_from_bytes`: the build half of `stringFromBytes`. `fault` is
 /// `std/text`'s `stringFault` answer, computed by the emitter before this call:
-/// 1 returns `bnul`, 2 returns `butf8`, else the `len` bytes at `data` are
-/// copied into a fresh String. `bnul` and `butf8` are interned messages, never
-/// freed. Payloads are addresses as `Int64`, the `Result<String, String>` shape.
-export fn strFromBytes(data: Int32, len: Int32, fault: Int32, bnul: Int32, butf8: Int32) -> Result<Int64, Int64> {
-    if fault == 1 {
-        return Err(Int64(UInt32(bnul)))
-    }
-    if fault == 2 {
+/// 1 returns `butf8`, an interned message never freed, else the `len` bytes at
+/// `data` are copied into a fresh String. Payloads are addresses as `Int64`, the
+/// `Result<String, String>` shape.
+export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> Result<Int64, Int64> {
+    if fault != 0 {
         return Err(Int64(UInt32(butf8)))
     }
     let buf = strNew(len, len)
@@ -616,7 +613,8 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, bnul: Int32, butf8
 // and the key travels as an `Int64`: the value for an `Int64` key, else an
 // address.
 //
-//   0  String       a 4-byte pointer column; FNV-1a over its bytes; `strCmp`
+//   0  bytes        a 4-byte pointer to an `Array<UInt8>` block, which a
+//                   String is; FNV-1a over its bytes; `strCmp`
 //   1  Int64        an 8-byte value column; SplitMix64's finalizer; the bits
 //   2  pack         `klen` canonical bytes inline; FNV-1a; a byte
 //                   compare, which is field-wise equality because the emitter
@@ -625,6 +623,10 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, bnul: Int32, butf8
 //                   `klen` bytes, the stored String's hash of the same bytes;
 //                   equal when the stored String is `klen` bytes long and
 //                   they match. Never stored
+//   4  impls        the key's own `Hashable` hash in 8 bytes, then the key
+//                   in `klen` bytes, padded to 8. The emitter calls the
+//                   key type's `hash` and `eq`; the runtime reads only the
+//                   stored hash, through `mapProbe`
 //
 // The hashes are not observable: the columns decide every visible order.
 // `std/hash`'s `fnv1a` works on an `Array<UInt8>`, not an address, so the two
@@ -650,7 +652,27 @@ fn mapKeyStride(kind: Int32, klen: Int32) -> Int32 {
     if kind == 2 {
         return klen
     }
+    if kind == 4 {
+        return 8 + ((klen + 7) & -8)
+    }
     return 4
+}
+
+/// `map_probe`: from bucket `from`, the first bucket that is empty or holds
+/// an entry whose stored hash is `h`, in a kind-4 map whose key column
+/// entries are `ks` bytes. The emitter compares the entry's key through `eq`
+/// and probes on from the next bucket when it differs.
+export fn mapProbe(keys: Int32, ks: Int32, idx: Int32, nb: Int32, h: UInt64, from: Int32) -> Int32 {
+    let mask = nb - 1
+    let mut s = from & mask
+    while true {
+        let ent = Int32(load64(idx + s * 8))
+        if ent == 0 || load64(keys + (ent - 1) * ks) == h {
+            return s
+        }
+        s = (s + 1) & mask
+    }
+    return s
 }
 
 fn mapBytesEq(a: Int32, b: Int32, n: Int32) -> Bool {
@@ -757,6 +779,20 @@ export fn mapPut(kind: Int32, klen: Int32, keys: Int32, idx: Int32, nb: Int32, i
     store64(idx + s * 8, UInt64(Int64(i) + 1))
 }
 
+/// `map_put_hashed`: `mapPut` for kind 4, whose column entries are `ks`
+/// bytes and lead with the key's hash. The key is absent from the index, so
+/// the first empty bucket after its hash takes it. Kind 4 has an entry of its
+/// own so that `mapPut`, which k-nucleotide runs per insert, tests no kind
+/// more.
+export fn mapPutHashed(keys: Int32, ks: Int32, idx: Int32, nb: Int32, i: Int32) {
+    let mask = nb - 1
+    let mut s = Int32(load64(keys + i * ks)) & mask
+    while load64(idx + s * 8) != 0 {
+        s = (s + 1) & mask
+    }
+    store64(idx + s * 8, UInt64(Int64(i) + 1))
+}
+
 /// `map_reindex`: rebuilds the index from the columns, after a grow or a
 /// remove.
 export fn mapReindex(kind: Int32, klen: Int32, keys: Int32, len: Int32, idx: Int32, nb: Int32) {
@@ -765,6 +801,14 @@ export fn mapReindex(kind: Int32, klen: Int32, keys: Int32, len: Int32, idx: Int
     }
     fill(idx, 0, nb * 8)
     let mut i: Int32 = 0
+    if kind == 4 {
+        let ks = mapKeyStride(kind, klen)
+        while i < len {
+            mapPutHashed(keys, ks, idx, nb, i)
+            i = i + 1
+        }
+        return
+    }
     while i < len {
         mapPut(kind, klen, keys, idx, nb, i)
         i = i + 1
@@ -820,10 +864,21 @@ export fn mapRemoveAt(kind: Int32, klen: Int32, hdr: Int32, esz: Int32, i: Int32
 }
 
 /// `map_keys_copy`: the key column copied into an `Array` block of its own.
-/// The emitter dups String keys afterwards.
+/// The emitter copies keys that own heap afterwards.
 export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
     let len = Int32(load64At(hdr, "Map.len"))
     let ks = mapKeyStride(kind, klen)
+    if kind == 4 {
+        let h = arrBlock(Int64(len), klen)
+        let keys = Int32(load32At(hdr, "Map.keys"))
+        let mut i: Int32 = 0
+        while i < len {
+            copy(h + 16 + i * klen, keys + i * ks + 8, klen)
+            i = i + 1
+        }
+        store64At(h, "Array.len", UInt64(len))
+        return h
+    }
     let h = arrBlock(Int64(len), ks)
     copy(h + 16, Int32(load32At(hdr, "Map.keys")), len * ks)
     store64At(h, "Array.len", UInt64(len))
@@ -1024,7 +1079,7 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   8676   stdin length                  what the last `fd_read` returned
 //   8680   stdin position                the next byte
 //   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
-//   8688   the status a `genRead` answered
+//   8688   unused
 //   8692   one byte: the newline `printStr` writes
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
@@ -1227,8 +1282,7 @@ export fn argsV() -> Array<String> {
     return adopt(argsAt())
 }
 
-/// `read_line`: `readLine()`. `None` at EOF, for a line with a NUL byte, and
-/// for one that is not UTF-8 by `utf8Table`. Each pass scans the stdin buffer
+/// `read_line`: `readLine()`. `None` at EOF and for a line that is not UTF-8 by `utf8Table`. Each pass scans the stdin buffer
 /// for `\n` and moves the run with one `copy`. `fd_read` refills 4,096 bytes
 /// when the buffer is spent; the initial zero state reads as spent. The line
 /// buffer is made at the first byte, so EOF allocates nothing; it starts at 64
@@ -1243,7 +1297,6 @@ export fn readLineV() -> Option<String> {
     let mut cap: Int32 = 64
     let mut buf: Int32 = 0
     let mut len: Int32 = 0
-    let mut nul = false
     while true {
         if UInt32(pos) >= UInt32(end) {
             let iov = base + 8696
@@ -1273,9 +1326,6 @@ export fn readLineV() -> Option<String> {
                 nl = true
                 break
             }
-            if c == 0 {
-                nul = true
-            }
             pos = pos + 1
         }
         let n = pos - from
@@ -1303,7 +1353,7 @@ export fn readLineV() -> Option<String> {
         len = len - 1
     }
     store64At(buf, "Array.len", UInt64(len))
-    if nul || !utf8Valid(buf + 16, len, utf8Table()) {
+    if !utf8Valid(buf + 16, len, utf8Table()) {
         free(buf)
         return None
     }
@@ -1380,7 +1430,7 @@ fn err3(pre: Int32, mid: Int32, post: Int32) -> Int32 {
 /// `trap.rs`'s I/O wording `k` about `path`, as a fresh String. `k` is the
 /// wording's position among the `IO` entries with a `%s`, which is the order
 /// `ioTable` lays them out in: 0 readerr, 1 writeerr, 2 utf8err, 3 listerr,
-/// 4 nulerr, 5 xdeverr.
+/// 4 xdeverr.
 fn ioErr(k: Int32, path: Int32) -> Int64 {
     let t = ioTable() + (k << 3)
     return Int64(UInt32(err3(Int32(load32(t)), path, Int32(load32(t + 4)))))
@@ -1400,16 +1450,13 @@ fn slurpFile(path: Int32) -> Int32 {
 
 /// The slurp under a generation: `genRead` answers `(status << 32) | len` and
 /// stashes the bytes, and `genFetch` copies them into a buffer allocated here,
-/// because the host must not allocate in guest memory. The status goes to 8688
-/// (0 ok, 1 io, 3 an embedded NUL in a String read), the length to 8684. The
-/// answer is the block of an `Array<UInt8>` with `cap == len`, which is a
+/// because the host must not allocate in guest memory. A status other than 0
+/// answers 0; the length goes to 8684. The answer is the block of an `Array<UInt8>` with `cap == len`, which is a
 /// String's block too.
 fn slurpGen(path: Int32, mode: Int32) -> Int32 {
     let base = heapBase()
     let packed = UInt64(genRead(path, mode))
-    let st = Int32(packed >> 32)
-    store32(base + 8688, UInt32(st))
-    if st != 0 {
+    if (packed >> 32) != 0 {
         return 0
     }
     let len = Int32(packed)
@@ -1419,28 +1466,10 @@ fn slurpGen(path: Int32, mode: Int32) -> Int32 {
     return s
 }
 
-/// The message for a generation's read failure: the NUL wording for status 3,
-/// the caller's for the rest.
-fn genErr(path: Int32) -> Int64 {
-    if Int32(load32(heapBase() + 8688)) == 3 {
-        return ioErr(4, path)
-    }
-    return ioErr(0, path)
-}
-
-/// `readFile` after the slurp: the NUL scan before the UTF-8 check, with its
-/// own wording, because a `String` cannot hold a NUL. The block is freed on
-/// either failure.
+/// `readFile` after the slurp: the UTF-8 check. The block is freed on a
+/// failure.
 fn readFileFrom(path: Int32, buf: Int32) -> Result<Int64, Int64> {
     let len = Int32(load64At(buf, "Array.len"))
-    let mut i: Int32 = 0
-    while UInt32(i) < UInt32(len) {
-        if load8(buf + 16 + i) == 0 {
-            free(buf)
-            return Err(ioErr(4, path))
-        }
-        i = i + 1
-    }
     if !utf8Valid(buf + 16, len, utf8Table()) {
         free(buf)
         return Err(ioErr(2, path))
@@ -1458,16 +1487,16 @@ fn readFileAt(path: Int32) -> Result<Int64, Int64> {
 }
 
 /// `readFileAt` under a generation, in the host's String read mode, 0
-/// (`vyrn-genwasm`'s `MODE_READ`).
+/// (the text mode of `vyrn-genwasm`'s `serve`).
 fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 0)
     if buf == 0 {
-        return Err(genErr(path))
+        return Err(ioErr(0, path))
     }
     return readFileFrom(path, buf)
 }
 
-/// `read_file_bytes`: the slurp without the NUL or UTF-8 rule. A one-word
+/// `read_file_bytes`: the slurp without the UTF-8 check. A one-word
 /// array rides in the payload word.
 fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpFile(path)
@@ -1477,12 +1506,11 @@ fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
     return Ok(Int64(UInt32(buf)))
 }
 
-/// `readFileBytesAt` under a generation, in the host's byte mode, 1. The host
-/// never answers status 3 for a byte read.
+/// `readFileBytesAt` under a generation, in the host's byte mode, 1.
 fn readFileBytesGenAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 1)
     if buf == 0 {
-        return Err(genErr(path))
+        return Err(ioErr(0, path))
     }
     return Ok(Int64(UInt32(buf)))
 }
@@ -1544,7 +1572,7 @@ fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
         fd = fd + 1
     }
     if xdev {
-        return Err(ioErr(5, to))
+        return Err(ioErr(4, to))
     }
     return Err(ioErr(1, to))
 }

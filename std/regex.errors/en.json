@@ -25,7 +25,6 @@
   "nameTwice": "a group name that names two groups",
   "noCountTerm": "a counted repetition (`\\{m,n\\}`) with no term before it",
   "noTerm": "a repeat (`*`, `+` or `?`) with no term before it",
-  "nulEscape": "a NUL escape, which no `String` holds",
   "octalEscape": "an octal escape (`\\\\0` and a digit), which PCRE reads as a backreference: write `\\\\x` and two hex digits",
   "patternBackslash": "a backslash at the end of the pattern",
   "pcreControl": "a PCRE control form (`{$form}`), which only a backtracking engine has",

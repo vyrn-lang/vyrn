@@ -1,0 +1,2 @@
+an_element_store_into_a_refinement_value_is_refused.vyrn:11:5: cannot write into `p` in place: a write could break the rule of `P`
+  fix: assign `p` a whole new value, which proves the rule

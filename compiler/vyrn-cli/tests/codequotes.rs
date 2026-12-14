@@ -146,6 +146,43 @@ fn injection_attempt_becomes_an_inert_string_literal() {
     );
 }
 
+/// A NUL in a quote's own string literal and in a `String` hole reach the
+/// generated module as `\u{0}`: the skeleton marks holes with raw NULs, and a
+/// NUL of the text is never one.
+#[test]
+fn a_nul_in_a_quote_is_a_byte_and_not_a_hole() {
+    let gen = "export gen fn mkMod() -> Code {\n\
+               let s = \"c\\u{0}d\"\n\
+               return vyrn\"\"\"export fn f() -> Int64 { return \"a\\u{0}b\".byteLength + \\{s}.byteLength }\"\"\"\n\
+               }\n";
+    let app = "import { mkMod } from \"./gen\"\n\
+               import { f } from mkMod()\n\
+               fn main() -> Int64 { print(f().toString()) return 0 }\nimport { print } from \"std/io\"\n";
+    let app_path = gen_app("nul", gen, app);
+    let out = vyrn().arg("run").arg(&app_path).output().unwrap();
+    assert!(
+        out.status.success(),
+        "run failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "6");
+}
+
+#[test]
+fn a_hole_in_a_quoted_string_literal_is_refused() {
+    let gen = "export gen fn mkMod(x: String) -> Code {\n\
+               return vyrn\"\"\"export fn f() -> String { return \"a\\{x}b\" }\"\"\"\n\
+               }\n";
+    let app = "import { mkMod } from \"./gen\"\n\
+               import { f } from mkMod(\"x\")\n\
+               fn main() -> Int64 { return 0 }\n";
+    let app_path = gen_app("holestr", gen, app);
+    let out = vyrn().arg("check").arg(&app_path).output().unwrap();
+    assert!(!out.status.success(), "expected a skeleton error");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("skeleton does not parse"), "{err}");
+}
+
 #[test]
 fn broken_skeleton_reports_in_the_generators_file() {
     // `type Query {` is GraphQL, not Vyrn, so the skeleton does not parse.

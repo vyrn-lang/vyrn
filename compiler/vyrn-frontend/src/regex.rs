@@ -851,12 +851,13 @@ fn escape_char(t: &[u8]) -> Result<u32, String> {
         b'a' => 7,
         b'e' => 0x1b,
         b'b' => 8,
+        b'0' => 0,
         c => u32::from(c),
     })
 }
 
 /// The code point of `\xHH`, `\x{H..}`, `\uHHHH`, `\u{H..}` or `\o{O..}`, refused
-/// above 10FFFF or in the surrogates. The grammar refuses NUL.
+/// above 10FFFF or in the surrogates.
 fn code_point(t: &[u8]) -> Result<u32, String> {
     let digits = t[1..]
         .strip_prefix(b"{")
@@ -2473,8 +2474,6 @@ mod tests {
             "\\p{L}",
             "a Unicode property class (`\\p{..}`) is not supported",
         );
-        says("\\0", "a NUL escape, which no `String` holds");
-        says("\\x{000}", "a NUL escape, which no `String` holds");
         says("\\012", "an octal escape (`\\0` and a digit), which PCRE reads as a backreference: write `\\x` and two hex digits");
         says(
             "\\c1",
