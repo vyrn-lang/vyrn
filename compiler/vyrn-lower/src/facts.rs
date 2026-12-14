@@ -1914,6 +1914,27 @@ mod tests {
     }
 
     #[test]
+    fn the_logic_kernel_checks_a_divided_goal_and_refuses_a_wrong_floor() {
+        let mut st = State::default();
+        let k1 = v(0).plus(-1).unwrap();
+        st.assume(&k1, T);
+        let halved = |by| Cert::Scaled {
+            by,
+            inner: Box::new(Cert::Sum {
+                uses: vec![(1, k1.clone())],
+                slack: 0,
+            }),
+        };
+        // 2k - 1 >= 0 divided by 2 is k - 1 >= 0, the constant floored.
+        let goal = v(0).scale(2).and_then(|g| g.plus(-1)).unwrap();
+        assert!(halved(2).verify(&st, &goal));
+        // 2k - 3 >= 0 floors to k - 2 >= 0, which k >= 1 does not give.
+        assert!(!halved(2).verify(&st, &goal.plus(-2).unwrap()));
+        // 3 divides no coefficient of 2k - 1.
+        assert!(!halved(3).verify(&st, &goal));
+    }
+
+    #[test]
     fn a_certificate_with_a_premise_the_state_lacks_fails() {
         let st = State::default();
         let cert = Cert::Sum {
