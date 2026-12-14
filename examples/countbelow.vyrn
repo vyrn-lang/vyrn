@@ -1,0 +1,23 @@
+import { print } from "std/io"
+
+/// Counts the elements below `t`. Each read `xs[i]` is proved in range, so
+/// the proof closes the index goal.
+fn countBelow(xs: Array<Int64>, t: Int64) -> Int64 where value >= 0 && value <= xs.length {
+    let mut c = 0
+    let mut i = 0
+    while i < xs.length where 0 <= i && i <= xs.length && 0 <= c && c <= i && decreases(xs.length - i) {
+        if xs[i] < t {
+            c = c + 1
+        }
+        i = i + 1
+    }
+    return c
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 9, 4]
+    print(countBelow(xs, 5).toString())
+    return 0
+}

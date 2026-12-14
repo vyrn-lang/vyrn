@@ -5,7 +5,7 @@ mod common;
 
 use common::{scratch, vyrn};
 
-/// The bytes a binary sink must survive. NUL makes this not a `String`; `0x0A`
+/// The bytes a binary sink must survive. `0xFF` makes this not a `String`; `0x0A`
 /// is what Windows text mode rewrites; `0x0D 0x0A` is what a line-ending
 /// normaliser collapses; `0xFF` is what a UTF-8 round trip replaces.
 const HOSTILE: &[u8] = &[0x00, 0x0A, 0x0D, 0x0A, 0xFF, 0xC3, 0x28, 0x7F];
@@ -105,16 +105,13 @@ fn a_byte_write_does_not_change_what_print_does_after_it() {
 }
 
 /// A PBM's header is text and its pixels are not; both leave through one call.
-/// The fixture's twelfth byte is a NUL, which no `String` sink can carry.
+/// The fixture's twelfth byte is a NUL, and most of its bytes are not UTF-8.
 #[test]
 fn the_committed_mandelbrot_fixture_now_has_a_program() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = root.join("bench/mandelbrot-200.expected");
     let want = std::fs::read(&fixture).expect("the committed fixture");
-    assert!(
-        want.contains(&0u8),
-        "the fixture has no NUL — it is no longer the case that a String could not hold it"
-    );
+    assert!(want.contains(&0u8), "the fixture has no NUL");
 
     let src = root.join("examples/mandelbrot.vyrn");
     let out = vyrn()

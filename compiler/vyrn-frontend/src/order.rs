@@ -233,7 +233,8 @@ impl Order {
             }
         };
         match (&ty, &k.field) {
-            (Type::Int | Type::IntN { .. } | Type::Bool | Type::Str, _) => Ok(ty),
+            (Type::Int | Type::IntN { .. } | Type::Bool, _) => Ok(ty),
+            (t, _) if t.is_string() => Ok(ty),
             (_, None) => Err(rule!(OrderElem, order, elem = self.elem.clone())),
             (_, Some(f)) => Err(rule!(OrderKey, order, field = f.as_str(), ty)),
         }
@@ -368,7 +369,7 @@ fn convert(
     };
     let (n, args) = match t {
         Type::Order(_) => return Ok(Some(t.clone())),
-        Type::Named(n) => match aliases.get(n) {
+        Type::Named(n) => match aliases.get(n.as_str()) {
             Some(a) => return Ok(Some(a.clone())),
             None => (n, &[][..]),
         },
@@ -383,7 +384,7 @@ fn convert(
         (Known::Asc, [Arg::Type(elem), fields @ ..]) => {
             let fs = (fields.iter())
                 .map(|f| match f {
-                    Arg::Type(Type::Named(f) | Type::Param(f)) => Ok(f.clone()),
+                    Arg::Type(Type::Named(f) | Type::Param(f)) => Ok(f.to_string()),
                     _ => Err(arity("a type and field names")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;

@@ -303,7 +303,7 @@ fn corpus_program(enc: &[String], dec: &[String]) -> String {
 }
 
 /// The SHA-256 of the corpus program's stdout.
-const CORPUS_DIGEST: &str = "2c1e8a949d6a051aea91bd9b6ca0fe67b8a8b1c6bb0a6e26ca7b163dfddac675";
+const CORPUS_DIGEST: &str = "ad39879f2fbcb7df65ce9eb2da7145031af6fa99ccc92046ce9b2a591f926275";
 
 #[test]
 fn the_codec_builtins_answer_exactly_this_over_the_whole_surface() {
@@ -365,20 +365,16 @@ fn the_codec_builtins_answer_exactly_this_over_the_whole_surface() {
     assert_eq!(ends(&dec_row("%C3%A9", "urlD")), "Sc3a9"); // e with acute accent
     assert_eq!(ends(&dec_row("QQ=", "b64D")), "None"); // length not a multiple of 4
 
-    // A `String` cannot hold a NUL, so a decoder that would produce one
-    // declines. Spelled out because engines once disagreed here.
-    for (input, kind) in [
-        ("00", "hexD"),
-        ("004100", "hexD"),
-        ("AA==", "b64D"),
-        ("%00", "urlD"),
+    // A decoded NUL is a byte of the String. Spelled out because engines once
+    // disagreed here.
+    for (input, kind, want) in [
+        ("00", "hexD", "S00"),
+        ("004100", "hexD", "S004100"),
+        ("AA==", "b64D", "S00"),
+        ("%00", "urlD", "S00"),
     ] {
         let row = dec_row(input, kind);
-        assert_eq!(
-            ends(&row),
-            "None",
-            "the NUL row `{input}` through {kind} must be None; got {row}"
-        );
+        assert_eq!(ends(&row), want, "the NUL row `{input}` through {kind}");
     }
 
     let digest = sha256_hex(stdout.as_bytes());

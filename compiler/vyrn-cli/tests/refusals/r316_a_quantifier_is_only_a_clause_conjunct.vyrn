@@ -1,0 +1,13 @@
+// A bounded quantifier states a loop invariant or a result clause, never a
+// parameter's requirement.
+import { print } from "std/io"
+
+fn first(xs: Array<Int64> where all(k in 0..value.length, value[k] >= 0)) -> Int64 {
+    return xs.length
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1]
+    print(first(xs).toString())
+    return 0
+}

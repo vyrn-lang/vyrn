@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+type Small = Array<Int64> where value.length <= 3
+
+fn trim(xs: modify Array<Int64>) -> Unit where xs.length <= 3 {
+    while xs.length > 3 {
+        xs.pop()
+    }
+}
+
+fn main() -> Int64 {
+    let mut s: Small = [1, 2]
+    trim(s)
+    print(s.length)
+    return 0
+}

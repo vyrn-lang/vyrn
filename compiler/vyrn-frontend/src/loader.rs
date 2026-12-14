@@ -1382,16 +1382,16 @@ runtime_calls! {
     malloc = "malloc" (I64) -> (I32);
     free = "free" (I32) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
-    // answer and the two interned messages are its last three arguments.
+    // answer and the interned message are its last two arguments.
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
     str_new = "strNew" (I32, I32) -> (I32);
     concat = "strConcat" (I32, I32) -> (I32);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
     str_append = "strAppend" (I32, I32, I32) -> (I32);
-    /// Its two failure messages, interned from `io_message`, are its last two arguments, so the
-    /// wording stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides
-    /// between them.
-    str_from_bytes = "strFromBytes" (I32; 5) -> (I64, I64);
+    /// Its failure message, interned from `io_message`, is its last argument, so the wording
+    /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
+    /// fails.
+    str_from_bytes = "strFromBytes" (I32; 4) -> (I64, I64);
     strlen = "strLen" (I32) -> (I32);
     strcmp = "strCmp" (I32, I32) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
@@ -1404,7 +1404,7 @@ runtime_calls! {
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
     regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
-    // The maps: one body over the three key layouts. `kind` and `klen` lead (see
+    // The maps: one body over the key layouts. `kind` and `klen` lead (see
     // [`MapKey::kind`]). `mapFind`'s key is an `i64`: the value for an `Int64` key, a
     // zero-extended address otherwise.
     map_find = "mapFind" (I32, I32, I32, I32, I64, I32, I32) -> (I32);
@@ -1412,6 +1412,10 @@ runtime_calls! {
     map_reserve = "mapReserve" (I32; 4) -> ();
     map_remove_at = "mapRemoveAt" (I32; 5) -> ();
     map_keys_copy = "mapKeysCopy" (I32; 3) -> (I32);
+    // Kind 4's probe: keys, entry bytes, index, buckets, the key's hash and the bucket to
+    // start from.
+    map_probe = "mapProbe" (I32, I32, I32, I32, I64, I32) -> (I32);
+    map_put_hashed = "mapPutHashed" (I32; 5) -> ();
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrPush`
     // takes the one header it grows and returns the buffer a growth left behind; the emitter
     // frees it after storing the element. `a[i]` stays inline, by measurement.
@@ -1660,8 +1664,8 @@ pub const F64_STR: &str = "num$f64Str";
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
-/// can be a `String`, 1 for an embedded NUL and 2 for bytes that are not UTF-8;
-/// [`crate::trap::io`]'s `bnul` and `butf8` word 1 and 2.
+/// can be a `String` and 1 for bytes that are not UTF-8, which
+/// [`crate::trap::io`]'s `butf8` words.
 ///
 /// Not a route: the build of the `String` allocates and stays in the backend,
 /// behind `std/mem`'s fence. `the_string_check_is_std_texts` checks the spelling.
@@ -6752,7 +6756,7 @@ fn spellings(
 
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
 /// are the two constructors that carry one.
-pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
+pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     crate::types::walk_type(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
@@ -6760,7 +6764,7 @@ pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&String)) {
     });
 }
 
-fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut String)) {
+fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
@@ -6973,12 +6977,12 @@ impl NsResolver<'_> {
     /// Rewrites every namespace-qualified head (`ns.User`, `ns.Box<T>`) in a type
     /// to its resolved decl name.
     fn rewrite_type(&mut self, ty: &mut Type) {
-        let mut visit = |n: &mut String| {
+        let mut visit = |n: &mut Name| {
             let head = n.clone();
             if let Some((ns, member)) = head.split_once('.') {
                 if self.ns.contains_key(ns) {
                     if let Some(sym) = self.resolve_member(ns, member, 0, 0) {
-                        *n = sym;
+                        *n = sym.into();
                     }
                 }
             }
@@ -7717,6 +7721,10 @@ fn link(
             if crate::ast::is_surface_builtin(name) {
                 return;
             }
+            // Every module names an ambient type without an import.
+            if what == "type" && crate::prelude::ambient_type(name).is_some() {
+                return;
+            }
             // A desugar that writes its call in a reserved spelling needs no
             // import: `load` reads with `FS_READ_FILE`. A source cannot spell one.
             if name.contains('$') && RT_MODULES.iter().any(|rt| rt.desugared.contains(&name)) {
@@ -7958,6 +7966,13 @@ fn link(
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
         .collect();
+    // An ambient type's home states it for every program, linked or not, so
+    // no pass reads the home's own declaration (`prelude::ambient_type`).
+    let home_of = |t: &TypeDecl| {
+        program.homes.get(&t.name).map(String::as_str)
+            == Some(t.module.as_deref().unwrap_or(root_key))
+    };
+    (program.type_decls).retain(|t| crate::prelude::ambient_type(&t.name).is_none() || !home_of(t));
     let ours = |m: &Option<Name>| {
         let key = Some(m.as_deref().unwrap_or(root_key));
         known_keys.iter().any(|k| k.as_deref() == key)
@@ -8365,7 +8380,7 @@ impl<'a> Keys<'a> {
     /// variant. A literal array receiver is the growable array, as the
     /// checker types it.
     fn receiver(&self, f: &Function, recv: &Expr) -> Option<String> {
-        let variant = |v: &str| Some(Type::Named((*self.variants.get(v)?)?.to_string()));
+        let variant = |v: &str| Some(Type::Named((*self.variants.get(v)?)?.into()));
         let ty = match recv {
             Expr::Var { name: v, .. } if binds(f, v) => return self.local(f, v),
             Expr::Var { name: v, .. } => variant(v)?,
@@ -8376,12 +8391,10 @@ impl<'a> Keys<'a> {
             } => variant(name)?,
             Expr::Int(..) => Type::Int,
             Expr::Bool(..) => Type::Bool,
-            Expr::Str(..) => Type::Str,
-            Expr::StructLit { name, .. } => Type::Named(name.clone()),
-            Expr::ArrayLit { .. } => Type::array(Type::Param("_".to_string())),
-            Expr::MapLit { .. } => {
-                Type::map(Type::Param("_".to_string()), Type::Param("_".to_string()))
-            }
+            Expr::Str(..) => Type::string(),
+            Expr::StructLit { name, .. } => Type::Named(name.clone().into()),
+            Expr::ArrayLit { .. } => Type::array(Type::Param("_".into())),
+            Expr::MapLit { .. } => Type::map(Type::Param("_".into()), Type::Param("_".into())),
             _ => return None,
         };
         self.key(&ty)
@@ -8391,7 +8404,7 @@ impl<'a> Keys<'a> {
     fn key(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
-                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.clone())
+                (self.nominal.get(n.as_str()) == Some(&true)).then(|| n.to_string())
             }
             _ => crate::types::type_key(ty).map(std::borrow::Cow::into_owned),
         }
@@ -8416,7 +8429,7 @@ impl<'a> Keys<'a> {
         crate::ast::each_binding_of(f.body.written()?, v, &mut |declared, lit| {
             saw(match (declared, lit) {
                 (Some(t), _) => self.key(t),
-                (None, Some(t)) => self.key(&Type::Named(t.to_string())),
+                (None, Some(t)) => self.key(&Type::Named(t.into())),
                 (None, None) => None,
             })
         });
@@ -9326,7 +9339,7 @@ fn backtracking_refs(e: &Expr) -> bool {
 /// Every named or applied type inside `ty`, in order.
 fn type_names(ty: &Type) -> Vec<String> {
     let mut out = Vec::new();
-    type_heads(ty, &mut |n| out.push(n.clone()));
+    type_heads(ty, &mut |n| out.push(n.to_string()));
     out
 }
 
@@ -9388,7 +9401,11 @@ fn own_variant_names(p: &Program) -> HashSet<String> {
 
 /// Rewrites every referenced type name in `ty` through `map`.
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
-    type_heads_mut(ty, &mut |n| ren(map, n));
+    type_heads_mut(ty, &mut |n| {
+        if let Some(r) = map.get(n.as_str()) {
+            *n = r.into();
+        }
+    });
 }
 
 /// Rewrites every reference to a declaration name in `p` through `map`.
@@ -9426,14 +9443,16 @@ impl BodyVisitMut for ClauseCalls<'_> {
         } = e
         {
             let map = self.0;
-            let mut swap = |n: &mut String| {
+            let mut swap = |n: &mut Name| {
                 if let Some(m) = map.get(n.as_str()) {
-                    n.clone_from(m);
+                    *n = m.into();
                 }
             };
             (type_args.iter_mut().filter_map(Arg::ty_mut))
                 .for_each(|t| type_heads_mut(t, &mut swap));
-            swap(name);
+            if let Some(m) = map.get(name.as_str()) {
+                name.clone_from(m);
+            }
         }
         true
     }

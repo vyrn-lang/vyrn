@@ -375,7 +375,7 @@ fn a_read_outside_the_declared_inputs_traps() {
 }
 
 /// A generator reads a file's bytes through the resolver, so a file that is
-/// not UTF-8 arrives whole, NUL included.
+/// not UTF-8 arrives whole.
 #[test]
 fn a_generator_reads_the_bytes_of_a_file_that_is_not_utf8() {
     let dir = std::env::temp_dir().join(format!("vyrn_genwasm_bytes_{}", std::process::id()));

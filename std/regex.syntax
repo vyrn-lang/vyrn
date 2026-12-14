@@ -113,11 +113,10 @@ regexNoRange = &('-' !(']' / '-')) ^ClassRange
 regexRangeEnd = &('[' / '\\' [dDwWsShH]) ^ClassRange
 regexItemAnchor = &[BAzZG1-9] ^ClassAnchor(c=.)
 regexSense = [tnrfvaeb] / 'c' ([A-Za-z] / ^ControlLetter) / regexCode / [!-/:-@[-`{-~]
-regexCode = 'x' (&('00' / '{' '0'+ '}') ^NulEscape / hex hex / '{' hex+ '}' / ^HexDigits(e='x'))
-            / 'u' (&('0000' / '{' '0'+ '}') ^NulEscape / hex hex hex hex / '{' hex+ '}'
-                   / ^HexDigits(e='u'))
-            / 'o' (&('{' '0'+ '}') ^NulEscape / '{' [0-7]+ '}' / ^HexDigits(e='o'))
-            / '0' (&[0-9] ^OctalEscape / ^NulEscape)
+regexCode = 'x' (hex hex / '{' hex+ '}' / ^HexDigits(e='x'))
+            / 'u' (hex hex hex hex / '{' hex+ '}' / ^HexDigits(e='u'))
+            / 'o' ('{' [0-7]+ '}' / ^HexDigits(e='o'))
+            / '0' (&[0-9] ^OctalEscape)?
 regexLookaroundOpen = '(?=' / '(?!' / '(?<=' / '(?<!'
 regexLookaroundEnd = ')'
 regexAnchor = '\\' ('b{start}' / 'b{end}' / 'b{start-half}' / 'b{end-half}' / [bBAzZ<>])

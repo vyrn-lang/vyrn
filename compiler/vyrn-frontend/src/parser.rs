@@ -493,13 +493,15 @@ fn comment_start(line: &str) -> Option<usize> {
 ///
 /// The lexer has dropped a `vyrn"""` quote's closing indentation
 /// (`lexer::dedent`). The parts, joined by a NUL for each hole, form the skeleton,
-/// and `vyrn.syntax`'s `Quote` reads it once. A failure on its first line stands at
+/// and `vyrn.syntax`'s `Quote` reads it once. A NUL of a part is written `\u{0}`,
+/// so each raw NUL of the skeleton is a hole. A failure on its first line stands at
 /// the literal.
 pub(crate) fn skeleton_refusal(
     parts: &[String],
     (line, col): (usize, usize),
     answers: &HashSet<String>,
 ) -> Option<(Rule, (usize, usize))> {
+    let parts: Vec<String> = parts.iter().map(|p| p.replace('\0', "\\u{0}")).collect();
     let Ok(tokens) = crate::lexer::lex_quote(&parts.join("\0")) else {
         return Some((Rule::SkeletonUnparsable {}, (line, col)));
     };
@@ -1409,8 +1411,8 @@ impl<'a> Build<'a> {
             for t in sig.types_mut() {
                 crate::types::walk_type_mut(t, &mut |t| {
                     if let Type::App(h @ Head::Decl(_), _) = t {
-                        if *h == Head::Decl(crate::ast::SELF.to_string()) {
-                            *h = Head::Param(crate::ast::SELF.to_string());
+                        if *h == Head::Decl(crate::ast::SELF.into()) {
+                            *h = Head::Param(crate::ast::SELF.into());
                         }
                     }
                 });
@@ -1491,11 +1493,8 @@ impl<'a> Build<'a> {
             false => self.ident(),
         };
         self.eat(&Tok::LParen);
-        // `fn *(..) -> R` constrains the return type only. `..` is two `.` tokens.
-        let variadic = self.eat(&Tok::Dot);
-        if variadic {
-            self.at += 1;
-        }
+        // `fn *(..) -> R` constrains the return type only.
+        let variadic = self.eat(&Tok::DotDot);
         let mut params = Vec::new();
         self.list_to(&Tok::RParen, |b| {
             b.at += 1;
@@ -2058,7 +2057,7 @@ impl<'a> Build<'a> {
                     name: synthetic.clone(),
                     doc: None,
                     type_params: Vec::new(),
-                    base: std::mem::replace(&mut field.ty, Type::Named(synthetic)),
+                    base: std::mem::replace(&mut field.ty, Type::Named(synthetic.into())),
                     is_enum: false,
                     predicate: Some(pred),
                     members: Vec::new(),
@@ -2640,11 +2639,11 @@ impl<'a> Build<'a> {
                     args.push(self.type_arg());
                     self.eat(&Tok::Comma);
                 }
-                return Type::App(Head::Param(name), args);
+                return Type::App(Head::Param(name.into()), args);
             }
             return match self.aliases.get(&name) {
                 Some(bound) => bound.clone(),
-                None => Type::Param(name),
+                None => Type::Param(name.into()),
             };
         }
         if self.eat(&Tok::LBrace) {
@@ -2679,9 +2678,9 @@ impl<'a> Build<'a> {
                 args.push(self.type_arg());
                 self.eat(&Tok::Comma);
             }
-            return Type::App(Head::Decl(full), args);
+            return Type::App(Head::Decl(full.into()), args);
         }
-        Type::Named(full)
+        Type::Named(full.into())
     }
 
     /// The type a constructor or primitive word spells, the word consumed.
@@ -2723,7 +2722,7 @@ impl<'a> Build<'a> {
             "F64x2" => Type::F64X2,
             "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
-            "String" => Type::Str,
+            "String" => Type::string(),
             "Unit" => Type::Unit,
             "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
@@ -3475,6 +3474,28 @@ impl<'a> Build<'a> {
                 id: Id::NEW,
             };
         }
+        if self.at_word("all") || self.at_word("any") {
+            let any = self.at_word("any");
+            self.at += 1;
+            self.eat(&Tok::LParen);
+            let var = self.ident();
+            self.eat(&Tok::In);
+            let lo = Box::new(self.expr());
+            self.eat(&Tok::DotDot);
+            let hi = Box::new(self.expr());
+            self.eat(&Tok::Comma);
+            let body = Box::new(self.expr());
+            self.eat(&Tok::RParen);
+            return Expr::Bounded {
+                any,
+                var,
+                lo,
+                hi,
+                body,
+                line,
+                id: Id::NEW,
+            };
+        }
         let word = matches!(self.event(), Event::Word(_));
         match self.advance() {
             Tok::Int(v) => Expr::int(v),
@@ -3830,7 +3851,7 @@ impl<'a> Build<'a> {
             name: "fromJson".to_string(),
             args: vec![text],
             type_args: match t {
-                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone()))],
+                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone().into()))],
                 _ => Vec::new(),
             },
             line,
@@ -4706,7 +4727,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
             .iter()
             .find(|t| t.name == "User.name")
             .expect("synthetic decl");
-        assert_eq!(synth.base, Type::Str);
+        assert_eq!(synth.base, Type::string());
         assert!(synth.predicate.is_some());
         // and the field's type names it.
         let user = p.type_decls.iter().find(|t| t.name == "User").unwrap();
@@ -5520,7 +5541,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         assert!(matches!(
             &c.members[0].kind,
             ContractMemberKind::Value { ty, default: None }
-                if ty.array_of() == Some(&Type::Param("T".to_string()))
+                if ty.array_of() == Some(&Type::Param("T".into()))
         ));
         assert_eq!(c.members[0].type_params(), vec!["T".to_string()]);
         assert!(!c.members[0].optional());
@@ -5610,10 +5631,7 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(p.protocols[0].assoc, vec!["Output".to_string()]);
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
-        assert_eq!(
-            p.protocols[0].methods[0].ret,
-            Type::Param("Output".to_string())
-        );
+        assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);
         assert_eq!(p.impls[0].assoc, vec!["Output".to_string()]);
 

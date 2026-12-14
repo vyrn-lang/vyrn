@@ -741,8 +741,8 @@ fn nothing_in_the_corpus_writes_these() {
     );
 }
 
-/// Nothing in `std/`, `examples/`, `site/`, the CLI's fixtures or the docs
-/// writes these. Empty: the corpus writes every form.
+/// No root writes these. Empty: the corpus writes every form the parser
+/// builds, a bounded quantifier included (`examples/maxof.vyrn`).
 const ZERO_IN_THE_CORPUS: &[&str] = &[];
 
 /// Only a compiler test writes these. Empty: every form a test writes, a

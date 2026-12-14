@@ -1,0 +1,13 @@
+/// A proved module whose loop keeps the smaller element: the invariant's
+/// quantifier is the goal that fails.
+export fn maxOf(xs: Array<Int64> where value.length >= 1) -> Int64 where all(k in 0..xs.length, xs[k] <= value) && any(k in 0..xs.length, xs[k] == value) {
+    let mut m = xs[0]
+    let mut i = 1
+    while i < xs.length where 1 <= i && i <= xs.length && all(k in 0..i, xs[k] <= m) && any(k in 0..i, xs[k] == m) && decreases(xs.length - i) {
+        if m > xs[i] {
+            m = xs[i]
+        }
+        i = i + 1
+    }
+    return m
+}

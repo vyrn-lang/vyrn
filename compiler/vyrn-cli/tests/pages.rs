@@ -417,9 +417,9 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
         "encoded|/t/a%2520b|200|[a%20b]",
         // An already-legal value is untouched, so no existing href moves.
         "plain|/t/ab|200|[ab]",
-        // A segment that is not valid percent-encoded text is a 404: user code
-        // never sees wire bytes, and nothing aborts.
-        "nul|404",
+        // A NUL is text. A segment that is not valid percent-encoded text is a
+        // 404: user code never sees wire bytes, and nothing aborts.
+        "nul|200",
         "badhex|404",
         "truncated|404",
     ] {

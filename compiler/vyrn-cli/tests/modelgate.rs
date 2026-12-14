@@ -76,6 +76,7 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
         return;
     };
     let scalar = |ty: &Type| matches!(ty, Type::Int | Type::Bool);
+    let types = vyrn_frontend::types::decl_map(&program);
     let toy: Vec<usize> = (0..program.functions.len())
         .filter(|&i| {
             let f = &program.functions[i];
@@ -92,7 +93,9 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
             let Some(body) = world.body_of(&f.name).filter(|_| fits) else {
                 return false;
             };
-            match logic.scoped(|lg| model::stmt(lg, body).map(drop)) {
+            let built = model::Slots::of(body, &types)
+                .and_then(|slots| logic.scoped(|lg| model::stmt(lg, body, &slots).map(drop)));
+            match built {
                 Ok(()) => true,
                 Err(why) => {
                     *t.unfit.entry(why).or_default() += 1;
@@ -139,7 +142,8 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
                 .zip(args.iter().copied())
                 .collect();
             let model = logic.scoped(|lg| {
-                let p = model::stmt(lg, body).expect("the model was built once");
+                let at = model::Slots::of(body, &types).expect("the model was built once");
+                let p = model::stmt(lg, body, &at).expect("the model was built once");
                 lg.exec(p, &slots, FUEL)
             });
             let model = match model {
@@ -335,6 +339,7 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
         atoms,
         opaque: Vec::new(),
         products: Vec::new(),
+        bounded: Vec::new(),
         says: "0 <= i && s == 2 * i && i <= n && n <= 999".into(),
         measure: None,
         line: 0,
@@ -360,15 +365,21 @@ fn certificate(hs: &[model::Poly], g: &model::Poly) -> Option<Vec<(i128, usize)>
     })
 }
 
+/// The slots of a body that names no record.
+fn scalar_slots(body: &vyrn_frontend::core::Body) -> model::Slots {
+    model::Slots::of(body, &model::Types::new()).expect("a body of scalars")
+}
+
 /// The pre- and postcondition of `countUp` over `body`'s slots, the result
 /// in slot `r`: `0 <= n <= 999` and `r == 2 * n`.
 fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, ExprId, ExprId) {
-    let r = body.names.len();
+    let slots = scalar_slots(body);
+    let r = slots.r;
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
     let pre: Vec<model::Poly> = (body.assumes.iter().chain(promised))
-        .flat_map(|a| model::atom_polys(a).expect("a toy clause"))
+        .flat_map(|a| model::atom_polys(a, &slots).expect("a toy clause"))
         .collect();
     let n = slot(body, "n").index();
     let lin = |c: i128, ks: &[(usize, i128)]| {
@@ -379,7 +390,7 @@ fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, Ex
     let post = [lin(0, &[(r, 1), (n, -2)]), lin(0, &[(r, -1), (n, 2)])];
     let pre = lg.polys(&pre);
     let post = lg.polys(&post);
-    let post = lg.app("Vyrn.F.all", 0, &[post]);
+    let post = lg.app("Vyrn.F.conj", 0, &[post]);
     (r, pre, post)
 }
 
@@ -389,7 +400,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
         let mut lg = std_logic();
         let body = with_invariant(count_up(2));
         lg.scoped(|lg| {
-            let p = model::stmt(lg, &body).expect("countUp is in the toy fragment");
+            let p = model::stmt(lg, &body, &scalar_slots(&body))
+                .expect("countUp is in the toy fragment");
             let (r, pre, post) = count_up_spec(lg, &body);
             let ff = lg.k("Vyrn.F.ff", 0);
             let q = lg.app("Vyrn.Post.mk", 0, &[ff, ff, ff, post]);
@@ -397,7 +409,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             let wp = lg.app("Vyrn.wp", 0, &[rn, p, q]);
             let (_, args) = lg.ctor(wp).expect("wp evaluates");
             let (_, qo) = lg.ctor(args[1]).expect("wp gives a pair");
-            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imps", 0, &[pre, qo[2]]));
+            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
+            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imp", 0, &[pre, qo[2]]));
             let fs = lg.app("List.cons", 1, &[fty, imps, qo[3]]);
             let goals = lg.app("Vyrn.goalsAll", 0, &[fs]);
             let (some, args) = lg.ctor(goals).expect("the goals evaluate");
@@ -410,17 +423,21 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             for goal in &goals {
                 let (_, hg) = lg.ctor(*goal).expect("a goal is a pair");
                 let hs = lg.list_value(hg[2]).expect("a list of premises");
-                let hs: Vec<model::Poly> = (hs.into_iter())
-                    .map(|h| lg.poly_value(h).expect("a premise"))
-                    .collect();
-                let g = lg.poly_value(hg[3]).expect("a goal");
+                let mut atom = |f| {
+                    let (head, l) = lg.ctor(f).expect("a formula");
+                    assert_eq!(head, "Vyrn.F.atom", "countUp's goals are comparisons");
+                    lg.poly_value(l[0]).expect("a comparison")
+                };
+                let hs: Vec<model::Poly> = hs.into_iter().map(&mut atom).collect();
+                let g = atom(hg[3]);
                 let found = certificate(&hs, &g)
                     .unwrap_or_else(|| panic!("no certificate for {g:?} from {hs:?}"));
                 let uses: Vec<(i128, Vec<usize>)> =
                     found.iter().map(|(k, j)| (*k, vec![*j])).collect();
-                certs.push(lg.pcert(&uses));
+                let c = lg.pcert(&uses);
+                certs.push(lg.app("Vyrn.Pf.arith", 0, &[c]));
             }
-            let cert = lg.k("Vyrn.PCert", 0);
+            let cert = lg.k("Vyrn.Pf", 0);
             let certs = lg.list(cert, &certs);
             let yes = lg.refl_true();
             let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre, post, certs, yes]);
@@ -435,7 +452,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
 
         let body = count_up(3);
         lg.scoped(|lg| {
-            let p = model::stmt(lg, &body).expect("the wrong body is in the toy fragment");
+            let p = model::stmt(lg, &body, &scalar_slots(&body))
+                .expect("the wrong body is in the toy fragment");
             let (r, pre, post) = count_up_spec(lg, &body);
             let n = slot(&body, "n").index();
             assert_eq!(
@@ -471,6 +489,7 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
                 0,
                 &[rn, p, pre, post, s, f, t, hrun, yes],
             );
+            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
             let triple = lg.triple(r, p, pre, post);
             let not = lg.app("Not", 0, &[triple]);
             lg.check(not, refute)

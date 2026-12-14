@@ -230,7 +230,7 @@ pub fn name_unions(program: &mut Program) {
                 if types.get(&n).is_none() && !made.iter().any(|d| d.name == n) {
                     made.push(number(union_decl(n.clone(), ms, &types)));
                 }
-                Type::Named(n)
+                Type::Named(n.into())
             }
             Type::Union(mut ms) => ms.remove(0),
             base => base,
@@ -248,7 +248,7 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
         if let Ok(u @ Type::Union(_)) = crate::types::canonical_union(ms, types) {
             let n = u.to_string();
             if types.decl(&n).is_some() {
-                *t = Type::Named(n);
+                *t = Type::Named(n.into());
             }
         }
     });
@@ -319,12 +319,12 @@ fn assoc_params(program: &mut Program) {
             Some(Kind::of_type(&declared?.1)).filter(|k| k.int_type().is_some())
         };
         let added: std::cell::RefCell<Vec<TypeParam>> = Default::default();
-        let add = |n: &String| {
+        let add = |n: &str| {
             let Some(k) = kind(n) else { return false };
             let mut added = added.borrow_mut();
             if !added.iter().any(|tp| tp.name == *n) {
                 let tp = TypeParam {
-                    name: n.clone(),
+                    name: n.to_string(),
                     kind: k,
                     default: None,
                     refined: None,
@@ -426,7 +426,7 @@ fn bounded(
 fn const_args(args: &mut [Arg], named: &HashSet<String>) {
     for a in args {
         if let Arg::Type(Type::Param(n)) = a {
-            if named.contains(n) {
+            if named.contains(n.as_str()) {
                 *a = Arg::Const(Norm::param(n.clone()));
             }
         }
@@ -594,7 +594,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
         let Type::App(Head::Decl(name), args) = &*t else {
             return;
         };
-        if let Some(d) = kinds.decls.get(name).filter(|d| valued(d)) {
+        if let Some(d) = kinds.decls.get(name.as_str()).filter(|d| valued(d)) {
             let base = erased_base(d, args, &HashMap::new());
             let name = crate::rules::DeclName(&d.name);
             refused.push((line, rule!(ValueTypePlace, name, ty = &*t)));
@@ -646,7 +646,7 @@ fn erase_site(
     let Type::App(Head::Decl(name), args) = &*ty else {
         return false;
     };
-    let Some(d) = kinds.decls.get(name).filter(|d| valued(d)) else {
+    let Some(d) = kinds.decls.get(name.as_str()).filter(|d| valued(d)) else {
         return false;
     };
     let (base, rule) = match value_site(d, args, line, roots, kinds) {
@@ -826,7 +826,7 @@ fn value_site(
     kinds: &Kinds,
 ) -> Result<(Type, Option<Expr>), Rule> {
     let decls = &kinds.decls;
-    let ty = Type::App(Head::Decl(d.name.clone()), args.to_vec());
+    let ty = Type::App(Head::Decl(d.name.clone().into()), args.to_vec());
     let name = crate::rules::DeclName(&d.name);
     if args.len() != d.type_params.len() {
         let (want, got) = (d.type_params.len(), args.len());
@@ -976,7 +976,7 @@ fn named_consts(program: &mut Program) {
                     *a = Arg::Const(Norm::lit(lets[n.as_str()]));
                 }
                 Arg::Type(Type::Named(n)) if variants.contains_key(n.as_str()) => {
-                    *a = Arg::Variant(variants[n.as_str()].clone(), n.clone());
+                    *a = Arg::Variant(variants[n.as_str()].clone(), n.to_string());
                 }
                 Arg::Const(n) => *n = n.substitute(&|p| bind(own, p)),
                 _ => {}
