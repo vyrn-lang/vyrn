@@ -1,7 +1,7 @@
 //! The effect lattice as data.
 //!
 //! [`atoms`] is the table's second column and [`Effect::gen`] its last;
-//! `tests/effects.rs` holds both equal to the table it reads. The judgment that joins a body's atoms with its callees' sets is
+//! `tests/all/effects.rs` holds both equal to the table it reads. The judgment that joins a body's atoms with its callees' sets is
 //! `vyrn_lower::effects`, which walks the named core. The table lives here for
 //! two readers that cannot see `vyrn-lower`: the generation fence
 //! (`checker::check_comptime_purity`, over the AST, for a `gen fn` no lowering

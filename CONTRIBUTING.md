@@ -16,9 +16,9 @@ Vyrn is an alpha. The language changes without a deprecation period, so a pull r
 
 | You change | Its test goes in |
 |---|---|
-| What a program prints | `examples/<name>.vyrn`, with its `.stdout`, `.stderr` and `.exit` in `examples/expected/`. Record them with `VYRN_FIXTURES=write cargo test --release -p vyrn-cli --test fixtures -- --ignored`, then read every line it wrote. |
-| What the compiler refuses | `compiler/vyrn-cli/tests/refusals/<name>.vyrn` and a row in `compiler/vyrn-cli/tests/refusals.rs`. A refusal keeps its sentence and its line. |
-| A leak or a double free | `compiler/vyrn-cli/tests/memory.rs`; the program must run clean under `VYRN_LEAK_CHECK=1`. |
+| What a program prints | `examples/<name>.vyrn`, with its `.stdout`, `.stderr` and `.exit` in `examples/expected/`. Record them with `VYRN_FIXTURES=write cargo test --release -p vyrn-cli --test all -- --ignored fixtures::`, then read every line it wrote. |
+| What the compiler refuses | `compiler/vyrn-cli/tests/refusals/<name>.vyrn` and a row in `compiler/vyrn-cli/tests/all/refusals.rs`. A refusal keeps its sentence and its line. |
+| A leak or a double free | `compiler/vyrn-cli/tests/all/memory.rs`; the program must run clean under `VYRN_LEAK_CHECK=1`. |
 | A std module | `test` blocks in the module itself. |
 | The language server | `compiler/vyrn-lsp/tests/`. |
 

@@ -4727,7 +4727,7 @@ fn main() -> Int64 {
 
     /// `MEM_SRC`'s memory answers, as the core states them. This crate installs
     /// no placer, so the tests here check only the adapter: given these answers,
-    /// what the editor shows. `vyrn-lsp`'s suite and `tests/memory.rs` check
+    /// what the editor shows. `vyrn-lsp`'s suite and `tests/all/memory.rs` check
     /// the answers end to end.
     fn mem_notes() -> Vec<MemoryNote> {
         vec![

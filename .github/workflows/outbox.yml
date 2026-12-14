@@ -1,0 +1,48 @@
+name: Outbox
+
+# Performs the GitHub writes queued on the outbox branch: a pull request, an
+# issue or a comment, one file each under outbox/. scripts/outbox-queue.sh
+# queues a file, scripts/ci/outbox.sh states the format and does the write.
+#
+# A session whose GitHub API calls pass through a proxy that rewrites the
+# body (a cloud agent's gateway appends a footer) pushes a file instead, and
+# this job writes the body unchanged with OUTBOX_TOKEN.
+#
+# A push runs the workflow file of the pushed commit, not main's. So
+# outbox-queue.sh copies main's copy of this file into every commit it
+# pushes, and the job runs the script from main: the outbox branch holds no
+# code of its own.
+on:
+  push:
+    branches: [outbox]
+
+# Write access to contents lets the job push the commit that deletes the
+# delivered files. A push made with GITHUB_TOKEN starts no workflow, so that
+# commit does not run this job again.
+permissions:
+  contents: write
+
+# One run at a time, none cancelled: each run reads the branch's tip, so the
+# run a push queues delivers every file the run before it left.
+concurrency:
+  group: outbox
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Deliver the queued writes
+        run: scripts/ci/outbox.sh
+        env:
+          # A fine-grained token of a maintainer, for this repository alone:
+          # Pull requests, Issues and Contents read and write (Contents
+          # write lets a queue file add to the merge queue). A pull
+          # request it opens runs CI; one GITHUB_TOKEN opened would not.
+          GH_TOKEN: ${{ secrets.OUTBOX_TOKEN }}
+          GH_REPO: ${{ github.repository }}

@@ -2,7 +2,7 @@
 #
 # WHY THIS FILE EXISTS. Every `uses:` in `.github/workflows/` is pinned to a
 # 40-character commit rather than a tag, because a tag moves and third-party
-# code in CI runs with the repository's token. `compiler/vyrn-cli/tests/action_pins.rs`
+# code in CI runs with the repository's token. `compiler/vyrn-cli/tests/all/action_pins.rs`
 # enforces that. The cost of pinning is that nothing tells you when a pinned
 # action has a security fix, and until now nothing did: the 23 pins were
 # hand-maintained, which in practice means never maintained.

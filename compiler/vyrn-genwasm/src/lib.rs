@@ -1010,7 +1010,7 @@ fn mangle(ty: &Type) -> Option<String> {
 }
 
 /// Compiles the wrapper program with the direct backend, which needs no C
-/// toolchain. `vyrn-cli/tests/genwasm.rs` runs every generator example under
+/// toolchain. `vyrn-cli/tests/all/genwasm.rs` runs every generator example under
 /// both engines and fails on a byte of difference; a program the backend
 /// cannot compile declines.
 #[cfg(feature = "host")]

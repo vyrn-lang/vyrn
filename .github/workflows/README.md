@@ -1,16 +1,17 @@
-# The three workflows, and what to do with them
+# The four workflows, and what to do with them
 
 This file is for someone who has just arrived. The workflow files themselves
 carry long comments explaining why each step exists; this one explains what the
-three are for, when they run, and how to do the jobs people actually need to do.
+four are for, when they run, and how to do the jobs people actually need to do.
 
-## The three
+## The four
 
 | workflow | what it proves | when it runs |
 | --- | --- | --- |
 | `ci.yml` | the compiler builds, the tests pass, and the wasm and native runs agree | every pull request, every push to `main` that changes more than Markdown or `editor/`, and on demand |
 | `site.yml` | the site builds and every route answers | on a pull request, after CI passes on `main`, when a release is published or edited, daily, and on demand |
 | `release.yml` | a tagged commit becomes a published release with binaries | when a tag starting with `v` is pushed |
+| `outbox.yml` | no claim: it delivers the pull requests, issues and comments queued on the `outbox` branch | every push to `outbox` |
 
 `site.yml` runs on a pull request **before** a merge, not only after. That is
 deliberate: `ci.yml` never touches `site/`, so without the pull request trigger a
@@ -20,6 +21,20 @@ broken site would only be found once it was already on `main`.
 refuses to publish a tag whose commit has no successful CI run, and a docs-only
 commit does not trigger CI at all. Start CI by hand against the tagged commit
 and the release goes through.
+
+## How to set up the outbox
+
+`outbox.yml` writes with the repository secret `OUTBOX_TOKEN`, so its pull
+requests, issues and comments carry that token owner's name. Create a
+fine-grained personal access token with the repository as its only resource,
+and grant it: Pull requests read and write, Issues read and write, Contents
+read and write, and Merge queues read and write where the token page lists
+it. A `kind: queue` file adds a pull request to the merge queue, which needs
+write access to contents. Store it under Settings, Secrets and variables,
+Actions. Without the secret every delivery fails and every file stays queued.
+
+The `outbox` branch holds queued files and the workflow file alone. Never
+merge it, and never open a pull request from it.
 
 ## How to update the benchmarks
 

@@ -8782,7 +8782,7 @@ fn called_by_name(name: &str) -> bool {
 /// desugars call by name ([`called_by_name`]), and `std/runtime`, in a load
 /// that emits, what [`RUNTIME_CALLS`] names.
 /// Std checks each of its bodies as the root of its own load
-/// (`tests/std_suite.rs`, the corpus), and a body no root reaches adds no
+/// (`tests/all/std_suite.rs`, the corpus), and a body no root reaches adds no
 /// verdict to another program's.
 fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> HashSet<String> {
     let Some(std_root) = &opts.std_root else {
