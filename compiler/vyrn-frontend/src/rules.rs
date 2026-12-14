@@ -1113,6 +1113,10 @@ rules! {
         "a `forall` stands only as a frame conjunct of a result clause: \
         `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a \
         parameter and `s` a `modify` parameter";
+    BoundedForm {}
+        "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
+        conjunct of a loop invariant or a result clause, and `P` is a conjunction \
+        of comparisons of `Int64` sums";
     FrameOfBody { name }
         "the `forall` frame of `{name}` needs an `intrinsic` declaration: \
         the prover cannot show a body keeps it, and it is no run-time check";

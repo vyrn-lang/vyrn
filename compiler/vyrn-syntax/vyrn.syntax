@@ -42,6 +42,8 @@ token LtEq '<='
 token GtEq '>='
 token AndAnd '&&'
 token OrOr '||'
+// `a..b` is the range of a bounded quantifier.
+token DotDot '..'
 // Maximal munch, so two postfix `?` are written `(x?)?`.
 token QuestionQuestion '??'
 token Shl '<<'
@@ -278,8 +280,8 @@ Contract = &ContractHead 'contract' cname:CName '{' (Alone / many CItem until ('
 CName = Ident
 CItem = doc* (&'}' / CLet / CFn / ^ContractMemberExpected(name=cname, found=found))
 CLet = 'let' m:Ident (':' / ^ContractMemberNeedsType(name=m)) Type ('=' Expr)? ';'?
-CFn = 'fn' ( '*' '(' (Alone / &('.' '.') '.' '.' / list CParam sep ',' until ')') ')' ('->' Type)? (&'=' ^ContractOpenRuleDefault)? ';'?
-           / m:Ident '(' (Alone / &('.' '.') ^ContractMemberParams(name=m) / list CParam sep ',' until ')') ')' ('->' Type)? ('=' Expr)? ';'? )
+CFn = 'fn' ( '*' '(' (Alone / '..' / list CParam sep ',' until ')') ')' ('->' Type)? (&'=' ^ContractOpenRuleDefault)? ';'?
+           / m:Ident '(' (Alone / &'..' ^ContractMemberParams(name=m) / list CParam sep ',' until ')') ')' ('->' Type)? ('=' Expr)? ';'? )
 CParam = Ident ':' Type
 
 // The host sets `methods` as a method that is no projection closes.
@@ -409,6 +411,7 @@ Primary = &(ident '->') Lambda
                                / &(ident plainStr) t:ident ^TemplateNoHole(name=t)@t
                                / Tagged )
         / &('forall' ident ':') Forall
+        / &(('all' / 'any') '(' ident 'in') Bounded
         / IdentExpr
         / number / byte / string / 'true' / 'false'
         / ArrayLit / Match / IfExpr
@@ -422,6 +425,8 @@ Primary = &(ident '->') Lambda
         fail ^UnexpectedToken(found=found)!
 // `forall j: K, P` binds `j` over `K` to the end of the clause.
 Forall = 'forall' Ident ':' Type ',' Expr
+// `all(k in a..b, P)` and `any(k in a..b, P)` bind `k` over `a <= k < b`.
+Bounded = ('all' / 'any') '(' Ident 'in' Expr '..' Expr ',' Expr ')'
 NsStruct = VarHead '.' ident StructBody
 VarHead = ident / 'self' / '(' VarHead ')'
 Tagged = ident tagged

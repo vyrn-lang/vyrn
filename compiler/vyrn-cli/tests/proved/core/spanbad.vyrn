@@ -1,0 +1,9 @@
+/// A proved module whose width counts one past the run: the sampled call
+/// that breaks the result clause passes a record, field by field.
+export type Span = { lo: Int64, hi: Int64 }
+
+export fn width(s: Span where 0 <= value.lo && value.lo <= value.hi && value.hi <= 1000) -> Int64 where value == s.hi - s.lo {
+    let mut w = Span { lo: s.lo, hi: s.hi }
+    w.hi = w.hi + 1
+    return w.hi - w.lo
+}

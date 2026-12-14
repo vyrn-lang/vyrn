@@ -1438,6 +1438,12 @@ fn seeded<'a>(
                     &func,
                 )
                 .unwrap_or(None);
+                b.body.post = vyrn_frontend::core::check::Ensures::bounded(
+                    f,
+                    b.proto.types(),
+                    &program.orders,
+                );
+                b.body.bounded = !b.body.post.is_empty();
             }
             b.olds(&mut out);
             // The placer serves every given body its stored row.
@@ -1819,6 +1825,8 @@ impl<'a> Builder<'a> {
                 released: None,
                 ensures: None,
                 olds: Vec::new(),
+                post: Vec::new(),
+                bounded: false,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -2766,7 +2774,7 @@ impl<'a> Builder<'a> {
 
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+    fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
         let names = self.clause_names(e);
         let typed: Vec<(String, Type)> = (names.iter())
             .map(|(s, n)| (s.clone(), self.body.names[n.index()].ty.clone()))
@@ -2787,7 +2795,9 @@ impl<'a> Builder<'a> {
         )
         .ok()?;
         let at = |j: usize| names.get(j).map(|(_, n)| Val::Name(*n));
-        inv.with(&at).map(Box::new)
+        let inv = inv.with(&at).map(Box::new)?;
+        self.body.bounded |= !inv.bounded.is_empty();
+        Some(inv)
     }
 
     fn lookup(&self, name: &str) -> Option<Name> {
@@ -6383,6 +6393,8 @@ impl<'a> Builder<'a> {
                 released: None,
                 ensures: None,
                 olds: Vec::new(),
+                post: Vec::new(),
+                bounded: false,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -7030,8 +7042,8 @@ impl<'a> Builder<'a> {
                 self.call(name, &[], *line, Some(ty), None, out)
             }
             Expr::Var { .. } | Expr::Consume { .. } => Ok(Rhs::Val(self.val(e, out)?)),
-            Expr::Forall { line, .. } => {
-                gap("a `forall`, which the checker refuses in a body", *line)
+            Expr::Forall { line, .. } | Expr::Bounded { line, .. } => {
+                gap("a quantifier, which the checker refuses in a body", *line)
             }
             Expr::Unary { op, expr, .. } => Ok(Rhs::Prim(
                 Op::Un(*op),
@@ -9435,12 +9447,15 @@ fn typed(
     let ruled = |t: &Type| matches!(t, Type::Named(n) if types.get(n).is_some_and(|d| d.proved));
     let clause = proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
+    // A quantifier is no run-time check, so a body that states one is
+    // proved by `vcgen` as a body with a `proof` block is.
+    let written = top.id.and_then(|g| program.functions.get(g.index()));
+    let cased = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded));
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
         let name = top.spelled(&top.name);
-        let args: Vec<String> = r.args.iter().map(|(_, v)| v.to_string()).collect();
-        let call = format!("{name}({})", args.join(", "));
+        let call = format!("{name}({})", r.args.join(", "));
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
             .and_then(|f| f.ret_clause.as_ref())
@@ -9507,32 +9522,36 @@ fn typed(
                 }
             }
         }
-        // A measure's row where a turn ends states `m >= 0`, not that `m`
-        // fell, so only the walk proves it.
-        let fell = |r: &Raises| matches!(r, Raises::Measure { start: false, .. });
-        if unshown.iter().any(|u| !fell(&u.1)) && crate::vcgen::closes(&body) {
-            unshown.retain(|u| fell(&u.1));
+        // The model keeps a loop's measure where a turn starts, so a proof
+        // shows it falls. A body with a `proof` block is proved by its
+        // cases below, so the default tactics run on it only where they fail.
+        if !unshown.is_empty() && cased.is_none() && crate::vcgen::closes(&body, types) {
+            unshown.clear();
         }
         // A kept result check of a proved module that a sampled call
         // breaks is refused with the call.
         let kept = |u: &(Diagnostic, Raises)| u.1 == Raises::Result;
         if proved && unshown.iter().any(kept) {
-            if let Some(r) = crate::vcgen::refute(&body) {
+            if let Some(r) = crate::vcgen::refute(&body, types) {
                 unshown.retain(|u| !kept(u));
                 unshown.push((falsified(r), Raises::Result));
             }
         }
     }
-    let written = top.id.and_then(|g| program.functions.get(g.index()));
-    if let Some(f) = written.filter(|f| as_written && !f.proof.is_empty()) {
+    if let Some(f) = cased {
         let body = stated(program, own, top);
-        match crate::vcgen::cases(&body, &f.proof) {
-            Ok(()) => unshown.retain(|u| matches!(u.1, Raises::Measure { start: false, .. })),
+        match crate::vcgen::cases(&body, types, &f.proof) {
+            Ok(()) => unshown.clear(),
             // A proved module's proof that a sampled call breaks is refused
             // with the call; a result clause that multiplies values keeps no
             // check, so only this walk reaches it.
             Err(why) => {
-                let d = match proved.then(|| crate::vcgen::refute(&body)).flatten() {
+                // The refusal is the proof's: a walk refusal the default
+                // tactics prove does not join it.
+                if !unshown.is_empty() && crate::vcgen::closes(&body, types) {
+                    unshown.clear();
+                }
+                let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
                     Some(r) => falsified(r),
                     None => {
                         let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);

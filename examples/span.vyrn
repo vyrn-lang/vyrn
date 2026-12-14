@@ -1,0 +1,25 @@
+import { print } from "std/io"
+
+/// A half-open run of indices, `lo` up to but not including `hi`.
+type Span = { lo: Int64, hi: Int64 }
+
+/// The first index of `s` whose element of `xs` is above `key`, or `s.hi`
+/// where none is. The model keeps each field of a record in a slot of its
+/// own, so the index the loop reads through `at.lo` is proved in range.
+fn firstAbove(xs: Array<Int64>, s: Span where 0 <= value.lo && value.lo <= value.hi && value.hi <= xs.length, key: Int64) -> Int64 where s.lo <= value && value <= s.hi && all(k in s.lo..value, xs[k] <= key) {
+    let mut at = Span { lo: s.lo, hi: s.hi }
+    while at.lo < at.hi where s.lo <= at.lo && at.lo <= s.hi && at.hi == s.hi && all(k in s.lo..at.lo, xs[k] <= key) {
+        if xs[at.lo] > key {
+            return at.lo
+        }
+        at.lo = at.lo + 1
+    }
+    return at.lo
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 9, 4, 12]
+    print(firstAbove(xs, Span { lo: 0, hi: 4 }, 5).toString())
+    print(firstAbove(xs, Span { lo: 2, hi: 3 }, 5).toString())
+    return 0
+}
