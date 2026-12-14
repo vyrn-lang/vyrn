@@ -337,6 +337,7 @@ compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce48
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	9b61c25026178c52	20	20	00f2e0260c5e82ef
 compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn	0	cbf29ce484222325	20	19	d2cfd41390794dc9
 compiler/vyrn-cli/tests/check/a_type_may_follow_a_projection_in_an_impl.vyrn	0	cbf29ce484222325	20	20	14f43931a02a19d0
+compiler/vyrn-cli/tests/check/a_type_parameter_calls_its_bounds_members.vyrn	0	cbf29ce484222325	20	14	bfab91dc2f2b910f
 compiler/vyrn-cli/tests/check/a_type_parameter_takes_no_type_arguments.vyrn	1	9388477c56da98fc	20	20	2f1c8731f9375f13
 compiler/vyrn-cli/tests/check/a_type_whose_impl_lacks_the_function_is_refused.vyrn	0	cbf29ce484222325	20	17	0d53c4de879fc6ca
 compiler/vyrn-cli/tests/check/a_type_without_parameters_takes_no_constant.vyrn	0	cbf29ce484222325	20	17	119f0bc0eb4b94af
@@ -1115,6 +1116,8 @@ compiler/vyrn-cli/tests/refusals/r34_read_parameter_into_a_builtin_consume_slot.
 compiler/vyrn-cli/tests/refusals/r35_write_into_a_second_name_for_a_read_parameter.vyrn	0	cbf29ce484222325	20	16	eece81f0c366acb6
 compiler/vyrn-cli/tests/refusals/r366_a_some_the_result_clause_cannot_show.vyrn	0	cbf29ce484222325	20	19	f264f6bd8ff9e9c8
 compiler/vyrn-cli/tests/refusals/r367_a_construction_of_a_protocol_kind_value_type.vyrn	0	cbf29ce484222325	20	17	85fa8191ad5d89de
+compiler/vyrn-cli/tests/refusals/r368_a_static_call_on_an_unbound_type_parameter.vyrn	0	cbf29ce484222325	20	18	5470a3d2263d153d
+compiler/vyrn-cli/tests/refusals/r369_a_string_literal_into_a_type_parameter_with_no_from_string.vyrn	0	cbf29ce484222325	20	19	aad72bb8beb7a5a2
 compiler/vyrn-cli/tests/refusals/r36_modify_a_second_name_for_a_read_parameter.vyrn	0	cbf29ce484222325	20	15	00d8c3cb44cbf15e
 compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	0	cbf29ce484222325	20	18	6252bcec2e1d0f75
 compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	17	a7632a45fa0e4298

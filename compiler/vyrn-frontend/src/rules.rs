@@ -1309,6 +1309,9 @@ rules! {
         "`impl {ty} {{ .. }}` is refused here: a type's own functions live in the module that declares it, `{module}`";
     OwnedNamesField { ty, name }
         "`{ty}.{name}` is refused: `{ty}` has a field `{name}`, and `.{name}` on a `{ty}` names one or the other";
+    StaticUnbound { tp, name }
+        "`{tp}.{name}(..)` calls a static member of `{tp}`'s bound, and `{tp}` has no bound: \
+        bound it by a protocol that declares `{name}`";
     TypeLacksFunction { ty, name, module }
         "`{ty}` has no function `{name}`: no `impl {ty}` in `{module}` declares one";
     NamespacedVariant { head, enum_name, variant }

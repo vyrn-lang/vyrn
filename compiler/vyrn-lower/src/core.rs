@@ -1603,9 +1603,9 @@ struct Builder<'a> {
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Bound>,
-    /// The instance's constructor parameters, by name, each with the
-    /// constructor it is: `F.wrap(x)` calls that constructor's impl member.
-    ctors: HashMap<String, vyrn_frontend::types::Ctor>,
+    /// The instance's type and constructor parameters, by name, each with
+    /// the type or constructor it is: `T.unit()` calls that type's impl member.
+    statics: HashMap<String, Bound>,
     body: Body,
     frame: Frame,
     temps: u32,
@@ -1791,12 +1791,10 @@ impl<'a> Builder<'a> {
                 .collect(),
             _ => HashMap::new(),
         };
-        let ctors = match source {
+        let statics = match source {
             Source::Instance(inst) => (inst.subst.iter())
-                .filter_map(|(p, a)| match a {
-                    Bound::Ctor(c) => Some((p.clone(), c.clone())),
-                    _ => None,
-                })
+                .filter(|(_, a)| matches!(a, Bound::Type(_) | Bound::Ctor(_)))
+                .map(|(p, a)| (p.clone(), a.clone()))
                 .collect(),
             _ => HashMap::new(),
         };
@@ -1812,7 +1810,7 @@ impl<'a> Builder<'a> {
             solved: &all.solved,
             placed,
             consts,
-            ctors,
+            statics,
             body: Body {
                 id,
                 name,
@@ -7996,7 +7994,7 @@ impl<'a> Builder<'a> {
                 });
             }
         }
-        // `F.wrap(x)` calls the impl member in an instance, and the bound's
+        // `T.unit()` calls the impl member in an instance, and the bound's
         // member in the generic body.
         let stat = match dest {
             Some(Expr::Call {
@@ -8478,7 +8476,7 @@ impl<'a> Builder<'a> {
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
     fn static_member(&self, f: &str, name: &str) -> Option<String> {
-        self.program.impls.static_member(self.ctors.get(f)?, name)
+        self.program.impls.static_member(self.statics.get(f)?, name)
     }
 
     /// Whether the program declares `f` as a non-generic function.

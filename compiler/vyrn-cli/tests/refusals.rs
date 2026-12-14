@@ -1174,6 +1174,19 @@ fn census() -> Vec<Row> {
              it has no constructor: a `let` of the type checks a value",
             Kernel::Elsewhere,
         ),
+        row(
+            "r368_a_static_call_on_an_unbound_type_parameter.vyrn",
+            "a static call on a type parameter needs a bound that declares the member",
+            "`T.unit(..)` calls a static member of `T`'s bound, and `T` has no bound: bound it \
+             by a protocol that declares `unit`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r369_a_string_literal_into_a_type_parameter_with_no_from_string.vyrn",
+            "a string literal is a type parameter only under a `FromString` bound",
+            "`y` declared T but initializer is String",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -3673,6 +3686,18 @@ fn a_std_fromstring_impl_reached_by_a_literal_runs() {
         std_module_run("std-fromstring-reach", "tag", lib, root),
         (3, String::new())
     );
+}
+
+/// A type parameter calls a static member of its bound, and a string literal
+/// expected as one calls its `FromString` member: each instance runs its own
+/// impl member.
+#[test]
+fn a_type_parameter_calls_its_bounds_members() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_type_parameter_calls_its_bounds_members.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), err.as_ref()), (Some(14), ""));
 }
 
 /// `vyrn run root` over a std copy that holds `module` as `lib`: its exit code

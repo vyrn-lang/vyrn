@@ -1,0 +1,40 @@
+protocol Shape {
+    fn area(self) -> Int64
+    fn unit() -> Self
+}
+
+type Sq = { side: Int64 }
+
+impl Shape for Sq {
+    fn area(self) -> Int64 {
+        return self.side * self.side
+    }
+    fn unit() -> Sq {
+        return Sq { side: 3 }
+    }
+}
+
+type Name = { text: String }
+
+impl FromString for Name {
+    fn fromString(s: consume String) -> Name {
+        return Name { text: s + "!" }
+    }
+}
+
+// `T.unit()` calls each instance's impl member, as `x.area()` does.
+fn grown<T: Shape>(x: T) -> Int64 {
+    let u = T.unit()
+    return u.area() + x.area()
+}
+
+// A string literal expected as `T` calls `T.fromString`.
+fn named<T: FromString>(x: consume T) -> T {
+    let y: T = "lit"
+    return y
+}
+
+fn main() -> Int64 {
+    let n = named(Name { text: "a" })
+    return grown(Sq { side: 1 }) + n.text.byteLength
+}

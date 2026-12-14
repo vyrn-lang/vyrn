@@ -833,11 +833,11 @@ struct Build<'a> {
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
-    /// The const and constructor parameters in scope, each with whether it
-    /// is a constructor. A type argument reads a const one as a constant
-    /// ([`Build::type_arg`]); `F.wrap(x)` calls a constructor one's static
-    /// member. A declaration pushes its binder's and truncates them as it
-    /// closes.
+    /// The const, type and constructor parameters in scope, each with whether
+    /// it names a type. A type argument reads a const one as a constant
+    /// ([`Build::type_arg`]); `T.unit()` and `F.wrap(x)` call the static
+    /// member of a type one's bound. A declaration pushes its binder's and
+    /// truncates them as it closes.
     consts: Vec<(String, bool)>,
 }
 
@@ -2241,15 +2241,22 @@ impl<'a> Build<'a> {
         (type_params, type_bounds)
     }
 
-    /// Puts the const and constructor parameters of `type_params` in scope, and returns the
-    /// mark a declaration truncates [`Build::consts`] to as it closes.
+    /// Puts the const, type and constructor parameters of `type_params` in scope, and returns
+    /// the mark a declaration truncates [`Build::consts`] to as it closes.
     fn scope(&mut self, type_params: &[TypeParam]) -> usize {
+        use crate::ast::Kind;
         let mark = self.consts.len();
-        let ctor = |tp: &TypeParam| tp.kind == crate::ast::Kind::Ctor;
+        // A refined parameter's kind is `Type` until `ctor::refine_kinds` reads its
+        // refinement, and it is a constant.
+        let typed = |tp: &TypeParam| match tp.kind {
+            Kind::Ctor => true,
+            Kind::Type => tp.refined.is_none(),
+            _ => false,
+        };
         let consts = (type_params.iter())
-            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || ctor(tp));
+            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || typed(tp));
         self.consts
-            .extend(consts.map(|tp| (tp.name.clone(), ctor(tp))));
+            .extend(consts.map(|tp| (tp.name.clone(), typed(tp))));
         mark
     }
 
@@ -2277,7 +2284,7 @@ impl<'a> Build<'a> {
                 Arg::Const(self.const_sum())
             }
             Tok::Ident(n)
-                if self.consts.iter().any(|(c, ctor)| *c == **n && !ctor)
+                if self.consts.iter().any(|(c, typed)| *c == **n && !typed)
                     && matches!(self.event(), Event::Bound(_)) =>
             {
                 Arg::Const(Norm::param(self.ident()))
@@ -3354,10 +3361,11 @@ impl<'a> Build<'a> {
                     }
                     _ => name,
                 };
-                // `F.wrap(x)` calls the static member of a constructor parameter's bound.
+                // `T.unit()` calls the static member of a type or constructor parameter's
+                // bound.
                 let form = match args.first() {
                     Some(Expr::Var { name: f, .. })
-                        if self.consts.iter().any(|(c, ctor)| c == f && *ctor) =>
+                        if self.consts.iter().any(|(c, typed)| c == f && *typed) =>
                     {
                         let Expr::Var { name: f, .. } = args.remove(0) else {
                             unreachable!("matched as a variable above")
