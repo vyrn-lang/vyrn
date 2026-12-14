@@ -54,6 +54,7 @@ mod json;
 mod jsondec;
 mod kernel;
 mod lazyfield;
+mod leanexport;
 mod limits;
 mod lowered;
 mod lowered_dump;

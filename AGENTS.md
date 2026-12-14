@@ -132,7 +132,7 @@ cargo nextest run --release --workspace --no-fail-fast --status-level fail
 cargo test --release --manifest-path vyrn-play/Cargo.toml
 VYRN_WASM_MANIFEST=check cargo nextest run --release -p vyrn-cli --no-fail-fast \
   --status-level fail --success-output final --run-ignored only \
-  -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate)::/))'
+  -E 'binary(shapesweep) | binary(fuel) | (binary(all) & test(/^(kernel|effects|typed|coretables|coredrive|wasmhash|parallel|recheck|testsweep|verdicts|fnverdicts|given|canon|syntaxgate|fixtures|whyproofs|modelgate|leanexport)::/))'
 cargo nextest run --release -p vyrn-cli --features guardmut --no-fail-fast \
   --status-level fail --run-ignored only -E 'binary(guardmut)'
 cargo nextest run --release -p vyrn-cli --features allocs --no-fail-fast \

@@ -11,7 +11,7 @@ command -v zstd > /dev/null || { sudo apt-get update -qq && sudo apt-get install
 repo=$PWD
 cd compiler
 cargo build --quiet -p vyrn-cli
-cargo test --quiet -p vyrn-cli --test leanexport -- --ignored
+cargo test --quiet -p vyrn-cli --test all -- --ignored leanexport::
 vyrn=$repo/compiler/target/debug/vyrn
 line=$(cd vyrn-logic/logic && "$vyrn" update --locked lean | tail -1)
 nanoda=$(printf '%s' "${line#*-> }")/lean-4.36.0-linux/bin/nanoda_bin

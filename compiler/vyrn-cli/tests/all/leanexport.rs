@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-mod common;
+use crate::common;
 use common::{norm, pin, roots_in, vyrn};
 
 fn repo_root() -> PathBuf {
