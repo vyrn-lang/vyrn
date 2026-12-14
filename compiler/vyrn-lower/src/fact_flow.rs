@@ -1979,6 +1979,7 @@ impl<'a> Judge<'a> {
                 if at_k.args != t.args {
                     continue;
                 }
+                // `Vyrn.Seq.every_keep`, `frame_keep`, or the callee's clause.
                 if fr.every
                     || distinct(self.body, &o.args[fr.key], &t.args[fr.key])
                     || stated.contains(&at_k)
@@ -1993,7 +1994,7 @@ impl<'a> Judge<'a> {
     /// The every-key frames of `st` a call keeps over the argument it
     /// writes: where the callee keeps every key of it too, or keeps each key
     /// but the one it writes, at which the atom held before and its result
-    /// clause states it after (`Vyrn.Seq.Map.same_keys_set`).
+    /// clause states it after (`Vyrn.Seq.frame_same`, then `same_trans`).
     fn same_kept(
         &self,
         st: &State,
@@ -2019,6 +2020,8 @@ impl<'a> Judge<'a> {
                     let x = Opaque { neg, ..at.clone() };
                     st.opaque.contains(&x) && stated.contains(&x)
                 };
+                // `Vyrn.Seq.same_trans` after the callee's frame, or after
+                // `frame_same` of it.
                 if fr.every || both(false) || both(true) {
                     kept.push((o.clone(), *key));
                 }

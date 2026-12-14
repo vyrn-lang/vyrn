@@ -3303,6 +3303,36 @@ theorem pop_last_eq {V : Type} (d : V) (a b : List V) (t : Option V) (y : V) (hp
     (e : t = some y) : last d a = y := by
   subst e; simp only [Pop] at hp; subst hp; exact last_snoc d b y
 
+/-! The rules the fact judgment keeps an opaque atom `f(s, j)` by across a
+call that writes `s` into `t` (`fact_flow`'s `framed` and `same_kept`), for
+any `f`: a frame `forall j, j ≠ k -> f t j = f s j`, or `forall j, f t j = f s j`
+where it keeps every key. -/
+
+/-- A guarded frame keeps an atom at a key other than the call's. -/
+theorem frame_keep {S K : Type} (f : S -> K -> Bool) (s t : S) (k j : K) (b : Bool)
+    (fr : forall j, j ≠ k -> f t j = f s j) (h : f s j = b) (ne : j ≠ k) : f t j = b :=
+  Eq.trans (fr j ne) h
+
+/-- A frame that keeps every key keeps every atom. -/
+theorem every_keep {S K : Type} (f : S -> K -> Bool) (s t : S) (j : K) (b : Bool)
+    (fr : forall j, f t j = f s j) (h : f s j = b) : f t j = b :=
+  Eq.trans (fr j) h
+
+/-- A guarded frame keeps every key where the atom at its own key has the
+same truth before and after (`m[k] = v` at a key `m` holds). -/
+theorem frame_same {S K : Type} [DecidableEq K] (f : S -> K -> Bool) (s t : S) (k : K) (c : Bool)
+    (fr : forall j, j ≠ k -> f t j = f s j) (hb : f s k = c) (ha : f t k = c) :
+    forall j, f t j = f s j := by
+  intro j
+  by_cases e : j = k
+  . subst e; rw [ha, hb]
+  . exact fr j e
+
+/-- Keeping every key composes: `t` has `s`'s keys, which has `o`'s. -/
+theorem same_trans {S K : Type} (f : S -> K -> Bool) (o s t : S)
+    (a : forall j, f t j = f s j) (b : forall j, f s j = f o j) : forall j, f t j = f o j :=
+  fun j => Eq.trans (a j) (b j)
+
 /-! A `Map<K, V>` as the logic reads it: its entries in insertion order.
 `has`, `set` and `remove` are `m.has(k)`, `m[k] = v` and `m.remove(k)`;
 the frame theorems are the clauses std/builtins and std/map state of them. -/

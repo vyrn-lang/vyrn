@@ -1947,10 +1947,14 @@ pub struct Modeled {
     pub owner: &'static str,
     pub member: &'static str,
     /// The model's receiver after the call, of the receiver before, the key
-    /// and, where `valued`, a value of any choice.
+    /// and, where `valued`, a value of any choice. Only the test that checks
+    /// each entry reads these three.
+    #[cfg_attr(not(test), allow(dead_code))]
     write: &'static str,
+    #[cfg_attr(not(test), allow(dead_code))]
     valued: bool,
     /// The theorem whose statement is the clause over the model.
+    #[cfg_attr(not(test), allow(dead_code))]
     theorem: &'static str,
 }
 
@@ -1974,8 +1978,10 @@ pub const MODELED: &[Modeled] = &[
 
 /// The model of each function an atom of a modeled clause calls, by the
 /// member name its builtin row or link spells.
+#[cfg(test)]
 const MODEL_ATOMS: &[(&str, &str)] = &[("has", "Vyrn.Seq.Map.has")];
 
+#[cfg(test)]
 impl Certifier {
     /// Whether the kernel accepts `m.theorem` as a proof of `f`'s result
     /// clause read over the model: each atom `f(self, k)` as the model's
@@ -2054,7 +2060,7 @@ impl Certifier {
         for fr in &frames {
             let def = model(&fr.atom.head).ok_or("a frame the model does not define")?;
             let j = ob.local(key);
-            let mut at = |s: ExprId, ob: &mut Ob| {
+            let at = |s: ExprId, ob: &mut Ob| {
                 let mut all = vec![key, val, inst];
                 for (i, a) in fr.atom.args.iter().enumerate() {
                     match i == fr.key {
@@ -2093,6 +2099,7 @@ impl Certifier {
         let out = ob.kernel(statement, proof);
         drop(session);
         self.env.store.release(mark);
+        self.cache.consts.clear();
         out
     }
 }
@@ -2129,5 +2136,147 @@ mod tests {
                 panic!("{}.{}: {why}", m.owner, m.member);
             }
         }
+    }
+
+    /// Each rule the walk keeps a key atom by is its theorem's statement.
+    #[test]
+    fn each_key_rule_is_its_theorem() {
+        let mut c = Certifier::new();
+        for r in [
+            KeyRule::FrameKeep,
+            KeyRule::EveryKeep,
+            KeyRule::FrameSame,
+            KeyRule::SameTrans,
+        ] {
+            if let Err(why) = c.rule(r) {
+                panic!("{r:?}: {why}");
+            }
+        }
+    }
+}
+
+/// A rule the fact judgment keeps an opaque atom by across a call that
+/// writes the atom's argument (`fact_flow`'s `framed` and `same_kept`), each
+/// the statement of a theorem of `Vyrn.Seq`. A rule states nothing of a
+/// program, so a test checks each once, and no compile loads the logic for it.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum KeyRule {
+    /// A guarded frame keeps an atom at a key other than the call's.
+    FrameKeep,
+    /// A frame that keeps every key keeps every atom.
+    EveryKeep,
+    /// A guarded frame keeps every key where the atom at its key holds the
+    /// same truth before and after.
+    FrameSame,
+    /// Keeping every key composes.
+    SameTrans,
+}
+
+#[cfg(test)]
+impl KeyRule {
+    fn theorem(self) -> &'static str {
+        match self {
+            KeyRule::FrameKeep => "Vyrn.Seq.frame_keep",
+            KeyRule::EveryKeep => "Vyrn.Seq.every_keep",
+            KeyRule::FrameSame => "Vyrn.Seq.frame_same",
+            KeyRule::SameTrans => "Vyrn.Seq.same_trans",
+        }
+    }
+}
+
+#[cfg(test)]
+impl Certifier {
+    /// Whether the kernel accepts the theorem of `r` as a proof of the rule
+    /// the walk applies, stated here over any `f : S -> K -> Bool`.
+    fn rule(&mut self, r: KeyRule) -> Result<(), String> {
+        let mark = self.env.store.mark();
+        let mut session = self.env.session();
+        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &[]);
+        let z = ob.env.store().zero();
+        let one = ob.env.store().succ(z);
+        let ty = ob.env.store().sort(one);
+        let (st, key) = (ob.local(ty), ob.local(ty));
+        let mut binders = vec![st, key];
+        if r == KeyRule::FrameSame {
+            let dec = ob.k1("DecidableEq");
+            let dec = ob.app(dec, &[key]);
+            binders.push(ob.local(dec));
+        }
+        let b = ob.bool_ty();
+        let kb = ob.arrow(key, b);
+        let fty = ob.arrow(st, kb);
+        let f = ob.local(fty);
+        binders.push(f);
+        let o = (r == KeyRule::SameTrans).then(|| ob.local(st));
+        binders.extend(o);
+        let (s, t) = (ob.local(st), ob.local(st));
+        binders.extend([s, t]);
+        let at = |ob: &mut Ob, x: ExprId, j: ExprId| ob.app(f, &[x, j]);
+        let eq = |ob: &mut Ob, a: ExprId, c: ExprId| ob.eq(b, a, c);
+        let ne = |ob: &mut Ob, j: ExprId, k: ExprId| {
+            let n = ob.k1("Ne");
+            ob.app(n, &[key, j, k])
+        };
+        // `forall j, [j ≠ k ->] f x j = f y j`.
+        let frame = |ob: &mut Ob, x: ExprId, y: ExprId, k: Option<ExprId>| {
+            let j = ob.local(key);
+            let (l, r) = (at(ob, x, j), at(ob, y, j));
+            let mut body = eq(ob, l, r);
+            if let Some(k) = k {
+                let n = ne(ob, j, k);
+                body = ob.arrow(n, body);
+            }
+            let out = ob.bind(true, &[j], body);
+            ob.unbind(&[j]);
+            out
+        };
+        let statement = match r {
+            KeyRule::FrameKeep | KeyRule::EveryKeep => {
+                let k = (r == KeyRule::FrameKeep).then(|| ob.local(key));
+                binders.extend(k);
+                let (j, c) = (ob.local(key), ob.local(b));
+                binders.extend([j, c]);
+                let fr = frame(&mut ob, t, s, k);
+                let held = at(&mut ob, s, j);
+                let held = eq(&mut ob, held, c);
+                let goal = at(&mut ob, t, j);
+                let mut goal = eq(&mut ob, goal, c);
+                if let Some(k) = k {
+                    let n = ne(&mut ob, j, k);
+                    goal = ob.arrow(n, goal);
+                }
+                let body = ob.arrow(held, goal);
+                ob.arrow(fr, body)
+            }
+            KeyRule::FrameSame => {
+                let (k, c) = (ob.local(key), ob.local(b));
+                binders.extend([k, c]);
+                let fr = frame(&mut ob, t, s, Some(k));
+                let before = at(&mut ob, s, k);
+                let before = eq(&mut ob, before, c);
+                let after = at(&mut ob, t, k);
+                let after = eq(&mut ob, after, c);
+                let goal = frame(&mut ob, t, s, None);
+                let body = ob.arrow(after, goal);
+                let body = ob.arrow(before, body);
+                ob.arrow(fr, body)
+            }
+            KeyRule::SameTrans => {
+                let o = o.expect("bound above");
+                let a = frame(&mut ob, t, s, None);
+                let c = frame(&mut ob, s, o, None);
+                let goal = frame(&mut ob, t, o, None);
+                let body = ob.arrow(c, goal);
+                ob.arrow(a, body)
+            }
+        };
+        let statement = ob.bind(true, &binders, statement);
+        let proof = ob.k(r.theorem(), 0);
+        let out = ob.kernel(statement, proof);
+        drop(session);
+        self.env.store.release(mark);
+        self.cache.consts.clear();
+        out
     }
 }
