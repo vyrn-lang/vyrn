@@ -477,6 +477,7 @@ pub fn source(program: &Program, world: &World, body: &Body, src: Src) -> String
         Premise::Sum(n) => format!("a sum that eliminated {}", code(n)),
         Premise::Raised => "a bound a disequality raised".into(),
         Premise::Moved => "moved by a length change".into(),
+        Premise::Logic => "the body's proof, which the logic kernel checks".into(),
         Premise::Untraced => "untraced".into(),
     }
 }
