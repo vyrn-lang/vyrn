@@ -744,7 +744,7 @@ fn fits(e: &Ex) -> F {
 
 /// `divQ`: `q` at each value `x` may take where `d * x` lies within
 /// `d - 1` of `l` toward zero.
-fn div_q(x: usize, l: &Poly, d: i128, q: &F) -> F {
+fn div_q(x: usize, l: &Poly, d: i128, w: (i128, i128), q: &F) -> F {
     let hyp = |p: Poly| F::Atom(p, Ob::Never);
     let dx = Poly::var(x, d);
     let up = imp(
@@ -761,17 +761,33 @@ fn div_q(x: usize, l: &Poly, d: i128, q: &F) -> F {
             imp(hyp(dx.plus(l, -1)), q.clone()),
         ),
     );
-    let (lo, hi) = (Poly::constant(MIN), Poly::constant(WORD));
+    let (lo, hi) = (Poly::constant(w.0), Poly::constant(w.1));
     F::Bind(false, x, lo, hi, Box::new(and(up, down)), Ob::Set)
 }
 
 /// `eqQ`: `q` at the value `x` takes where `x` equals `l`.
-fn eq_q(x: usize, l: &Poly, q: &F) -> F {
+fn eq_q(x: usize, l: &Poly, w: (i128, i128), q: &F) -> F {
     let hyp = |p: Poly| F::Atom(p, Ob::Never);
     let v = Poly::var(x, 1);
     let b = imp(hyp(v.plus(l, -1)), imp(hyp(l.plus(&v, -1)), q.clone()));
-    let (lo, hi) = (Poly::constant(MIN), Poly::constant(WORD));
+    let (lo, hi) = (Poly::constant(w.0), Poly::constant(w.1));
     F::Bind(false, x, lo, hi, Box::new(b), Ob::Set)
+}
+
+/// `Ex.win`: the bounds `[lo, hi)` every value of `e` lies in.
+fn win(e: &Ex) -> (i128, i128) {
+    match e {
+        Ex::Op("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg", _) => (MIN, MAX + 1),
+        Ex::Div(a, _) => win(a),
+        Ex::Fit(lo, m, _) => {
+            let hi = lo + *m as i128;
+            match MIN <= *lo && *lo <= 0 && 0 < hi && hi <= WORD {
+                true => (*lo, hi),
+                false => (MIN, WORD),
+            }
+        }
+        _ => (MIN, WORD),
+    }
 }
 
 /// `setF`.
@@ -779,13 +795,13 @@ fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(l) = ex_poly(e) {
         return match q.subst(x, &l) {
             Some(q) => Some(and(fits(e), q)),
-            None => (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, q))),
+            None => (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, win(e), q))),
         };
     }
     if let Ex::Div(a, d) = e {
         let la = ex_poly(a)?;
         let ok = x < model::ATOMS && free(&la, x) && *d >= 1;
-        return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), q)));
+        return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), win(a), q)));
     }
     let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a) = e else {
         return None;

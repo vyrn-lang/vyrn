@@ -542,6 +542,22 @@ def Ex.eval (rho : Env) : Ex -> Word
   | .div a d => Word.ofInt (Ex.tdiv (a.eval rho).val d)
   | .fit lo m a => Word.ofInt (((a.eval rho).val - lo) % (m : Int) + lo)
 
+/-- The bounds `[lo, hi)` every value of `e` lies in, whatever the locals
+hold (`Ex.eval_win`): `Int64`'s for `+ - *` and `-`, which wrap into it, a
+`fit`'s window where it holds 0 and lies in `Word`, a quotient's operand's,
+and `Word`'s otherwise. -/
+def Ex.win : Ex -> Int × Int
+  | .add _ _ => (-9223372036854775808, 9223372036854775808)
+  | .sub _ _ => (-9223372036854775808, 9223372036854775808)
+  | .mul _ _ => (-9223372036854775808, 9223372036854775808)
+  | .neg _ => (-9223372036854775808, 9223372036854775808)
+  | .div a _ => a.win
+  | .fit lo m _ =>
+    if decide (-9223372036854775808 <= lo) && decide (lo <= 0) && decide (0 < lo + (m : Int))
+        && decide (lo + (m : Int) <= 18446744073709551616)
+    then (lo, lo + (m : Int)) else (-9223372036854775808, 18446744073709551616)
+  | _ => (-9223372036854775808, 18446744073709551616)
+
 /-- A formula over the locals' values. `tru x a b` reads local `x` as a
 Boolean; `all k lo hi b` and `any k lo hi b` bind local `k` to each `Word`
 value in `[lo, hi)`, and to one. -/
@@ -773,9 +789,9 @@ def cmpF (x : Nat) : Ex -> F -> Option F
 
 /-- `q` at each value `x` may take where `d * x` lies within `d - 1` of `l`
 toward zero: the value of `l / d` rounded toward zero. -/
-def divQ (x : Nat) (l : Poly) (d : Nat) (q : F) : F :=
+def divQ (x : Nat) (l : Poly) (d : Nat) (w : Int × Int) (q : F) : F :=
   let dx := (Poly.var x).scale (d : Int)
-  .all x (Poly.const (-9223372036854775808)) (Poly.const 18446744073709551616)
+  .all x (Poly.const w.1) (Poly.const w.2)
     (.and (.imp (.atom l) (.imp (.atom (l.add (dx.scale (-1))))
         (.imp (.atom ((dx.add (Poly.const ((d : Int) - 1))).add (l.scale (-1)))) q)))
       (.imp (.atom ((l.scale (-1)).add (Poly.const (-1))))
@@ -787,12 +803,12 @@ value the quotient may take, which binds `x`, so no formula is substituted. -/
 def divF (x : Nat) : Ex -> F -> Option F
   | .div a d, q => do
     let la <- a.poly
-    if decide (x < atoms) && la.free x && decide (1 <= d) then some (.and a.fits (divQ x la d q)) else none
+    if decide (x < atoms) && la.free x && decide (1 <= d) then some (.and a.fits (divQ x la d a.win q)) else none
   | _, _ => none
 
 /-- `q` at the value `x` takes where `x` equals `l`. -/
-def eqQ (x : Nat) (l : Poly) (q : F) : F :=
-  .all x (Poly.const (-9223372036854775808)) (Poly.const 18446744073709551616)
+def eqQ (x : Nat) (l : Poly) (w : Int × Int) (q : F) : F :=
+  .all x (Poly.const w.1) (Poly.const w.2)
     (.imp (.atom ((Poly.var x).add (l.scale (-1)))) (.imp (.atom (l.add ((Poly.var x).scale (-1)))) q))
 
 /-- What must hold before `set x e` for `q` to hold after: `q` with `e`
@@ -802,7 +818,7 @@ def setF (x : Nat) (e : Ex) (q : F) : Option F :=
   match e.poly with
   | some l => match q.subst x l with
     | some q' => some (.and e.fits q')
-    | none => if decide (x < atoms) && l.free x then some (.and e.fits (eqQ x l q)) else none
+    | none => if decide (x < atoms) && l.free x then some (.and e.fits (eqQ x l e.win q)) else none
   | none => match e with
     | .div _ _ => divF x e q
     | _ => cmpF x e q
@@ -1493,6 +1509,61 @@ theorem Ex.tdiv_bounds (v : Int) (d : Nat) (hd : 1 <= d) :
     have h4 : (d : Int) * -((-v) / (d : Int)) = -((d : Int) * ((-v) / (d : Int))) := Int.mul_neg _ _
     omega
 
+theorem Word.wrap_range (x : Int) :
+    -9223372036854775808 <= (Word.wrap x).val /\ (Word.wrap x).val < 9223372036854775808 := by
+  simp only [Word.wrap]
+  have := Int.emod_nonneg (x + 9223372036854775808) (by decide : (18446744073709551616 : Int) ≠ 0)
+  have := Int.emod_lt_of_pos (x + 9223372036854775808) (by decide : (0 : Int) < 18446744073709551616)
+  omega
+
+/-- Every `win` holds 0 and lies in `Word`. -/
+theorem Ex.win_zero : (e : Ex) -> -9223372036854775808 <= e.win.1 /\ e.win.1 <= 0 /\
+    0 < e.win.2 /\ e.win.2 <= 18446744073709551616
+  | .div a _ => by simp only [Ex.win]; exact Ex.win_zero a
+  | .fit lo m _ => by
+    simp only [Ex.win]
+    split
+    . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; simp only; omega
+    . simp only; omega
+  | .var _ | .lit _ | .lt _ _ | .le _ _ | .eq _ _ | .ne _ _ | .and _ _ | .or _ _ | .not _
+  | .len _ | .get _ _ | .add _ _ | .sub _ _ | .mul _ _ | .neg _ => by simp only [Ex.win]; omega
+
+/-- Every value of `e` lies in its `win`. -/
+theorem Ex.eval_win (rho : Env) : (e : Ex) -> e.win.1 <= (e.eval rho).val /\ (e.eval rho).val < e.win.2
+  | .add a b => by simp only [Ex.win, Ex.eval, Word.add]; exact Word.wrap_range _
+  | .sub a b => by simp only [Ex.win, Ex.eval, Word.sub]; exact Word.wrap_range _
+  | .mul a b => by simp only [Ex.win, Ex.eval, Word.mul]; exact Word.wrap_range _
+  | .neg a => by simp only [Ex.win, Ex.eval, Word.neg]; exact Word.wrap_range _
+  | .div a d => by
+    have ih := Ex.eval_win rho a
+    have z := Ex.win_zero a
+    have := (a.eval rho).lo; have := (a.eval rho).hi
+    simp only [Ex.win, Ex.eval]
+    have r : a.win.1 <= Ex.tdiv (a.eval rho).val d /\ Ex.tdiv (a.eval rho).val d < a.win.2 := by
+      by_cases hd : 1 <= d
+      . have t := Ex.tdiv_range (a.eval rho).val d hd
+        by_cases hv : 0 <= (a.eval rho).val
+        . have := t.1 hv; omega
+        . have := t.2 (by omega); omega
+      . have h0 : d = 0 := by omega
+        subst h0; simp only [Ex.tdiv, Int.natCast_zero, Int.ediv_zero]; split <;> omega
+    rw [Word.ofInt_val (by omega) (by omega)]; exact r
+  | .fit lo m a => by
+    simp only [Ex.win, Ex.eval]
+    split
+    . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have := Int.emod_nonneg ((a.eval rho).val - lo) (show (m : Int) ≠ 0 by omega)
+      have := Int.emod_lt_of_pos ((a.eval rho).val - lo) (show (0 : Int) < m by omega)
+      rw [Word.ofInt_val (by omega) (by omega)]; simp only; omega
+    . have := (Word.ofInt (((a.eval rho).val - lo) % (m : Int) + lo)).lo
+      have := (Word.ofInt (((a.eval rho).val - lo) % (m : Int) + lo)).hi
+      simp only; omega
+  | .var _ | .lit _ | .lt _ _ | .le _ _ | .eq _ _ | .ne _ _ | .and _ _ | .or _ _ | .not _
+  | .len _ | .get _ _ => by
+    constructor
+    . exact Word.lo _
+    . exact Word.hi _
+
 theorem divF_sound (x : Nat) (e : Ex) (q q' : F) (h : divF x e q = some q') (rho : Env)
     (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
   cases e with
@@ -1506,7 +1577,9 @@ theorem divF_sound (x : Nat) (e : Ex) (q q' : F) (h : divF x e q = some q') (rho
       simp only [Option.some.injEq] at h; subst h
       have hv := Ex.poly_sound rho a la ha hq.1
       let w := (Ex.div a d).eval rho
-      have b := hq.2 w w.lo (by have := w.hi; simp only [Poly.eval_const]; omega)
+      have ew := Ex.eval_win rho (Ex.div a d)
+      simp only [Ex.win] at ew
+      have b := hq.2 w (by simp only [Poly.eval_const]; exact ew.1) (by simp only [Poly.eval_const]; exact ew.2)
       have hl : la.eval (rho.set x w).vals = (a.eval rho).val := by
         rw [Poly.eval_set_free rho x w la hf, hv]
       have hw : w.val = Ex.tdiv (a.eval rho).val d := by
@@ -1537,7 +1610,8 @@ theorem setF_sound (x : Nat) (e : Ex) (q q' : F) (h : setF x e q = some q') (rho
         simp only [Option.some.injEq] at h; subst h
         let w := e.eval rho
         have hw : w.val = l.eval rho.vals := Ex.poly_sound rho e l hl hq.1
-        have b := hq.2 w w.lo (by have := w.hi; simp only [Poly.eval_const]; omega)
+        have ew := Ex.eval_win rho e
+        have b := hq.2 w (by simp only [Poly.eval_const]; exact ew.1) (by simp only [Poly.eval_const]; exact ew.2)
         simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_var,
           vals_set_same rho x w hc.1, Poly.eval_set_free rho x w l hc.2] at b
         exact b (by omega) (by omega)
