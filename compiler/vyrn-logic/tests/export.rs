@@ -73,8 +73,9 @@ fn init_rechecks() {
 /// holds every theorem the compiler applies; `cert.ndjson` holds only what a
 /// certificate check evaluates, which the compiler loads at run time;
 /// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
-/// holds what `vyrn_lower::vcgen` applies to a body's model.
-const LOGIC: [(&str, &[&str]); 4] = [
+/// holds what `vyrn_lower::vcgen` applies to a body's model; `seq.ndjson`
+/// holds the rules the fact judgment's certificates apply.
+const LOGIC: [(&str, &[&str]); 5] = [
     (
         "logic.ndjson",
         &[
@@ -117,6 +118,60 @@ const LOGIC: [(&str, &[&str]); 4] = [
         "toy.ndjson",
         &["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"],
     ),
+    (
+        "seq.ndjson",
+        &[
+            "Vyrn.Seq.back",
+            "Vyrn.Seq.vacuous",
+            "Vyrn.Seq.get_append_left",
+            "Vyrn.Seq.get_snoc",
+            "Vyrn.Seq.last_snoc",
+            "Vyrn.Seq.snoc_ne",
+            "Vyrn.Seq.snoc_last",
+            "Vyrn.Seq.small_nil",
+            "Vyrn.Seq.small_snoc",
+            "Vyrn.Seq.sorted_small",
+            "Vyrn.Seq.strict_small",
+            "Vyrn.Seq.sorted_prefix",
+            "Vyrn.Seq.strict_prefix",
+            "Vyrn.Seq.sorted_snoc",
+            "Vyrn.Seq.strict_snoc",
+            "Vyrn.Seq.sorted_last",
+            "Vyrn.Seq.strict_last",
+            "Vyrn.Seq.le_refl",
+            "Vyrn.Seq.le_of_lt",
+            "Vyrn.Seq.le_trans",
+            "Vyrn.Seq.lt_le",
+            "Vyrn.Seq.le_lt",
+            "Vyrn.Seq.lt_lt",
+            "Vyrn.Seq.strict_sorted",
+            "Vyrn.Seq.weak_flip",
+            "Vyrn.Seq.weak_nil",
+            "Vyrn.Seq.weak_cons",
+            "Vyrn.Seq.lex_append",
+            "Vyrn.Seq.sorted_coarse",
+            "Vyrn.Seq.sorted_coarse_flip",
+            "Vyrn.Seq.strict_fine",
+            "Vyrn.Seq.strict_fine_flip",
+            "Vyrn.Seq.weak_int",
+            "Vyrn.Seq.weak_bool",
+            "Vyrn.Seq.weak_bytes",
+            "Vyrn.Seq.pop_sorted",
+            "Vyrn.Seq.pop_strict",
+            "Vyrn.Seq.pop_sorted_le",
+            "Vyrn.Seq.pop_strict_lt",
+            "Vyrn.Seq.pop_last",
+            "Vyrn.Seq.pop_none",
+            "Vyrn.Seq.pop_of_nil",
+            "Vyrn.Seq.pop_small",
+            "Vyrn.Seq.some_none",
+            "Vyrn.Seq.cond_of",
+            "Vyrn.Seq.eq_snoc_ne",
+            "Vyrn.Seq.eq_last_snoc",
+            "Vyrn.Seq.pop_ne",
+            "Vyrn.Seq.pop_last_eq",
+        ],
+    ),
 ];
 
 fn logic_dir() -> PathBuf {
@@ -136,10 +191,11 @@ fn std_logic_rechecks() {
 
 /// Each export the compiler embeds, and the image of it checked that it
 /// embeds instead.
-const IMAGES: [(&str, &str); 3] = [
+const IMAGES: [(&str, &str); 4] = [
     ("cert.ndjson", "cert.image"),
     ("prove.ndjson", "prove.image"),
     ("toy.ndjson", "toy.image"),
+    ("seq.ndjson", "seq.image"),
 ];
 
 /// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
