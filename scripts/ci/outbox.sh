@@ -15,6 +15,8 @@
 #   head: BRANCH     pr only, instead of number
 #   base: BRANCH     pr with head only; main if absent
 #   title: TEXT      pr and issue; comment takes none
+#   state: open | closed
+#                    pr and issue with number; the state is unchanged if absent
 #
 # Each key appears at most once. A header states the whole result, so a
 # delivery is safe to repeat:
@@ -83,14 +85,14 @@ sed '/^$/q' "$f" | sed '/^$/d' > "$tmp/header"
 sed '1,/^$/d' "$f" > "$tmp/body"
 [ -s "$tmp/header" ] || fail "no header"
 
-kind='' number='' head='' base='' title=''
+kind='' number='' head='' base='' title='' state=''
 while IFS= read -r line; do
   case $line in *:*) ;; *) fail "header line without a colon: $line" ;; esac
   key=${line%%:*}
   value=${line#*:}
   value=${value#"${value%%[! ]*}"}
   case $key in
-    kind | number | head | base | title) ;;
+    kind | number | head | base | title | state) ;;
     *) fail "unknown key: $key" ;;
   esac
   eval "[ -z \"\$$key\" ]" || fail "key given twice: $key"
@@ -99,6 +101,8 @@ while IFS= read -r line; do
 done < "$tmp/header"
 
 case $number in *[!0-9]*) fail "number is not a number: $number" ;; esac
+case $state in '' | open | closed) ;; *) fail "state is not open or closed: $state" ;; esac
+[ -z "$state" ] || [ -n "$number" ] || fail "state needs number"
 need() { [ -n "$2" ] || fail "kind $kind needs $1"; }
 none() { [ -z "$2" ] || fail "kind $kind takes no $1"; }
 case $kind in
@@ -110,7 +114,7 @@ case $kind in
     ;;
   issue) need title "$title"; none head "$head"; none base "$base" ;;
   comment)
-    need number "$number"; none title "$title"; none head "$head"; none base "$base"
+    need number "$number"; none title "$title"; none state "$state"; none head "$head"; none base "$base"
     [ -s "$tmp/body" ] || fail "kind comment needs a body"
     ;;
   '') fail "no kind" ;;
@@ -120,7 +124,8 @@ esac
 repo=repos/$GH_REPO
 send() { # METHOD PATH JQ-FILTER: sends the filter's object, prints html_url
   jq -n --arg title "$title" --arg head "$head" --arg base "${base:-main}" \
-    --rawfile body "$tmp/body" "$3" |
+    --arg state "$state" --rawfile body "$tmp/body" \
+    "$3"' + if $state == "" then {} else {state: $state} end' |
     gh api -X "$1" "$2" --input - --jq .html_url
 }
 case $kind in
