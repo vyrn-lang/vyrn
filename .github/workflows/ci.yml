@@ -540,13 +540,25 @@ jobs:
           if-no-files-found: ignore
 
   judgments:
-    name: corpus judgments
+    name: corpus judgments — ${{ matrix.suites }}
     # The ignored corpus judgments and the refusal-guard mutation run
     # (scripts/ci/judgments.sh). Linux x86 only: they judge the compiler's
-    # verdicts, which no host changes. Not on a push to main, nor are the
+    # verdicts, which no host changes. In one job on PR run 49181054539 they
+    # took 32.9 min in series: given 467 s, guardmut 219 s with its build,
+    # fnverdicts 170, canon 165, parallel 158, effects 151, typed 148,
+    # verdicts 125, kernel 100 after an 80 s build, coretables 98, testsweep
+    # 66 and syntaxgate 18. Four jobs of 442 to 489 s run them at once. Not on a push to main, nor are the
     # other Linux-only gates below: the merge queue ran them on that commit.
     if: &not-push github.event_name != 'push'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suites:
+          - given
+          - fnverdicts coretables guardmut
+          - canon parallel kernel testsweep
+          - effects typed verdicts syntaxgate
     env:
       # A missing external tool fails a test instead of skipping it.
       VYRN_REQUIRE_TOOLS: "1"
@@ -559,7 +571,7 @@ jobs:
         with:
           workspaces: compiler
       - name: Corpus judgments and guard mutations
-        run: sh scripts/ci/judgments.sh
+        run: sh scripts/ci/judgments.sh ${{ matrix.suites }}
 
   route:
     name: native route — ${{ matrix.part }}
