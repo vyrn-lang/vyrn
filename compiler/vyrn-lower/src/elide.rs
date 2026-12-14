@@ -5443,8 +5443,11 @@ impl<'a> Walk<'a> {
             Guard::NonZero(d) => {
                 let d = self.lin(d)?;
                 match d.is_const() {
-                    true if d.c != 0 => vec![],
-                    true => return None,
+                    // A literal's goal is its magnitude less one, a constant
+                    // the logic kernel checks; a zero has none.
+                    true => vec![Lin::k(
+                        i64::try_from(d.c.unsigned_abs().checked_sub(1)?).ok()?,
+                    )],
                     false if st.differs(&d) => vec![],
                     // Otherwise only a divisor of one sign proves nonzero.
                     false => vec![d.plus(-1)?],

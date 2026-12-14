@@ -70,8 +70,9 @@ fn init_rechecks() {
 }
 
 /// The std/logic exports and the declarations each closes over. `logic.ndjson`
-/// holds every theorem the compiler applies; `cert.ndjson` holds only what a
-/// certificate check evaluates, which the compiler loads at run time;
+/// holds every theorem the compiler applies; `cert.ndjson` holds only a
+/// certificate's soundness theorem and what its check evaluates, which the
+/// compiler loads at run time;
 /// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
 /// holds what `vyrn_lower::vcgen` applies to a body's model; `seq.ndjson`
 /// holds the rules the fact judgment's certificates apply.
@@ -87,7 +88,7 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Env.zero",
         ],
     ),
-    ("cert.ndjson", &["Vyrn.Cert.check"]),
+    ("cert.ndjson", &["Vyrn.check_sound"]),
     (
         "prove.ndjson",
         &[
@@ -190,31 +191,52 @@ fn std_logic_rechecks() {
     }
 }
 
-/// Each export the compiler embeds, and the image of it checked that it
-/// embeds instead.
-/// Each export and its image; an image with a namespace holds the
-/// statements of that namespace's constants alone ([`image::statements`]).
-const IMAGES: [(&str, &str, Option<&str>); 4] = [
-    ("cert.ndjson", "cert.image", None),
-    ("prove.ndjson", "prove.image", None),
-    ("toy.ndjson", "toy.image", None),
-    ("seq.ndjson", "seq.image", Some("Vyrn.Seq.")),
+/// What an image keeps of its export.
+enum Keep {
+    /// Every constant, with its proofs.
+    All,
+    /// The constants these names reach, each theorem by its statement alone
+    /// ([`image::statements`]): a check the compiler runs needs no proof's
+    /// value.
+    Names(&'static [&'static str]),
+    /// As `Names`, from every constant whose name starts with the prefix.
+    Prefix(&'static str),
+}
+
+/// Each export the compiler embeds, the image of it checked that it embeds
+/// instead, and what the image keeps.
+const IMAGES: [(&str, &str, Keep); 4] = [
+    (
+        "cert.ndjson",
+        "cert.image",
+        Keep::Names(&["Vyrn.check_sound"]),
+    ),
+    ("prove.ndjson", "prove.image", Keep::All),
+    ("toy.ndjson", "toy.image", Keep::All),
+    ("seq.ndjson", "seq.image", Keep::Prefix("Vyrn.Seq.")),
 ];
 
 /// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
 /// image; otherwise a stale image fails.
 #[test]
 fn each_image_is_the_checked_export() {
-    for (file, image_file, statements) in IMAGES {
+    for (file, image_file, keep) in IMAGES {
         let mut env = Env::default();
         let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
         let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
         assert!(report.refused.is_empty(), "{file} checks");
-        let made = match statements {
-            None => image::write(&env),
-            Some(ns) => {
-                let root = |c: &vyrn_logic::Const| env.store.show_name(c.name).starts_with(ns);
-                image::statements(&env, &root)
+        let made = match keep {
+            Keep::All => image::write(&env),
+            Keep::Names(rs) => {
+                let rs: Vec<_> = rs.iter().map(|r| env.store.name(r)).collect();
+                image::statements(&env, &rs)
+            }
+            Keep::Prefix(ns) => {
+                let rs: Vec<_> = (env.consts().iter())
+                    .filter(|c| env.store.show_name(c.name).starts_with(ns))
+                    .map(|c| c.name)
+                    .collect();
+                image::statements(&env, &rs)
             }
         };
         let path = logic_dir().join(image_file);
@@ -276,5 +298,23 @@ fn std_logic_is_the_export_of_its_source() {
             made.stdout == kept,
             "{file} differs from the export of Logic.lean"
         );
+    }
+}
+
+/// The image the elaborator embeds, written back as an export, checks to
+/// the same constants: the writer is the reader's inverse up to binder names.
+#[test]
+fn an_image_writes_back_as_its_export() {
+    for image_file in ["prove.image"] {
+        let kept = std::fs::read(logic_dir().join(image_file)).expect("the committed image");
+        let env = image::load(&kept).expect("the committed image loads");
+        let roots: Vec<_> = env.consts().iter().map(|c| c.name).collect();
+        let mut out = Vec::new();
+        export::write(&env, &roots, &mut out).expect("every root is a constant");
+        let mut again = Env::default();
+        let report = export::check(&mut again, &out[..]).expect("a well-formed export");
+        let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(refused, Vec::<&str>::new(), "{image_file}");
+        assert_eq!(report.constants, env.consts().len(), "{image_file}");
     }
 }

@@ -14,63 +14,21 @@ use num_bigint::BigUint;
 
 /// The image of the constants of `env` and everything they reach.
 pub fn write(env: &Env) -> Vec<u8> {
-    encode(env, &vec![true; env.consts.len()], true)
+    encode(env, None)
 }
 
-/// The image of the constants `root` picks and the constants their
-/// statements and definitions reach, each theorem by its statement alone,
-/// as an axiom: a binder citing one is checked as a kernel checks a term
-/// against an imported module, whose proofs the test that wrote the image
-/// checked from the export.
-pub fn statements(env: &Env, root: &dyn Fn(&Const) -> bool) -> Vec<u8> {
-    let mut keep = vec![false; env.consts.len()];
-    let mut seen = vec![false; env.store.exprs.items.len()];
-    let mut todo: Vec<usize> = (0..env.consts.len())
-        .filter(|&i| root(&env.consts[i]))
-        .collect();
-    let mut stack = Vec::new();
-    while let Some(i) = todo.pop() {
-        if std::mem::replace(&mut keep[i], true) {
-            continue;
-        }
-        let c = &env.consts[i];
-        let mut names: Vec<Name> = Vec::new();
-        stack.push(c.ty);
-        match &c.kind {
-            Kind::Def { value, .. } | Kind::Opaque { value } => stack.push(*value),
-            Kind::Axiom | Kind::Theorem { .. } | Kind::Quot(_) => {}
-            Kind::Inductive { all, ctors, .. } => names.extend(all.iter().chain(ctors.iter())),
-            Kind::Ctor { induct, .. } => names.push(*induct),
-            Kind::Rec(r) => {
-                names.extend(r.all.iter());
-                stack.extend(r.rules.iter().map(|rule| rule.rhs));
-            }
-        }
-        while let Some(e) = stack.pop() {
-            if std::mem::replace(&mut seen[e.0 as usize], true) {
-                continue;
-            }
-            match env.store.node(e) {
-                Expr::Const(n, _) => names.push(n),
-                Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => stack.extend([a, b]),
-                Expr::Let(t, v, b) => stack.extend([t, v, b]),
-                Expr::Proj(_, _, a) => stack.push(a),
-                _ => {}
-            }
-        }
-        for n in names {
-            match env.index.get(n.0 as usize) {
-                Some(&k) if k > 0 => todo.push(k as usize - 1),
-                _ => {}
-            }
-        }
-    }
-    encode(env, &keep, false)
+/// The image of the constants `roots` reach, each theorem kept as its
+/// statement alone: it loads as an axiom and reaches nothing through its
+/// proof. A check needs no proof's value, by proof irrelevance, and the test
+/// that writes the image checked each proof first; a reduction that would
+/// unfold one refuses instead of accepting.
+pub fn statements(env: &Env, roots: &[Name]) -> Vec<u8> {
+    encode(env, Some(roots))
 }
 
-/// The image of the constants `keep` marks; without `proofs`, a theorem is
-/// written as an axiom of its statement.
-fn encode(env: &Env, keep: &[bool], proofs: bool) -> Vec<u8> {
+/// The image of the constants of `env`, or of those `roots` reach without
+/// their theorems' proofs.
+fn encode(env: &Env, roots: Option<&[Name]>) -> Vec<u8> {
     let s = &env.store;
     let mut seen = Seen {
         names: vec![false; s.names.items.len()],
@@ -79,38 +37,57 @@ fn encode(env: &Env, keep: &[bool], proofs: bool) -> Vec<u8> {
         nats: vec![false; s.nats.items.len()],
         strs: vec![false; s.strs.items.len()],
         exprs: vec![false; s.exprs.items.len()],
+        met: Vec::new(),
     };
     seen.names[0] = true;
-    let kept = || {
-        env.consts
-            .iter()
-            .zip(keep)
-            .filter(|(_, k)| **k)
-            .map(|(c, _)| c)
+    let at_name: std::collections::HashMap<Name, usize> = (env.consts.iter().enumerate())
+        .map(|(i, c)| (c.name, i))
+        .collect();
+    let index = |n: Name| at_name.get(&n).copied();
+    let mut kept = vec![roots.is_none(); env.consts.len()];
+    let mut todo: Vec<usize> = match roots {
+        None => (0..env.consts.len()).collect(),
+        Some(rs) => rs.iter().filter_map(|&n| index(n)).collect(),
     };
-    for c in kept() {
+    while let Some(i) = todo.pop() {
+        if roots.is_some() && std::mem::replace(&mut kept[i], true) {
+            continue;
+        }
+        let c = &env.consts[i];
         seen.name(env, c.name);
         c.params.iter().for_each(|&n| seen.name(env, n));
         seen.expr(env, c.ty);
         match &c.kind {
             Kind::Axiom | Kind::Quot(_) => {}
-            Kind::Theorem { .. } if !proofs => {}
+            Kind::Theorem { .. } if roots.is_some() => {}
             Kind::Def { value, .. } | Kind::Theorem { value } | Kind::Opaque { value } => {
                 seen.expr(env, *value)
             }
-            Kind::Inductive { all, ctors, .. } => all
-                .iter()
-                .chain(ctors.iter())
-                .for_each(|&n| seen.name(env, n)),
-            Kind::Ctor { induct, .. } => seen.name(env, *induct),
+            Kind::Inductive { all, ctors, .. } => {
+                seen.met.extend(all.iter().chain(ctors.iter()));
+                all.iter()
+                    .chain(ctors.iter())
+                    .for_each(|&n| seen.name(env, n))
+            }
+            Kind::Ctor { induct, .. } => {
+                seen.met.push(*induct);
+                seen.name(env, *induct)
+            }
             Kind::Rec(r) => {
+                seen.met.extend(r.all.iter());
                 r.all.iter().for_each(|&n| seen.name(env, n));
                 seen.name(env, r.major);
                 for rule in r.rules.iter() {
+                    seen.met.push(rule.ctor);
                     seen.name(env, rule.ctor);
                     seen.expr(env, rule.rhs);
                 }
             }
+        }
+        let met = seen.met.drain(..);
+        match roots {
+            Some(_) => todo.extend(met.filter_map(index)),
+            None => drop(met),
         }
     }
     let at = |kept: &[bool]| {
@@ -207,21 +184,21 @@ fn encode(env: &Env, keep: &[bool], proofs: bool) -> Vec<u8> {
         };
         rec.iter().for_each(|&x| put(&mut o, x));
     }
-    put(&mut o, kept().count() as u64);
+    put(&mut o, kept.iter().filter(|&&k| k).count() as u64);
     let names_of = |o: &mut Vec<u8>, ns: &[Name]| {
         put(o, ns.len() as u64);
         ns.iter().for_each(|&n| put(o, name(n)));
     };
-    for c in kept() {
+    for (c, _) in env.consts.iter().zip(&kept).filter(|(_, k)| **k) {
         put(&mut o, name(c.name));
         names_of(&mut o, &c.params);
         put(&mut o, ex(c.ty));
         match &c.kind {
             Kind::Axiom => put(&mut o, 0),
-            Kind::Theorem { .. } if !proofs => put(&mut o, 0),
             Kind::Def { value, height } => [1, ex(*value), u64::from(*height)]
                 .iter()
                 .for_each(|&x| put(&mut o, x)),
+            Kind::Theorem { .. } if roots.is_some() => put(&mut o, 0),
             Kind::Theorem { value } => [2, ex(*value)].iter().for_each(|&x| put(&mut o, x)),
             Kind::Opaque { value } => [3, ex(*value)].iter().for_each(|&x| put(&mut o, x)),
             Kind::Quot(q) => [4, *q as u64].iter().for_each(|&x| put(&mut o, x)),
@@ -452,6 +429,8 @@ struct Seen {
     nats: Vec<bool>,
     strs: Vec<bool>,
     exprs: Vec<bool>,
+    /// The constants the terms marked since the last drain name.
+    met: Vec<Name>,
 }
 
 impl Seen {
@@ -487,6 +466,7 @@ impl Seen {
                 Expr::BVar(_) | Expr::FVar(_) => {}
                 Expr::Sort(l) => self.level(env, l),
                 Expr::Const(n, ls) => {
+                    self.met.push(n);
                     self.name(env, n);
                     self.lists[ls.0 as usize] = true;
                     env.store
@@ -499,6 +479,7 @@ impl Seen {
                 Expr::Nat(i) => self.nats[i as usize] = true,
                 Expr::Str(i) => self.strs[i as usize] = true,
                 Expr::Proj(n, _, a) => {
+                    self.met.push(n);
                     self.name(env, n);
                     stack.push(a);
                 }

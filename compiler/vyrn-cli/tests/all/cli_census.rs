@@ -85,7 +85,7 @@ fn main_sections() -> Vec<Section> {
         sec("fn real_main", Cmd("(dispatch)")),
         sec("fn check_cmd", Cmd("check")),
         sec("fn failed", Shared),
-        sec("fn emit_wat", Cmd("emit-wat, emit-lowered")),
+        sec("fn emit_wat", Cmd("emit-wat, emit-lean, emit-lowered")),
         sec("fn emit_gen", Cmd("emit-gen")),
         sec("fn generated", Shared),
         sec("fn scaffold", Cmd("new")),

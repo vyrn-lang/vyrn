@@ -177,16 +177,18 @@ case $kind in
     fi
     ;;
   queue)
-    pr=$(gh api "$repo/pulls/$number")
-    url=$(echo "$pr" | jq -r .html_url)
-    if [ "$(echo "$pr" | jq -r .merged)" = true ]; then echo "$url (already merged)"; exit 0; fi
-    [ "$(echo "$pr" | jq -r .state)" = open ] || fail "pull request $number is closed"
-    [ "$(echo "$pr" | jq -r .head.sha)" = "$sha" ] || fail "head of $number is not $sha"
-    queued=$(gh api graphql -f id="$(echo "$pr" | jq -r .node_id)" \
+    # A file, not a shell variable: dash's echo turns a body's \n into a
+    # newline, and jq refuses the control character.
+    gh api "$repo/pulls/$number" > "$tmp/pr.json"
+    url=$(jq -r .html_url "$tmp/pr.json")
+    if [ "$(jq -r .merged "$tmp/pr.json")" = true ]; then echo "$url (already merged)"; exit 0; fi
+    [ "$(jq -r .state "$tmp/pr.json")" = open ] || fail "pull request $number is closed"
+    [ "$(jq -r .head.sha "$tmp/pr.json")" = "$sha" ] || fail "head of $number is not $sha"
+    queued=$(gh api graphql -f id="$(jq -r .node_id "$tmp/pr.json")" \
       -f query='query($id: ID!) { node(id: $id) { ... on PullRequest { isInMergeQueue } } }' \
       --jq .data.node.isInMergeQueue)
     if [ "$queued" = true ]; then echo "$url (already queued)"; exit 0; fi
-    gh api graphql -f id="$(echo "$pr" | jq -r .node_id)" -f sha="$sha" \
+    gh api graphql -f id="$(jq -r .node_id "$tmp/pr.json")" -f sha="$sha" \
       -f query='mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) { mergeQueueEntry { position } } }' \
       --jq '.data.enqueuePullRequest.mergeQueueEntry.position' > "$tmp/position"
     echo "$url (queued at position $(cat "$tmp/position"))"
