@@ -680,9 +680,10 @@ fn erase_site(
 }
 
 /// Erases the value type `V` of the result type `Option<V>` to its base,
-/// where that is an integer type, and joins its rule, with `@payload(value)` in place of `value`, to the
-/// result clause `clause`: the integer prover reads it of the integer a
-/// `Some` holds ([`crate::core::check::PAYLOAD`]), and no build checks it.
+/// where that is an integer type, and joins its rule, with `@some(value)` in
+/// place of `value`, to the result clause `clause`: the integer prover reads
+/// it of the integer a `Some` holds ([`crate::core::check::PAYLOAD`]), and no
+/// build checks it.
 fn payload_site(
     ty: &mut Type,
     clause: &mut Option<Expr>,

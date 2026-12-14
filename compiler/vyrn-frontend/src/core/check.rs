@@ -131,7 +131,7 @@ impl Raises {
             Raises::Measure { .. } => "measure",
             Raises::Depends { .. } => "depends",
             Raises::Fields { .. } => "fields",
-            Raises::Payload => "payload",
+            Raises::Payload => "where-some",
         }
     }
 
@@ -237,8 +237,8 @@ pub struct Ensures {
     /// is refused.
     payload: Vec<Atom>,
     /// The clause in source form, which a refusal of a payload comparison
-    /// quotes.
-    pub clause: Arc<str>,
+    /// quotes; `None` where it compares no payload, which allocates nothing.
+    pub clause: Option<Arc<str>>,
     /// How many parameters the function takes.
     params: usize,
     /// The sentence a failure prints ([`crate::trap::result_clause`]).
@@ -1720,12 +1720,13 @@ impl Ensures {
         }
         let says = crate::trap::result_clause(func).into();
         let params = f.params.len();
+        let clause = (!payload.is_empty()).then(|| spelled(e).into());
         Ok(Some(Ensures {
             atoms,
             or,
             products,
             payload,
-            clause: spelled(e).into(),
+            clause,
             params,
             says,
             line,
@@ -2275,22 +2276,24 @@ fn conj(
             }
             _ => false,
         };
-        let mut parts = Vec::new();
-        split(rhs, &mut parts);
-        let mut opaque_parts = Vec::new();
-        for p in parts {
-            match some.then(|| payload_read(p, orders)).flatten() {
-                Some(q) => conj(of, &q, false, decls, &mut Vec::new(), rest)?,
-                None => opaque_parts.push(p),
+        let then = match some {
+            false => side(rhs, true)?,
+            true => {
+                let mut parts = Vec::new();
+                split(rhs, &mut parts);
+                let mut then = Vec::new();
+                for p in parts {
+                    match payload_read(p, orders) {
+                        Some(q) => conj(of, &q, false, decls, &mut Vec::new(), rest)?,
+                        None => then.extend(side(p, true)?),
+                    }
+                }
+                then
             }
-        }
-        if opaque_parts.is_empty() {
+        };
+        if then.is_empty() {
             return Ok(());
         }
-        let then = (opaque_parts.into_iter())
-            .map(|p| side(p, true))
-            .collect::<Result<Vec<_>, _>>()?
-            .concat();
         rest.implied.push(Implied {
             when,
             then,
@@ -2756,13 +2759,13 @@ fn operand(
 }
 
 /// The spelling of the integer a `Some` result holds in a result clause:
-/// `@payload(value)`. `std/option`'s `payload(value)` under `isSome(value)
+/// `@some(value)`. `std/option`'s `payload(value)` under `isSome(value)
 /// ==>` reads as it. `@` is no identifier character, so only the erasure of
 /// a value type writes it ([`crate::ctor`]): `Option<Index<xs>>` states
-/// `@payload(value) < xs.length`.
-pub const PAYLOAD: &str = "@payload";
+/// `@some(value) < xs.length`.
+pub const PAYLOAD: &str = "@some";
 
-/// [`operand`] of `@payload(value)` in the clause `of`: the integer the
+/// [`operand`] of `@some(value)` in the clause `of`: the integer the
 /// result holds where it is `Some`, as the part [`PAYLOAD`] of `Name(0)`.
 fn payload(
     of: Of,

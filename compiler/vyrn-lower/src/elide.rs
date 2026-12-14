@@ -5519,8 +5519,13 @@ impl<'a> Walk<'a> {
                 // A `None` holds every comparison over its payload.
                 let none = |o: &Operand| matches!((&o.of, o.part.as_deref()), (Val::Name(m), Some(PAYLOAD)) if self.nones.contains(m));
                 let some = |a: &&Atom| !a.l.terms().chain(a.r.terms()).any(|(_, o)| none(o));
-                let atoms: Vec<Atom> = atoms.iter().filter(some).cloned().collect();
-                let mut out = self.atom_goals(st, &atoms)?;
+                let mut out = match atoms.iter().all(|a| some(&a)) {
+                    true => self.atom_goals(st, atoms)?,
+                    false => {
+                        let held: Vec<Atom> = atoms.iter().filter(some).cloned().collect();
+                        self.atom_goals(st, &held)?
+                    }
+                };
                 // A case the state proves, or else the first, whose goals fail.
                 let holds = |g: &Lin| (st.prover().ge0_deep(g)).is_some_and(|c| c.verify(st, g));
                 let mut each = or.iter().filter_map(|c| self.atom_goals(st, c));

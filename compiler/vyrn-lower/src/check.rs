@@ -127,7 +127,7 @@ fn list(
         let mut guards = Vec::new();
         let mut clauses = Vec::new();
         let mut ruled = None;
-        let mut returned = Vec::new();
+        let mut returned = [None, None];
         let line = match &s {
             St::Let(n, rhs) => {
                 rhs_guards(body, tys, rhs, &mut guards);
@@ -161,7 +161,7 @@ fn list(
             .map(|(r, g)| (Raises::Row(r), g))
             .chain(ruled.map(|g| (ruling(body, tys, &g), g)))
             .chain(clauses.into_iter().map(|g| (Raises::Clause, g)))
-            .chain(returned);
+            .chain(returned.into_iter().flatten());
         let span = s.span(&body.names);
         for (rule, guard) in guards {
             out.push(St::Check(row(lines, line, span, rule, guard)));
@@ -500,9 +500,9 @@ fn row(
 /// for a return of nothing: its check, where it states a comparison or a
 /// product, and the proof of its comparisons over the payload of `value`,
 /// where it states one. Empty for a body without a clause.
-fn ensured(body: &Body, value: Option<&Val>) -> Vec<(Raises, Guard)> {
+fn ensured(body: &Body, value: Option<&Val>) -> [Option<(Raises, Guard)>; 2] {
     let Some(e) = body.ensures.as_ref() else {
-        return Vec::new();
+        return [None, None];
     };
     let param = |k: usize| body.params.get(k).map(|n| Val::Name(*n));
     let olds = e.olds();
@@ -515,19 +515,19 @@ fn ensured(body: &Body, value: Option<&Val>) -> Vec<(Raises, Guard)> {
     let payload: Vec<Atom> = (e.payload_over(value, &param, &old))
         .map(|a| a.expect("a payload comparison's operands are on hand"))
         .collect();
-    let proof = (!payload.is_empty()).then(|| {
+    let proof = (e.clause.clone()).map(|says| {
         let guard = Guard::Clause {
             atoms: payload,
             or: Vec::new(),
             products: Vec::new(),
-            says: e.clause.clone(),
+            says,
         };
         (Raises::Payload, guard)
     });
     let check = e
         .checks()
         .then(|| (Raises::Result, clause_check(body, value)));
-    check.into_iter().chain(proof).collect()
+    [check, proof]
 }
 
 /// The check of `body`'s result clause before a return of `value`, `None`

@@ -219,7 +219,7 @@ fn pick(b: Array<Int64>) -> Int64 {
 ";
     assert_eq!(
         verdicts(src, "find"),
-        ["proved array-index", "proof payload", "proof payload"]
+        ["proved array-index", "proof where-some", "proof where-some"]
     );
     assert_eq!(verdicts(src, "pick"), ["proved array-index"]);
 }
