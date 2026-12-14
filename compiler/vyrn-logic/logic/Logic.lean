@@ -2910,6 +2910,10 @@ def Strict {V : Type} (r : V -> V -> Bool) (d : V) (xs : List V) : Prop :=
 theorem back {A : Type} (P : A -> Prop) (a b : A) (h : a = b) (p : P b) : P a := by
   subst h; exact p
 
+/-- What holds of `a` holds of what `a` equals. -/
+theorem fwd {A : Type} (P : A -> Prop) (a b : A) (h : a = b) (p : P a) : P b := by
+  subst h; exact p
+
 /-- A guard on an empty sequence never holds. -/
 theorem vacuous {V : Type} (P : Prop) (xs : List V) (h : xs = []) (g : Ne xs []) : P :=
   absurd h g

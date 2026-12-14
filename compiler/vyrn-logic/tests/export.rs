@@ -122,6 +122,7 @@ const LOGIC: [(&str, &[&str]); 5] = [
         "seq.ndjson",
         &[
             "Vyrn.Seq.back",
+            "Vyrn.Seq.fwd",
             "Vyrn.Seq.vacuous",
             "Vyrn.Seq.get_append_left",
             "Vyrn.Seq.get_snoc",
@@ -191,23 +192,31 @@ fn std_logic_rechecks() {
 
 /// Each export the compiler embeds, and the image of it checked that it
 /// embeds instead.
-const IMAGES: [(&str, &str); 4] = [
-    ("cert.ndjson", "cert.image"),
-    ("prove.ndjson", "prove.image"),
-    ("toy.ndjson", "toy.image"),
-    ("seq.ndjson", "seq.image"),
+/// Each export and its image; an image with a namespace holds the
+/// statements of that namespace's constants alone ([`image::statements`]).
+const IMAGES: [(&str, &str, Option<&str>); 4] = [
+    ("cert.ndjson", "cert.image", None),
+    ("prove.ndjson", "prove.image", None),
+    ("toy.ndjson", "toy.image", None),
+    ("seq.ndjson", "seq.image", Some("Vyrn.Seq.")),
 ];
 
 /// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
 /// image; otherwise a stale image fails.
 #[test]
 fn each_image_is_the_checked_export() {
-    for (file, image_file) in IMAGES {
+    for (file, image_file, statements) in IMAGES {
         let mut env = Env::default();
         let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
         let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
         assert!(report.refused.is_empty(), "{file} checks");
-        let made = image::write(&env);
+        let made = match statements {
+            None => image::write(&env),
+            Some(ns) => {
+                let root = |c: &vyrn_logic::Const| env.store.show_name(c.name).starts_with(ns);
+                image::statements(&env, &root)
+            }
+        };
         let path = logic_dir().join(image_file);
         if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
             std::fs::write(&path, &made).expect("a writable logic directory");
@@ -223,7 +232,7 @@ fn each_image_is_the_checked_export() {
 /// Loading an image and writing it again gives the same bytes.
 #[test]
 fn an_image_loads_to_itself() {
-    for (_, image_file) in IMAGES {
+    for (_, image_file, _) in IMAGES {
         let kept = std::fs::read(logic_dir().join(image_file)).expect("the committed image");
         let env = image::load(&kept).expect("the committed image loads");
         assert!(image::write(&env) == kept, "{image_file}");
