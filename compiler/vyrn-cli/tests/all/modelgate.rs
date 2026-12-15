@@ -440,8 +440,10 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             let cert = lg.k("Vyrn.Pf", 0);
             let certs = lg.list(cert, &certs);
             let yes = lg.refl_true();
-            let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre, post, certs, yes]);
-            let ty = lg.triple(r, p, pre, post);
+            // No typing: every slot holds any `Word`, and no goal gains a fact.
+            let (t, cs) = (lg.typing(&model::Typing::default()), lg.nats(&[]));
+            let proof = lg.app("Vyrn.toy_sound", 0, &[t, cs, rn, p, pre, post, certs, yes]);
+            let ty = lg.triple(r, t, p, pre, post);
             lg.check(ty, proof)
                 .expect("the kernel accepts the proof of countUp");
             println!(
@@ -461,7 +463,8 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
                 Ok(None),
                 "countUp(1) traps at its result check"
             );
-            let s = lg.state(&[(n, 1)]);
+            let args = lg.args(&[(n, 1)]);
+            let s = lg.app("Vyrn.Env.ofArgs", 0, &[args]);
             let f = lg.nat(10);
             let t = lg.k("Vyrn.Trap.check", 0);
             let (run, ctl, env) = (
@@ -484,13 +487,14 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
             lg.check(claim, hrun).expect("the run of countUp(1) traps");
             let yes = lg.refl_true();
             let rn = lg.nat(r as u64);
+            let typing = lg.typing(&model::Typing::default());
             let refute = lg.app(
                 "Vyrn.Toy.refute",
                 0,
-                &[rn, p, pre, post, s, f, t, hrun, yes],
+                &[typing, rn, p, pre, post, args, f, t, hrun, yes, yes],
             );
             let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
-            let triple = lg.triple(r, p, pre, post);
+            let triple = lg.triple(r, typing, p, pre, post);
             let not = lg.app("Not", 0, &[triple]);
             lg.check(not, refute)
                 .expect("the kernel accepts the refutation");

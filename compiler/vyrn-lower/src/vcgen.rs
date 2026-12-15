@@ -30,7 +30,7 @@ use vyrn_frontend::core::{rows, Body, St};
 use vyrn_frontend::trap::Rule;
 use vyrn_prove::omega::{self, Row};
 
-use crate::model::{self, Ex, Logic, Poly, Slots, Stmt, Types};
+use crate::model::{self, Ex, Logic, Poly, Slots, Stmt, Types, Typing};
 
 /// The obligation a goal comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,9 @@ pub enum Ob {
     /// A write `setF` reads by binding the local it writes: the goal under
     /// the binder holds the obligations, each named by its own.
     Set,
+    /// A premise the typing gives: a local or an element within its type's
+    /// bounds, which a refusal leaves unsaid.
+    Typed,
 }
 
 impl Ob {
@@ -75,7 +78,7 @@ impl Ob {
                 format!("{}.{}", loop_name(n), if entry { "entry" } else { "keeps" })
             }
             Ob::Fits => "fits".into(),
-            Ob::Never | Ob::Set => "result".into(),
+            Ob::Never | Ob::Set | Ob::Typed => "result".into(),
         }
     }
 }
@@ -790,6 +793,120 @@ fn win(e: &Ex) -> (i128, i128) {
     }
 }
 
+/// `Ex.winT`: the bounds every value of `e` lies in where the locals keep
+/// typing `t`.
+fn win_t(e: &Ex, t: &Typing) -> (i128, i128) {
+    match e {
+        Ex::Var(x) => t.slot(*x),
+        Ex::Get(a, _) => t.elems(*a),
+        Ex::Lit(v) if MIN <= *v && *v <= 0 => (*v, 1),
+        Ex::Lit(v) if 0 <= *v && *v < WORD => (0, v + 1),
+        Ex::Lit(_) => model::WORD,
+        Ex::Op(
+            "Vyrn.Ex.lt" | "Vyrn.Ex.le" | "Vyrn.Ex.eq" | "Vyrn.Ex.ne" | "Vyrn.Ex.and"
+            | "Vyrn.Ex.or" | "Vyrn.Ex.not",
+            _,
+        ) => (0, 2),
+        Ex::Div(a, _) => win_t(a, t),
+        e => win(e),
+    }
+}
+
+/// `winSub w v`: `w` within `v`.
+fn win_sub(w: (i128, i128), v: (i128, i128)) -> bool {
+    v.0 <= w.0 && w.1 <= v.1
+}
+
+/// The first write of `ss` whose value may leave its target's bounds under
+/// `t`: a slot (`Ok`) or an array (`Err`); `None` where `Stmt.typed` holds.
+fn untyped(ss: &[Stmt], t: &Typing) -> Option<Result<usize, usize>> {
+    ss.iter().find_map(|s| match s {
+        Stmt::Set(x, e) => (!win_sub(win_t(e, t), t.slot(*x))).then_some(Ok(*x)),
+        Stmt::Store(a, _, e) | Stmt::Push(a, e) => {
+            (!win_sub(win_t(e, t), t.elems(*a))).then_some(Err(*a))
+        }
+        Stmt::Ite(_, a, b) => untyped(a, t).or_else(|| untyped(b, t)),
+        Stmt::Loop { body, .. } | Stmt::Block(body) => untyped(body, t),
+        _ => None,
+    })
+}
+
+/// The typing of `body`'s types that `ss` keeps: each write that may leave
+/// its target's bounds drops the target's, until none does.
+fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
+    let names: Vec<_> = body.names.iter().map(|n| n.ty.clone()).collect();
+    let mut t = slots.typing(&names);
+    while let Some(w) = untyped(ss, &t) {
+        match w {
+            Ok(x) => t.v.retain(|(y, _)| *y != x),
+            Err(a) => t.a.retain(|(b, _)| *b != a),
+        }
+    }
+    t
+}
+
+/// The locals a binder of `f` binds.
+fn bound(f: &F, out: &mut Vec<usize>) {
+    match f {
+        F::Tt | F::Atom(..) => {}
+        F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
+            bound(a, out);
+            bound(b, out);
+        }
+        F::Bind(_, k, _, _, b, _) => {
+            out.push(*k);
+            bound(b, out);
+        }
+    }
+}
+
+/// The atoms `t` bounds that `f` reads, in the order met, but a local some
+/// binder of `fs` binds and an element at one: a fact of one would keep the
+/// binder from naming its value by the local.
+fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
+    let poly = |l: &Poly, out: &mut Vec<usize>| {
+        for c in l.ts.keys().flatten() {
+            let bounded = match model::atomic(*c) {
+                model::Atomic::Local(x) => !binds.contains(&x) && t.v.iter().any(|(y, _)| *y == x),
+                model::Atomic::Read { a, r, j } => {
+                    r != 0 && !(r == 1 && binds.contains(&j)) && t.a.iter().any(|(b, _)| *b == a)
+                }
+            };
+            if bounded && !out.contains(c) {
+                out.push(*c);
+            }
+        }
+    };
+    match f {
+        F::Tt => {}
+        F::Atom(l, _) => poly(l, out),
+        F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
+            typed_atoms(a, t, binds, out);
+            typed_atoms(b, t, binds, out);
+        }
+        F::Bind(_, _, lo, hi, b, _) => {
+            poly(lo, out);
+            poly(hi, out);
+            typed_atoms(b, t, binds, out);
+        }
+    }
+}
+
+/// `Typing.facts t cs`: each atom of `cs` within its bounds.
+fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
+    let mut out = Vec::with_capacity(2 * cs.len());
+    for c in cs {
+        let (lo, hi) = match model::atomic(*c) {
+            model::Atomic::Local(x) => t.slot(x),
+            model::Atomic::Read { r: 0, .. } => continue,
+            model::Atomic::Read { a, .. } => t.elems(a),
+        };
+        out.push(Poly::var(*c, 1).shift(-lo));
+        out.push(Poly::var(*c, -1).shift(hi - 1));
+    }
+    out
+}
+
 /// `setF`.
 fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(l) = ex_poly(e) {
@@ -1277,42 +1394,60 @@ fn prove_by<E>(
     let pre = precondition(body, slots)?;
     let post = model::post(body, slots).ok()?;
     let r = slots.r;
-    let mut cands: Vec<Vec<Poly>> = Vec::new();
-    candidates(&ss, &pre, &mut Vec::new(), &mut cands);
-    let (goals, ss) = loop {
-        let mut annotated = ss.clone();
-        annotate(&mut annotated, &cands, &mut 0);
-        let vc = Vc {
-            r,
-            tags: tags_of(&ss, &cands),
-        };
-        let goals = goals(&vc, &annotated, &pre, &post)?;
-        let mut dropped = false;
-        for g in goals.iter().flat_map(|g| g.leaves(r + 2)) {
-            if let Ob::Inv {
-                n, cand: Some(j), ..
-            } = g.ob
-            {
-                let closed = g
-                    .atoms()
-                    .and_then(|(hs, l)| certificate(&hs, l, Reach::Ring));
-                if closed.is_none() && !cands[n][j].ts.is_empty() {
-                    cands[n][j] = Poly::constant(0);
-                    dropped = true;
+    // Most bodies close without the typing's facts, whose premises cost each
+    // certificate's search; a body that does not tries again with them.
+    let attempt = |t: &Typing, only: Option<&[usize]>| {
+        let mut cands: Vec<Vec<Poly>> = Vec::new();
+        candidates(&ss, &pre, &mut Vec::new(), &mut cands);
+        let ((goals, cs), ss) = loop {
+            let mut annotated = ss.clone();
+            annotate(&mut annotated, &cands, &mut 0);
+            let vc = Vc {
+                r,
+                tags: tags_of(&ss, &cands),
+            };
+            let (goals, cs) = goals(&vc, &annotated, &pre, &post, t, only)?;
+            let mut dropped = false;
+            for g in goals.iter().flat_map(|g| g.leaves(r + 2)) {
+                if let Ob::Inv {
+                    n, cand: Some(j), ..
+                } = g.ob
+                {
+                    let closed = g
+                        .atoms()
+                        .and_then(|(hs, l)| certificate(&hs, l, Reach::Ring));
+                    if closed.is_none() && !cands[n][j].ts.is_empty() {
+                        cands[n][j] = Poly::constant(0);
+                        dropped = true;
+                    }
                 }
             }
+            if !dropped {
+                break ((goals, cs), annotated);
+            }
+        };
+        let mut pfs = Vec::with_capacity(goals.len());
+        for g in &goals {
+            match close(g) {
+                Ok(p) => pfs.push(p),
+                Err(e) => return Some(Err((g.clone(), e))),
+            }
         }
-        if !dropped {
-            break (goals, annotated);
+        Some(Ok((ss, cs, pfs)))
+    };
+    // A proof that reads no fact needs no typing, whose check the kernel
+    // would run for nothing: the empty typing holds of every state.
+    let none = Typing::default();
+    let (ss, cs, pfs, t) = match attempt(&none, Some(&[]))? {
+        Ok((ss, cs, pfs)) => (ss, cs, pfs, none),
+        Err(_) => {
+            let t = typing(&ss, body, slots);
+            match attempt(&t, None)? {
+                Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
+                Err(e) => return Some(Err(e)),
+            }
         }
     };
-    let mut pfs = Vec::with_capacity(goals.len());
-    for g in &goals {
-        match close(g) {
-            Ok(p) => pfs.push(p),
-            Err(e) => return Some(Err((g.clone(), e))),
-        }
-    }
     lg.scoped(|lg| {
         let p = model::term(lg, &ss);
         let pre_t = lg.conj(&pre, &[]);
@@ -1322,8 +1457,9 @@ fn prove_by<E>(
         let pfs = lg.list(ty, &pfs);
         let rn = lg.nat(r as u64);
         let yes = lg.refl_true();
-        let proof = lg.app("Vyrn.toy_sound", 0, &[rn, p, pre_t, post, pfs, yes]);
-        let ty = lg.triple(r, p, pre_t, post);
+        let (tt, cs) = (lg.typing(&t), lg.nats(&cs));
+        let proof = lg.app("Vyrn.toy_sound", 0, &[tt, cs, rn, p, pre_t, post, pfs, yes]);
+        let ty = lg.triple(r, tt, p, pre_t, post);
         lg.check(ty, proof).ok().map(|()| Ok(()))
     })
 }
@@ -1431,8 +1567,9 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
         };
         let post = model::post(body, &slots)
             .map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
-        let gs =
-            goals(&vc, &ss, &pre, &post).ok_or("`vcgen` reads no condition but a comparison")?;
+        let t = typing(&ss, body, &slots);
+        let (gs, _) = goals(&vc, &ss, &pre, &post, &t, None)
+            .ok_or("`vcgen` reads no condition but a comparison")?;
         let loops = lines(&ss);
         let mut names: Vec<String> = Vec::new();
         for g in gs.iter().flat_map(|g| g.leaves(slots.r + 2)) {
@@ -1575,7 +1712,7 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         }
     }
     let hyps: Vec<String> = (g.hyps.iter())
-        .filter(|h| !matches!(h, F::Imp(..) | F::Tru(..)))
+        .filter(|h| !matches!(h, F::Imp(..) | F::Tru(..) | F::Atom(_, Ob::Typed)))
         .map(|h| said_f(h, &lin, &sum, &local))
         .collect();
     format!(
@@ -1587,7 +1724,17 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
 
 /// The goals of `ss` from `pre`, in `Vyrn.goalsAll`'s order; `None` where a
 /// statement is outside what `Vyrn.wp` covers.
-fn goals(vc: &Vc, ss: &[Stmt], pre: &[Poly], post: &[model::Quant]) -> Option<Vec<Goal>> {
+/// The goals of `ss` from `pre` to `post`, each with the facts typing `t`
+/// gives of the atoms `only` names, or of every atom they read, as
+/// premises, and those atoms, as `Toy.check` states them.
+fn goals(
+    vc: &Vc,
+    ss: &[Stmt],
+    pre: &[Poly],
+    post: &[model::Quant],
+    t: &Typing,
+    only: Option<&[usize]>,
+) -> Option<(Vec<Goal>, Vec<usize>)> {
     let q = Post {
         next: ff(Ob::Never),
         brk: ff(Ob::Never),
@@ -1595,11 +1742,28 @@ fn goals(vc: &Vc, ss: &[Stmt], pre: &[Poly], post: &[model::Quant]) -> Option<Ve
         ret: conj(&[], post, |_| Ob::Check(Raises::Result)),
     };
     let (q, os) = vc.wp_list(ss, 0, &q)?;
-    let mut out = Vec::new();
-    for f in std::iter::once(imp(conj(pre, &[], |_| Ob::Never), q)).chain(os) {
-        f.goals(&[], &mut out)?;
+    let fs: Vec<F> = std::iter::once(imp(conj(pre, &[], |_| Ob::Never), q))
+        .chain(os)
+        .collect();
+    let mut binds = Vec::new();
+    for f in &fs {
+        bound(f, &mut binds);
     }
-    Some(out)
+    let mut cs = Vec::new();
+    match only {
+        Some(only) => cs.extend_from_slice(only),
+        None => {
+            for f in &fs {
+                typed_atoms(f, t, &binds, &mut cs);
+            }
+        }
+    }
+    let typed = conj(&facts(t, &cs), &[], |_| Ob::Typed);
+    let mut out = Vec::new();
+    for f in fs {
+        imp(typed.clone(), f).goals(&[], &mut out)?;
+    }
+    Some((out, cs))
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
@@ -1878,7 +2042,9 @@ pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
         let shown = (body.params.iter())
             .map(|p| slots.spell(p.index(), &body.names[p.index()].ty, &at))
             .collect();
-        return confirm(&ss, &pre, slots.r, &args).then_some(Refuted {
+        // The run refutes the triple from every state, which needs no typing.
+        let t = Typing::default();
+        return confirm(&ss, &pre, slots.r, &t, &args).then_some(Refuted {
             args: shown,
             value,
             line,
@@ -1925,13 +2091,13 @@ fn values(x: usize, pre: &[Poly]) -> Vec<i64> {
 
 /// Whether the logic kernel accepts `Vyrn.Toy.refute` for the run of `ss`
 /// from `args`.
-fn confirm(ss: &[Stmt], pre: &[Poly], r: usize, args: &[(usize, i64)]) -> bool {
+fn confirm(ss: &[Stmt], pre: &[Poly], r: usize, t: &Typing, args: &[(usize, i64)]) -> bool {
     with_logic(|lg| {
         lg.scoped(|lg| {
             let p = model::term(lg, ss);
             let pre = lg.polys(pre);
             let post = lg.k("Vyrn.F.tt", 0);
-            let s = lg.state(args);
+            let (tt, s) = (lg.typing(t), lg.args(args));
             let f = lg.nat(FUEL);
             let t = lg.k("Vyrn.Trap.check", 0);
             let (ctl, env) = (lg.k("Vyrn.Ctl", 0), lg.k("Vyrn.Env", 0));
@@ -1944,10 +2110,10 @@ fn confirm(ss: &[Stmt], pre: &[Poly], r: usize, args: &[(usize, i64)]) -> bool {
             let proof = lg.app(
                 "Vyrn.Toy.refute",
                 0,
-                &[rn, p, pre, post, s, f, t, hrun, yes],
+                &[tt, rn, p, pre, post, s, f, t, hrun, yes, yes],
             );
             let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
-            let triple = lg.triple(r, p, pre, post);
+            let triple = lg.triple(r, tt, p, pre, post);
             let not = lg.app("Not", 0, &[triple]);
             lg.check(not, proof).is_ok()
         })

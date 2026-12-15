@@ -610,7 +610,14 @@ constructor serves every width and signedness. A literal reads in the
 window of its type, taken from the slot it is set into, the name it is
 compared with or the clause atom's type, so a `UInt64` literal past
 `Int64` is itself; a negative literal whose type nothing names is outside
-the fragment. A value and a clause atom read as `Poly`; `*` of
+the fragment. The model's states are typed: `model::Typing`
+(`Vyrn.Typing`) gives each slot's bounds and each array's elements' from
+the body's types, `Stmt.typed` checks that every set, store and push writes a
+value whose `Ex.winT` lies within its target's, and `Stmt.run_typed` proves
+that a run keeps a typed state typed, so `toy_sound` holds from every typed
+state and each goal takes the bounds of the atoms it reads as premises
+(`Typing.facts`), which a refusal leaves unsaid. `vcgen` drops a target's
+bounds where a write may leave them, until the body is typed. A value and a clause atom read as `Poly`; `*` of
 two locals is a monomial, so a body that multiplies has a model. A `PCert` scales premises
 and products of premises, and the residual must be a constant at least 0.
 A clause atom becomes the facts `0 <= p` that make

@@ -1,0 +1,7 @@
+// A byte read widened to Int64 lies in 0..=255 and no closer: the clause
+// `value <= 254` fails at a byte of 255, so the proof is refused at its goal.
+export fn byteAt(xs: Array<UInt8>, i: Int64 where 0 <= value && value < xs.length) -> Int64 where value <= 254 {
+    return Int64(xs[i])
+} proof {
+    case index => omega
+}
