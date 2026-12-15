@@ -581,9 +581,54 @@ pub fn atomic(c: usize) -> Atomic {
     }
 }
 
-/// `Vyrn.dep`: whether atom `c` is an element at local `x`.
-fn dep(x: usize, c: usize) -> bool {
+/// `Vyrn.span`: each part of a relation atom is an atom code below it.
+pub const SPAN: usize = 1 << 24;
+
+/// `Vyrn.relAt`: relation `k` on the words atoms `x` and `y` hold; `None`
+/// where a part is past [`SPAN`] or the code past `usize`.
+pub fn rel_at(k: usize, x: usize, y: usize) -> Option<usize> {
+    if x >= SPAN || y >= SPAN {
+        return None;
+    }
+    let q = k
+        .checked_mul(SPAN)?
+        .checked_add(x)?
+        .checked_mul(SPAN)?
+        .checked_add(y)?;
+    let q = q.checked_mul(WIDE)?.checked_add(1)?;
+    ATOMS.checked_add(q.checked_mul(3)?)
+}
+
+/// `Vyrn.isRel` with `relK`, `relX` and `relY`: the relation and the parts
+/// of relation atom `c`.
+pub fn rel_parts(c: usize) -> Option<(usize, usize, usize)> {
+    let d = c.checked_sub(ATOMS)?;
+    (d % 3 == 0 && d / 3 % WIDE == 1).then(|| {
+        let m = d / 3 / WIDE;
+        (m / SPAN / SPAN, m / SPAN % SPAN, m % SPAN)
+    })
+}
+
+/// `Vyrn.dep0`: whether atom `c` is an element at local `x`.
+pub fn dep0(x: usize, c: usize) -> bool {
     matches!(atomic(c), Atomic::Read { r: 1, j, .. } if j == x)
+}
+
+/// `Vyrn.dep`: whether atom `c` reads local `x` other than as `x`: an
+/// element at it, or a relation atom with a part that reads it.
+fn dep(x: usize, c: usize) -> bool {
+    let reads = |d: usize| d == x || dep0(x, d);
+    dep0(x, c) || rel_parts(c).is_some_and(|(_, a, b)| reads(a) || reads(b))
+}
+
+/// `Vyrn.readsArr`: whether word atom `d` is an element of array `a`.
+fn reads_arr(a: usize, d: usize) -> bool {
+    matches!(atomic(d), Atomic::Read { a: b, r, .. } if r != 0 && b == a)
+}
+
+/// `Vyrn.relOn`: whether `c` is a relation atom over an element of array `a`.
+pub fn rel_on(a: usize, c: usize) -> bool {
+    rel_parts(c).is_some_and(|(_, x, y)| reads_arr(a, x) || reads_arr(a, y))
 }
 
 /// A polynomial `c + sum k * m` over the slots, as `Vyrn.Poly` reads it, and
@@ -940,6 +985,9 @@ pub enum Ex {
     /// `Vyrn.Ex.fit`: the operand wrapped into the `m` values from `lo`, as
     /// an operation of a type other than `Int64` wraps at its width.
     Fit(i128, u128, Box<Ex>),
+    /// `Vyrn.Ex.rel`: whether relation `k` holds on the two words, as `1`
+    /// or `0`; a pure `Bool` call over values of a type parameter.
+    Rel(usize, Box<Ex>, Box<Ex>),
     Op(&'static str, Vec<Ex>),
 }
 
@@ -1618,6 +1666,10 @@ fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
         Ex::Fit(lo, m, a) => {
             let (lo, m, a) = (lg.int(*lo), lg.nat_wide(*m), ex_term(lg, a));
             lg.app("Vyrn.Ex.fit", 0, &[lo, m, a])
+        }
+        Ex::Rel(k, a, b) => {
+            let (k, a, b) = (lg.nat(*k as u64), ex_term(lg, a), ex_term(lg, b));
+            lg.app("Vyrn.Ex.rel", 0, &[k, a, b])
         }
         Ex::Op(head, args) => {
             let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();

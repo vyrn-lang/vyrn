@@ -146,7 +146,8 @@ fn elem_idx(a: usize, c: usize) -> Option<Poly> {
 /// array `a`, nor (`len`) its length.
 fn clear(p: &Poly, a: usize, len: bool) -> bool {
     let at = model::len_at(a);
-    (p.ts.keys().flatten()).all(|c| elem_idx(a, *c).is_none() && !(len && Some(*c) == at))
+    (p.ts.keys().flatten())
+        .all(|c| elem_idx(a, *c).is_none() && !(len && Some(*c) == at) && !model::rel_on(a, *c))
 }
 
 /// `upd1`: `0 <= l` after array `a` holds `v` at `j` and has length `len`,
@@ -232,6 +233,7 @@ impl F {
         let both = |p: &F, q: &F| Some((p.upd(a, j, v, len)?, q.upd(a, j, v, len)?));
         Some(match self {
             F::Tt => F::Tt,
+            F::Atom(l, _) if (l.ts.keys().flatten()).any(|c| model::rel_on(a, *c)) => return None,
             F::Atom(l, ob) => {
                 let rs: std::collections::BTreeSet<usize> = (l.ts.keys().flatten())
                     .copied()
@@ -341,10 +343,18 @@ impl F {
 
 /// `Poly.ren`: atom `k` read as `y`, and an element at `k` as one at `y`.
 fn ren(p: &Poly, k: usize, y: usize) -> Option<Poly> {
-    let one = |c: usize| match model::atomic(c) {
+    let one0 = |c: usize| match model::atomic(c) {
         _ if c == k => Some(y),
         model::Atomic::Read { a, r: 1, j } if j == k => model::get_at(a, y),
         _ => Some(c),
+    };
+    // `ren1`: a relation atom's parts renamed, where they stay below `span`.
+    let one = |c: usize| match model::rel_parts(c) {
+        Some((r, x, z)) => match (one0(x)?, one0(z)?) {
+            (x, z) if x < model::SPAN && z < model::SPAN => model::rel_at(r, x, z),
+            _ => Some(c),
+        },
+        None => one0(c),
     };
     let mut out = Poly::constant(p.c);
     for (m, v) in &p.ts {
@@ -690,6 +700,21 @@ fn ex_poly(e: &Ex) -> Option<Poly> {
         Ex::Op("Vyrn.Ex.neg", a) => Some(at(0, a)?.scale(-1)),
         Ex::Op("Vyrn.Ex.mul", a) => at(0, a)?.mul(&at(1, a)?),
         Ex::Fit(_, _, a) => ex_poly(a),
+        Ex::Rel(k, a, b) => Some(Poly::var(model::rel_at(*k, word_at(a)?, word_at(b)?)?, 1)),
+        _ => None,
+    }
+}
+
+/// `Ex.wordAt`: the atom whose word `e` is, a local or an element at a
+/// local or a literal.
+fn word_at(e: &Ex) -> Option<usize> {
+    match e {
+        Ex::Var(x) => (*x < model::ATOMS).then_some(*x),
+        Ex::Get(a, i) => match **i {
+            Ex::Var(x) => model::get_at(*a, x),
+            Ex::Lit(j) => model::lit_at(*a, j),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -729,6 +754,7 @@ fn fits(e: &Ex) -> F {
         Ex::Var(_) | Ex::Len(_) => F::Tt,
         Ex::Lit(v) => range(&Poly::constant(*v)),
         Ex::Get(_, i) => fits(i),
+        Ex::Rel(_, a, b) => and(fits(a), fits(b)),
         Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg"), a) => {
             let inner = match &a[..] {
                 [x] => fits(x),
@@ -807,6 +833,7 @@ fn win_t(e: &Ex, t: &Typing) -> (i128, i128) {
             | "Vyrn.Ex.or" | "Vyrn.Ex.not",
             _,
         ) => (0, 2),
+        Ex::Rel(..) => (0, 2),
         Ex::Div(a, _) => win_t(a, t),
         e => win(e),
     }
@@ -1652,11 +1679,19 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         (None, None) if x == r + 1 => "k".to_string(),
         (None, None) => format!("y{}", x - r - 1),
     };
-    let name = |c: usize| match model::atomic(c) {
+    let word = |c: usize| match model::atomic(c) {
         model::Atomic::Local(x) => local(x),
-        model::Atomic::Read { a, r: 0, .. } => format!("{}.length", local(a)),
         model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
         model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
+    };
+    let name = |c: usize| match (model::rel_parts(c), model::atomic(c)) {
+        (Some((k, x, y)), _) => format!("rel{k}({}, {})", word(x), word(y)),
+        (None, a) => match a {
+            model::Atomic::Local(x) => local(x),
+            model::Atomic::Read { a, r: 0, .. } => format!("{}.length", local(a)),
+            model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
+            model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
+        },
     };
     let terms = |l: &Poly| {
         let mut out = String::new();
@@ -1913,7 +1948,7 @@ fn eval(e: &Ex, env: &[i128]) -> i128 {
     match e {
         Ex::Var(x) => env[*x],
         Ex::Lit(v) => *v,
-        Ex::Len(_) | Ex::Get(..) => 0,
+        Ex::Len(_) | Ex::Get(..) | Ex::Rel(..) => 0,
         Ex::Div(a, d) => eval(a, env) / i128::from(*d),
         Ex::Fit(lo, m, a) => {
             let m = *m as i128;

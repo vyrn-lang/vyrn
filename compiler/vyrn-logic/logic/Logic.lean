@@ -1110,9 +1110,17 @@ def nthF : List F -> Nat -> F
   | h :: _, 0 => h
   | _ :: r, j + 1 => nthF r j
 
-/-- Atom `c` with local `k` read as local `y`. -/
-def ren1 (k y c : Nat) : Nat :=
+/-- Word atom `c` with local `k` read as local `y`. -/
+def ren0 (k y c : Nat) : Nat :=
   if c = k then y else if dep0 k c = true then getAt ((c - atoms) / 3 / wide) y else c
+
+/-- Atom `c` with local `k` read as local `y`, in each part of a relation
+atom too; a relation atom whose renamed parts leave `span` stays. -/
+def ren1 (k y c : Nat) : Nat :=
+  if isRel c = true then
+    if ren0 k y (relX c) < span /\ ren0 k y (relY c) < span
+    then relAt (relK c) (ren0 k y (relX c)) (ren0 k y (relY c)) else c
+  else ren0 k y c
 
 def Mono.ren (k y : Nat) (m : Mono) : Mono := m.foldr (fun c acc => Mono.ins (ren1 k y c) acc) []
 
@@ -2826,9 +2834,41 @@ theorem getAt_vals (rho : Env) (a y : Nat) (hy : y < wide) :
   have h4 : (getAt a y - atoms) / 3 % wide = y := by simp only [getAt, wide] at hy |-; omega
   simp only [Env.vals, h1, ite_false, h2, h3, h4]
 
+theorem word_ren0 (env : Env) (k y d : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide)
+    (he : env.v k = env.v y) : env.word (ren0 k y d) = env.word d := by
+  unfold ren0
+  by_cases hc : d = k
+  . subst hc; simp [Env.word, hk, hy, he]
+  . simp only [hc, ite_false]
+    split
+    . rename_i hd
+      simp only [dep0, Bool.and_eq_true, decide_eq_true_eq] at hd
+      obtain ⟨⟨h0, h1⟩, h2⟩ := hd
+      have g1 : Not (getAt ((d - atoms) / 3 / wide) y < atoms) := by simp only [getAt]; omega
+      have g2 : (getAt ((d - atoms) / 3 / wide) y - atoms) % 3 = 1 := by simp only [getAt]; omega
+      have g3 : (getAt ((d - atoms) / 3 / wide) y - atoms) / 3 / wide = (d - atoms) / 3 / wide := by
+        simp only [getAt, wide] at hw |-; omega
+      have g4 : (getAt ((d - atoms) / 3 / wide) y - atoms) / 3 % wide = y := by
+        simp only [getAt, wide] at hw |-; omega
+      have hn : Not (d < atoms) := by omega
+      simp only [Env.word, g1, hn, ite_false, g2, g3, g4, h1, h2, he]
+    . rfl
+
 theorem ren1_vals (env : Env) (k y c : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide)
     (he : env.v k = env.v y) : env.vals (ren1 k y c) = env.vals c := by
   unfold ren1
+  split
+  . rename_i hr
+    split
+    . rename_i hs
+      rw [relAt_vals env _ _ _ hs.1 hs.2, word_ren0 env k y _ hk hy hw he, word_ren0 env k y _ hk hy hw he]
+      simp only [isRel, Bool.and_eq_true, decide_eq_true_eq] at hr
+      obtain ⟨⟨h0, h1⟩, h2⟩ := hr
+      have hn : Not (c < atoms) := by omega
+      simp only [Env.vals, hn, ite_false, h1, h2]
+      simp
+    . rfl
+  unfold ren0
   by_cases hc : c = k
   . subst hc; simp [Env.vals, hk, hy, he]
   . simp only [hc, ite_false]
