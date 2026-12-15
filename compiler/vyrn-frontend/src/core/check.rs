@@ -372,6 +372,9 @@ pub struct Bounded {
     /// Where a result clause guards the quantifier by `value ==>`, `true`,
     /// or by `!value ==>`, `false`: it holds where the `Bool` result is.
     pub when: Option<bool>,
+    /// The comparisons `C` of `C ==> q`: the quantifier holds where each
+    /// does.
+    pub pre: Vec<Atom>,
     pub any: bool,
     pub lo: Side,
     pub hi: Side,
@@ -419,10 +422,14 @@ impl Bounded {
         let atoms = (self.atoms.iter())
             .map(|(l, op, r)| Some((arms(l, &name)?, *op, arms(r, &name)?)))
             .collect::<Option<_>>()?;
+        let pre = (self.pre.iter())
+            .map(|a| a.with(by))
+            .collect::<Option<_>>()?;
         Some(Bounded {
             lo: self.lo.with(by)?,
             hi: self.hi.with(by)?,
             atoms,
+            pre,
             ..self.clone()
         })
     }
@@ -452,7 +459,7 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
                     arms(of, rhs, var, 1, decls)?,
                 ))
             }
-            p => holds(of, p, false, var),
+            p => holds(of, p, false, var, decls),
         })
         .collect::<Result<_, _>>()?;
     let int = |x: &Expr| {
@@ -465,6 +472,7 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
     };
     Ok(Some(Bounded {
         when: None,
+        pre: Vec::new(),
         any: *any,
         lo: int(lo)?,
         hi: int(hi)?,
@@ -481,13 +489,14 @@ fn holds(
     e: &Expr,
     neg: bool,
     var: &str,
+    decls: &dyn Decls,
 ) -> Result<(Arms, BinOp, Arms), crate::rules::Rule> {
     let (name, type_args, args) = match e {
         Expr::Unary {
             op: UnOp::Not,
             expr,
             ..
-        } => return holds(of, expr, !neg, var),
+        } => return holds(of, expr, !neg, var, decls),
         Expr::Call {
             name,
             type_args,
@@ -514,32 +523,15 @@ fn holds(
                 of: Val::Name(Name(j as u32)),
                 part: None,
             };
-            let mut reads = false;
-            crate::ast::each_expr_in(i, &mut |x| {
-                reads |= matches!(x, Expr::Var { name, .. } if name == var);
-                !reads
-            });
-            // The index is the bound name plus a literal.
-            let at = match i {
-                Expr::Var { name, .. } if name == var => vec![(1, Arm::Bound)],
-                Expr::Binary {
-                    op: op @ (BinOp::Add | BinOp::Sub),
-                    lhs,
-                    rhs,
-                    ..
-                } if reads => match (&**lhs, &**rhs) {
-                    (Expr::Var { name, .. }, Expr::Int(value, _)) if name == var => {
-                        let k = if *op == BinOp::Add { 1 } else { -1 };
-                        let lit = Operand {
-                            of: Val::Lit(Lit::Int(*value)),
-                            part: None,
-                        };
-                        vec![(1, Arm::Bound), (k, Arm::Of(lit))]
-                    }
-                    _ => return Err(of.form()),
-                },
-                _ => return Err(of.form()),
-            };
+            // The index is an `Int64` sum of the bound name, names, lengths
+            // and literals, as `k - 1` or `xs.length - 1`.
+            let at = arms(of, i, var, 1, decls)?;
+            if at
+                .iter()
+                .any(|(_, a)| !matches!(a, Arm::Bound | Arm::Of(_)))
+            {
+                return Err(of.form());
+            }
             Ok(Arm::At(xs, at))
         }
         _ => Err(of.form()),
@@ -576,8 +568,9 @@ fn arms(
         !reads
     });
     let neg = |k: i64| k.checked_neg().ok_or_else(|| of.form());
+    let at = matches!(e, Expr::Call { name, .. } if name == AT);
     match e {
-        _ if !reads => {
+        _ if !reads && !at => {
             let (mut s, mut ty) = (None, None);
             side(of, e, k, decls, &mut s, &mut ty)?;
             match (s, ty) {
@@ -2317,6 +2310,36 @@ fn conj(
     if let Some(q) = bounded(of, e, decls)? {
         rest.bounded.push(q);
         return Ok(());
+    }
+    // `C ==> q` in a loop invariant, `C` a conjunction of comparisons.
+    if let (
+        Expr::Binary {
+            op: BinOp::Implies,
+            lhs,
+            rhs,
+            ..
+        },
+        Of::Loop { .. },
+        false,
+        false,
+    ) = (e, of, neg, rest.joined)
+    {
+        if let Some(q) = bounded(of, rhs, decls)? {
+            let (mut pre, mut inner) = (Vec::new(), Rest::of(rest.orders));
+            conj(of, lhs, false, decls, &mut pre, &mut inner)?;
+            let plain = inner.facts.is_empty()
+                && inner.opaque.is_empty()
+                && inner.products.is_empty()
+                && inner.payload.is_empty()
+                && inner.bounded.is_empty()
+                && inner.implied.is_empty()
+                && inner.frames.is_empty();
+            if !plain || pre.is_empty() {
+                return Err(of.form());
+            }
+            rest.bounded.push(Bounded { pre, ..q });
+            return Ok(());
+        }
     }
     // `value ==> q` or `!value ==> q` of a `Bool` result.
     if let (

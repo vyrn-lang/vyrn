@@ -1,0 +1,16 @@
+// Pushing `i + 1` breaks what the invariant says of the last element.
+fn counted(n: Int64 where value >= 1) -> Int64 where value >= 0 {
+    let mut ys: Array<Int64> = []
+    let mut i = 0
+    while i < n where i >= 0 && i == ys.length && (ys.length >= 1 ==> all(k in 0..1, ys[ys.length - 1] == i - 1)) {
+        ys.push(i + 1)
+        i = i + 1
+    }
+    return i
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return counted(3)
+}

@@ -123,15 +123,11 @@ fn conj(ls: &[Poly], qs: &[model::Quant], ob: impl Fn(usize) -> Ob) -> F {
     let quants = (qs.iter().rev()).fold(F::Tt, |acc, q| {
         let o = ob(ls.len());
         let b = (q.body.iter().rev()).fold(F::Tt, |acc, l| and(F::Atom(l.clone(), o), acc));
-        let b = (q.inner.iter().rev()).fold(b, |b, (j, d)| {
-            let lo = Poly::var(q.k, 1).shift(*d);
-            F::Bind(false, *j, lo.clone(), lo.shift(1), Box::new(b), o)
+        let b = (q.inner.iter().rev()).fold(b, |b, (j, lo)| {
+            F::Bind(false, *j, lo.clone(), lo.clone().shift(1), Box::new(b), o)
         });
         let b = F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o);
-        let b = match &q.guard {
-            None => b,
-            Some(g) => imp(F::Atom(g.clone(), Ob::Never), b),
-        };
+        let b = (q.guard.iter().rev()).fold(b, |b, g| imp(F::Atom(g.clone(), Ob::Never), b));
         and(b, acc)
     });
     (ls.iter().enumerate().rev()).fold(quants, |acc, (i, l)| and(F::Atom(l.clone(), ob(i)), acc))

@@ -1,0 +1,18 @@
+// A loop invariant may guard a quantifier by comparisons, and an element's
+// index may be a sum of lengths, names and literals: the last element is
+// one less than `i` wherever there is one.
+fn counted(n: Int64 where value >= 1) -> Int64 where value >= 0 {
+    let mut ys: Array<Int64> = []
+    let mut i = 0
+    while i < n where i >= 0 && i == ys.length && (ys.length >= 1 ==> all(k in 0..1, ys[ys.length - 1] == i - 1)) {
+        ys.push(i)
+        i = i + 1
+    }
+    return i
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return counted(3)
+}

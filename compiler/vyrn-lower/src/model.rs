@@ -1259,13 +1259,13 @@ pub struct Quant {
     pub k: usize,
     pub lo: Poly,
     pub hi: Poly,
-    /// The inner binders, each local `j` over the one value `k + d`, the
-    /// body inside the last.
-    pub inner: Vec<(usize, i128)>,
+    /// The inner binders, each local `j` over the one value of its sum, as
+    /// `k - 1`, the body inside the last.
+    pub inner: Vec<(usize, Poly)>,
     pub body: Vec<Poly>,
-    /// The premise the quantifier holds under: the `Bool` result true, or
-    /// false.
-    pub guard: Option<Poly>,
+    /// The premises the quantifier holds under: the `Bool` result true, or
+    /// false, then each comparison of `C ==> q`.
+    pub guard: Vec<Poly>,
 }
 
 /// The quantifier `q` over slots, `at` the slot of each name it reads.
@@ -1276,6 +1276,11 @@ fn quant(
     sub: &HashMap<String, Bound>,
 ) -> Option<Quant> {
     let k = slots.bound();
+    let by = |n: usize| Some(Val::Name(Name(at(Name(n as u32))? as u32)));
+    let pre = (q.pre.iter())
+        .map(|a| a.with(&by))
+        .collect::<Option<Vec<_>>>();
+    let pre = pre.and_then(|atoms| clause_polys(&atoms, &[], slots));
     let name = |o: &Operand| match &o.of {
         Val::Name(n) => Some(Operand {
             of: Val::Name(Name(at(*n)? as u32)),
@@ -1283,44 +1288,44 @@ fn quant(
         }),
         _ => Some(o.clone()),
     };
-    let inner = std::cell::RefCell::new(Vec::<(usize, i128)>::new());
-    // The local that holds index `i`: the bound name, a name, or an inner
-    // binder over the bound name plus a literal.
+    let inner = std::cell::RefCell::new(Vec::<(usize, Poly)>::new());
+    // The local that holds index `i`: the bound name, a name, a literal, or
+    // an inner binder over a sum of the bound name, lengths, names and
+    // literals, as `k - 1` or `xs.length - 1`.
     let index = |i: &Arms| -> Option<Result<usize, i128>> {
-        Some(match &i[..] {
-            [(1, Arm::Bound)] => Ok(k),
-            [(1, Arm::Bound), (f, Arm::Of(o))] => {
-                let Operand {
-                    of: Val::Lit(Lit::Int(v)),
-                    part: None,
-                } = o
-                else {
-                    return None;
-                };
-                let d = i128::from(*f) * i128::from(*v);
-                let mut inner = inner.borrow_mut();
-                match inner.iter().find(|(_, e)| *e == d) {
-                    Some((j, _)) => Ok(*j),
-                    None if inner.len() < INNER => {
-                        let j = k + 1 + inner.len();
-                        inner.push((j, d));
-                        Ok(j)
-                    }
-                    None => return None,
-                }
-            }
-            [(1, Arm::Of(o))] => match name(o)? {
+        if let [(1, Arm::Of(o))] = &i[..] {
+            return match name(o)? {
                 Operand {
                     of: Val::Name(j),
                     part: None,
-                } => Ok(j.index()),
+                } => Some(Ok(j.index())),
                 Operand {
                     of: Val::Lit(Lit::Int(j)),
                     part: None,
-                } => Err(i128::from(j)),
+                } => Some(Err(i128::from(j))),
+                _ => None,
+            };
+        }
+        let lo = i.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
+            let t = match t {
+                Arm::Bound => Poly::var(k, i128::from(*f)),
+                Arm::Of(o) => operand_poly(*f, &name(o)?, slots, None)?,
                 _ => return None,
-            },
-            _ => return None,
+            };
+            Some(acc.plus(&t, 1))
+        })?;
+        if lo == Poly::var(k, 1) {
+            return Some(Ok(k));
+        }
+        let mut inner = inner.borrow_mut();
+        Some(match inner.iter().find(|(_, e)| *e == lo) {
+            Some((j, _)) => Ok(*j),
+            None if inner.len() < INNER => {
+                let j = k + 1 + inner.len();
+                inner.push((j, lo));
+                Ok(j)
+            }
+            None => return None,
         })
     };
     // The atom of the word an argument of a call holds.
@@ -1386,10 +1391,13 @@ fn quant(
         inner: inner.into_inner(),
         body,
         guard: match q.when {
-            None => None,
-            Some(true) => Some(Poly::var(at(Name(0))?, 1).shift(-1)),
-            Some(false) => Some(Poly::var(at(Name(0))?, -1)),
-        },
+            None => Vec::new(),
+            Some(true) => vec![Poly::var(at(Name(0))?, 1).shift(-1)],
+            Some(false) => vec![Poly::var(at(Name(0))?, -1)],
+        }
+        .into_iter()
+        .chain(pre?)
+        .collect(),
     })
 }
 
@@ -2266,7 +2274,7 @@ impl Arrays<'_> {
                 if self.array(*n) && vs.is_empty() && self.depth == 0 =>
             {
                 let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
-                Stmt::Assume(vec![Poly::var(len, -1)], Vec::new())
+                Stmt::Assume(vec![Poly::var(len, -1), Poly::var(len, 1)], Vec::new())
             }
             St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
             St::Let(n, Rhs::Read(Place::Elem(p, i))) => {
@@ -2887,22 +2895,19 @@ impl Logic {
         for q in qs.iter().rev() {
             let (k, lo, hi) = (self.nat(q.k as u64), self.poly(&q.lo), self.poly(&q.hi));
             let mut b = self.conj(&q.body, &[]);
-            for (j, d) in q.inner.iter().rev() {
-                let (j, lo) = (self.nat(*j as u64), Poly::var(q.k, 1).shift(*d));
+            for (j, lo) in q.inner.iter().rev() {
+                let (j, lo) = (self.nat(*j as u64), lo.clone());
                 let (lo, hi) = (self.poly(&lo), self.poly(&lo.clone().shift(1)));
                 b = self.app("Vyrn.F.all", 0, &[j, lo, hi, b]);
             }
             let head = if q.any { "Vyrn.F.any" } else { "Vyrn.F.all" };
             let q = {
                 let b = self.app(head, 0, &[k, lo, hi, b]);
-                match &q.guard {
-                    None => b,
-                    Some(g) => {
-                        let g = self.poly(g);
-                        let g = self.app("Vyrn.F.atom", 0, &[g]);
-                        self.app("Vyrn.F.imp", 0, &[g, b])
-                    }
-                }
+                (q.guard.iter().rev()).fold(b, |b, g| {
+                    let g = self.poly(g);
+                    let g = self.app("Vyrn.F.atom", 0, &[g]);
+                    self.app("Vyrn.F.imp", 0, &[g, b])
+                })
             };
             out = self.app("Vyrn.F.and", 0, &[q, out]);
         }
