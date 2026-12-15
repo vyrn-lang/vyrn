@@ -1,0 +1,19 @@
+// `forall j: K, m.has(j) == old(m).has(j)` states that a call keeps every key
+// of `m`: a store at a key `m` holds keeps them, so a caller still holds each
+// key it held before the call.
+import { print } from "std/io"
+import { Key } from "std/keys"
+
+fn bump(m: modify Map<Int64, Int64>, k: Key<m>) -> Unit where forall j: Int64, m.has(j) == old(m).has(j) {
+    m[k] = m.get(k) + 1
+}
+
+fn main() -> Int64 {
+    let mut ages: Map<Int64, Int64> = [:]
+    ages[1] = 36
+    ages[2] = 40
+    bump(ages, 1)
+    print(ages.get(2))
+    print(ages.get(1))
+    return 0
+}

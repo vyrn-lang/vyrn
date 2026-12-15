@@ -3657,22 +3657,86 @@ theorem weak_bytes {V : Type} (g : V -> List Nat) : Weak (keyBytes g) where
     . exact .inl x
     . exact .inr (List.lt_of_le_of_lt (List.not_lt.mp x) h)
 
-/-- A pop: `t` is `none` and both are empty, or `t` holds the last of `a`
-and `b` is the rest. -/
+/-- A pop: `t` is `none` and `b` is empty, or `t` holds the last of `a` and
+`b` is the rest. -/
 def Pop {V : Type} (a b : List V) : Option V -> Prop
-  | none => a = [] /\ b = []
+  | none => b = []
   | some y => a = snoc b y
+
+/-- std/option's `prefix(xs, n)`: the first `n` elements of `xs`, none where
+`n < 0`. -/
+def pre {V : Type} (xs : List V) (n : Int) : List V := xs.take n.toNat
+
+/-- std/option's `suffix(xs, n)`: `xs` without its first `n` elements. -/
+def suf {V : Type} (xs : List V) (n : Int) : List V := xs.drop n.toNat
+
+/-- std/option's `update(xs, i, v)`: `xs` with element `i` replaced by `v`;
+an `i` out of range replaces nothing. -/
+def upd {V : Type} (xs : List V) (i : Int) (v : V) : List V :=
+  if i < 0 then xs else xs.set i.toNat v
+
+/-- std/option's `payload(o)`: the value `Some` holds, or `d`. -/
+def payload {V : Type} (d : V) (o : Option V) : V := o.getD d
+
+/-- What a result clause of an extension states (`Flow::Extend`):
+`value.length == xs.length + 1`, `prefix(value, xs.length) == xs` and
+`value[xs.length] == v`. -/
+def Extends {V : Type} (d : V) (t xs : List V) (v : V) : Prop :=
+  t.length = xs.length + 1 /\ pre t xs.length = xs /\ get d t xs.length = v
+
+/-- What the clauses of a truncation state (`Flow::Truncate`): under
+`isSome(value)`, `xs.length == old(xs.length) - 1`,
+`xs == prefix(old(xs), xs.length)` and
+`payload(value) == old(xs)[xs.length]`; under `isNone(value)`,
+`xs.length == 0`. -/
+def Truncates {V : Type} (d : V) (old xs : List V) (o : Option V) : Prop :=
+  (o.isSome = true -> (xs.length : Int) = old.length - 1 /\ xs = pre old xs.length /\
+      payload d o = get d old xs.length) /\
+    (o.isNone = true -> xs.length = 0)
+
+theorem one_drop {V : Type} (t : List V) (n : Nat) (h : t.length = n + 1) :
+    t.drop n = [t[n]'(by omega)] := by
+  apply List.ext_getElem
+  . simp; omega
+  . intro i h1 h2
+    simp at h2; subst h2; simp
+
+/-- An extension's clause makes its result a push. -/
+theorem extends_snoc {V : Type} (d : V) (t xs : List V) (v : V) (h : Extends d t xs v) :
+    t = snoc xs v := by
+  obtain ⟨hl, hp, hv⟩ := h
+  have hp' : t.take xs.length = xs := hp
+  have hv' : t[xs.length]'(by omega) = v := by
+    have z : ¬ ((xs.length : Int) < 0) := by omega
+    simp [get, List.getD_eq_getElem?_getD, hl, z] at hv; exact hv
+  rw [<- List.take_append_drop xs.length t, hp', one_drop t xs.length hl, hv']; rfl
+
+/-- A truncation's clauses make it a pop. -/
+theorem truncates_pop {V : Type} (d : V) (old xs : List V) (o : Option V)
+    (h : Truncates d old xs o) : Pop old xs o := by
+  cases o with
+  | none => simp only [Pop]; exact List.eq_nil_of_length_eq_zero (h.2 rfl)
+  | some y =>
+    obtain ⟨hl, hp, hv⟩ := h.1 rfl
+    simp only [Pop]
+    have hl' : old.length = xs.length + 1 := by omega
+    have hp' : old.take xs.length = xs := hp.symm
+    have hv' : old[xs.length]'(by omega) = y := by
+      have z : ¬ ((xs.length : Int) < 0) := by omega
+      simp [get, List.getD_eq_getElem?_getD, hl', z, payload] at hv; simp [hv]
+    conv => lhs; rw [<- List.take_append_drop xs.length old]
+    rw [hp', one_drop old xs.length hl', hv']; rfl
 
 theorem pop_sorted {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
     (hp : Pop a b t) (h : Sorted r d a) : Sorted r d b := by
   cases t with
-  | none => exact sorted_small r d b (by simp [Pop] at hp; simp [small, hp.2])
+  | none => exact sorted_small r d b (by simp [Pop] at hp; simp [small, hp])
   | some y => simp only [Pop] at hp; subst hp; exact sorted_prefix r d b y h
 
 theorem pop_strict {V : Type} (r : V -> V -> Bool) (d : V) (a b : List V) (t : Option V)
     (hp : Pop a b t) (h : Strict r d a) : Strict r d b := by
   cases t with
-  | none => exact strict_small r d b (by simp [Pop] at hp; simp [small, hp.2])
+  | none => exact strict_small r d b (by simp [Pop] at hp; simp [small, hp])
   | some y => simp only [Pop] at hp; subst hp; exact strict_prefix r d b y h
 
 /-- The new last of a sorted pop is not after the element it took. -/
@@ -3694,7 +3758,7 @@ theorem pop_last {V : Type} (d : V) (a b : List V) (t : Option V) (P : V -> Prop
 
 theorem pop_none {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) :
     t = none -> b = [] := by
-  intro e; subst e; exact hp.2
+  intro e; subst e; exact hp
 
 theorem pop_of_nil {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h : a = []) :
     t = none := by
@@ -3705,7 +3769,7 @@ theorem pop_of_nil {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h 
 theorem pop_small {V : Type} (a b : List V) (t : Option V) (hp : Pop a b t) (h : small a) :
     b = [] := by
   cases t with
-  | none => exact hp.2
+  | none => exact hp
   | some y =>
     simp only [Pop] at hp; subst hp; simp [small, snoc] at h; exact h
 
@@ -3730,6 +3794,134 @@ theorem pop_ne {V : Type} (a b : List V) (t : Option V) (y : V) (hp : Pop a b t)
 theorem pop_last_eq {V : Type} (d : V) (a b : List V) (t : Option V) (y : V) (hp : Pop a b t)
     (e : t = some y) : last d a = y := by
   subst e; simp only [Pop] at hp; subst hp; exact last_snoc d b y
+
+/-! The rules the fact judgment keeps an opaque atom `f(s, j)` by across a
+call that writes `s` into `t` (`fact_flow`'s `framed` and `same_kept`), for
+any `f`: a frame `forall j, j ≠ k -> f t j = f s j`, or `forall j, f t j = f s j`
+where it keeps every key. -/
+
+/-- A guarded frame keeps an atom at a key other than the call's. -/
+theorem frame_keep {S K : Type} (f : S -> K -> Bool) (s t : S) (k j : K) (b : Bool)
+    (fr : forall j, j ≠ k -> f t j = f s j) (h : f s j = b) (ne : j ≠ k) : f t j = b :=
+  Eq.trans (fr j ne) h
+
+/-- A frame that keeps every key keeps every atom. -/
+theorem every_keep {S K : Type} (f : S -> K -> Bool) (s t : S) (j : K) (b : Bool)
+    (fr : forall j, f t j = f s j) (h : f s j = b) : f t j = b :=
+  Eq.trans (fr j) h
+
+/-- A guarded frame keeps every key where the atom at its own key has the
+same truth before and after (`m[k] = v` at a key `m` holds). -/
+theorem frame_same {S K : Type} [DecidableEq K] (f : S -> K -> Bool) (s t : S) (k : K) (c : Bool)
+    (fr : forall j, j ≠ k -> f t j = f s j) (hb : f s k = c) (ha : f t k = c) :
+    forall j, f t j = f s j := by
+  intro j
+  by_cases e : j = k
+  . subst e; rw [ha, hb]
+  . exact fr j e
+
+/-- Keeping every key composes: `t` has `s`'s keys, which has `o`'s. -/
+theorem same_trans {S K : Type} (f : S -> K -> Bool) (o s t : S)
+    (a : forall j, f t j = f s j) (b : forall j, f s j = f o j) : forall j, f t j = f o j :=
+  fun j => Eq.trans (a j) (b j)
+
+/-! A `Map<K, V>` as the logic reads it: its entries in insertion order.
+`has`, `set` and `remove` are `m.has(k)`, `m[k] = v` and `m.remove(k)`;
+the frame theorems are the clauses std/builtins and std/map state of them. -/
+namespace Map
+
+/-- A `Map<K, V>`: its entries in insertion order, each key once. -/
+def get {K V : Type} [DecidableEq K] : List (K × V) -> K -> Option V
+  | [], _ => none
+  | (j, v) :: t, k => if j = k then some v else get t k
+
+/-- `m.has(k)`. -/
+def has {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) : Bool := (get m k).isSome
+
+/-- `m[k] = v`: updates the entry of `k` in place, or appends one. -/
+def set {K V : Type} [DecidableEq K] : List (K × V) -> K -> V -> List (K × V)
+  | [], k, v => [(k, v)]
+  | (j, w) :: t, k, v => if j = k then (j, v) :: t else (j, w) :: set t k v
+
+/-- `m.remove(k)`. -/
+def remove {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) : List (K × V) :=
+  m.filter (fun e => !decide (e.1 = k))
+
+/-- `sameKeys(a, b)`: `a` holds exactly the keys `b` holds. -/
+def SameKeys {K V : Type} [DecidableEq K] (a b : List (K × V)) : Prop :=
+  forall k, has a k = has b k
+
+theorem get_set {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K) (v : V) :
+    get (set m k v) j = if k = j then some v else get m j := by
+  induction m with
+  | nil => simp [set, get]
+  | cons e t ih =>
+    obtain ⟨i, w⟩ := e
+    by_cases h : i = k
+    . subst h; by_cases h2 : i = j <;> simp [set, get, h2]
+    . simp only [set, h, ite_false, get]
+      by_cases h3 : i = j
+      . subst h3; simp [Ne.symm h]
+      . simp [h3, ih]
+
+/-- `atSet`'s clause: the map holds `k` ... -/
+theorem has_set_self {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) (v : V) :
+    has (set m k v) k = true := by simp [has, get_set]
+
+/-- ... and every other key exactly where it held it before. -/
+theorem has_set_other {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K) (v : V)
+    (h : j ≠ k) : has (set m k v) j = has m j := by
+  simp [has, get_set, Ne.symm h]
+
+theorem get_remove {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K) :
+    get (remove m k) j = if k = j then none else get m j := by
+  induction m with
+  | nil => simp [remove, get]
+  | cons e t ih =>
+    obtain ⟨i, w⟩ := e
+    simp only [remove] at ih
+    by_cases h : i = k
+    . subst h; simp [remove, List.filter, ih]
+      by_cases h2 : i = j <;> simp [get, h2]
+    . simp [remove, List.filter, h, get, ih]
+      by_cases h3 : i = j <;> by_cases h4 : k = j <;> simp_all
+
+theorem has_remove_self {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) :
+    has (remove m k) k = false := by simp [has, get_remove]
+
+theorem has_remove_other {K V : Type} [DecidableEq K] (m : List (K × V)) (k j : K)
+    (h : j ≠ k) : has (remove m k) j = has m j := by
+  simp [has, get_remove, Ne.symm h]
+
+/-- An update of a key the map holds keeps its keys. -/
+theorem same_keys_set {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) (v : V)
+    (h : has m k = true) : SameKeys (set m k v) m := by
+  intro j; by_cases e : j = k
+  . subst e; rw [has_set_self, h]
+  . exact has_set_other m k j v e
+
+/-- `m.get(k)` of a `Key<m>`: a key the map holds has a value. -/
+theorem get_of_has {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K)
+    (h : has m k = true) : exists v, get m k = some v := by
+  simp only [has, Option.isSome_iff_exists] at h; exact h
+
+/-- `m[k] = v`'s clause in std/builtins (`IndexStore for Map`'s `atSet`):
+`self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)`. -/
+theorem atSet_clause {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) (v : V) :
+    has (set m k v) k = true /\ forall j, j ≠ k -> has (set m k v) j = has m j :=
+  ⟨has_set_self m k v, fun j h => has_set_other m k j v h⟩
+
+/-- `m.remove(k)`'s clause in std/map:
+`!self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)`. -/
+theorem remove_clause {K V : Type} [DecidableEq K] (m : List (K × V)) (k : K) :
+    has (remove m k) k = false /\ forall j, j ≠ k -> has (remove m k) j = has m j :=
+  ⟨has_remove_self m k, fun j h => has_remove_other m k j h⟩
+
+/-- A key of `b` is a key of a map with `b`'s keys. -/
+theorem has_same_keys {K V : Type} [DecidableEq K] (a b : List (K × V)) (k : K)
+    (s : SameKeys a b) (h : has b k = true) : has a k = true := by rw [s k]; exact h
+
+end Map
 
 end Seq
 end Vyrn

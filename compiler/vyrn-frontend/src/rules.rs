@@ -852,6 +852,10 @@ rules! {
     ResultFactMissing { name, word, order }
         "the result of `{name}` is {word} by `{order}`, and nothing shows the value \
         returned here is";
+    FrameUnkept { name, state }
+        "the result clause of `{name}` keeps every key of `{state}`, and a write \
+        of `{state}` before this return may add or drop one: only a write \
+        whose callee keeps every key, or one at a key `{state}` holds, keeps them";
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
@@ -1116,7 +1120,8 @@ rules! {
         has no name to attach the refinement to";
     ForallForm {}
         "a `forall` stands only as a frame conjunct of a result clause: \
-        `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a \
+        `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or \
+        `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a \
         parameter and `s` a `modify` parameter";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \

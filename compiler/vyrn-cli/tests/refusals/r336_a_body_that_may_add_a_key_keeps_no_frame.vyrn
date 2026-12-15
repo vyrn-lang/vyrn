@@ -1,0 +1,9 @@
+fn grow(m: modify Map<Int64, Int64>, k: Int64) -> Unit where forall j: Int64, m.has(j) == old(m).has(j) {
+    m[k] = 1
+}
+
+fn main() -> Int64 {
+    let mut ages: Map<Int64, Int64> = [:]
+    grow(ages, 1)
+    return 0
+}

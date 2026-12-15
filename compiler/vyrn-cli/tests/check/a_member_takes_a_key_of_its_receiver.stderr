@@ -1,0 +1,1 @@
+a_member_takes_a_key_of_its_receiver.vyrn:27:0: the call to `Shelf.slot` needs `self.has(value)`, and nothing shows it holds here

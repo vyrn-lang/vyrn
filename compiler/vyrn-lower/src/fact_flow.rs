@@ -457,6 +457,7 @@ impl<'a> Facts<'a> {
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
             j.implied = if k == 0 { &c.implied } else { &[] };
+            j.frames = if k == 0 { &c.frames } else { &[] };
             if k == 0 {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
                 j.pure(said, line);
@@ -514,8 +515,12 @@ impl<'a> Facts<'a> {
     /// of it promises one. Only such a body reads a summary.
     fn needs(&self, b: &Built<'_>) -> bool {
         let own = b.decl.and_then(|d| self.clauses.get(&d.index()));
-        let said =
-            |c: &Clauses| !c.guarantees.is_empty() || !c.opaque.is_empty() || !c.implied.is_empty();
+        let said = |c: &Clauses| {
+            !c.guarantees.is_empty()
+                || !c.opaque.is_empty()
+                || !c.implied.is_empty()
+                || c.frames.iter().any(|fr| fr.every)
+        };
         own.is_some_and(said) || self.calls(b.body) || states(b.body)
     }
 
@@ -776,6 +781,10 @@ pub(crate) struct State {
     lost: BTreeMap<Name, (Write, usize)>,
     /// The opaque atoms that hold, over the body's names.
     opaque: Vec<Opaque>,
+    /// Each frame of the body's own result clause that keeps every key
+    /// (`forall j: K, f(s, j) == f(old(s), j)`) and still holds here: its
+    /// atom over the body's names, and the position of the key.
+    same: Vec<(Opaque, usize)>,
     /// Each opaque atom a write dropped and nothing stated again, with the
     /// row and its line: a use that needs it is refused there.
     broken: Vec<(Opaque, Write, usize)>,
@@ -817,6 +826,7 @@ impl State {
     /// Drops every opaque atom that reads `n`.
     fn forget(&mut self, n: Name) {
         self.opaque.retain(|o| !o.reads(n));
+        self.same.retain(|(o, _)| !o.reads(n));
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
         self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
         self.variants
@@ -976,6 +986,8 @@ struct Judge<'a> {
     opaque: &'a [(Option<usize>, Stated)],
     /// The implications of the body's own result clause.
     implied: &'a [Implied],
+    /// The frames of the body's own result clause.
+    frames: &'a [Frame],
     /// The instance's type arguments, by parameter name.
     subst: &'a HashMap<String, Bound>,
     /// The orders the walk met, by index; an atom's are canonical.
@@ -1023,6 +1035,7 @@ impl<'a> Judge<'a> {
             own,
             opaque,
             implied: &[],
+            frames: &[],
             subst,
             orders: Vec::new(),
             record: false,
@@ -1055,6 +1068,16 @@ impl<'a> Judge<'a> {
         }
         let mut st = State::default();
         let body = self.body;
+        // A frame that keeps every key holds at entry: nothing wrote yet.
+        let at = |j: usize| match j {
+            0 => None,
+            j => body.params.get(j - 1).map(|n| Val::Name(*n)),
+        };
+        for fr in self.frames.iter().filter(|fr| fr.every) {
+            if let Some(o) = fr.atom.with(&at) {
+                st.same.push((self.typed(&o, &[]), fr.key));
+            }
+        }
         for (n, p) in body
             .promises
             .iter()
@@ -1176,6 +1199,10 @@ impl<'a> Judge<'a> {
             lost,
             opaque: (a.opaque.iter())
                 .filter(|o| b.opaque.contains(o))
+                .cloned()
+                .collect(),
+            same: (a.same.iter())
+                .filter(|o| b.same.contains(o))
                 .cloned()
                 .collect(),
             broken: (a.broken.iter())
@@ -1860,8 +1887,14 @@ impl<'a> Judge<'a> {
             j => arg(j - 1),
         };
         let kept = self.framed(st, c, &result, solved);
+        let same = self.same_kept(st, c, &result, solved);
         let written = self.wrote(st, args, line);
         kept.into_iter().for_each(|o| st.state(o));
+        for s in same {
+            if !st.same.contains(&s) {
+                st.same.push(s);
+            }
+        }
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_none()) {
             if let Some(o) = s.atom.with(&result) {
                 let o = self.typed(&o, solved);
@@ -1946,8 +1979,51 @@ impl<'a> Judge<'a> {
                 if at_k.args != t.args {
                     continue;
                 }
-                if distinct(self.body, &o.args[fr.key], &t.args[fr.key]) || stated.contains(&at_k) {
+                // `Vyrn.Seq.every_keep`, `frame_keep`, or the callee's clause.
+                if fr.every
+                    || distinct(self.body, &o.args[fr.key], &t.args[fr.key])
+                    || stated.contains(&at_k)
+                {
                     kept.push(o.clone());
+                }
+            }
+        }
+        kept
+    }
+
+    /// The every-key frames of `st` a call keeps over the argument it
+    /// writes: where the callee keeps every key of it too, or keeps each key
+    /// but the one it writes, at which the atom held before and its result
+    /// clause states it after (`Vyrn.Seq.frame_same`, then `same_trans`).
+    fn same_kept(
+        &self,
+        st: &State,
+        c: &Clauses,
+        result: &dyn Fn(usize) -> Option<Val>,
+        solved: &[(String, Bound)],
+    ) -> Vec<(Opaque, usize)> {
+        let stated: Vec<Opaque> = (c.opaque.iter().filter(|(k, _)| k.is_none()))
+            .filter_map(|(_, s)| Some(self.typed(&s.atom.with(result)?, solved)))
+            .collect();
+        let mut kept = Vec::new();
+        for (o, key) in &st.same {
+            for fr in c.frames.iter().filter(|fr| fr.key == *key) {
+                let Some(t) = fr.atom.with(result).map(|t| self.typed(&t, solved)) else {
+                    continue;
+                };
+                let mut at = o.clone();
+                at.args[*key] = t.args[*key].clone();
+                if t.head != o.head || at.args != t.args {
+                    continue;
+                }
+                let both = |neg: bool| {
+                    let x = Opaque { neg, ..at.clone() };
+                    st.opaque.contains(&x) && stated.contains(&x)
+                };
+                // `Vyrn.Seq.same_trans` after the callee's frame, or after
+                // `frame_same` of it.
+                if fr.every || both(false) || both(true) {
+                    kept.push((o.clone(), *key));
                 }
             }
         }
@@ -2098,6 +2174,24 @@ impl<'a> Judge<'a> {
             0 => r.map(Val::Name),
             j => body.params.get(j - 1).map(|n| Val::Name(*n)),
         };
+        for fr in self.frames.iter().filter(|fr| fr.every) {
+            let o = (fr.atom.with(&at)).map(|o| self.typed(&o, &[]));
+            let Some(o) = o else { continue };
+            if st.dead || st.same.contains(&(o.clone(), fr.key)) || !self.record {
+                continue;
+            }
+            let state = match &o.args[fr.key] {
+                Element::Side(s) => match s.alone() {
+                    Some(Operand {
+                        of: Val::Name(n), ..
+                    }) => body.spoken(*n).to_string(),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let name = body.spelled(self.name).to_string();
+            self.refused.push((line, rule!(FrameUnkept, name, state)));
+        }
         for (_, s) in opaque.iter().filter(|(k, _)| k.is_none()) {
             let o = (s.atom.with(&at)).map(|o| self.typed(&o, &[]));
             if !o.as_ref().is_some_and(|o| st.shows(o)) {

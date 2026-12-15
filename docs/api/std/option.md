@@ -39,7 +39,7 @@ fn payload<T>(o: Option<T>) -> T
 
 The value `o` holds where it is `Some`, for a clause only:
 `isSome(value) ==> payload(value) == old(xs)[xs.length]`. No run calls
-it.
+it. The logic defines it as `Vyrn.Seq.payload`.
 
 ## prefix
 
@@ -47,7 +47,7 @@ it.
 fn prefix<T>(xs: Array<T>, n: Int64) -> Array<T>
 ```
 
-The first `n` elements of `xs`, for a clause only:
+The first `n` elements of `xs` (`Vyrn.Seq.pre`), for a clause only:
 `prefix(value, xs.length) == xs`. No run calls it.
 
 ## suffix
@@ -56,7 +56,7 @@ The first `n` elements of `xs`, for a clause only:
 fn suffix<T>(xs: Array<T>, n: Int64) -> Array<T>
 ```
 
-`xs` without its first `n` elements, for a clause only:
+`xs` without its first `n` elements (`Vyrn.Seq.suf`), for a clause only:
 `suffix(value, xs.length) == ys`. No run calls it.
 
 ## update
@@ -67,7 +67,7 @@ fn update<T>(xs: Array<T>, i: Int64, v: T) -> Array<T>
 
 `xs` with element `i` replaced by `v`, for a clause only:
 `xs == update(old(xs), i, v)`. An `i` out of range replaces nothing. No
-run calls it.
+run calls it. The logic defines it as `Vyrn.Seq.upd`.
 
 ## Mappable for Option<_>
 

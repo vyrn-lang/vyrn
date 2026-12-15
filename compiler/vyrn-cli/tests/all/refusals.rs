@@ -1095,14 +1095,20 @@ fn census() -> Vec<Row> {
         row(
             "r203_a_forall_outside_a_result_clause.vyrn",
             "a body holds no forall",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
             Kernel::Elsewhere,
         ),
         row(
             "r204_a_forall_that_is_no_frame.vyrn",
             "a result clause's forall is a frame",
-            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `k` is a parameter and `s` a `modify` parameter",
+            "a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter",
             Kernel::Elsewhere,
+        ),
+        row(
+            "r336_a_body_that_may_add_a_key_keeps_no_frame.vyrn",
+            "a body keeps every key only through writes that keep them",
+            "the result clause of `grow` keeps every key of `m`, and a write of `m` before this return may add or drop one: only a write whose callee keeps every key, or one at a key `m` holds, keeps them",
+            Kernel::Its,
         ),
         row(
             "r205_a_frame_of_a_body.vyrn",

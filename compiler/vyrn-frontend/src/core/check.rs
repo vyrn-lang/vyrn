@@ -624,10 +624,14 @@ pub struct Implied {
 /// where `s` is a `modify` parameter: a call keeps each atom of `f` over its
 /// argument for `s` at a key other than the one it passes for `k`. `atom` is
 /// `f(s, k)` over [`Ensures`]' names, and `key` the position of `k` in it.
+/// Without the guard, `forall j: K, f(s, j) == f(old(s), j)` (`every`), a
+/// call keeps each atom of `f` over `s` at any key, and `atom`'s argument at
+/// `key` is `s` itself, a placeholder no reader takes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub atom: Opaque,
     pub key: usize,
+    pub every: bool,
 }
 
 /// An [`Opaque`] atom and its clause text, which a refusal quotes.
@@ -1256,34 +1260,44 @@ fn frame(
             _ => None,
         }
     }
-    let Expr::Binary {
-        op: BinOp::Implies,
-        lhs,
-        rhs,
-        ..
-    } = body
-    else {
-        return None;
-    };
-    let (
+    // `j != k ==> f(s, j) == f(old(s), j)`, or `f(s, j) == f(old(s), j)`
+    // for every key.
+    let (k, now, was) = match body {
         Expr::Binary {
-            op: BinOp::NotEq,
-            lhs: a,
-            rhs: b,
+            op: BinOp::Implies,
+            lhs,
+            rhs,
             ..
-        },
+        } => {
+            let (
+                Expr::Binary {
+                    op: BinOp::NotEq,
+                    lhs: a,
+                    rhs: b,
+                    ..
+                },
+                Expr::Binary {
+                    op: BinOp::Eq,
+                    lhs: now,
+                    rhs: was,
+                    ..
+                },
+            ) = (&**lhs, &**rhs)
+            else {
+                return None;
+            };
+            let k = match (named(a)?, named(b)?) {
+                (j, k) | (k, j) if j == var && k != var => k,
+                _ => return None,
+            };
+            (Some(k), now, was)
+        }
         Expr::Binary {
             op: BinOp::Eq,
             lhs: now,
             rhs: was,
             ..
-        },
-    ) = (&**lhs, &**rhs)
-    else {
-        return None;
-    };
-    let k = match (named(a)?, named(b)?) {
-        (j, k) | (k, j) if j == var && k != var => k,
+        } => (None, now, was),
         _ => return None,
     };
     let (
@@ -1322,17 +1336,23 @@ fn frame(
     }
     let modifies =
         |s: &str| (f.params.iter()).any(|p| p.name == s && p.capability == Capability::Modify);
-    let (key, k_param) = (key?, f.params.iter().any(|p| p.name == k));
-    if !modifies(state?) || !k_param {
+    let (key, state) = (key?, state?);
+    let k_param = k.is_none_or(|k| f.params.iter().any(|p| p.name == k));
+    if !modifies(state) || !k_param {
         return None;
     }
     let mut at_k = (**now).clone();
+    let at = k.unwrap_or(state);
     crate::project::walk_bare(&mut at_k, &mut |e| match e {
-        Expr::Var { name, .. } if name == var => *name = k.to_string(),
+        Expr::Var { name, .. } if name == var => *name = at.to_string(),
         _ => {}
     });
     let atom = opaque(of, &at_k, false, decls, orders).ok()??;
-    Some(Frame { atom, key })
+    Some(Frame {
+        atom,
+        key,
+        every: k.is_none(),
+    })
 }
 
 /// Whether `e` reads the name `n`.
@@ -2207,8 +2227,9 @@ fn conj(
         };
         let frame = (!neg && !rest.joined).then(|| frame(of, f, var, body, decls, rest.orders));
         let frame = frame.flatten().ok_or(rule!(ForallForm))?;
-        // No walk shows a frame of a body, and a `forall` is no run-time check.
-        if !(f.is_intrinsic || f.is_extern) {
+        // The walk shows a body keeps every key; no walk shows a guarded
+        // frame of a body, and a `forall` is no run-time check.
+        if !(f.is_intrinsic || f.is_extern || frame.every) {
             return Err(rule!(FrameOfBody, name = crate::rules::DeclName(&f.name)));
         }
         rest.frames.push(frame);

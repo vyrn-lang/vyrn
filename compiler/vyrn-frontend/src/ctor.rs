@@ -798,21 +798,30 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     let mut refused = Vec::new();
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
-        for k in (0..f.params.len()).map(Some).chain([None]) {
-            let before = f.params[..k.unwrap_or(f.params.len())].to_vec();
-            let (ty, clause, line) = match k {
-                Some(k) => {
-                    let p = &mut f.params[k];
-                    (&mut p.ty, &mut p.clause, p.line)
-                }
-                None => (&mut f.ret, &mut f.ret_clause, f.line),
-            };
-            let roots = match k {
-                Some(_) => Roots::Param(&before),
-                None => Roots::Result(&before),
-            };
-            erase_site(ty, clause, line, roots, &kinds, &mut refused);
+        // Each site reads the parameters before it in place: a copy of them
+        // per site cost every program that loads a valued type.
+        for k in 0..f.params.len() {
+            let (before, rest) = f.params.split_at_mut(k);
+            let p = &mut rest[0];
+            let roots = Roots::Param(before);
+            erase_site(
+                &mut p.ty,
+                &mut p.clause,
+                p.line,
+                roots,
+                &kinds,
+                &mut refused,
+            );
         }
+        let roots = Roots::Result(&f.params);
+        erase_site(
+            &mut f.ret,
+            &mut f.ret_clause,
+            f.line,
+            roots,
+            &kinds,
+            &mut refused,
+        );
     }
     for d in &mut program.type_decls {
         erase_fields(d, &kinds, &mut refused);
@@ -986,8 +995,17 @@ fn erase_fields(d: &mut TypeDecl, kinds: &Kinds, refused: &mut Vec<(usize, Rule)
     let Type::Record(fields) = &d.base else {
         return;
     };
+    // Only a field of a value type has a site: copying every record's fields
+    // cost each program that loads a value type.
+    let valued_at = |t: &Type| matches!(t, Type::App(Head::Decl(n), _) if kinds.decls.get(n.as_str()).is_some_and(valued));
+    if !fields.iter().any(|f| valued_at(&f.ty)) {
+        return;
+    }
     let mut fields = fields.clone();
     for k in 0..fields.len() {
+        if !valued_at(&fields[k].ty) {
+            continue;
+        }
         let mut clause = None;
         let others: Vec<_> = (fields.iter().enumerate())
             .filter(|(j, _)| *j != k)
@@ -1069,8 +1087,11 @@ impl Kinds {
     /// member names it. `None` where `ty` has no impl of `p`.
     fn fixed(&self, p: &ProtocolDecl, ty: &Type) -> Option<Vec<(String, Type)>> {
         let key = crate::types::home_key(ty)?;
-        let imp = (self.impls.iter().chain(crate::prelude::built_in_impls()))
-            .find(|i| i.protocol == p.name && crate::types::home_key(&i.ty) == Some(key.clone()))?;
+        let imp = (self
+            .impls
+            .iter()
+            .chain(crate::prelude::built_in_impls_of(&p.name)))
+        .find(|i| i.protocol == p.name && crate::types::home_key(&i.ty) == Some(key.clone()))?;
         let generic = |t: &Type| {
             let mut t = t.clone();
             crate::types::walk_type_mut(&mut t, &mut |x| match x {
