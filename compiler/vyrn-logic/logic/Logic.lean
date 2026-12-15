@@ -558,6 +558,52 @@ def Ex.win : Ex -> Int × Int
     then (lo, lo + (m : Int)) else (-9223372036854775808, 18446744073709551616)
   | _ => (-9223372036854775808, 18446744073709551616)
 
+/-! A typing: the window each slot and each array's elements keep. -/
+
+def wordWin : Int × Int := (-9223372036854775808, 18446744073709551616)
+
+/-- Windows by slot or by array; a window counts only where it holds 0 and
+lies in `Word`, and `Word` stands for every other. -/
+structure Typing where
+  v : List (Prod Nat (Prod Int Int))
+  a : List (Prod Nat (Prod Int Int))
+
+def winOf (l : List (Prod Nat (Prod Int Int))) (x : Nat) : Int × Int :=
+  match l.find? (fun p => Nat.beq p.1 x) with
+  | some (_, lo, hi) =>
+    if decide (-9223372036854775808 <= lo) && decide (lo <= 0) && decide (0 < hi)
+        && decide (hi <= 18446744073709551616) then (lo, hi) else wordWin
+  | none => wordWin
+
+/-- Every slot and every element of `rho` lies in its window under `T`. -/
+def Env.typed (T : Typing) (rho : Env) : Prop :=
+  (∀ x, (winOf T.v x).1 <= (rho.v x).val /\ (rho.v x).val < (winOf T.v x).2) /\
+  (∀ a, ∀ w ∈ rho.a a, (winOf T.a a).1 <= w.val /\ w.val < (winOf T.a a).2)
+
+/-- The bounds every value of `e` lies in where the locals are typed by `T`
+(`Ex.eval_winT`): a slot's or an array's window, a literal's own, `[0, 2)`
+for a comparison and a connective, and `Ex.win` otherwise. -/
+def Ex.winT (T : Typing) : Ex -> Int × Int
+  | .var x => winOf T.v x
+  | .get a _ => winOf T.a a
+  | .lit v =>
+    if decide (-9223372036854775808 <= v) && decide (v <= 0) then (v, 1)
+    else if decide (0 <= v) && decide (v < 18446744073709551616) then (0, v + 1) else wordWin
+  | .lt _ _ => (0, 2)
+  | .le _ _ => (0, 2)
+  | .eq _ _ => (0, 2)
+  | .ne _ _ => (0, 2)
+  | .and _ _ => (0, 2)
+  | .or _ _ => (0, 2)
+  | .not _ => (0, 2)
+  | .div a _ => a.winT T
+  | .add a b => (Ex.add a b).win
+  | .sub a b => (Ex.sub a b).win
+  | .mul a b => (Ex.mul a b).win
+  | .neg a => (Ex.neg a).win
+  | .fit lo m a => (Ex.fit lo m a).win
+  | .len a => (Ex.len a).win
+
 /-- A formula over the locals' values. `tru x a b` reads local `x` as a
 Boolean; `all k lo hi b` and `any k lo hi b` bind local `k` to each `Word`
 value in `[lo, hi)`, and to one. -/
@@ -598,6 +644,19 @@ inductive Stmt where
   | push (a : Nat) (e : Ex)
   | pop (a : Nat)
   | trap
+
+def winSub (w v : Int × Int) : Bool := decide (v.1 <= w.1) && decide (w.2 <= v.2)
+
+/-- Whether every value `p` writes lies in its target's window under `T`, so a
+run of `p` keeps the locals typed (`Stmt.run_typed`). -/
+def Stmt.typed (T : Typing) : Stmt -> Bool
+  | .set x e => winSub (e.winT T) (winOf T.v x)
+  | .seq a b => a.typed T && b.typed T
+  | .ite _ a b => a.typed T && b.typed T
+  | .loop _ b => b.typed T
+  | .store a _ e => winSub (e.winT T) (winOf T.a a)
+  | .push a e => winSub (e.winT T) (winOf T.a a)
+  | _ => true
 
 inductive Trap where
   | check
@@ -1101,12 +1160,31 @@ def pfsOk : List (Prod (List F) F) -> List Pf -> Bool
   | (hs, g) :: r, c :: cs => c.check hs g && pfsOk r cs
   | _, _ => false
 
-/-- The toy verifier: the conditions of `p` from `pre` to `post`, each closed by
-its proof. `post` reads the returned value as local `R`. -/
-def Toy.check (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf) : Bool :=
+/-- `0 <= c - lo` and `0 <= hi - 1 - c`: atom `c` within window `w`. -/
+def winFacts (c : Nat) (w : Int × Int) : List Poly :=
+  [(Poly.var c).add (Poly.const (-w.1)), (Poly.const (w.2 - 1)).add ((Poly.var c).scale (-1))]
+
+/-- What typing `T` says of atom `c`: a local within its slot's window, an
+element within its array's, nothing of a length. -/
+def Typing.fact (T : Typing) (c : Nat) : List Poly :=
+  if c < atoms then winFacts c (winOf T.v c)
+  else if (c - atoms) % 3 = 0 then [] else winFacts c (winOf T.a ((c - atoms) / 3 / wide))
+
+/-- The facts `T` gives of each atom of `cs`, which hold at every typed state. -/
+def Typing.facts (T : Typing) (cs : List Nat) : F := F.conj (cs.flatMap T.fact)
+
+/-- Whether `p` keeps typing `T`: the empty typing holds of every state, so it
+skips the walk (`Typing.keeps_typed`). -/
+def Typing.keeps (T : Typing) (p : Stmt) : Bool := (T.v.isEmpty && T.a.isEmpty) || p.typed T
+
+/-- The toy verifier: `p` keeps typing `T`, and each goal of its weakest
+precondition, with the facts `T` gives of the atoms `cs` as premises, closes
+by its certificate in `pfs`. `post` reads the returned value as local `R`. -/
+def Toy.check (T : Typing) (cs : List Nat) (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf) : Bool :=
+  T.keeps p &&
   match wp R p ⟨F.ff, F.ff, F.ff, post⟩ with
   | some (q, os) =>
-    match goalsAll (.imp pre q :: os) with
+    match goalsAll ((.imp pre q :: os).map (F.imp (T.facts cs))) with
     | some gs => pfsOk gs pfs
     | none => false
   | none => false
@@ -1563,6 +1641,224 @@ theorem Ex.eval_win (rho : Env) : (e : Ex) -> e.win.1 <= (e.eval rho).val /\ (e.
     constructor
     . exact Word.lo _
     . exact Word.hi _
+
+theorem winOf_ok (l : List (Prod Nat (Prod Int Int))) (x : Nat) :
+    -9223372036854775808 <= (winOf l x).1 /\ (winOf l x).1 <= 0 /\
+    0 < (winOf l x).2 /\ (winOf l x).2 <= 18446744073709551616 := by
+  unfold winOf
+  split
+  . split
+    . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; simp only; omega
+    . simp only [wordWin]; omega
+  . simp only [wordWin]; omega
+
+theorem Word.ofBool_range (b : Bool) : 0 <= (Word.ofBool b).val /\ (Word.ofBool b).val < 2 := by
+  cases b <;> simp only [Word.ofBool, cond] <;> rw [Word.wrap_val (by omega) (by omega)] <;> omega
+
+/-- Every `winT` holds 0 and lies in `Word`. -/
+theorem Ex.winT_ok (T : Typing) : (e : Ex) -> -9223372036854775808 <= (e.winT T).1 /\
+    (e.winT T).1 <= 0 /\ 0 < (e.winT T).2 /\ (e.winT T).2 <= 18446744073709551616
+  | .var x => by simp only [Ex.winT]; exact winOf_ok _ _
+  | .get a _ => by simp only [Ex.winT]; exact winOf_ok _ _
+  | .lit v => by
+    simp only [Ex.winT]
+    split
+    . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; simp only; omega
+    . split
+      . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; simp only; omega
+      . simp only [wordWin]; omega
+  | .lt _ _ | .le _ _ | .eq _ _ | .ne _ _ | .and _ _ | .or _ _ | .not _ => by
+    simp only [Ex.winT]; omega
+  | .div a _ => by simp only [Ex.winT]; exact Ex.winT_ok T a
+  | .add a b => by simp only [Ex.winT]; exact Ex.win_zero _
+  | .sub a b => by simp only [Ex.winT]; exact Ex.win_zero _
+  | .mul a b => by simp only [Ex.winT]; exact Ex.win_zero _
+  | .neg a => by simp only [Ex.winT]; exact Ex.win_zero _
+  | .fit lo m a => by simp only [Ex.winT]; exact Ex.win_zero _
+  | .len a => by simp only [Ex.winT]; exact Ex.win_zero _
+
+theorem Env.read_typed {T : Typing} {rho : Env} (ht : rho.typed T) (a j : Nat) :
+    (winOf T.a a).1 <= rho.read a j /\ rho.read a j < (winOf T.a a).2 := by
+  have z := winOf_ok T.a a
+  unfold Env.read
+  rw [List.getD_eq_getElem?_getD]
+  cases h : (rho.a a)[j]? with
+  | none => simp only [Option.getD_none]; rw [Word.wrap_val (by omega) (by omega)]; omega
+  | some w => simp only [Option.getD_some]; exact ht.2 a w (List.mem_of_getElem? h)
+
+theorem Env.at_typed {T : Typing} {rho : Env} (ht : rho.typed T) (a : Nat) (i : Int) :
+    (winOf T.a a).1 <= rho.at a i /\ rho.at a i < (winOf T.a a).2 := by
+  have z := winOf_ok T.a a
+  unfold Env.at
+  split
+  . omega
+  . exact Env.read_typed ht a _
+
+/-- Every value of `e` at typed locals lies in its `winT`. -/
+theorem Ex.eval_winT (T : Typing) (rho : Env) (ht : rho.typed T) : (e : Ex) ->
+    (e.winT T).1 <= (e.eval rho).val /\ (e.eval rho).val < (e.winT T).2
+  | .var x => by simp only [Ex.winT, Ex.eval]; exact ht.1 x
+  | .get a i => by
+    have z := winOf_ok T.a a
+    simp only [Ex.winT, Ex.eval]
+    split
+    . rw [Word.wrap_val (by omega) (by omega)]; omega
+    . have := Env.read_typed ht a (i.eval rho).val.toNat
+      unfold Env.read at this; exact this
+  | .lit v => by
+    simp only [Ex.winT, Ex.eval]
+    split
+    . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [Word.ofInt_val (by omega) (by omega)]; simp only; omega
+    . split
+      . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        rw [Word.ofInt_val (by omega) (by omega)]; simp only; omega
+      . simp only [wordWin]; exact ⟨Word.lo _, Word.hi _⟩
+  | .lt _ _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .le _ _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .eq _ _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .ne _ _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .and _ _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .or _ _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .not _ => by simp only [Ex.winT, Ex.eval]; exact Word.ofBool_range _
+  | .div a d => by
+    have ih := Ex.eval_winT T rho ht a
+    have z := Ex.winT_ok T a
+    have := (a.eval rho).lo; have := (a.eval rho).hi
+    simp only [Ex.winT, Ex.eval]
+    have r : (a.winT T).1 <= Ex.tdiv (a.eval rho).val d /\ Ex.tdiv (a.eval rho).val d < (a.winT T).2 := by
+      by_cases hd : 1 <= d
+      . have t := Ex.tdiv_range (a.eval rho).val d hd
+        by_cases hv : 0 <= (a.eval rho).val
+        . have := t.1 hv; omega
+        . have := t.2 (by omega); omega
+      . have h0 : d = 0 := by omega
+        subst h0; simp only [Ex.tdiv, Int.natCast_zero, Int.ediv_zero]; split <;> omega
+    rw [Word.ofInt_val (by omega) (by omega)]; exact r
+  | .add a b => by simp only [Ex.winT]; exact Ex.eval_win rho _
+  | .sub a b => by simp only [Ex.winT]; exact Ex.eval_win rho _
+  | .mul a b => by simp only [Ex.winT]; exact Ex.eval_win rho _
+  | .neg a => by simp only [Ex.winT]; exact Ex.eval_win rho _
+  | .fit lo m a => by simp only [Ex.winT]; exact Ex.eval_win rho _
+  | .len a => by simp only [Ex.winT]; exact Ex.eval_win rho _
+
+theorem winSub_le {w v : Int × Int} (h : winSub w v = true) : v.1 <= w.1 /\ w.2 <= v.2 := by
+  simp only [winSub, Bool.and_eq_true, decide_eq_true_eq] at h; exact h
+
+theorem Env.set_typed {T : Typing} {rho : Env} (ht : rho.typed T) (x : Nat) (w : Word)
+    (hw : (winOf T.v x).1 <= w.val /\ w.val < (winOf T.v x).2) : (rho.set x w).typed T := by
+  constructor
+  . intro y
+    simp only [Env.set]
+    cases h : Nat.beq y x
+    . exact ht.1 y
+    . have := Nat.eq_of_beq_eq_true h; subst this; exact hw
+  . exact ht.2
+
+theorem Env.seta_typed {T : Typing} {rho : Env} (ht : rho.typed T) (a : Nat) (l : List Word)
+    (hl : ∀ w ∈ l, (winOf T.a a).1 <= w.val /\ w.val < (winOf T.a a).2) : (rho.seta a l).typed T := by
+  constructor
+  . exact ht.1
+  . intro b w hw
+    simp only [Env.seta] at hw
+    cases h : Nat.beq b a
+    . rw [h] at hw; exact ht.2 b w hw
+    . rw [h] at hw; have := Nat.eq_of_beq_eq_true h; subst this; exact hl w hw
+
+/-- A typed statement keeps the locals typed. -/
+theorem Stmt.run_typed (T : Typing) : (p : Stmt) -> p.typed T = true -> forall (s : Env) (f : Nat)
+    (c : Ctl) (s' : Env), s.typed T -> p.run s f = .ok (c, s') -> s'.typed T
+  | .skip, _, s, f, c, s', hs, h => by
+    simp only [Stmt.run, Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact hs
+  | .set x e, hp, s, f, c, s', hs, h => by
+    simp only [Stmt.run, Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
+    have sub := winSub_le hp
+    have ev := Ex.eval_winT T s hs e
+    exact Env.set_typed hs x _ ⟨by omega, by omega⟩
+  | .seq a b, hp, s, f, c, s', hs, h => by
+    simp only [Stmt.typed, Bool.and_eq_true] at hp
+    simp only [Stmt.run] at h
+    split at h
+    . rename_i s1 h1
+      exact Stmt.run_typed T b hp.2 s1 f c s' (Stmt.run_typed T a hp.1 s f .next s1 hs h1) h
+    . rename_i r hr
+      cases ha : a.run s f with
+      | ok p =>
+        obtain ⟨c1, s1⟩ := p
+        rw [ha] at h
+        simp only [Outcome.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        exact Stmt.run_typed T a hp.1 s f c1 s1 hs ha
+      | trap t => rw [ha] at h; simp at h
+      | out => rw [ha] at h; simp at h
+  | .ite cnd a b, hp, s, f, c, s', hs, h => by
+    simp only [Stmt.typed, Bool.and_eq_true] at hp
+    simp only [Stmt.run] at h
+    cases ht : (cnd.eval s).truth
+    . rw [ht] at h; exact Stmt.run_typed T b hp.2 s f c s' hs h
+    . rw [ht] at h; exact Stmt.run_typed T a hp.1 s f c s' hs h
+  | .loop inv b, hp, s, f, c, s', hs, h => by
+    simp only [Stmt.typed] at hp
+    simp only [Stmt.run, Run.loop] at h
+    induction f generalizing s with
+    | zero => simp [Run.loop.go] at h
+    | succ n ih =>
+      simp only [Run.loop.go] at h
+      cases hb : b.run s n with
+      | ok p =>
+        obtain ⟨c1, s1⟩ := p
+        have t1 := Stmt.run_typed T b hp s n c1 s1 hs hb
+        rw [hb] at h
+        cases c1 with
+        | brk => simp only [Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact t1
+        | ret v => simp only [Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact t1
+        | next => exact ih s1 t1 h
+        | cont => exact ih s1 t1 h
+      | trap t => rw [hb] at h; simp at h
+      | out => rw [hb] at h; simp at h
+  | .brk, _, s, f, c, s', hs, h => by
+    simp only [Stmt.run, Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact hs
+  | .cont, _, s, f, c, s', hs, h => by
+    simp only [Stmt.run, Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact hs
+  | .ret e, _, s, f, c, s', hs, h => by
+    simp only [Stmt.run, Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact hs
+  | .check l, _, s, f, c, s', hs, h => by
+    simp only [Stmt.run] at h
+    cases hb : holdsB l s
+    . rw [hb] at h; simp [cond] at h
+    . rw [hb] at h; simp only [cond, Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact hs
+  | .store a i e, hp, s, f, c, s', hs, h => by
+    simp only [Stmt.run, cond_eq_ite] at h
+    split at h
+    . rename_i hc
+      simp only [Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
+      have sub := winSub_le hp
+      have ev := Ex.eval_winT T s hs e
+      apply Env.seta_typed hs
+      intro w hw
+      cases List.mem_or_eq_of_mem_set hw with
+      | inl hm => exact hs.2 a w hm
+      | inr he => subst he; omega
+    . simp at h
+  | .push a e, hp, s, f, c, s', hs, h => by
+    simp only [Stmt.run, cond_eq_ite] at h
+    split at h
+    . simp only [Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
+      have sub := winSub_le hp
+      have ev := Ex.eval_winT T s hs e
+      apply Env.seta_typed hs
+      intro w hw
+      cases List.mem_append.mp hw with
+      | inl hm => exact hs.2 a w hm
+      | inr he => simp only [List.mem_singleton] at he; subst he; omega
+    . simp at h
+  | .pop a, _, s, f, c, s', hs, h => by
+    simp only [Stmt.run, cond_eq_ite] at h
+    split at h
+    . simp only [Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
+      exact Env.seta_typed hs a _ (fun w hw => hs.2 a w ((List.dropLast_sublist _).subset hw))
+    . simp at h
+  | .trap, _, s, f, c, s', hs, h => by simp [Stmt.run] at h
 
 theorem divF_sound (x : Nat) (e : Ex) (q q' : F) (h : divF x e q = some q') (rho : Env)
     (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
@@ -2073,22 +2369,23 @@ theorem pop_ok (s : Env) (a : Nat) (hl : (s.a a).length <= 9223372036854775807) 
     rw [seta_len, Poly.eval_add, Poly.eval_var, Poly.eval_const, lenAt_vals, List.length_dropLast]
     rw [Word.wrap_val (by omega) (by omega), Word.wrap_val (by omega) (by omega)]; omega
 
-theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
-    wp R p Q = some (q, os) -> (∀ o ∈ os, forall rho, o.holds rho) ->
-    forall f s, q.holds s -> Q.holds R (p.run s f)
-  | .skip, Q, q, os, h, _, f, s, hq => by
+theorem wp_sound (R : Nat) (T : Typing) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
+    wp R p Q = some (q, os) -> p.typed T = true -> (∀ o ∈ os, forall rho, rho.typed T -> o.holds rho) ->
+    forall f s, s.typed T -> q.holds s -> Q.holds R (p.run s f)
+  | .skip, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
     exact hq
-  | .set x e, Q, q, os, h, _, f, s, hq => by
+  | .set x e, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
       Prod.mk.injEq] at h
     obtain ⟨q', hs, rfl, -⟩ := h
     exact setF_sound x e Q.next _ hs s hq
-  | .seq a b, Q, q, os, h, hos, f, s, hq => by
+  | .seq a b, Q, q, os, h, hp, hos, f, s, hs, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨qb, ob⟩, hb, ⟨qa, oa⟩, ha, h⟩ := h
     simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-    have iha := wp_sound R a _ qa oa ha (fun o ho => hos o (List.mem_append_left _ ho)) f s hq
+    simp only [Stmt.typed, Bool.and_eq_true] at hp
+    have iha := wp_sound R T a _ qa oa ha hp.1 (fun o ho => hos o (List.mem_append_left _ ho)) f s hs hq
     simp only [Stmt.run]
     cases hrun : a.run s f with
     | ok p =>
@@ -2096,13 +2393,14 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
       rw [hrun] at iha
       cases c with
       | next =>
-        exact wp_sound R b Q qb ob hb (fun o ho => hos o (List.mem_append_right _ ho)) f s' iha
+        exact wp_sound R T b Q qb ob hb hp.2 (fun o ho => hos o (List.mem_append_right _ ho)) f s'
+          (Stmt.run_typed T a hp.1 s f .next s' hs hrun) iha
       | brk => exact iha
       | cont => exact iha
       | ret v => exact iha
     | trap t => rw [hrun] at iha; exact iha
     | out => rw [hrun] at iha; exact iha
-  | .ite c a b, Q, q, os, h, hos, f, s, hq => by
+  | .ite c a b, Q, q, os, h, hp, hos, f, s, hs, hq => by
     cases c with
     | var x =>
       simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
@@ -2110,47 +2408,50 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
       simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
       simp only [Stmt.run, Ex.eval]
       simp only [F.holds] at hq
+      simp only [Stmt.typed, Bool.and_eq_true] at hp
       cases ht : (s.v x).truth
-      . exact wp_sound R b Q qb ob hb (fun o ho => hos o (List.mem_append_right _ ho)) f s (hq.2 ht)
-      . exact wp_sound R a Q qa oa ha (fun o ho => hos o (List.mem_append_left _ ho)) f s (hq.1 ht)
+      . exact wp_sound R T b Q qb ob hb hp.2 (fun o ho => hos o (List.mem_append_right _ ho)) f s hs (hq.2 ht)
+      . exact wp_sound R T a Q qa oa ha hp.1 (fun o ho => hos o (List.mem_append_left _ ho)) f s hs (hq.1 ht)
     | _ => simp [wp] at h
-  | .loop inv b, Q, q, os, h, hos, f, s, hq => by
+  | .loop inv b, Q, q, os, h, hp, hos, f, s, hs, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨qb, ob⟩, hb, h⟩ := h
     simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-    have hinv : forall rho, inv.holds rho -> qb.holds rho := fun rho hi =>
-      hos _ (List.mem_cons_self ..) rho hi
-    have ihb := wp_sound R b _ qb ob hb (fun o ho => hos o (List.mem_cons_of_mem _ ho))
+    simp only [Stmt.typed] at hp
+    have hinv : forall rho, rho.typed T -> inv.holds rho -> qb.holds rho := fun rho ht hi =>
+      hos _ (List.mem_cons_self ..) rho ht hi
+    have ihb := wp_sound R T b _ qb ob hb hp (fun o ho => hos o (List.mem_cons_of_mem _ ho))
     simp only [Stmt.run, Run.loop]
     induction f generalizing s with
     | zero => simp [Run.loop.go, Post.holds]
     | succ n ih =>
-      have hb' := ihb n s (hinv s hq)
+      have hb' := ihb n s hs (hinv s hs hq)
       simp only [Run.loop.go]
       revert hb'
-      cases b.run s n with
+      cases hrun : b.run s n with
       | ok p =>
         obtain ⟨c, s'⟩ := p
+        have t' := Stmt.run_typed T b hp s n c s' hs hrun
         cases c with
-        | next => exact fun h => ih s' h
-        | cont => exact fun h => ih s' h
+        | next => exact fun h => ih s' t' h
+        | cont => exact fun h => ih s' t' h
         | brk => exact id
         | ret v => exact id
       | trap t => exact id
       | out => exact id
-  | .brk, Q, q, os, h, _, f, s, hq => by
+  | .brk, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h; exact hq
-  | .cont, Q, q, os, h, _, f, s, hq => by
+  | .cont, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h; exact hq
-  | .ret e, Q, q, os, h, _, f, s, hq => by
+  | .ret e, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
       Prod.mk.injEq] at h
     obtain ⟨l, hl, q', hs, rfl, -⟩ := h
     exact (F.subst_iff R l Q.ret q' hs s _ (Ex.poly_sound s e l hl hq.1)).mp hq.2
-  | .check c, Q, q, os, h, _, f, s, hq => by
+  | .check c, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
     simp only [Stmt.run, holdsB_true c s hq.1]; exact hq.2
-  | .store a i e, Q, q, os, h, _, f, s, hq => by
+  | .store a i e, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨j, hj, v, hv, h⟩ := h
     split at h
@@ -2168,7 +2469,7 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
       exact (F.upd_iff a j v _ hoff Q.next q' hu s _
         (store_ok s a j v (i.eval s).val (e.eval s) (by omega) (by omega) ej.symm ev.symm)).mp hq
     . exact absurd h (by simp)
-  | .push a e, Q, q, os, h, _, f, s, hq => by
+  | .push a e, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨v, hv, h⟩ := h
     split at h
@@ -2184,7 +2485,7 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
       . simp only [show decide ((s.a a).length < 9223372036854775807) = false by simp [hl], cond]
         trivial
     . exact absurd h (by simp)
-  | .pop a, Q, q, os, h, _, f, s, hq => by
+  | .pop a, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨q', hu, rfl, -⟩ := h
     simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_const, Poly.eval_var, lenAt_vals] at hq
@@ -2201,7 +2502,7 @@ theorem wp_sound (R : Nat) : forall (p : Stmt) (Q : Post) (q : F) (os : List F),
         exact hq.2 (by omega)
     . simp only [show decide ((s.a a).length <= 9223372036854775807) = false by simp [hl], cond]
       trivial
-  | .trap, Q, q, os, h, _, f, s, hq => by
+  | .trap, Q, q, os, h, _, _, f, s, _, hq => by
     simp only [wp, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h
     exact absurd hq (F.ff_false s)
 
@@ -2621,20 +2922,73 @@ theorem pfsOk_sound : forall (gs : List (Prod (List F) F)) (cs : List Pf),
   | [], _ :: _, h, _, _ => by simp [pfsOk] at h
   | _ :: _, [], h, _, _ => by simp [pfsOk] at h
 
-/-- The toy verifier is sound: what it accepts is a valid triple. -/
-theorem toy_sound (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf)
-    (h : Toy.check R p pre post pfs = true) :
-    Triple (fun s => pre.holds s) p (fun v s' => post.holds (s'.set R v)) := by
+theorem winFacts_holds (rho : Env) (c : Nat) (w : Int × Int) (h : w.1 <= rho.vals c /\ rho.vals c < w.2) :
+    ∀ a ∈ winFacts c w, 0 <= a.eval rho.vals := by
+  intro a ha
+  simp only [winFacts, List.mem_cons, List.not_mem_nil, or_false] at ha
+  cases ha with
+  | inl e => subst e; simp only [Poly.eval_add, Poly.eval_var, Poly.eval_const]; omega
+  | inr e => subst e; simp only [Poly.eval_add, Poly.eval_var, Poly.eval_const, Poly.eval_scale]; omega
+
+theorem Typing.facts_holds (T : Typing) (cs : List Nat) (rho : Env) (ht : rho.typed T) :
+    (T.facts cs).holds rho := by
+  unfold Typing.facts
+  rw [F.conj_holds]
+  intro a ha
+  obtain ⟨c, -, hc⟩ := List.mem_flatMap.mp ha
+  unfold Typing.fact at hc
+  split at hc
+  . rename_i hl
+    apply winFacts_holds rho c _ _ a hc
+    simp only [Env.vals, hl, ite_true]; exact ht.1 c
+  . rename_i hl
+    split at hc
+    . simp at hc
+    . rename_i h3
+      apply winFacts_holds rho c _ _ a hc
+      simp only [Env.vals, hl, ite_false]
+      split
+      . omega
+      . exact Env.at_typed ht _ _
+      . exact Env.read_typed ht _ _
+
+/-- The empty typing types every program: each `winT` lies in `Word`. -/
+theorem Stmt.typed_nil : (p : Stmt) -> p.typed ⟨[], []⟩ = true
+  | .set _ e | .store _ _ e | .push _ e => by
+    have := Ex.winT_ok ⟨[], []⟩ e
+    show winSub _ (winOf [] _) = true
+    simp only [winOf, List.find?_nil, winSub, wordWin, Bool.and_eq_true]
+    exact ⟨decide_eq_true this.1, decide_eq_true this.2.2.2⟩
+  | .seq a b | .ite _ a b => by simp only [Stmt.typed, Stmt.typed_nil a, Stmt.typed_nil b, Bool.and_self]
+  | .loop _ b => by simp only [Stmt.typed, Stmt.typed_nil b]
+  | .skip | .brk | .cont | .ret _ | .check _ | .pop _ | .trap => rfl
+
+theorem Typing.keeps_typed (T : Typing) (p : Stmt) (h : T.keeps p = true) : p.typed T = true := by
+  simp only [Typing.keeps, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff] at h
+  rcases h with ⟨hv, ha⟩ | h
+  . obtain ⟨v, a⟩ := T; simp only at hv ha; subst hv; subst ha; exact Stmt.typed_nil p
+  . exact h
+
+/-- The toy verifier is sound: what it accepts is a valid triple from every
+typed state. -/
+theorem toy_sound (T : Typing) (cs : List Nat) (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf)
+    (h : Toy.check T cs R p pre post pfs = true) :
+    Triple (fun s => s.typed T /\ pre.holds s) p (fun v s' => post.holds (s'.set R v)) := by
   unfold Toy.check at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hp, h⟩ := h
+  have hp := Typing.keeps_typed T p hp
   split at h
   . rename_i q os hw
     split at h
     . rename_i gs hg
       have hv := pfsOk_sound gs pfs h
       have hall := goalsAll_sound _ gs hg hv
+      have hall' : ∀ o ∈ (F.imp pre q :: os), ∀ rho, rho.typed T -> o.holds rho := fun o ho rho ht =>
+        hall _ (List.mem_map.mpr ⟨o, ho, rfl⟩) rho (Typing.facts_holds T cs rho ht)
       intro s f hpre
-      have hq := hall _ (List.mem_cons_self ..) s hpre
-      have := wp_sound R p _ q os hw (fun o ho => hall o (List.mem_cons_of_mem _ ho)) f s hq
+      have hq := hall' _ (List.mem_cons_self ..) s hpre.1 hpre.2
+      have := wp_sound R T p _ q os hw hp (fun o ho => hall' o (List.mem_cons_of_mem _ ho)) f s hpre.1 hq
       revert this
       cases p.run s f with
       | ok x =>
@@ -2650,13 +3004,41 @@ theorem toy_sound (R : Nat) (p : Stmt) (pre post : F) (pfs : List Pf)
 theorem holdsB_holds (l : List Poly) (rho : Env) (h : holdsB l rho = true) : (F.conj l).holds rho := by
   rw [F.conj_holds]; simp only [holdsB, List.all_eq_true, decide_eq_true_eq] at h; exact h
 
-/-- A run that traps from a state the precondition admits refutes the triple
-`toy_sound` states. -/
-theorem Toy.refute (R : Nat) (p : Stmt) (pre : List Poly) (post : F) (s : Env) (f : Nat)
-    (t : Trap) (hrun : p.run s f = .trap t) (hpre : holdsB pre s = true) :
-    Not (Triple (fun s => (F.conj pre).holds s) p (fun v s' => post.holds (s'.set R v))) :=
+/-- The state with each `(slot, value)` of `args` set, the first last. -/
+def Env.ofArgs : List (Prod Nat Int) -> Env
+  | [] => Env.zero
+  | (x, v) :: r => (Env.ofArgs r).set x (Word.ofInt v)
+
+/-- Whether each value of `args` lies in its slot's window under `T`. -/
+def argsOk (T : Typing) : List (Prod Nat Int) -> Bool
+  | [] => true
+  | (x, v) :: r => decide ((winOf T.v x).1 <= v) && decide (v < (winOf T.v x).2) && argsOk T r
+
+theorem Env.zero_typed (T : Typing) : Env.zero.typed T := by
+  constructor
+  . intro x
+    have := winOf_ok T.v x
+    simp only [Env.zero]; rw [Word.wrap_val (by omega) (by omega)]; omega
+  . intro a w hw; simp [Env.zero] at hw
+
+theorem Env.ofArgs_typed (T : Typing) : (args : List (Prod Nat Int)) -> argsOk T args = true ->
+    (Env.ofArgs args).typed T
+  | [], _ => Env.zero_typed T
+  | (x, v) :: r, h => by
+    simp only [argsOk, Bool.and_eq_true, decide_eq_true_eq] at h
+    have := winOf_ok T.v x
+    simp only [Env.ofArgs]
+    apply Env.set_typed (Env.ofArgs_typed T r h.2) x
+    rw [Word.ofInt_val (by omega) (by omega)]; exact h.1
+
+/-- A run that traps from a typed state the precondition admits refutes the
+triple `toy_sound` states. -/
+theorem Toy.refute (T : Typing) (R : Nat) (p : Stmt) (pre : List Poly) (post : F)
+    (args : List (Prod Nat Int)) (f : Nat) (t : Trap) (hrun : p.run (Env.ofArgs args) f = .trap t)
+    (hargs : argsOk T args = true) (hpre : holdsB pre (Env.ofArgs args) = true) :
+    Not (Triple (fun s => s.typed T /\ (F.conj pre).holds s) p (fun v s' => post.holds (s'.set R v))) :=
   fun h => by
-    have := h s f (holdsB_holds pre s hpre)
+    have := h (Env.ofArgs args) f ⟨Env.ofArgs_typed T args hargs, holdsB_holds pre _ hpre⟩
     rw [hrun] at this
     exact this
 
