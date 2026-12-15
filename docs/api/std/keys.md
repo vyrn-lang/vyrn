@@ -1,6 +1,7 @@
 # std/keys
 
-Keys a container is known to hold.
+Keys a container is known to hold, which the compiler proves present, so a
+lookup by one needs no run-time check.
 
 ## Key
 
