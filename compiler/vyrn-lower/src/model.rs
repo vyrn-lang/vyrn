@@ -1396,8 +1396,9 @@ pub enum Stmt {
     Push(usize, Ex),
     Pop(usize),
     Trap,
-    /// `Vyrn.Stmt.assume`: what a call's clause states of its result.
-    Assume(Vec<Quant>),
+    /// `Vyrn.Stmt.assume`: what a call's clause states of its result, or
+    /// that a fresh array is empty.
+    Assume(Vec<Poly>, Vec<Quant>),
 }
 
 /// The `Vyrn.Stmt` of `body`, built in `logic`'s store, with each loop's
@@ -1427,11 +1428,19 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
         .filter(|(_, r)| !**r)
         .map(|(n, _)| n)
         .collect();
+    // An implication that names an array result is checked at each return
+    // over the array it hands back.
+    let result = Name(0);
+    let names_result = (body.implied.iter())
+        .flat_map(|i| i.when.iter().chain(&i.then))
+        .any(|s| s.atom.reads(result));
     let mut m = Arrays {
         slots,
         root: (0..body.names.len()).collect(),
         known: Vec::new(),
         unread,
+        depth: 0,
+        returned: names_result.then_some(body),
     };
     let mut ss = m.rows(&body.stmts)?;
     if !crate::core::returns(&body.stmts) {
@@ -1440,7 +1449,11 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     if body.implied.is_empty() {
         return Ok(ss);
     }
-    let (entry, at_ret) = implied(body, slots)?;
+    if names_result {
+        let (entry, _) = implied(body, slots, None)?;
+        return Ok(entry.into_iter().chain(ss).collect());
+    }
+    let (entry, at_ret) = implied(body, slots, None)?;
     Ok(entry
         .into_iter()
         .chain(before_returns(ss, &at_ret))
@@ -1476,16 +1489,24 @@ fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
 /// before each return, the value of each other atom, then for each
 /// implication `P ==> Q`, where each atom of `P` holds, a check of each atom
 /// of `Q`.
-fn implied(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
+fn implied(
+    body: &Body,
+    slots: &Slots,
+    result: Option<usize>,
+) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
     let params = body.params.len();
-    // A name of the clause: the result, a parameter, or `old(..)` of one,
-    // which the body reads where it starts.
+    // A name of the clause: the result, the array `result` where a return
+    // hands one back, a parameter, or `old(..)` of one, which the body reads
+    // where it starts.
     let by = |n: usize| match n.checked_sub(1) {
-        None => None,
+        None => result.map(|r| Val::Name(Name(r as u32))),
         Some(k) if k < params => Some(Val::Name(body.params[k])),
         Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
     };
     let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+    let names_result = (body.implied.iter())
+        .flat_map(|i| i.when.iter().chain(&i.then))
+        .any(|s| s.atom.reads(Name(0)));
     let (mut entry, mut at_ret, mut checks) = (Vec::new(), Vec::new(), Vec::new());
     let mut next = slots.clause;
     for i in &body.implied {
@@ -1494,10 +1515,19 @@ fn implied(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> 
         let mut inner = Vec::new();
         let mut value =
             |st: &vyrn_frontend::core::check::Stated, then: bool| -> Result<Held, Unfit> {
-                let o = st
-                    .atom
-                    .with(&by)
-                    .ok_or("an implication that names the result")?;
+                // Where no return is in view, only the atoms the start reads
+                // are set.
+                let o = match (st.atom.with(&by), result) {
+                    (Some(o), _) => o,
+                    (None, None) if !old(&st.atom) && names_result => {
+                        return Ok(Held {
+                            slot: 0,
+                            truth: true,
+                            polys: Vec::new(),
+                        })
+                    }
+                    (None, _) => return Err("an implication that names the result"),
+                };
                 let out = match (old(&st.atom), then) {
                     (true, _) => &mut entry,
                     (false, false) => &mut at_ret,
@@ -1669,7 +1699,7 @@ fn clause_atom(
             .collect::<Option<Vec<_>>>()
             .ok_or("a call whose clause is outside the fragment")?;
         out.push(Stmt::Set(b, call));
-        out.push(Stmt::Assume(quants));
+        out.push(Stmt::Assume(Vec::new(), quants));
     }
     Ok(Held {
         slot: b,
@@ -1708,6 +1738,11 @@ struct Arrays<'a> {
     /// The names no row reads but a drop: a value of a type parameter one
     /// binds is never read.
     unread: Vec<usize>,
+    /// How many loops enclose the row being read.
+    depth: usize,
+    /// Where an implication of the result clause names an array result, the
+    /// body: each return checks it over the array it hands back.
+    returned: Option<&'a Body>,
 }
 
 impl Arrays<'_> {
@@ -1782,7 +1817,10 @@ impl Arrays<'_> {
             .map(|q| quant(q, self.slots, &at, &c.solved))
             .collect::<Option<Vec<_>>>()
             .ok_or("a call whose clause is outside the fragment")?;
-        Ok(Stmt::Block(vec![Stmt::Set(n, e), Stmt::Assume(quants)]))
+        Ok(Stmt::Block(vec![
+            Stmt::Set(n, e),
+            Stmt::Assume(Vec::new(), quants),
+        ]))
     }
 
     fn whole(&self, n: Name) -> bool {
@@ -2060,6 +2098,15 @@ impl Arrays<'_> {
                 self.root[n.index()] = self.root[m.index()];
                 Stmt::Push(self.root[m.index()], v)
             }
+            // An empty array no loop encloses is the array's first value: its
+            // slot is read nowhere before, so the runs of the model that
+            // keep it empty are the program's.
+            St::Let(n, Rhs::Make(Ctor::Array, vs))
+                if self.array(*n) && vs.is_empty() && self.depth == 0 =>
+            {
+                let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
+                Stmt::Assume(vec![Poly::var(len, -1)], Vec::new())
+            }
             St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
             St::Let(n, Rhs::Read(Place::Elem(p, i))) => {
                 let i = self.index(self.val(i)?);
@@ -2169,10 +2216,13 @@ impl Arrays<'_> {
                     }
                     Some(_) => return Err("an invariant with an opaque atom"),
                 };
+                self.depth += 1;
+                let body = self.nested(body, Vec::new());
+                self.depth -= 1;
                 Stmt::Loop {
                     inv,
                     quants,
-                    body: self.nested(body, Vec::new())?,
+                    body: body?,
                     line: invariant.as_ref().map(|i| i.line),
                 }
             }
@@ -2189,6 +2239,19 @@ impl Arrays<'_> {
                 };
                 sets.push(Stmt::Ret(Ex::Lit(0)));
                 Stmt::Block(sets)
+            }
+            St::Return {
+                value: Some(Val::Name(o)),
+                is_try: false,
+                ..
+            } if self.returned.is_some() => {
+                let body = self.returned.expect("matched above");
+                if !self.array(*o) {
+                    return Err("an implication that names a result other than an array");
+                }
+                let (_, mut at) = implied(body, self.slots, Some(self.root[o.index()]))?;
+                at.push(Stmt::Ret(Ex::Lit(0)));
+                Stmt::Block(at)
             }
             St::Return {
                 value: None,
@@ -2413,8 +2476,8 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
             lg.app("Vyrn.Stmt.pop", 0, &[a])
         }
         Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
-        Stmt::Assume(qs) => {
-            let f = lg.conj(&[], qs);
+        Stmt::Assume(ps, qs) => {
+            let f = lg.conj(ps, qs);
             lg.app("Vyrn.Stmt.assume", 0, &[f])
         }
     }

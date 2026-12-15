@@ -1460,6 +1460,19 @@ fn seeded<'a>(
                 let decls = b.proto.types();
                 let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
                 b.body.implied = implied.unwrap_or_default();
+                // A proof states each opaque atom of the result clause as
+                // the implication from nothing.
+                if !f.proof.is_empty() {
+                    let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+                    let plain = (opaque.unwrap_or_default().into_iter())
+                        .filter(|(k, _)| k.is_none())
+                        .map(|(_, s)| vyrn_frontend::core::check::Implied {
+                            when: Vec::new(),
+                            says: s.says.clone(),
+                            then: vec![s],
+                        });
+                    b.body.implied.extend(plain);
+                }
                 b.body.implied_fns = implied_fns(program, &b.body.implied);
             }
             b.body.called = called_posts(program, b.proto.types(), &b.body);

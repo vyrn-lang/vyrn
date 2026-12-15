@@ -1763,10 +1763,7 @@ impl Vc {
                 (cases, Vec::new())
             }
             Stmt::Trap => (ff(Ob::Never), Vec::new()),
-            Stmt::Assume(qs) => (
-                imp(conj(&[], qs, |_| Ob::Never), q.next.clone()),
-                Vec::new(),
-            ),
+            Stmt::Assume(ps, qs) => (imp(conj(ps, qs, |_| Ob::Never), q.next.clone()), Vec::new()),
         })
     }
 }
@@ -2755,7 +2752,7 @@ fn run(ss: &[Stmt], env: &mut Vec<i128>, fuel: u64, skip: Option<Raises>) -> End
             Stmt::Store(..) | Stmt::Push(..) => End::Out,
             Stmt::Pop(_) => End::Next,
             // A sampled run reads no callee's value.
-            Stmt::Assume(_) => End::Out,
+            Stmt::Assume(..) => End::Out,
         };
         if end != End::Next {
             return end;
