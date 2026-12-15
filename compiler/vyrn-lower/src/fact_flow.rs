@@ -645,7 +645,7 @@ fn quantifies(b: &Body) -> bool {
 }
 
 /// Adds to `out` each function a quantifier of `b`'s result clause or loop
-/// invariants calls, once: `vcgen` reads each as a relation its calls
+/// invariants calls, and each callee whose clause it assumes, once: `vcgen` reads each as a relation its calls
 /// compute, so it may do no more than a predicate.
 fn quantified(b: &Body, out: &mut Vec<String>) {
     use vyrn_frontend::core::check::{Arm, Bounded};
@@ -673,6 +673,21 @@ fn quantified(b: &Body, out: &mut Vec<String>) {
         } = s
         {
             i.bounded.iter().for_each(|q| each(q, out));
+        }
+        // A call whose callee's clause `vcgen` assumes reads it as a value
+        // of its arguments alone.
+        if let St::Let(
+            _,
+            Rhs::Call {
+                callee,
+                kind: Callee::Fn(g),
+                ..
+            },
+        ) = s
+        {
+            if b.called.iter().any(|(h, _)| h == g) && !out.contains(callee) {
+                out.push(callee.clone());
+            }
         }
     }
 }

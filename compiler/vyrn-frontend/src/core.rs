@@ -1340,6 +1340,10 @@ pub struct Body {
     /// [`check::Ensures`] numbers its comparisons. Nothing checks them at run
     /// time; only `vyrn_lower::vcgen` reads them.
     pub post: Vec<check::Bounded>,
+    /// The bounded quantifiers of the result clause of each function the
+    /// body calls that states one, by its id: `vyrn_lower::vcgen` assumes
+    /// them over a call's arguments and result.
+    pub called: Vec<(crate::ast::FnId, Vec<check::Bounded>)>,
     /// Whether the result clause or a loop invariant states a bounded
     /// quantifier, so that only `vyrn_lower::vcgen` proves the body.
     pub bounded: bool,

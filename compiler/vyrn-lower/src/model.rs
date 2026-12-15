@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
+use vyrn_frontend::types::{substitute_bound, Bound};
 use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val,
@@ -277,27 +278,56 @@ pub struct Slots {
     /// that holds the measure where a turn starts.
     measures: Vec<(usize, usize)>,
     /// The functions a clause's quantifier calls, relation `k` the `k`th,
-    /// each with the row the body's calls of it reach.
-    rels: Vec<(String, Option<FnId>)>,
+    /// each at its type arguments and with the row the body's calls of it
+    /// reach.
+    rels: Vec<Rel>,
+    /// The functions the body calls whose result clause states a
+    /// quantifier, call `k` the `k`th, each with its type arguments here and
+    /// its clause's quantifiers: a call assumes them.
+    calls: Vec<Called>,
     /// The result's slot, past every part's.
     pub r: usize,
 }
 
-/// The names of the functions `a` calls, in order, once each.
-fn called(a: &Arms, out: &mut Vec<(String, Option<FnId>)>) {
-    fn arm(t: &Arm, out: &mut Vec<(String, Option<FnId>)>) {
+/// A relation: a function a quantifier calls, at its type arguments, and
+/// the row the body's calls of it reach.
+#[derive(Clone, Debug)]
+struct Rel {
+    name: String,
+    args: Vec<Bound>,
+    row: Option<FnId>,
+}
+
+/// A function the body calls whose result clause states a quantifier.
+#[derive(Clone, Debug)]
+struct Called {
+    row: FnId,
+    /// The call's type arguments, by the callee's parameter name.
+    solved: HashMap<String, Bound>,
+    post: Vec<Bounded>,
+}
+
+/// The functions `a` calls, at their type arguments after `sub`, in order,
+/// once each.
+fn called(a: &Arms, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
+    fn arm(t: &Arm, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
         match t {
-            Arm::Call(n, _, xs) => {
-                if !out.iter().any(|(m, _)| m == n) {
-                    out.push((n.clone(), None));
+            Arm::Call(n, ts, xs) => {
+                let args: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
+                if !out.iter().any(|r| r.name == *n && r.args == args) {
+                    out.push(Rel {
+                        name: n.clone(),
+                        args,
+                        row: None,
+                    });
                 }
-                xs.iter().for_each(|x| arm(x, out));
+                xs.iter().for_each(|x| arm(x, sub, out));
             }
-            Arm::At(_, i) => i.iter().for_each(|(_, t)| arm(t, out)),
+            Arm::At(_, i) => i.iter().for_each(|(_, t)| arm(t, sub, out)),
             _ => {}
         }
     }
-    a.iter().for_each(|(_, t)| arm(t, out));
+    a.iter().for_each(|(_, t)| arm(t, sub, out));
 }
 
 impl Slots {
@@ -348,11 +378,46 @@ impl Slots {
             } => i.bounded.as_slice(),
             _ => &[],
         }));
+        let own = HashMap::new();
         for q in quants {
             for (l, _, r) in &q.atoms {
-                called(l, &mut rels);
-                called(r, &mut rels);
+                called(l, &own, &mut rels);
+                called(r, &own, &mut rels);
             }
+        }
+        // A call of a function whose result clause states a quantifier
+        // assumes it: the relations it calls join the body's.
+        let mut calls: Vec<Called> = Vec::new();
+        for (s, _) in rows(&body.stmts) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+                continue;
+            };
+            let Rhs::Call {
+                kind: Callee::Fn(g),
+                solved,
+                ..
+            } = rhs
+            else {
+                continue;
+            };
+            let Some((_, post)) = body.called.iter().find(|(h, _)| h == g) else {
+                continue;
+            };
+            let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
+            if calls.iter().any(|c| c.row == *g && c.solved == solved) {
+                continue;
+            }
+            for q in post {
+                for (l, _, r) in &q.atoms {
+                    called(l, &solved, &mut rels);
+                    called(r, &solved, &mut rels);
+                }
+            }
+            calls.push(Called {
+                row: *g,
+                solved,
+                post: post.clone(),
+            });
         }
         for (s, _) in rows(&body.stmts) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
@@ -361,16 +426,19 @@ impl Slots {
             let Rhs::Call {
                 callee,
                 kind: Callee::Fn(g),
+                solved,
                 ..
             } = rhs
             else {
                 continue;
             };
-            if let Some((_, at)) = rels.iter_mut().find(|(n, _)| n == callee) {
-                if at.is_some_and(|h| h != *g) {
+            let args: Vec<&Bound> = solved.iter().map(|(_, b)| b).collect();
+            let same = |r: &&mut Rel| r.name == *callee && r.args.iter().eq(args.iter().copied());
+            if let Some(r) = rels.iter_mut().find(same) {
+                if r.row.is_some_and(|h| h != *g) {
                     return Err("two rows of a function a quantifier calls");
                 }
-                *at = Some(*g);
+                r.row = Some(*g);
             }
         }
         Ok(Slots {
@@ -382,6 +450,7 @@ impl Slots {
             test,
             measures,
             rels,
+            calls,
             r: next,
         })
     }
@@ -400,8 +469,17 @@ impl Slots {
     }
 
     /// The relation a call of `callee` is, where a quantifier calls it.
-    pub fn rel(&self, callee: &str) -> Option<usize> {
-        self.rels.iter().position(|(n, _)| n == callee)
+    /// The relation of the function `callee` at the type arguments `args`.
+    pub fn rel<'b>(&self, callee: &str, args: impl IntoIterator<Item = &'b Bound>) -> Option<usize> {
+        let args: Vec<&Bound> = args.into_iter().collect();
+        (self.rels.iter()).position(|r| r.name == callee && r.args.iter().eq(args.iter().copied()))
+    }
+
+    /// The call number of the function `g` at the type arguments `solved`,
+    /// whose result clause states a quantifier.
+    fn call(&self, g: FnId, solved: &[(String, Bound)]) -> Option<usize> {
+        let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
+        self.calls.iter().position(|c| c.row == g && c.solved == solved)
     }
 
     fn kind(&self, x: usize) -> &Kind {
@@ -975,7 +1053,12 @@ pub struct Quant {
 }
 
 /// The quantifier `q` over slots, `at` the slot of each name it reads.
-fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Option<Quant> {
+fn quant(
+    q: &Bounded,
+    slots: &Slots,
+    at: &dyn Fn(Name) -> Option<usize>,
+    sub: &HashMap<String, Bound>,
+) -> Option<Quant> {
     let k = slots.bound();
     let name = |o: &Operand| match &o.of {
         Val::Name(n) => Some(Operand {
@@ -1053,9 +1136,10 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
                 Arm::Bound => Poly::var(k, i128::from(*f)),
                 Arm::Of(o) => operand_poly(*f, &name(o)?, slots, None)?,
                 Arm::At(..) => Poly::var(word(t)?, i128::from(*f)),
-                Arm::Call(n, _, xs) => {
+                Arm::Call(n, ts, xs) => {
                     let [x, y] = &xs[..] else { return None };
-                    let c = rel_at(slots.rel(n)?, word(x)?, word(y)?)?;
+                    let ts: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
+                    let c = rel_at(slots.rel(n, &ts)?, word(x)?, word(y)?)?;
                     Poly::var(c, i128::from(*f))
                 }
             };
@@ -1101,7 +1185,9 @@ pub fn post(body: &Body, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
         Some(k) => body.params.get(k).map(|p| p.index()),
     };
     (body.post.iter())
-        .map(|q| quant(q, slots, &at).ok_or("a result quantifier outside the fragment"))
+        .map(|q| {
+            quant(q, slots, &at, &HashMap::new()).ok_or("a result quantifier outside the fragment")
+        })
         .collect()
 }
 
@@ -1126,6 +1212,9 @@ pub enum Ex {
     /// `Vyrn.Ex.rel`: whether relation `k` holds on the two words, as `1`
     /// or `0`; a pure `Bool` call over values of a type parameter.
     Rel(usize, Box<Ex>, Box<Ex>),
+    /// `Vyrn.Ex.call`: call `k` on the arrays and the words of the locals
+    /// it lists, a value the proof reads only through its clause.
+    Call(usize, Vec<usize>, Vec<usize>),
     Op(&'static str, Vec<Ex>),
 }
 
@@ -1151,6 +1240,8 @@ pub enum Stmt {
     Push(usize, Ex),
     Pop(usize),
     Trap,
+    /// `Vyrn.Stmt.assume`: what a call's clause states of its result.
+    Assume(Vec<Quant>),
 }
 
 /// The `Vyrn.Stmt` of `body`, built in `logic`'s store, with each loop's
@@ -1232,6 +1323,49 @@ impl Arrays<'_> {
 
     fn array(&self, n: Name) -> bool {
         self.slots.array(n.index())
+    }
+
+    /// The call of `g` at `solved` on `args` into local `n`: its value is
+    /// any its window holds, of which the callee's clause holds.
+    fn call(
+        &self,
+        n: usize,
+        g: FnId,
+        solved: &[(String, Bound)],
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+    ) -> Result<Stmt, Unfit> {
+        let k = self.slots.call(g, solved).ok_or("a call")?;
+        let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
+        for (a, _) in args {
+            let Arg::Val(Val::Name(m)) = a else {
+                return Err("a call on other than names it reads");
+            };
+            if self.whole(*m) {
+                return Err("a call on a record or a sum");
+            }
+            if self.array(*m) {
+                arrays.push(self.root[m.index()]);
+                slot.push(self.root[m.index()]);
+            } else {
+                words.push(m.index());
+                slot.push(m.index());
+            }
+        }
+        let e = Ex::Call(k, arrays, words);
+        let e = match self.slots.window(n) {
+            Some((lo, m)) => Ex::Fit(lo, m, Box::new(e)),
+            None => e,
+        };
+        let at = |p: Name| match p.index().checked_sub(1) {
+            None => Some(n),
+            Some(j) => slot.get(j).copied(),
+        };
+        let c = &self.slots.calls[k];
+        let quants = (c.post.iter())
+            .map(|q| quant(q, self.slots, &at, &c.solved))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("a call whose clause is outside the fragment")?;
+        Ok(Stmt::Block(vec![Stmt::Set(n, e), Stmt::Assume(quants)]))
     }
 
     fn whole(&self, n: Name) -> bool {
@@ -1478,6 +1612,15 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), Ex::Len(self.of(p)?))
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,
+            St::Let(
+                n,
+                Rhs::Call {
+                    kind: Callee::Fn(g),
+                    args,
+                    solved,
+                    ..
+                },
+            ) if self.slots.call(*g, solved).is_some() => self.call(n.index(), *g, solved, args)?,
             St::Let(n, rhs) => {
                 let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
                 // An operation or a conversion wraps at its result's width.
@@ -1557,7 +1700,7 @@ impl Arrays<'_> {
                     None => (Vec::new(), Vec::new()),
                     Some(inv) if inv.opaque.is_empty() => {
                         let at = |n: Name| Some(self.root[n.index()]);
-                        let quants = (inv.bounded.iter()).map(|q| quant(q, self.slots, &at));
+                        let quants = (inv.bounded.iter()).map(|q| quant(q, self.slots, &at, &HashMap::new()));
                         (
                             clause_polys(&inv.atoms, &inv.products, self.slots)
                                 .ok_or("an invariant outside the fragment")?,
@@ -1653,9 +1796,10 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
             callee,
             kind: Callee::Fn(_),
             args,
+            solved,
             ..
         } => {
-            let k = slots.rel(callee).ok_or("a call")?;
+            let k = slots.rel(callee, solved.iter().map(|(_, b)| b)).ok_or("a call")?;
             let word = |a: &Arg| match a {
                 Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if !slots.whole(n.index()) => {
                     Ok(Ex::Var(n.index()))
@@ -1802,6 +1946,10 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
             lg.app("Vyrn.Stmt.pop", 0, &[a])
         }
         Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
+        Stmt::Assume(qs) => {
+            let f = lg.conj(&[], qs);
+            lg.app("Vyrn.Stmt.assume", 0, &[f])
+        }
     }
 }
 
@@ -1834,6 +1982,10 @@ fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
         Ex::Rel(k, a, b) => {
             let (k, a, b) = (lg.nat(*k as u64), ex_term(lg, a), ex_term(lg, b));
             lg.app("Vyrn.Ex.rel", 0, &[k, a, b])
+        }
+        Ex::Call(k, xs, ws) => {
+            let (k, xs, ws) = (lg.nat(*k as u64), lg.nats(xs), lg.nats(ws));
+            lg.app("Vyrn.Ex.call", 0, &[k, xs, ws])
         }
         Ex::Op(head, args) => {
             let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();

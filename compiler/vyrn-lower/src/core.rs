@@ -1456,6 +1456,7 @@ fn seeded<'a>(
             b.block(body, &mut out)?;
             cut(&mut out);
             b.body.stmts = out;
+            b.body.called = called_posts(program, b.proto.types(), &b.body);
             let name = b.body.spelled(&f.name).to_string();
             falls_through(&mut b.body, &f.ret, |owes| {
                 let rule = rule!(FunctionFallsThrough, name, owes);
@@ -1822,6 +1823,7 @@ impl<'a> Builder<'a> {
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
+                called: Vec::new(),
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -6390,6 +6392,7 @@ impl<'a> Builder<'a> {
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
+                called: Vec::new(),
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -9265,6 +9268,42 @@ fn stated(program: &Program, own: &Ownership, body: &Body) -> Body {
             orders: &program.orders,
         },
     );
+    out
+}
+
+/// The bounded quantifiers of the result clause of each declared function
+/// `body` calls that states one ([`Body::called`]).
+fn called_posts(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    body: &Body,
+) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Bounded>)> {
+    let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            ..
+        } = rhs
+        else {
+            continue;
+        };
+        if out.iter().any(|(h, _)| h == g) {
+            continue;
+        }
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        if f.ret_clause.is_none() {
+            continue;
+        }
+        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        if !post.is_empty() {
+            out.push((*g, post));
+        }
+    }
     out
 }
 

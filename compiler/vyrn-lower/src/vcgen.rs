@@ -597,6 +597,15 @@ fn arith((mu, c): (i128, PCert)) -> Pf {
 
 /// The search for a [`Pf`]: the fresh locals it takes run from `next` to
 /// `end`, past [`Slots::bound`].
+/// Whether the premises `hs` hold each conjunct of `f`.
+fn has(hs: &[F], f: &F) -> bool {
+    match f {
+        F::Tt => true,
+        F::And(a, b) => has(hs, a) && has(hs, b),
+        f => hs.contains(f),
+    }
+}
+
 struct Search<'a> {
     close: Close<'a>,
     next: usize,
@@ -612,6 +621,20 @@ impl Search<'_> {
 
     /// A proof of `g` from `hs`; `depth` bounds the nested quantifier steps.
     fn prove(&mut self, hs: &[F], g: &F, depth: usize) -> Option<Pf> {
+        // A premise `h ==> b` whose `h` the atom premises show gives `b`,
+        // as a call's clause guarded by its result does.
+        for (j, h) in hs.iter().enumerate() {
+            let F::Imp(a, b) = h else { continue };
+            let F::Atom(l, _) = &**a else { continue };
+            if has(hs, b) {
+                continue;
+            }
+            let Some(c) = certificate(&atoms_of(hs), l, Reach::Linear) else {
+                continue;
+            };
+            let p = self.prove(&add_hyp(b, hs), g, depth)?;
+            return Some(Pf::ImpE(j, Box::new(Pf::Arith(c)), Box::new(p)));
+        }
         match g {
             F::Tt => Some(Pf::Tt),
             F::And(a, b) => Some(Pf::AndI(
@@ -1142,6 +1165,17 @@ fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
         let ok = x < model::ATOMS && free(&la, x) && *d >= 1;
         return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), win(a), q)));
     }
+    if let Some(q) = cmp_f(x, e, q) {
+        return Some(q);
+    }
+    // Any other value the logic does not read: every value of its window.
+    let (lo, hi) = win(e);
+    let (lo, hi) = (Poly::constant(lo), Poly::constant(hi));
+    Some(F::Bind(false, x, lo, hi, Box::new(q.clone()), Ob::Set))
+}
+
+/// `cmpF` on a comparison the logic reads no value of.
+fn cmp_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a) = e else {
         return None;
     };
@@ -1263,6 +1297,7 @@ impl Vc {
                 (cases, Vec::new())
             }
             Stmt::Trap => (ff(Ob::Never), Vec::new()),
+            Stmt::Assume(qs) => (imp(conj(&[], qs, |_| Ob::Never), q.next.clone()), Vec::new()),
         })
     }
 }
@@ -2157,7 +2192,7 @@ fn eval(e: &Ex, env: &[i128]) -> i128 {
     match e {
         Ex::Var(x) => env[*x],
         Ex::Lit(v) => *v,
-        Ex::Len(_) | Ex::Get(..) | Ex::Rel(..) => 0,
+        Ex::Len(_) | Ex::Get(..) | Ex::Rel(..) | Ex::Call(..) => 0,
         Ex::Div(a, d) => eval(a, env) / i128::from(*d),
         Ex::Fit(lo, m, a) => {
             let m = *m as i128;
@@ -2222,6 +2257,8 @@ fn run(ss: &[Stmt], env: &mut Vec<i128>, fuel: u64, skip: Option<Raises>) -> End
             // The sampled run holds every array empty; a write leaves that state.
             Stmt::Store(..) | Stmt::Push(..) => End::Out,
             Stmt::Pop(_) => End::Next,
+            // A sampled run reads no callee's value.
+            Stmt::Assume(_) => End::Out,
         };
         if end != End::Next {
             return end;
