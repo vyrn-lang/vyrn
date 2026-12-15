@@ -9424,6 +9424,7 @@ fn typed(
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
+    decl: Option<FnId>,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
@@ -9466,7 +9467,9 @@ fn typed(
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
-    let written = top.id.and_then(|g| program.functions.get(g.index()));
+    // A generic function's body as written has no row of its own: its
+    // declaration names the function.
+    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
     let cased = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded));
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
@@ -10167,7 +10170,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut r.kernel,
             trace,
         );
-        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written());
+        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written(), None);
         let b = j.built(&top, &unsolved);
         if let Some(facts) = &facts {
             facts.judge(&b, &mut r.kernel);
@@ -10193,7 +10196,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
-                typed(program, own, &mut r, &top, &inst.func.module, true);
+                typed(program, own, &mut r, &top, &inst.func.module, true, Some(inst.func_id));
                 for body in top.frames() {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
                         r.kernel.extend(rs);
@@ -10211,7 +10214,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
-                typed(program, own, &mut r, top, &p.func.module, true);
+                typed(program, own, &mut r, top, &p.func.module, true, None);
             }
             Err(g) => refuse_gap(g.clone(), &p.func.module, &p.func.name, &mut r),
         }
@@ -10221,7 +10224,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
-                typed(program, own, &mut r, &top, file, true);
+                typed(program, own, &mut r, &top, file, true, None);
             }
             Err(e) => refuse_gap(e, file, name, &mut r),
         }
@@ -10241,7 +10244,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             Ok(top) => {
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
-                typed(program, own, &mut r, &top, &d.module, true);
+                typed(program, own, &mut r, &top, &d.module, true, None);
             }
             Err(e) => {
                 refuse_gap(e, &d.module, &d.name, &mut r);
