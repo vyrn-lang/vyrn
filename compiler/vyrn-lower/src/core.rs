@@ -1481,9 +1481,10 @@ fn seeded<'a>(
                     .filter_map(|(k, s)| k.map(|_| s))
                     .collect();
             }
-            if f.ret_clause.is_some() || !b.body.needs.is_empty() {
-                b.body.implied_fns = implied_fns(program, &b.body.implied, &b.body.needs);
-            }
+            b.body.laws = laws(program, b.proto.types(), &b.body);
+            let law_implied = b.body.laws.iter().flat_map(|l| &l.implied);
+            let implied: Vec<_> = b.body.implied.iter().chain(law_implied).cloned().collect();
+            b.body.implied_fns = implied_fns(program, &implied, &b.body.needs);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             let before = program.orders.name(vyrn_frontend::order::Known::Before);
             b.body.before = before.map(str::to_string);
@@ -1856,6 +1857,7 @@ impl<'a> Builder<'a> {
                 called: Vec::new(),
                 implied: Vec::new(),
                 needs: Vec::new(),
+                laws: Vec::new(),
                 implied_fns: Vec::new(),
                 before: None,
                 promises: Vec::new(),
@@ -6429,6 +6431,7 @@ impl<'a> Builder<'a> {
                 called: Vec::new(),
                 implied: Vec::new(),
                 needs: Vec::new(),
+                laws: Vec::new(),
                 implied_fns: Vec::new(),
                 before: None,
                 promises: Vec::new(),
@@ -9335,6 +9338,79 @@ fn implied_fns(
         }
     }
     out
+}
+
+/// The laws `body` calls ([`vyrn_frontend::core::Law`]).
+fn laws(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    body: &Body,
+) -> Vec<vyrn_frontend::core::Law> {
+    let mut out: Vec<vyrn_frontend::core::Law> = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            ..
+        } = rhs
+        else {
+            continue;
+        };
+        if out.iter().any(|l| l.id == *g) {
+            continue;
+        }
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        let Some(step) = law_step(f) else { continue };
+        let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
+        let implied = implied.unwrap_or_default();
+        if implied.is_empty() {
+            continue;
+        }
+        let params = f.type_params.iter().map(|p| p.name.clone()).collect();
+        out.push(vyrn_frontend::core::Law {
+            id: *g,
+            step,
+            implied,
+            params,
+        });
+    }
+    out
+}
+
+/// The step of `f`'s body where it has a `proof` and its body is one push
+/// onto, or one pop of, a `modify` array parameter.
+fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend::core::Step> {
+    use vyrn_frontend::ast::{Expr, Stmt};
+    use vyrn_frontend::core::Step;
+    if f.proof.is_empty() || f.ret_clause.is_none() {
+        return None;
+    }
+    let param = |e: &Expr| match e {
+        Expr::Var { name, .. } => f.params.iter().position(|p| p.name == *name),
+        _ => None,
+    };
+    let modify = |a: usize| f.params[a].capability == Capability::Modify;
+    match &f.body.written()?.stmts[..] {
+        // `xs.push(v)` is `xs = @push(xs, v)`.
+        [Stmt::Assign {
+            name: to,
+            value: Expr::Call { name, args, .. },
+            ..
+        }] if name == "@push" => {
+            let [x, v] = &args[..] else { return None };
+            let a = param(x).filter(|a| modify(*a) && f.params[*a].name == *to)?;
+            Some(Step::Push(a, param(v)?))
+        }
+        [Stmt::Expr(Expr::Call { name, args, .. }, _)] if name == "@pop" => {
+            let [x] = &args[..] else { return None };
+            Some(Step::Pop(param(x).filter(|a| modify(*a))?))
+        }
+        _ => None,
+    }
 }
 
 /// The bounded quantifiers of the result clause of each declared function

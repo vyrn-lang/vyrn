@@ -1302,6 +1302,27 @@ impl Spelled {
     }
 }
 
+/// A function whose `proof` holds its result clause and whose body is one
+/// step on a `modify` array parameter: a call runs the step and holds the
+/// clause's implications, its arguments in place of the parameters.
+#[derive(Debug, Clone)]
+pub struct Law {
+    pub id: FnId,
+    pub step: Step,
+    pub implied: Vec<check::Implied>,
+    /// The function's type parameters' names, in order.
+    pub params: Vec<String>,
+}
+
+/// The one step of a [`Law`]'s body, by parameter index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// `a.push(v)`.
+    Push(usize, usize),
+    /// `a.pop()`.
+    Pop(usize),
+}
+
 #[derive(Debug, Clone)]
 pub struct Body {
     pub name: String,
@@ -1352,6 +1373,8 @@ pub struct Body {
     /// The opaque atoms the parameters' `where` clauses state, over
     /// [`check::clauses`]' names: they hold where the body starts.
     pub needs: Vec<check::Stated>,
+    /// The laws the body calls ([`Law`]).
+    pub laws: Vec<Law>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
     /// The name `std/order`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.

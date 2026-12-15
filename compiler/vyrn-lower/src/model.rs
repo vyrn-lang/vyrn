@@ -38,7 +38,8 @@ use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
-    Arm, Arms, Atom, Bounded, Guard, Head, Opaque, Operand, Product, Raises, Side, Term,
+    Arm, Arms, Atom, Bounded, Guard, Head, Implied, Opaque, Operand, Product, Raises, Side, Stated,
+    Term,
 };
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
@@ -302,6 +303,8 @@ pub struct Slots {
     /// How a refusal spells each of those slots: the atom's clause text, or
     /// the index of an element it reads.
     clause_names: Vec<String>,
+    /// The first of the slots a call of a law takes.
+    law: usize,
     /// The relations of `std/order`'s `before`, which are orders
     /// ([`Typing::o`]), and each `(t, (a, b))` where order `t` is `a` then
     /// `b` ([`Typing::t`]).
@@ -327,6 +330,27 @@ struct Called {
     /// The call's type arguments, by the callee's parameter name.
     solved: HashMap<String, Bound>,
     post: Vec<Bounded>,
+}
+
+/// The implications of law `l` at a call's type arguments `solved`.
+pub fn law_implied(l: &vyrn_frontend::core::Law, solved: &[(String, Bound)]) -> Vec<Implied> {
+    let sub: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let at = |st: &Stated| -> Stated {
+        let mut st = st.clone();
+        if let Head::Call(_, ts) = &mut st.atom.head {
+            for t in ts.iter_mut() {
+                *t = substitute_bound(t, &sub);
+            }
+        }
+        st
+    };
+    (l.implied.iter())
+        .map(|i| Implied {
+            when: i.when.iter().map(at).collect(),
+            then: i.then.iter().map(at).collect(),
+            says: i.says.clone(),
+        })
+        .collect()
 }
 
 /// The functions `a` calls, at their type arguments after `sub`, in order,
@@ -495,15 +519,49 @@ impl Slots {
         }
         // An atom of an implication of the result clause is a call that
         // states a quantifier, which it assumes, or a relation.
-        let mut clause_names = Vec::new();
         let implied = body
             .implied
             .iter()
             .flat_map(|i| i.when.iter().chain(&i.then));
-        for st in implied.chain(&body.needs) {
-            let at = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
-            clause_names.push(format!("`{}`", st.says));
-            clause_names.extend(at.map(|_| format!("the index `{}` reads", st.says)));
+        let own: Vec<Stated> = implied.chain(&body.needs).cloned().collect();
+        // A call of a law holds its implications at the call's type
+        // arguments; every call's atoms take the same slots, past the
+        // clause's, as each sets them before it reads them.
+        let mut instances: Vec<Vec<Stated>> = Vec::new();
+        for (s, _) in rows(&body.stmts) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+                continue;
+            };
+            let Rhs::Call {
+                kind: Callee::Fn(g),
+                solved,
+                ..
+            } = rhs
+            else {
+                continue;
+            };
+            if let Some(l) = body.laws.iter().find(|l| l.id == *g) {
+                let atoms = law_implied(l, solved).into_iter();
+                instances.push(
+                    atoms
+                        .flat_map(|i| i.when.into_iter().chain(i.then))
+                        .collect(),
+                );
+            }
+        }
+        let names = |ss: &[Stated]| -> Vec<String> {
+            let mut out = Vec::new();
+            for st in ss {
+                let at = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
+                out.push(format!("`{}`", st.says));
+                out.extend(at.map(|_| format!("the index `{}` reads", st.says)));
+            }
+            out
+        };
+        let widest = instances.iter().map(|ss| names(ss)).max_by_key(Vec::len);
+        let own_width = names(&own).len();
+        let clause_names = [names(&own), widest.unwrap_or_default()].concat();
+        for st in own.iter().chain(instances.iter().flatten()) {
             let Head::Call(name, ts) = &st.atom.head else {
                 continue;
             };
@@ -538,6 +596,7 @@ impl Slots {
             }
         }
         let clause = next;
+        let law = clause + own_width;
         next += clause_names.len();
         for (s, _) in rows(&body.stmts) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
@@ -575,6 +634,7 @@ impl Slots {
             calls,
             clause,
             clause_names,
+            law,
             orders,
             thens,
             r: next,
@@ -1441,6 +1501,7 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
         unread,
         depth: 0,
         returned: names_result.then_some(body),
+        body,
     };
     let mut ss = m.rows(&body.stmts)?;
     if !crate::core::returns(&body.stmts) {
@@ -1762,9 +1823,90 @@ struct Arrays<'a> {
     /// Where an implication of the result clause names an array result, the
     /// body: each return checks it over the array it hands back.
     returned: Option<&'a Body>,
+    body: &'a Body,
 }
 
 impl Arrays<'_> {
+    /// A call of law `l` on `args` at `solved`: its step, run on the
+    /// caller's names, with its implications assumed. Each atom of a premise
+    /// that reads `old(..)` is set before the step, every other after it.
+    fn law(
+        &mut self,
+        l: &vyrn_frontend::core::Law,
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        solved: &[(String, Bound)],
+    ) -> Result<Stmt, Unfit> {
+        let name = |k: usize| match args.get(k) {
+            Some((Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)), _)) => Ok(*n),
+            _ => Err("a law's argument other than a name"),
+        };
+        let params = args.len();
+        let step = match l.step {
+            vyrn_frontend::core::Step::Push(a, v) => {
+                let v = name(v)?;
+                if self.array(v) || self.whole(v) {
+                    return Err("a law's push of other than a word");
+                }
+                Stmt::Push(self.root[name(a)?.index()], Ex::Var(v.index()))
+            }
+            vyrn_frontend::core::Step::Pop(a) => Stmt::Pop(self.root[name(a)?.index()]),
+        };
+        let root = |n: Name| Val::Name(Name(self.root[n.index()] as u32));
+        let mut names = Vec::new();
+        for k in 0..params {
+            names.push(root(name(k)?));
+        }
+        // The result (none: a law answers `Unit`), each parameter, then
+        // `old(..)` of each.
+        let by = |n: usize| match n.checked_sub(1) {
+            None => None,
+            Some(k) => names.get(k % params.max(1)).cloned(),
+        };
+        let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        let mut next = self.slots.law;
+        let fns = &self.body.implied_fns;
+        let mut assumed = Vec::new();
+        for i in law_implied(l, solved) {
+            let mut held = |st: &Stated, out: &mut Vec<Stmt>| -> Result<Held, Unfit> {
+                let o = st.atom.with(&by).ok_or("a law's atom over its result")?;
+                clause_atom(&o, self.slots, fns, &mut next, out)
+            };
+            let mut when = Vec::new();
+            for st in &i.when {
+                let out = if old(&st.atom) {
+                    &mut before
+                } else {
+                    &mut after
+                };
+                when.push(held(st, out)?);
+            }
+            let mut inner = Vec::new();
+            let then = (i.then.iter())
+                .map(|st| held(st, &mut inner))
+                .collect::<Result<Vec<_>, _>>()?;
+            inner.push(Stmt::Assume(
+                then.into_iter().flat_map(|h| h.polys).collect(),
+                Vec::new(),
+            ));
+            let mut s = inner;
+            for h in when.iter().rev() {
+                s = vec![match h.truth {
+                    true => Stmt::Ite(Ex::Var(h.slot), s, Vec::new()),
+                    false => Stmt::Ite(Ex::Var(h.slot), Vec::new(), s),
+                }];
+            }
+            assumed.extend(s);
+        }
+        Ok(Stmt::Block(
+            (before.into_iter())
+                .chain([step])
+                .chain(after)
+                .chain(assumed)
+                .collect(),
+        ))
+    }
+
     /// A measure's row: where a turn starts, `m >= 0`, then `m` kept in the
     /// loop's measure slot; where a turn ends, `m >= 0` and `m` below the
     /// kept value, so the proof shows the measure falls.
@@ -2200,6 +2342,24 @@ impl Arrays<'_> {
                     _ => None,
                 };
                 Stmt::Store(self.of(p)?, self.val(i)?, val(value, self.slots, w)?)
+            }
+            St::Do {
+                rhs:
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        args,
+                        solved,
+                        ..
+                    },
+                ..
+            } if self.body.laws.iter().any(|l| l.id == *g) => {
+                let body = self.body;
+                let l = body
+                    .laws
+                    .iter()
+                    .find(|l| l.id == *g)
+                    .expect("matched above");
+                self.law(l, args, solved)?
             }
             St::Do {
                 rhs: Rhs::Call { callee, args, .. },
