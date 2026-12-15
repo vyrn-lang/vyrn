@@ -120,10 +120,16 @@ fn conj(ls: &[Poly], qs: &[model::Quant], ob: impl Fn(usize) -> Ob) -> F {
     let quants = (qs.iter().rev()).fold(F::Tt, |acc, q| {
         let o = ob(ls.len());
         let b = (q.body.iter().rev()).fold(F::Tt, |acc, l| and(F::Atom(l.clone(), o), acc));
-        and(
-            F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o),
-            acc,
-        )
+        let b = (q.inner.iter().rev()).fold(b, |b, (j, d)| {
+            let lo = Poly::var(q.k, 1).shift(*d);
+            F::Bind(false, *j, lo.clone(), lo.shift(1), Box::new(b), o)
+        });
+        let b = F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o);
+        let b = match &q.guard {
+            None => b,
+            Some(g) => imp(F::Atom(g.clone(), Ob::Never), b),
+        };
+        and(b, acc)
     });
     (ls.iter().enumerate().rev()).fold(quants, |acc, (i, l)| and(F::Atom(l.clone(), ob(i)), acc))
 }
@@ -433,7 +439,148 @@ enum Pf {
     ImpE(usize, Box<Pf>, Box<Pf>),
     Pick(usize, usize, Box<Pf>),
     Same(usize, usize, usize, PCert, PCert, Box<Pf>),
+    Cong(Cong, PCert, PCert, Box<Pf>),
+    /// `congv k x x' w left`: relation `k` with word atom `x` read as with
+    /// `x'`, which holds the same value.
+    CongV([usize; 4], bool, PCert, PCert, Box<Pf>),
     Void(PCert),
+}
+
+/// `cong k a y z w el left`: relation `k` with the word of local `y` (of
+/// `a[y]` where `el`) read as with that of `z`, in its first part where
+/// `left`, the other part `w`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cong {
+    k: usize,
+    a: usize,
+    y: usize,
+    z: usize,
+    w: usize,
+    el: bool,
+    left: bool,
+}
+
+impl Cong {
+    /// `eqC`: the two relation atoms' difference, zero where `y` and `z`
+    /// hold one value.
+    fn eq(&self) -> Option<Poly> {
+        let word = |y: usize| match self.el {
+            true => model::get_at(self.a, y),
+            false => Some(y),
+        };
+        let side = |x: usize| match self.left {
+            true => model::rel_at(self.k, x, self.w),
+            false => model::rel_at(self.k, self.w, x),
+        };
+        let (p, q) = (side(word(self.y)?)?, side(word(self.z)?)?);
+        Some(Poly::var(p, 1).plus(&Poly::var(q, 1), -1))
+    }
+}
+
+/// A congruence step of a relation atom's part.
+enum Step {
+    Idx(Cong, PCert, PCert),
+    Val([usize; 4], bool, PCert, PCert),
+}
+
+/// Adds to `more` the premises that read relation atom `from` as `to`,
+/// one part at a time, and their steps to `steps`; `None` where a part
+/// holds no word the premises show equal.
+fn rel_path(from: usize, to: usize, more: &mut Vec<F>, steps: &mut Vec<Step>) -> Option<()> {
+    let ((k, fx, fy), (k2, tx, ty)) = (model::rel_parts(from)?, model::rel_parts(to)?);
+    if k != k2 || from == to {
+        return None;
+    }
+    // `left`: the first part moves from `u` to `v`, the second is `w`.
+    let mut part = |u: usize, v: usize, w: usize, left: bool| -> Option<()> {
+        if u == v {
+            return Some(());
+        }
+        let atoms = atoms_of(more);
+        let both = |p: &Poly| {
+            let c = certificate(&atoms, p, Reach::Linear)?;
+            let d = certificate(&atoms, &p.scale(-1), Reach::Linear)?;
+            Some((c, d))
+        };
+        let idx = |u: usize, v: usize| match (model::atomic(u), model::atomic(v)) {
+            (model::Atomic::Read { a, r: 1, j: y }, model::Atomic::Read { a: b, r: 1, j: z })
+                if a == b =>
+            {
+                Some((a, y, z))
+            }
+            _ => None,
+        };
+        let (side, mut push) = (
+            |x: usize| match left {
+                true => model::rel_at(k, x, w),
+                false => model::rel_at(k, w, x),
+            },
+            |p: Poly, step: Step, more: &mut Vec<F>| {
+                more.insert(0, F::Atom(p.scale(-1), Ob::Never));
+                more.insert(0, F::Atom(p, Ob::Never));
+                steps.push(step);
+            },
+        );
+        let diff = |x: usize, y: usize| Some(Poly::var(side(x)?, 1).plus(&Poly::var(side(y)?, 1), -1));
+        if let Some((c, d)) = both(&eq_l(u, v)) {
+            let p = diff(u, v)?;
+            push(p, Step::Val([k, u, v, w], left, c, d), more);
+            return Some(());
+        }
+        let mut ms = vec![u];
+        for p in &atoms {
+            for &c in p.ts.keys().flatten() {
+                if idx(c, v).is_some() && !ms.contains(&c) {
+                    ms.push(c);
+                }
+            }
+        }
+        for m in ms {
+            let Some((a, y, z)) = idx(m, v) else { continue };
+            if both(&eq_l(y, z)).is_none() {
+                continue;
+            }
+            if m != u {
+                let Some((c, d)) = both(&eq_l(u, m)) else { continue };
+                let p = diff(u, m)?;
+                push(p, Step::Val([k, u, m, w], left, c, d), more);
+            }
+            // The certificates read the premises the step above added.
+            let atoms = atoms_of(more);
+            let i = (
+                certificate(&atoms, &eq_l(y, z), Reach::Linear)?,
+                certificate(&atoms, &eq_l(y, z).scale(-1), Reach::Linear)?,
+            );
+            let g = Cong {
+                k,
+                a,
+                y,
+                z,
+                w,
+                el: true,
+                left,
+            };
+            push(g.eq()?, Step::Idx(g, i.0, i.1), more);
+            return Some(());
+        }
+        None
+    };
+    part(fx, tx, fy, true)?;
+    part(fy, ty, tx, false)
+}
+
+/// `eqL y z`: `y - z`.
+fn eq_l(y: usize, z: usize) -> Poly {
+    Poly::var(y, 1).plus(&Poly::var(z, 1), -1)
+}
+
+/// The relation atoms `p` reads.
+fn rels(p: &Poly, out: &mut Vec<usize>) {
+    for &c in p.ts.keys().flatten() {
+        if model::rel_parts(c).is_some() && !out.contains(&c) {
+            out.push(c);
+        }
+    }
 }
 
 /// How a proof search closes an atom goal of an obligation from atom
@@ -527,7 +674,29 @@ impl Search<'_> {
             more.insert(0, F::Atom(e, Ob::Never));
             pins.push((a, y, n, c, d));
         }
+        // Each relation atom of the goal read as one of a premise, part by
+        // part, through words that hold the same value.
+        let mut congs = Vec::new();
+        let (mut goal, mut given) = (Vec::new(), Vec::new());
+        rels(l, &mut goal);
+        atoms_of(&more).iter().for_each(|p| rels(p, &mut given));
+        for g in goal {
+            for d in &given {
+                let mark = (more.len(), congs.len());
+                if rel_path(*d, g, &mut more, &mut congs).is_some() {
+                    break;
+                }
+                more.drain(..more.len() - mark.0);
+                congs.truncate(mark.1);
+            }
+        }
         let mut p = arith((self.close)(&atoms_of(&more), l, ob)?);
+        for step in congs.into_iter().rev() {
+            p = match step {
+                Step::Idx(g, c, d) => Pf::Cong(g, c, d, Box::new(p)),
+                Step::Val(v, left, c, d) => Pf::CongV(v, left, c, d, Box::new(p)),
+            };
+        }
         for (a, y, n, c, d) in pins.into_iter().rev() {
             p = Pf::Same(a, y, n, c, d, Box::new(p));
         }
@@ -654,6 +823,25 @@ impl Search<'_> {
                     if c < model::ATOMS && !locals.contains(&c) {
                         locals.push(c);
                     }
+                }
+            }
+        }
+        // Each local a premise reads an element at, in a relation atom too.
+        let mut at = |c: usize| {
+            if let model::Atomic::Read { r: 1, j, .. } = model::atomic(c) {
+                if !locals.contains(&j) {
+                    locals.push(j);
+                }
+            }
+        };
+        for p in atoms_of(hs) {
+            for &c in p.ts.keys().flatten() {
+                match model::rel_parts(c) {
+                    Some((_, x, y)) => {
+                        at(x);
+                        at(y);
+                    }
+                    None => at(c),
                 }
             }
         }
@@ -937,10 +1125,17 @@ fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
 /// `setF`.
 fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(l) = ex_poly(e) {
-        return match q.subst(x, &l) {
-            Some(q) => Some(and(fits(e), q)),
-            None => (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, win(e), q))),
-        };
+        if let Some(q) = q.subst(x, &l) {
+            return Some(and(fits(e), q));
+        }
+        // `cmpF`'s relation: a branch on its value splits on it.
+        if let Ex::Rel(_, a, b) = e {
+            let (t, f) = (l.clone().shift(-1), l.scale(-1));
+            if let Some(q) = q.resolve(x, &t, &f) {
+                return Some(and(and(fits(a), fits(b)), q));
+            }
+        }
+        return (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, win(e), q)));
     }
     if let Ex::Div(a, d) = e {
         let la = ex_poly(a)?;
@@ -1157,10 +1352,10 @@ impl Goal {
     fn proof(&self, close: Close<'_>, r: usize) -> Option<Pf> {
         let mut s = Search {
             close,
-            next: r + 2,
-            end: r + 2 + model::FRESH,
+            next: r + 2 + model::INNER,
+            end: r + 2 + model::INNER + model::FRESH,
         };
-        s.prove(&self.hyps, &self.goal, 4)
+        s.prove(&self.hyps, &self.goal, 8)
     }
 }
 
@@ -1545,6 +1740,20 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
             let (a, y, k) = (n(lg, *a), n(lg, *y), n(lg, *k));
             let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
             lg.app("Vyrn.Pf.same", 0, &[a, y, k, c, d, q])
+        }
+        Pf::Cong(g, c, d, q) => {
+            let parts = [g.k, g.a, g.y, g.z, g.w].map(|x| n(lg, x));
+            let (el, left) = (lg.bool(g.el), lg.bool(g.left));
+            let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
+            let args = [parts.as_slice(), &[el, left, c, d, q]].concat();
+            lg.app("Vyrn.Pf.cong", 0, &args)
+        }
+        Pf::CongV(v, left, c, d, q) => {
+            let parts = v.map(|x| n(lg, x));
+            let left = lg.bool(*left);
+            let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
+            let args = [parts.as_slice(), &[left, c, d, q]].concat();
+            lg.app("Vyrn.Pf.congv", 0, &args)
         }
     }
 }

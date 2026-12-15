@@ -36,7 +36,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
-use vyrn_frontend::ast::{BinOp, Field, Type, TypeDecl, UnOp};
+use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val,
@@ -65,8 +65,13 @@ pub const ATOMS: usize = 1 << 20;
 /// `Vyrn.wide`: an element's index, a local or a literal, is below it.
 pub const WIDE: usize = 1 << 10;
 
-/// How many fresh locals a proof may take past [`Slots::bound`].
+/// How many fresh locals a proof may take past [`Slots::bound`] and the
+/// inner binders.
 pub const FRESH: usize = 16;
+
+/// How many inner binders a quantifier may take, each holding the bound
+/// name plus a literal for an element at it: `xs[k - 1]`.
+pub const INNER: usize = 2;
 
 /// The program's type declarations, by name.
 pub type Types = HashMap<String, TypeDecl>;
@@ -99,12 +104,17 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     }
     // A declaration reads as its base, each type parameter as the argument
     // at its position.
+    // A value of a type parameter is opaque: the body only moves it and
+    // hands it to calls, so a word stands for it, one word per value a run
+    // meets, and each call of a quantifier's function is a relation on them.
+    let opaque = |t: &Type| bounds(t).is_none() && vyrn_frontend::types::mentions_param(t);
     let base = match ty {
         t if scalar(t) || *t == Type::Unit => return Ok(Kind::Scalar),
-        t if t.array_of().is_some_and(|e| bounds(e).is_some()) => {
+        t if t.array_of().is_some_and(|e| bounds(e).is_some() || opaque(e)) => {
             let elem = t.array_of().cloned().unwrap_or(Type::Int);
             return Ok(Kind::Array { elem });
         }
+        t if opaque(t) && t.array_of().is_none() => return Ok(Kind::Scalar),
         Type::Named(n) => match types.get(n.as_str()) {
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Err(outside),
@@ -253,6 +263,9 @@ pub struct Slots {
     kinds: Vec<Kind>,
     /// Each name's [`window`].
     windows: Vec<Option<(i128, u128)>>,
+    /// Whether each name holds a value of a type parameter, which only an
+    /// equality may compare.
+    opaque: Vec<bool>,
     /// The result's [`window`]; `None` where every `return` hands back a
     /// literal, whose type the body does not say.
     result_window: Option<Option<(i128, u128)>>,
@@ -263,8 +276,28 @@ pub struct Slots {
     /// For each loop that states a measure, by its clause's line, the slot
     /// that holds the measure where a turn starts.
     measures: Vec<(usize, usize)>,
+    /// The functions a clause's quantifier calls, relation `k` the `k`th,
+    /// each with the row the body's calls of it reach.
+    rels: Vec<(String, Option<FnId>)>,
     /// The result's slot, past every part's.
     pub r: usize,
+}
+
+/// The names of the functions `a` calls, in order, once each.
+fn called(a: &Arms, out: &mut Vec<(String, Option<FnId>)>) {
+    fn arm(t: &Arm, out: &mut Vec<(String, Option<FnId>)>) {
+        match t {
+            Arm::Call(n, _, xs) => {
+                if !out.iter().any(|(m, _)| m == n) {
+                    out.push((n.clone(), None));
+                }
+                xs.iter().for_each(|x| arm(x, out));
+            }
+            Arm::At(_, i) => i.iter().for_each(|(_, t)| arm(t, out)),
+            _ => {}
+        }
+    }
+    a.iter().for_each(|(_, t)| arm(t, out));
 }
 
 impl Slots {
@@ -276,6 +309,9 @@ impl Slots {
             .map(|n| kind_of(&n.ty, types, &mut next))
             .collect::<Result<Vec<_>, _>>()?;
         let windows = body.names.iter().map(|n| window(&n.ty)).collect();
+        let opaque = (body.names.iter())
+            .map(|n| bounds(&n.ty).is_none() && vyrn_frontend::types::mentions_param(&n.ty))
+            .collect();
         let test = next;
         next += 1;
         let mut measures = Vec::new();
@@ -303,13 +339,49 @@ impl Slots {
             None => Kind::Scalar,
         };
         let result_window = returned.map(window);
+        // Each function a quantifier calls is a relation, which every call
+        // of it in the body computes: the body may reach one row of it.
+        let mut rels = Vec::new();
+        let quants = (body.post.iter()).chain(rows(&body.stmts).flat_map(|(s, _)| match s {
+            St::Loop {
+                invariant: Some(i), ..
+            } => i.bounded.as_slice(),
+            _ => &[],
+        }));
+        for q in quants {
+            for (l, _, r) in &q.atoms {
+                called(l, &mut rels);
+                called(r, &mut rels);
+            }
+        }
+        for (s, _) in rows(&body.stmts) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+                continue;
+            };
+            let Rhs::Call {
+                callee,
+                kind: Callee::Fn(g),
+                ..
+            } = rhs
+            else {
+                continue;
+            };
+            if let Some((_, at)) = rels.iter_mut().find(|(n, _)| n == callee) {
+                if at.is_some_and(|h| h != *g) {
+                    return Err("two rows of a function a quantifier calls");
+                }
+                *at = Some(*g);
+            }
+        }
         Ok(Slots {
             kinds,
             windows,
+            opaque,
             result_window,
             result,
             test,
             measures,
+            rels,
             r: next,
         })
     }
@@ -321,9 +393,15 @@ impl Slots {
     }
 
     /// The slot a quantifier binds, past the result's: one serves them all,
-    /// as none nests in another. The proof's fresh locals follow it.
+    /// as none nests in another but its [`INNER`] ones, which follow it. The
+    /// proof's fresh locals follow those.
     pub fn bound(&self) -> usize {
         self.r + 1
+    }
+
+    /// The relation a call of `callee` is, where a quantifier calls it.
+    pub fn rel(&self, callee: &str) -> Option<usize> {
+        self.rels.iter().position(|(n, _)| n == callee)
     }
 
     fn kind(&self, x: usize) -> &Kind {
@@ -887,7 +965,13 @@ pub struct Quant {
     pub k: usize,
     pub lo: Poly,
     pub hi: Poly,
+    /// The inner binders, each local `j` over the one value `k + d`, the
+    /// body inside the last.
+    pub inner: Vec<(usize, i128)>,
     pub body: Vec<Poly>,
+    /// The premise the quantifier holds under: the `Bool` result true, or
+    /// false.
+    pub guard: Option<Poly>,
 }
 
 /// The quantifier `q` over slots, `at` the slot of each name it reads.
@@ -900,30 +984,78 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
         }),
         _ => Some(o.clone()),
     };
+    let inner = std::cell::RefCell::new(Vec::<(usize, i128)>::new());
+    // The local that holds index `i`: the bound name, a name, or an inner
+    // binder over the bound name plus a literal.
+    let index = |i: &Arms| -> Option<Result<usize, i128>> {
+        Some(match &i[..] {
+            [(1, Arm::Bound)] => Ok(k),
+            [(1, Arm::Bound), (f, Arm::Of(o))] => {
+                let Operand {
+                    of: Val::Lit(Lit::Int(v)),
+                    part: None,
+                } = o
+                else {
+                    return None;
+                };
+                let d = i128::from(*f) * i128::from(*v);
+                let mut inner = inner.borrow_mut();
+                match inner.iter().find(|(_, e)| *e == d) {
+                    Some((j, _)) => Ok(*j),
+                    None if inner.len() < INNER => {
+                        let j = k + 1 + inner.len();
+                        inner.push((j, d));
+                        Ok(j)
+                    }
+                    None => return None,
+                }
+            }
+            [(1, Arm::Of(o))] => match name(o)? {
+                Operand {
+                    of: Val::Name(j),
+                    part: None,
+                } => Ok(j.index()),
+                Operand {
+                    of: Val::Lit(Lit::Int(j)),
+                    part: None,
+                } => Err(i128::from(j)),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    };
+    // The atom of the word an argument of a call holds.
+    let word = |t: &Arm| -> Option<usize> {
+        match t {
+            Arm::Bound => Some(k),
+            Arm::Of(o) => match name(o)? {
+                Operand {
+                    of: Val::Name(n),
+                    part: None,
+                } if !slots.whole(n.index()) => Some(n.index()),
+                _ => None,
+            },
+            Arm::At(xs, i) => {
+                let Val::Name(xs) = name(xs)?.of else {
+                    return None;
+                };
+                match index(i)? {
+                    Ok(j) => get_at(xs.index(), j),
+                    Err(j) => lit_at(xs.index(), j),
+                }
+            }
+            Arm::Call(..) => None,
+        }
+    };
     let arms = |a: &Arms| -> Option<Poly> {
         a.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
             let t = match t {
                 Arm::Bound => Poly::var(k, i128::from(*f)),
                 Arm::Of(o) => operand_poly(*f, &name(o)?, slots, None)?,
-                Arm::At(xs, i) => {
-                    let Val::Name(xs) = name(xs)?.of else {
-                        return None;
-                    };
-                    let c = match &i[..] {
-                        [(1, Arm::Bound)] => get_at(xs.index(), k)?,
-                        [(1, Arm::Of(o))] => match name(o)? {
-                            Operand {
-                                of: Val::Name(j),
-                                part: None,
-                            } => get_at(xs.index(), j.index())?,
-                            Operand {
-                                of: Val::Lit(Lit::Int(j)),
-                                part: None,
-                            } => lit_at(xs.index(), i128::from(j))?,
-                            _ => return None,
-                        },
-                        _ => return None,
-                    };
+                Arm::At(..) => Poly::var(word(t)?, i128::from(*f)),
+                Arm::Call(n, _, xs) => {
+                    let [x, y] = &xs[..] else { return None };
+                    let c = rel_at(slots.rel(n)?, word(x)?, word(y)?)?;
                     Poly::var(c, i128::from(*f))
                 }
             };
@@ -951,7 +1083,13 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
         k,
         lo: side(&q.lo)?,
         hi: side(&q.hi)?,
+        inner: inner.into_inner(),
         body,
+        guard: match q.when {
+            None => None,
+            Some(true) => Some(Poly::var(at(Name(0))?, 1).shift(-1)),
+            Some(false) => Some(Poly::var(at(Name(0))?, -1)),
+        },
     })
 }
 
@@ -1027,7 +1165,7 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
-    if slots.bound() + FRESH >= WIDE {
+    if slots.bound() + INNER + FRESH >= WIDE {
         return Err("more names than a clause numbers");
     }
     let mut m = Arrays {
@@ -1509,12 +1647,38 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
         Rhs::Val(v) => return val(v, slots, w),
         Rhs::Prim(op, args, _) => (op, args),
+        // A call of a function a quantifier calls is its relation on the
+        // words of the two arguments.
+        Rhs::Call {
+            callee,
+            kind: Callee::Fn(_),
+            args,
+            ..
+        } => {
+            let k = slots.rel(callee).ok_or("a call")?;
+            let word = |a: &Arg| match a {
+                Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if !slots.whole(n.index()) => {
+                    Ok(Ex::Var(n.index()))
+                }
+                _ => Err("a relation on other than two words"),
+            };
+            return match &args[..] {
+                [(a, _), (b, _)] => Ok(Ex::Rel(k, Box::new(word(a)?), Box::new(word(b)?))),
+                _ => Err("a relation on other than two words"),
+            };
+        }
         _ => return Err("a right-hand side other than a value or an operator"),
     };
     let named = args.iter().find_map(|v| match v {
         Val::Name(n) => Some(slots.window(n.index())),
         Val::Lit(_) => None,
     });
+    // A value of a type parameter is a word that stands for it: only an
+    // equality reads it.
+    let opaque = |v: &Val| matches!(v, Val::Name(n) if slots.opaque[n.index()]);
+    if args.iter().any(opaque) && !matches!(op, Op::Bin(BinOp::Eq | BinOp::NotEq)) {
+        return Err("an operation on a value of a type parameter");
+    }
     let w = match op {
         Op::Bin(
             BinOp::Eq
@@ -1722,6 +1886,11 @@ impl Logic {
         self.env.store.apps(f, args)
     }
 
+    /// `Bool.true` or `Bool.false`.
+    pub fn bool(&mut self, b: bool) -> ExprId {
+        self.k(if b { "Bool.true" } else { "Bool.false" }, 0)
+    }
+
     pub fn nat(&mut self, n: u64) -> ExprId {
         self.env.store.nat_lit(BigUint::from(n))
     }
@@ -1834,9 +2003,24 @@ impl Logic {
         let mut out = self.k("Vyrn.F.tt", 0);
         for q in qs.iter().rev() {
             let (k, lo, hi) = (self.nat(q.k as u64), self.poly(&q.lo), self.poly(&q.hi));
-            let b = self.conj(&q.body, &[]);
+            let mut b = self.conj(&q.body, &[]);
+            for (j, d) in q.inner.iter().rev() {
+                let (j, lo) = (self.nat(*j as u64), Poly::var(q.k, 1).shift(*d));
+                let (lo, hi) = (self.poly(&lo), self.poly(&lo.clone().shift(1)));
+                b = self.app("Vyrn.F.all", 0, &[j, lo, hi, b]);
+            }
             let head = if q.any { "Vyrn.F.any" } else { "Vyrn.F.all" };
-            let q = self.app(head, 0, &[k, lo, hi, b]);
+            let q = {
+                let b = self.app(head, 0, &[k, lo, hi, b]);
+                match &q.guard {
+                    None => b,
+                    Some(g) => {
+                        let g = self.poly(g);
+                        let g = self.app("Vyrn.F.atom", 0, &[g]);
+                        self.app("Vyrn.F.imp", 0, &[g, b])
+                    }
+                }
+            };
             out = self.app("Vyrn.F.and", 0, &[q, out]);
         }
         for l in ls.iter().rev() {

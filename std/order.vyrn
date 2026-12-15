@@ -32,9 +32,11 @@ export fn before<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool {
 
 /// Whether no value of `xs` is before the one ahead of it under `O`. In a
 /// clause it states a fact the prover tracks and nothing checks at run time.
-export fn sorted<O: Order>(xs: Array<Elem<O>>) -> Bool {
+export fn sorted<O: Order>(xs: Array<Elem<O>>) -> Bool
+where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])))
+&& (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
     let mut i = 1
-    while i < xs.length {
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<O>(xs[k], xs[k - 1])) {
         if before<O>(xs[i], xs[i - 1]) {
             return false
         }
@@ -45,13 +47,16 @@ export fn sorted<O: Order>(xs: Array<Elem<O>>) -> Bool {
 
 /// Whether each value of `xs` is before the next under `O`: sorted, with no
 /// two values that tie.
-export fn strict<O: Order>(xs: Array<Elem<O>>) -> Bool {
+export fn strict<O: Order>(xs: Array<Elem<O>>) -> Bool
+where (value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])))
+&& (!value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))) {
     let mut i = 1
-    while i < xs.length {
-        if !before<O>(xs[i - 1], xs[i]) {
+    while i < xs.length where 1 <= i && all(k in 1..i, before<O>(xs[k - 1], xs[k])) {
+        if before<O>(xs[i - 1], xs[i]) {
+            i = i + 1
+        } else {
             return false
         }
-        i = i + 1
     }
     return true
 }

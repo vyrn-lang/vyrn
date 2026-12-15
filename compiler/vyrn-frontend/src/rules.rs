@@ -1125,8 +1125,10 @@ rules! {
         parameter and `s` a `modify` parameter";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
-        conjunct of a loop invariant or a result clause, and `P` is a conjunction \
-        of comparisons of `Int64` sums";
+        conjunct of a loop invariant or a result clause, guarded by `value ==>` or \
+        `!value ==>` where the result is a `Bool`, and `P` is a conjunction of \
+        comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, \
+        whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`";
     FrameOfBody { name }
         "the `forall` frame of `{name}` needs an `intrinsic` declaration: \
         the prover cannot show a body keeps it, and it is no run-time check";

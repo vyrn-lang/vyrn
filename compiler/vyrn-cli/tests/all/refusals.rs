@@ -1034,8 +1034,10 @@ fn census() -> Vec<Row> {
             "r316_a_quantifier_is_only_a_clause_conjunct.vyrn",
             "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
             "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
-             a loop invariant or a result clause, and `P` is a conjunction of comparisons of \
-             `Int64` sums",
+             a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where \
+             the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums \
+             and of calls that answer `Bool`, negated or not, whose arguments are names and \
+             elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`",
             Kernel::Elsewhere,
         ),
         row(
@@ -3786,7 +3788,7 @@ fn a_std_result_clause_may_not_weaken() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:166:0: `lowerBound` no longer promises `value <= xs.length`, which \
+        "std/order.vyrn:171:0: `lowerBound` no longer promises `value <= xs.length`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -3872,7 +3874,7 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
     assert!(
-        err.starts_with("order.vyrn:166:0: `lowerBound` no longer promises"),
+        err.starts_with("order.vyrn:171:0: `lowerBound` no longer promises"),
         "{err}"
     );
 }

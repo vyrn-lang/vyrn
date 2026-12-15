@@ -899,6 +899,9 @@ def cmpF (x : Nat) : Ex -> F -> Option F
     let la <- a.poly; let lb <- b.poly
     some (.and (.and a.fits b.fits) (<- q.resolve x
       (lb.add (la.scale (-1))) ((la.add (lb.scale (-1))).add (Poly.const (-1)))))
+  | .rel k a b, q => do
+    let l <- (Ex.rel k a b).poly
+    some (.and (.and a.fits b.fits) (<- q.resolve x (l.add (Poly.const (-1))) (l.scale (-1))))
   | _, _ => none
 
 /-- `q` at each value `x` may take where `d * x` lies within `d - 1` of `l`
@@ -932,7 +935,9 @@ def setF (x : Nat) (e : Ex) (q : F) : Option F :=
   match e.poly with
   | some l => match q.subst x l with
     | some q' => some (.and e.fits q')
-    | none => if decide (x < atoms) && l.free x then some (.and e.fits (eqQ x l e.win q)) else none
+    | none => match cmpF x e q with
+      | some q' => some q'
+      | none => if decide (x < atoms) && l.free x then some (.and e.fits (eqQ x l e.win q)) else none
   | none => match e with
     | .div _ _ => divF x e q
     | _ => cmpF x e q
@@ -1161,13 +1166,40 @@ def eqP (y n : Nat) : Poly := (Poly.var y).add (Poly.const (-(n : Int)))
 /-- `a[y] - a[n]`, which is zero where local `y` holds `n`. -/
 def eqR (a y n : Nat) : Poly := (Poly.var (getAt a y)).add ((Poly.var (litAt a n)).scale (-1))
 
+/-- `y - z`, which is zero where locals `y` and `z` hold one value. -/
+def eqL (y z : Nat) : Poly := (Poly.var y).add ((Poly.var z).scale (-1))
+
+/-- The word atom of local `y`, or of `a[y]` where `el`. -/
+def wordOf (a y : Nat) (el : Bool) : Nat := if el then getAt a y else y
+
+/-- Relation `k` on `x` and `w`, `x` in the first part where `left`. -/
+def relSide (k x w : Nat) (left : Bool) : Nat := if left then relAt k x w else relAt k w x
+
+/-- `rel(.., a[y] or y, ..) - rel(.., a[z] or z, ..)`, zero where `y` and
+`z` hold one value. -/
+def eqC (k a y z w : Nat) (el left : Bool) : Poly :=
+  (Poly.var (relSide k (wordOf a y el) w left)).add
+    ((Poly.var (relSide k (wordOf a z el) w left)).scale (-1))
+
+/-- Whether atom `c` holds a word: a local or an element. -/
+def wordy (c : Nat) : Bool := decide (c < atoms) || !decide ((c - atoms) % 3 = 0)
+
+/-- `rel(.., x, ..) - rel(.., x', ..)`. -/
+def eqV (k x x' w : Nat) (left : Bool) : Poly :=
+  (Poly.var (relSide k x w left)).add ((Poly.var (relSide k x' w left)).scale (-1))
+
 /-- A proof of a goal from premises. `arith` closes an atom by a certificate
 over the atom premises, and `scale k` one more than `k - 1` below the atom
 times `k >= 1`, which an integer atom meets; `allI y` and `anyE j y` take a fresh local `y` for a
 bound one; `allE j y` and `anyI y` read a binder at local `y`; `snoc y`
 splits the last value `y` off a range; `pick y n` takes a fresh local `y`
 holding `n`; `same a y n c d` reads `a[y]` as `a[n]` where `c` and `d` show
-that `y` holds `n`. -/
+that `y` holds `n`; `cong k a y z w el left c d` reads relation `k` with the
+word of local `y` (of `a[y]` where `el`) as with that of `z` (of `a[z]`),
+in its first part where `left` and its second otherwise, the other part `w`,
+where `c` and `d` show that `y` and `z` hold one value; `congv k x x' w left c
+d` reads relation `k` with word atom `x` as with `x'` where `c` and `d` show
+that they hold one value. -/
 inductive Pf where
   | arith (c : PCert)
   | scale (k : Nat) (c : PCert)
@@ -1182,6 +1214,8 @@ inductive Pf where
   | impE (j : Nat) (p q : Pf)
   | pick (y n : Nat) (p : Pf)
   | same (a y n : Nat) (c d : PCert) (p : Pf)
+  | cong (k a y z w : Nat) (el left : Bool) (c d : PCert) (p : Pf)
+  | congv (k x x' w : Nat) (left : Bool) (c d : PCert) (p : Pf)
   | void (c : PCert)
 
 def Pf.check : Pf -> List F -> F -> Bool
@@ -1226,6 +1260,15 @@ def Pf.check : Pf -> List F -> F -> Bool
   | .same a y n c d p, hs, g => decide (y < atoms) && decide (y < wide) && decide (n < wide) &&
     c.check (atomsOf hs) (eqP y n) && d.check (atomsOf hs) ((eqP y n).scale (-1)) &&
     p.check (.atom (eqR a y n) :: .atom ((eqR a y n).scale (-1)) :: hs) g
+  | .cong k a y z w el left c d p, hs, g => decide (y < atoms) && decide (z < atoms) &&
+    (!el || (decide (y < wide) && decide (z < wide))) &&
+    decide (wordOf a y el < span) && decide (wordOf a z el < span) && decide (w < span) &&
+    c.check (atomsOf hs) (eqL y z) && d.check (atomsOf hs) ((eqL y z).scale (-1)) &&
+    p.check (.atom (eqC k a y z w el left) :: .atom ((eqC k a y z w el left).scale (-1)) :: hs) g
+  | .congv k x x' w left c d p, hs, g => wordy x && wordy x' &&
+    decide (x < span) && decide (x' < span) && decide (w < span) &&
+    c.check (atomsOf hs) (eqL x x') && d.check (atomsOf hs) ((eqL x x').scale (-1)) &&
+    p.check (.atom (eqV k x x' w left) :: .atom ((eqV k x x' w left).scale (-1)) :: hs) g
   | .void c, hs, _ => c.check (atomsOf hs) (Poly.const (-1))
   | _, _, _ => false
 
@@ -1700,6 +1743,9 @@ theorem holdsB_true (l : List Poly) (rho : Env) (h : (F.conj l).holds rho) : hol
 theorem F.ff_false (rho : Env) : Not (F.ff.holds rho) := by
   simp [F.ff, F.holds, Poly.eval_const]
 
+theorem Word.ofBool_range (b : Bool) : 0 <= (Word.ofBool b).val /\ (Word.ofBool b).val < 2 := by
+  cases b <;> simp only [Word.ofBool, cond] <;> rw [Word.wrap_val (by omega) (by omega)] <;> omega
+
 theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho : Env)
     (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
   cases e with
@@ -1719,6 +1765,21 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
       Poly.eval_add, Poly.eval_scale, Poly.eval_const,
       <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
     omega
+  | rel k a b =>
+    simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨l, hl, q'', hr, rfl⟩ := h
+    apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
+    have e := Ex.poly_sound rho (.rel k a b) l hl hq.1
+    simp only [Ex.eval] at e |-
+    generalize rho.r k (Ex.eval rho a) (Ex.eval rho b) = bb at e |-
+    have v0 : (Word.ofBool false).val = 0 := by
+      simp only [Word.ofBool, cond]; rw [Word.wrap_val (by omega) (by omega)]
+    have v1 : (Word.ofBool true).val = 1 := by
+      simp only [Word.ofBool, cond]; rw [Word.wrap_val (by omega) (by omega)]
+    cases bb
+    all_goals simp only [Word.truth_ofBool, Poly.eval_add, Poly.eval_scale, Poly.eval_const,
+      v0, v1] at e |-
+    all_goals (constructor <;> intro hh <;> (try simp at hh) <;> omega)
   | _ => simp [cmpF] at h
 
 /-- `v / d` rounded toward zero lies between `0` and `v`, so in `Word`. -/
@@ -1817,9 +1878,6 @@ theorem winOf_ok (l : List (Prod Nat (Prod Int Int))) (x : Nat) :
     . rename_i h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; simp only; omega
     . simp only [wordWin]; omega
   . simp only [wordWin]; omega
-
-theorem Word.ofBool_range (b : Bool) : 0 <= (Word.ofBool b).val /\ (Word.ofBool b).val < 2 := by
-  cases b <;> simp only [Word.ofBool, cond] <;> rw [Word.wrap_val (by omega) (by omega)] <;> omega
 
 /-- Every `winT` holds 0 and lies in `Word`. -/
 theorem Ex.winT_ok (T : Typing) : (e : Ex) -> -9223372036854775808 <= (e.winT T).1 /\
@@ -2068,17 +2126,21 @@ theorem setF_sound (x : Nat) (e : Ex) (q q' : F) (h : setF x e q = some q') (rho
       simp only [Option.some.injEq] at h; subst h
       exact (F.subst_iff x l q q'' hs rho _ (Ex.poly_sound rho e l hl hq.1)).mp hq.2
     . split at h
-      . rename_i hc
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      . rename_i q'' hc
         simp only [Option.some.injEq] at h; subst h
-        let w := e.eval rho
-        have hw : w.val = l.eval rho.vals := Ex.poly_sound rho e l hl hq.1
-        have ew := Ex.eval_win rho e
-        have b := hq.2 w (by simp only [Poly.eval_const]; exact ew.1) (by simp only [Poly.eval_const]; exact ew.2)
-        simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_var,
-          vals_set_same rho x w hc.1, Poly.eval_set_free rho x w l hc.2] at b
-        exact b (by omega) (by omega)
-      . exact absurd h (by simp)
+        exact cmpF_sound x e q _ hc rho hq
+      . split at h
+        . rename_i hc
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          simp only [Option.some.injEq] at h; subst h
+          let w := e.eval rho
+          have hw : w.val = l.eval rho.vals := Ex.poly_sound rho e l hl hq.1
+          have ew := Ex.eval_win rho e
+          have b := hq.2 w (by simp only [Poly.eval_const]; exact ew.1) (by simp only [Poly.eval_const]; exact ew.2)
+          simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_var,
+            vals_set_same rho x w hc.1, Poly.eval_set_free rho x w l hc.2] at b
+          exact b (by omega) (by omega)
+        . exact absurd h (by simp)
   . split at h
     . exact divF_sound x _ q q' h rho hq
     . exact cmpF_sound x e q q' h rho hq
@@ -2115,7 +2177,7 @@ theorem UpdOk.word {a : Nat} {j v L : Poly} {rho rho' : Env} (h : UpdOk a j v L 
       . exact Or.inl e
       . refine Or.inr fun e2 => ?_
         have : readsArr a d = true := by
-          simp only [readsArr, e, e2, Nat.beq_refl, decide_eq_true_eq]; simp; omega
+          simp only [readsArr, e, e2, Nat.beq_refl]; simp; omega
         rw [hd] at this; exact Bool.false_ne_true this
     split
     . rename_i r
@@ -2834,6 +2896,31 @@ theorem getAt_vals (rho : Env) (a y : Nat) (hy : y < wide) :
   have h4 : (getAt a y - atoms) / 3 % wide = y := by simp only [getAt, wide] at hy |-; omega
   simp only [Env.vals, h1, ite_false, h2, h3, h4]
 
+/-- A word atom's value is its word's. -/
+theorem vals_word (rho : Env) (c : Nat) (h : wordy c = true) : rho.vals c = (rho.word c).val := by
+  simp only [wordy, Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true',
+    decide_eq_false_iff_not] at h
+  by_cases hc : c < atoms
+  . simp [Env.vals, Env.word, hc]
+  . have h3 : (c - atoms) % 3 = 1 \/ (c - atoms) % 3 = 2 := by omega
+    rcases h3 with h3 | h3
+    . simp only [Env.vals, Env.word, hc, ite_false, h3, Env.at, Env.read]
+      split <;> simp [Word.wrap_zero]
+    . simp only [Env.vals, Env.word, hc, ite_false, h3, Env.read]
+
+/-- `a[y]` and `a[z]` hold one word where `y` and `z` do. -/
+theorem word_getAt_congr (rho : Env) (a y z : Nat) (hy : y < wide) (hz : z < wide)
+    (hv : rho.v y = rho.v z) : rho.word (getAt a y) = rho.word (getAt a z) := by
+  have g1 : Not (getAt a y < atoms) := by simp only [getAt]; omega
+  have g2 : (getAt a y - atoms) % 3 = 1 := by simp only [getAt]; omega
+  have g3 : (getAt a y - atoms) / 3 / wide = a := by simp only [getAt, wide] at hy |-; omega
+  have g4 : (getAt a y - atoms) / 3 % wide = y := by simp only [getAt, wide] at hy |-; omega
+  have f1 : Not (getAt a z < atoms) := by simp only [getAt]; omega
+  have f2 : (getAt a z - atoms) % 3 = 1 := by simp only [getAt]; omega
+  have f3 : (getAt a z - atoms) / 3 / wide = a := by simp only [getAt, wide] at hz |-; omega
+  have f4 : (getAt a z - atoms) / 3 % wide = z := by simp only [getAt, wide] at hz |-; omega
+  simp only [Env.word, g1, g2, g3, g4, f1, f2, f3, f4, ite_false, hv]
+
 theorem word_ren0 (env : Env) (k y d : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide)
     (he : env.v k = env.v y) : env.word (ren0 k y d) = env.word d := by
   unfold ren0
@@ -3180,6 +3267,56 @@ theorem Pf.check_sound : forall (p : Pf) (hs : List F) (g : F), p.check hs g = t
       simp only [eqR, Poly.eval_add, Poly.eval_scale, Poly.eval_var, getAt_vals rho a y hw, Env.at,
         show Not ((rho.v y).val < 0) by omega, ite_false,
         litAt_vals rho a n hn, hv]; omega
+    apply Pf.check_sound p _ g h rho
+    intro x hx
+    simp only [List.mem_cons] at hx
+    rcases hx with rfl | rfl | hx
+    . simp only [F.holds, hr]; omega
+    . simp only [F.holds, Poly.eval_scale, hr]; omega
+    . exact hh x hx
+  | .cong k a y z w el left c d p, hs, g, h, rho, hh => by
+    simp only [Pf.check, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hy, hz⟩, hel⟩, hx1⟩, hx2⟩, hw⟩, hc⟩, hd⟩, h⟩ := h
+    have e1 := PCert.check_sound _ _ c hc rho.vals (atomsOf_holds rho hs hh)
+    have e2 := PCert.check_sound _ _ d hd rho.vals (atomsOf_holds rho hs hh)
+    simp only [eqL, Poly.eval_scale, Poly.eval_add, Poly.eval_var] at e1 e2
+    have hv : rho.v y = rho.v z := by
+      apply Word.ext'
+      simp only [Env.vals, hy, hz, ite_true] at e1 e2; omega
+    have hwd : rho.word (wordOf a y el) = rho.word (wordOf a z el) := by
+      cases el
+      . simp only [wordOf, Bool.false_eq_true, ite_false, Env.word, hy, hz, ite_true, hv]
+      . simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at hel
+        simp only [wordOf, ite_true] at hx1 hx2 |-
+        exact word_getAt_congr rho a y z hel.1 hel.2 hv
+    have hr : (eqC k a y z w el left).eval rho.vals = 0 := by
+      cases left
+      . simp only [eqC, relSide, Bool.false_eq_true, ite_false, Poly.eval_add, Poly.eval_scale,
+          Poly.eval_var, relAt_vals rho k w _ hw hx1, relAt_vals rho k w _ hw hx2, hwd]; omega
+      . simp only [eqC, relSide, ite_true, Poly.eval_add, Poly.eval_scale,
+          Poly.eval_var, relAt_vals rho k _ w hx1 hw, relAt_vals rho k _ w hx2 hw, hwd]; omega
+    apply Pf.check_sound p _ g h rho
+    intro x hx
+    simp only [List.mem_cons] at hx
+    rcases hx with rfl | rfl | hx
+    . simp only [F.holds, hr]; omega
+    . simp only [F.holds, Poly.eval_scale, hr]; omega
+    . exact hh x hx
+  | .congv k x x' w left c d p, hs, g, h, rho, hh => by
+    simp only [Pf.check, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hx, hx'⟩, h1⟩, h2⟩, hw⟩, hc⟩, hd⟩, h⟩ := h
+    have e1 := PCert.check_sound _ _ c hc rho.vals (atomsOf_holds rho hs hh)
+    have e2 := PCert.check_sound _ _ d hd rho.vals (atomsOf_holds rho hs hh)
+    simp only [eqL, Poly.eval_scale, Poly.eval_add, Poly.eval_var] at e1 e2
+    have hwd : rho.word x = rho.word x' := by
+      apply Word.ext'
+      rw [← vals_word rho x hx, ← vals_word rho x' hx']; omega
+    have hr : (eqV k x x' w left).eval rho.vals = 0 := by
+      cases left
+      . simp only [eqV, relSide, Bool.false_eq_true, ite_false, Poly.eval_add, Poly.eval_scale,
+          Poly.eval_var, relAt_vals rho k w _ hw h1, relAt_vals rho k w _ hw h2, hwd]; omega
+      . simp only [eqV, relSide, ite_true, Poly.eval_add, Poly.eval_scale,
+          Poly.eval_var, relAt_vals rho k _ w h1 hw, relAt_vals rho k _ w h2 hw, hwd]; omega
     apply Pf.check_sound p _ g h rho
     intro x hx
     simp only [List.mem_cons] at hx

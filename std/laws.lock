@@ -322,8 +322,8 @@ option	prefix
 option	suffix
 option	update
 order	before
-order	sorted
-order	strict
+order	sorted	-> value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))	-> !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
+order	strict	-> value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))	-> !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
 order	sort	-> sorted<O>(value)
 order	insertSorted	xs: sorted<O>(value)	-> sorted<O>(value)
 order	mergeSorted	a: sorted<O>(value)	b: sorted<O>(value)	-> sorted<O>(value)

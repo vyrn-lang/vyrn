@@ -185,7 +185,7 @@ impl<'a> Facts<'a> {
         if orders.is_empty()
             && clauses.is_empty()
             && intrinsic.is_empty()
-            && !built.iter().any(|b| states(b.body))
+            && !built.iter().any(|b| states(b.body) || quantifies(b.body))
         {
             return None;
         }
@@ -521,7 +521,7 @@ impl<'a> Facts<'a> {
                 || !c.implied.is_empty()
                 || c.frames.iter().any(|fr| fr.every)
         };
-        own.is_some_and(said) || self.calls(b.body) || states(b.body)
+        own.is_some_and(said) || self.calls(b.body) || states(b.body) || quantifies(b.body)
     }
 
     /// The callee a call of the builtin row or `intrinsic fn` `name`
@@ -633,7 +633,48 @@ fn heads(b: &Body, out: &mut Vec<String>) {
     }
     (b.promises.iter()).for_each(|(_, p)| p.opaque.iter().for_each(|o| called(o, out)));
     loops(&b.stmts, out);
+    quantified(b, out);
     b.lambdas.iter().for_each(|l| heads(l, out));
+}
+
+/// Whether a quantifier of `b` calls a function.
+fn quantifies(b: &Body) -> bool {
+    let mut q = Vec::new();
+    quantified(b, &mut q);
+    !q.is_empty()
+}
+
+/// Adds to `out` each function a quantifier of `b`'s result clause or loop
+/// invariants calls, once: `vcgen` reads each as a relation its calls
+/// compute, so it may do no more than a predicate.
+fn quantified(b: &Body, out: &mut Vec<String>) {
+    use vyrn_frontend::core::check::{Arm, Bounded};
+    fn arm(t: &Arm, out: &mut Vec<String>) {
+        match t {
+            Arm::Call(n, _, xs) => {
+                if !out.contains(n) {
+                    out.push(n.clone());
+                }
+                xs.iter().for_each(|x| arm(x, out));
+            }
+            Arm::At(_, i) => i.iter().for_each(|(_, t)| arm(t, out)),
+            Arm::Bound | Arm::Of(_) => {}
+        }
+    }
+    let each = |q: &Bounded, out: &mut Vec<String>| {
+        for (l, _, r) in &q.atoms {
+            l.iter().chain(r).for_each(|(_, t)| arm(t, out));
+        }
+    };
+    b.post.iter().for_each(|q| each(q, out));
+    for (s, _) in vyrn_frontend::core::rows(&b.stmts) {
+        if let St::Loop {
+            invariant: Some(i), ..
+        } = s
+        {
+            i.bounded.iter().for_each(|q| each(q, out));
+        }
+    }
 }
 
 /// Whether a loop of `ss`, at any depth, states an opaque invariant.

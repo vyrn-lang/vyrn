@@ -1858,7 +1858,7 @@ std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da
 std/num.vyrn	0	cbf29ce484222325	20	17	4ab6f3c99df9575b
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
 std/option.vyrn	0	cbf29ce484222325	20	18	6c3dbf795ab86f39
-std/order.vyrn	0	cbf29ce484222325	20	18	fdf290a29b882dfe
+std/order.vyrn	0	cbf29ce484222325	20	19	5510ea6386212624
 std/random.vyrn	0	cbf29ce484222325	20	13	45da2ebb29b52912
 std/regex.vyrn	0	cbf29ce484222325	20	18	3878f402b0994daa
 std/result.vyrn	0	cbf29ce484222325	20	18	6a532e3da17e4eab
