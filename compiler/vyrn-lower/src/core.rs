@@ -1473,7 +1473,16 @@ fn seeded<'a>(
                         });
                     b.body.implied.extend(plain);
                 }
-                b.body.implied_fns = implied_fns(program, &b.body.implied);
+            }
+            if !f.proof.is_empty() {
+                let decls = b.proto.types();
+                let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+                b.body.needs = (opaque.unwrap_or_default().into_iter())
+                    .filter_map(|(k, s)| k.map(|_| s))
+                    .collect();
+            }
+            if f.ret_clause.is_some() || !b.body.needs.is_empty() {
+                b.body.implied_fns = implied_fns(program, &b.body.implied, &b.body.needs);
             }
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             let before = program.orders.name(vyrn_frontend::order::Known::Before);
@@ -1846,6 +1855,7 @@ impl<'a> Builder<'a> {
                 bounded: false,
                 called: Vec::new(),
                 implied: Vec::new(),
+                needs: Vec::new(),
                 implied_fns: Vec::new(),
                 before: None,
                 promises: Vec::new(),
@@ -6418,6 +6428,7 @@ impl<'a> Builder<'a> {
                 bounded: false,
                 called: Vec::new(),
                 implied: Vec::new(),
+                needs: Vec::new(),
                 implied_fns: Vec::new(),
                 before: None,
                 promises: Vec::new(),
@@ -9303,10 +9314,12 @@ fn stated(program: &Program, own: &Ownership, body: &Body) -> Body {
 fn implied_fns(
     program: &Program,
     implied: &[vyrn_frontend::core::check::Implied],
+    needs: &[vyrn_frontend::core::check::Stated],
 ) -> Vec<(String, FnId, Vec<String>)> {
     use vyrn_frontend::core::check::Head;
     let mut out: Vec<(String, FnId, Vec<String>)> = Vec::new();
-    for s in implied.iter().flat_map(|i| i.when.iter().chain(&i.then)) {
+    let stated = implied.iter().flat_map(|i| i.when.iter().chain(&i.then));
+    for s in stated.chain(needs) {
         let Head::Call(name, _) = &s.atom.head else {
             continue;
         };

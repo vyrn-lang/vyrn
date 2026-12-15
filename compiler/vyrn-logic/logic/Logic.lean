@@ -1201,7 +1201,11 @@ def F.goals : F -> List F -> Option (List (Prod (List F) F))
   | .atom l, hs => some [(hs, .atom l)]
   | .and a b, hs => do some ((<- a.goals hs) ++ (<- b.goals hs))
   | .imp h b, hs => b.goals (addHyp h hs)
-  | .tru _ _ _, _ => none
+  | .tru x a b, hs => if x < atoms then do
+      some ((<- a.goals (addHyp (.atom ((Poly.var x).add (Poly.const (-1)))) hs))
+        ++ (<- a.goals (addHyp (.atom ((Poly.scale (-1) (Poly.var x)).add (Poly.const (-1)))) hs))
+        ++ (<- b.goals (addHyp (.atom (Poly.scale (-1) (Poly.var x))) (addHyp (.atom (Poly.var x)) hs))))
+    else none
   | .all k lo hi b, hs => some [(hs, .all k lo hi b)]
   | .any k lo hi b, hs => some [(hs, .any k lo hi b)]
   | .laws _ _, _ => none
@@ -3991,7 +3995,29 @@ theorem F.goals_sound : forall (q : F) (hs : List F) (gs : List (Prod (List F) F
       F.goals_sound b hs gb hb (fun g hg => hv g (List.mem_append_right _ hg)) rho hh⟩
   | .imp l b, hs, gs, h, hv, rho, hh => fun hl =>
     F.goals_sound b (addHyp l hs) gs h hv rho (addHyp_holds rho l hs hl hh)
-  | .tru _ _ _, _, _, h, _, _, _ => by simp [F.goals] at h
+  | .tru x a b, hs, gs, h, hv, rho, hh => by
+    simp only [F.goals] at h
+    split at h
+    · rename_i hx
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨g1, h1, g2, h2, g3, h3, rfl⟩ := h
+      have hval : rho.vals x = (rho.v x).val := by simp [Env.vals, hx]
+      have hev : forall l : Poly, (F.atom l).holds rho = (0 <= l.eval rho.vals) := fun _ => rfl
+      refine ⟨fun ht => ?_, fun hf => ?_⟩
+      · simp only [Word.truth, Bool.not_eq_true', decide_eq_false_iff_not] at ht
+        rcases Int.lt_or_lt_of_ne ht with hn | hp
+        · refine F.goals_sound a _ g2 h2 (fun g hg => hv g (by simp [hg])) rho
+            (addHyp_holds rho _ hs ?_ hh)
+          rw [hev]; simp only [Poly.eval_add, Poly.eval_scale, Poly.eval_var, Poly.eval_const, hval]; omega
+        · refine F.goals_sound a _ g1 h1 (fun g hg => hv g (by simp [hg])) rho
+            (addHyp_holds rho _ hs ?_ hh)
+          rw [hev]; simp only [Poly.eval_add, Poly.eval_var, Poly.eval_const, hval]; omega
+      · simp only [Word.truth, Bool.not_eq_false', decide_eq_true_eq] at hf
+        refine F.goals_sound b _ g3 h3 (fun g hg => hv g (by simp [hg])) rho
+          (addHyp_holds rho _ _ ?_ (addHyp_holds rho _ hs ?_ hh))
+        · rw [hev]; simp only [Poly.eval_scale, Poly.eval_var, hval]; omega
+        · rw [hev]; simp only [Poly.eval_var, hval]; omega
+    · simp at h
   | .all k lo hi b, hs, gs, h, hv, rho, hh => by
     simp only [F.goals, Option.some.injEq] at h; subst h
     exact hv _ (List.mem_singleton_self _) rho hh

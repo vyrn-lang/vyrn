@@ -407,6 +407,14 @@ impl F {
                 b.goals(hs, out)?;
             }
             F::Imp(h, b) => b.goals(&add_hyp(h, hs), out)?,
+            // A Bool local is nonzero (`x >= 1` or `-x >= 1`) or zero.
+            F::Tru(x, a, b) if *x < model::ATOMS => {
+                let at = |p: Poly| F::Atom(p, Ob::Never);
+                a.goals(&add_hyp(&at(Poly::var(*x, 1).shift(-1)), hs), out)?;
+                a.goals(&add_hyp(&at(Poly::var(*x, -1).shift(-1)), hs), out)?;
+                let hs = add_hyp(&at(Poly::var(*x, 1)), hs);
+                b.goals(&add_hyp(&at(Poly::var(*x, -1)), &hs), out)?;
+            }
             F::Tru(..) | F::Laws(..) => return None,
         }
         Some(())

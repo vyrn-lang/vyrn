@@ -120,7 +120,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             let elem = t.array_of().cloned().unwrap_or(Type::Int);
             return Ok(Kind::Array { elem });
         }
-        t if opaque(t) && t.array_of().is_none() => return Ok(Kind::Scalar),
+        t if opaque(t) && matches!(t, Type::Param(_) | Type::Elem(_)) => return Ok(Kind::Scalar),
         Type::Named(n) => match types.get(n.as_str()) {
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Err(outside),
@@ -180,7 +180,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             *next += 1;
             let mut variants = Vec::with_capacity(vs.len());
             for v in vs {
-                if !v.payload.iter().all(scalar) {
+                if !v.payload.iter().all(|p| scalar(p) || opaque(p)) {
                     return Err("a sum with a payload other than Int64 or Bool");
                 }
                 let first = *next;
@@ -496,11 +496,11 @@ impl Slots {
         // An atom of an implication of the result clause is a call that
         // states a quantifier, which it assumes, or a relation.
         let mut clause_names = Vec::new();
-        for st in body
+        let implied = body
             .implied
             .iter()
-            .flat_map(|i| i.when.iter().chain(&i.then))
-        {
+            .flat_map(|i| i.when.iter().chain(&i.then));
+        for st in implied.chain(&body.needs) {
             let at = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
             clause_names.push(format!("`{}`", st.says));
             clause_names.extend(at.map(|_| format!("the index `{}` reads", st.says)));
@@ -1446,7 +1446,7 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     if !crate::core::returns(&body.stmts) {
         ss.push(Stmt::Ret(Ex::Lit(0)));
     }
-    if body.implied.is_empty() {
+    if body.implied.is_empty() && body.needs.is_empty() {
         return Ok(ss);
     }
     if names_result {
@@ -1553,6 +1553,25 @@ fn implied(
             }];
         }
         checks.extend(check);
+    }
+    // Each parameter's opaque atom holds where the body starts; one the model
+    // does not read is left unassumed.
+    for st in &body.needs {
+        let o = st
+            .atom
+            .with(&|n: usize| body.params.get(n).map(|p| Val::Name(*p)));
+        let mut set = Vec::new();
+        let at = next;
+        match o.map(|o| clause_atom(&o, slots, &body.implied_fns, &mut next, &mut set)) {
+            Some(Ok(h)) => {
+                entry.extend(set);
+                entry.push(Stmt::Assume(h.polys, Vec::new()));
+            }
+            _ => {
+                let at_args = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
+                next = at + 1 + at_args.count();
+            }
+        }
     }
     at_ret.extend(checks);
     Ok((entry, at_ret))
@@ -2194,6 +2213,13 @@ impl Arrays<'_> {
                 cond, then, els, ..
             } => {
                 let (at, cond) = (self.known.clone(), self.index(self.val(cond)?));
+                // A literal condition runs one branch.
+                if let Ex::Lit(v) = cond {
+                    return Ok(Some(Stmt::Block(match v != 0 {
+                        true => self.nested(then, at)?,
+                        false => self.nested(els, at)?,
+                    })));
+                }
                 let then = self.nested(then, at.clone())?;
                 Stmt::Ite(cond, then, self.nested(els, at)?)
             }

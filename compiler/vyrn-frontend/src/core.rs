@@ -1349,6 +1349,9 @@ pub struct Body {
     /// parameters' names: `vyrn_lower::vcgen` proves them where a body has a
     /// `proof` block.
     pub implied: Vec<check::Implied>,
+    /// The opaque atoms the parameters' `where` clauses state, over
+    /// [`check::clauses`]' names: they hold where the body starts.
+    pub needs: Vec<check::Stated>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
     /// The name `std/order`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.
