@@ -37,7 +37,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
-use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
+use vyrn_frontend::core::check::{
+    Arm, Arms, Atom, Bounded, Guard, Head, Opaque, Operand, Product, Raises, Side, Term,
+};
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val,
 };
@@ -290,6 +292,12 @@ pub struct Slots {
     /// quantifier, call `k` the `k`th, each with its type arguments here and
     /// its clause's quantifiers: a call assumes them.
     calls: Vec<Called>,
+    /// The first of the slots the implications of the result clause take,
+    /// one for each atom's value and one for each element index it reads.
+    clause: usize,
+    /// How a refusal spells each of those slots: the atom's clause text, or
+    /// the index of an element it reads.
+    clause_names: Vec<String>,
     /// The result's slot, past every part's.
     pub r: usize,
 }
@@ -425,6 +433,52 @@ impl Slots {
                 post: post.clone(),
             });
         }
+        // An atom of an implication of the result clause is a call that
+        // states a quantifier, which it assumes, or a relation.
+        let mut clause_names = Vec::new();
+        for st in body
+            .implied
+            .iter()
+            .flat_map(|i| i.when.iter().chain(&i.then))
+        {
+            let at = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
+            clause_names.push(format!("`{}`", st.says));
+            clause_names.extend(at.map(|_| format!("the index `{}` reads", st.says)));
+            let Head::Call(name, ts) = &st.atom.head else {
+                continue;
+            };
+            let g = (body.implied_fns.iter()).find(|(n, ..)| n == name);
+            let post =
+                g.and_then(|(_, g, ps)| Some((ps, body.called.iter().find(|(h, _)| h == g)?)));
+            match post {
+                Some((ps, (g, post))) if ps.len() == ts.len() => {
+                    let solved: HashMap<String, Bound> =
+                        ps.iter().cloned().zip(ts.iter().cloned()).collect();
+                    if !calls.iter().any(|c| c.row == *g && c.solved == solved) {
+                        for q in post {
+                            for (l, _, r) in &q.atoms {
+                                called(l, &solved, &mut rels);
+                                called(r, &solved, &mut rels);
+                            }
+                        }
+                        calls.push(Called {
+                            row: *g,
+                            solved,
+                            post: post.clone(),
+                        });
+                    }
+                }
+                Some(_) => return Err("a call in an implication without its type arguments"),
+                None if !rels.iter().any(|r| r.name == *name && r.args == *ts) => rels.push(Rel {
+                    name: name.clone(),
+                    args: ts.clone(),
+                    row: None,
+                }),
+                None => {}
+            }
+        }
+        let clause = next;
+        next += clause_names.len();
         for (s, _) in rows(&body.stmts) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
                 continue;
@@ -458,8 +512,17 @@ impl Slots {
             measures,
             rels,
             calls,
+            clause,
+            clause_names,
             r: next,
         })
+    }
+
+    /// How a refusal spells slot `x`, where an implication of the result
+    /// clause takes it.
+    pub fn clause_name(&self, x: usize) -> Option<&str> {
+        let k = x.checked_sub(self.clause)?;
+        self.clause_names.get(k).map(String::as_str)
     }
 
     /// The slot that holds the measure of the loop whose clause is on
@@ -1290,7 +1353,181 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
         root: (0..body.names.len()).collect(),
         known: Vec::new(),
     };
-    m.rows(&body.stmts)
+    let mut ss = m.rows(&body.stmts)?;
+    if !crate::core::returns(&body.stmts) {
+        ss.push(Stmt::Ret(Ex::Lit(0)));
+    }
+    if body.implied.is_empty() {
+        return Ok(ss);
+    }
+    let (entry, at_ret) = implied(body, slots)?;
+    Ok(entry
+        .into_iter()
+        .chain(before_returns(ss, &at_ret))
+        .collect())
+}
+
+/// Each statement of `ss` with `pre` before each `return`.
+fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
+    let each = |ss: Vec<Stmt>| before_returns(ss, pre);
+    (ss.into_iter())
+        .map(|s| match s {
+            Stmt::Ret(e) => Stmt::Block(pre.iter().cloned().chain([Stmt::Ret(e)]).collect()),
+            Stmt::Block(b) => Stmt::Block(each(b)),
+            Stmt::Ite(c, a, b) => Stmt::Ite(c, each(a), each(b)),
+            Stmt::Loop {
+                inv,
+                quants,
+                body,
+                line,
+            } => Stmt::Loop {
+                inv,
+                quants,
+                body: each(body),
+                line,
+            },
+            s => s,
+        })
+        .collect()
+}
+
+/// The statements that read the implications of `body`'s result clause:
+/// where the body starts, the value of each atom that reads `old(..)`, and
+/// before each return, the value of each other atom, then a check of each
+/// implication over the values, a `Bool` each, so `P ==> Q` is
+/// `q - (p1 + .. + pn) + n - 1 >= 0` for each atom `q` of `Q`.
+fn implied(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
+    let params = body.params.len();
+    // A name of the clause: the result, a parameter, or `old(..)` of one,
+    // which the body reads where it starts.
+    let by = |n: usize| match n.checked_sub(1) {
+        None => None,
+        Some(k) if k < params => Some(Val::Name(body.params[k])),
+        Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
+    };
+    let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+    let (mut entry, mut at_ret) = (Vec::new(), Vec::new());
+    let mut next = slots.clause;
+    let mut checks = Vec::new();
+    for i in &body.implied {
+        let mut value = |st: &vyrn_frontend::core::check::Stated| -> Result<Poly, Unfit> {
+            let o = st
+                .atom
+                .with(&by)
+                .ok_or("an implication that names the result")?;
+            let out = match old(&st.atom) {
+                true => &mut entry,
+                false => &mut at_ret,
+            };
+            clause_atom(&o, slots, &body.implied_fns, &mut next, out)
+        };
+        let when = i
+            .when
+            .iter()
+            .map(&mut value)
+            .collect::<Result<Vec<_>, _>>()?;
+        let then = i
+            .then
+            .iter()
+            .map(&mut value)
+            .collect::<Result<Vec<_>, _>>()?;
+        let n = when.len() as i128;
+        let hyps = when
+            .iter()
+            .fold(Poly::constant(n - 1), |acc, w| acc.plus(w, -1));
+        checks.extend(then.iter().map(|t| t.plus(&hyps, 1)));
+    }
+    at_ret.push(Stmt::Check(checks, Raises::Result));
+    Ok((entry, at_ret))
+}
+
+/// The statements that set the value of atom `o`, over the body's names,
+/// into the next slot from `next`, onto `out`, and the value as a `Bool`.
+fn clause_atom(
+    o: &Opaque,
+    slots: &Slots,
+    fns: &[(String, FnId, Vec<String>)],
+    next: &mut usize,
+    out: &mut Vec<Stmt>,
+) -> Result<Poly, Unfit> {
+    let mut take = || {
+        *next += 1;
+        *next - 1
+    };
+    let name = |t: &Term| match t {
+        Term::Side(s) => match s.alone() {
+            Some(Operand {
+                of: Val::Name(n),
+                part: None,
+            }) if !slots.whole(n.index()) => Ok(n.index()),
+            _ => Err("an implication's argument other than a name or an element"),
+        },
+        _ => Err("an implication's argument other than a name or an element"),
+    };
+    let Head::Call(callee, ts) = &o.head else {
+        return Err("a comparison in an implication");
+    };
+    let b = take();
+    let e = match slots.rel(callee, ts) {
+        Some(k) => {
+            let mut word = |t: &Term| match t {
+                Term::At(
+                    Operand {
+                        of: Val::Name(a),
+                        part: None,
+                    },
+                    i,
+                ) if slots.array(a.index()) => {
+                    let x = take();
+                    let i = side_ex(i, slots).ok_or("an index outside the fragment")?;
+                    out.push(Stmt::Set(x, i));
+                    Ok(Ex::Get(a.index(), Box::new(Ex::Var(x))))
+                }
+                t => Ok(Ex::Var(name(t)?)),
+            };
+            let [x, y] = &o.args[..] else {
+                return Err("a relation on other than two words");
+            };
+            let (x, y) = (word(x)?, word(y)?);
+            out.push(Stmt::Set(b, Ex::Rel(k, Box::new(x), Box::new(y))));
+            None
+        }
+        None => {
+            let solved = |ps: &[String]| -> Vec<(String, Bound)> {
+                ps.iter().cloned().zip(ts.iter().cloned()).collect()
+            };
+            let g = fns.iter().find(|(n, ..)| n == callee);
+            let k = g.and_then(|(_, g, ps)| slots.call(*g, &solved(ps)));
+            Some(k.ok_or("a call in an implication")?)
+        }
+    };
+    if let Some(k) = e {
+        let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
+        for t in &o.args {
+            let n = name(t)?;
+            match slots.array(n) {
+                true => arrays.push(n),
+                false => words.push(n),
+            }
+            slot.push(n);
+        }
+        let call = Ex::Fit(0, 2, Box::new(Ex::Call(k, arrays, words)));
+        let at = |p: Name| match p.index().checked_sub(1) {
+            None => Some(b),
+            Some(j) => slot.get(j).copied(),
+        };
+        let c = &slots.calls[k];
+        let quants = (c.post.iter())
+            .map(|q| quant(q, slots, &at, &c.solved))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("a call whose clause is outside the fragment")?;
+        out.push(Stmt::Set(b, call));
+        out.push(Stmt::Assume(quants));
+    }
+    Ok(match o.neg {
+        true => Poly::var(b, -1).shift(1),
+        false => Poly::var(b, 1),
+    })
 }
 
 /// Whether the model reads a check of `guard` as a check, so a proof of the
@@ -1759,6 +1996,11 @@ impl Arrays<'_> {
                 sets.push(Stmt::Ret(Ex::Lit(0)));
                 Stmt::Block(sets)
             }
+            St::Return {
+                value: None,
+                is_try: false,
+                ..
+            } => Stmt::Ret(Ex::Lit(0)),
             St::Return {
                 value: Some(v),
                 is_try: false,

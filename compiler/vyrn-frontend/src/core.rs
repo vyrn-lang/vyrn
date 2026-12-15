@@ -1344,6 +1344,12 @@ pub struct Body {
     /// body calls that states one, by its id: `vyrn_lower::vcgen` assumes
     /// them over a call's arguments and result.
     pub called: Vec<(crate::ast::FnId, Vec<check::Bounded>)>,
+    /// The implications of the result's `where` clause, `P ==> Q` of opaque
+    /// atoms, and the function each atom's call names, with its type
+    /// parameters' names: `vyrn_lower::vcgen` proves them where a body has a
+    /// `proof` block.
+    pub implied: Vec<check::Implied>,
+    pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
     /// Whether the result clause or a loop invariant states a bounded
     /// quantifier, so that only `vyrn_lower::vcgen` proves the body.
     pub bounded: bool,

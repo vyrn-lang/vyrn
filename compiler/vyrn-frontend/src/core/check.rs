@@ -2720,6 +2720,7 @@ fn term(
             }
         }
         Expr::Var { .. } => Ok(Term::Side(Side::one(named(e)?.0))),
+        Expr::Call { name, .. } if name == OLD => Ok(Term::Side(Side::one(named(e)?.0))),
         _ => {
             let (mut s, mut t) = (None, None);
             side(of, e, 1, decls, &mut s, &mut t)?;

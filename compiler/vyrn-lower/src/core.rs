@@ -1456,6 +1456,12 @@ fn seeded<'a>(
             b.block(body, &mut out)?;
             cut(&mut out);
             b.body.stmts = out;
+            if f.ret_clause.is_some() {
+                let decls = b.proto.types();
+                let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
+                b.body.implied = implied.unwrap_or_default();
+                b.body.implied_fns = implied_fns(program, &b.body.implied);
+            }
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             let name = b.body.spelled(&f.name).to_string();
             falls_through(&mut b.body, &f.ret, |owes| {
@@ -1824,6 +1830,8 @@ impl<'a> Builder<'a> {
                 post: Vec::new(),
                 bounded: false,
                 called: Vec::new(),
+                implied: Vec::new(),
+                implied_fns: Vec::new(),
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -6393,6 +6401,8 @@ impl<'a> Builder<'a> {
                 post: Vec::new(),
                 bounded: false,
                 called: Vec::new(),
+                implied: Vec::new(),
+                implied_fns: Vec::new(),
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -9271,8 +9281,35 @@ fn stated(program: &Program, own: &Ownership, body: &Body) -> Body {
     out
 }
 
+/// The declared function each call of an atom of `implied` names
+/// ([`Body::implied_fns`]).
+fn implied_fns(
+    program: &Program,
+    implied: &[vyrn_frontend::core::check::Implied],
+) -> Vec<(String, FnId, Vec<String>)> {
+    use vyrn_frontend::core::check::Head;
+    let mut out: Vec<(String, FnId, Vec<String>)> = Vec::new();
+    for s in implied.iter().flat_map(|i| i.when.iter().chain(&i.then)) {
+        let Head::Call(name, _) = &s.atom.head else {
+            continue;
+        };
+        if out.iter().any(|(n, ..)| n == name) {
+            continue;
+        }
+        if let Some(i) = program.functions.iter().position(|f| f.name == *name) {
+            let params = program.functions[i]
+                .type_params
+                .iter()
+                .map(|p| p.name.clone());
+            out.push((name.clone(), FnId::nth(i), params.collect()));
+        }
+    }
+    out
+}
+
 /// The bounded quantifiers of the result clause of each declared function
-/// `body` calls that states one ([`Body::called`]).
+/// `body` calls, or an implication of its result clause names, that states
+/// one ([`Body::called`]).
 fn called_posts(
     program: &Program,
     decls: &HashMap<String, TypeDecl>,
@@ -9297,6 +9334,18 @@ fn called_posts(
             continue;
         };
         if f.ret_clause.is_none() {
+            continue;
+        }
+        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        if !post.is_empty() {
+            out.push((*g, post));
+        }
+    }
+    for (_, g, _) in &body.implied_fns {
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        if out.iter().any(|(h, _)| h == g) || f.ret_clause.is_none() {
             continue;
         }
         let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);

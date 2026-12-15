@@ -521,6 +521,8 @@ enum Pf {
     CongV([usize; 4], bool, PCert, PCert, Box<Pf>),
     /// `cases l`: the goal where `0 <= l`, then where `l < 0`.
     Cases(Poly, Box<Pf>, Box<Pf>),
+    /// `relb c`: relation atom `c` is `0` or `1`.
+    Relb(usize, Box<Pf>),
     Void(PCert),
 }
 
@@ -833,10 +835,24 @@ impl Search<'_> {
                 congs.truncate(mark.1);
             }
         }
-        let Some(c) = (self.close)(&atoms_of(&more), l, ob) else {
+        // Each relation atom read as `0` or `1`, where the goal needs it.
+        let mut bools = Vec::new();
+        let c = (self.close)(&atoms_of(&more), l, ob).or_else(|| {
+            rels(l, &mut bools);
+            atoms_of(&more).iter().for_each(|p| rels(p, &mut bools));
+            for &c in &bools {
+                more.insert(0, F::Atom(Poly::var(c, -1).shift(1), Ob::Never));
+                more.insert(0, F::Atom(Poly::var(c, 1), Ob::Never));
+            }
+            (self.close)(&atoms_of(&more), l, ob)
+        });
+        let Some(c) = c else {
             return None;
         };
         let mut p = arith(c);
+        for c in bools.into_iter().rev() {
+            p = Pf::Relb(c, Box::new(p));
+        }
         for step in congs.into_iter().rev() {
             p = match step {
                 Step::Idx(g, c, d) => Pf::Cong(g, c, d, Box::new(p)),
@@ -1406,6 +1422,8 @@ fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
         for c in l.ts.keys().flatten() {
             let bounded = match model::atomic(*c) {
                 model::Atomic::Local(x) => !binds.contains(&x) && t.v.iter().any(|(y, _)| *y == x),
+                // A relation atom is `0` or `1` under any typing.
+                model::Atomic::Read { r: 0, j, .. } => j == 1,
                 model::Atomic::Read { a, r, j } => {
                     r != 0 && !(r == 1 && binds.contains(&j)) && t.a.iter().any(|(b, _)| *b == a)
                 }
@@ -1436,6 +1454,7 @@ fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
     for c in cs {
         let (lo, hi) = match model::atomic(*c) {
             model::Atomic::Local(x) => t.slot(x),
+            model::Atomic::Read { r: 0, j: 1, .. } => (0, 2),
             model::Atomic::Read { r: 0, .. } => continue,
             model::Atomic::Read { a, .. } => t.elems(a),
         };
@@ -2065,6 +2084,10 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
             let c = lg.pcert(c);
             lg.app("Vyrn.Pf.void", 0, &[c])
         }
+        Pf::Relb(c, a) => {
+            let (c, a) = (n(lg, *c), pf_term(lg, a));
+            lg.app("Vyrn.Pf.relb", 0, &[c, a])
+        }
         Pf::Cases(l, a, b) => {
             let l = lg.poly(l);
             let (a, b) = (pf_term(lg, a), pf_term(lg, b));
@@ -2259,6 +2282,7 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         (None, Some((n, f))) => format!("{}.{f}", spoken(n)),
         (None, None) if x == r => "value".to_string(),
         (None, None) if x == r + 1 => "k".to_string(),
+        (None, None) if x < r => slots.clause_name(x).map_or(format!("y{x}"), str::to_string),
         (None, None) => format!("y{}", x - r - 1),
     };
     let word = |c: usize| match model::atomic(c) {

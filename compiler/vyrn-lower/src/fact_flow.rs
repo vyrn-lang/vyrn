@@ -456,7 +456,10 @@ impl<'a> Facts<'a> {
                 _ => (&[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
-            j.implied = if k == 0 { &c.implied } else { &[] };
+            // A body with a `proof` block has its implications proved by
+            // `vcgen`, which refuses the body where it cannot.
+            let proved = decl.is_some_and(|d| !self.program.functions[d.index()].proof.is_empty());
+            j.implied = if k == 0 && !proved { &c.implied } else { &[] };
             j.frames = if k == 0 { &c.frames } else { &[] };
             if k == 0 {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);

@@ -319,6 +319,8 @@ compiler/vyrn-cli/tests/check/a_served_stream_returns_to_its_caller.vyrn	0	cbf29
 compiler/vyrn-cli/tests/check/a_show_against_the_prelude_returns_a_string.vyrn	0	cbf29ce484222325	20	20	6f5d1e3755df3a43
 compiler/vyrn-cli/tests/check/a_show_that_is_not_a_string_is_refused.vyrn	0	cbf29ce484222325	20	15	0f681ed72ac7df2e
 compiler/vyrn-cli/tests/check/a_small_array_capacity_is_a_constant.vyrn	0	cbf29ce484222325	20	16	42540b67da27e15d
+compiler/vyrn-cli/tests/check/a_snoc_theorem_with_its_comparison_swapped_is_not_proved.vyrn	0	cbf29ce484222325	20	19	8241cc2ae953b81d
+compiler/vyrn-cli/tests/check/a_snoc_theorem_without_its_last_element_premise_is_not_proved.vyrn	0	cbf29ce484222325	20	15	fe3528db80b218a2
 compiler/vyrn-cli/tests/check/a_some_arm_of_a_result_index_option_reads_with_no_check.vyrn	0	cbf29ce484222325	20	16	b730703dc161d70c
 compiler/vyrn-cli/tests/check/a_some_of_an_unshown_value_proves_no_payload_fact.vyrn	0	cbf29ce484222325	20	18	4584816bdc3e86f7
 compiler/vyrn-cli/tests/check/a_sorted_array_can_be_searched.vyrn	0	cbf29ce484222325	20	18	3987920ef33c3aa5
@@ -1697,6 +1699,7 @@ examples/sizedints.vyrn	0	cbf29ce484222325	20	15	569f947eba5926ef
 examples/slots.vyrn	0	cbf29ce484222325	20	17	ce55d151bc8ba817
 examples/slottable.vyrn	0	cbf29ce484222325	20	15	13da03654175d44d
 examples/smallarray.vyrn	0	cbf29ce484222325	20	17	adc7823194bf69d6
+examples/snocsorted.vyrn	0	cbf29ce484222325	20	19	a922d9684359bf91
 examples/span.vyrn	0	cbf29ce484222325	20	17	defd38265f5f66af
 examples/sparseset.vyrn	0	cbf29ce484222325	20	18	45752651072d9e6d
 examples/spectralnorm.vyrn	0	cbf29ce484222325	20	17	f97364708fe9d4e0

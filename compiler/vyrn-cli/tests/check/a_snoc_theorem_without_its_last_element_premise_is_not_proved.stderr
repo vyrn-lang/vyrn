@@ -1,0 +1,1 @@
+a_snoc_theorem_without_its_last_element_premise_is_not_proved.vyrn:18:4: the proof of `snoc` does not hold: `omega` finds no linear proof of `result`, at the goal ``mySorted(xs)` >= 0, -`mySorted(xs)` + 1 >= 0, `mySorted(old(xs))` >= 0, -`mySorted(old(xs))` + 1 >= 0, -xs.length + 9223372036854775807 >= 0, xs.length >= 0 |- -`mySorted(old(xs))` + `mySorted(xs)` >= 0`

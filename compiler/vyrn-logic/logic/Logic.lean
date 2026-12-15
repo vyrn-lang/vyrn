@@ -1288,7 +1288,8 @@ in its first part where `left` and its second otherwise, the other part `w`,
 where `c` and `d` show that `y` and `z` hold one value; `congv k x x' w left c
 d` reads relation `k` with word atom `x` as with `x'` where `c` and `d` show
 that they hold one value; `cases l p q` proves the goal where `0 <= l`
-(`p`) and where `l < 0` (`q`). -/
+(`p`) and where `l < 0` (`q`); `relb c p` reads relation atom `c` as `0`
+or `1`. -/
 inductive Pf where
   | arith (c : PCert)
   | scale (k : Nat) (c : PCert)
@@ -1308,6 +1309,7 @@ inductive Pf where
   | cong (k a y z w : Nat) (el left : Bool) (c d : PCert) (p : Pf)
   | congv (k x x' w : Nat) (left : Bool) (c d : PCert) (p : Pf)
   | cases (l : Poly) (p q : Pf)
+  | relb (c : Nat) (p : Pf)
   | void (c : PCert)
 
 def Pf.check : Pf -> List F -> F -> Bool
@@ -1368,6 +1370,8 @@ def Pf.check : Pf -> List F -> F -> Bool
   | .void c, hs, _ => c.check (atomsOf hs) (Poly.const (-1))
   | .cases l p q, hs, g => p.check (.atom l :: hs) g &&
     q.check (.atom ((l.scale (-1)).add (Poly.const (-1))) :: hs) g
+  | .relb c p, hs, g => isRel c &&
+    p.check (.atom (Poly.var c) :: .atom ((Poly.const 1).add ((Poly.var c).scale (-1))) :: hs) g
   | _, _, _ => false
 
 /-- Each goal has its proof. -/
@@ -1381,10 +1385,11 @@ def winFacts (c : Nat) (w : Int × Int) : List Poly :=
   [(Poly.var c).add (Poly.const (-w.1)), (Poly.const (w.2 - 1)).add ((Poly.var c).scale (-1))]
 
 /-- What typing `T` says of atom `c`: a local within its slot's window, an
-element within its array's, nothing of a length. -/
+element within its array's, a relation atom `0` or `1`, nothing of a length. -/
 def Typing.fact (T : Typing) (c : Nat) : List Poly :=
   if c < atoms then winFacts c (winOf T.v c)
-  else if (c - atoms) % 3 = 0 then [] else winFacts c (winOf T.a ((c - atoms) / 3 / wide))
+  else if (c - atoms) % 3 = 0 then (if (c - atoms) / 3 % wide = 1 then winFacts c (0, 2) else [])
+  else winFacts c (winOf T.a ((c - atoms) / 3 / wide))
 
 /-- The facts `T` gives of each atom of `cs`, which hold at every typed state. -/
 def Typing.facts (T : Typing) (cs : List Nat) : F := F.conj (cs.flatMap T.fact)
@@ -3715,6 +3720,21 @@ theorem Pf.check_sound : forall (p : Pf) (hs : List F) (g : F), p.check hs g = t
       have hb := ha (Pf.check_sound p hs a h.1 rho hh)
       exact Pf.check_sound q _ g h.2 rho (addHyp_holds rho b hs hb hh)
     . exact absurd h (by simp)
+  | .relb c p, hs, g, h, rho, hh => by
+    simp only [Pf.check, Bool.and_eq_true] at h
+    obtain ⟨hr, h⟩ := h
+    simp only [isRel, Bool.and_eq_true, decide_eq_true_eq] at hr
+    obtain ⟨⟨h1, h2⟩, h3⟩ := hr
+    have hv : rho.vals c = (Word.ofBool (rho.r (relK c) (rho.word (relX c)) (rho.word (relY c)))).val := by
+      simp only [Env.vals, show ¬ c < atoms by omega, ite_false, h2, h3, ite_true]; rfl
+    have hb := Word.ofBool_range (rho.r (relK c) (rho.word (relX c)) (rho.word (relY c)))
+    exact Pf.check_sound p _ g h rho (by
+      intro x hx
+      simp only [List.mem_cons] at hx
+      rcases hx with rfl | rfl | hx
+      . simp only [F.holds, Poly.eval_var, hv]; omega
+      . simp only [F.holds, Poly.eval_add, Poly.eval_scale, Poly.eval_const, Poly.eval_var, hv]; omega
+      . exact hh x hx)
   | .cases l p q, hs, g, h, rho, hh => by
     simp only [Pf.check, Bool.and_eq_true] at h
     by_cases hl : 0 <= l.eval rho.vals
@@ -3903,7 +3923,13 @@ theorem Typing.facts_holds (T : Typing) (cs : List Nat) (rho : Env) (ht : rho.ty
     simp only [Env.vals, hl, ite_true]; exact ht.1 c
   . rename_i hl
     split at hc
-    . simp at hc
+    . rename_i h0
+      split at hc
+      . rename_i h1
+        apply winFacts_holds rho c _ _ a hc
+        simp only [Env.vals, hl, ite_false, h0, h1, ite_true]
+        exact Word.ofBool_range _
+      . simp at hc
     . rename_i h3
       apply winFacts_holds rho c _ _ a hc
       simp only [Env.vals, hl, ite_false]
