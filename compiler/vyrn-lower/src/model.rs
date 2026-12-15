@@ -37,11 +37,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
-use vyrn_frontend::types::{substitute_bound, Bound};
 use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val,
 };
+use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
 
@@ -111,7 +111,10 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let opaque = |t: &Type| bounds(t).is_none() && vyrn_frontend::types::mentions_param(t);
     let base = match ty {
         t if scalar(t) || *t == Type::Unit => return Ok(Kind::Scalar),
-        t if t.array_of().is_some_and(|e| bounds(e).is_some() || opaque(e)) => {
+        t if t
+            .array_of()
+            .is_some_and(|e| bounds(e).is_some() || opaque(e)) =>
+        {
             let elem = t.array_of().cloned().unwrap_or(Type::Int);
             return Ok(Kind::Array { elem });
         }
@@ -264,6 +267,8 @@ pub struct Slots {
     kinds: Vec<Kind>,
     /// Each name's [`window`].
     windows: Vec<Option<(i128, u128)>>,
+    /// Each name's [`bounds`].
+    bounds: Vec<Option<(i128, i128)>>,
     /// Whether each name holds a value of a type parameter, which only an
     /// equality may compare.
     opaque: Vec<bool>,
@@ -339,6 +344,7 @@ impl Slots {
             .map(|n| kind_of(&n.ty, types, &mut next))
             .collect::<Result<Vec<_>, _>>()?;
         let windows = body.names.iter().map(|n| window(&n.ty)).collect();
+        let named = body.names.iter().map(|n| bounds(&n.ty)).collect();
         let opaque = (body.names.iter())
             .map(|n| bounds(&n.ty).is_none() && vyrn_frontend::types::mentions_param(&n.ty))
             .collect();
@@ -444,6 +450,7 @@ impl Slots {
         Ok(Slots {
             kinds,
             windows,
+            bounds: named,
             opaque,
             result_window,
             result,
@@ -470,7 +477,11 @@ impl Slots {
 
     /// The relation a call of `callee` is, where a quantifier calls it.
     /// The relation of the function `callee` at the type arguments `args`.
-    pub fn rel<'b>(&self, callee: &str, args: impl IntoIterator<Item = &'b Bound>) -> Option<usize> {
+    pub fn rel<'b>(
+        &self,
+        callee: &str,
+        args: impl IntoIterator<Item = &'b Bound>,
+    ) -> Option<usize> {
         let args: Vec<&Bound> = args.into_iter().collect();
         (self.rels.iter()).position(|r| r.name == callee && r.args.iter().eq(args.iter().copied()))
     }
@@ -479,7 +490,9 @@ impl Slots {
     /// whose result clause states a quantifier.
     fn call(&self, g: FnId, solved: &[(String, Bound)]) -> Option<usize> {
         let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
-        self.calls.iter().position(|c| c.row == g && c.solved == solved)
+        self.calls
+            .iter()
+            .position(|c| c.row == g && c.solved == solved)
     }
 
     fn kind(&self, x: usize) -> &Kind {
@@ -778,7 +791,7 @@ fn dep(x: usize, c: usize) -> bool {
 }
 
 /// `Vyrn.readsArr`: whether word atom `d` is an element of array `a`.
-fn reads_arr(a: usize, d: usize) -> bool {
+pub fn reads_arr(a: usize, d: usize) -> bool {
     matches!(atomic(d), Atomic::Read { a: b, r, .. } if r != 0 && b == a)
 }
 
@@ -864,6 +877,19 @@ impl Poly {
                     false => Poly::var(*y, 1),
                 };
                 t = t.mul(&f)?;
+            }
+            out = out.plus(&t, 1);
+        }
+        Some(out)
+    }
+
+    /// `Vyrn.Poly.renAll`: `self` with each atom `c` read as `f(c)`.
+    pub fn rename(&self, f: impl Fn(usize) -> usize) -> Option<Poly> {
+        let mut out = Poly::constant(self.c);
+        for (m, k) in &self.ts {
+            let mut t = Poly::constant(*k);
+            for y in m {
+                t = t.mul(&Poly::var(f(*y), 1))?;
             }
             out = out.plus(&t, 1);
         }
@@ -1352,8 +1378,8 @@ impl Arrays<'_> {
             }
         }
         let e = Ex::Call(k, arrays, words);
-        let e = match self.slots.window(n) {
-            Some((lo, m)) => Ex::Fit(lo, m, Box::new(e)),
+        let e = match self.slots.bounds.get(n).copied().flatten() {
+            Some((lo, hi)) => Ex::Fit(lo, (hi - lo) as u128, Box::new(e)),
             None => e,
         };
         let at = |p: Name| match p.index().checked_sub(1) {
@@ -1700,7 +1726,8 @@ impl Arrays<'_> {
                     None => (Vec::new(), Vec::new()),
                     Some(inv) if inv.opaque.is_empty() => {
                         let at = |n: Name| Some(self.root[n.index()]);
-                        let quants = (inv.bounded.iter()).map(|q| quant(q, self.slots, &at, &HashMap::new()));
+                        let quants = (inv.bounded.iter())
+                            .map(|q| quant(q, self.slots, &at, &HashMap::new()));
                         (
                             clause_polys(&inv.atoms, &inv.products, self.slots)
                                 .ok_or("an invariant outside the fragment")?,
@@ -1799,7 +1826,9 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
             solved,
             ..
         } => {
-            let k = slots.rel(callee, solved.iter().map(|(_, b)| b)).ok_or("a call")?;
+            let k = slots
+                .rel(callee, solved.iter().map(|(_, b)| b))
+                .ok_or("a call")?;
             let word = |a: &Arg| match a {
                 Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if !slots.whole(n.index()) => {
                     Ok(Ex::Var(n.index()))

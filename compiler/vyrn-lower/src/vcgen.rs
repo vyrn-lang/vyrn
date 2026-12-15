@@ -156,50 +156,109 @@ fn clear(p: &Poly, a: usize, len: bool) -> bool {
         .all(|c| elem_idx(a, *c).is_none() && !(len && Some(*c) == at) && !model::rel_on(a, *c))
 }
 
-/// `upd1`: `0 <= l` after array `a` holds `v` at `j` and has length `len`,
-/// as a formula before, with a case for each element atom of `rs`.
-#[allow(clippy::too_many_arguments)]
-fn upd1(
+/// `wordy`: whether atom `c` holds a word, a local or an element.
+fn wordy(c: usize) -> bool {
+    c < model::ATOMS || (c - model::ATOMS) % 3 != 0
+}
+
+/// `wOk` with `vWord`: the word atom `v` is, where it is a local or an
+/// element of an array other than `a`, which a relation atom may hold.
+fn word_of(a: usize, v: &Poly) -> Option<usize> {
+    let mut ts = v.ts.iter();
+    let (m, k) = ts.next()?;
+    let w = match (m.as_slice(), *k, ts.next()) {
+        ([w], 1, None) if v.c == 0 => *w,
+        _ => return None,
+    };
+    (w < model::SPAN && wordy(w) && !model::reads_arr(a, w)).then_some(w)
+}
+
+/// What `upd1` reads of array `a`'s write: index `j`, value `v` (the word
+/// atom `w`, where it is one), length `len`, and the fact's obligation.
+struct Upd<'a> {
     a: usize,
-    j: &Poly,
-    v: &Poly,
-    len: &Poly,
-    rs: &[usize],
-    keeps: &[usize],
-    eqs: &[usize],
-    l: &Poly,
+    j: &'a Poly,
+    v: &'a Poly,
+    w: usize,
+    len: &'a Poly,
+    l: &'a Poly,
     ob: Ob,
-) -> Option<F> {
-    let Some((&c, rest)) = rs.split_first() else {
-        let mut acc = l.clone();
-        for c in eqs.iter().rev() {
-            acc = acc.subst(*c, v)?;
-        }
-        return Some(F::Atom(acc.subst(model::len_at(a)?, len)?, ob));
-    };
-    let at = |keeps: &[usize], eqs: &[usize]| upd1(a, j, v, len, rest, keeps, eqs, l, ob);
-    if keeps.contains(&c) || eqs.contains(&c) {
-        return at(keeps, eqs);
-    }
-    let Some(t) = elem_idx(a, c) else {
-        return at(keeps, eqs);
-    };
-    let with = |xs: &[usize]| {
-        std::iter::once(c)
-            .chain(xs.iter().copied())
-            .collect::<Vec<_>>()
-    };
-    let keep = at(&with(keeps), eqs)?;
-    let eq = at(keeps, &with(eqs))?;
-    let (tj, jt) = (t.plus(j, -1), j.plus(&t, -1));
-    let atom = |p: Poly| F::Atom(p, ob);
-    Some(and(
-        imp(atom(tj.clone().shift(-1)), keep.clone()),
+}
+
+impl Upd<'_> {
+    /// The three cases on whether element atom index `t` is `j`: below,
+    /// above, equal.
+    fn cases(&self, t: &Poly, other: F, equal: F) -> F {
+        let (tj, jt) = (t.plus(self.j, -1), self.j.plus(t, -1));
+        let atom = |p: Poly| F::Atom(p, self.ob);
         and(
-            imp(atom(jt.clone().shift(-1)), keep),
-            imp(atom(tj), imp(atom(jt), eq)),
-        ),
-    ))
+            imp(atom(tj.clone().shift(-1)), other.clone()),
+            and(
+                imp(atom(jt.clone().shift(-1)), other),
+                imp(atom(tj), imp(atom(jt), equal)),
+            ),
+        )
+    }
+
+    /// `relPart`: part `p` of a relation atom, `w` where `p` is the element
+    /// at `j`, else `p`.
+    fn part(&self, p: usize, k: &dyn Fn(usize) -> Option<F>) -> Option<F> {
+        match elem_idx(self.a, p) {
+            None => k(p),
+            Some(t) => Some(self.cases(&t, k(p)?, k(self.w)?)),
+        }
+    }
+
+    /// `upd1`: `0 <= l` after the write, as a formula before, with a case for
+    /// each element atom and each relation atom over `a` of `rs`.
+    fn at(
+        &self,
+        rs: &[usize],
+        keeps: &[usize],
+        eqs: &[usize],
+        ren: &[(usize, usize)],
+    ) -> Option<F> {
+        let Some((&c, rest)) = rs.split_first() else {
+            let mut acc = self.l.clone();
+            for c in eqs.iter().rev() {
+                acc = acc.subst(*c, self.v)?;
+            }
+            let of = |c: usize| ren.iter().find(|p| p.0 == c).map_or(c, |p| p.1);
+            let acc = acc.rename(of)?;
+            return Some(F::Atom(
+                acc.subst(model::len_at(self.a)?, self.len)?,
+                self.ob,
+            ));
+        };
+        let with = |c: usize, xs: &[usize]| {
+            std::iter::once(c)
+                .chain(xs.iter().copied())
+                .collect::<Vec<_>>()
+        };
+        if model::rel_on(self.a, c) {
+            if ren.iter().any(|p| p.0 == c) {
+                return self.at(rest, keeps, eqs, ren);
+            }
+            let (k, x, y) = model::rel_parts(c)?;
+            return self.part(x, &|x| {
+                self.part(y, &|y| {
+                    let ren: Vec<_> = std::iter::once((c, model::rel_at(k, x, y)?))
+                        .chain(ren.iter().copied())
+                        .collect();
+                    self.at(rest, keeps, eqs, &ren)
+                })
+            });
+        }
+        if keeps.contains(&c) || eqs.contains(&c) {
+            return self.at(rest, keeps, eqs, ren);
+        }
+        let Some(t) = elem_idx(self.a, c) else {
+            return self.at(rest, keeps, eqs, ren);
+        };
+        let keep = self.at(rest, &with(c, keeps), eqs, ren)?;
+        let eq = self.at(rest, keeps, &with(c, eqs), ren)?;
+        Some(self.cases(&t, keep, eq))
+    }
 }
 
 impl F {
@@ -239,14 +298,29 @@ impl F {
         let both = |p: &F, q: &F| Some((p.upd(a, j, v, len)?, q.upd(a, j, v, len)?));
         Some(match self {
             F::Tt => F::Tt,
-            F::Atom(l, _) if (l.ts.keys().flatten()).any(|c| model::rel_on(a, *c)) => return None,
             F::Atom(l, ob) => {
-                let rs: std::collections::BTreeSet<usize> = (l.ts.keys().flatten())
-                    .copied()
-                    .filter(|c| elem_idx(a, *c).is_some())
-                    .collect();
-                let rs: Vec<usize> = rs.into_iter().collect();
-                upd1(a, j, v, len, &rs, &[], &[], l, *ob)?
+                let atoms = || (l.ts.keys().flatten()).copied();
+                let rels: std::collections::BTreeSet<usize> =
+                    atoms().filter(|c| model::rel_on(a, *c)).collect();
+                let w = match word_of(a, v) {
+                    Some(w) => w,
+                    // No relation atom reads `w` then.
+                    None if rels.is_empty() => 0,
+                    None => return None,
+                };
+                let elems: std::collections::BTreeSet<usize> =
+                    atoms().filter(|c| elem_idx(a, *c).is_some()).collect();
+                let rs: Vec<usize> = elems.into_iter().chain(rels).collect();
+                Upd {
+                    a,
+                    j,
+                    v,
+                    w,
+                    len,
+                    l,
+                    ob: *ob,
+                }
+                .at(&rs, &[], &[], &[])?
             }
             F::And(p, q) => {
                 let (p, q) = both(p, q)?;
@@ -438,11 +512,15 @@ enum Pf {
     AnyE(usize, usize, Box<Pf>),
     ImpE(usize, Box<Pf>, Box<Pf>),
     Pick(usize, usize, Box<Pf>),
+    /// `letP y l`: a fresh local `y` that holds `l`.
+    Let(usize, Poly, PCert, PCert, Box<Pf>),
     Same(usize, usize, usize, PCert, PCert, Box<Pf>),
     Cong(Cong, PCert, PCert, Box<Pf>),
     /// `congv k x x' w left`: relation `k` with word atom `x` read as with
     /// `x'`, which holds the same value.
     CongV([usize; 4], bool, PCert, PCert, Box<Pf>),
+    /// `cases l`: the goal where `0 <= l`, then where `l < 0`.
+    Cases(Poly, Box<Pf>, Box<Pf>),
     Void(PCert),
 }
 
@@ -491,11 +569,10 @@ fn rel_path(from: usize, to: usize, more: &mut Vec<F>, steps: &mut Vec<Step>) ->
     if k != k2 || from == to {
         return None;
     }
-    // `left`: the first part moves from `u` to `v`, the second is `w`.
-    let mut part = |u: usize, v: usize, w: usize, left: bool| -> Option<()> {
-        if u == v {
-            return Some(());
-        }
+    // `left`: the first part moves from `u` to `v`, the second is `w`. A
+    // path is a value step then an index step; its equalities read either
+    // way, so `part` tries it from each end.
+    let mut link = |u: usize, v: usize, w: usize, left: bool| -> Option<()> {
         let atoms = atoms_of(more);
         let both = |p: &Poly| {
             let c = certificate(&atoms, p, Reach::Linear)?;
@@ -521,7 +598,8 @@ fn rel_path(from: usize, to: usize, more: &mut Vec<F>, steps: &mut Vec<Step>) ->
                 steps.push(step);
             },
         );
-        let diff = |x: usize, y: usize| Some(Poly::var(side(x)?, 1).plus(&Poly::var(side(y)?, 1), -1));
+        let diff =
+            |x: usize, y: usize| Some(Poly::var(side(x)?, 1).plus(&Poly::var(side(y)?, 1), -1));
         if let Some((c, d)) = both(&eq_l(u, v)) {
             let p = diff(u, v)?;
             push(p, Step::Val([k, u, v, w], left, c, d), more);
@@ -541,7 +619,9 @@ fn rel_path(from: usize, to: usize, more: &mut Vec<F>, steps: &mut Vec<Step>) ->
                 continue;
             }
             if m != u {
-                let Some((c, d)) = both(&eq_l(u, m)) else { continue };
+                let Some((c, d)) = both(&eq_l(u, m)) else {
+                    continue;
+                };
                 let p = diff(u, m)?;
                 push(p, Step::Val([k, u, m, w], left, c, d), more);
             }
@@ -564,6 +644,10 @@ fn rel_path(from: usize, to: usize, more: &mut Vec<F>, steps: &mut Vec<Step>) ->
             return Some(());
         }
         None
+    };
+    let mut part = |u: usize, v: usize, w: usize, left: bool| match u == v {
+        true => Some(()),
+        false => link(u, v, w, left).or_else(|| link(v, u, w, left)),
     };
     part(fx, tx, fy, true)?;
     part(fy, ty, tx, false)
@@ -595,8 +679,26 @@ fn arith((mu, c): (i128, PCert)) -> Pf {
     }
 }
 
-/// The search for a [`Pf`]: the fresh locals it takes run from `next` to
-/// `end`, past [`Slots::bound`].
+/// An `all` premise read at a local: its number among the premises then,
+/// and the certificates of the local's range, where the premises show it;
+/// else the instance stays a premise guarded by the range.
+type AllStep = (usize, Option<((i128, PCert), (i128, PCert))>);
+
+/// `p` under the `all` premises `steps` read at `y`.
+fn alls_e(steps: Vec<AllStep>, y: usize, mut p: Pf) -> Pf {
+    for (j, cs) in steps.into_iter().rev() {
+        if let Some((c1, c2)) = cs {
+            p = Pf::ImpE(
+                0,
+                Box::new(arith(c1)),
+                Box::new(Pf::ImpE(0, Box::new(arith(c2)), Box::new(p))),
+            );
+        }
+        p = Pf::AllE(j, y, Box::new(p));
+    }
+    p
+}
+
 /// Whether the premises `hs` hold each conjunct of `f`.
 fn has(hs: &[F], f: &F) -> bool {
     match f {
@@ -606,11 +708,21 @@ fn has(hs: &[F], f: &F) -> bool {
     }
 }
 
+/// The search for a [`Pf`]: the fresh locals it takes run from `next` to
+/// `end`, past [`Slots::bound`].
 struct Search<'a> {
     close: Close<'a>,
     next: usize,
     end: usize,
+    /// The search steps left, so a goal with no proof ends.
+    fuel: usize,
+    /// The `any` premises read at a witness on the path so far: a second
+    /// witness of one reads nothing new.
+    used: Vec<F>,
 }
+
+/// The search steps one goal's proof may take.
+const STEPS: usize = 2000;
 
 impl Search<'_> {
     fn fresh(&mut self) -> Option<usize> {
@@ -621,6 +733,7 @@ impl Search<'_> {
 
     /// A proof of `g` from `hs`; `depth` bounds the nested quantifier steps.
     fn prove(&mut self, hs: &[F], g: &F, depth: usize) -> Option<Pf> {
+        self.fuel = self.fuel.checked_sub(1)?;
         // A premise `h ==> b` whose `h` the atom premises show gives `b`,
         // as a call's clause guarded by its result does.
         for (j, h) in hs.iter().enumerate() {
@@ -643,10 +756,14 @@ impl Search<'_> {
             )),
             F::Imp(h, b) => Some(Pf::ImpI(Box::new(self.prove(&add_hyp(h, hs), b, depth)?))),
             // A premise set with no model, as an empty range leaves, proves any atom.
-            F::Atom(l, ob) => (self.atom(hs, l, *ob)).or_else(|| {
-                let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
-                (c.0 == 1).then(|| Pf::Void(c.1))
-            }),
+            F::Atom(l, ob) => (self.atom(hs, l, *ob))
+                .or_else(|| {
+                    let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
+                    (c.0 == 1).then(|| Pf::Void(c.1))
+                })
+                .or_else(|| self.lets(hs, g, *ob, depth))
+                .or_else(|| self.any_e(hs, g, *ob, depth))
+                .or_else(|| self.split(hs, g, depth)),
             F::Tru(..) => None,
             F::Bind(..) if depth == 0 => None,
             F::Bind(false, k, lo, hi, b, ob) => {
@@ -697,14 +814,17 @@ impl Search<'_> {
             more.insert(0, F::Atom(e, Ob::Never));
             pins.push((a, y, n, c, d));
         }
-        // Each relation atom of the goal read as one of a premise, part by
-        // part, through words that hold the same value.
+        // Each relation atom of the goal, then of a premise, read as one of
+        // an earlier premise, part by part, through words that hold the same
+        // value.
         let mut congs = Vec::new();
         let (mut goal, mut given) = (Vec::new(), Vec::new());
         rels(l, &mut goal);
         atoms_of(&more).iter().for_each(|p| rels(p, &mut given));
-        for g in goal {
-            for d in &given {
+        let pairs = goal.iter().map(|g| (*g, given.len()));
+        let pairs = pairs.chain(given.iter().enumerate().map(|(i, g)| (*g, i)));
+        for (g, upto) in pairs.collect::<Vec<_>>() {
+            for d in &given[..upto] {
                 let mark = (more.len(), congs.len());
                 if rel_path(*d, g, &mut more, &mut congs).is_some() {
                     break;
@@ -713,7 +833,10 @@ impl Search<'_> {
                 congs.truncate(mark.1);
             }
         }
-        let mut p = arith((self.close)(&atoms_of(&more), l, ob)?);
+        let Some(c) = (self.close)(&atoms_of(&more), l, ob) else {
+            return None;
+        };
+        let mut p = arith(c);
         for step in congs.into_iter().rev() {
             p = match step {
                 Step::Idx(g, c, d) => Pf::Cong(g, c, d, Box::new(p)),
@@ -746,6 +869,15 @@ impl Search<'_> {
         .into_iter()
         .chain(hs.iter().cloned())
         .collect();
+        let (hs, steps) = self.alls_at(start, y, ob, false);
+        let p = self.prove(&hs, &b, depth - 1)?;
+        Some(Pf::AllI(y, Box::new(alls_e(steps, y, p))))
+    }
+
+    /// The premises `start` with each `all` premise among them read at `y`
+    /// where its range admits it, else (`guarded`) guarded by the range,
+    /// and the steps that read them.
+    fn alls_at(&self, start: Vec<F>, y: usize, ob: Ob, guarded: bool) -> (Vec<F>, Vec<AllStep>) {
         let mut hs = start.clone();
         let mut steps = Vec::new();
         for (o, h) in start.iter().enumerate() {
@@ -756,28 +888,196 @@ impl Search<'_> {
             let atoms = atoms_of(&hs);
             let c1 = (self.close)(&atoms, &geq(y, lo2), ob);
             let c2 = (self.close)(&atoms, &below(y, hi2), ob);
-            let (Some(c1), Some(c2)) = (c1, c2) else {
+            let cs = c1.zip(c2);
+            if cs.is_none() && !guarded {
                 continue;
-            };
-            steps.push((o + hs.len() - start.len(), c1, c2));
+            }
+            let at = o + hs.len() - start.len();
             let tail = imp(F::Atom(below(y, hi2), Ob::Never), b2.clone());
             let mut next = vec![imp(F::Atom(geq(y, lo2), Ob::Never), tail.clone())];
             next.extend(hs);
-            hs = add_hyp(&b2, &add_hyp(&tail, &next));
+            match cs {
+                Some(cs) => {
+                    steps.push((at, Some(cs)));
+                    hs = add_hyp(&b2, &add_hyp(&tail, &next));
+                }
+                None => {
+                    steps.push((at, None));
+                    hs = next;
+                }
+            }
         }
-        let mut p = self.prove(&hs, &b, depth - 1)?;
-        for (j, c1, c2) in steps.into_iter().rev() {
-            p = Pf::AllE(
-                j,
-                y,
-                Box::new(Pf::ImpE(
-                    0,
-                    Box::new(arith(c1)),
-                    Box::new(Pf::ImpE(0, Box::new(arith(c2)), Box::new(p))),
-                )),
-            );
+        (hs, steps)
+    }
+
+    /// The premises `hs` with each `all` premise over one value `lo` read at
+    /// a fresh local that holds `lo`, and the proof steps that read them.
+    /// `None` where there is no such premise or no fresh local.
+    #[allow(clippy::type_complexity)]
+    fn ones(&mut self, hs: &[F], ob: Ob) -> Option<(Vec<F>, Box<dyn FnOnce(Pf) -> Pf>)> {
+        let ones: Vec<(usize, Poly)> = (hs.iter().enumerate())
+            .filter_map(|(j, h)| match h {
+                F::Bind(false, _, lo, hi, _, _)
+                    if hi.plus(lo, -1) == Poly::constant(1) && !self.used.contains(h) =>
+                {
+                    Some((j, lo.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        if ones.is_empty() {
+            return None;
         }
-        Some(Pf::AllI(y, Box::new(p)))
+        let mut cur = hs.to_vec();
+        // Each value's local, and the steps in the order they apply.
+        let mut lets: Vec<(usize, Poly)> = Vec::new();
+        let mut ops: Vec<Result<(usize, Poly, PCert, PCert), (usize, AllStep)>> = Vec::new();
+        let n0 = hs.len();
+        for (j, lo) in ones {
+            let mut next = cur;
+            let z = match lets.iter().position(|l| l.1 == lo) {
+                Some(i) => lets[i].0,
+                None => {
+                    let z = self.fresh()?;
+                    let atoms = atoms_of(&next);
+                    let top = i128::from(i64::MAX);
+                    let c = certificate(&atoms, &lo.clone().shift(top + 1), Reach::Linear)?;
+                    let d = certificate(&atoms, &lo.scale(-1).shift(top), Reach::Linear)?;
+                    let mut with = vec![
+                        F::Atom(Poly::var(z, 1).plus(&lo, -1), Ob::Never),
+                        F::Atom(lo.plus(&Poly::var(z, 1), -1), Ob::Never),
+                    ];
+                    with.extend(next);
+                    next = with;
+                    lets.push((z, lo.clone()));
+                    ops.push(Ok((z, lo.clone(), c, d)));
+                    z
+                }
+            };
+            // The premise's number now: every premise added since sits before it.
+            let at = j + next.len() - n0;
+            let F::Bind(_, k, lo2, hi2, b, _) = &next[at] else {
+                return None;
+            };
+            let atoms = atoms_of(&next);
+            let c1 = (self.close)(&atoms, &geq(z, lo2), ob)?;
+            let c2 = (self.close)(&atoms, &below(z, hi2), ob)?;
+            let b = b.inst(*k, z)?;
+            let tail = imp(F::Atom(below(z, hi2), Ob::Never), b.clone());
+            let mut more = vec![imp(F::Atom(geq(z, lo2), Ob::Never), tail.clone())];
+            more.extend(next);
+            cur = add_hyp(&b, &add_hyp(&tail, &more));
+            ops.push(Err((z, (at, Some((c1, c2))))));
+        }
+        let wrap = move |mut p: Pf| {
+            for op in ops.into_iter().rev() {
+                p = match op {
+                    Ok((z, lo, c, d)) => Pf::Let(z, lo, c, d, Box::new(p)),
+                    Err((z, step)) => alls_e(vec![step], z, p),
+                };
+            }
+            p
+        };
+        Some((cur, Box::new(wrap)))
+    }
+
+    /// A goal under an `any` premise: its witness, a fresh local, read into
+    /// each `all` premise, as `any` against `all` refutes.
+    fn any_e(&mut self, hs: &[F], g: &F, ob: Ob, depth: usize) -> Option<Pf> {
+        if depth == 0 {
+            return None;
+        }
+        for j in 0..hs.len() {
+            let F::Bind(true, k2, lo2, hi2, b2, _) = &hs[j] else {
+                continue;
+            };
+            if self.used.contains(&hs[j]) {
+                continue;
+            }
+            let mark = self.next;
+            let y = self.fresh()?;
+            let Some(b2) = b2.inst(*k2, y) else {
+                self.next = mark;
+                continue;
+            };
+            let start: Vec<F> = [
+                F::Atom(geq(y, lo2), Ob::Never),
+                F::Atom(below(y, hi2), Ob::Never),
+            ]
+            .into_iter()
+            .chain(add_hyp(&b2, hs))
+            .collect();
+            let (more, steps) = self.alls_at(start, y, ob, true);
+            let mark2 = self.next;
+            self.used.push(hs[j].clone());
+            let found = match self.ones(&more, ob) {
+                Some((with, wrap)) => self.prove(&with, g, depth - 1).map(wrap),
+                None => None,
+            };
+            let found = found.or_else(|| {
+                self.next = mark2;
+                self.prove(&more, g, depth - 1)
+            });
+            self.used.pop();
+            if let Some(p) = found {
+                return Some(Pf::AnyE(j, y, Box::new(alls_e(steps, y, p))));
+            }
+            self.next = mark;
+        }
+        None
+    }
+
+    /// The goal with each `all` premise over one value, as a guarded
+    /// instance leaves one, read at a local that holds the value.
+    fn lets(&mut self, hs: &[F], g: &F, ob: Ob, depth: usize) -> Option<Pf> {
+        let mark = self.next;
+        let (with, wrap) = self.ones(hs, ob)?;
+        let n = self.used.len();
+        let fresh = hs
+            .iter()
+            .filter(|h| matches!(h, F::Bind(false, ..)) && !self.used.contains(h));
+        self.used.extend(fresh.cloned().collect::<Vec<_>>());
+        let p = self.prove(&with, g, depth);
+        self.used.truncate(n);
+        match p {
+            Some(p) => Some(wrap(p)),
+            None => {
+                self.next = mark;
+                None
+            }
+        }
+    }
+
+    /// `cases l` on the guard `0 <= l` of a premise `0 <= l ==> b` that the
+    /// atom premises neither show nor refute, as an array write's case on an
+    /// element's index leaves.
+    fn split(&mut self, hs: &[F], g: &F, depth: usize) -> Option<Pf> {
+        let atoms = atoms_of(hs);
+        let not = |l: &Poly| l.scale(-1).shift(-1);
+        let open = |l: &Poly| {
+            certificate(&atoms, l, Reach::Linear).is_none()
+                && certificate(&atoms, &not(l), Reach::Linear).is_none()
+        };
+        let l = hs.iter().find_map(|h| match h {
+            F::Imp(a, _) => match &**a {
+                F::Atom(l, _) if open(l) => Some(l.clone()),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        let mark = self.next;
+        let p = self.prove(&add_hyp(&F::Atom(l.clone(), Ob::Never), hs), g, depth);
+        // The branches read apart, so each takes its fresh locals from `mark`.
+        self.next = mark;
+        let q = p.and_then(|p| {
+            let q = self.prove(&add_hyp(&F::Atom(not(&l), Ob::Never), hs), g, depth)?;
+            Some((p, q))
+        });
+        let Some((p, q)) = q else {
+            self.next = mark;
+            return None;
+        };
+        Some(Pf::Cases(l, Box::new(p), Box::new(q)))
     }
 
     /// `snoc y` for a local `y` with `hi == y + 1`.
@@ -1168,10 +1468,33 @@ fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(q) = cmp_f(x, e, q) {
         return Some(q);
     }
-    // Any other value the logic does not read: every value of its window.
+    // `havoc`: any other value the logic does not read is every value of
+    // its window.
     let (lo, hi) = win(e);
+    let q = match x < model::ATOMS && 0 <= lo && hi <= 2 {
+        true => split(x, q),
+        false => q.clone(),
+    };
     let (lo, hi) = (Poly::constant(lo), Poly::constant(hi));
-    Some(F::Bind(false, x, lo, hi, Box::new(q.clone()), Ob::Set))
+    Some(F::Bind(false, x, lo, hi, Box::new(q), Ob::Set))
+}
+
+/// `F.split`: each branch on local `x` read as `x >= 1` or `x <= 0`.
+fn split(x: usize, q: &F) -> F {
+    let s = |f: &F| Box::new(split(x, f));
+    match q {
+        F::Tru(y, a, b) if *y == x => and(
+            imp(F::Atom(Poly::var(x, 1).shift(-1), Ob::Never), split(x, a)),
+            imp(F::Atom(Poly::var(x, -1), Ob::Never), split(x, b)),
+        ),
+        F::Tru(y, a, b) => F::Tru(*y, s(a), s(b)),
+        F::And(a, b) => F::And(s(a), s(b)),
+        F::Imp(a, b) => F::Imp(s(a), s(b)),
+        F::Bind(any, k, lo, hi, b, ob) if *k != x => {
+            F::Bind(*any, *k, lo.clone(), hi.clone(), s(b), *ob)
+        }
+        q => q.clone(),
+    }
 }
 
 /// `cmpF` on a comparison the logic reads no value of.
@@ -1297,7 +1620,10 @@ impl Vc {
                 (cases, Vec::new())
             }
             Stmt::Trap => (ff(Ob::Never), Vec::new()),
-            Stmt::Assume(qs) => (imp(conj(&[], qs, |_| Ob::Never), q.next.clone()), Vec::new()),
+            Stmt::Assume(qs) => (
+                imp(conj(&[], qs, |_| Ob::Never), q.next.clone()),
+                Vec::new(),
+            ),
         })
     }
 }
@@ -1389,6 +1715,8 @@ impl Goal {
             close,
             next: r + 2 + model::INNER,
             end: r + 2 + model::INNER + model::FRESH,
+            fuel: STEPS,
+            used: Vec::new(),
         };
         s.prove(&self.hyps, &self.goal, 8)
     }
@@ -1737,6 +2065,11 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
             let c = lg.pcert(c);
             lg.app("Vyrn.Pf.void", 0, &[c])
         }
+        Pf::Cases(l, a, b) => {
+            let l = lg.poly(l);
+            let (a, b) = (pf_term(lg, a), pf_term(lg, b));
+            lg.app("Vyrn.Pf.cases", 0, &[l, a, b])
+        }
         Pf::Tt => lg.k("Vyrn.Pf.tt", 0),
         Pf::AndI(a, b) => {
             let (a, b) = (pf_term(lg, a), pf_term(lg, b));
@@ -1770,6 +2103,11 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
         Pf::Pick(y, k, a) => {
             let (y, k, a) = (n(lg, *y), n(lg, *k), pf_term(lg, a));
             lg.app("Vyrn.Pf.pick", 0, &[y, k, a])
+        }
+        Pf::Let(y, l, c, d, q) => {
+            let (y, l) = (n(lg, *y), lg.poly(l));
+            let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
+            lg.app("Vyrn.Pf.letP", 0, &[y, l, c, d, q])
         }
         Pf::Same(a, y, k, c, d, q) => {
             let (a, y, k) = (n(lg, *a), n(lg, *y), n(lg, *k));

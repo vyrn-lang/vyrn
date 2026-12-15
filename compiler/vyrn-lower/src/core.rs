@@ -10235,7 +10235,15 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
-                typed(program, own, &mut r, &top, &inst.func.module, true, Some(inst.func_id));
+                typed(
+                    program,
+                    own,
+                    &mut r,
+                    &top,
+                    &inst.func.module,
+                    true,
+                    Some(inst.func_id),
+                );
                 for body in top.frames() {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
                         r.kernel.extend(rs);
