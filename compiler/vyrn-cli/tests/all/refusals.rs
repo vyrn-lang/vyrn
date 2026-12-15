@@ -1195,6 +1195,18 @@ fn census() -> Vec<Row> {
             "`y` declared T but initializer is String",
             Kernel::Elsewhere,
         ),
+        row(
+            "r370_an_instance_that_joins_orders_of_two_types.vyrn",
+            "an instance of an order over order parameters orders one type",
+            "`firstOf` orders by `Then<A, B>`, and these type arguments join orders of different types",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r371_a_generic_order_its_caller_does_not_write.vyrn",
+            "a caller writes each order over its parameters that a callee orders by",
+            "`firstOf` orders here by `Then<A, B>`, which `pass` does not write, so no call of `pass` answers that it joins orders of one type: write `Then<A, B>` in `pass`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

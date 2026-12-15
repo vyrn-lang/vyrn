@@ -339,7 +339,7 @@ fn shapes(orders: &[Order], decls: &dyn Decls) -> (Vec<Order>, Vec<Shape>) {
         let keys = key_kinds(&c, decls).map(|kinds| {
             (c.keys().iter().zip(kinds))
                 .map(|(k, kind)| {
-                    let key = (c.elem().to_string(), k.field.clone());
+                    let key = (c.elem().to_string(), k.field().map(str::to_string));
                     let g = match getters.iter().position(|x| *x == key) {
                         Some(g) => g,
                         None => {

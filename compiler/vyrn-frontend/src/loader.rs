@@ -2154,6 +2154,7 @@ fn load_modules(
                     expansions: Default::default(),
                     spellings: Default::default(),
                     orders: Default::default(),
+                    param_orders: Default::default(),
                     proved: Default::default(),
                     given: Default::default(),
                     session: Default::default(),

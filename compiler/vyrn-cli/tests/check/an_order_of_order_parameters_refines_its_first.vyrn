@@ -1,0 +1,36 @@
+// An order over two order parameters refines its first: a sequence sorted by
+// Then<A, B> is sorted by A, proved from the order's laws, for every A and B.
+import { before, Asc, Then, Order, Elem } from "std/order"
+
+fn mySorted<O: Order>(xs: Array<Elem<O>>) -> Bool where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<O>(xs[k], xs[k - 1])) {
+        if before<O>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn myStrict<O: Order>(xs: Array<Elem<O>>) -> Bool where (value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))) && (!value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, before<O>(xs[k - 1], xs[k])) {
+        if before<O>(xs[i - 1], xs[i]) {
+            i = i + 1
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+fn thenRefines<A: Order, B: Order>(xs: Array<Elem<A>>) -> Unit where mySorted<Then<A, B>>(xs) ==> mySorted<A>(xs) {
+    return
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

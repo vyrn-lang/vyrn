@@ -810,6 +810,11 @@ rules! {
     OrderThen { a, b }
         "`Then` joins two orders of one type: `{a}` and `{b}` order different types";
     OrderArity { name, want } "`{name}` takes {want}";
+    OrderInstance { call, order }
+        "`{call}` orders by `{order}`, and these type arguments join orders of different types";
+    OrderUnwritten { call, order, caller }
+        "`{call}` orders here by `{order}`, which `{caller}` does not write, so no call of \
+        `{caller}` answers that it joins orders of one type: write `{order}` in `{caller}`";
     NotAnOrder { ty } "`{ty}` is no order: an order is an `Asc`, a `Desc` or a `Then`";
     FactForm { word } "a fact clause is written `{word}<O>(value)`, with one order";
     FactConjunct { word }

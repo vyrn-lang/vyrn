@@ -1964,7 +1964,7 @@ impl<'a> Builder<'a> {
                 let ty = order
                     .key_type(k, decls)
                     .expect("`order::name` checked each key");
-                (k.field.clone(), k.desc, ty)
+                (k.field().map(str::to_string), k.desc, ty)
             })
             .collect();
         let mut rows = vec![store(false)];

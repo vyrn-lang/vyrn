@@ -362,6 +362,9 @@ fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (
     };
     let order = |r: &Rel| match &r.args[..] {
         [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
+        [Bound::Type(Type::Param(p))] if r.name == before => {
+            Some(vyrn_frontend::order::Order::param(p))
+        }
         _ => None,
     };
     let orders: Vec<usize> = (rels.iter().enumerate())
@@ -375,7 +378,10 @@ fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (
                 continue;
             };
             let Some(rest) = ot.rest(&oa) else { continue };
-            let args = vec![Bound::Type(Type::Order(Box::new(rest)))];
+            let Some(rest) = rest.instance(&|t| t.clone()) else {
+                continue;
+            };
+            let args = vec![Bound::Type(rest)];
             let b = match rels.iter().position(|r| r.name == before && r.args == args) {
                 Some(b) => b,
                 None => {

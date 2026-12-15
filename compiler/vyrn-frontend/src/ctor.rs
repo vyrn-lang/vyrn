@@ -1488,6 +1488,17 @@ impl TypeSites for Sites<'_> {
     }
 }
 
+/// [`each_written_type`] over one function: its signature, clauses and body.
+pub(crate) fn each_type_of(f: &mut Function, ty: &mut dyn FnMut(&mut Type, usize)) {
+    let mut sites = Sites {
+        ty,
+        args: None,
+        value: None,
+        lets: None,
+    };
+    sites.function(f);
+}
+
 /// Calls `f` on every type `program` writes, and on each part of it, outer
 /// first, with the line of its site, 0 where the site has none: a
 /// declaration's base, a signature, an annotation, and a call's type

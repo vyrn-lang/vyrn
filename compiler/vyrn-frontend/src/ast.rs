@@ -600,6 +600,10 @@ pub struct Program {
     /// The linked names of `std/order`'s compiler-known declarations, which
     /// the loader records at the link.
     pub orders: crate::order::Names,
+    /// Each function's orders over its `Order` type parameters, as it
+    /// writes them: every instance of the function answers that each
+    /// compares one type ([`crate::order::Order::instance`]).
+    pub param_orders: std::collections::HashMap<String, Vec<crate::order::Order>>,
     /// The modules the manifest's `proved` key names, by module key (`None`
     /// for the root). Every check of a body in one must be proved.
     pub proved: std::collections::BTreeSet<Option<Name>>,
@@ -2239,7 +2243,7 @@ macro_rules! children {
             | Type::Omit(a, _)
             | Type::Elem(a)
             | Type::Pick(a, _) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), None]),
-            Type::Order(o) => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ o.elem), None]),
+            Type::Order(o) => ($($ref_)+ o.params, $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ o.elem), None]),
             Type::Merge(a, b) => {
                 ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [Some($($ref_)+ **a), Some($($ref_)+ **b)])
             }

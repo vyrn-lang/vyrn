@@ -1493,6 +1493,12 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
             Box::new(substitute(ret, subst)),
         ),
         Type::Lazy(inner) => Type::Lazy(Box::new(substitute(inner, subst))),
+        // An instance of a type parameter's order that compares another
+        // type than the rest is no order: the checker refuses the call
+        // ([`crate::order::Order::instance`]).
+        Type::Order(o) if o.is_generic() => {
+            o.instance(&|t| substitute(t, subst)).unwrap_or(Type::Err)
+        }
         Type::Elem(o) => match substitute(o, subst) {
             Type::Order(o) => o.elem().clone(),
             o => Type::Elem(Box::new(o)),
