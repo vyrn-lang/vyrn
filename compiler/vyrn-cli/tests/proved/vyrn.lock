@@ -12,3 +12,4 @@ law:core/spanbad	width	s: 0 <= value.lo	s: value.lo <= value.hi	s: value.hi <= 1
 law:core/optionbad	amount	-> value >= 0
 law:core/narrowbad	next	-> value >= 1
 law:core/unsignedbad	dec	-> value < n
+law:core/bytebad	byteAt	i: 0 <= value	i: value < xs.length	-> value <= 254

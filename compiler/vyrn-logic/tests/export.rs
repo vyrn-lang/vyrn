@@ -212,7 +212,11 @@ const IMAGES: [(&str, &str, Keep); 4] = [
         Keep::Names(&["Vyrn.check_sound"]),
     ),
     ("prove.ndjson", "prove.image", Keep::All),
-    ("toy.ndjson", "toy.image", Keep::All),
+    (
+        "toy.ndjson",
+        "toy.image",
+        Keep::Names(&["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"]),
+    ),
     ("seq.ndjson", "seq.image", Keep::Prefix("Vyrn.Seq.")),
 ];
 

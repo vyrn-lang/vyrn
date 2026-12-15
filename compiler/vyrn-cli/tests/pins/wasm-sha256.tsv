@@ -1,5 +1,5 @@
 # sha256 of the wasm the direct backend emits, one row per example.
-# regenerate: VYRN_WASM_MANIFEST=write cargo test -p vyrn-cli --test wasmhash -- --ignored
+# regenerate: VYRN_WASM_MANIFEST=write cargo test -p vyrn-cli --test all -- --ignored wasmhash::
 aliascontext.vyrn	6543442060078047d6ad3c073a1c30ea413d43993df15492b14c24763bfa1062
 appendreserve.vyrn	1a1928ea9c715d8bde426d739a18fd7544a6a6bdcfc1603f70f569a6355c999b
 arenas.vyrn	eb9d4cbc804b4f97d231509a3a8065c74844b16b6302903006cd07b917713041
@@ -20,6 +20,7 @@ branch.vyrn	b34952c2a1abc37a79d20ca40407eda6207b3bf72901baac0e9beac97a4a32d0
 branchtypes.vyrn	8795613b637f5c8d28d21e9009a0f5388ffa75e06e3d868222d13f3d0cc65994
 bsearch.vyrn	910a341579a8170f1d620f571188236af25f26be057eef3464a82b54a8e025b4
 bytecount.vyrn	29d1cb401e64583e29982efb9ad213a1d7709eabf7edbaf0beb5ab442947ec1c
+bytesfit.vyrn	805907f339994ee5c2da8a6b867db77588ceaf5ca0c40d903081b6a2a2189e2b
 bytesrange.vyrn	46ad5d047880581ce0a7849ea649de7207648116c089271c3251307388792923
 call_parameter_apart_from_the_callers.vyrn	236e35918a52938d4498fcfc1d160102e2acd5158a56913ba4c494ca4af129f1
 capture_copy.vyrn	6831792cdba96a29adafb8962ff556fda2be6375d824afea08d4b3d646c4b7db

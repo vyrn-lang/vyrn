@@ -3,8 +3,8 @@
 //! evaluates such terms.
 //!
 //! The toy fragment: every name of the body is an integer of any width, a
-//! `Bool`, an `Array<Int64>`, or a record whose fields are integers and
-//! `Bool`; a slot is a `Vyrn.Word`, an integer in `[-2^63, 2^64)`, and a
+//! `Bool`, an array of integers or `Bool`s, or a record whose fields are
+//! `Int64` and `Bool`; a slot is a `Vyrn.Word`, an integer in `[-2^63, 2^64)`, and a
 //! `Bool` is a slot holding 0 or 1. An integer keeps its value in its slot,
 //! and an operation whose result is not an `Int64`, or any conversion,
 //! wraps into its type's [`window`] (`Vyrn.Ex.fit`). Its rows are lets and stores of a value or
@@ -75,8 +75,9 @@ pub type Types = HashMap<String, TypeDecl>;
 enum Kind {
     /// An integer or a `Bool`, in the name's own slot.
     Scalar,
-    /// An `Array<Int64>`, the list `Vyrn.Env.a` holds at the name's slot.
-    Array,
+    /// An array of integers or `Bool`s, the list `Vyrn.Env.a` holds at the
+    /// name's slot.
+    Array { elem: Type },
     /// A record: field `fields[i]` in slot `first + i`, in declaration order.
     Record { first: usize, fields: Vec<Field> },
     /// A sum: its tag, the variant's position in its declaration, in slot
@@ -91,7 +92,8 @@ enum Kind {
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let scalar = |t: &Type| matches!(t, Type::Int | Type::Bool);
-    let outside = "a name of a type other than an integer, Bool, Array<Int64>, a record and a sum";
+    let outside =
+        "a name of a type other than an integer, Bool, an array of them, a record and a sum";
     if let Type::IntN { .. } = ty {
         return Ok(Kind::Scalar);
     }
@@ -99,7 +101,10 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     // at its position.
     let base = match ty {
         t if scalar(t) || *t == Type::Unit => return Ok(Kind::Scalar),
-        t if t.array_of() == Some(&Type::Int) => return Ok(Kind::Array),
+        t if t.array_of().is_some_and(|e| bounds(e).is_some()) => {
+            let elem = t.array_of().cloned().unwrap_or(Type::Int);
+            return Ok(Kind::Array { elem });
+        }
         Type::Named(n) => match types.get(n.as_str()) {
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Err(outside),
@@ -185,6 +190,47 @@ fn window(ty: &Type) -> Option<(i128, u128)> {
     };
     let m = 1u128 << bits;
     Some((if signed { -((m / 2) as i128) } else { 0 }, m))
+}
+
+/// The bounds `[lo, hi)` every value of `ty` lies in: an integer's window,
+/// and `[0, 2)` for a `Bool`; `None` for every other type.
+pub fn bounds(ty: &Type) -> Option<(i128, i128)> {
+    match ty {
+        Type::Bool => Some((0, 2)),
+        Type::Int => Some((INT64.0, INT64.0 + INT64.1 as i128)),
+        t => window(t).map(|(lo, m)| (lo, lo + m as i128)),
+    }
+}
+
+/// A typing, `Vyrn.Typing`: the bounds each slot and each array's elements
+/// keep through a run, by slot; a slot it names no bounds of holds any
+/// `Vyrn.Word`.
+#[derive(Clone, Debug, Default)]
+pub struct Typing {
+    pub v: Vec<(usize, (i128, i128))>,
+    pub a: Vec<(usize, (i128, i128))>,
+}
+
+/// `Vyrn.wordWin`: the bounds of every `Vyrn.Word`.
+pub const WORD: (i128, i128) = (i64::MIN as i128, 1 << 64);
+
+impl Typing {
+    /// `winOf T.v x`.
+    pub fn slot(&self, x: usize) -> (i128, i128) {
+        win_of(&self.v, x)
+    }
+
+    /// `winOf T.a a`.
+    pub fn elems(&self, a: usize) -> (i128, i128) {
+        win_of(&self.a, a)
+    }
+}
+
+fn win_of(l: &[(usize, (i128, i128))], x: usize) -> (i128, i128) {
+    match l.iter().find(|(y, _)| *y == x) {
+        Some((_, (lo, hi))) if WORD.0 <= *lo && *lo <= 0 && 0 < *hi && *hi <= WORD.1 => (*lo, *hi),
+        _ => WORD,
+    }
 }
 
 /// The value literal `v` of a type with window `w` holds: the one in the
@@ -288,7 +334,7 @@ impl Slots {
     }
 
     fn array(&self, x: usize) -> bool {
-        matches!(self.kind(x), Kind::Array)
+        matches!(self.kind(x), Kind::Array { .. })
     }
 
     /// The fields of record name `x`, each with its slot; empty for a name
@@ -321,7 +367,7 @@ impl Slots {
                     .chain(payloads)
                     .collect()
             }
-            Kind::Scalar | Kind::Array => Vec::new(),
+            Kind::Scalar | Kind::Array { .. } => Vec::new(),
         }
     }
 
@@ -362,9 +408,41 @@ impl Slots {
                 Kind::Sum { variants, .. } => variants
                     .iter()
                     .find_map(|(_, first, ps)| Some(window(ps.get(x.checked_sub(*first)?)?))),
-                Kind::Scalar | Kind::Array => None,
+                Kind::Scalar | Kind::Array { .. } => None,
             })
             .flatten()
+    }
+
+    /// The typing of the body's types: each name's, field's, payload's and
+    /// tag's bounds, and each array's elements'.
+    pub fn typing(&self, names: &[Type]) -> Typing {
+        let mut t = Typing::default();
+        for (x, ty) in names.iter().enumerate() {
+            match self.kind(x) {
+                Kind::Scalar => t.v.extend(bounds(ty).map(|b| (x, b))),
+                Kind::Array { elem } => t.a.extend(bounds(elem).map(|b| (x, b))),
+                Kind::Record { first, fields } => {
+                    let fs = fields.iter().enumerate();
+                    t.v.extend(fs.filter_map(|(i, f)| Some((first + i, bounds(&f.ty)?))));
+                }
+                Kind::Sum { tag, variants } => {
+                    t.v.push((*tag, (0, variants.len() as i128)));
+                    for (_, first, ps) in variants {
+                        let ps = ps.iter().enumerate();
+                        t.v.extend(ps.filter_map(|(j, p)| Some((first + j, bounds(p)?))));
+                    }
+                }
+            }
+        }
+        t
+    }
+
+    /// The [`window`] of the elements of array name `x`.
+    fn elem_window(&self, x: usize) -> Option<(i128, u128)> {
+        match self.kind(x) {
+            Kind::Array { elem } => window(elem),
+            _ => None,
+        }
     }
 
     /// The [`window`] of name `x`'s type.
@@ -414,7 +492,7 @@ impl Slots {
                 });
                 std::iter::once(tags).chain(payloads).collect()
             }
-            Kind::Scalar | Kind::Array => vec![of(x, ty)],
+            Kind::Scalar | Kind::Array { .. } => vec![of(x, ty)],
         }
     }
 
@@ -442,7 +520,7 @@ impl Slots {
                     }
                 }
             }
-            Kind::Scalar | Kind::Array => at(x).to_string(),
+            Kind::Scalar | Kind::Array { .. } => at(x).to_string(),
         }
     }
 
@@ -1196,8 +1274,9 @@ impl Arrays<'_> {
                 else {
                     return Err("a push other than onto a name");
                 };
+                let w = self.slots.elem_window(m.index());
                 let v = match v {
-                    Arg::Val(v) => self.val(v)?,
+                    Arg::Val(v) => val(v, self.slots, w)?,
                     Arg::Place(Place::Name(x)) => Ex::Var(x.index()),
                     Arg::Place(_) => return Err("a push of a part"),
                 };
@@ -1263,7 +1342,13 @@ impl Arrays<'_> {
                 place: Place::Elem(p, i),
                 value,
                 ..
-            } => Stmt::Store(self.of(p)?, self.val(i)?, self.val(value)?),
+            } => {
+                let w = match &**p {
+                    Place::Name(n) => self.slots.elem_window(n.index()),
+                    _ => None,
+                };
+                Stmt::Store(self.of(p)?, self.val(i)?, val(value, self.slots, w)?)
+            }
             St::Do {
                 rhs: Rhs::Call { callee, args, .. },
                 ..
@@ -1607,6 +1692,43 @@ impl Logic {
         }
     }
 
+    /// The `Vyrn.Typing` of `t`.
+    pub fn typing(&mut self, t: &Typing) -> ExprId {
+        let (nat, int) = (self.nat_ty(), self.k("Int", 0));
+        let ii = self.app("Prod", 2, &[int, int]);
+        let row = self.app("Prod", 2, &[nat, ii]);
+        let list = |lg: &mut Logic, l: &[(usize, (i128, i128))]| {
+            let rows: Vec<ExprId> = (l.iter())
+                .map(|(x, (lo, hi))| {
+                    let (x, lo, hi) = (lg.nat(*x as u64), lg.int(*lo), lg.int(*hi));
+                    let b = lg.app("Prod.mk", 2, &[int, int, lo, hi]);
+                    lg.app("Prod.mk", 2, &[nat, ii, x, b])
+                })
+                .collect();
+            lg.list(row, &rows)
+        };
+        let (v, a) = (list(self, &t.v), list(self, &t.a));
+        self.app("Vyrn.Typing.mk", 0, &[v, a])
+    }
+
+    /// The list of the naturals `xs`.
+    pub fn nats(&mut self, xs: &[usize]) -> ExprId {
+        self.mono(xs)
+    }
+
+    /// The `List (Prod Nat Int)` of `args`, which `Vyrn.Env.ofArgs` sets.
+    pub fn args(&mut self, args: &[(usize, i64)]) -> ExprId {
+        let (nat, int) = (self.nat_ty(), self.k("Int", 0));
+        let row = self.app("Prod", 2, &[nat, int]);
+        let rows: Vec<ExprId> = (args.iter())
+            .map(|(x, v)| {
+                let (x, v) = (self.nat(*x as u64), self.int(i128::from(*v)));
+                self.app("Prod.mk", 2, &[nat, int, x, v])
+            })
+            .collect();
+        self.list(row, &rows)
+    }
+
     /// The list of `xs`, each of type `ty`, a type in `Type`.
     pub fn list(&mut self, ty: ExprId, xs: &[ExprId]) -> ExprId {
         let nil = self.k("List.nil", 1);
@@ -1627,9 +1749,13 @@ impl Logic {
 
     /// The `Vyrn.Mono` of a monomial, a list of slots.
     fn mono(&mut self, m: &[usize]) -> ExprId {
-        let nat = self.k("Nat", 0);
+        let nat = self.nat_ty();
         let xs: Vec<ExprId> = m.iter().map(|x| self.nat(*x as u64)).collect();
         self.list(nat, &xs)
+    }
+
+    fn nat_ty(&mut self) -> ExprId {
+        self.k("Nat", 0)
     }
 
     fn mono_ty(&mut self) -> ExprId {
@@ -1784,14 +1910,16 @@ impl Logic {
         self.refl(bool, yes)
     }
 
-    /// The type `Vyrn.toy_sound` gives: `Triple (fun s => pre.holds s) p
-    /// (fun v s' => post.holds (s'.set r v))`.
-    pub fn triple(&mut self, r: usize, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
+    /// The type `Vyrn.toy_sound` gives: `Triple (fun s => s.typed t /\
+    /// pre.holds s) p (fun v s' => post.holds (s'.set r v))`.
+    pub fn triple(&mut self, r: usize, t: ExprId, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
         let env = self.k("Vyrn.Env", 0);
         let int64 = self.k("Vyrn.Word", 0);
         let s = self.env.store.bvar(0);
+        let typed = self.app("Vyrn.Env.typed", 0, &[t, s]);
         let holds = self.app("Vyrn.F.holds", 0, &[s, pre]);
-        let pre_fn = self.env.store.lam(env, holds);
+        let both = self.app("And", 0, &[typed, holds]);
+        let pre_fn = self.env.store.lam(env, both);
         let (v, s1) = (self.env.store.bvar(1), self.env.store.bvar(0));
         let r = self.nat(r as u64);
         let set = self.app("Vyrn.Env.set", 0, &[s1, r, v]);
