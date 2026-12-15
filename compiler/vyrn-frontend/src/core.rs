@@ -1350,6 +1350,9 @@ pub struct Body {
     /// `proof` block.
     pub implied: Vec<check::Implied>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
+    /// The name `std/order`'s `before` links under, where the program links
+    /// it: `vyrn_lower::model` gives each relation of it an order's laws.
+    pub before: Option<String>,
     /// Whether the result clause or a loop invariant states a bounded
     /// quantifier, so that only `vyrn_lower::vcgen` proves the body.
     pub bounded: bool,

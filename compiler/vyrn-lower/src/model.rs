@@ -41,7 +41,7 @@ use vyrn_frontend::core::check::{
     Arm, Arms, Atom, Bounded, Guard, Head, Opaque, Operand, Product, Raises, Side, Term,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val,
+    rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
 };
 use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
@@ -225,6 +225,10 @@ pub fn bounds(ty: &Type) -> Option<(i128, i128)> {
 pub struct Typing {
     pub v: Vec<(usize, (i128, i128))>,
     pub a: Vec<(usize, (i128, i128))>,
+    /// The relations that are orders' `before`: none holds both ways.
+    pub o: Vec<usize>,
+    /// `(t, (a, b))`: relation `t` is `a`, then `b` among `a`'s ties.
+    pub t: Vec<(usize, (usize, usize))>,
 }
 
 /// `Vyrn.wordWin`: the bounds of every `Vyrn.Word`.
@@ -298,6 +302,11 @@ pub struct Slots {
     /// How a refusal spells each of those slots: the atom's clause text, or
     /// the index of an element it reads.
     clause_names: Vec<String>,
+    /// The relations of `std/order`'s `before`, which are orders
+    /// ([`Typing::o`]), and each `(t, (a, b))` where order `t` is `a` then
+    /// `b` ([`Typing::t`]).
+    orders: Vec<usize>,
+    thens: Vec<(usize, (usize, usize))>,
     /// The result's slot, past every part's.
     pub r: usize,
 }
@@ -341,6 +350,51 @@ fn called(a: &Arms, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
         }
     }
     a.iter().for_each(|(_, t)| arm(t, sub, out));
+}
+
+/// The relations of `rels` that are orders, those of `before`, and each
+/// `(t, (a, b))` where order `t` refines order `a` by the order `b` of the
+/// keys past `a`'s: `before<t>` is `before<a>`, then `before<b>` among the
+/// values `a` ties. `b` joins `rels` where no relation is it.
+fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (usize, usize))>) {
+    let Some(before) = before else {
+        return (Vec::new(), Vec::new());
+    };
+    let order = |r: &Rel| match &r.args[..] {
+        [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
+        _ => None,
+    };
+    let orders: Vec<usize> = (rels.iter().enumerate())
+        .filter(|(_, r)| r.name == before)
+        .map(|(k, _)| k)
+        .collect();
+    let mut thens = Vec::new();
+    for t in orders.clone() {
+        for &a in &orders {
+            let (Some(ot), Some(oa)) = (order(&rels[t]), order(&rels[a])) else {
+                continue;
+            };
+            let Some(rest) = ot.rest(&oa) else { continue };
+            let args = vec![Bound::Type(Type::Order(Box::new(rest)))];
+            let b = match rels.iter().position(|r| r.name == before && r.args == args) {
+                Some(b) => b,
+                None => {
+                    rels.push(Rel {
+                        name: before.to_string(),
+                        args,
+                        row: None,
+                    });
+                    rels.len() - 1
+                }
+            };
+            thens.push((t, (a, b)));
+        }
+    }
+    let orders = (rels.iter().enumerate())
+        .filter(|(_, r)| r.name == before)
+        .map(|(k, _)| k)
+        .collect();
+    (orders, thens)
 }
 
 impl Slots {
@@ -501,6 +555,7 @@ impl Slots {
                 r.row = Some(*g);
             }
         }
+        let (orders, thens) = laws(body.before.as_deref(), &mut rels);
         Ok(Slots {
             kinds,
             windows,
@@ -514,6 +569,8 @@ impl Slots {
             calls,
             clause,
             clause_names,
+            orders,
+            thens,
             r: next,
         })
     }
@@ -648,7 +705,11 @@ impl Slots {
     /// The typing of the body's types: each name's, field's, payload's and
     /// tag's bounds, and each array's elements'.
     pub fn typing(&self, names: &[Type]) -> Typing {
-        let mut t = Typing::default();
+        let mut t = Typing {
+            o: self.orders.clone(),
+            t: self.thens.clone(),
+            ..Typing::default()
+        };
         for (x, ty) in names.iter().enumerate() {
             match self.kind(x) {
                 Kind::Scalar => t.v.extend(bounds(ty).map(|b| (x, b))),
@@ -1348,10 +1409,23 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     if slots.bound() + INNER + FRESH >= WIDE {
         return Err("more names than a clause numbers");
     }
+    let mut read = vec![false; body.names.len()];
+    for (s, _) in rows(&body.stmts) {
+        s.operands(&mut |v, u| {
+            if let (Val::Name(m), false) = (v, matches!(u, Use::Bind | Use::Release)) {
+                read[m.index()] = true;
+            }
+        });
+    }
+    let unread = (read.iter().enumerate())
+        .filter(|(_, r)| !**r)
+        .map(|(n, _)| n)
+        .collect();
     let mut m = Arrays {
         slots,
         root: (0..body.names.len()).collect(),
         known: Vec::new(),
+        unread,
     };
     let mut ss = m.rows(&body.stmts)?;
     if !crate::core::returns(&body.stmts) {
@@ -1393,9 +1467,9 @@ fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
 
 /// The statements that read the implications of `body`'s result clause:
 /// where the body starts, the value of each atom that reads `old(..)`, and
-/// before each return, the value of each other atom, then a check of each
-/// implication over the values, a `Bool` each, so `P ==> Q` is
-/// `q - (p1 + .. + pn) + n - 1 >= 0` for each atom `q` of `Q`.
+/// before each return, the value of each other atom, then for each
+/// implication `P ==> Q`, where each atom of `P` holds, a check of each atom
+/// of `Q`.
 fn implied(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
     let params = body.params.len();
     // A name of the clause: the result, a parameter, or `old(..)` of one,
@@ -1406,50 +1480,65 @@ fn implied(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> 
         Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
     };
     let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
-    let (mut entry, mut at_ret) = (Vec::new(), Vec::new());
+    let (mut entry, mut at_ret, mut checks) = (Vec::new(), Vec::new(), Vec::new());
     let mut next = slots.clause;
-    let mut checks = Vec::new();
     for i in &body.implied {
-        let mut value = |st: &vyrn_frontend::core::check::Stated| -> Result<Poly, Unfit> {
-            let o = st
-                .atom
-                .with(&by)
-                .ok_or("an implication that names the result")?;
-            let out = match old(&st.atom) {
-                true => &mut entry,
-                false => &mut at_ret,
+        // An atom of `Q` is read where `P` holds, so a value it computes,
+        // as an index, need fit only there.
+        let mut inner = Vec::new();
+        let mut value =
+            |st: &vyrn_frontend::core::check::Stated, then: bool| -> Result<Held, Unfit> {
+                let o = st
+                    .atom
+                    .with(&by)
+                    .ok_or("an implication that names the result")?;
+                let out = match (old(&st.atom), then) {
+                    (true, _) => &mut entry,
+                    (false, false) => &mut at_ret,
+                    (false, true) => &mut inner,
+                };
+                clause_atom(&o, slots, &body.implied_fns, &mut next, out)
             };
-            clause_atom(&o, slots, &body.implied_fns, &mut next, out)
-        };
-        let when = i
-            .when
-            .iter()
-            .map(&mut value)
+        let when = (i.when.iter())
+            .map(|st| value(st, false))
             .collect::<Result<Vec<_>, _>>()?;
-        let then = i
-            .then
-            .iter()
-            .map(&mut value)
+        let then = (i.then.iter())
+            .map(|st| value(st, true))
             .collect::<Result<Vec<_>, _>>()?;
-        let n = when.len() as i128;
-        let hyps = when
-            .iter()
-            .fold(Poly::constant(n - 1), |acc, w| acc.plus(w, -1));
-        checks.extend(then.iter().map(|t| t.plus(&hyps, 1)));
+        inner.push(Stmt::Check(
+            then.into_iter().flat_map(|h| h.polys).collect(),
+            Raises::Result,
+        ));
+        let mut check = inner;
+        for h in when.iter().rev() {
+            check = vec![match h.truth {
+                true => Stmt::Ite(Ex::Var(h.slot), check, Vec::new()),
+                false => Stmt::Ite(Ex::Var(h.slot), Vec::new(), check),
+            }];
+        }
+        checks.extend(check);
     }
-    at_ret.push(Stmt::Check(checks, Raises::Result));
+    at_ret.extend(checks);
     Ok((entry, at_ret))
 }
 
+/// How an atom of an implication holds: where slot `slot` holds `truth`,
+/// and as a check, where `polys` hold.
+struct Held {
+    slot: usize,
+    truth: bool,
+    polys: Vec<Poly>,
+}
+
 /// The statements that set the value of atom `o`, over the body's names,
-/// into the next slot from `next`, onto `out`, and the value as a `Bool`.
+/// into the next slot from `next`, onto `out`, and how the atom holds.
 fn clause_atom(
     o: &Opaque,
     slots: &Slots,
     fns: &[(String, FnId, Vec<String>)],
     next: &mut usize,
     out: &mut Vec<Stmt>,
-) -> Result<Poly, Unfit> {
+) -> Result<Held, Unfit> {
     let mut take = || {
         *next += 1;
         *next - 1
@@ -1464,8 +1553,60 @@ fn clause_atom(
         },
         _ => Err("an implication's argument other than a name or an element"),
     };
-    let Head::Call(callee, ts) = &o.head else {
-        return Err("a comparison in an implication");
+    // An element's index or a side, as an expression.
+    let mut arg = |t: &Term, out: &mut Vec<Stmt>| -> Result<Ex, Unfit> {
+        match t {
+            Term::At(
+                Operand {
+                    of: Val::Name(a),
+                    part: None,
+                },
+                i,
+            ) if slots.array(a.index()) => {
+                let x = take();
+                let i = side_ex(i, slots).ok_or("an index outside the fragment")?;
+                out.push(Stmt::Set(x, i));
+                Ok(Ex::Get(a.index(), Box::new(Ex::Var(x))))
+            }
+            Term::Side(s) => side_ex(s, slots).ok_or("an implication's side outside the fragment"),
+            _ => Err("an implication's argument outside the fragment"),
+        }
+    };
+    let (callee, ts) = match &o.head {
+        Head::Call(callee, ts) => (callee, ts),
+        Head::Compare(op) => {
+            let [l, r] = &o.args[..] else {
+                return Err("a comparison of other than two sides");
+            };
+            let (l, r) = (arg(l, out)?, arg(r, out)?);
+            let (lp, rp) = (crate::vcgen::ex_poly(&l), crate::vcgen::ex_poly(&r));
+            let (Some(lp), Some(rp)) = (lp, rp) else {
+                return Err("a comparison outside the fragment");
+            };
+            let (le, lt) = ("Vyrn.Ex.le", "Vyrn.Ex.lt");
+            let (e, polys) = match (op, o.neg) {
+                (BinOp::LtEq, false) | (BinOp::Gt, true) => {
+                    (Ex::Op(le, vec![l, r]), vec![rp.plus(&lp, -1)])
+                }
+                (BinOp::Lt, false) | (BinOp::GtEq, true) => {
+                    (Ex::Op(lt, vec![l, r]), vec![rp.plus(&lp, -1).shift(-1)])
+                }
+                (BinOp::GtEq, false) | (BinOp::Lt, true) => {
+                    (Ex::Op(le, vec![r, l]), vec![lp.plus(&rp, -1)])
+                }
+                (BinOp::Gt, false) | (BinOp::LtEq, true) => {
+                    (Ex::Op(lt, vec![r, l]), vec![lp.plus(&rp, -1).shift(-1)])
+                }
+                _ => return Err("a comparison other than an order in an implication"),
+            };
+            let t = take();
+            out.push(Stmt::Set(t, e));
+            return Ok(Held {
+                slot: t,
+                truth: true,
+                polys,
+            });
+        }
     };
     let b = take();
     let e = match slots.rel(callee, ts) {
@@ -1524,9 +1665,13 @@ fn clause_atom(
         out.push(Stmt::Set(b, call));
         out.push(Stmt::Assume(quants));
     }
-    Ok(match o.neg {
-        true => Poly::var(b, -1).shift(1),
-        false => Poly::var(b, 1),
+    Ok(Held {
+        slot: b,
+        truth: !o.neg,
+        polys: vec![match o.neg {
+            true => Poly::var(b, -1),
+            false => Poly::var(b, 1).shift(-1),
+        }],
     })
 }
 
@@ -1554,6 +1699,9 @@ struct Arrays<'a> {
     /// a copy `x` of `y` read `y`, and a copy of a comparison sets the
     /// comparison, which `wp` splits on. Each reads the same value.
     known: Vec<(usize, Ex)>,
+    /// The names no row reads but a drop: a value of a type parameter one
+    /// binds is never read.
+    unread: Vec<usize>,
 }
 
 impl Arrays<'_> {
@@ -1842,6 +1990,46 @@ impl Arrays<'_> {
                 }
                 Stmt::Block(sets)
             }
+            // A popped value no row reads leaves only the pop.
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if callee == "@pop" && self.unread.contains(&n.index()) =>
+            {
+                match &args[..] {
+                    [(Arg::Place(p), _)] => Stmt::Pop(self.of(p)?),
+                    [(Arg::Val(Val::Name(m)), _)] => Stmt::Pop(self.of(&Place::Name(*m))?),
+                    _ => return Err("a pop other than of a name"),
+                }
+            }
+            // `pop` answers the `Some` of the last element, which it drops,
+            // or `None` from an empty array.
+            St::Let(n, Rhs::Call { callee, args, .. }) if self.whole(*n) && callee == "@pop" => {
+                let a = match &args[..] {
+                    [(Arg::Place(p), _)] => self.of(p)?,
+                    [(Arg::Val(Val::Name(m)), _)] => self.of(&Place::Name(*m))?,
+                    _ => return Err("a pop other than of a name"),
+                };
+                // The builtin answers a sum of two variants: one with the
+                // element, one with nothing.
+                let (tag, variants) = self.slots.sum(n.index()).ok_or("a pop into a record")?;
+                let at = |k: usize| variants.iter().position(|v| v.2.len() == k);
+                let (Some(some), Some(none), 2) = (at(1), at(0), variants.len()) else {
+                    return Err("a pop into a sum other than an option");
+                };
+                let payload = variants[some].1;
+                let test = self.slots.test;
+                let last = Ex::Op("Vyrn.Ex.sub", vec![Ex::Len(a), Ex::Lit(1)]);
+                let full = vec![
+                    Stmt::Set(tag, Ex::Lit(some as i128)),
+                    Stmt::Set(payload, Ex::Get(a, Box::new(last))),
+                    Stmt::Pop(a),
+                ];
+                let empty = vec![Stmt::Set(tag, Ex::Lit(none as i128))];
+                let nonempty = Ex::Op("Vyrn.Ex.lt", vec![Ex::Lit(0), Ex::Len(a)]);
+                Stmt::Block(vec![
+                    Stmt::Set(test, nonempty),
+                    Stmt::Ite(Ex::Var(test), full, empty),
+                ])
+            }
             St::Let(n, _) if self.whole(*n) => {
                 return Err("a record or a sum other than a name's, a literal or a variant")
             }
@@ -2015,6 +2203,8 @@ impl Arrays<'_> {
                 ..
             } => self.switch(*on, arms)?,
             St::Trap => Stmt::Trap,
+            // A release changes no value the model reads.
+            St::Drop(..) => return Ok(None),
             St::Check(c) => match &c.guard {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
                     self.measure(atoms, c.rule)?
@@ -2352,7 +2542,22 @@ impl Logic {
             lg.list(row, &rows)
         };
         let (v, a) = (list(self, &t.v), list(self, &t.a));
-        self.app("Vyrn.Typing.mk", 0, &[v, a])
+        let o = self.nats(&t.o);
+        let nn = self.app("Prod", 2, &[nat, nat]);
+        let row = self.app("Prod", 2, &[nat, nn]);
+        let thens: Vec<ExprId> = (t.t.iter())
+            .map(|(t, (a, b))| {
+                let (t, a, b) = (
+                    self.nat(*t as u64),
+                    self.nat(*a as u64),
+                    self.nat(*b as u64),
+                );
+                let ab = self.app("Prod.mk", 2, &[nat, nat, a, b]);
+                self.app("Prod.mk", 2, &[nat, nn, t, ab])
+            })
+            .collect();
+        let thens = self.list(row, &thens);
+        self.app("Vyrn.Typing.mk", 0, &[v, a, o, thens])
     }
 
     /// The list of the naturals `xs`.

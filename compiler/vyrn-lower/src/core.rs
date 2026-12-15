@@ -1463,6 +1463,8 @@ fn seeded<'a>(
                 b.body.implied_fns = implied_fns(program, &b.body.implied);
             }
             b.body.called = called_posts(program, b.proto.types(), &b.body);
+            let before = program.orders.name(vyrn_frontend::order::Known::Before);
+            b.body.before = before.map(str::to_string);
             let name = b.body.spelled(&f.name).to_string();
             falls_through(&mut b.body, &f.ret, |owes| {
                 let rule = rule!(FunctionFallsThrough, name, owes);
@@ -1832,6 +1834,7 @@ impl<'a> Builder<'a> {
                 called: Vec::new(),
                 implied: Vec::new(),
                 implied_fns: Vec::new(),
+                before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -6403,6 +6406,7 @@ impl<'a> Builder<'a> {
                 called: Vec::new(),
                 implied: Vec::new(),
                 implied_fns: Vec::new(),
+                before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),

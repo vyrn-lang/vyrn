@@ -823,8 +823,7 @@ rules! {
         takes `read` parameters and answers `Bool`";
     ImpliesForm { clause }
         "`{clause}` states an implication, which only a result clause states, as a \
-        conjunct, from a conjunction of predicate calls and element comparisons \
-        to one that may also compare integers";
+        conjunct, between conjunctions of predicate calls and comparisons";
     ClauseOnlyCall { name }
         "`{name}` names what a `where` clause reads, and no run calls it";
     ImpliesOutside {}

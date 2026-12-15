@@ -101,6 +101,9 @@ enum F {
     Tru(usize, Box<F>, Box<F>),
     /// `all` (false) or `any` (true) local `k` in `lo..hi`.
     Bind(bool, usize, Poly, Poly, Box<F>, Ob),
+    /// `F.laws o t`: the relations keep the laws of the orders `o` and the
+    /// `Then`s `t` ([`Typing::o`], [`Typing::t`]).
+    Laws(Vec<usize>, Vec<(usize, (usize, usize))>),
 }
 
 fn and(a: F, b: F) -> F {
@@ -162,8 +165,13 @@ fn wordy(c: usize) -> bool {
 }
 
 /// `wOk` with `vWord`: the word atom `v` is, where it is a local or an
-/// element of an array other than `a`, which a relation atom may hold.
+/// element of an array other than `a`, which a relation atom may hold, or
+/// `zeroW` where `v` is `0`.
 fn word_of(a: usize, v: &Poly) -> Option<usize> {
+    // `0`, which a pop leaves past the end, is the word of `zeroW`.
+    if v.c == 0 && v.ts.is_empty() {
+        return Some(zero_w());
+    }
     let mut ts = v.ts.iter();
     let (m, k) = ts.next()?;
     let w = match (m.as_slice(), *k, ts.next()) {
@@ -171,6 +179,11 @@ fn word_of(a: usize, v: &Poly) -> Option<usize> {
         _ => return None,
     };
     (w < model::SPAN && wordy(w) && !model::reads_arr(a, w)).then_some(w)
+}
+
+/// `Vyrn.zeroW`: an atom whose word is `0` in every state.
+fn zero_w() -> usize {
+    model::ATOMS
 }
 
 /// What `upd1` reads of array `a`'s write: index `j`, value `v` (the word
@@ -269,6 +282,7 @@ impl F {
             F::And(a, b) | F::Imp(a, b) => a.free(x) && b.free(x),
             F::Tru(y, a, b) => *y != x && a.free(x) && b.free(x),
             F::Bind(_, k, lo, hi, b, _) => *k != x && free(lo, x) && free(hi, x) && b.free(x),
+            F::Laws(..) => true,
         }
     }
 
@@ -276,6 +290,7 @@ impl F {
         let local = x < model::ATOMS;
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, ob) if local && l.clean(x) => F::Atom(l.subst(x, e)?, *ob),
             F::Atom(..) => return None,
             F::And(a, b) => and(a.subst(x, e)?, b.subst(x, e)?),
@@ -298,6 +313,7 @@ impl F {
         let both = |p: &F, q: &F| Some((p.upd(a, j, v, len)?, q.upd(a, j, v, len)?));
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, ob) => {
                 let atoms = || (l.ts.keys().flatten()).copied();
                 let rels: std::collections::BTreeSet<usize> =
@@ -305,7 +321,7 @@ impl F {
                 let w = match word_of(a, v) {
                     Some(w) => w,
                     // No relation atom reads `w` then.
-                    None if rels.is_empty() => 0,
+                    None if rels.is_empty() => zero_w(),
                     None => return None,
                 };
                 let elems: std::collections::BTreeSet<usize> =
@@ -351,6 +367,7 @@ impl F {
     fn resolve(&self, x: usize, t: &Poly, f: &Poly) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, _) if !free(l, x) => return None,
             F::Atom(..) => self.clone(),
             F::And(a, b) => and(a.resolve(x, t, f)?, b.resolve(x, t, f)?),
@@ -390,7 +407,7 @@ impl F {
                 b.goals(hs, out)?;
             }
             F::Imp(h, b) => b.goals(&add_hyp(h, hs), out)?,
-            F::Tru(..) => return None,
+            F::Tru(..) | F::Laws(..) => return None,
         }
         Some(())
     }
@@ -399,6 +416,7 @@ impl F {
     fn ren(&self, k: usize, y: usize) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, ob) => F::Atom(ren(l, k, y)?, *ob),
             F::And(a, b) => and(a.ren(k, y)?, b.ren(k, y)?),
             F::Imp(a, b) => imp(a.ren(k, y)?, b.ren(k, y)?),
@@ -523,6 +541,8 @@ enum Pf {
     Cases(Poly, Box<Pf>, Box<Pf>),
     /// `relb c`: relation atom `c` is `0` or `1`.
     Relb(usize, Box<Pf>),
+    /// `law j c`: the laws premise `j` states give of relation atom `c`.
+    Law(usize, usize, Box<Pf>),
     Void(PCert),
 }
 
@@ -752,6 +772,7 @@ impl Search<'_> {
         }
         match g {
             F::Tt => Some(Pf::Tt),
+            F::Laws(..) => None,
             F::And(a, b) => Some(Pf::AndI(
                 Box::new(self.prove(hs, a, depth)?),
                 Box::new(self.prove(hs, b, depth)?),
@@ -764,6 +785,7 @@ impl Search<'_> {
                     (c.0 == 1).then(|| Pf::Void(c.1))
                 })
                 .or_else(|| self.lets(hs, g, *ob, depth))
+                .or_else(|| self.at_goal(hs, l, g, *ob, depth))
                 .or_else(|| self.any_e(hs, g, *ob, depth))
                 .or_else(|| self.split(hs, g, depth)),
             F::Tru(..) => None,
@@ -837,19 +859,62 @@ impl Search<'_> {
         }
         // Each relation atom read as `0` or `1`, where the goal needs it.
         let mut bools = Vec::new();
-        let c = (self.close)(&atoms_of(&more), l, ob).or_else(|| {
-            rels(l, &mut bools);
-            atoms_of(&more).iter().for_each(|p| rels(p, &mut bools));
-            for &c in &bools {
+        let relb = |cs: &[usize], more: &mut Vec<F>| {
+            for &c in cs {
                 more.insert(0, F::Atom(Poly::var(c, -1).shift(1), Ob::Never));
                 more.insert(0, F::Atom(Poly::var(c, 1), Ob::Never));
             }
-            (self.close)(&atoms_of(&more), l, ob)
-        });
-        let Some(c) = c else {
-            return None;
         };
-        let mut p = arith(c);
+        let mut c = (self.close)(&atoms_of(&more), l, ob);
+        if c.is_none() {
+            rels(l, &mut bools);
+            atoms_of(&more).iter().for_each(|p| rels(p, &mut bools));
+            relb(&bools, &mut more);
+            c = (self.close)(&atoms_of(&more), l, ob);
+        }
+        // Then the laws of each relation atom's order, and each atom they
+        // read as `0` or `1`.
+        let (mut lawed, mut later) = (Vec::new(), Vec::new());
+        if c.is_none() {
+            for &r in &bools {
+                let Some(j) = more.iter().position(|h| matches!(h, F::Laws(..))) else {
+                    break;
+                };
+                let F::Laws(o, t) = &more[j] else { break };
+                let Some(ps) = laws(o, t, r) else { continue };
+                if ps.is_empty() {
+                    continue;
+                }
+                for p in ps.into_iter().rev() {
+                    more.insert(0, F::Atom(p, Ob::Never));
+                }
+                lawed.push((j, r));
+            }
+            let mut now = Vec::new();
+            atoms_of(&more).iter().for_each(|p| rels(p, &mut now));
+            later.extend(now.into_iter().filter(|c| !bools.contains(c)));
+            relb(&later, &mut more);
+            c = (self.close)(&atoms_of(&more), l, ob);
+        }
+        // Laws may leave the premises no model, which proves any goal.
+        let void = match c {
+            None if !lawed.is_empty() => {
+                let v = (self.close)(&atoms_of(&more), &Poly::constant(-1), ob);
+                v.filter(|v| v.0 == 1).map(|v| v.1)
+            }
+            _ => None,
+        };
+        let mut p = match (c, void) {
+            (Some(c), _) => arith(c),
+            (None, Some(v)) => Pf::Void(v),
+            (None, None) => return None,
+        };
+        for c in later.into_iter().rev() {
+            p = Pf::Relb(c, Box::new(p));
+        }
+        for (j, c) in lawed.into_iter().rev() {
+            p = Pf::Law(j, c, Box::new(p));
+        }
         for c in bools.into_iter().rev() {
             p = Pf::Relb(c, Box::new(p));
         }
@@ -1043,6 +1108,47 @@ impl Search<'_> {
         None
     }
 
+    /// The goal with each `all` premise read at a local an element of a
+    /// relation atom of the goal is at, where the premises show its range.
+    fn at_goal(&mut self, hs: &[F], l: &Poly, g: &F, ob: Ob, depth: usize) -> Option<Pf> {
+        if depth == 0 || !hs.iter().any(|h| matches!(h, F::Bind(false, ..))) {
+            return None;
+        }
+        let mut goal = Vec::new();
+        rels(l, &mut goal);
+        let mut at = Vec::new();
+        for c in goal {
+            let Some((_, x, y)) = model::rel_parts(c) else {
+                continue;
+            };
+            for w in [x, y] {
+                if let model::Atomic::Read { r: 1, j, .. } = model::atomic(w) {
+                    if !at.contains(&j) {
+                        at.push(j);
+                    }
+                }
+            }
+        }
+        for y in at {
+            let (more, steps) = self.alls_at(hs.to_vec(), y, ob, false);
+            if steps.is_empty() {
+                continue;
+            }
+            // Each instance read is one fewer `all` to read again.
+            let n = self.used.len();
+            let read = hs.iter().filter(|h| matches!(h, F::Bind(false, ..)));
+            self.used.extend(read.cloned().collect::<Vec<_>>());
+            let mark = self.next;
+            let p = self.prove(&more, g, depth - 1);
+            self.used.truncate(n);
+            match p {
+                Some(p) => return Some(alls_e(steps, y, p)),
+                None => self.next = mark,
+            }
+        }
+        None
+    }
+
     /// The goal with each `all` premise over one value, as a guarded
     /// instance leaves one, read at a local that holds the value.
     fn lets(&mut self, hs: &[F], g: &F, ob: Ob, depth: usize) -> Option<Pf> {
@@ -1211,7 +1317,7 @@ impl Search<'_> {
 }
 
 /// `Ex.poly`.
-fn ex_poly(e: &Ex) -> Option<Poly> {
+pub(crate) fn ex_poly(e: &Ex) -> Option<Poly> {
     let at = |i: usize, a: &[Ex]| ex_poly(&a[i]);
     match e {
         Ex::Var(x) => (*x < model::ATOMS).then(|| Poly::var(*x, 1)),
@@ -1402,7 +1508,7 @@ fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
 /// The locals a binder of `f` binds.
 fn bound(f: &F, out: &mut Vec<usize>) {
     match f {
-        F::Tt | F::Atom(..) => {}
+        F::Tt | F::Atom(..) | F::Laws(..) => {}
         F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
             bound(a, out);
             bound(b, out);
@@ -1434,7 +1540,7 @@ fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
         }
     };
     match f {
-        F::Tt => {}
+        F::Tt | F::Laws(..) => {}
         F::Atom(l, _) => poly(l, out),
         F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
             typed_atoms(a, t, binds, out);
@@ -1448,7 +1554,8 @@ fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
     }
 }
 
-/// `Typing.facts t cs`: each atom of `cs` within its bounds.
+/// `Typing.facts t cs`: each atom of `cs` within its bounds, and a
+/// relation atom's laws (`Typing.laws`).
 fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
     let mut out = Vec::with_capacity(2 * cs.len());
     for c in cs {
@@ -1462,6 +1569,23 @@ fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
         out.push(Poly::var(*c, -1).shift(hi - 1));
     }
     out
+}
+
+/// `Typing.laws ⟨[], [], o, t⟩ c`: where `c` is `r x y` of an order `r`,
+/// `r y x` does not hold with it; where `r` is `a` then `b`, `a x y` gives
+/// it. `None` where an atom of one is past `usize`.
+fn laws(o: &[usize], t: &[(usize, (usize, usize))], c: usize) -> Option<Vec<Poly>> {
+    let mut out = Vec::new();
+    let (k, x, y) = model::rel_parts(c)?;
+    if o.contains(&k) {
+        let yx = model::rel_at(k, y, x)?;
+        out.push(Poly::var(c, -1).plus(&Poly::var(yx, -1), 1).shift(1));
+    }
+    for (_, (a, _)) in t.iter().filter(|(t, _)| *t == k) {
+        let axy = model::rel_at(*a, x, y)?;
+        out.push(Poly::var(c, 1).plus(&Poly::var(axy, -1), 1));
+    }
+    Some(out)
 }
 
 /// `setF`.
@@ -1716,7 +1840,7 @@ impl Goal {
                     goal: g.clone(),
                     ob: *ob,
                 }),
-                F::Tru(..) => out.push(Goal {
+                F::Tru(..) | F::Laws(..) => out.push(Goal {
                     hyps: hs.to_vec(),
                     goal: g.clone(),
                     ob: Ob::Never,
@@ -2088,6 +2212,10 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
             let (c, a) = (n(lg, *c), pf_term(lg, a));
             lg.app("Vyrn.Pf.relb", 0, &[c, a])
         }
+        Pf::Law(j, c, a) => {
+            let (j, c, a) = (n(lg, *j), n(lg, *c), pf_term(lg, a));
+            lg.app("Vyrn.Pf.law", 0, &[j, c, a])
+        }
         Pf::Cases(l, a, b) => {
             let l = lg.poly(l);
             let (a, b) = (pf_term(lg, a), pf_term(lg, b));
@@ -2342,6 +2470,7 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
             F::And(a, b) => format!("{} && {}", say(a), say(b)),
             F::Imp(a, b) => format!("({} ==> {})", say(a), say(b)),
             F::Tru(x, ..) => local(*x),
+            F::Laws(..) => "the orders' laws".into(),
             F::Bind(any, k, lo, hi, b, _) => format!(
                 "{}({} in {}..{}, {})",
                 if *any { "any" } else { "all" },
@@ -2353,7 +2482,12 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         }
     }
     let hyps: Vec<String> = (g.hyps.iter())
-        .filter(|h| !matches!(h, F::Imp(..) | F::Tru(..) | F::Atom(_, Ob::Typed)))
+        .filter(|h| {
+            !matches!(
+                h,
+                F::Imp(..) | F::Tru(..) | F::Laws(..) | F::Atom(_, Ob::Typed)
+            )
+        })
         .map(|h| said_f(h, &lin, &sum, &local))
         .collect();
     format!(
@@ -2399,7 +2533,8 @@ fn goals(
             }
         }
     }
-    let typed = conj(&facts(t, &cs), &[], |_| Ob::Typed);
+    let laws = F::Laws(t.o.clone(), t.t.clone());
+    let typed = and(laws, conj(&facts(t, &cs), &[], |_| Ob::Typed));
     let mut out = Vec::new();
     for f in fs {
         imp(typed.clone(), f).goals(&[], &mut out)?;

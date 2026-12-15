@@ -461,7 +461,7 @@ compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_1.vyrn	0	cbf29ce484222325
 compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_2.vyrn	0	cbf29ce484222325	20	20	bbae61cb7f893592
 compiler/vyrn-cli/tests/check/an_impl_order_refusal_prints_the_type.vyrn	2	f2aec274ae7696d6	20	20	e22e664a825b3e49
 compiler/vyrn-cli/tests/check/an_implication_is_no_expression.vyrn	0	cbf29ce484222325	20	15	f2bd12925add9137
-compiler/vyrn-cli/tests/check/an_implication_joins_opaque_atoms.vyrn	0	cbf29ce484222325	20	16	7c2e44fb13d20383
+compiler/vyrn-cli/tests/check/an_implication_joins_opaque_atoms.vyrn	0	cbf29ce484222325	20	15	90a2fb616c7049e6
 compiler/vyrn-cli/tests/check/an_implication_moves_its_conclusion_to_the_caller.vyrn	0	cbf29ce484222325	20	19	d519fff1a9336222
 compiler/vyrn-cli/tests/check/an_implication_needs_its_premise_at_the_call.vyrn	0	cbf29ce484222325	20	15	765a45ba1f02bd92
 compiler/vyrn-cli/tests/check/an_imported_type_name_is_not_a_value.vyrn	0	cbf29ce484222325	20	15	1373e5e12998c691

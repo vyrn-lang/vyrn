@@ -2378,15 +2378,15 @@ fn conj(
             return Err(form());
         }
         let orders = rest.orders;
-        // `then` may also compare integers, as an opaque atom: the fact
-        // judgment shows it where a variant's facts state it.
-        let side = |x: &Expr, then: bool| -> Result<Vec<Stated>, crate::rules::Rule> {
+        // Either side may also compare integers, as an opaque atom: the fact
+        // judgment shows one where a variant's facts state it.
+        let side = |x: &Expr| -> Result<Vec<Stated>, crate::rules::Rule> {
             let mut parts = Vec::new();
             split(x, &mut parts);
             let each = parts.into_iter().map(|p| {
                 let atom = match (opaque(of, p, false, decls, orders)?, p) {
                     (Some(atom), _) => atom,
-                    (None, Expr::Binary { op, lhs, rhs, .. }) if then && op.compare().is_some() => {
+                    (None, Expr::Binary { op, lhs, rhs, .. }) if op.compare().is_some() => {
                         let args = [lhs, rhs].map(|t| term(of, t, decls, orders));
                         let [l, r] = args;
                         Opaque {
@@ -2404,7 +2404,7 @@ fn conj(
             });
             each.collect()
         };
-        let when = side(lhs, false)?;
+        let when = side(lhs)?;
         // Under `isSome(value)` alone, a comparison of integers that reads
         // `payload(value)` reads it as [`PAYLOAD`], a comparison of the
         // integer prover's.
@@ -2428,7 +2428,7 @@ fn conj(
             _ => false,
         };
         let then = match some {
-            false => side(rhs, true)?,
+            false => side(rhs)?,
             true => {
                 let mut parts = Vec::new();
                 split(rhs, &mut parts);
@@ -2436,7 +2436,7 @@ fn conj(
                 for p in parts {
                     match payload_read(p, orders) {
                         Some(q) => conj(of, &q, false, decls, &mut Vec::new(), rest)?,
-                        None => then.extend(side(p, true)?),
+                        None => then.extend(side(p)?),
                     }
                 }
                 then

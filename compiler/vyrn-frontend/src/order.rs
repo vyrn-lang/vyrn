@@ -269,6 +269,15 @@ impl Order {
         self.elem == o.elem && self.keys.starts_with(&o.keys)
     }
 
+    /// The keys of `self` past `o`'s, as an order, where `self` refines `o`
+    /// and has more: `self` is `Then<o, rest>`.
+    pub fn rest(&self, o: &Order) -> Option<Order> {
+        (self.refines(o) && self.keys.len() > o.keys.len()).then(|| Order {
+            elem: self.elem.clone(),
+            keys: self.keys[o.keys.len()..].to_vec(),
+        })
+    }
+
     /// Writes the order as `std/order` spells it: each run of keys of one
     /// direction an `Asc`, reversed by `Desc`, the runs joined by `Then`.
     pub(crate) fn write(

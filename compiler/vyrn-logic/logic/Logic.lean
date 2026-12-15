@@ -617,6 +617,11 @@ lies in `Word`, and `Word` stands for every other. -/
 structure Typing where
   v : List (Prod Nat (Prod Int Int))
   a : List (Prod Nat (Prod Int Int))
+  /-- The relations that are orders' `before`: none holds both ways. -/
+  o : List Nat
+  /-- `(t, a, b)`: relation `t` is `a`, then `b` among the pairs `a` ties,
+  as `before<Then<A, B>>` is. -/
+  t : List (Prod Nat (Prod Nat Nat))
 
 def winOf (l : List (Prod Nat (Prod Int Int))) (x : Nat) : Int × Int :=
   match l.find? (fun p => Nat.beq p.1 x) with
@@ -625,10 +630,18 @@ def winOf (l : List (Prod Nat (Prod Int Int))) (x : Nat) : Int × Int :=
         && decide (hi <= 18446744073709551616) then (lo, hi) else wordWin
   | none => wordWin
 
-/-- Every slot and every element of `rho` lies in its window under `T`. -/
+/-- The relations of `rho` keep the laws `T` states of them: an order's
+holds one way at most, and a `Then`'s is its parts' in turn. -/
+def Env.lawful (T : Typing) (rho : Env) : Prop :=
+  (∀ k ∈ T.o, ∀ x y, rho.r k x y = true -> rho.r k y x = false) /\
+  (∀ p ∈ T.t, ∀ x y, rho.r p.1 x y = (rho.r p.2.1 x y || (!rho.r p.2.1 y x && rho.r p.2.2 x y)))
+
+/-- Every slot and every element of `rho` lies in its window under `T`, and
+its relations keep `T`'s laws. -/
 def Env.typed (T : Typing) (rho : Env) : Prop :=
   (∀ x, (winOf T.v x).1 <= (rho.v x).val /\ (rho.v x).val < (winOf T.v x).2) /\
-  (∀ a, ∀ w ∈ rho.a a, (winOf T.a a).1 <= w.val /\ w.val < (winOf T.a a).2)
+  (∀ a, ∀ w ∈ rho.a a, (winOf T.a a).1 <= w.val /\ w.val < (winOf T.a a).2) /\
+  rho.lawful T
 
 /-- The bounds every value of `e` lies in where the locals are typed by `T`
 (`Ex.eval_winT`): a slot's or an array's window, a literal's own, `[0, 2)`
@@ -667,6 +680,9 @@ inductive F where
   | tru (x : Nat) (a b : F)
   | all (k : Nat) (lo hi : Poly) (b : F)
   | any (k : Nat) (lo hi : Poly) (b : F)
+  /-- The relations keep the laws of the orders `o` and the `Then`s `t`
+  (`Env.lawful`): a premise `Pf.law` reads at any relation atom. -/
+  | laws (o : List Nat) (t : List (Prod Nat (Prod Nat Nat)))
 
 def F.holds (rho : Env) : F -> Prop
   | .tt => True
@@ -678,6 +694,7 @@ def F.holds (rho : Env) : F -> Prop
     b.holds (rho.set k w)
   | .any k lo hi b => exists w : Word, lo.eval rho.vals <= w.val /\ w.val < hi.eval rho.vals /\
     b.holds (rho.set k w)
+  | .laws o t => rho.lawful ⟨[], [], o, t⟩
 
 /-- A statement of the toy fragment. A `check` holds when each `Poly` is
 `>= 0` over the locals' integer values; a loop carries its invariant, which
@@ -816,6 +833,7 @@ def F.free (x : Nat) : F -> Bool
   | .tru y a b => !Nat.beq y x && a.free x && b.free x
   | .all k lo hi b => !Nat.beq k x && lo.free x && hi.free x && b.free x
   | .any k lo hi b => !Nat.beq k x && lo.free x && hi.free x && b.free x
+  | .laws _ _ => true
 
 def F.subst (x : Nat) (e : Poly) : F -> Option F
   | .tt => some .tt
@@ -831,6 +849,7 @@ def F.subst (x : Nat) (e : Poly) : F -> Option F
     if !Nat.beq k x && e.free k && decide (x < atoms) && lo.clean x && hi.clean x then
       do some (.any k (lo.subst x e) (hi.subst x e) (<- b.subst x e))
     else none
+  | .laws o t => some (.laws o t)
 
 /-- The atom whose word `e` is: a local, or an element at a local or a literal. -/
 def Ex.wordAt : Ex -> Option Nat
@@ -902,6 +921,7 @@ def F.resolve (x : Nat) (t f : Poly) : F -> Option F
     if !Nat.beq k x && lo.free x && hi.free x && t.free k && f.free k then
       do some (.any k lo hi (<- b.resolve x t f))
     else none
+  | .laws o t => some (.laws o t)
 
 /-- What must hold before `set x c`, for a comparison `c`, for `q` to hold after. -/
 def cmpF (x : Nat) : Ex -> F -> Option F
@@ -1036,16 +1056,22 @@ def Poly.rels (a : Nat) (p : Poly) : List Nat :=
   p.ts.foldr (fun t acc => cond (decide (t.2 = 0)) acc
     (t.1.foldr (fun c acc => cond (relOn a c) (Mono.ins c acc) acc) acc)) []
 
-/-- Whether `v` is the word atom `w`, a local or an element of an array other
-than `a`, which a relation atom may hold as a part. -/
-def wOk (a : Nat) (v : Poly) (w : Nat) : Bool :=
-  decide (v.c = 0) && decide (v.ts = [([w], 1)]) && decide (w < span) && wordy w && !readsArr a w
+/-- An atom whose word is `0` in every state, as a length's is: the word a
+`pop` leaves past the array's end. -/
+def zeroW : Nat := lenAt 0
 
-/-- The atom `v` is, where it is one. -/
+/-- Whether `v` is the word atom `w`, a local or an element of an array other
+than `a`, which a relation atom may hold as a part, or `0` and `w` is
+`zeroW`. -/
+def wOk (a : Nat) (v : Poly) (w : Nat) : Bool :=
+  (decide (v.c = 0) && decide (v.ts = [([w], 1)]) && decide (w < span) && wordy w && !readsArr a w) ||
+  (decide (v.c = 0) && decide (v.ts = []) && Nat.beq w zeroW)
+
+/-- The atom `v` is, where it is one; `zeroW` otherwise. -/
 def vWord (v : Poly) : Nat :=
   match v.ts with
   | [([w], _)] => w
-  | _ => 0
+  | _ => zeroW
 
 /-- A part `p` of a relation atom once array `a` holds the word atom `w` at
 index `j`: `w` where `p` is the element at `j`, else `p`, by cases on the
@@ -1099,6 +1125,7 @@ def F.upd (a : Nat) (j v L : Poly) : F -> Option F
     if j.free k && v.free k && L.free k && lo.noElem a && hi.noElem a then
       do some (.any k (lo.subst (lenAt a) L) (hi.subst (lenAt a) L) (<- b.upd a j v L))
     else none
+  | .laws o t => some (.laws o t)
 
 /-- What must hold after a statement, by where control goes. `ret` reads the
 returned value as local `R` of `wp`. -/
@@ -1165,6 +1192,7 @@ def addHyp : F -> List F -> List F
   | .tru x a b, hs => .tru x a b :: hs
   | .all k lo hi b, hs => .all k lo hi b :: hs
   | .any k lo hi b, hs => .any k lo hi b :: hs
+  | .laws o t, hs => .laws o t :: hs
 
 /-- The goals of a formula under premises `hs`: each premises and a goal that
 is an atom or binds a local. -/
@@ -1176,6 +1204,7 @@ def F.goals : F -> List F -> Option (List (Prod (List F) F))
   | .tru _ _ _, _ => none
   | .all k lo hi b, hs => some [(hs, .all k lo hi b)]
   | .any k lo hi b, hs => some [(hs, .any k lo hi b)]
+  | .laws _ _, _ => none
 
 def goalsAll : List F -> Option (List (Prod (List F) F))
   | [] => some []
@@ -1234,6 +1263,7 @@ def F.ren (k y : Nat) : F -> Option F
     if Nat.beq j k || Nat.beq j y then none else do some (.all j (lo.ren k y) (hi.ren k y) (<- b.ren k y))
   | .any j lo hi b =>
     if Nat.beq j k || Nat.beq j y then none else do some (.any j (lo.ren k y) (hi.ren k y) (<- b.ren k y))
+  | .laws o t => some (.laws o t)
 
 /-- The body `b` of a binder of local `k`, at the value of local `y`. -/
 def F.inst (k y : Nat) (b : F) : Option F :=
@@ -1310,7 +1340,19 @@ inductive Pf where
   | congv (k x x' w : Nat) (left : Bool) (c d : PCert) (p : Pf)
   | cases (l : Poly) (p q : Pf)
   | relb (c : Nat) (p : Pf)
+  /-- The laws premise `j` states give of the relation atom `c`. -/
+  | law (j c : Nat) (p : Pf)
   | void (c : PCert)
+
+/-- What the laws of `T` say of the relation atom `c`, `r x y`: where `r`
+is an order's, `r y x` does not hold with it; where `r` is `a` then `b`,
+`a x y` gives it. -/
+def Typing.laws (T : Typing) (c : Nat) : List Poly :=
+  (if T.o.contains (relK c) then
+    [(Poly.const 1).add (((Poly.var c).add (Poly.var (relAt (relK c) (relY c) (relX c)))).scale (-1))]
+  else []) ++
+  (T.t.filter (fun p => Nat.beq p.1 (relK c))).map (fun p =>
+    (Poly.var c).add ((Poly.var (relAt p.2.1 (relX c) (relY c))).scale (-1)))
 
 def Pf.check : Pf -> List F -> F -> Bool
   | .arith c, hs, .atom l => c.check (atomsOf hs) l
@@ -1372,6 +1414,10 @@ def Pf.check : Pf -> List F -> F -> Bool
     q.check (.atom ((l.scale (-1)).add (Poly.const (-1))) :: hs) g
   | .relb c p, hs, g => isRel c &&
     p.check (.atom (Poly.var c) :: .atom ((Poly.const 1).add ((Poly.var c).scale (-1))) :: hs) g
+  | .law j c p, hs, g => isRel c &&
+    match nthF hs j with
+    | .laws o t => p.check ((Typing.laws ⟨[], [], o, t⟩ c).map F.atom ++ hs) g
+    | _ => false
   | _, _, _ => false
 
 /-- Each goal has its proof. -/
@@ -1391,8 +1437,9 @@ def Typing.fact (T : Typing) (c : Nat) : List Poly :=
   else if (c - atoms) % 3 = 0 then (if (c - atoms) / 3 % wide = 1 then winFacts c (0, 2) else [])
   else winFacts c (winOf T.a ((c - atoms) / 3 / wide))
 
-/-- The facts `T` gives of each atom of `cs`, which hold at every typed state. -/
-def Typing.facts (T : Typing) (cs : List Nat) : F := F.conj (cs.flatMap T.fact)
+/-- The facts `T` gives of each atom of `cs`, which hold at every typed state,
+after its relations' laws. -/
+def Typing.facts (T : Typing) (cs : List Nat) : F := .and (.laws T.o T.t) (F.conj (cs.flatMap T.fact))
 
 /-- Whether `p` keeps typing `T`: the empty typing holds of every state, so it
 skips the walk (`Typing.keeps_typed`). -/
@@ -1513,6 +1560,7 @@ theorem ne_of_beq {k x : Nat} (h : (!Nat.beq k x) = true) : Ne k x := fun e => b
 theorem F.free_iff (x : Nat) (v : Word) : forall (f : F) (rho : Env), f.free x = true ->
     (f.holds (rho.set x v) <-> f.holds rho)
   | .tt, _, _ => Iff.rfl
+  | .laws _ _, _, _ => Iff.rfl
   | .atom l, rho, h => by
     simp only [F.free] at h; simp only [F.holds, Poly.eval_set_free rho x v l h]
   | .and a b, rho, h => by
@@ -1547,6 +1595,7 @@ theorem Poly.eval_subst_set (rho : Env) (x : Nat) (e l : Poly) (v : Word) (hx : 
 theorem F.subst_iff (x : Nat) (e : Poly) : forall (q q' : F), q.subst x e = some q' ->
     forall (rho : Env) (v : Word), v.val = e.eval rho.vals -> (q'.holds rho <-> q.holds (rho.set x v))
   | .tt, q', h, _, _, _ => by simp only [F.subst, Option.some.injEq] at h; subst h; exact Iff.rfl
+  | .laws o t, q', h, _, _, _ => by simp only [F.subst, Option.some.injEq] at h; subst h; exact Iff.rfl
   | .atom l, q', h, rho, v, hv => by
     simp only [F.subst] at h
     split at h
@@ -1603,6 +1652,7 @@ theorem F.resolve_sound (x : Nat) (t f : Poly) (v : Word) : forall (q q' : F), q
     forall (rho : Env), ((v.truth = true -> 0 <= t.eval rho.vals) /\ (v.truth = false -> 0 <= f.eval rho.vals)) ->
     q'.holds rho -> q.holds (rho.set x v)
   | .tt, _, _, _, _, _ => trivial
+  | .laws o t, q', h, rho, _, hq => by simp only [F.resolve, Option.some.injEq] at h; subst h; exact hq
   | .atom l, q', h, rho, hv, hq => by
     simp only [F.resolve] at h
     split at h
@@ -1849,6 +1899,9 @@ theorem F.ff_false (rho : Env) : Not (F.ff.holds rho) := by
 theorem Word.ofBool_range (b : Bool) : 0 <= (Word.ofBool b).val /\ (Word.ofBool b).val < 2 := by
   cases b <;> simp only [Word.ofBool, cond] <;> rw [Word.wrap_val (by omega) (by omega)] <;> omega
 
+theorem Word.ofBool_val (b : Bool) : (Word.ofBool b).val = cond b 1 0 := by
+  cases b <;> simp only [Word.ofBool, cond] <;> rw [Word.wrap_val (by omega) (by omega)]
+
 theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho : Env)
     (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
   cases e with
@@ -2013,7 +2066,7 @@ theorem Env.read_typed {T : Typing} {rho : Env} (ht : rho.typed T) (a j : Nat) :
   rw [List.getD_eq_getElem?_getD]
   cases h : (rho.a a)[j]? with
   | none => simp only [Option.getD_none]; rw [Word.wrap_val (by omega) (by omega)]; omega
-  | some w => simp only [Option.getD_some]; exact ht.2 a w (List.mem_of_getElem? h)
+  | some w => simp only [Option.getD_some]; exact ht.2.1 a w (List.mem_of_getElem? h)
 
 theorem Env.at_typed {T : Typing} {rho : Env} (ht : rho.typed T) (a : Nat) (i : Int) :
     (winOf T.a a).1 <= rho.at a i /\ rho.at a i < (winOf T.a a).2 := by
@@ -2088,13 +2141,12 @@ theorem Env.set_typed {T : Typing} {rho : Env} (ht : rho.typed T) (x : Nat) (w :
 
 theorem Env.seta_typed {T : Typing} {rho : Env} (ht : rho.typed T) (a : Nat) (l : List Word)
     (hl : ∀ w ∈ l, (winOf T.a a).1 <= w.val /\ w.val < (winOf T.a a).2) : (rho.seta a l).typed T := by
-  constructor
-  . exact ht.1
-  . intro b w hw
-    simp only [Env.seta] at hw
-    cases h : Nat.beq b a
-    . rw [h] at hw; exact ht.2 b w hw
-    . rw [h] at hw; have := Nat.eq_of_beq_eq_true h; subst this; exact hl w hw
+  refine ⟨ht.1, ?_, ht.2.2⟩
+  intro b w hw
+  simp only [Env.seta] at hw
+  cases h : Nat.beq b a
+  . rw [h] at hw; exact ht.2.1 b w hw
+  . rw [h] at hw; have := Nat.eq_of_beq_eq_true h; subst this; exact hl w hw
 
 /-- A typed statement keeps the locals typed. -/
 theorem Stmt.run_typed (T : Typing) : (p : Stmt) -> p.typed T = true -> forall (s : Env) (f : Nat)
@@ -2173,7 +2225,7 @@ theorem Stmt.run_typed (T : Typing) : (p : Stmt) -> p.typed T = true -> forall (
       apply Env.seta_typed hs
       intro w hw
       cases List.mem_or_eq_of_mem_set hw with
-      | inl hm => exact hs.2 a w hm
+      | inl hm => exact hs.2.1 a w hm
       | inr he => subst he; omega
     . simp at h
   | .push a e, hp, s, f, c, s', hs, h => by
@@ -2185,14 +2237,14 @@ theorem Stmt.run_typed (T : Typing) : (p : Stmt) -> p.typed T = true -> forall (
       apply Env.seta_typed hs
       intro w hw
       cases List.mem_append.mp hw with
-      | inl hm => exact hs.2 a w hm
+      | inl hm => exact hs.2.1 a w hm
       | inr he => simp only [List.mem_singleton] at he; subst he; omega
     . simp at h
   | .pop a, _, s, f, c, s', hs, h => by
     simp only [Stmt.run, cond_eq_ite] at h
     split at h
     . simp only [Outcome.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
-      exact Env.seta_typed hs a _ (fun w hw => hs.2 a w ((List.dropLast_sublist _).subset hw))
+      exact Env.seta_typed hs a _ (fun w hw => hs.2.1 a w ((List.dropLast_sublist _).subset hw))
     . simp at h
   | .trap, _, s, f, c, s', hs, h => by simp [Stmt.run] at h
 
@@ -2229,6 +2281,7 @@ theorem divF_sound (x : Nat) (e : Ex) (q q' : F) (h : divF x e q = some q') (rho
 
 theorem F.split_iff (x : Nat) (hx : x < atoms) : forall (q : F) (rho : Env),
     0 <= (rho.v x).val -> (rho.v x).val < 2 -> ((q.split x).holds rho <-> q.holds rho)
+  | .laws _ _, _, _, _ => Iff.rfl
   | .tru y a b, rho, h0, h1 => by
     have ia := F.split_iff x hx a rho h0 h1
     have ib := F.split_iff x hx b rho h0 h1
@@ -2810,17 +2863,33 @@ theorem idx_eval {a p : Nat} {t : Poly} (h : elemIdx a p = some t) (r r' : Env) 
     . simp at h
   . simp at h
 
-theorem wOk_eval {a w : Nat} {v : Poly} (h : wOk a v w = true) (W : Nat -> Int) : v.eval W = W w := by
-  simp only [wOk, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨hc, hts⟩, _⟩, _⟩, _⟩ := h
+theorem wOk_eval_old {w : Nat} {v : Poly} (hc : v.c = 0) (hts : v.ts = [([w], 1)]) (W : Nat -> Int) :
+    v.eval W = W w := by
   obtain ⟨c, ts⟩ := v
   simp only at hc hts; subst hc; subst hts
   simp [Poly.eval, tsum, Mono.eval]
 
-theorem wOk_parts {a w : Nat} {v : Poly} (h : wOk a v w = true) :
-    w < span /\ wordy w = true /\ readsArr a w = false := by
-  simp only [wOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
-  exact ⟨h.1.1.2, h.1.2, h.2⟩
+theorem zeroW_word (rho : Env) : rho.word zeroW = Word.wrap 0 := by
+  have h1 : Not (zeroW < atoms) := by simp only [zeroW, lenAt]; omega
+  have h2 : (zeroW - atoms) % 3 = 0 := by simp only [zeroW, lenAt]; omega
+  simp only [Env.word, h1, ite_false, h2]
+
+theorem wOk_word {a w : Nat} {v : Poly} (h : wOk a v w = true) (rho : Env) :
+    v.eval rho.vals = (rho.word w).val := by
+  simp only [wOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with h | ⟨⟨hc, hts⟩, hw⟩
+  . rw [wOk_eval_old h.1.1.1.1 h.1.1.1.2]; exact vals_word rho w h.1.2
+  . have := Nat.eq_of_beq_eq_true hw; subst this
+    obtain ⟨c, ts⟩ := v
+    simp only at hc hts; subst hc; subst hts
+    rw [zeroW_word, Word.wrap_val (by omega) (by omega)]
+    simp [Poly.eval, tsum]
+
+theorem wOk_parts {a w : Nat} {v : Poly} (h : wOk a v w = true) : w < span := by
+  simp only [wOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with h | ⟨_, hw⟩
+  . exact h.1.1.2
+  . have := Nat.eq_of_beq_eq_true hw; subst this; simp [zeroW, lenAt, span, atoms]
 
 theorem relPart_iff {a : Nat} {j v L : Poly} {rho rho' : Env} (h : UpdOk a j v L rho rho') (w p : Nat)
     (hw : wOk a v w = true) (P : Prop) (K : Nat -> F)
@@ -2838,7 +2907,7 @@ theorem relPart_iff {a : Nat} {j v L : Poly} {rho rho' : Env} (h : UpdOk a j v L
     by_cases e : t.eval rho.vals = j.eval rho.vals
     . have hpw : rho'.word p = rho.word w := by
         apply Word.ext'
-        rw [w1, et, h.at_eq, ite_eq_left e, wOk_eval hw, vals_word rho w (wOk_parts hw).2.1]
+        rw [w1, et, h.at_eq, ite_eq_left e, wOk_word hw rho]
       rw [<- hK w (Or.inr rfl) hpw]
       constructor
       . intro hh; exact hh.2.2 (by omega) (by omega)
@@ -2958,11 +3027,11 @@ theorem upd1_holds (a : Nat) (j v L : Poly) (w : Nat) (rho rho' : Env) (h : UpdO
         have xs : x < span := by
           rcases hx with rfl | rfl
           . exact relX_lt c
-          . exact (wOk_parts hwok).1
+          . exact wOk_parts hwok
         have ys : y < span := by
           rcases hy with rfl | rfl
           . exact relY_lt c
-          . exact (wOk_parts hwok).1
+          . exact wOk_parts hwok
         apply upd1_holds a j v L w rho rho' h hv rs keeps eqs ((c, relAt (relK c) x y) :: ren) l hk he
         . intro p hp
           rcases List.mem_cons.mp hp with rfl | hp
@@ -3052,6 +3121,8 @@ theorem F.upd_iff (a : Nat) (j v L : Poly) (hv : v.off a = true) : ∀ (q q' : F
     ∀ rho rho', UpdOk a j v L rho rho' -> (q'.holds rho <-> q.holds rho')
   | .tt, q', hq, _, _, _ => by
     simp only [F.upd, Option.some.injEq] at hq; subst hq; exact Iff.rfl
+  | .laws o t, q', hq, rho, rho', h => by
+    simp only [F.upd, Option.some.injEq] at hq; subst hq; simp only [F.holds, Env.lawful, h.r_eq]
   | .atom l, q', hq, rho, rho', h => by
     simp only [F.upd] at hq
     split at hq
@@ -3349,6 +3420,8 @@ theorem wp_sound (R : Nat) (T : Typing) : forall (p : Stmt) (Q : Post) (q : F) (
 theorem addHyp_holds (rho : Env) : forall (h : F) (hs : List F), h.holds rho ->
     (∀ x ∈ hs, x.holds rho) -> ∀ x ∈ addHyp h hs, x.holds rho
   | .tt, _, _, hh => hh
+  | .laws _ _, _, h, hh => fun x hx => by
+    simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
   | .and a b, hs, h, hh => addHyp_holds rho b _ h.2 (addHyp_holds rho a hs h.1 hh)
   | .atom _, _, h, hh => fun x hx => by
     simp only [addHyp, List.mem_cons] at hx; rcases hx with rfl | hx; exact h; exact hh x hx
@@ -3473,6 +3546,7 @@ theorem Poly.eval_ren (env : Env) (k y : Nat) (hk : k < atoms) (hy : y < atoms) 
 theorem F.ren_iff (k y : Nat) (hk : k < atoms) (hy : y < atoms) (hw : y < wide) :
     forall (f f' : F), f.ren k y = some f' -> forall (env : Env), env.v k = env.v y -> (f'.holds env <-> f.holds env)
   | .tt, f', h, _, _ => by simp only [F.ren, Option.some.injEq] at h; subst h; exact Iff.rfl
+  | .laws o t, f', h, _, _ => by simp only [F.ren, Option.some.injEq] at h; subst h; exact Iff.rfl
   | .atom l, f', h, env, he => by
     simp only [F.ren, Option.some.injEq] at h; subst h
     simp only [F.holds, Poly.eval_ren env k y hk hy hw he]
@@ -3564,9 +3638,54 @@ theorem eqP_eval (rho : Env) (y n : Nat) (hy : y < atoms) :
     (eqP y n).eval rho.vals = (rho.v y).val - n := by
   simp only [eqP, Poly.eval_add, Poly.eval_var, Poly.eval_const, Env.vals, hy, ite_true]; omega
 
+theorem Typing.laws_holds (T : Typing) (c : Nat) (rho : Env) (hl : rho.lawful T)
+    (hr : isRel c = true) : ∀ a ∈ T.laws c, 0 <= a.eval rho.vals := by
+  have hc := relAt_parts c hr
+  have hx : relX c < span := by simp only [relX]; exact Nat.mod_lt _ (by simp [span])
+  have hy : relY c < span := by simp only [relY]; exact Nat.mod_lt _ (by simp [span])
+  have vc : rho.vals c = (Word.ofBool (rho.r (relK c) (rho.word (relX c)) (rho.word (relY c)))).val := by
+    have := relAt_vals rho (relK c) (relX c) (relY c) hx hy; rw [hc] at this; exact this
+  intro a ha
+  simp only [Typing.laws, List.mem_append, List.mem_map, List.mem_filter] at ha
+  rcases ha with ha | ⟨p, ⟨hp, hk⟩, rfl⟩
+  . split at ha
+    . rename_i ho
+      simp only [List.mem_singleton] at ha; subst ha
+      have hasym := hl.1 (relK c) (List.contains_iff_mem.mp ho) (rho.word (relX c)) (rho.word (relY c))
+      simp only [Poly.eval_add, Poly.eval_scale, Poly.eval_var, Poly.eval_const]
+      rw [vc, relAt_vals rho _ _ _ hy hx]
+      cases h1 : rho.r (relK c) (rho.word (relX c)) (rho.word (relY c))
+      . cases rho.r (relK c) (rho.word (relY c)) (rho.word (relX c)) <;> simp [Word.ofBool_val]
+      . rw [hasym h1]; simp [Word.ofBool_val]
+    . simp at ha
+  . have hk : p.1 = relK c := Nat.eq_of_beq_eq_true hk
+    have heq := hl.2 p hp (rho.word (relX c)) (rho.word (relY c))
+    rw [hk] at heq
+    simp only [Poly.eval_add, Poly.eval_scale, Poly.eval_var]
+    rw [vc, relAt_vals rho _ _ _ hx hy, heq]
+    cases rho.r p.2.1 (rho.word (relX c)) (rho.word (relY c)) <;>
+      cases rho.r p.2.1 (rho.word (relY c)) (rho.word (relX c)) <;>
+      cases rho.r p.2.2 (rho.word (relX c)) (rho.word (relY c)) <;>
+      simp [Word.ofBool_val]
+
 /-- What `Pf.check` accepts holds wherever its premises do. -/
 theorem Pf.check_sound : forall (p : Pf) (hs : List F) (g : F), p.check hs g = true ->
     forall rho : Env, (∀ x ∈ hs, x.holds rho) -> g.holds rho
+  | .law j c p, hs, g, h, rho, hh => by
+    simp only [Pf.check, Bool.and_eq_true] at h
+    obtain ⟨hr, h⟩ := h
+    have hn := nthF_holds rho hs j hh
+    split at h
+    . rename_i o t he
+      rw [he] at hn
+      apply Pf.check_sound p _ g h rho
+      intro x hx
+      cases List.mem_append.mp hx with
+      | inl hx =>
+        obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hx
+        exact Typing.laws_holds ⟨[], [], o, t⟩ c rho hn hr l hl
+      | inr hx => exact hh x hx
+    . simp at h
   | .arith c, hs, g, h, rho, hh => by
     cases g <;> simp only [Pf.check, Bool.false_eq_true] at h
     exact PCert.check_sound _ _ c h rho.vals (atomsOf_holds rho hs hh)
@@ -3861,6 +3980,7 @@ theorem F.goals_sound : forall (q : F) (hs : List F) (gs : List (Prod (List F) F
     q.goals hs = some gs -> (∀ g ∈ gs, Closes g.1 g.2) ->
     forall rho : Env, (∀ x ∈ hs, x.holds rho) -> q.holds rho
   | .tt, _, _, _, _, _, _ => trivial
+  | .laws _ _, _, _, h, _, _, _ => by simp [F.goals] at h
   | .atom l, hs, gs, h, hv, rho, hh => by
     simp only [F.goals, Option.some.injEq] at h; subst h
     exact hv _ (List.mem_singleton_self _) rho hh
@@ -3913,6 +4033,7 @@ theorem winFacts_holds (rho : Env) (c : Nat) (w : Int × Int) (h : w.1 <= rho.va
 theorem Typing.facts_holds (T : Typing) (cs : List Nat) (rho : Env) (ht : rho.typed T) :
     (T.facts cs).holds rho := by
   unfold Typing.facts
+  refine ⟨ht.2.2, ?_⟩
   rw [F.conj_holds]
   intro a ha
   obtain ⟨c, -, hc⟩ := List.mem_flatMap.mp ha
@@ -3939,20 +4060,22 @@ theorem Typing.facts_holds (T : Typing) (cs : List Nat) (rho : Env) (ht : rho.ty
       . exact Env.read_typed ht _ _
 
 /-- The empty typing types every program: each `winT` lies in `Word`. -/
-theorem Stmt.typed_nil : (p : Stmt) -> p.typed ⟨[], []⟩ = true
+theorem Stmt.typed_nil (o : List Nat) (t : List (Prod Nat (Prod Nat Nat))) :
+    (p : Stmt) -> p.typed ⟨[], [], o, t⟩ = true
   | .set _ e | .store _ _ e | .push _ e => by
-    have := Ex.winT_ok ⟨[], []⟩ e
+    have := Ex.winT_ok ⟨[], [], o, t⟩ e
     show winSub _ (winOf [] _) = true
     simp only [winOf, List.find?_nil, winSub, wordWin, Bool.and_eq_true]
     exact ⟨decide_eq_true this.1, decide_eq_true this.2.2.2⟩
-  | .seq a b | .ite _ a b => by simp only [Stmt.typed, Stmt.typed_nil a, Stmt.typed_nil b, Bool.and_self]
-  | .loop _ b => by simp only [Stmt.typed, Stmt.typed_nil b]
+  | .seq a b | .ite _ a b => by
+    simp only [Stmt.typed, Stmt.typed_nil o t a, Stmt.typed_nil o t b, Bool.and_self]
+  | .loop _ b => by simp only [Stmt.typed, Stmt.typed_nil o t b]
   | .skip | .brk | .cont | .ret _ | .check _ | .pop _ | .trap | .assume _ => rfl
 
 theorem Typing.keeps_typed (T : Typing) (p : Stmt) (h : T.keeps p = true) : p.typed T = true := by
   simp only [Typing.keeps, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff] at h
   rcases h with ⟨hv, ha⟩ | h
-  . obtain ⟨v, a⟩ := T; simp only at hv ha; subst hv; subst ha; exact Stmt.typed_nil p
+  . obtain ⟨v, a, o, t⟩ := T; simp only at hv ha; subst hv; subst ha; exact Stmt.typed_nil o t p
   . exact h
 
 /-- The toy verifier is sound: what it accepts is a valid triple from every
@@ -4001,11 +4124,13 @@ def argsOk (T : Typing) : List (Prod Nat Int) -> Bool
   | (x, v) :: r => decide ((winOf T.v x).1 <= v) && decide (v < (winOf T.v x).2) && argsOk T r
 
 theorem Env.zero_typed (T : Typing) : Env.zero.typed T := by
-  constructor
+  refine ⟨?_, ?_, ?_, ?_⟩
   . intro x
     have := winOf_ok T.v x
     simp only [Env.zero]; rw [Word.wrap_val (by omega) (by omega)]; omega
   . intro a w hw; simp [Env.zero] at hw
+  . intro _ _ _ _ h; simp [Env.zero] at h
+  . intro _ _ _ _; simp [Env.zero]
 
 theorem Env.ofArgs_typed (T : Typing) : (args : List (Prod Nat Int)) -> argsOk T args = true ->
     (Env.ofArgs args).typed T
