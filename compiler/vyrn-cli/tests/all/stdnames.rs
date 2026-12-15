@@ -10,8 +10,9 @@
 //! `tests/pins/protocol-names.tsv` counts the same way. A postulate is a
 //! function with no Vyrn body: a prelude row, an `intrinsic fn`, an `extern fn`,
 //! or a std body that is empty or starts with the `noBody()` stub. A clause on
-//! an `intrinsic fn`, an `extern fn` or a prelude protocol member is a
-//! postulated clause: no body proves it.
+//! an `intrinsic fn`, an `extern fn`, a prelude protocol member or a member of
+//! a std protocol a built-in impl implements is a postulated clause: no body
+//! proves it.
 //! `tests/pins/postulates.tsv` counts them per kind.
 //!
 //! Both pins only shrink: `VYRN_PIN=write` rewrites a pin whose counts fell and
@@ -371,6 +372,18 @@ fn the_postulate_census_only_shrinks() {
             let ret = func.ret_clause.is_some() && !modeled(i, func);
             clauses += params + usize::from(ret);
         }
+        // A protocol std/builtins declares states each clause once for every
+        // built-in impl of it, as `Resizable.push` does for each array.
+        let built_in = |p: &str| {
+            program
+                .impls
+                .iter()
+                .any(|i| i.protocol == p && i.is_built_in())
+        };
+        let stated = program.protocols.iter().filter(|p| built_in(&p.name));
+        clauses += (stated.flat_map(|p| &p.methods))
+            .filter(|m| m.clause.is_some())
+            .count();
         for func in &program.functions {
             let vyrn_frontend::ast::Body::Written(block) = &func.body else {
                 continue;

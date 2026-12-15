@@ -1630,12 +1630,8 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 return;
             }
-            let key = match &ty {
-                Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
-                    k.key().to_string()
-                }
-                t => crate::types::home_key(t).map_or_else(|| t.to_string(), |k| k.into_owned()),
-            };
+            let key = crate::types::owner_key(&ty)
+                .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
             loop {
