@@ -169,41 +169,6 @@ fn Array.includes(self: Array<String>, x: String) -> Bool
 
 Whether `self` holds the string `x`.
 
-## Array.push
-
-```vyrn
-fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
-```
-
-Appends `v`: the array the call hands back is `self` followed by `v`.
-
-## Array.pop
-
-```vyrn
-fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && isSome(..) ==> self.length == old(..) - 1 && self == prefix(..) && payload(..) == old(..)[self.length] && isNone(..) ==> self.length == 0
-```
-
-Removes the last element and returns it, or `None` on an empty array, which
-stays empty.
-
-## Array.swapRemove
-
-```vyrn
-fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
-```
-
-Moves the last element into slot `i` and returns the element `i` held. An
-index out of range traps, so a call that returns removed one.
-
-## Array.replace
-
-```vyrn
-fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
-```
-
-Stores `v` at `i` and returns the element `i` held. An index out of range
-traps.
-
 ## Array.reserve
 
 ```vyrn
@@ -239,13 +204,57 @@ fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value
 Moves every element of `ys` on, in order: the array the call hands back
 is `self` followed by `ys`.
 
-## SmallArray.push
+## SmallArray.toArray
 
 ```vyrn
-fn SmallArray.push<T, N: UInt32>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
+fn SmallArray.toArray<T, N: UInt32>(self: SmallArray<T, N>) -> Array<T>
+```
+
+Copies the elements out to a growable `Array`.
+
+## Array.pop
+
+```vyrn
+fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && isSome(..) ==> self.length == old(..) - 1 && self == prefix(..) && payload(..) == old(..)[self.length] && isNone(..) ==> self.length == 0
+```
+
+Removes the last element and returns it, or `None` on an empty array, which
+stays empty.
+
+## Array.push
+
+```vyrn
+fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
 ```
 
 Appends `v`: the array the call hands back is `self` followed by `v`.
+
+## Array.replace
+
+```vyrn
+fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
+```
+
+Stores `v` at `i` and returns the element `i` held. An index out of range
+traps.
+
+## Array.swapRemove
+
+```vyrn
+fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
+```
+
+Moves the last element into slot `i` and returns the element `i` held. An
+index out of range traps, so a call that returns removed one.
+
+## ArrayN.replace
+
+```vyrn
+fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
+```
+
+Stores `v` at `i` and returns the element `i` held. An index out of range
+traps.
 
 ## SmallArray.pop
 
@@ -256,14 +265,13 @@ fn SmallArray.pop<T, N: UInt32>(modify self: SmallArray<T, N>) -> Option<T> wher
 Removes the last element and returns it, or `None` on an empty array, which
 stays empty.
 
-## SmallArray.swapRemove
+## SmallArray.push
 
 ```vyrn
-fn SmallArray.swapRemove<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
+fn SmallArray.push<T, N: UInt32>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
 ```
 
-Moves the last element into slot `i` and returns the element `i` held. An
-index out of range traps, so a call that returns removed one.
+Appends `v`: the array the call hands back is `self` followed by `v`.
 
 ## SmallArray.replace
 
@@ -274,19 +282,11 @@ fn SmallArray.replace<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64, v: 
 Stores `v` at `i` and returns the element `i` held. An index out of range
 traps.
 
-## SmallArray.toArray
+## SmallArray.swapRemove
 
 ```vyrn
-fn SmallArray.toArray<T, N: UInt32>(self: SmallArray<T, N>) -> Array<T>
+fn SmallArray.swapRemove<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
 ```
 
-Copies the elements out to a growable `Array`.
-
-## ArrayN.replace
-
-```vyrn
-fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
-```
-
-Stores `v` at `i` and returns the element `i` held. An index out of range
-traps.
+Moves the last element into slot `i` and returns the element `i` held. An
+index out of range traps, so a call that returns removed one.

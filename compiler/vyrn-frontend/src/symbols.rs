@@ -3471,6 +3471,18 @@ pub fn module_doc(source: &str) -> ModuleDoc {
             });
         }
     }
+    // The home of a built-in type documents the members std/builtins' impls
+    // give it (`Array.push`), after its own.
+    for f in crate::prelude::home_built_in_methods(&program.intrinsic_types) {
+        exports.push(DocExport {
+            name: f.name.to_string(),
+            kind: SymbolKind::Function,
+            line: usize::MAX,
+            signature: function_detail(&f, &Spellings::default()),
+            doc: f.doc.clone(),
+            members: Vec::new(),
+        });
+    }
     for p in &program.protocols {
         if p.exported && p.export_to.is_empty() {
             exports.push(DocExport {

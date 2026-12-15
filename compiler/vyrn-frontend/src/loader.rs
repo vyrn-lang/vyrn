@@ -1219,11 +1219,16 @@ pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// and `prelude::built_in_member` read, and `std/map`, a home that exports nothing. Listings for readers (`vyrn doc --std`, the site's
+/// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
+/// tables `prelude::methods` writes read, and `std/map`, a home that exports
+/// nothing. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
-    matches!(spec, MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/map")
+    matches!(
+        spec,
+        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols" | "std/map"
+    )
 }
 
 /// Returns the one std module that exports the function `name` to every
@@ -1843,21 +1848,10 @@ fn member_clauses(p: &mut Program) {
     }
     let fns = (p.functions.iter_mut()).chain(p.intrinsics.iter_mut().flatten());
     for f in fns {
-        let Some((sig, mut c)) = clauses.remove(f.name.as_str()) else {
+        let Some((sig, c)) = clauses.remove(f.name.as_str()) else {
             continue;
         };
-        let declared =
-            (sig.recv.iter().map(|_| "self")).chain(sig.names.iter().map(String::as_str));
-        let names: HashMap<&str, String> = std::iter::zip(declared, &f.params)
-            .map(|(d, g)| (d, g.name.to_string()))
-            .collect();
-        crate::project::walk_bare(&mut c, &mut |e| {
-            if let Expr::Var { name, .. } = e {
-                if let Some(to) = names.get(name.as_str()) {
-                    *name = to.clone();
-                }
-            }
-        });
+        let c = member_clause(sig, c, f);
         f.ret_clause = Some(match f.ret_clause.take() {
             None => c,
             Some(own) => Expr::Binary {
@@ -1869,6 +1863,23 @@ fn member_clauses(p: &mut Program) {
             },
         });
     }
+}
+
+/// The clause `c` of the protocol member `sig`, in the parameter names of the
+/// impl member `f`.
+pub(crate) fn member_clause(sig: &MethodSig, mut c: Expr, f: &Function) -> Expr {
+    let declared = (sig.recv.iter().map(|_| "self")).chain(sig.names.iter().map(String::as_str));
+    let names: HashMap<&str, String> = std::iter::zip(declared, &f.params)
+        .map(|(d, g)| (d, g.name.to_string()))
+        .collect();
+    crate::project::walk_bare(&mut c, &mut |e| {
+        if let Expr::Var { name, .. } = e {
+            if let Some(to) = names.get(name.as_str()) {
+                *name = to.clone();
+            }
+        }
+    });
+    c
 }
 
 /// `(module key, resolved import targets, generated module)` per loaded module.
