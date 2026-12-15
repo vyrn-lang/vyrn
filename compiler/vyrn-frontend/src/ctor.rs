@@ -1460,6 +1460,13 @@ impl TypeSites for Sites<'_> {
                 sites_expr(c, &mut HashSet::new(), self);
             }
         }
+        // A loop's invariant writes types as a clause does.
+        if let Stmt::While {
+            invariant: Some(c), ..
+        } = s
+        {
+            sites_expr(c, &mut HashSet::new(), self);
+        }
     }
 
     fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
