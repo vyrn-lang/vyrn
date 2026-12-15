@@ -282,6 +282,17 @@ impl F {
         }
     }
 
+    /// `F.keeps`: no atom reads local `x` outside a binder of `x`.
+    fn keeps(&self, x: usize) -> bool {
+        match self {
+            F::Tt | F::Laws(..) => true,
+            F::Atom(l, _) => free(l, x),
+            F::And(a, b) | F::Imp(a, b) => a.keeps(x) && b.keeps(x),
+            F::Tru(y, a, b) => *y != x && a.keeps(x) && b.keeps(x),
+            F::Bind(_, k, lo, hi, b, _) => free(lo, x) && free(hi, x) && (*k == x || b.keeps(x)),
+        }
+    }
+
     fn subst(&self, x: usize, e: &Poly) -> Option<F> {
         let local = x < model::ATOMS;
         Some(match self {
@@ -393,6 +404,21 @@ impl F {
     fn goals(&self, hs: &[F], out: &mut Vec<Goal>) -> Option<()> {
         match self {
             F::Tt => {}
+            // An `all` whose local no premise binds takes the local as it
+            // stands, its range as premises; the premises that read the
+            // local's old value go.
+            F::Bind(false, k, lo, hi, b, _)
+                if *k < model::ATOMS
+                    && free(lo, *k)
+                    && free(hi, *k)
+                    && hs.iter().all(|h| h.free(*k) || !h.keeps(*k)) =>
+            {
+                let at = |p: Poly| F::Atom(p, Ob::Never);
+                let kept: Vec<F> = hs.iter().filter(|h| h.keeps(*k)).cloned().collect();
+                let hs = add_hyp(&at(Poly::var(*k, 1).plus(lo, -1)), &kept);
+                let hs = add_hyp(&at(hi.plus(&Poly::var(*k, 1), -1).shift(-1)), &hs);
+                b.goals(&hs, out)?;
+            }
             F::Atom(_, ob) | F::Bind(.., ob) => out.push(Goal {
                 hyps: hs.to_vec(),
                 goal: self.clone(),

@@ -1194,8 +1194,22 @@ def addHyp : F -> List F -> List F
   | .any k lo hi b, hs => .any k lo hi b :: hs
   | .laws o t, hs => .laws o t :: hs
 
+/-- No atom reads local `x` where `x` is not bound inside: a binder of `x`
+reads its own. -/
+def F.keeps (x : Nat) : F -> Bool
+  | .tt => true
+  | .atom l => l.free x
+  | .and a b => a.keeps x && b.keeps x
+  | .imp h b => h.keeps x && b.keeps x
+  | .tru y a b => !Nat.beq y x && a.keeps x && b.keeps x
+  | .all k lo hi b => lo.free x && hi.free x && (Nat.beq k x || b.keeps x)
+  | .any k lo hi b => lo.free x && hi.free x && (Nat.beq k x || b.keeps x)
+  | .laws _ _ => true
+
 /-- The goals of a formula under premises `hs`: each premises and a goal that
-is an atom or binds a local. -/
+is an atom or binds a local. An `all` whose local no premise binds takes the
+local as it stands, its range as premises; the premises that read the
+local's old value go. -/
 def F.goals : F -> List F -> Option (List (Prod (List F) F))
   | .tt, _ => some []
   | .atom l, hs => some [(hs, .atom l)]
@@ -1206,7 +1220,11 @@ def F.goals : F -> List F -> Option (List (Prod (List F) F))
         ++ (<- a.goals (addHyp (.atom ((Poly.scale (-1) (Poly.var x)).add (Poly.const (-1)))) hs))
         ++ (<- b.goals (addHyp (.atom (Poly.scale (-1) (Poly.var x))) (addHyp (.atom (Poly.var x)) hs))))
     else none
-  | .all k lo hi b, hs => some [(hs, .all k lo hi b)]
+  | .all k lo hi b, hs =>
+    if k < atoms && lo.free k && hi.free k && hs.all (fun h => h.free k || !h.keeps k) then
+      b.goals (addHyp (.atom ((hi.add (Poly.scale (-1) (Poly.var k))).add (Poly.const (-1))))
+        (addHyp (.atom ((Poly.var k).add (Poly.scale (-1) lo))) (hs.filter (F.keeps k))))
+    else some [(hs, .all k lo hi b)]
   | .any k lo hi b, hs => some [(hs, .any k lo hi b)]
   | .laws _ _, _ => none
 
@@ -1589,6 +1607,50 @@ theorem F.free_iff (x : Nat) (v : Word) : forall (f : F) (rho : Env), f.free x =
     simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi]
     refine exists_congr fun w => and_congr_right fun _ => and_congr_right fun _ => ?_
     rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk)), F.free_iff x v b (rho.set k w) hb]
+
+theorem Env.set_set (rho : Env) (x : Nat) (v w : Word) : (rho.set x v).set x w = rho.set x w := by
+  simp only [Env.set]; congr 1; funext y; cases Nat.beq y x <;> rfl
+
+/-- A write of local `x` moves no formula that keeps `x`. -/
+theorem F.keeps_iff (x : Nat) (v : Word) : forall (f : F) (rho : Env), f.keeps x = true ->
+    (f.holds (rho.set x v) <-> f.holds rho)
+  | .tt, _, _ => Iff.rfl
+  | .laws _ _, _, _ => Iff.rfl
+  | .atom l, rho, h => by
+    simp only [F.keeps] at h; simp only [F.holds, Poly.eval_set_free rho x v l h]
+  | .and a b, rho, h => by
+    simp only [F.keeps, Bool.and_eq_true] at h
+    simp only [F.holds, F.keeps_iff x v a rho h.1, F.keeps_iff x v b rho h.2]
+  | .imp a b, rho, h => by
+    simp only [F.keeps, Bool.and_eq_true] at h
+    simp only [F.holds, F.keeps_iff x v a rho h.1, F.keeps_iff x v b rho h.2]
+  | .tru y a b, rho, h => by
+    simp only [F.keeps, Bool.and_eq_true] at h
+    obtain ⟨⟨hy, ha⟩, hb⟩ := h
+    simp only [F.holds, set_other rho x y v (ne_of_beq hy), F.keeps_iff x v a rho ha,
+      F.keeps_iff x v b rho hb]
+  | .all k lo hi b, rho, h => by
+    simp only [F.keeps, Bool.and_eq_true, Bool.or_eq_true] at h
+    obtain ⟨⟨hlo, hhi⟩, hb⟩ := h
+    simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi]
+    refine forall_congr' fun w => imp_congr_right fun _ => imp_congr_right fun _ => ?_
+    rcases hb with hk | hb
+    · have e : k = x := Nat.eq_of_beq_eq_true hk
+      subst e; rw [Env.set_set]
+    · by_cases e : k = x
+      · subst e; rw [Env.set_set]
+      · rw [Env.set_comm rho v w (Ne.symm e), F.keeps_iff x v b (rho.set k w) hb]
+  | .any k lo hi b, rho, h => by
+    simp only [F.keeps, Bool.and_eq_true, Bool.or_eq_true] at h
+    obtain ⟨⟨hlo, hhi⟩, hb⟩ := h
+    simp only [F.holds, Poly.eval_set_free rho x v lo hlo, Poly.eval_set_free rho x v hi hhi]
+    refine exists_congr fun w => and_congr_right fun _ => and_congr_right fun _ => ?_
+    rcases hb with hk | hb
+    · have e : k = x := Nat.eq_of_beq_eq_true hk
+      subst e; rw [Env.set_set]
+    · by_cases e : k = x
+      · subst e; rw [Env.set_set]
+      · rw [Env.set_comm rho v w (Ne.symm e), F.keeps_iff x v b (rho.set k w) hb]
 
 theorem Poly.eval_subst_set (rho : Env) (x : Nat) (e l : Poly) (v : Word) (hx : x < atoms)
     (hc : l.clean x = true) (hv : v.val = e.eval rho.vals) :
@@ -4019,8 +4081,25 @@ theorem F.goals_sound : forall (q : F) (hs : List F) (gs : List (Prod (List F) F
         · rw [hev]; simp only [Poly.eval_var, hval]; omega
     · simp at h
   | .all k lo hi b, hs, gs, h, hv, rho, hh => by
-    simp only [F.goals, Option.some.injEq] at h; subst h
-    exact hv _ (List.mem_singleton_self _) rho hh
+    simp only [F.goals] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨hk, hlo⟩, hhi⟩, -⟩ := hc
+      intro w hw1 hw2
+      have hs' : ∀ x ∈ hs.filter (F.keeps k), x.holds (rho.set k w) := fun x hx => by
+        rw [List.mem_filter] at hx
+        exact (F.keeps_iff k w x rho hx.2).2 (hh x hx.1)
+      have hev : forall l : Poly, (F.atom l).holds (rho.set k w) = (0 <= l.eval (rho.set k w).vals) :=
+        fun _ => rfl
+      refine F.goals_sound b _ gs h hv (rho.set k w)
+        (addHyp_holds _ _ _ ?_ (addHyp_holds _ _ _ ?_ hs'))
+      · rw [hev]; simp only [Poly.eval_add, Poly.eval_scale, Poly.eval_var, Poly.eval_const,
+          vals_set_same rho k w hk, Poly.eval_set_free rho k w hi hhi]; omega
+      · rw [hev]; simp only [Poly.eval_add, Poly.eval_scale, Poly.eval_var,
+          vals_set_same rho k w hk, Poly.eval_set_free rho k w lo hlo]; omega
+    · simp only [Option.some.injEq] at h; subst h
+      exact hv _ (List.mem_singleton_self _) rho hh
   | .any k lo hi b, hs, gs, h, hv, rho, hh => by
     simp only [F.goals, Option.some.injEq] at h; subst h
     exact hv _ (List.mem_singleton_self _) rho hh
