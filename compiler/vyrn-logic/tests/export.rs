@@ -314,10 +314,14 @@ fn std_logic_is_the_export_of_its_source() {
             .output()
             .expect("leanexport");
         assert!(made.status.success(), "leanexport {file}");
-        let kept = std::fs::read(logic_dir().join(file)).expect("the committed export");
+        let at = logic_dir().join(file);
+        if std::env::var("VYRN_PIN").as_deref() == Ok("write") {
+            std::fs::write(&at, &made.stdout).expect("a writable export");
+        }
+        let kept = std::fs::read(&at).expect("the committed export");
         assert!(
             made.stdout == kept,
-            "{file} differs from the export of Logic.lean"
+            "{file} differs from the export of Logic.lean: run with VYRN_PIN=write"
         );
     }
 }
