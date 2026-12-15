@@ -1484,7 +1484,18 @@ fn seeded<'a>(
             b.body.laws = laws(program, b.proto.types(), &b.body);
             let law_implied = b.body.laws.iter().flat_map(|l| &l.implied);
             let implied: Vec<_> = b.body.implied.iter().chain(law_implied).cloned().collect();
-            b.body.implied_fns = implied_fns(program, &implied, &b.body.needs);
+            let invariants: Vec<_> = (rows(&b.body.stmts))
+                .filter_map(|(s, _)| match s {
+                    St::Loop {
+                        invariant: Some(inv),
+                        ..
+                    } => Some(inv.opaque.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let needs: Vec<_> = b.body.needs.iter().chain(&invariants).cloned().collect();
+            b.body.implied_fns = implied_fns(program, &implied, &needs);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             let before = program.orders.name(vyrn_frontend::order::Known::Before);
             b.body.before = before.map(str::to_string);
