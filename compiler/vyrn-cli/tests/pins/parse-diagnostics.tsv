@@ -237,6 +237,8 @@ compiler/vyrn-cli/tests/check/a_parameter_under_a_compound_slot_is_still_refused
 compiler/vyrn-cli/tests/check/a_parameter_under_a_compound_slot_is_still_refused_2.vyrn	0	cbf29ce484222325	20	16	101e96957c7d9ee9
 compiler/vyrn-cli/tests/check/a_part_read_as_a_statement_takes_nothing.vyrn	0	cbf29ce484222325	20	19	c6bc0b7554a25d6e
 compiler/vyrn-cli/tests/check/a_pattern_refusal_stands_inside_it.vyrn	0	cbf29ce484222325	20	18	061ada4dce19a1aa
+compiler/vyrn-cli/tests/check/a_payload_of_a_string_proves_the_reads_its_arm_allows.vyrn	0	cbf29ce484222325	20	15	a6591f4cb147bf9e
+compiler/vyrn-cli/tests/check/a_payload_of_a_string_read_past_its_bytes_is_refused.vyrn	0	cbf29ce484222325	20	15	cdd759a2c2572b89
 compiler/vyrn-cli/tests/check/a_place_may_root_in_a_borrowing_prologue_let.vyrn	0	cbf29ce484222325	20	18	ff2100a8569b8bb9
 compiler/vyrn-cli/tests/check/a_pop_after_the_last_read_of_a_parameter_index_is_accepted.vyrn	0	cbf29ce484222325	20	19	7506ca1430b65f2b
 compiler/vyrn-cli/tests/check/a_pop_after_the_last_read_of_a_value_type_is_accepted.vyrn	0	cbf29ce484222325	20	20	fc11ff5484fff59e
@@ -290,6 +292,8 @@ compiler/vyrn-cli/tests/check/a_push_that_breaks_a_needed_order_is_named.vyrn	0	
 compiler/vyrn-cli/tests/check/a_read_after_a_pop_breaks_a_parameter_index.vyrn	0	cbf29ce484222325	20	18	af9265a10c2e7103
 compiler/vyrn-cli/tests/check/a_rebuilt_receiver_keeps_its_alias.vyrn	0	cbf29ce484222325	20	17	266fdffb15d7c517
 compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn	0	cbf29ce484222325	20	20	5cf6880cdae0bcb6
+compiler/vyrn-cli/tests/check/a_record_field_of_a_string_or_an_array_proves_its_reads.vyrn	0	cbf29ce484222325	20	19	decf77fcf6a757c2
+compiler/vyrn-cli/tests/check/a_record_field_of_a_string_read_past_its_bytes_is_refused.vyrn	0	cbf29ce484222325	20	19	e72a4d7f56867489
 compiler/vyrn-cli/tests/check/a_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	19	dddd28a40e28f789
 compiler/vyrn-cli/tests/check/a_record_of_the_same_shape_is_no_field_value_type.vyrn	0	cbf29ce484222325	20	19	d097151f4992f83e
 compiler/vyrn-cli/tests/check/a_record_parameter_holds_its_field_value_type.vyrn	0	cbf29ce484222325	20	18	f21d2ea0b7363004

@@ -256,8 +256,11 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     };
     match base {
         Type::Record(fields) => {
-            if !fields.iter().all(|f| scalar(&f.ty)) {
-                return Err("a record with a field other than Int64 or Bool");
+            // A field of a string or an array of words holds its length.
+            if !(fields.iter()).all(|f| bounds(&f.ty).is_some() || inner_elem(&f.ty).is_some()) {
+                return Err(
+                    "a record with a field other than a word, a string or an array of words",
+                );
             }
             let first = *next;
             *next += fields.len();
@@ -268,8 +271,12 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             *next += 1;
             let mut variants = Vec::with_capacity(vs.len());
             for v in vs {
-                if !v.payload.iter().all(|p| scalar(p) || opaque(p)) {
-                    return Err("a sum with a payload other than Int64 or Bool");
+                // A payload of a string or an array of words holds its length.
+                let fits = |p: &Type| bounds(p).is_some() || opaque(p) || inner_elem(p).is_some();
+                if !v.payload.iter().all(fits) {
+                    return Err(
+                        "a sum with a payload other than a word, a string or an array of words",
+                    );
                 }
                 let first = *next;
                 *next += v.payload.len();
@@ -916,14 +923,20 @@ impl Slots {
                     t.a.extend(lists.filter_map(|(a, f)| Some((a, bounds(&f.ty)?))));
                 }
                 Kind::Record { first, fields } => {
+                    // A field of a string or an array holds its length.
                     let fs = fields.iter().enumerate();
-                    t.v.extend(fs.filter_map(|(i, f)| Some((first + i, bounds(&f.ty)?))));
+                    let window = |ty: &Type| bounds(ty).or(Some((0, MAX + 1)));
+                    t.v.extend(fs.filter_map(|(i, f)| Some((first + i, window(&f.ty)?))));
                 }
                 Kind::Sum { tag, variants } => {
                     t.v.push((*tag, (0, variants.len() as i128)));
+                    let window = |ty: &Type| match inner_elem(ty) {
+                        Some(_) => Some((0, MAX + 1)),
+                        None => bounds(ty),
+                    };
                     for (_, first, ps) in variants {
                         let ps = ps.iter().enumerate();
-                        t.v.extend(ps.filter_map(|(j, p)| Some((first + j, bounds(p)?))));
+                        t.v.extend(ps.filter_map(|(j, p)| Some((first + j, window(p)?))));
                     }
                 }
             }
@@ -942,6 +955,14 @@ impl Slots {
             self.kind(x),
             Kind::Array { .. } | Kind::Records { .. } | Kind::Nested { .. }
         )
+    }
+
+    /// The type of the elements of `ty`, a string or an array of words.
+    fn list_elem<'t>(&self, ty: &'t Type) -> Option<&'t Type> {
+        match ty {
+            t if t.is_string() => Some(&BYTE),
+            t => t.array_of().filter(|e| bounds(e).is_some()),
+        }
     }
 
     /// The type of the inner elements of the array of arrays name `x`.
@@ -1066,8 +1087,6 @@ impl Slots {
         self.fields(x).find(|(_, g)| g.name == f).map(|(y, _)| y)
     }
 
-    /// The name, the result's slot for the result, and the part of it that
-    /// slot `y` holds, as [`Slots::parts`] spells it.
     /// The array of records name and the field whose values array `a`
     /// holds, where it holds one's.
     pub fn list_owner(&self, a: usize) -> Option<(usize, String)> {
@@ -1081,6 +1100,25 @@ impl Slots {
         })
     }
 
+    /// The length word of slot `y` where it is a record's field of a string
+    /// or an array, which holds its length.
+    pub fn length_part(&self, y: usize) -> Option<&'static str> {
+        let kinds = self.kinds.iter().chain([&self.result]);
+        kinds.into_iter().find_map(|k| match k {
+            Kind::Record { first, fields } => {
+                let f = fields.get(y.checked_sub(*first)?)?;
+                match &f.ty {
+                    t if bounds(t).is_some() => None,
+                    t if t.is_string() => Some(prelude::BYTE_LENGTH),
+                    _ => Some(prelude::LENGTH),
+                }
+            }
+            _ => None,
+        })
+    }
+
+    /// The name, the result's slot for the result, and the part of it that
+    /// slot `y` holds, as [`Slots::parts`] spells it.
     pub fn owner(&self, y: usize) -> Option<(usize, String)> {
         let names = (0..self.kinds.len()).chain([self.r]);
         let mut found = names.filter_map(|x| {
@@ -1116,6 +1154,12 @@ fn pushes(callee: &str) -> bool {
 fn pops(callee: &str) -> bool {
     prelude::flows(callee).contains(&Flow::Truncate { arr: 0 })
 }
+
+/// The type of a string's elements.
+static BYTE: Type = Type::IntN {
+    bits: 8,
+    signed: false,
+};
 
 /// The oracle an inner element of an array of arrays reads: `Vyrn.wp`
 /// reads no call's value, so each read is any value of its window.
@@ -2246,10 +2290,10 @@ struct Arrays<'a> {
     /// The arrays whose length the rows so far bound in `0..=MAX`: each
     /// parameter's, and each fresh array's. A loop keeps each bound.
     sized: Vec<usize>,
-    /// For each name that holds an element of an array of arrays, the array
-    /// of their lengths: the name's slot holds the element's length, as the
-    /// element stood where the name took it.
-    views: Vec<Option<usize>>,
+    /// For each name that holds an element of an array of arrays or a field
+    /// of a record, the type of its elements: the name's slot holds its
+    /// length, as it stood where the name took it.
+    views: Vec<Option<Type>>,
 }
 
 impl Arrays<'_> {
@@ -2538,6 +2582,12 @@ impl Arrays<'_> {
             let mut body: Vec<Stmt> = (arm.binds.iter().enumerate())
                 .map(|(j, b)| Stmt::Set(b.index(), Ex::Var(first + j)))
                 .collect();
+            // A binder of a string or an array of words holds its length.
+            for (b, p) in arm.binds.iter().zip(ps) {
+                if let Some(e) = inner_elem(p) {
+                    self.views[b.index()] = Some(e);
+                }
+            }
             self.known = start.clone();
             body.iter().for_each(|s| self.track(s));
             let skip = arm.reads(&Val::Name(on)).len();
@@ -2573,9 +2623,10 @@ impl Arrays<'_> {
             .any(|n| atoms.iter().any(|a| a.reads(n)))
     }
 
-    /// The array of lengths whose element name `n` holds, if it holds one.
-    fn view(&self, n: Name) -> Option<usize> {
-        self.views.get(n.index()).copied().flatten()
+    /// The type of the elements of the inner array name `n` holds, if it
+    /// holds one.
+    fn view(&self, n: Name) -> Option<&Type> {
+        self.views.get(n.index())?.as_ref()
     }
 
     /// The array of lengths of the array of arrays `p` names.
@@ -2593,18 +2644,28 @@ impl Arrays<'_> {
                 let a = self.nested_of(q)?;
                 Some(Ex::Get(a, Box::new(self.index(self.val(i).ok()?))))
             }
+            Place::Field(q, f) => self.field_list(q, f).map(|(x, _)| Ex::Var(x)),
             _ => None,
         }
     }
 
+    /// The slot of field `f` of the record `p` names, a string or an array
+    /// of words, which holds its length, and the type of its elements.
+    fn field_list(&self, p: &Place, f: &str) -> Option<(usize, &Type)> {
+        let Place::Name(r) = p else { return None };
+        let (x, g) = self.slots.fields(r.index()).find(|(_, g)| g.name == f)?;
+        (bounds(&g.ty).is_none()).then_some(())?;
+        Some((x, self.slots.list_elem(&g.ty)?))
+    }
+
     /// The type of the elements of inner array `p`.
     fn inner_elem(&self, p: &Place) -> Option<&Type> {
-        let a = match p {
-            Place::Name(n) => self.view(*n)?,
-            Place::Elem(q, _) => self.nested_of(q)?,
-            _ => return None,
-        };
-        self.slots.nested(a)
+        match p {
+            Place::Name(n) => self.view(*n),
+            Place::Elem(q, _) => self.slots.nested(self.nested_of(q)?),
+            Place::Field(q, f) => self.field_list(q, f).map(|(_, t)| t),
+            _ => None,
+        }
     }
 
     /// The length a push or a store of array name `v` puts in an array of
@@ -2740,15 +2801,23 @@ impl Arrays<'_> {
                 if self.slots.list(n.index()) && self.nested_of(p).is_some() =>
             {
                 let a = self.nested_of(p).ok_or("matched above")?;
-                self.views[n.index()] = Some(a);
+                self.views[n.index()] = self.slots.nested(a).cloned();
                 let i = self.index(self.val(i)?);
                 Stmt::Set(n.index(), Ex::Get(a, Box::new(i)))
             }
             St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)))
                 if self.view(*m).is_some() =>
             {
-                self.views[n.index()] = self.view(*m);
+                self.views[n.index()] = self.view(*m).cloned();
                 Stmt::Set(n.index(), Ex::Var(m.index()))
+            }
+            // A borrow of a record's field, a string or an array of words.
+            St::Let(n, Rhs::Read(Place::Field(p, f)))
+                if self.slots.list(n.index()) && self.field_list(p, f).is_some() =>
+            {
+                let (x, t) = self.field_list(p, f).ok_or("matched above")?;
+                self.views[n.index()] = Some(t.clone());
+                Stmt::Set(n.index(), Ex::Var(x))
             }
             St::Let(n, Rhs::Call { callee, args, .. })
                 if copies(callee)
@@ -2757,7 +2826,7 @@ impl Arrays<'_> {
                 let [(Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)] = &args[..] else {
                     return Err("matched above");
                 };
-                self.views[n.index()] = self.view(*m);
+                self.views[n.index()] = self.view(*m).cloned();
                 Stmt::Set(n.index(), Ex::Var(m.index()))
             }
             // An inner array's length; any value of its elements' type.
@@ -2797,8 +2866,12 @@ impl Arrays<'_> {
                 if args.len() != count {
                     return Err("a variant with other than its payloads");
                 }
+                let lists: Vec<bool> = ps.iter().map(|p| inner_elem(p).is_some()).collect();
                 for (j, (a, _)) in args.iter().enumerate() {
                     let v = match a {
+                        Arg::Val(Val::Name(x)) | Arg::Place(Place::Name(x)) if lists[j] => {
+                            self.length_of(*x)?
+                        }
                         Arg::Val(v) => self.val_at(v, first + j)?,
                         Arg::Place(Place::Name(x)) => self.val(&Val::Name(*x))?,
                         Arg::Place(_) => return Err("a payload of a part"),
@@ -2812,7 +2885,11 @@ impl Arrays<'_> {
                 for (x, f) in self.slots.fields(n.index()) {
                     let at = (fs.iter().position(|g| *g == f.name))
                         .ok_or("a record literal that fills no field")?;
-                    sets.push(Stmt::Set(x, self.val_at(&vs[at], x)?));
+                    let v = match (&vs[at], bounds(&f.ty)) {
+                        (Val::Name(m), None) => self.length_of(*m)?,
+                        (v, _) => self.val_at(v, x)?,
+                    };
+                    sets.push(Stmt::Set(x, v));
                 }
                 Stmt::Block(sets)
             }
@@ -3020,10 +3097,14 @@ impl Arrays<'_> {
                 place: Place::Field(p, f),
                 value,
                 ..
-            } => {
-                let x = self.field(p, f)?;
-                Stmt::Set(x, self.val_at(value, x)?)
-            }
+            } => match (self.field_list(p, f), value) {
+                (Some((x, _)), Val::Name(m)) => Stmt::Set(x, self.length_of(*m)?),
+                (Some(_), _) => return Err("a field of an array set from a literal"),
+                (None, _) => {
+                    let x = self.field(p, f)?;
+                    Stmt::Set(x, self.val_at(value, x)?)
+                }
+            },
             St::Store {
                 place: Place::Name(n),
                 value,

@@ -1,0 +1,35 @@
+// The arm knows two bytes of `w`, so the read of the third is refused.
+fn firstWord(s: Option<String>) -> Int64 {
+    let mut out = 0
+    match s {
+        Some(w) => {
+            if w.byteLength > 1 {
+                out = Int64(w[2])
+            }
+        }
+        None => {}
+    }
+    return out
+} proof {
+    case index => omega
+}
+
+fn wrap(t: consume String) -> Int64 {
+    let o = Some(t)
+    let mut out = 0
+    match o {
+        Some(w) => {
+            if w.byteLength > 0 {
+                out = Int64(w[0])
+            }
+        }
+        None => {}
+    }
+    return out
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

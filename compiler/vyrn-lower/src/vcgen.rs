@@ -2605,7 +2605,10 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
     let local = |x: usize| match (body.names.get(x), slots.owner(x)) {
         (Some(_), _) => spoken(x),
         (None, Some((n, f))) if n == r => format!("value.{f}"),
-        (None, Some((n, f))) => format!("{}.{f}", spoken(n)),
+        (None, Some((n, f))) => match slots.length_part(x) {
+            Some(l) => format!("{}.{f}.{l}", spoken(n)),
+            None => format!("{}.{f}", spoken(n)),
+        },
         (None, None) if x == r => "value".to_string(),
         (None, None) if x == r + 1 => "k".to_string(),
         (None, None) if x < r => slots.clause_name(x).map_or(format!("y{x}"), str::to_string),
