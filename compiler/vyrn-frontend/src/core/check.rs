@@ -645,11 +645,10 @@ pub enum Head {
     Call(String, Vec<crate::ast::Bound>),
     /// A comparison of the two arguments.
     Compare(BinOp),
-    /// The argument is the variant of its enum that holds a value
-    /// (`payload`), or the one that holds none: `value == C(y)` or `value
-    /// == N`, the premise of an implication of a result clause, whose type
-    /// has exactly those two variants ([`variant_premise`]).
-    Is { variant: String, payload: bool },
+    /// The argument is the variant of its enum, which holds `arity`
+    /// values: `value == C(y1, .., yn)` or `value == N`, the premise of an
+    /// implication of a result clause ([`variant_premise`]).
+    Is { variant: String, arity: usize },
 }
 
 /// An argument of an [`Opaque`] atom.
@@ -659,9 +658,10 @@ pub enum Term {
     Side(Side),
     /// The element of the array at the index.
     At(Operand, Side),
-    /// The value the variant holds that the premise `value == C(y)` of an
-    /// implication names: the `y` of its conclusion ([`PAYLOAD`]).
-    Payload(Operand),
+    /// The value at the position the variant holds that the premise
+    /// `value == C(y1, .., yn)` of an implication names: the `y` of its
+    /// conclusion at that position ([`PAYLOAD`]).
+    Payload(Operand, usize),
     /// The elements `arr[from + k]` for `k` in `0..len`, `k` other than
     /// `skip`: one side of `all(k in 0..len, k != skip ==> xs[from + k] ==
     /// ys[k])`, a comparison of two arrays element for element ([`window`]).
@@ -685,7 +685,7 @@ impl Term {
         Some(match self {
             Term::Side(s) => Term::Side(s.with(by)?),
             Term::At(o, i) => Term::At(name(o)?, i.with(by)?),
-            Term::Payload(o) => Term::Payload(name(o)?),
+            Term::Payload(o, i) => Term::Payload(name(o)?, *i),
             Term::Window {
                 arr,
                 from,
@@ -707,7 +707,7 @@ impl Term {
         match self {
             Term::Side(s) => side(s),
             Term::At(o, i) => named(o) || side(i),
-            Term::Payload(o) => named(o),
+            Term::Payload(o, _) => named(o),
             Term::Window {
                 arr,
                 from,
@@ -734,11 +734,11 @@ pub struct Implied {
 }
 
 impl Implied {
-    /// The variant `when` names, where it is `value == C(y)` (`true`) or
-    /// `value == N` (`false`) alone ([`Head::Is`]).
-    pub fn variant(when: &[Stated]) -> Option<bool> {
+    /// The variant `when` names and the values it holds, where it is
+    /// `value == C(y1, .., yn)` or `value == N` alone ([`Head::Is`]).
+    pub fn variant(when: &[Stated]) -> Option<(&str, usize)> {
         let [s] = when else { return None };
-        let (Head::Is { payload, .. }, [Term::Side(v)], false) =
+        let (Head::Is { variant, arity }, [Term::Side(v)], false) =
             (&s.atom.head, &s.atom.args[..], s.atom.neg)
         else {
             return None;
@@ -747,16 +747,17 @@ impl Implied {
             of: Val::Name(Name(0)),
             part: None,
         };
-        (v.alone() == Some(&value)).then_some(*payload)
+        (v.alone() == Some(&value)).then_some((variant.as_str(), *arity))
     }
 }
 
-/// `value == C(y)` or `value == N`, `e` the premise of an implication of the
-/// result clause `of` whose type is an enum of two variants, `C` with one
-/// value and `N` with none: the atom that the result is the variant, and the
-/// name `y`, which no parameter takes, that the conclusion reads as the value
-/// `C` holds ([`PAYLOAD`]). `None` where `e` is no such premise.
-fn variant_premise(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Opaque, Option<String>)> {
+/// `value == C(y1, .., yn)` or `value == N`, `e` the premise of an
+/// implication of the result clause `of` whose type is an enum, `C` a variant
+/// of it with `n` values and `N` one with none: the atom that the result is
+/// the variant, and the distinct names `y1, .., yn`, which no parameter
+/// takes, that the conclusion reads as the values `C` holds ([`PAYLOAD`]).
+/// `None` where `e` is no such premise.
+fn variant_premise(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Opaque, Vec<String>)> {
     let Expr::Binary {
         op: BinOp::Eq,
         lhs,
@@ -772,52 +773,52 @@ fn variant_premise(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Opaque, Optio
     let Type::Enum(vs) = crate::types::resolve(of.subject(), decls) else {
         return None;
     };
-    let arity: Vec<usize> = vs.iter().map(|v| v.payload.len()).collect();
-    if !matches!(arity[..], [0, 1] | [1, 0]) {
-        return None;
-    }
-    let (c, binder) = match &**rhs {
-        Expr::Var { name, .. } => (name, None),
+    let (c, binders) = match &**rhs {
+        Expr::Var { name, .. } => (name, Vec::new()),
         Expr::Call {
             name,
             type_args,
             args,
             ..
-        } if type_args.is_empty() => match args.as_slice() {
-            [Expr::Var { name: y, .. }] => (name, Some(y.clone())),
-            _ => return None,
-        },
+        } if type_args.is_empty() => {
+            let each = args.iter().map(|a| match a {
+                Expr::Var { name: y, .. } => Some(y.clone()),
+                _ => None,
+            });
+            (name, each.collect::<Option<Vec<_>>>()?)
+        }
         _ => return None,
     };
     let v = vs.iter().find(|v| v.name == *c)?;
-    let payload = binder.is_some();
-    if v.payload.len() != usize::from(payload)
-        || binder
-            .as_ref()
-            .is_some_and(|y| sibling(of, y, false).is_ok())
-    {
+    let fresh =
+        |(i, y): (usize, &String)| !binders[..i].contains(y) && sibling(of, y, false).is_err();
+    if v.payload.len() != binders.len() || !binders.iter().enumerate().all(fresh) {
         return None;
     }
     let atom = Opaque {
         neg: false,
         head: Head::Is {
             variant: c.clone(),
-            payload,
+            arity: binders.len(),
         },
         args: vec![Term::Side(one(0))],
     };
-    Some((atom, binder))
+    Some((atom, binders))
 }
 
-/// `e` with each read of the name `y` read as the value the result's
-/// variant holds ([`PAYLOAD`]).
-fn bind_payload(e: &Expr, y: &str) -> Expr {
+/// `e` with each read of a name of `ys` read as the value the result's
+/// variant holds at its position ([`PAYLOAD`]): `@some(value)` at the first,
+/// `@some(value, i)` at a later one.
+fn bind_payload(e: &Expr, ys: &[String]) -> Expr {
     let mut q = e.clone();
     crate::project::walk_bare(&mut q, &mut |x| {
         if let Expr::Var { name, line, .. } = x {
-            if name == y {
-                let value = Expr::var("value", *line);
-                *x = Expr::call(PAYLOAD, vec![value], *line);
+            if let Some(i) = ys.iter().position(|y| y == name) {
+                let mut args = vec![Expr::var("value", *line)];
+                if i > 0 {
+                    args.push(Expr::int(i as i64));
+                }
+                *x = Expr::call(PAYLOAD, args, *line);
             }
         }
     });
@@ -1358,6 +1359,9 @@ pub fn spelled(e: &Expr) -> String {
         Expr::Call { name, args, .. } if name == PAYLOAD && args.len() == 1 => {
             format!("payload({})", spelled(&args[0]))
         }
+        Expr::Call { name, args, .. } if name == PAYLOAD && args.len() == 2 => {
+            format!("payload({}, {})", spelled(&args[0]), spelled(&args[1]))
+        }
         Expr::Call { name, args, .. }
             if crate::prelude::method_surface(name) != name && !args.is_empty() =>
         {
@@ -1795,7 +1799,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     let ensures = Ensures::of(f, decls, orders, &f.name).ok().flatten();
     let all = |_: usize| true;
     let on = |held: bool| -> Vec<Opaque> {
-        let when = |i: &&Implied| Implied::variant(&i.when) == Some(held);
+        let when = |i: &&Implied| Implied::variant(&i.when).map(|(_, n)| n == 1) == Some(held);
         let then = implied.iter().filter(when).flat_map(|i| &i.then);
         then.map(|s| s.atom.clone()).collect()
     };
@@ -1866,7 +1870,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
             eq(Term::Side(length(x)), Term::Side(shrunk)),
             windows(x, None, old, length(x), None),
             eq(
-                Term::Payload(named(0, None)),
+                Term::Payload(named(0, None), 0),
                 Term::At(named(old, None), length(x)),
             ),
         ];
@@ -2616,22 +2620,26 @@ fn conj(
             split(x, &mut parts);
             parts.into_iter().map(|p| stated(p, p)).collect()
         };
-        let (when, binder) = match variant_premise(of, lhs, decls) {
-            Some((atom, binder)) => {
+        let (when, binders) = match variant_premise(of, lhs, decls) {
+            Some((atom, binders)) => {
                 let says = spelled(lhs).into();
-                (vec![Stated { atom, says }], binder)
+                (vec![Stated { atom, says }], Some(binders))
             }
             None => (side(lhs)?, None),
         };
-        // Under `value == C(y)`, the conclusion reads `y` as [`PAYLOAD`]; a
-        // comparison of integers that reads it is the integer prover's.
-        let then = match binder {
+        // Under `value == C(y1, .., yn)`, the conclusion reads each `y` as
+        // [`PAYLOAD`]; a comparison of integers that reads the one value of
+        // an enum whose other variant holds none is the integer prover's.
+        let then = match binders {
             None => side(rhs)?,
             Some(y) => {
-                // The value is an integer only in a variant of an integer.
                 let int = match crate::types::resolve(of.subject(), decls) {
-                    Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload))
-                        .all(|t| crate::types::resolve(t, decls).is_integral()),
+                    Type::Enum(vs) => {
+                        let arity: Vec<usize> = vs.iter().map(|v| v.payload.len()).collect();
+                        matches!(arity[..], [0, 1] | [1, 0])
+                            && (vs.iter().flat_map(|v| &v.payload))
+                                .all(|t| crate::types::resolve(t, decls).is_integral())
+                    }
                     _ => false,
                 };
                 let mut parts = Vec::new();
@@ -3036,7 +3044,8 @@ fn term(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Term, crate::rules::Rule>
             Ok(Term::At(seq(xs)?, sum(i)?))
         }
         Expr::Call { name, args, .. } if name == PAYLOAD => match args.as_slice() {
-            [o] => Ok(Term::Payload(named(o)?.0)),
+            [o] => Ok(Term::Payload(named(o)?.0, 0)),
+            [o, Expr::Int(i, _)] if *i > 0 => Ok(Term::Payload(named(o)?.0, *i as usize)),
             _ => Err(of.form()),
         },
         Expr::Var { .. } => Ok(Term::Side(Side::one(named(e)?.0))),
