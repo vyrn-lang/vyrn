@@ -1580,6 +1580,10 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
             returned: names_result.then_some(body),
             body,
             ghosts,
+            sized: (body.params.iter())
+                .map(|p| p.index())
+                .filter(|p| slots.array(*p))
+                .collect(),
         };
         let mut ss = m.rows(&body.stmts)?;
         if !crate::core::returns(&body.stmts) {
@@ -2042,6 +2046,9 @@ struct Arrays<'a> {
     returned: Option<&'a Body>,
     body: &'a Body,
     ghosts: &'a Ghosts,
+    /// The arrays whose length the rows so far bound in `0..=MAX`: each
+    /// parameter's, and each fresh array's. A loop keeps each bound.
+    sized: Vec<usize>,
 }
 
 impl Arrays<'_> {
@@ -2525,6 +2532,7 @@ impl Arrays<'_> {
                 if self.array(*n) && vs.is_empty() && self.depth == 0 =>
             {
                 let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
+                self.sized.push(n.index());
                 Stmt::Assume(vec![Poly::var(len, -1), Poly::var(len, 1)], Vec::new())
             }
             St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
@@ -2664,6 +2672,14 @@ impl Arrays<'_> {
                 let mut inv = inv;
                 for st in invariant.iter().flat_map(|i| &i.opaque) {
                     inv.push(self.ghost_atom(&st.atom)?);
+                }
+                // Each bounded length stays in `0..=MAX`: a pop lowers one
+                // only where it is past 0, and a push raises one only where
+                // it is below `MAX` (`Vyrn.wp`'s room).
+                for a in &self.sized {
+                    let len = Poly::var(len_at(*a).ok_or("an array past a clause's atoms")?, 1);
+                    inv.push(len.clone());
+                    inv.push(len.scale(-1).shift(MAX));
                 }
                 self.depth += 1;
                 let body = self.nested(body, Vec::new());

@@ -1,1 +1,0 @@
-a_push_outside_a_law_breaks_a_predicate_invariant.vyrn:27:4: the proof of `shrink<O>` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `-y28 + 1 >= 0, y28 >= 0, xs.length >= 1, -n + xs.length >= 1, y12 >= 1 |- -xs.length + 9223372036854775809 >= 0`

@@ -1821,7 +1821,10 @@ impl Vc {
                     return None;
                 }
                 let after = q.next.upd(*a, &len, &v, &len.clone().shift(1))?;
-                (and(fits(e), after), Vec::new())
+                // A push onto an array of `MAX` elements runs out of the
+                // model, so the rest reads a length below it.
+                let room = len.scale(-1).shift(9_223_372_036_854_775_806);
+                (and(fits(e), imp(F::Atom(room, Ob::Never), after)), Vec::new())
             }
             Stmt::Pop(a) => {
                 let len = Poly::var(model::len_at(*a)?, 1);

@@ -1168,7 +1168,8 @@ def wp (R : Nat) : Stmt -> Post -> Option (Prod F (List F))
   | .push a e, Q => do
     let v <- e.poly
     let L := Poly.var (lenAt a)
-    if v.off a then some (.and e.fits (<- Q.next.upd a L v (L.add (Poly.const 1))), []) else none
+    let room := (L.scale (-1)).add (Poly.const 9223372036854775806)
+    if v.off a then some (.and e.fits (.imp (.atom room) (<- Q.next.upd a L v (L.add (Poly.const 1)))), []) else none
   | .pop a, Q => do
     let L := Poly.var (lenAt a)
     let q <- Q.next.upd a (L.add (Poly.const (-1))) (Poly.const 0) (L.add (Poly.const (-1)))
@@ -3457,7 +3458,11 @@ theorem wp_sound (R : Nat) (T : Typing) : forall (p : Stmt) (Q : Post) (q : F) (
       simp only [Stmt.run]
       by_cases hl : (s.a a).length < 9223372036854775807
       . simp only [show decide ((s.a a).length < 9223372036854775807) = true by simp [hl], cond]
-        exact (F.upd_iff a _ v _ hoff Q.next q' hu s _ (push_ok s a v (e.eval s) hl ev.symm)).mp hq.2
+        have h2 := hq.2
+        simp only [Poly.eval_add, Poly.eval_scale, Poly.eval_const, Poly.eval_var, lenAt_vals] at h2
+        have hw : (Word.wrap (s.a a).length).val = (s.a a).length := Word.wrap_val (by omega) (by omega)
+        rw [hw] at h2
+        exact (F.upd_iff a _ v _ hoff Q.next q' hu s _ (push_ok s a v (e.eval s) hl ev.symm)).mp (h2 (by omega))
       . simp only [show decide ((s.a a).length < 9223372036854775807) = false by simp [hl], cond]
         trivial
     . exact absurd h (by simp)
