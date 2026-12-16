@@ -1,1 +1,1 @@
-a_fact_clause_states_a_fact_of_value.vyrn:3:10: the `where` clause of parameter `xs` names `xs`, which is no parameter declared before it
+a_fact_clause_states_a_fact_of_value.vyrn:3:10: the `where` clause of parameter `xs` names `xs`: a clause writes the value it constrains as `value`

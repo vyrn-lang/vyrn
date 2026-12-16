@@ -1207,6 +1207,12 @@ fn census() -> Vec<Row> {
             "`firstOf` orders here by `Then<A, B>`, which `pass` does not write, so no call of `pass` answers that it joins orders of one type: write `Then<A, B>` in `pass`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r372_a_clause_names_its_own_parameter.vyrn",
+            "a parameter's clause writes its own value as `value`",
+            "the `where` clause of parameter `n` names `n`: a clause writes the value it constrains as `value`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

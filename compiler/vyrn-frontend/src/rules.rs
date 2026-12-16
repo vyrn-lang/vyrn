@@ -791,6 +791,9 @@ rules! {
     ClauseProduct { a, b }
         "a `where` clause multiplies `{a}` by `{b}`, and only a conjunct of a result \
         clause or a loop invariant of a function with a `proof` block multiplies two values";
+    ClauseOwn { param }
+        "the `where` clause of parameter `{param}` names `{param}`: a clause writes \
+        the value it constrains as `value`";
     ClauseLater { param, name }
         "the `where` clause of parameter `{param}` names `{name}`, which is no \
         parameter declared before it";

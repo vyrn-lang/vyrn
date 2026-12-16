@@ -1153,6 +1153,7 @@ compiler/vyrn-cli/tests/refusals/r369_a_string_literal_into_a_type_parameter_wit
 compiler/vyrn-cli/tests/refusals/r36_modify_a_second_name_for_a_read_parameter.vyrn	0	cbf29ce484222325	20	15	00d8c3cb44cbf15e
 compiler/vyrn-cli/tests/refusals/r370_an_instance_that_joins_orders_of_two_types.vyrn	0	cbf29ce484222325	20	19	37682af49173d468
 compiler/vyrn-cli/tests/refusals/r371_a_generic_order_its_caller_does_not_write.vyrn	0	cbf29ce484222325	20	19	9e0514bf7d2807f7
+compiler/vyrn-cli/tests/refusals/r372_a_clause_names_its_own_parameter.vyrn	0	cbf29ce484222325	20	19	7b5216d95986806f
 compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	0	cbf29ce484222325	20	18	6252bcec2e1d0f75
 compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	17	a7632a45fa0e4298
 compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	18	d8696020663dc2a7

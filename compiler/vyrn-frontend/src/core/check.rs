@@ -3451,6 +3451,7 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
     let at = f.params[..before].iter().position(|p| p.name == name);
     let fname = crate::rules::DeclName(&f.name);
     match (at, of) {
+        (None, Of::Param(_, k)) if f.params[k].name == name => Err(rule!(ClauseOwn, param = name)),
         (None, Of::Param(_, k)) => Err(rule!(ClauseLater, param = f.params[k].name.as_str(), name)),
         (None, _) => Err(rule!(ResultClauseName, name = fname, param = name)),
         // A `modify` parameter is its value at the return, or where the call
