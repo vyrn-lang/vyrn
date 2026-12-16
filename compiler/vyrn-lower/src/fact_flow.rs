@@ -1559,7 +1559,9 @@ impl<'a> Judge<'a> {
                         let vs = variants(&self.body.names[t.index()].ty, self.facts.program);
                         let c = vs.and_then(|vs| arm_variant(arms, i, vs));
                         if let Some(atoms) = c.and_then(|c| atoms.get(c)) {
-                            here.holds(atoms);
+                            let bound: Vec<Opaque> =
+                                atoms.iter().map(|o| unpaid(o, *t, &a.binds)).collect();
+                            here.holds(&bound);
                         }
                     }
                     if let Some((t, xs, some, none)) = taken {
@@ -2716,6 +2718,23 @@ fn paid(o: &Opaque, v: Name, t: Name, k: usize) -> Option<Opaque> {
         })
         .collect::<Option<_>>()?;
     Some(Opaque { args, ..o.clone() })
+}
+
+/// `o` with each value the variant `t` holds at a position an arm binds
+/// read as that arm's binder there.
+fn unpaid(o: &Opaque, t: Name, binds: &[Name]) -> Opaque {
+    let args = (o.args.iter())
+        .map(|e| match e {
+            Element::Payload(of, i) if of.of == Val::Name(t) && of.part.is_none() => {
+                match binds.get(*i) {
+                    Some(b) => Element::Side(one(Val::Name(*b))),
+                    None => e.clone(),
+                }
+            }
+            e => e.clone(),
+        })
+        .collect();
+    Opaque { args, ..o.clone() }
 }
 
 /// `x`, where `o` is `n == x` or `x == n` of two whole names

@@ -1,0 +1,37 @@
+// The arm that binds `Span(a, b)` holds what the callee's clause states of
+// the values the variant holds, by position: `b` is `small`, so the call of
+// `need` shows its parameter's clause.
+type Seen = enum { Nothing, One(Int64), Span(Int64, Int64) }
+
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn span(a: Int64 where small(value), b: Int64 where small(value)) -> Seen
+    where value == Span(x, y) ==> small(x) && small(y) {
+    return Span(a, b)
+}
+
+fn need(x: Int64 where small(value)) -> Int64 {
+    return x
+}
+
+fn use(a: Int64 where small(value), b: Int64 where small(value)) -> Int64 {
+    let s = span(a, b)
+    match s {
+        Span(lo, hi) => {
+            return need(hi)
+        }
+        One(v) => {
+            return 0
+        }
+        Nothing => {
+            return 0
+        }
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}
