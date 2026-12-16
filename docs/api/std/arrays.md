@@ -172,7 +172,7 @@ Whether `self` holds the string `x`.
 ## Array.reserve
 
 ```vyrn
-fn Array.reserve<T>(self: Array<T>, n: Int64) -> Array<T> where value.length == self.length && prefix(..) == self
+fn Array.reserve<T>(self: Array<T>, n: Int64) -> Array<T> where value.length == self.length && all(k in 0..self.length, value[k] == self[k])
 ```
 
 Makes room for `n` more elements: the array the call hands back is `self`.
@@ -189,7 +189,7 @@ back is empty.
 ## Array.copyFrom
 
 ```vyrn
-fn Array.copyFrom<T>(self: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length && prefix(..) == ys
+fn Array.copyFrom<T>(self: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length && all(k in 0..ys.length, value[k] == ys[k])
 ```
 
 Releases the elements and refills the buffer with copies of `ys`'s: the
@@ -198,7 +198,7 @@ array the call hands back is `ys`.
 ## Array.append
 
 ```vyrn
-fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && prefix(..) == self && suffix(..) == ys
+fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
 ```
 
 Moves every element of `ys` on, in order: the array the call hands back
@@ -215,7 +215,7 @@ Copies the elements out to a growable `Array`.
 ## Array.pop
 
 ```vyrn
-fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && isSome(..) ==> self.length == old(..) - 1 && self == prefix(..) && payload(..) == old(..)[self.length] && isNone(..) ==> self.length == 0
+fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
 ```
 
 Removes the last element and returns it, or `None` on an empty array, which
@@ -224,7 +224,7 @@ stays empty.
 ## Array.push
 
 ```vyrn
-fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
+fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
 ```
 
 Appends `v`: the array the call hands back is `self` followed by `v`.
@@ -232,7 +232,7 @@ Appends `v`: the array the call hands back is `self` followed by `v`.
 ## Array.replace
 
 ```vyrn
-fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
+fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element `i` held. An index out of range
@@ -241,7 +241,7 @@ traps.
 ## Array.swapRemove
 
 ```vyrn
-fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
+fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
 ```
 
 Moves the last element into slot `i` and returns the element `i` held. An
@@ -250,7 +250,7 @@ index out of range traps, so a call that returns removed one.
 ## ArrayN.replace
 
 ```vyrn
-fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
+fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element `i` held. An index out of range
@@ -259,7 +259,7 @@ traps.
 ## SmallArray.pop
 
 ```vyrn
-fn SmallArray.pop<T, N: UInt32>(modify self: SmallArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && isSome(..) ==> self.length == old(..) - 1 && self == prefix(..) && payload(..) == old(..)[self.length] && isNone(..) ==> self.length == 0
+fn SmallArray.pop<T, N: UInt32>(modify self: SmallArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
 ```
 
 Removes the last element and returns it, or `None` on an empty array, which
@@ -268,7 +268,7 @@ stays empty.
 ## SmallArray.push
 
 ```vyrn
-fn SmallArray.push<T, N: UInt32>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && prefix(..) == self && value[self.length] == v
+fn SmallArray.push<T, N: UInt32>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
 ```
 
 Appends `v`: the array the call hands back is `self` followed by `v`.
@@ -276,7 +276,7 @@ Appends `v`: the array the call hands back is `self` followed by `v`.
 ## SmallArray.replace
 
 ```vyrn
-fn SmallArray.replace<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self == update(..) && value == old(..)[i]
+fn SmallArray.replace<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element `i` held. An index out of range
@@ -285,7 +285,7 @@ traps.
 ## SmallArray.swapRemove
 
 ```vyrn
-fn SmallArray.swapRemove<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && self == prefix(..) && value == old(..)[i]
+fn SmallArray.swapRemove<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
 ```
 
 Moves the last element into slot `i` and returns the element `i` held. An

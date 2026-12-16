@@ -178,8 +178,8 @@ enum P {
         xs: u32,
         v: u32,
     },
-    /// The result clause of an extension (`Vyrn.Seq.Extends`), in
-    /// std/option's `prefix` and the element read.
+    /// The result clause of an extension (`Vyrn.Seq.Extends`), in the
+    /// prefix the element comparison states and the element read.
     Extends {
         t: u32,
         xs: u32,
@@ -1931,7 +1931,7 @@ impl Certifier {
                     .find(|(a, _)| *a == member)
                     .map(|(_, d)| *d)
             }
-            Head::Compare(_) => None,
+            Head::Compare(_) | Head::Is { .. } => None,
         };
         let mut parts = Vec::new();
         let bool_ty = ob.bool_ty();

@@ -10,22 +10,22 @@
 /// `xs.push(v)` is `xs = push(xs, v)`.
 protocol Resizable {
     /// Appends `v`: the array the call hands back is `self` followed by `v`.
-    fn push<A>(self: Self<A>, v: consume A) -> Self<A> where value.length == self.length + 1 && prefix(value, self.length) == self && value[self.length] == v
+    fn push<A>(self: Self<A>, v: consume A) -> Self<A> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
 
     /// Removes the last element and returns it, or `None` on an empty array, which
     /// stays empty.
-    fn pop<A>(modify self: Self<A>) -> Option<A> where (self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)) && (isSome(value) ==> self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length]) && (isNone(value) ==> self.length == 0)
+    fn pop<A>(modify self: Self<A>) -> Option<A> where (self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)) && (value == Some(y) ==> self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length]) && (value == None ==> self.length == 0)
 
     /// Moves the last element into slot `i` and returns the element `i` held. An
     /// index out of range traps, so a call that returns removed one.
-    fn swapRemove<A>(modify self: Self<A>, i: Int64) -> A where self.length == old(self.length) - 1 && self == prefix(update(old(self), i, old(self)[self.length]), self.length) && value == old(self)[i]
+    fn swapRemove<A>(modify self: Self<A>, i: Int64) -> A where self.length == old(self.length) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(self)[k]) && (i < self.length ==> self[i] == old(self)[self.length]) && value == old(self)[i]
 }
 
 /// An array whose slots a call may overwrite in place.
 protocol Store {
     /// Stores `v` at `i` and returns the element `i` held. An index out of range
     /// traps.
-    fn replace<A>(modify self: Self<A>, i: Int64, v: consume A) -> A where self.length == old(self.length) && self == update(old(self), i, v) && value == old(self)[i]
+    fn replace<A>(modify self: Self<A>, i: Int64, v: consume A) -> A where self.length == old(self.length) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(self)[k]) && value == old(self)[i]
 }
 
 impl Resizable for Array<_> {

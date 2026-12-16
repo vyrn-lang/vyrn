@@ -1,10 +1,8 @@
-import { isSome, payload } from "std/option"
-
 fn small(x: Int64) -> Bool {
     return x < 10
 }
 
-fn wrap(x: Int64) -> Option<Int64> where isSome(value) ==> small(payload(value)) {
+fn wrap(x: Int64) -> Option<Int64> where value == Some(y) ==> small(y) {
     return Some(x)
 }
 

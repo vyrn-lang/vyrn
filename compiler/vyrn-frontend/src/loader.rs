@@ -7246,14 +7246,7 @@ fn link(
             }
         })
     };
-    // `std/option` declares nothing its own clauses read, so only an import
-    // of it pays for its key.
-    let option = crate::sums::option().home;
-    let file = option.rsplit('/').next().unwrap_or(option);
-    let stem = |k: &str| k.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file));
-    let imported = (modules.iter()).any(|m| m.key != root_key && stem(&m.key));
-    let option_key = imported.then(|| resolve_spec(option, root_key, opts).ok());
-    let known_keys = [std_key(crate::order::SPEC), option_key.flatten()];
+    let known_keys = [std_key(crate::order::SPEC)];
     // std/logic's key, where a module of its file name is linked: the root's
     // where the root is that file.
     let logic_file = LOGIC_SPEC.rsplit('/').next().unwrap_or(LOGIC_SPEC);

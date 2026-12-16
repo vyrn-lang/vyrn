@@ -828,8 +828,12 @@ rules! {
     ImpliesForm { clause }
         "`{clause}` states an implication, which only a result clause states, as a \
         conjunct, between conjunctions of predicate calls and comparisons";
-    ClauseOnlyCall { name }
-        "`{name}` names what a `where` clause reads, and no run calls it";
+    WindowForm { clause }
+        "`{clause}` compares two arrays element for element, which a clause writes \
+        `all(k in 0..n, xs[from + k] == ys[k])`: `xs` and `ys` arrays or `old(..)` of \
+        one, an offset `from` on one side at most, `k != i ==>` before the comparison \
+        to leave slot `i` out, and integer sums that do not read `k` for `n`, `from` \
+        and `i`";
     ImpliesOutside {}
         "`==>` states an implication, which only a `where` clause on a result reads";
     OpaqueImpure { name, effects }

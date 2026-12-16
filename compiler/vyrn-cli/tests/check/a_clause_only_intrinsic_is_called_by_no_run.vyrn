@@ -1,5 +1,0 @@
-import { payload } from "std/option"
-
-fn main() -> Int64 {
-    return payload(Some(1))
-}

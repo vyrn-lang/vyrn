@@ -4,20 +4,20 @@ args	flag
 args	opt
 args	positionals
 args	rest
-arrays	Array.reserve	-> value.length == self.length	-> prefix(value, self.length) == self
+arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, value[k] == self[k])
 arrays	Array.clear	-> value.length == 0
-arrays	Array.copyFrom	-> value.length == ys.length	-> prefix(value, ys.length) == ys
-arrays	Array.append	-> value.length == self.length + ys.length	-> prefix(value, self.length) == self	-> suffix(value, self.length) == ys
+arrays	Array.copyFrom	-> value.length == ys.length	-> all(k in 0..ys.length, value[k] == ys[k])
+arrays	Array.append	-> value.length == self.length + ys.length	-> all(k in 0..self.length, value[k] == self[k])	-> all(k in 0..ys.length, value[self.length + k] == ys[k])
 arrays	SmallArray.toArray
-arrays	Array.push	-> value.length == self.length + 1	-> prefix(value, self.length) == self	-> value[self.length] == v
-arrays	Array.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> isSome(value) ==> (self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length])	-> isNone(value) ==> (self.length == 0)
-arrays	Array.swapRemove	-> self.length == old(self.length) - 1	-> self == prefix(update(old(self), i, old(self)[self.length]), self.length)	-> value == old(self)[i]
-arrays	SmallArray.push	-> value.length == self.length + 1	-> prefix(value, self.length) == self	-> value[self.length] == v
-arrays	SmallArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> isSome(value) ==> (self.length == old(self.length) - 1 && self == prefix(old(self), self.length) && payload(value) == old(self)[self.length])	-> isNone(value) ==> (self.length == 0)
-arrays	SmallArray.swapRemove	-> self.length == old(self.length) - 1	-> self == prefix(update(old(self), i, old(self)[self.length]), self.length)	-> value == old(self)[i]
-arrays	Array.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
-arrays	SmallArray.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
-arrays	ArrayN.replace	-> self.length == old(self.length)	-> self == update(old(self), i, v)	-> value == old(self)[i]
+arrays	Array.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
+arrays	Array.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
+arrays	Array.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
+arrays	SmallArray.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
+arrays	SmallArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
+arrays	SmallArray.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
+arrays	Array.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
+arrays	SmallArray.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
+arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
 assert	panic
 assert	assert
 assert	assertEq
@@ -317,10 +317,6 @@ num	float32FromBits
 openapi	openapi
 option	isSome
 option	isNone
-option	payload
-option	prefix
-option	suffix
-option	update
 order	before
 order	sorted	-> value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))	-> !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 order	strict	-> value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))	-> !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))

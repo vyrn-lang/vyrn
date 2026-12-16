@@ -7390,11 +7390,6 @@ impl<'a> Checker<'a> {
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
                 .or_else(|| crate::prelude::checkable(name)),
         };
-        let clause_only = (seeded.and_then(|f| self.orders.known(&f.name)))
-            .is_some_and(crate::order::Known::clause_only);
-        if clause_only {
-            return Err(cerr!(line, ClauseOnlyCall, name = DeclName(name)));
-        }
         let seeded_sig = seeded.map(|f| {
             (
                 f.params.iter().map(|p| p.ty.clone()).collect::<Vec<Type>>(),

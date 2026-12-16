@@ -4782,32 +4782,33 @@ def Pop {V : Type} (a b : List V) : Option V -> Prop
   | none => b = []
   | some y => a = snoc b y
 
-/-- std/option's `prefix(xs, n)`: the first `n` elements of `xs`, none where
-`n < 0`. -/
+/-- The first `n` elements of `xs`, none where `n < 0`: what a clause's
+`all(k in 0..n, ys[k] == xs[k])` states equal. -/
 def pre {V : Type} (xs : List V) (n : Int) : List V := xs.take n.toNat
 
-/-- std/option's `suffix(xs, n)`: `xs` without its first `n` elements. -/
+/-- `xs` without its first `n` elements: what a clause's
+`all(k in 0..ys.length, xs[n + k] == ys[k])` states equal. -/
 def suf {V : Type} (xs : List V) (n : Int) : List V := xs.drop n.toNat
 
-/-- std/option's `update(xs, i, v)`: `xs` with element `i` replaced by `v`;
-an `i` out of range replaces nothing. -/
+/-- `xs` with element `i` replaced by `v`, an `i` out of range replacing
+nothing: what `ys[i] == v && all(k in 0..xs.length, k != i ==> ys[k] ==
+xs[k])` states. -/
 def upd {V : Type} (xs : List V) (i : Int) (v : V) : List V :=
   if i < 0 then xs else xs.set i.toNat v
 
-/-- std/option's `payload(o)`: the value `Some` holds, or `d`. -/
+/-- The value `Some` holds, or `d`: the `y` of `value == Some(y) ==>`. -/
 def payload {V : Type} (d : V) (o : Option V) : V := o.getD d
 
 /-- What a result clause of an extension states (`Flow::Extend`):
-`value.length == xs.length + 1`, `prefix(value, xs.length) == xs` and
-`value[xs.length] == v`. -/
+`value.length == xs.length + 1`, `all(k in 0..xs.length, value[k] ==
+xs[k])` and `value[xs.length] == v`. -/
 def Extends {V : Type} (d : V) (t xs : List V) (v : V) : Prop :=
   t.length = xs.length + 1 /\ pre t xs.length = xs /\ get d t xs.length = v
 
 /-- What the clauses of a truncation state (`Flow::Truncate`): under
-`isSome(value)`, `xs.length == old(xs.length) - 1`,
-`xs == prefix(old(xs), xs.length)` and
-`payload(value) == old(xs)[xs.length]`; under `isNone(value)`,
-`xs.length == 0`. -/
+`value == Some(y)`, `xs.length == old(xs.length) - 1`,
+`all(k in 0..xs.length, xs[k] == old(xs)[k])` and
+`y == old(xs)[xs.length]`; under `value == None`, `xs.length == 0`. -/
 def Truncates {V : Type} (d : V) (old xs : List V) (o : Option V) : Prop :=
   (o.isSome = true -> (xs.length : Int) = old.length - 1 /\ xs = pre old xs.length /\
       payload d o = get d old xs.length) /\

@@ -36,18 +36,6 @@ pub enum Known {
     Order,
     /// `before<O>(a, b)`: `a` strictly before `b` under `O`.
     Before,
-    /// `std/option`'s `isSome(o)` and `isNone(o)`: a result clause
-    /// `isSome(value) ==> q` states `q` on the arm that binds the variant.
-    IsSome,
-    IsNone,
-    /// `std/option`'s clause-only `payload(o)`, the value `Some` holds,
-    /// `prefix(xs, n)`, the first `n` elements of `xs`, `suffix(xs, n)`, `xs`
-    /// without them, and `update(xs, i, v)`, `xs` with element `i` replaced
-    /// by `v`.
-    Payload,
-    Prefix,
-    Suffix,
-    Update,
 }
 
 impl Known {
@@ -59,33 +47,19 @@ impl Known {
             "Elem" => Known::Elem,
             "Order" => Known::Order,
             "before" => Known::Before,
-            "isSome" => Known::IsSome,
-            "isNone" => Known::IsNone,
-            "payload" => Known::Payload,
-            "prefix" => Known::Prefix,
-            "suffix" => Known::Suffix,
-            "update" => Known::Update,
             _ => return None,
         })
     }
-
-    /// Whether only a term of a clause may call it: no body runs it.
-    pub fn clause_only(self) -> bool {
-        matches!(
-            self,
-            Known::Payload | Known::Prefix | Known::Suffix | Known::Update
-        )
-    }
 }
 
-/// The linked names of the compiler-known declarations of `std/order` and
-/// `std/option` in one program. Empty where the program links neither.
+/// The linked names of the compiler-known declarations of `std/order` in
+/// one program. Empty where the program links it not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names(Vec<(String, Known)>, Vec<String>);
 
 impl Names {
-    /// The declarations of `program` that `std/order` or `std/option` makes,
-    /// where `ours` answers whether a declaration's module is one of them.
+    /// The declarations of `program` that `std/order` makes, where `ours`
+    /// answers whether a declaration's module is it.
     pub fn of(program: &Program, ours: &dyn Fn(&Option<crate::ast::Name>) -> bool) -> Names {
         let known = |linked: &str| Known::of(program.spellings.written(linked));
         let types = (program.type_decls.iter())
@@ -132,22 +106,7 @@ impl Names {
         &self.1
     }
 
-    /// The names an unlinked parse reads `std/option`'s declarations by, each
-    /// as the module spells it: the table of the builtins' methods is written so.
-    #[cfg(test)]
-    pub(crate) fn of_option() -> Names {
-        let spelled = ["isSome", "isNone", "payload", "prefix", "suffix", "update"];
-        Names(
-            spelled
-                .iter()
-                .filter_map(|n| Some((n.to_string(), Known::of(n)?)))
-                .collect(),
-            Vec::new(),
-        )
-    }
-
-    /// What the declaration linked as `name` is, if `std/order` or
-    /// `std/option` made it.
+    /// What the declaration linked as `name` is, if `std/order` made it.
     pub fn known(&self, name: &str) -> Option<Known> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, k)| *k)
     }
@@ -729,8 +688,6 @@ fn convert(
         (Known::Desc | Known::Elem, _) => return Err(arity("one order")),
         (Known::Then, _) => return Err(arity("two orders")),
         (Known::Order | Known::Before, _) => return Ok(None),
-        (Known::IsSome | Known::IsNone, _) => return Ok(None),
-        (Known::Payload | Known::Prefix | Known::Suffix | Known::Update, _) => return Ok(None),
     };
     Ok(Some(
         o.instance(&|t| t.clone())

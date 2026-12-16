@@ -1,0 +1,9 @@
+// A comparison of two arrays element for element offsets one side at most:
+// `all(k in 0..n, xs[from + k] == ys[k])`.
+fn joined(xs: Array<Int64>, ys: Array<Int64>) -> Array<Int64> where all(k in 0..ys.length, value[xs.length + k] == ys[1 + k]) {
+    return xs.append(ys.copy())
+}
+
+fn main() -> Int64 {
+    return joined([1], [2]).length
+}

@@ -293,16 +293,15 @@ export intrinsic type Array<T> { len: Int64, cap: Int64 }
 intrinsic type SmallArray<T, N: UInt32> { len: Int64, cap: Int64, data: Int32, inline: T }
 
 // The builtin methods. The machine supplies each body, so each clause is a
-// postulate (`vyrn why --postulates`) over `std/option`'s `isSome`, `isNone`,
-// `payload`, `prefix`, `suffix` and `update`, which only the prover reads, from
-// the table `prelude::resizes`. A clause states the call the compiler writes:
+// postulate (`vyrn why --postulates`), which the prover reads from the table
+// `prelude::resizes`. A clause states the call the compiler writes:
 // `xs.push(v)` is `xs = push(xs, v)`. A module that imports this one skips the
 // block unread, and no program calls a member by name. `push`, `pop`,
 // `swapRemove` and `replace` are the members of std/arrayprotocols' `Resizable`
 // and `Store`, whose clauses state them once for every array that has them.
 impl<T> Array<T> {
     /// Makes room for `n` more elements: the array the call hands back is `self`.
-    intrinsic fn reserve(self, n: Int64) -> Array<T> where value.length == self.length && prefix(value, self.length) == self
+    intrinsic fn reserve(self, n: Int64) -> Array<T> where value.length == self.length && all(k in 0..self.length, value[k] == self[k])
 
     /// Releases every element and keeps the buffer: the array the call hands
     /// back is empty.
@@ -310,11 +309,11 @@ impl<T> Array<T> {
 
     /// Releases the elements and refills the buffer with copies of `ys`'s: the
     /// array the call hands back is `ys`.
-    intrinsic fn copyFrom(self, ys: Array<T>) -> Array<T> where value.length == ys.length && prefix(value, ys.length) == ys
+    intrinsic fn copyFrom(self, ys: Array<T>) -> Array<T> where value.length == ys.length && all(k in 0..ys.length, value[k] == ys[k])
 
     /// Moves every element of `ys` on, in order: the array the call hands back
     /// is `self` followed by `ys`.
-    intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && prefix(value, self.length) == self && suffix(value, self.length) == ys
+    intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
 }
 
 impl<T, N: UInt32> SmallArray<T, N> {

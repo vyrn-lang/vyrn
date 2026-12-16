@@ -1836,6 +1836,7 @@ fn clause_atom(
     };
     let (callee, ts) = match &o.head {
         Head::Call(callee, ts) => (callee, ts),
+        Head::Is { .. } => return Err("a variant of an enum outside the fragment"),
         Head::Compare(op) => {
             let [l, r] = &o.args[..] else {
                 return Err("a comparison of other than two sides");

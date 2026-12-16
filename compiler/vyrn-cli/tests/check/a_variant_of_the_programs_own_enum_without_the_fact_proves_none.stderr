@@ -1,0 +1,1 @@
+a_variant_of_the_programs_own_enum_without_the_fact_proves_none.vyrn:10:0: the result clause of `find` needs `value == At(y) ==> small(y)`, and nothing shows it holds here

@@ -7,21 +7,22 @@
 //! takes a fact as a premise, so a wrong fact can wrongly accept a program
 //! but never moves emitted code.
 //!
-//! A fact lives on a name: `sorted<O>` or `strict<O>` of an array. The walk
+//! A fact lives on a name: an order predicate `p<O>` of an array, such as
+//! `std/order`'s `sorted` and `strict` or one of the program's own. The walk
 //! gains and loses facts through the rows. A parameter holds what its clause
-//! requires; an array of at most one element holds every fact; a move or a
-//! store carries the facts of its value; a call's result holds what its
-//! callee's result clause guarantees, or a private callee's summary. A
-//! builtin's clause may state that its result extends an array by one
-//! element, or that it drops an array's last element into the `Some` it
-//! returns ([`Flow`]). The walk reads both by the three rules of `sorted` and
-//! `strict` ([`Known::Sorted`]): an extension keeps a fact only where an
-//! order atom shows the element not before the array's last (`sorted`) or
-//! after it (`strict`); a prefix keeps every fact; and the element after a
-//! sorted prefix is not before the prefix's last. Any other write drops the
-//! facts of the array it writes. Order atoms relate terms, a value, an
-//! array's last element or the element a `Some` holds, and come from
-//! `before`'s answers and from those rules. An atom about the last of an
+//! requires; a move or a store carries the facts of its value; a call's
+//! result holds what its callee's result clause guarantees, or a private
+//! callee's summary. A builtin's clause may state that its result extends an
+//! array by one element, or that it drops an array's last element into the
+//! variant it returns ([`Flow`]). The walk reads both by the laws the
+//! predicate's module proves ([`crate::laws`]), found by their shape alone:
+//! an array of at most one element holds a predicate with a small law; an
+//! extension keeps a fact only where an order atom shows the premise of an
+//! extend law; a prefix keeps a fact with a prefix law; and an adjacent law
+//! orders the element a pop takes against the new last. Any other write drops
+//! the facts of the array it writes. Order atoms relate terms, a value, an
+//! array's last element or the value a variant holds, and come from
+//! `before`'s answers and from those laws. An atom about the last of an
 //! array the walk knows empty holds. A loop's head keeps what holds at entry and
 //! after every turn (Houdini).
 //!
@@ -49,7 +50,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{BinOp, Bound, Capability, FnId, Function, Program, Type};
+use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
 use vyrn_frontend::core::check::{
     frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
     Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
@@ -874,9 +875,10 @@ pub(crate) struct State {
     /// Per Bool name a call of a declared function bound, the opaque atoms
     /// its truth and its falsehood give.
     said: BTreeMap<Name, [Vec<Opaque>; 2]>,
-    /// Per `Option` name a call of a declared function bound, the tag of
-    /// `Some` and the opaque atoms its clause states on `None` and on `Some`
-    /// (`isNone(value) ==> q`), which the arm that binds the variant holds.
+    /// Per name a call of a declared function bound to an enum of a variant
+    /// with a value and one without, the tag of the first and the opaque
+    /// atoms its clause states on each (`value == N ==> q`), which the arm
+    /// that binds the variant holds.
     variants: BTreeMap<Name, (u64, [Vec<Opaque>; 2])>,
 }
 
@@ -1703,7 +1705,14 @@ impl<'a> Judge<'a> {
                                 at,
                             };
                             let solved = if of.is_empty() { solved } else { of };
-                            self.call(st, decl, args, solved, (n, some_tag(rhs)), line)
+                            self.call(
+                                st,
+                                decl,
+                                args,
+                                solved,
+                                (n, some_tag(rhs, self.facts.program)),
+                                line,
+                            )
                         }
                         None => self.writes(st, args, line),
                     }
@@ -1711,17 +1720,30 @@ impl<'a> Judge<'a> {
                 (Callee::Builtin | Callee::Reserved, name, _, Some(t))
                     if !prelude::flows(name).is_empty() =>
                 {
-                    self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
+                    self.flows(
+                        st,
+                        prelude::flows(name),
+                        args,
+                        (t, some_tag(rhs, self.facts.program)),
+                        line,
+                    )
                 }
                 (Callee::Builtin | Callee::Reserved, name, _, _) => {
                     match self.facts.intrinsic(name) {
-                        Some(decl) => self.call(st, decl, args, solved, (n, some_tag(rhs)), line),
+                        Some(decl) => self.call(
+                            st,
+                            decl,
+                            args,
+                            solved,
+                            (n, some_tag(rhs, self.facts.program)),
+                            line,
+                        ),
                         None => self.writes(st, args, line),
                     }
                 }
-                // `t = Some(v)`: what holds of `v` holds of `payload(t)`.
+                // `t = C(v)`: what holds of `v` holds of the value `t` holds.
                 (Callee::Ctor, _, _, Some(t)) => {
-                    let some = variant_of(rhs).filter(|_| self.facts.opaque);
+                    let some = variant_of(rhs, self.facts.program).filter(|_| self.facts.opaque);
                     if let Some((true, Some(Arg::Val(Val::Name(v))))) = some {
                         let of_v: Vec<Opaque> = (st.opaque.iter())
                             .filter(|o| o.reads(*v))
@@ -2137,23 +2159,10 @@ impl<'a> Judge<'a> {
         kept
     }
 
-    /// The variant `when` names, where it is `isSome(value)` (`true`) or
-    /// `isNone(value)` (`false`) alone.
+    /// The variant `when` names, where it is `value == C(y)` (`true`) or
+    /// `value == N` (`false`) alone.
     fn variant(&self, when: &[Stated]) -> Option<bool> {
-        let [s] = when else { return None };
-        let (Head::Call(name, _), [Element::Side(v)], false) =
-            (&s.atom.head, &s.atom.args[..], s.atom.neg)
-        else {
-            return None;
-        };
-        let value = v
-            .alone()
-            .is_some_and(|o| o.of == Val::Name(Name(0)) && o.part.is_none());
-        match (value, self.facts.program.orders.known(name)) {
-            (true, Some(Known::IsSome)) => Some(true),
-            (true, Some(Known::IsNone)) => Some(false),
-            _ => None,
-        }
+        Implied::variant(when)
     }
 
     /// What a call does to its `modify` and `consume` arguments: drops their
@@ -2327,7 +2336,7 @@ impl<'a> Judge<'a> {
         // An implication holds where each atom of `then` is shown, or is an
         // atom of `when`, which holds wherever the implication is read. A
         // literal `Some(..)` or `None` holds one under the other variant.
-        let made = r.and_then(|r| literal(body, r));
+        let made = r.and_then(|r| literal(body, r, self.facts.program));
         for i in self.implied {
             if let (Some(on), Some(some)) = (self.variant(&i.when), made) {
                 if on != some {
@@ -2336,8 +2345,8 @@ impl<'a> Judge<'a> {
             }
             let at = |s: &Stated| Some(self.typed(&s.atom.with(&at)?, &[]));
             let when: Vec<Option<Opaque>> = i.when.iter().map(at).collect();
-            // Under `isSome(value)` or `isNone(value)`, the facts the
-            // variant of `r` holds show `then` too.
+            // Under `value == C(y)` or `value == N`, the facts the variant
+            // of `r` holds show `then` too.
             let mut on = None;
             if let (Some(v), Some(r)) = (self.variant(&i.when), r) {
                 if let Some((_, atoms)) = st.variants.get(&r) {
@@ -2556,8 +2565,8 @@ fn arg_val(a: &Arg) -> Option<Val> {
 
 /// Whether the one `let` of `r` in `body` makes a literal `Some(..)`
 /// (`true`) or `None` (`false`), where no row stores into `r`.
-fn literal(body: &Body, r: Name) -> Option<bool> {
-    variant_of(let_of(body, r)?).map(|(some, _)| some)
+fn literal(body: &Body, r: Name, program: &Program) -> Option<bool> {
+    variant_of(let_of(body, r)?, program).map(|(some, _)| some)
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.
@@ -2594,28 +2603,33 @@ fn constant(body: &Body, v: &Val) -> Option<Lit> {
     None
 }
 
-/// What `rhs` makes where it is a variant of an `Option`: whether it is
-/// `Some`, and the argument a `Some` holds.
-fn variant_of(rhs: &Rhs) -> Option<(bool, Option<&Arg>)> {
+/// What `rhs` makes where it is a variant of an enum one variant of which
+/// holds a value ([`some_tag`]): whether it is that variant, and the
+/// argument it holds.
+fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(bool, Option<&'r Arg>)> {
     let Rhs::Call {
         kind: Callee::Ctor,
         callee,
         args,
-        ret: Some(Type::Enum(vs)),
+        ret: Some(ty),
         ..
     } = rhs
     else {
         return None;
     };
-    let tag = (0..).zip(vs).find(|(_, v)| v.name == *callee)?.0;
-    match (some_tag(rhs)?, args.as_slice()) {
+    let tag = (0..)
+        .zip(variants(ty, program)?)
+        .find(|(_, v)| v.name == *callee)?
+        .0;
+    match (some_tag(rhs, program)?, args.as_slice()) {
         (some, [(a, _)]) if some == tag => Some((true, Some(a))),
         (some, []) if some != tag => Some((false, None)),
         _ => None,
     }
 }
 
-/// `o` with each side that is `v` alone read as `payload(t)`, where `t` is
+/// `o` with each side that is `v` alone read as the value `t` holds
+/// ([`Element::Payload`]), where `t` is
 /// the `Some` that holds `v`; `None` where `o` reads `v` otherwise.
 fn paid(o: &Opaque, v: Name, t: Name) -> Option<Opaque> {
     let alone = |s: &Side| {
@@ -2713,17 +2727,29 @@ fn emptied(o: &Opaque) -> Option<Name> {
     }
 }
 
-fn some_tag(rhs: &Rhs) -> Option<u64> {
-    let Rhs::Call {
-        ret: Some(Type::Enum(vs)),
-        ..
-    } = rhs
-    else {
+/// The tag of the one variant that holds a value of the enum `rhs` makes,
+/// where it makes one.
+fn some_tag(rhs: &Rhs, program: &Program) -> Option<u64> {
+    let Rhs::Call { ret: Some(ty), .. } = rhs else {
         return None;
     };
-    let mut full = (0..).zip(vs).filter(|(_, v)| !v.payload.is_empty());
+    let mut full = (0..)
+        .zip(variants(ty, program)?)
+        .filter(|(_, v)| !v.payload.is_empty());
     match (full.next(), full.next()) {
         (Some((i, _)), None) => Some(i),
+        _ => None,
+    }
+}
+
+/// The variants of `ty`, an enum or the name of one the program declares.
+fn variants<'t>(ty: &'t Type, program: &'t Program) -> Option<&'t [EnumVariant]> {
+    match ty {
+        Type::Enum(vs) => Some(vs),
+        Type::Named(n) => match &program.type_decls.iter().find(|d| d.name == *n)?.base {
+            Type::Enum(vs) => Some(vs),
+            _ => None,
+        },
         _ => None,
     }
 }
