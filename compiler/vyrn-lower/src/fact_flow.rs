@@ -61,7 +61,7 @@ use vyrn_frontend::rules::DeclName;
 use crate::laws::Laws;
 
 /// The implications a fact may take to reach another ([`Laws::derives`]).
-const DEPTH: usize = 3;
+pub(crate) const DEPTH: usize = 3;
 use vyrn_frontend::effects::Effects;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::order::{Known, Order};
@@ -496,7 +496,7 @@ impl<'a> Facts<'a> {
                     let decls = vyrn_frontend::types::decl_map(self.program);
                     (crate::factcert::Certifier::new(), decls)
                 });
-                for (line, why) in c.check(&j.steps, &j.orders, &*decls) {
+                for (line, why) in c.check(&j.steps, &j.orders, &self.laws, &*decls) {
                     j.refused.push((line, rule!(FactUnproved, why)));
                 }
             }
@@ -1852,7 +1852,12 @@ impl<'a> Judge<'a> {
             let o = self.orders[h.order].clone();
             for strict in self.facts.laws.adjacent(h.word, &o) {
                 let a = self.atom(Term::Last(xs), Term::Taken(t), strict, h.order);
-                self.give(Given::Law(a));
+                self.give(Given::Law {
+                    xs,
+                    t,
+                    held: h,
+                    strict,
+                });
                 st.atoms.insert(a);
             }
             if self.facts.laws.prefix(h.word, &o) {
@@ -2038,6 +2043,7 @@ impl<'a> Judge<'a> {
                 };
                 let h = Held { word, order };
                 st.held.entry(n).or_default().insert(h);
+                self.give(Given::Fact { n, held: h });
             }
         }
     }

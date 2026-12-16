@@ -330,11 +330,25 @@ impl Laws {
         wo: &Order,
         depth: usize,
     ) -> bool {
+        self.path(w, o, want, wo, depth).is_some()
+    }
+
+    /// The facts a chain of at most `depth` implications passes through from
+    /// `w` at `o` to `want` at `wo`, both ends included: each two in a row
+    /// are an instance of one law of [`Laws::implies`].
+    pub(crate) fn path(
+        &self,
+        w: usize,
+        o: &Order,
+        want: usize,
+        wo: &Order,
+        depth: usize,
+    ) -> Option<Vec<(usize, Order)>> {
         if w == want && o == wo {
-            return true;
+            return Some(vec![(w, o.clone())]);
         }
         if depth == 0 {
-            return false;
+            return None;
         }
         let at = |p: &Order, b: &[(Type, Order)]| -> Option<Order> {
             let full = p.params().iter().all(|t| b.iter().any(|(u, _)| u == t));
@@ -354,15 +368,16 @@ impl Laws {
                 for b in x.bindings(o, &[]) {
                     match at(y, &b) {
                         Some(next) => {
-                            if self.derives(*u, &next, want, wo, depth - 1) {
-                                return true;
+                            if let Some(mut rest) = self.path(*u, &next, want, wo, depth - 1) {
+                                rest.insert(0, (w, o.clone()));
+                                return Some(rest);
                             }
                         }
                         // A parameter only the conclusion names stands for
                         // any order: the conclusion matches what is wanted.
                         None => {
                             if *u == want && !y.bindings(wo, &b).is_empty() {
-                                return true;
+                                return Some(vec![(w, o.clone()), (want, wo.clone())]);
                             }
                         }
                     }
@@ -372,13 +387,14 @@ impl Laws {
             if *u == want {
                 for b in y.bindings(wo, &[]) {
                     if let Some(prev) = at(x, &b) {
-                        if self.derives(w, o, *v, &prev, depth - 1) {
-                            return true;
+                        if let Some(mut first) = self.path(w, o, *v, &prev, depth - 1) {
+                            first.push((want, wo.clone()));
+                            return Some(first);
                         }
                     }
                 }
             }
         }
-        false
+        None
     }
 }
