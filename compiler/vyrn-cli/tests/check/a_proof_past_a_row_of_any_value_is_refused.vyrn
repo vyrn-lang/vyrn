@@ -1,0 +1,54 @@
+// Each proof needs a value the row leaves as any value.
+type Box = { n: Int64, name: String }
+
+fn grow(b: modify Box) {
+    b.n = b.n + 1
+}
+
+fn switchedBox(o: Option<Box>, xs: Array<Int64>) -> Int64 {
+    let mut k = 0
+    match o {
+        Some(b) => {
+            k = 1
+        }
+        None => {}
+    }
+    return xs[k]
+} proof {
+    case index => omega
+}
+
+fn switchedBad(o: Option<String>, xs: Array<Int64>) -> Int64 {
+    let mut k = 0
+    match o {
+        Some(s) => {
+            k = s.byteLength
+        }
+        None => {}
+    }
+    return xs[k]
+} proof {
+    case index => omega
+}
+
+fn modifiedBad(b: Box, xs: Array<Int64>) -> Int64 {
+    let mut c = b
+    c.n = 0
+    grow(c)
+    return xs[c.n]
+} proof {
+    case index => omega
+}
+
+fn pushedBad(xs: Array<Int64>) -> Int64 {
+    let mut out: Array<UInt8> = []
+    out.push('a')
+    out.push('b')
+    return xs[Int64(out[1]) - 98]
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

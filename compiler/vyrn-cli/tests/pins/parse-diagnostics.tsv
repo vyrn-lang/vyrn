@@ -270,6 +270,7 @@ compiler/vyrn-cli/tests/check/a_prologue_let_that_owns_is_not_a_root.vyrn	0	cbf2
 compiler/vyrn-cli/tests/check/a_promise_broken_in_a_loop_is_refused_at_the_write.vyrn	0	cbf29ce484222325	20	17	3aa00150a2ae881e
 compiler/vyrn-cli/tests/check/a_promise_is_kept_through_insert_sorted.vyrn	0	cbf29ce484222325	20	20	9853b50481385aeb
 compiler/vyrn-cli/tests/check/a_proof_of_an_array_built_out_of_order_fails.vyrn	0	cbf29ce484222325	20	19	0caf0920d67660d0
+compiler/vyrn-cli/tests/check/a_proof_past_a_row_of_any_value_is_refused.vyrn	0	cbf29ce484222325	20	19	3adfd817f4614ecd
 compiler/vyrn-cli/tests/check/a_proof_reads_the_array_a_function_builds.vyrn	0	cbf29ce484222325	20	19	b7170094cf421551
 compiler/vyrn-cli/tests/check/a_proof_that_needs_an_unheld_value_is_refused.vyrn	0	cbf29ce484222325	20	19	664804c1109ab839
 compiler/vyrn-cli/tests/check/a_protocol_and_a_type_two_modules_implement.vyrn	0	cbf29ce484222325	20	17	5bfe7a7696835e72
@@ -336,6 +337,7 @@ compiler/vyrn-cli/tests/check/a_result_equal_to_its_argument_keeps_its_facts.vyr
 compiler/vyrn-cli/tests/check/a_result_fact_the_body_does_not_establish_is_refused.vyrn	0	cbf29ce484222325	20	19	c7e5a13e0005cac0
 compiler/vyrn-cli/tests/check/a_return_proves_the_prefix_a_push_states.vyrn	0	cbf29ce484222325	20	17	6a6e7ba85ee3a2f0
 compiler/vyrn-cli/tests/check/a_rigid_parameter_still_answers_for_the_fields.vyrn	0	cbf29ce484222325	20	19	fbb8bad93c02a299
+compiler/vyrn-cli/tests/check/a_row_the_model_holds_nothing_of_leaves_any_value.vyrn	0	cbf29ce484222325	20	17	197ead44c07fc4e9
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_an_impl.vyrn	0	cbf29ce484222325	20	19	2858ad8b070d8f84
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn	0	cbf29ce484222325	20	19	70367b5b544db843
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_kernel.vyrn	0	cbf29ce484222325	20	20	21124e3ac28454fe

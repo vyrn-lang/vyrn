@@ -2611,6 +2611,7 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         },
         (None, None) if x == r => "value".to_string(),
         (None, None) if x == r + 1 => "k".to_string(),
+        (None, None) if x == slots.test() => "any value".to_string(),
         (None, None) if x < r => slots.clause_name(x).map_or(format!("y{x}"), str::to_string),
         (None, None) => format!("y{}", x - r - 1),
     };

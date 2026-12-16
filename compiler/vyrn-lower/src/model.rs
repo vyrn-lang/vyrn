@@ -833,6 +833,11 @@ impl Slots {
 
     /// How a refusal spells slot `x`, where an implication of the result
     /// clause takes it.
+    /// The slot a switch's test and any value a row leaves pass through.
+    pub fn test(&self) -> usize {
+        self.test
+    }
+
     pub fn clause_name(&self, x: usize) -> Option<&str> {
         let k = x.checked_sub(self.clause)?;
         self.clause_names.get(k).map(String::as_str)
@@ -1304,6 +1309,16 @@ fn pure(rhs: &Rhs) -> bool {
 /// The oracle an inner element of an array of arrays reads: `Vyrn.wp`
 /// reads no call's value, so each read is any value of its window.
 const OPAQUE: usize = 1 << 20;
+
+/// Any value of window `w`, from `lo` below `hi`: the oracle's, which
+/// `Vyrn.wp` reads as every value there; every word without a window.
+fn any(w: Option<(i128, i128)>) -> Ex {
+    let call = Ex::Call(OPAQUE, Vec::new(), Vec::new());
+    match w {
+        Some((lo, hi)) => Ex::Fit(lo, (hi - lo) as u128, Box::new(call)),
+        None => call,
+    }
+}
 
 /// The most bytes of a string literal the model pushes one by one.
 const LITERAL: usize = 64;
@@ -1927,6 +1942,16 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     for (s, _) in rows(&body.stmts) {
         if let St::Let(n, _) = s {
             lets[n.index()] += 1;
+        }
+    }
+    // A switch arm's binder no row binds is bound once, by its arm.
+    for (s, _) in rows(&body.stmts) {
+        if let St::Switch { arms, .. } = s {
+            for b in arms.iter().flat_map(|a| &a.binds) {
+                if lets[b.index()] == 0 {
+                    lets[b.index()] = 1;
+                }
+            }
         }
     }
     let once: Vec<bool> = lets.iter().map(|k| *k == 1).collect();
@@ -2737,8 +2762,9 @@ impl Arrays<'_> {
     /// its variants ([`Slots::facts`]). A tag's branch sets the binders of
     /// the first arm that takes it from the variant's payloads and runs it.
     fn switch(&mut self, on: Name, arms: &[vyrn_frontend::core::Arm]) -> Result<Stmt, Unfit> {
-        let (tag, variants) =
-            (self.slots.sum(on.index())).ok_or("a switch on a name other than a sum")?;
+        let Some((tag, variants)) = self.slots.sum(on.index()) else {
+            return self.any_arm(on, arms);
+        };
         let variants = variants.to_vec();
         let start = self.known.clone();
         let mut branches = Vec::with_capacity(variants.len());
@@ -2774,6 +2800,41 @@ impl Arrays<'_> {
             let below = Ex::Op("Vyrn.Ex.lt", vec![Ex::Var(tag), Ex::Lit(v as i128 + 1)]);
             out = vec![Stmt::Set(test, below), Stmt::Ite(Ex::Var(test), body, out)];
         }
+        Ok(Stmt::Block(out))
+    }
+
+    /// `then` of any value of window `w`, which the test slot holds first:
+    /// `Vyrn.wp` reads an oracle's value only where a set stores it.
+    fn through_test(&self, w: Option<(i128, i128)>, then: impl Fn(Ex) -> Stmt) -> Stmt {
+        let test = self.slots.test;
+        Stmt::Block(vec![Stmt::Set(test, any(w)), then(Ex::Var(test))])
+    }
+
+    /// A switch on a value no slot holds: any one of `arms`, with its
+    /// binders each any value of its type. A choice the oracle's Boolean
+    /// makes picks the arm, so every arm's runs are the model's.
+    fn any_arm(&mut self, on: Name, arms: &[vyrn_frontend::core::Arm]) -> Result<Stmt, Unfit> {
+        let start = self.known.clone();
+        let mut branches = Vec::with_capacity(arms.len());
+        for arm in arms {
+            self.known = start.clone();
+            let mut body = Vec::new();
+            for b in &arm.binds {
+                body.push(
+                    (self.havoc(*b, true)).ok_or("a binder of a switch the model cannot set")?,
+                );
+            }
+            body.iter().for_each(|s| self.track(s));
+            let skip = arm.reads(&Val::Name(on)).len();
+            body.extend(self.rows(&arm.body[skip..])?);
+            branches.push(body);
+        }
+        let mut out = branches.pop().ok_or("a switch of no arm")?;
+        for body in branches.into_iter().rev() {
+            out =
+                vec![self.through_test(Some((0, 2)), |c| Stmt::Ite(c, body.clone(), out.clone()))];
+        }
+        self.known.clear();
         Ok(Stmt::Block(out))
     }
 
@@ -2914,37 +2975,84 @@ impl Arrays<'_> {
             St::Check(c) if matches!(c.rule, Raises::Row(_) | Raises::Where) => {
                 Some(Stmt::Block(Vec::new()))
             }
-            St::Store { place, .. } => match place {
-                Place::Name(n) if self.slots.list(n.index()) => self
-                    .view(*n)
-                    .is_some()
-                    .then(|| self.havoc(*n, false))
-                    .flatten(),
-                Place::Name(n) => self.havoc(*n, false),
-                Place::Field(p, f) => {
-                    let (r, prefix) = path(p)?;
-                    let name = format!("{prefix}{f}");
-                    let ty = &(self
-                        .slots
-                        .fields(r.index())
-                        .find(|(_, g)| g.name == name)?
-                        .1)
-                        .ty;
-                    (bounds(ty).is_none() && inner_elem(ty).is_none())
-                        .then(|| Stmt::Block(Vec::new()))
+            St::Store { place, .. } => self.store_any(place),
+            // A take leaves its place any value too.
+            St::Let(n, Rhs::Take(p)) => {
+                let place = self.store_any(p)?;
+                Some(Stmt::Block(vec![place, self.havoc(*n, true)?]))
+            }
+            // A call writes any value into each place it modifies.
+            St::Let(n, Rhs::Call { args, .. }) => {
+                let mut out = self.modified_any(args)?;
+                out.push(self.havoc(*n, true)?);
+                Some(Stmt::Block(out))
+            }
+            St::Do {
+                rhs: Rhs::Call { args, .. },
+                ..
+            } => Some(Stmt::Block(self.modified_any(args)?)),
+            _ => None,
+        }
+    }
+
+    /// Each place of `args` a call modifies set to any value.
+    fn modified_any(
+        &mut self,
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+    ) -> Option<Vec<Stmt>> {
+        let modified = args
+            .iter()
+            .filter(|(_, c)| *c == vyrn_frontend::ast::Capability::Modify);
+        let places: Vec<Place> = modified
+            .map(|(a, _)| match a {
+                Arg::Val(Val::Name(n)) => Some(Place::Name(*n)),
+                Arg::Place(p) => Some(p.clone()),
+                Arg::Val(Val::Lit(_)) => None,
+            })
+            .collect::<Option<_>>()?;
+        places.iter().map(|p| self.store_any(p)).collect()
+    }
+
+    /// Place `place` set to any value of its type: a name's slots each so
+    /// ([`Arrays::havoc`]), a field's, and an element of an array no slot
+    /// reads, whose length stays. `None` where the model cannot say so.
+    fn store_any(&mut self, place: &Place) -> Option<Stmt> {
+        match place {
+            Place::Name(n) if self.slots.list(n.index()) => self
+                .view(*n)
+                .is_some()
+                .then(|| self.havoc(*n, false))
+                .flatten(),
+            Place::Name(n) => self.havoc(*n, false),
+            Place::Field(p, f) => {
+                let (r, prefix) = path(p)?;
+                let name = format!("{prefix}{f}");
+                let inner = format!("{name}.");
+                let parts: Vec<(usize, Type)> = (self.slots.fields(r.index()))
+                    .filter(|(_, g)| g.name == name || g.name.starts_with(&inner))
+                    .map(|(x, g)| (x, g.ty.clone()))
+                    .collect();
+                if parts.is_empty() {
+                    return None;
                 }
-                // An element of an array no slot reads: its length stays.
-                Place::Elem(q, _) => {
-                    let Place::Name(a) = &**q else { return None };
-                    let elem = match self.view(*a) {
-                        Some(t) => t.clone(),
-                        None => self.body.names[a.index()].ty.array_of()?.clone(),
+                let sets = parts.into_iter().filter_map(|(x, ty)| {
+                    let w = match inner_elem(&ty) {
+                        Some(_) => Some((0, MAX + 1)),
+                        None => bounds(&ty),
                     };
-                    (bounds(&elem).is_none() || self.view(*a).is_some())
-                        .then(|| Stmt::Block(Vec::new()))
-                }
-                _ => None,
-            },
+                    w.map(|w| Stmt::Set(x, any(Some(w))))
+                });
+                Some(Stmt::Block(sets.collect()))
+            }
+            Place::Elem(q, _) => {
+                let Place::Name(a) = &**q else { return None };
+                let elem = match self.view(*a) {
+                    Some(t) => t.clone(),
+                    None => self.body.names[a.index()].ty.array_of()?.clone(),
+                };
+                (bounds(&elem).is_none() || self.view(*a).is_some())
+                    .then(|| Stmt::Block(Vec::new()))
+            }
             _ => None,
         }
     }
@@ -2954,13 +3062,6 @@ impl Arrays<'_> {
     /// `fresh` says this row binds it first, to a name that holds any
     /// length and elements no slot holds ([`Arrays::views`]).
     fn havoc(&mut self, n: Name, fresh: bool) -> Option<Stmt> {
-        let any = |w: Option<(i128, i128)>| {
-            let call = Ex::Call(OPAQUE, Vec::new(), Vec::new());
-            match w {
-                Some((lo, hi)) => Ex::Fit(lo, (hi - lo) as u128, Box::new(call)),
-                None => call,
-            }
-        };
         let length = Some((0, MAX + 1));
         let x = n.index();
         Some(match self.slots.kind(x) {
@@ -3333,12 +3434,23 @@ impl Arrays<'_> {
                 }
                 let w = self.slots.elem_window(m.index());
                 let v = match v {
-                    Arg::Val(v) => val(v, self.slots, w)?,
-                    Arg::Place(Place::Name(x)) => Ex::Var(x.index()),
-                    Arg::Place(_) => return Err("a push of a part"),
+                    Arg::Val(v) => val(v, self.slots, w),
+                    Arg::Place(Place::Name(x)) => Ok(Ex::Var(x.index())),
+                    Arg::Place(_) => Err("a push of a part"),
                 };
-                self.root[n.index()] = self.root[m.index()];
-                Stmt::Push(self.root[m.index()], v)
+                let a = self.root[m.index()];
+                self.root[n.index()] = a;
+                match v {
+                    Ok(v) => Stmt::Push(a, v),
+                    // A value the model does not read is any element.
+                    Err(_) => {
+                        let elem = match self.slots.kind(m.index()) {
+                            Kind::Array { elem } => bounds(elem),
+                            _ => None,
+                        };
+                        self.through_test(elem, |e| Stmt::Push(a, e))
+                    }
+                }
             }
             // An empty array no loop encloses is the array's first value: its
             // slot is read nowhere before, so the runs of the model that
@@ -3622,10 +3734,21 @@ impl Arrays<'_> {
                 value: Some(v),
                 is_try: false,
                 ..
-            } => Stmt::Ret(match v {
-                Val::Name(_) => self.val(v)?,
-                v => val(v, self.slots, self.slots.result_window(v)?)?,
-            }),
+            } => {
+                let w = self.slots.result_window(v)?;
+                let e = match v {
+                    Val::Name(_) => self.val(v),
+                    v => val(v, self.slots, w),
+                };
+                match e {
+                    Ok(e) => Stmt::Ret(e),
+                    // A value the model does not read is any result.
+                    Err(_) => {
+                        let w = w.map(|(lo, m)| (lo, lo + m as i128));
+                        self.through_test(w, Stmt::Ret)
+                    }
+                }
+            }
             St::Switch {
                 on: Val::Name(on),
                 arms,
@@ -3814,6 +3937,7 @@ fn val(v: &Val, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
         Val::Name(n) => Ok(Ex::Var(n.index())),
         Val::Lit(Lit::Int(i)) => Ok(Ex::Lit(lit_in(*i, w))),
         Val::Lit(Lit::Bool(b)) => Ok(Ex::Lit(i128::from(*b))),
+        Val::Lit(Lit::Byte(b)) => Ok(Ex::Lit(i128::from(*b))),
         Val::Lit(_) => Err("a literal other than an integer or a Boolean"),
     }
 }
