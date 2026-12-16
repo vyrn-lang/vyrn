@@ -9632,6 +9632,15 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
 /// refused. The judgment memo serves only the kernel's refusals, so a refused
 /// body is built and judged again next time. `as_written` is false for an
 /// instance of a generic function, whose types are the instance's.
+/// `top`'s name as its module writes it: a generic declaration's body is
+/// named with its type parameters, which follow the written name.
+fn spoken_fn(top: &Body) -> String {
+    match top.name.find('<') {
+        Some(i) => format!("{}{}", top.spelled(&top.name[..i]), &top.name[i..]),
+        None => top.spelled(&top.name).to_string(),
+    }
+}
+
 /// The keys of the modules outside the root's: each a module imports by a
 /// `std/` path, and each type's home, which no import names.
 fn std_keys(program: &Program) -> HashSet<&str> {
@@ -9705,7 +9714,7 @@ fn typed(
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
-        let name = top.spelled(&top.name);
+        let name = spoken_fn(top);
         let call = format!("{name}({})", r.args.join(", "));
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
@@ -9809,7 +9818,7 @@ fn typed(
                 let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
                     Some(r) => falsified(r),
                     None => {
-                        let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);
+                        let rule = rule!(ProofUnproved, name = spoken_fn(top), why);
                         Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone())
                     }
                 };
