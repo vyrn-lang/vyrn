@@ -9632,6 +9632,16 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
 /// refused. The judgment memo serves only the kernel's refusals, so a refused
 /// body is built and judged again next time. `as_written` is false for an
 /// instance of a generic function, whose types are the instance's.
+/// The keys of the modules outside the root's: each a module imports by a
+/// `std/` path, and each type's home, which no import names.
+fn std_keys(program: &Program) -> HashSet<&str> {
+    (program.spellings.paths.iter())
+        .filter(|(_, p)| p.starts_with("std/"))
+        .map(|((_, to), _)| to.as_str())
+        .chain(program.homes.values().map(String::as_str))
+        .collect()
+}
+
 fn typed(
     program: &Program,
     own: &Ownership,
@@ -9685,7 +9695,13 @@ fn typed(
     // A generic function's body as written has no row of its own: its
     // declaration names the function.
     let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
-    let cased = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded));
+    // A std module's proofs run where the module is checked itself, as its
+    // stored rows are written by its own load; an importer reads them as
+    // proved, as it reads those rows.
+    let std = file
+        .as_deref()
+        .is_some_and(|k| std_keys(program).contains(k));
+    let cased = written.filter(|f| as_written && !std && (!f.proof.is_empty() || top.bounded));
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
@@ -10173,11 +10189,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .collect();
             // Per frame, whether its module is outside the root's: one a module
             // imports by a `std/` path, or a type's home no import names.
-            let std: HashSet<&str> = (program.spellings.paths.iter())
-                .filter(|(_, p)| p.starts_with("std/"))
-                .map(|((_, to), _)| to.as_str())
-                .chain(program.homes.values().map(String::as_str))
-                .collect();
+            let std = std_keys(program);
             let lazy = |m: &Option<vyrn_frontend::ast::Name>| {
                 m.as_deref().is_some_and(|k| std.contains(k))
             };
