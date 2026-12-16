@@ -368,6 +368,18 @@ struct Called {
 }
 
 /// The implications of law `l` at a call's type arguments `solved`.
+/// `st` with each type argument of its call at `solved`.
+fn at_solved(st: &Stated, solved: &[(String, Bound)]) -> Stated {
+    let sub: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let mut st = st.clone();
+    if let Head::Call(_, ts) = &mut st.atom.head {
+        for t in ts.iter_mut() {
+            *t = substitute_bound(t, &sub);
+        }
+    }
+    st
+}
+
 pub fn law_implied(l: &vyrn_frontend::core::Law, solved: &[(String, Bound)]) -> Vec<Implied> {
     let sub: HashMap<String, Bound> = solved.iter().cloned().collect();
     let at = |st: &Stated| -> Stated {
@@ -582,6 +594,9 @@ impl Slots {
                         .flat_map(|i| i.when.into_iter().chain(i.then))
                         .collect(),
                 );
+            }
+            if let Some((_, need)) = body.requires.iter().find(|(h, _)| h == g) {
+                instances.push(need.iter().map(|st| at_solved(st, solved)).collect());
             }
         }
         let names = |ss: &[Stated]| -> Vec<String> {
@@ -2239,6 +2254,24 @@ impl Arrays<'_> {
                 slot.push(m.index());
             }
         }
+        // Each atom the callee requires of its parameters holds at the call.
+        let mut checks = Vec::new();
+        if let Some((_, need)) = self.body.requires.iter().find(|(h, _)| *h == g) {
+            let by = |k: usize| match args.get(k)? {
+                (Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)), _) => {
+                    Some(Val::Name(Name(self.root[n.index()] as u32)))
+                }
+                (Arg::Val(v), _) => Some(v.clone()),
+                _ => None,
+            };
+            let mut next = self.slots.law;
+            for st in need {
+                let o = at_solved(st, solved).atom.with(&by).ok_or("a requirement over a part")?;
+                let fns = &self.body.implied_fns;
+                let h = clause_atom(&o, self.slots, fns, self.ghosts, &mut next, &mut checks)?;
+                checks.push(Stmt::Check(h.polys, Raises::Clause));
+            }
+        }
         let e = Ex::Call(k, arrays, words);
         let e = match self.slots.bounds.get(n).copied().flatten() {
             Some((lo, hi)) => Ex::Fit(lo, (hi - lo) as u128, Box::new(e)),
@@ -2253,10 +2286,8 @@ impl Arrays<'_> {
             .map(|q| quant(q, self.slots, &at, &c.solved))
             .collect::<Option<Vec<_>>>()
             .ok_or("a call whose clause is outside the fragment")?;
-        Ok(Stmt::Block(vec![
-            Stmt::Set(n, e),
-            Stmt::Assume(Vec::new(), quants),
-        ]))
+        checks.extend([Stmt::Set(n, e), Stmt::Assume(Vec::new(), quants)]);
+        Ok(Stmt::Block(checks))
     }
 
     fn whole(&self, n: Name) -> bool {
