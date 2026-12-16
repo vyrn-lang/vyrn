@@ -152,6 +152,39 @@ fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     (!fields.is_empty() && fields.iter().all(|f| bounds(&f.ty).is_some())).then_some(fields)
 }
 
+/// The fields of the record `ty` names, where it names one of no type
+/// parameter.
+fn record_fields(ty: &Type, types: &Types) -> Option<Vec<Field>> {
+    match ty {
+        Type::Record(fs) => Some(fs.clone()),
+        Type::Named(n) => match &types.get(n.as_str())?.base {
+            Type::Record(fs) if types[n.as_str()].type_params.is_empty() => Some(fs.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `fields` as words, each under `prefix`: a field of a record is its own
+/// fields, each spelled after its name and a dot. A field of a string or
+/// an array of words holds its length.
+fn flat(fields: &[Field], types: &Types, prefix: &str, out: &mut Vec<Field>) -> Result<(), Unfit> {
+    for f in fields {
+        let name = format!("{prefix}{}", f.name);
+        match record_fields(&f.ty, types) {
+            _ if bounds(&f.ty).is_some() || inner_elem(&f.ty).is_some() => out.push(Field {
+                name,
+                ty: f.ty.clone(),
+            }),
+            Some(fs) if out.len() + fs.len() < WIDE => flat(&fs, types, &format!("{name}."), out)?,
+            _ => return Err(
+                "a record with a field other than a word, a record, a string or an array of words",
+            ),
+        }
+    }
+    Ok(())
+}
+
 /// The type of the elements of `ty`, a string or an array of words.
 fn inner_elem(ty: &Type) -> Option<Type> {
     match ty {
@@ -255,13 +288,9 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
         t => t.clone(),
     };
     match base {
-        Type::Record(fields) => {
-            // A field of a string or an array of words holds its length.
-            if !(fields.iter()).all(|f| bounds(&f.ty).is_some() || inner_elem(&f.ty).is_some()) {
-                return Err(
-                    "a record with a field other than a word, a string or an array of words",
-                );
-            }
+        Type::Record(fs) => {
+            let mut fields = Vec::with_capacity(fs.len());
+            flat(&fs, types, "", &mut fields)?;
             let first = *next;
             *next += fields.len();
             Ok(Kind::Record { first, fields })
@@ -944,6 +973,11 @@ impl Slots {
         t
     }
 
+    /// Whether name `x` is a record.
+    fn record(&self, x: usize) -> bool {
+        matches!(self.kind(x), Kind::Record { .. })
+    }
+
     /// Whether name `x` is an array of records.
     fn records(&self, x: usize) -> bool {
         matches!(self.kind(x), Kind::Records { .. })
@@ -1153,6 +1187,19 @@ fn pushes(callee: &str) -> bool {
 /// Whether builtin `callee` drops the last element of its first argument.
 fn pops(callee: &str) -> bool {
     prelude::flows(callee).contains(&Flow::Truncate { arr: 0 })
+}
+
+/// The record name a field place starts from, and the fields on the way
+/// to the last, each with its dot: `r.a.b` is `r` and `a.`.
+fn path(p: &Place) -> Option<(Name, String)> {
+    match p {
+        Place::Name(n) => Some((*n, String::new())),
+        Place::Field(q, f) => {
+            let (n, prefix) = path(q)?;
+            Some((n, format!("{prefix}{f}.")))
+        }
+        _ => None,
+    }
 }
 
 /// The type of a string's elements.
@@ -2537,12 +2584,22 @@ impl Arrays<'_> {
 
     /// The slot of field `f` of the record `p` names.
     fn field(&self, p: &Place, f: &str) -> Result<usize, Unfit> {
-        match p {
-            Place::Name(n) => {
-                (self.slots.field(n.index(), f)).ok_or("a field of a name other than a record")
-            }
-            _ => Err("a field of a place other than a name"),
-        }
+        let (n, prefix) = path(p).ok_or("a field of a place other than a name's")?;
+        (self.slots.field(n.index(), &format!("{prefix}{f}")))
+            .ok_or("a field of a name other than a record")
+    }
+
+    /// Each field of record name `r` with the slot of the same field of the
+    /// record at `p`'s field `f`, a record in a record.
+    fn sub_fields(&self, p: &Place, f: &str, r: Name) -> Result<Vec<(usize, usize)>, Unfit> {
+        let (n, prefix) = path(p).ok_or("a field of a place other than a name's")?;
+        let at = format!("{prefix}{f}.");
+        (self.slots.fields(r.index()))
+            .map(|(x, g)| {
+                let y = self.slots.field(n.index(), &format!("{at}{}", g.name));
+                Ok((x, y.ok_or("a record of a type other than its field's")?))
+            })
+            .collect()
     }
 
     /// Each part of `to`, a record or a sum, set from the same part of `m`.
@@ -2652,8 +2709,9 @@ impl Arrays<'_> {
     /// The slot of field `f` of the record `p` names, a string or an array
     /// of words, which holds its length, and the type of its elements.
     fn field_list(&self, p: &Place, f: &str) -> Option<(usize, &Type)> {
-        let Place::Name(r) = p else { return None };
-        let (x, g) = self.slots.fields(r.index()).find(|(_, g)| g.name == f)?;
+        let (r, prefix) = path(p)?;
+        let name = format!("{prefix}{f}");
+        let (x, g) = self.slots.fields(r.index()).find(|(_, g)| g.name == name)?;
         (bounds(&g.ty).is_none()).then_some(())?;
         Some((x, self.slots.list_elem(&g.ty)?))
     }
@@ -2883,6 +2941,19 @@ impl Arrays<'_> {
             St::Let(n, Rhs::Make(Ctor::Record(_, fs), vs)) if self.whole(*n) => {
                 let mut sets = Vec::with_capacity(fs.len());
                 for (x, f) in self.slots.fields(n.index()) {
+                    // A field of a record in the record takes the same field
+                    // of the record the literal names.
+                    if let Some((head, rest)) = f.name.split_once('.') {
+                        let at = (fs.iter().position(|g| *g == head))
+                            .ok_or("a record literal that fills no field")?;
+                        let Val::Name(m) = &vs[at] else {
+                            return Err("a record in a record other than a name's");
+                        };
+                        let y = (self.slots.field(m.index(), rest))
+                            .ok_or("a record of a type other than its field's")?;
+                        sets.push(Stmt::Set(x, Ex::Var(y)));
+                        continue;
+                    }
                     let at = (fs.iter().position(|g| *g == f.name))
                         .ok_or("a record literal that fills no field")?;
                     let v = match (&vs[at], bounds(&f.ty)) {
@@ -2935,6 +3006,11 @@ impl Arrays<'_> {
                     Stmt::Set(test, nonempty),
                     Stmt::Ite(Ex::Var(test), full, empty),
                 ])
+            }
+            // A record in a record, read whole.
+            St::Let(n, Rhs::Read(Place::Field(p, f))) if self.slots.record(n.index()) => {
+                let sets = self.sub_fields(p, f, *n)?.into_iter();
+                Stmt::Block(sets.map(|(x, y)| Stmt::Set(x, Ex::Var(y))).collect())
             }
             St::Let(n, Rhs::Read(Place::Elem(p, i))) if self.whole(*n) => {
                 let i = self.index(self.val(i)?);
@@ -3092,6 +3168,17 @@ impl Arrays<'_> {
                 let lists = self.slots.lists(self.of(p)?);
                 let w = (lists.iter()).find_map(|(m, g)| window(&g.filter(|_| *m == l)?.ty));
                 Stmt::Store(l, self.val(i)?, val(value, self.slots, w)?)
+            }
+            St::Store {
+                place: Place::Field(p, f),
+                value,
+                ..
+            } if matches!(value, Val::Name(m) if self.slots.record(m.index())) => {
+                let Val::Name(m) = value else {
+                    return Err("matched above");
+                };
+                let sets = self.sub_fields(p, f, *m)?.into_iter();
+                Stmt::Block(sets.map(|(y, x)| Stmt::Set(x, Ex::Var(y))).collect())
             }
             St::Store {
                 place: Place::Field(p, f),

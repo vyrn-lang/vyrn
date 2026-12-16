@@ -294,6 +294,8 @@ compiler/vyrn-cli/tests/check/a_rebuilt_receiver_keeps_its_alias.vyrn	0	cbf29ce4
 compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn	0	cbf29ce484222325	20	20	5cf6880cdae0bcb6
 compiler/vyrn-cli/tests/check/a_record_field_of_a_string_or_an_array_proves_its_reads.vyrn	0	cbf29ce484222325	20	19	decf77fcf6a757c2
 compiler/vyrn-cli/tests/check/a_record_field_of_a_string_read_past_its_bytes_is_refused.vyrn	0	cbf29ce484222325	20	19	e72a4d7f56867489
+compiler/vyrn-cli/tests/check/a_record_in_a_record_proves_what_its_fields_allow.vyrn	0	cbf29ce484222325	20	17	d4473a69e54be43c
+compiler/vyrn-cli/tests/check/a_record_in_a_record_read_past_its_text_is_refused.vyrn	0	cbf29ce484222325	20	17	dda0d499c9c6b33a
 compiler/vyrn-cli/tests/check/a_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	19	dddd28a40e28f789
 compiler/vyrn-cli/tests/check/a_record_of_the_same_shape_is_no_field_value_type.vyrn	0	cbf29ce484222325	20	19	d097151f4992f83e
 compiler/vyrn-cli/tests/check/a_record_parameter_holds_its_field_value_type.vyrn	0	cbf29ce484222325	20	18	f21d2ea0b7363004
