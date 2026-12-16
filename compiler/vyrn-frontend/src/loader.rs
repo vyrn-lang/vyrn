@@ -2736,10 +2736,10 @@ impl Bodies {
         let bytes = text.as_bytes();
         let mut found = Vec::new();
         for f in &program.functions {
-            // A proved function keeps its body and its proof in the
-            // interface: a law is read by its shape and checked by its
-            // proof, though no call reaches it.
-            if !f.proof.is_empty() {
+            // A law keeps its body and its proof in the interface: it is read
+            // by its shape and checked by its proof, though no call reaches
+            // it. A longer proved body is cut as any other.
+            if !f.proof.is_empty() && f.body.written().is_some_and(|b| b.stmts.len() <= 1) {
                 continue;
             }
             let (Some((open, close)), Some(start)) = (s.braces(f), s.start(f)) else {
@@ -3421,7 +3421,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface14";
+const INTERFACE_TAG: &str = "interface15";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips

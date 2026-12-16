@@ -462,6 +462,14 @@ impl<'a> Facts<'a> {
         if !self.needs(b) {
             return;
         }
+        // A proved std function is judged where its module is the root, as
+        // its proof is ([`crate::core::std_keys`]).
+        let proved_std = decl.is_some_and(|d| !self.program.functions[d.index()].proof.is_empty())
+            && (top.file.as_deref())
+                .is_some_and(|k| crate::core::std_keys(self.program).contains(k));
+        if proved_std {
+            return;
+        }
         let subst: HashMap<String, Bound> = b.subst.clone().into_iter().collect();
         let first = out.len();
         for (k, body) in top.frames().into_iter().enumerate() {

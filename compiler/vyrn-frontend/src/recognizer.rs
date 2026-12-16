@@ -546,7 +546,9 @@ impl<'t> Recognizer<'t> {
         })
     }
 
-    /// Whether the block at the cursor is followed by `proof {`.
+    /// Whether the block at the cursor is a law's: one with no statement but
+    /// a call, which `proof {` follows. A longer proved body is skimmed as
+    /// any other, as its proof runs in its own module's load.
     fn proof_follows(&self) -> bool {
         if !matches!(self.peek(), Tok::LBrace) {
             return false;
@@ -555,6 +557,9 @@ impl<'t> Recognizer<'t> {
         let mut k = 0;
         loop {
             match self.ahead(k) {
+                Tok::Let | Tok::If | Tok::While | Tok::For | Tok::Match | Tok::Return => {
+                    return false
+                }
                 Tok::LBrace => depth += 1,
                 Tok::RBrace => {
                     depth -= 1;

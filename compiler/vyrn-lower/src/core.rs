@@ -9643,7 +9643,7 @@ fn spoken_fn(top: &Body) -> String {
 
 /// The keys of the modules outside the root's: each a module imports by a
 /// `std/` path, and each type's home, which no import names.
-fn std_keys(program: &Program) -> HashSet<&str> {
+pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
     (program.spellings.paths.iter())
         .filter(|(_, p)| p.starts_with("std/"))
         .map(|((_, to), _)| to.as_str())
@@ -9697,19 +9697,19 @@ fn typed(
     let types = own.proto.types();
     let ruled =
         |t: &Type| matches!(t, Type::Named(n) if types.get(n.as_str()).is_some_and(|d| d.proved));
-    let clause = proves(top, &ruled);
-    let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
-    // A quantifier is no run-time check, so a body that states one is
-    // proved by `vcgen` as a body with a `proof` block is.
-    // A generic function's body as written has no row of its own: its
-    // declaration names the function.
-    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
     // A std module's proofs run where the module is checked itself, as its
     // stored rows are written by its own load; an importer reads them as
     // proved, as it reads those rows.
     let std = file
         .as_deref()
         .is_some_and(|k| std_keys(program).contains(k));
+    let clause = !std && proves(top, &ruled);
+    let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
+    // A quantifier is no run-time check, so a body that states one is
+    // proved by `vcgen` as a body with a `proof` block is.
+    // A generic function's body as written has no row of its own: its
+    // declaration names the function.
+    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
     let cased = written.filter(|f| as_written && !std && (!f.proof.is_empty() || top.bounded));
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
