@@ -931,11 +931,12 @@ fn erase_site(
     open
 }
 
-/// Erases the value type `V` of the result type `Option<V>` to its base,
-/// where that is an integer type, and joins its rule, with `@some(value)` in
-/// place of `value`, to the result clause `clause`: the integer prover reads
-/// it of the integer a `Some` holds ([`crate::core::check::PAYLOAD`]), and no
-/// build checks it.
+/// Erases each value type a variant of the enum result type `ty` holds to
+/// its base, where that is an integer type, and joins its rule, with
+/// `@some(value, C, i)` in place of `value` for each variant `C` and
+/// position `i` that holds it, to the result clause `clause`: the integer
+/// prover reads it of the integer the variant holds
+/// ([`crate::core::check::PAYLOAD`]), and no build checks it.
 fn payload_site(
     ty: &mut Type,
     clause: &mut Option<Expr>,
@@ -944,47 +945,92 @@ fn payload_site(
     kinds: &Kinds,
     refused: &mut Vec<(usize, Rule)>,
 ) {
-    let option = crate::sums::option();
-    let inner = match ty {
-        Type::App(Head::Decl(name), args) if name.as_str() == option.name => match &mut args[..] {
-            [Arg::Type(inner)] => inner,
-            _ => return,
-        },
-        Type::Enum(vs) if option.is(vs) => {
-            let success = vs.iter_mut().find(|v| v.name == option.success());
-            match success.map(|v| &mut v.payload[..]) {
-                Some([inner]) => inner,
-                _ => return,
+    // Only a value type has a site: reading every enum result's variants
+    // cost each program that loads none.
+    let valued_at = |t: &Type| matches!(t, Type::App(Head::Decl(n), _) if kinds.decls.get(n.as_str()).is_some_and(valued));
+    let any = match &*ty {
+        Type::App(Head::Decl(_), args) => args
+            .iter()
+            .any(|a| matches!(a, Arg::Type(t) if valued_at(t))),
+        Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).any(valued_at),
+        _ => false,
+    };
+    if !any {
+        return;
+    }
+    // Each payload type to erase, with the variants and positions that
+    // hold it.
+    let mut sites: Vec<(&mut Type, Vec<(String, usize)>)> = Vec::new();
+    match ty {
+        Type::App(Head::Decl(name), args) => {
+            let mut at: Vec<Vec<(String, usize)>> = vec![Vec::new(); args.len()];
+            if let Some(sum) = crate::sums::named(name.as_str()) {
+                for (c, ps) in &sum.variants {
+                    for (i, k) in ps.iter().enumerate() {
+                        if let Some(at) = at.get_mut(*k) {
+                            at.push((c.to_string(), i));
+                        }
+                    }
+                }
+            } else if let Some(d) = kinds.decls.get(name.as_str()) {
+                let Type::Enum(vs) = &d.base else { return };
+                for v in vs {
+                    for (i, t) in v.payload.iter().enumerate() {
+                        let k = (d.type_params.iter()).position(
+                            |p| matches!(t, Type::Param(n) | Type::Named(n) if *n == p.name),
+                        );
+                        if let Some(at) = k.and_then(|k| at.get_mut(k)) {
+                            at.push((v.name.clone(), i));
+                        }
+                    }
+                }
+            }
+            for (a, held) in args.iter_mut().zip(at) {
+                if let (Arg::Type(t), false) = (a, held.is_empty()) {
+                    sites.push((t, held));
+                }
+            }
+        }
+        Type::Enum(vs) => {
+            for v in vs.iter_mut() {
+                let c = v.name.clone();
+                for (i, t) in v.payload.iter_mut().enumerate() {
+                    sites.push((t, vec![(c.clone(), i)]));
+                }
             }
         }
         _ => return,
-    };
-    // Only the integer prover reads a payload, so a value type over another
-    // base stays where it is, and is refused there.
-    let (mut base, mut rule, mut own) = (inner.clone(), None, Vec::new());
-    erase_site(&mut base, &mut rule, line, roots, kinds, &mut own);
-    if crate::validate::width(&base).is_none() {
-        return;
     }
-    *inner = base;
-    refused.append(&mut own);
-    let Some(mut rule) = rule else { return };
-    crate::project::walk_bare(&mut rule, &mut |e| {
-        if matches!(e, Expr::Var { name, .. } if name == "value") {
-            let value = Expr::var("value", line);
-            *e = Expr::call(crate::core::check::PAYLOAD, vec![value], line);
+    for (inner, held) in sites {
+        // Only the integer prover reads a payload, so a value type over
+        // another base stays where it is, and is refused there.
+        let (mut base, mut rule, mut own) = (inner.clone(), None, Vec::new());
+        erase_site(&mut base, &mut rule, line, roots, kinds, &mut own);
+        if crate::validate::width(&base).is_none() {
+            continue;
         }
-    });
-    *clause = Some(match clause.take() {
-        Some(c) => Expr::Binary {
-            op: BinOp::And,
-            lhs: Box::new(rule),
-            rhs: Box::new(c),
-            line,
-            id: Id::NEW,
-        },
-        None => rule,
-    });
+        *inner = base;
+        refused.append(&mut own);
+        let Some(rule) = rule else { continue };
+        for (c, i) in held {
+            let mut rule = rule.clone();
+            crate::project::walk_bare(&mut rule, &mut |e| {
+                if matches!(e, Expr::Var { name, .. } if name == "value") {
+                    *e = crate::core::check::payload_read_of(&c, i, line);
+                }
+            });
+            *clause = Some(match clause.take() {
+                Some(c) => Expr::Binary {
+                    op: BinOp::And,
+                    lhs: Box::new(rule),
+                    rhs: Box::new(c),
+                    line,
+                    id: Id::NEW,
+                },
+                None => rule,
+            });
+        }
+    }
 }
 
 /// Erases each field of the record `d` whose type is a value type over

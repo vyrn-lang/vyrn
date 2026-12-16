@@ -48,8 +48,8 @@ use vyrn_frontend::prim::Cmp;
 use crate::effects::StateUse;
 use crate::facts::{Cert, Fact, Lin, Node, Premise, Said, Sides, Src, State, Tags, Term, EXACT};
 use vyrn_frontend::core::check::{
-    record_atoms, scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand, Raises,
-    Side, Site, Verdict, Why, PAYLOAD,
+    payload_of, record_atoms, scalar_rule, widest, Atom, Check, Ensures, Guard, Invariant, Operand,
+    Raises, Side, Site, Verdict, Why,
 };
 use vyrn_frontend::core::{
     rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, Op, Place, Rhs, St,
@@ -196,9 +196,8 @@ fn walk(
 }
 
 /// What every entry and every return of a body state, over its interface:
-/// in a fact, `Name(0)` is the result, or the payload of an `Option` of an
-/// integer ([`Walk::payload`]), and `Term::Field(Name(0), i)` is integer
-/// field `i` of an `Option` of a record's payload ([`payload_fields`]);
+/// in a fact, `Name(0)` is the result, and `Term::Field(Name(0), i)` an
+/// integer a variant of an enum result holds ([`payload_fields`]);
 /// `Name(k + 1)` is parameter `k`; a
 /// [`Term::Val`] is an integer's value and a [`Term::Len`] an array's or
 /// String's length, and a [`Term::Field`] or [`Term::Col`] the same of a
@@ -2920,7 +2919,6 @@ fn templates(
             Some(match kind_of(ty, decls) {
                 _ if *ty == Type::Bool => None,
                 k if k.is_int() => Some(Term::Val(Name(0))),
-                _ if int_payload(ty, decls) => Some(Term::Val(Name(0))),
                 _ if !fields.is_empty() => Some(Term::Field(Name(0), fields[0])),
                 _ if vyrn_frontend::types::resolved(ty, decls).is_seq() => Some(Term::Len(Name(0))),
                 _ => None,
@@ -3616,10 +3614,11 @@ struct Walk<'a> {
     /// ([`extents`]): after that row the walk drops the name's conditions,
     /// which only a row naming it reads.
     ends: Vec<Option<u32>>,
-    /// The names every write binds to `None`, where the body's result clause
-    /// compares the payload of the result ([`nones`]): a return of one
-    /// holds every such comparison.
-    nones: BTreeSet<Name>,
+    /// Per name only constructor rows write, the variants they make, where
+    /// the body's result clause compares a value a variant of the result
+    /// holds ([`variants_made`]): a return of one holds every comparison over
+    /// another variant's values.
+    nones: BTreeMap<Name, BTreeSet<u64>>,
     /// The source line of the row being walked, which a fact's [`Src`] names.
     line: u32,
     /// In a traced walk ([`proofs`]): the proofs of the checks removed so far.
@@ -3727,71 +3726,132 @@ fn kind_of(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Kind {
     }
 }
 
-/// Whether `ty` is an `Option` of an integer whose values are linear terms.
-fn int_payload(ty: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
-    let ty = vyrn_frontend::types::resolved(ty, decls);
-    vyrn_frontend::types::option_payload(&ty).is_some_and(|p| kind_of(p, decls).is_int())
+/// The position of no record field in a [`slot`]: the variant's value at
+/// the position is the integer itself.
+const WHOLE: u32 = 0x3FF;
+
+/// The [`Term::Field`] index of the integer the variant with tag `t` holds at
+/// position `p`, or of integer field `f` of the record it holds there.
+fn slot(t: u64, p: usize, f: u32) -> u32 {
+    ((t as u32) << 20) | ((p as u32) << 10) | f
 }
 
-/// The integer fields, by index, of the record an `Option` of a record `ty`
-/// holds: the payload's [`Term::Field`]s. Empty for any other type.
-fn payload_fields(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Vec<u32> {
-    let ty = vyrn_frontend::types::resolved(ty, decls);
-    let fields = vyrn_frontend::types::option_payload(&ty)
-        .and_then(|p| vyrn_frontend::types::record_fields(p, decls));
+/// The tag, the position and the record field a [`slot`] names.
+fn unslot(i: u32) -> (u64, usize, u32) {
+    (u64::from(i >> 20), ((i >> 10) & 0x3FF) as usize, i & 0x3FF)
+}
+
+/// The variants of the enum `ty` resolves to.
+fn enum_variants<'t>(
+    ty: &'t Type,
+    decls: &'t HashMap<String, TypeDecl>,
+) -> Option<Cow<'t, [vyrn_frontend::ast::EnumVariant]>> {
+    match vyrn_frontend::types::resolved(ty, decls) {
+        Cow::Borrowed(Type::Enum(vs)) => Some(Cow::Borrowed(vs)),
+        Cow::Owned(Type::Enum(vs)) => Some(Cow::Owned(vs)),
+        _ => None,
+    }
+}
+
+/// The tag of the variant `c` of the enum `ty`.
+fn tag_of(ty: &Type, decls: &HashMap<String, TypeDecl>, c: &str) -> Option<u64> {
     (0..)
-        .zip(fields.iter().flat_map(|fs| fs.iter()))
-        .filter(|(_, f)| kind_of(&f.ty, decls).is_int())
-        .map(|(i, _)| i)
-        .collect()
+        .zip(enum_variants(ty, decls)?.iter())
+        .find(|(_, v)| v.name == c)
+        .map(|(t, _)| t)
 }
 
-/// The name a `Some(v)` row wraps.
-fn some_part(rhs: &Rhs) -> Option<Name> {
+/// The integers each variant of the enum `ty` holds, as [`slot`]s: each
+/// integer value at a position, and each integer field of a record value.
+/// Empty for any other type.
+fn payload_fields(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Vec<u32> {
+    let mut out = Vec::new();
+    for (t, v) in (0..).zip(enum_variants(ty, decls).iter().flat_map(|vs| vs.iter())) {
+        for (p, x) in v.payload.iter().enumerate() {
+            if kind_of(x, decls).is_int() {
+                out.push(slot(t, p, WHOLE));
+                continue;
+            }
+            let fields = vyrn_frontend::types::record_fields(x, decls);
+            for (f, field) in (0..).zip(fields.iter().flat_map(|fs| fs.iter())) {
+                if kind_of(&field.ty, decls).is_int() {
+                    out.push(slot(t, p, f));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The tag and the arguments of the variant a constructor row makes.
+fn made<'r>(
+    rhs: &'r Rhs,
+    decls: &HashMap<String, TypeDecl>,
+) -> Option<(u64, &'r [(Arg, Capability)])> {
     match rhs {
         Rhs::Call {
             callee,
             args,
             kind: Callee::Ctor,
+            ret: Some(ty),
             ..
-        } if callee == vyrn_frontend::sums::option().success() => match args.as_slice() {
-            [(Arg::Val(Val::Name(v)), _)] => Some(*v),
-            _ => None,
-        },
+        } => Some((tag_of(ty, decls, callee)?, args)),
         _ => None,
     }
 }
 
-/// The names of `ss` that every write binds to `None`, whatever the type of
-/// the payload: a bare `None` types none.
-fn nones(ss: &[St], names: usize) -> BTreeSet<Name> {
+/// The names a constructor row wraps.
+fn wrapped_names(rhs: &Rhs) -> impl Iterator<Item = Name> + Clone + '_ {
+    let args = match rhs {
+        Rhs::Call {
+            args,
+            kind: Callee::Ctor,
+            ..
+        } => &args[..],
+        _ => &[],
+    };
+    args.iter().filter_map(|(a, _)| match a {
+        Arg::Val(Val::Name(v)) => Some(*v),
+        _ => None,
+    })
+}
+
+/// Per name of `ss` that only constructor rows write, the tags of the
+/// variants they make.
+fn variants_made(
+    ss: &[St],
+    names: usize,
+    decls: &HashMap<String, TypeDecl>,
+) -> BTreeMap<Name, BTreeSet<u64>> {
     let writes = writes_count(ss, names);
-    let mut made = vec![0u32; names];
+    let mut made_by: Vec<(u32, BTreeSet<u64>)> = vec![(0, BTreeSet::new()); names];
     for (s, _) in rows(ss) {
         if let St::Let(n, rhs) = s {
-            made[n.index()] += u32::from(none_row(rhs));
+            if let Some((t, _)) = made(rhs, decls) {
+                made_by[n.index()].0 += 1;
+                made_by[n.index()].1.insert(t);
+            }
         }
     }
-    (0..names)
-        .filter(|&k| made[k] > 0 && made[k] == writes[k])
-        .map(|k| Name(k as u32))
+    (made_by.into_iter().enumerate())
+        .filter(|(k, (count, _))| *count > 0 && *count == writes[*k])
+        .map(|(k, (_, tags))| (Name(k as u32), tags))
         .collect()
 }
 
-/// Whether `rhs` makes a `None`.
-fn none_row(rhs: &Rhs) -> bool {
-    let none = vyrn_frontend::sums::option().failure();
-    matches!(rhs, Rhs::Call { callee, args, kind: Callee::Ctor, .. } if callee == none && args.is_empty())
-}
-
-/// The binder of `a` when it is the `Some` arm of a switch on an `Option` of
-/// an integer or of a record with an integer field, `on`.
-fn some_binder(body: &Body, decls: &HashMap<String, TypeDecl>, on: &Val, a: &Arm) -> Option<Name> {
+/// The tag arm `a` of a switch on `on` runs on, and its binders, where `on`
+/// is an enum whose variants hold integers.
+fn arm_binders<'a>(
+    body: &Body,
+    decls: &HashMap<String, TypeDecl>,
+    on: &Val,
+    a: &'a Arm,
+) -> Option<(u64, &'a [Name])> {
     let Val::Name(o) = on else { return None };
     let ty = &body.names[o.index()].ty;
-    match (&a.test, a.binds.as_slice()) {
-        (Test::Tag(1), [b]) if int_payload(ty, decls) || !payload_fields(ty, decls).is_empty() => {
-            Some(*b)
+    match &a.test {
+        Test::Tag(t) if !a.binds.is_empty() && !payload_fields(ty, decls).is_empty() => {
+            Some((*t, &a.binds[..]))
         }
         _ => None,
     }
@@ -3902,8 +3962,8 @@ impl<'a> Walk<'a> {
             wraps: BTreeSet::new(),
             ends: extents(stmts, body.names.len()),
             nones: match body.ensures.as_ref().is_some_and(|e| e.states_payload()) {
-                true => nones(stmts, body.names.len()),
-                false => BTreeSet::new(),
+                true => variants_made(stmts, body.names.len(), decls),
+                false => BTreeMap::new(),
             },
             line: 0,
             proofs: None,
@@ -4381,7 +4441,12 @@ impl<'a> Walk<'a> {
     fn operand(&self, o: &Operand) -> Option<Lin> {
         match (&o.of, o.part.as_deref()) {
             (v, None) => self.lin(v),
-            (Val::Name(n), Some(PAYLOAD)) if self.payload(*n) => Some(Lin::of(Term::Val(*n))),
+            (Val::Name(n), Some(p)) if payload_of(p).is_some() => {
+                let (c, i) = payload_of(p)?;
+                let t = tag_of(&self.body.names[n.index()].ty, self.decls, c)?;
+                let at = slot(t, i, WHOLE);
+                (self.payload_fields(*n).contains(&at)).then(|| Lin::of(Term::Field(*n, at)))
+            }
             (Val::Lit(Lit::Str(s)), Some(prelude::BYTE_LENGTH)) => Some(Lin::k(s.len() as i64)),
             (Val::Name(n), Some(p)) if prelude::is_length(p) => {
                 self.length(&Place::Name(*n)).map(Lin::of)
@@ -4890,11 +4955,6 @@ impl<'a> Walk<'a> {
 
     /// Whether `n` is an `Option` of an integer. Its [`Term::Val`] is the
     /// payload's value: a fact over it holds whenever `n` is `Some`, so a
-    /// `None` satisfies every one.
-    fn payload(&self, n: Name) -> bool {
-        int_payload(&self.body.names[n.index()].ty, self.decls)
-    }
-
     /// [`payload_fields`] of `n`'s type. A fact over `n`'s
     /// `Term::Field(n, i)` holds whenever `n` is `Some`, as over a
     /// [`Walk::payload`].
@@ -4902,56 +4962,71 @@ impl<'a> Walk<'a> {
         payload_fields(&self.body.names[n.index()].ty, self.decls)
     }
 
-    /// Defines the payload of `n = Some(v)` as `v`, or its integer fields as
-    /// `v`'s.
+    /// Defines each integer `n = C(v1, .., vn)` holds as the value, or the
+    /// integer field, of the argument at its position.
     fn wrapped(&self, st: &mut State, n: Name, rhs: &Rhs) {
-        let Some(v) = some_part(rhs) else { return };
-        if let Some(l) = self.lin(&Val::Name(v)).filter(|_| self.payload(n)) {
-            st.define(Term::Val(n), &l, self.src(Premise::Let(n)));
-        }
-        for i in self.payload_fields(n) {
-            st.define(
-                Term::Field(n, i),
-                &Lin::of(Term::Field(v, i)),
-                self.src(Premise::Let(n)),
-            );
-        }
-    }
-
-    /// Defines the binder of the `Some` arm `a` of a switch on `on` as the
-    /// payload, so it takes every fact the state holds of it.
-    fn unwrapped(&self, st: &mut State, on: &Val, a: &Arm) {
-        let (Some(b), Val::Name(o)) = (some_binder(self.body, self.decls, on, a), on) else {
+        let Some((t, args)) = made(rhs, self.decls) else {
             return;
         };
-        if !self.slot[b.index()].relevant {
-            return;
-        }
-        if self.payload(*o) {
-            st.define(
-                Term::Val(b),
-                &Lin::of(Term::Val(*o)),
-                self.src(Premise::Let(b)),
-            );
-        }
-        for i in self.payload_fields(*o) {
-            st.define(
-                Term::Field(b, i),
-                &Lin::of(Term::Field(*o, i)),
-                self.src(Premise::Let(b)),
-            );
+        for i in self.payload_fields(n) {
+            let (u, p, f) = unslot(i);
+            let Some((Arg::Val(v), _)) = args.get(p).filter(|_| u == t) else {
+                continue;
+            };
+            let l = match (f, v) {
+                (WHOLE, v) => self.lin(v),
+                (f, Val::Name(v)) => Some(Lin::of(Term::Field(*v, f))),
+                _ => None,
+            };
+            if let Some(l) = l {
+                st.define(Term::Field(n, i), &l, self.src(Premise::Let(n)));
+            }
         }
     }
 
-    /// Whether every write of `m` binds it to `None`: a return of it states
-    /// every payload fact.
+    /// Defines each binder of the arm `a` of a switch on `on` as the value
+    /// the variant holds at its position, so it takes every fact the state
+    /// holds of it.
+    fn unwrapped(&self, st: &mut State, on: &Val, a: &Arm) {
+        let (Some((t, binds)), Val::Name(o)) = (arm_binders(self.body, self.decls, on, a), on)
+        else {
+            return;
+        };
+        for i in self.payload_fields(*o) {
+            let (u, p, f) = unslot(i);
+            let Some(b) = binds
+                .get(p)
+                .filter(|b| u == t && self.slot[b.index()].relevant)
+            else {
+                continue;
+            };
+            let at = match f {
+                WHOLE => Term::Val(*b),
+                f => Term::Field(*b, f),
+            };
+            st.define(at, &Lin::of(Term::Field(*o, i)), self.src(Premise::Let(*b)));
+        }
+    }
+
+    /// Whether every write of `m` makes a variant that holds no integer: a
+    /// return of it states every payload fact.
     fn only_none(&self, m: Name) -> bool {
-        if !self.payload(m) && self.payload_fields(m).is_empty() {
+        let fields = self.payload_fields(m);
+        if fields.is_empty() {
             return false;
         }
-        let nones = (rows(&self.body.stmts))
-            .filter(|(s, _)| matches!(s, St::Let(n, rhs) if *n == m && none_row(rhs)))
-            .count();
+        let mut nones = 0;
+        for (s, _) in rows(&self.body.stmts) {
+            if let St::Let(n, rhs) = s {
+                if *n != m {
+                    continue;
+                }
+                match made(rhs, self.decls) {
+                    Some((t, _)) if fields.iter().all(|i| unslot(*i).0 != t) => nones += 1,
+                    _ => return false,
+                }
+            }
+        }
         nones > 0 && nones == writes_of(&self.body.stmts, m)
     }
 
@@ -5520,7 +5595,13 @@ impl<'a> Walk<'a> {
             },
             Guard::Clause { atoms, or, .. } => {
                 // A `None` holds every comparison over its payload.
-                let none = |o: &Operand| matches!((&o.of, o.part.as_deref()), (Val::Name(m), Some(PAYLOAD)) if self.nones.contains(m));
+                let none = |o: &Operand| match (&o.of, o.part.as_deref().and_then(payload_of)) {
+                    (Val::Name(m), Some((c, _))) => (self.nones.get(m)).is_some_and(|made| {
+                        let t = tag_of(&self.body.names[m.index()].ty, self.decls, c);
+                        t.is_some_and(|t| !made.contains(&t))
+                    }),
+                    _ => false,
+                };
                 let some = |a: &&Atom| !a.l.terms().chain(a.r.terms()).any(|(_, o)| none(o));
                 let mut out = match atoms.iter().all(|a| some(&a)) {
                     true => self.atom_goals(st, atoms)?,
@@ -5743,7 +5824,7 @@ impl<'a> Walk<'a> {
                     }
                 }
             }
-            Rhs::Call { .. } if some_part(rhs).is_some() => self.wrapped(st, n, rhs),
+            Rhs::Call { .. } if made(rhs, self.decls).is_some() => self.wrapped(st, n, rhs),
             Rhs::Prim(op, vs, _) => match self.prim(st, n, op, vs) {
                 Out::Def(r) => st.define(Term::Val(n), &r, self.src(Premise::Let(n))),
                 _ if self.record && matches!(op, Op::Bin(BinOp::Add | BinOp::Sub)) => {
@@ -5867,9 +5948,7 @@ impl<'a> Walk<'a> {
         let at = |t: Term| -> Option<Lin> {
             let Some(k) = t.name()?.index().checked_sub(1) else {
                 return match t {
-                    Term::Val(_) if self.kind(n).is_int() || self.payload(n) => {
-                        Some(Lin::of(Term::Val(n)))
-                    }
+                    Term::Val(_) if self.kind(n).is_int() => Some(Lin::of(Term::Val(n))),
                     Term::Field(_, i) if self.payload_fields(n).contains(&i) => {
                         Some(Lin::of(Term::Field(n, i)))
                     }
@@ -6073,9 +6152,6 @@ impl<'a> Walk<'a> {
         }
         let at = |t: Term| -> Option<Lin> {
             match (t.name()?.index().checked_sub(1), t, value?) {
-                (None, Term::Val(_), Val::Name(m)) if self.payload(*m) => {
-                    Some(Lin::of(Term::Val(*m)))
-                }
                 (None, Term::Field(_, i), Val::Name(m)) if self.payload_fields(*m).contains(&i) => {
                     Some(Lin::of(Term::Field(*m, i)))
                 }
@@ -6184,12 +6260,14 @@ impl<'a> Walk<'a> {
                     }
                 }
             }
-            (Val::Name(m), Kind::Other) if self.payload(n) && self.payload(*m) => {
-                st.define(
-                    Term::Val(n),
-                    &Lin::of(Term::Val(*m)),
-                    self.src(Premise::Let(n)),
-                );
+            (Val::Name(m), Kind::Other) if !self.payload_fields(n).is_empty() => {
+                for i in self.payload_fields(n) {
+                    st.define(
+                        Term::Field(n, i),
+                        &Lin::of(Term::Field(*m, i)),
+                        self.src(Premise::Let(n)),
+                    );
+                }
             }
             // A Bool copy carries the facts its source's truth gives, none
             // when it has none; a literal's other side is dead (`-1 >= 0`).
@@ -7413,9 +7491,19 @@ impl<'a> Walk<'a> {
             match t {
                 Term::Val(_) => name.into_owned(),
                 Term::Len(_) => format!("{name}.{}", len(ty)),
-                Term::Field(_, i) => match field(i) {
-                    Some((f, _)) => format!("{name}.{f}"),
-                    None => format!("a field of {name}"),
+                Term::Field(_, i) => match (field(i), enum_variants(ty, self.decls)) {
+                    (Some((f, _)), _) => format!("{name}.{f}"),
+                    (None, Some(vs)) => {
+                        let (t, p, f) = unslot(i);
+                        let c = vs
+                            .get(t as usize)
+                            .map_or("its variant", |v| v.name.as_str());
+                        match f {
+                            WHOLE => format!("value {p} of {c} in {name}"),
+                            f => format!("field {f} of value {p} of {c} in {name}"),
+                        }
+                    }
+                    (None, None) => format!("a field of {name}"),
                 },
                 Term::Col(_, i) => match field(i) {
                     Some((f, fty)) => format!("{name}.{f}.{}", len(&fty)),
@@ -8003,14 +8091,19 @@ fn mark(
                             let from = args.iter().filter_map(|(a, _)| root(a));
                             link(rel, n.into_iter().chain(from));
                         }
-                        link(rel, n.into_iter().chain(some_part(rhs)));
+                        link(rel, n.into_iter().chain(wrapped_names(rhs)));
                         // A solve states the integer fields of a payload a
                         // literal builds ([`templates`]).
-                        let made = match goals {
-                            Goals::Results(lets) => some_part(rhs).and_then(|v| lets[v.index()]),
-                            _ => None,
+                        let each = match goals {
+                            Goals::Results(lets) => {
+                                wrapped_names(rhs).filter_map(|v| lets[v.index()]).collect()
+                            }
+                            _ => Vec::new(),
                         };
-                        if let Some(Rhs::Make(Ctor::Record(..), vs)) = made {
+                        for made in each {
+                            let Rhs::Make(Ctor::Record(..), vs) = made else {
+                                continue;
+                            };
                             let int = |m: &Name| kind_of(&body.names[m.index()].ty, decls).is_int();
                             link(
                                 rel,
@@ -8067,8 +8160,8 @@ fn mark(
             }
             St::Switch { on, arms, .. } => {
                 for a in arms {
-                    if let Some(b) = some_binder(body, decls, on, a) {
-                        link(rel, [b].into_iter().chain(val(on)));
+                    if let Some((_, bs)) = arm_binders(body, decls, on, a) {
+                        link(rel, bs.iter().copied().chain(val(on)));
                     }
                     mark(body, decls, &a.body, rel, goals, linked, arrays)
                 }
