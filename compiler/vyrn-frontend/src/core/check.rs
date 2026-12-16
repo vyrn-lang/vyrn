@@ -790,9 +790,8 @@ fn variant_premise(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Opaque, Vec<S
         _ => return None,
     };
     let v = vs.iter().find(|v| v.name == *c)?;
-    let fresh = |(i, y): (usize, &String)| {
-        !binders[..i].contains(y) && sibling(of, y, false).is_err()
-    };
+    let fresh =
+        |(i, y): (usize, &String)| !binders[..i].contains(y) && sibling(of, y, false).is_err();
     if v.payload.len() != binders.len() || !binders.iter().enumerate().all(fresh) {
         return None;
     }

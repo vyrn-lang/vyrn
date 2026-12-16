@@ -1763,14 +1763,7 @@ impl<'a> Judge<'a> {
                                 at,
                             };
                             let solved = if of.is_empty() { solved } else { of };
-                            self.call(
-                                st,
-                                decl,
-                                args,
-                                solved,
-                                n,
-                                line,
-                            )
+                            self.call(st, decl, args, solved, n, line)
                         }
                         None => self.writes(st, args, line),
                     }
@@ -2680,11 +2673,16 @@ fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(&'r str, &'r [(Arg
 /// The variant of `vs` that arm `i` of `arms` runs on: the one its tag
 /// names, or, for a `_`, the one variant no arm before it names. `None`
 /// where the walk cannot tell.
-fn arm_variant<'v>(arms: &[vyrn_frontend::core::Arm], i: usize, vs: &'v [EnumVariant]) -> Option<&'v str> {
+fn arm_variant<'v>(
+    arms: &[vyrn_frontend::core::Arm],
+    i: usize,
+    vs: &'v [EnumVariant],
+) -> Option<&'v str> {
     let tag = match arms[i].test {
         Test::Tag(x) => x,
         Test::Else => {
-            let tried = |t: u64| (arms[..i].iter()).any(|e| matches!(e.test, Test::Tag(x) if x == t));
+            let tried =
+                |t: u64| (arms[..i].iter()).any(|e| matches!(e.test, Test::Tag(x) if x == t));
             let mut left = (0..vs.len() as u64).filter(|t| !tried(*t));
             match (left.next(), left.next()) {
                 (Some(t), None) => t,
