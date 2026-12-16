@@ -1,0 +1,21 @@
+// A string literal is its bytes: the read of the third proves, the
+// read of a fourth is refused at the goal `index`.
+fn third() -> Int64 {
+    let t = "a b"
+    let k = t[2]
+    return 0
+} proof {
+    case index => omega
+}
+
+fn fourth() -> Int64 {
+    let t = "a b"
+    let k = t[3]
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return third() + fourth()
+}

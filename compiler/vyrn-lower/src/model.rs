@@ -152,8 +152,8 @@ fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let scalar = |t: &Type| matches!(t, Type::Int | Type::Bool);
-    let outside =
-        "a name of a type other than an integer, Bool, an array of them, a record and a sum";
+    let outside = "a name of a type other than an integer, Bool, a string, a record, a sum and \
+         an array of words or of records";
     if let Type::IntN { .. } = ty {
         return Ok(Kind::Scalar);
     }
@@ -165,6 +165,14 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let opaque = |t: &Type| bounds(t).is_none() && vyrn_frontend::types::mentions_param(t);
     let base = match ty {
         t if scalar(t) || *t == Type::Unit => return Ok(Kind::Scalar),
+        // A string is its UTF-8 bytes.
+        t if t.is_string() => {
+            let elem = Type::IntN {
+                bits: 8,
+                signed: false,
+            };
+            return Ok(Kind::Array { elem });
+        }
         t if t
             .array_of()
             .is_some_and(|e| bounds(e).is_some() || opaque(e)) =>
@@ -897,7 +905,7 @@ impl Slots {
     }
 
     /// Whether name `x` is an array: of words, or of records.
-    fn list(&self, x: usize) -> bool {
+    pub fn list(&self, x: usize) -> bool {
         matches!(self.kind(x), Kind::Array { .. } | Kind::Records { .. })
     }
 
@@ -1049,6 +1057,9 @@ fn code(a: usize, j: usize, r: usize) -> Option<usize> {
 pub fn len_at(a: usize) -> Option<usize> {
     code(a, 0, 0)
 }
+
+/// The most bytes of a string literal the model pushes one by one.
+const LITERAL: usize = 64;
 
 /// `len a = len x` for each array `a` of array of records name `x` past the
 /// name's own, as pairs `0 <= p`: every array of one holds one length.
@@ -1339,7 +1350,7 @@ fn operand_poly(k: i64, o: &Operand, slots: &Slots, w: Option<(i128, u128)>) -> 
     let k = i128::from(k);
     match (&o.of, o.part.as_deref()) {
         (Val::Name(n), None) if !slots.whole(n.index()) => Some(Poly::var(n.index(), k)),
-        (Val::Name(n), Some("length")) if slots.list(n.index()) => {
+        (Val::Name(n), Some("length" | "byteLength")) if slots.list(n.index()) => {
             Some(Poly::var(len_at(n.index())?, k))
         }
         (Val::Name(n), Some(f)) => Some(Poly::var(slots.field(n.index(), f)?, k)),
@@ -1353,7 +1364,9 @@ fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
     let term = |(k, o): &(i64, Operand)| -> Option<Ex> {
         let e = match (&o.of, o.part.as_deref()) {
             (Val::Name(n), None) if !slots.whole(n.index()) => Ex::Var(n.index()),
-            (Val::Name(n), Some("length")) if slots.list(n.index()) => Ex::Len(n.index()),
+            (Val::Name(n), Some("length" | "byteLength")) if slots.list(n.index()) => {
+                Ex::Len(n.index())
+            }
             (Val::Name(n), Some(f)) => Ex::Var(slots.field(n.index(), f)?),
             (Val::Lit(Lit::Int(v)), None) => return Some(Ex::Lit(i128::from(*k) * i128::from(*v))),
             _ => return None,
@@ -2750,6 +2763,19 @@ impl Arrays<'_> {
                 self.sized.push(n.index());
                 Stmt::Assume(polys, Vec::new())
             }
+            // A string literal no loop encloses is its bytes, pushed onto
+            // an empty array.
+            St::Let(n, Rhs::Val(Val::Lit(Lit::Str(text))))
+                if self.slots.array(n.index()) && self.depth == 0 && text.len() <= LITERAL =>
+            {
+                let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
+                let empty = Stmt::Assume(vec![Poly::var(len, -1), Poly::var(len, 1)], Vec::new());
+                let bytes = text
+                    .bytes()
+                    .map(|b| Stmt::Push(n.index(), Ex::Lit(b.into())));
+                self.sized.push(n.index());
+                Stmt::Block(std::iter::once(empty).chain(bytes).collect())
+            }
             St::Let(n, _) if self.slots.list(n.index()) => {
                 return Err("an array other than a name's")
             }
@@ -2757,7 +2783,7 @@ impl Arrays<'_> {
                 let i = self.index(self.val(i)?);
                 Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(i)))
             }
-            St::Let(n, Rhs::Read(Place::Field(p, f))) if f == "length" => {
+            St::Let(n, Rhs::Read(Place::Field(p, f))) if f == "length" || f == "byteLength" => {
                 Stmt::Set(n.index(), Ex::Len(self.of(p)?))
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,

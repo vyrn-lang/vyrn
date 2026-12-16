@@ -2619,6 +2619,9 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
     };
     let length = |a: usize| match slots.list_owner(a) {
         Some((n, f)) if n != a => format!("{}.{f}.length", spoken(n)),
+        _ if body.names.get(a).is_some_and(|n| n.ty.is_string()) => {
+            format!("{}.byteLength", local(a))
+        }
         _ => format!("{}.length", local(a)),
     };
     let word = |c: usize| match model::atomic(c) {
@@ -2775,7 +2778,7 @@ fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
     // A model array is a list, which may be longer than `Int64` counts; a
     // Vyrn array is not, so every entry holds each length in `0..=MAX`.
     let lengths = (body.params.iter())
-        .filter(|p| body.names[p.index()].ty.array_of().is_some())
+        .filter(|p| slots.list(p.index()))
         .map(|p| {
             let len = Poly::var(model::len_at(p.index())?, 1);
             Some([len.clone(), len.scale(-1).shift(MAX)])
