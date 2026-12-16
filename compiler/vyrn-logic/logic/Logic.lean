@@ -4631,6 +4631,12 @@ theorem fwd {A : Type} (P : A -> Prop) (a b : A) (h : a = b) (p : P a) : P b := 
 theorem vacuous {V : Type} (P : Prop) (xs : List V) (h : xs = []) (g : Ne xs []) : P :=
   absurd h g
 
+theorem nil_cases {V : Type} (P : Prop) (xs : List V) (h1 : xs = [] -> P) (h2 : Ne xs [] -> P) :
+    P := by
+  cases xs with
+  | nil => exact h1 rfl
+  | cons a t => exact h2 (by simp)
+
 theorem get_append_left {V : Type} (d : V) (xs ys : List V) (i : Int) (h : i < xs.length) :
     get d (xs ++ ys) i = get d xs i := by
   unfold get

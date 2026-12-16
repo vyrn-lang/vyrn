@@ -125,6 +125,7 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Seq.back",
             "Vyrn.Seq.fwd",
             "Vyrn.Seq.vacuous",
+            "Vyrn.Seq.nil_cases",
             "Vyrn.Seq.get_append_left",
             "Vyrn.Seq.get_snoc",
             "Vyrn.Seq.last_snoc",
