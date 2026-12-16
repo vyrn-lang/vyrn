@@ -813,22 +813,83 @@ fn bind_payload(e: &Expr, c: &str, ys: &[String]) -> Expr {
     crate::project::walk_bare(&mut q, &mut |x| {
         if let Expr::Var { name, line, .. } = x {
             if let Some(i) = ys.iter().position(|y| y == name) {
-                *x = payload_read_of(c, i, *line);
+                *x = payload_read_of(c, i, ys.len(), *line);
             }
         }
     });
     q
 }
 
-/// `@some(value, C, i)`: the value the variant `c` of the result holds at
-/// position `i` ([`PAYLOAD`]).
-pub fn payload_read_of(c: &str, i: usize, line: usize) -> Expr {
+/// `@some(value, C, i, n)`: the value the variant `c` of the result, which
+/// holds `n` values, holds at position `i` ([`PAYLOAD`]).
+pub fn payload_read_of(c: &str, i: usize, n: usize, line: usize) -> Expr {
     let args = vec![
         Expr::var("value", line),
         Expr::var(c, line),
         Expr::int(i as i64),
+        Expr::int(n as i64),
     ];
     Expr::call(PAYLOAD, args, line)
+}
+
+/// The name a refusal spells the value at position `i` of a variant of `n`
+/// values by, as in `value == C(y1, y2) ==> ..`.
+fn payload_name(i: i64, n: i64) -> String {
+    match n {
+        1 => "y".to_string(),
+        _ => format!("y{}", i + 1),
+    }
+}
+
+/// The variant and arity a read of [`PAYLOAD`] names.
+fn payload_variant(e: &Expr) -> Option<(&str, i64)> {
+    match e {
+        Expr::Call { name, args, .. } if name == PAYLOAD => match args.as_slice() {
+            [_, Expr::Var { name: c, .. }, _, Expr::Int(n, _)] => Some((c.as_str(), *n)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The clause `e` as a program writes it: each run of conjuncts that reads
+/// the values of one variant `C` of the result as the implication `value ==
+/// C(y1, .., yn) ==> ..` that states it.
+fn spelled_clause(e: &Expr) -> String {
+    let mut parts = Vec::new();
+    split(e, &mut parts);
+    let read = |p: &Expr| {
+        let mut at: Option<(String, i64)> = None;
+        crate::ast::each_expr_in(p, &mut |x| {
+            if at.is_none() {
+                at = payload_variant(x).map(|(c, n)| (c.to_string(), n));
+            }
+            at.is_none()
+        });
+        at
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let Some((c, n)) = read(parts[i]) else {
+            out.push(spelled(parts[i]));
+            i += 1;
+            continue;
+        };
+        let mut run = vec![spelled(parts[i])];
+        i += 1;
+        while i < parts.len() && read(parts[i]).is_some_and(|r| r.0 == c && r.1 == n) {
+            run.push(spelled(parts[i]));
+            i += 1;
+        }
+        let ys: Vec<String> = (0..n).map(|k| payload_name(k, n)).collect();
+        let head = match n {
+            0 => format!("value == {c}"),
+            _ => format!("value == {c}({})", ys.join(", ")),
+        };
+        out.push(format!("{head} ==> {}", run.join(" && ")));
+    }
+    out.join(" && ")
 }
 
 /// The operand part of `@some(value, C, i)` ([`payload_of`]).
@@ -1378,9 +1439,8 @@ pub fn spelled(e: &Expr) -> String {
             format!("{}[{}]", spelled(&args[0]), spelled(&args[1]))
         }
         Expr::Call { name, args, .. } if name == PAYLOAD => match args.as_slice() {
-            [v, _, Expr::Int(0, _)] => format!("payload({})", spelled(v)),
-            [v, _, i] => format!("payload({}, {})", spelled(v), spelled(i)),
-            _ => format!("payload({})", spelled(&args[0])),
+            [_, _, Expr::Int(i, _), Expr::Int(n, _)] => payload_name(*i, *n),
+            _ => "y".to_string(),
         },
         Expr::Call { name, args, .. }
             if crate::prelude::method_surface(name) != name && !args.is_empty() =>
@@ -2030,7 +2090,7 @@ impl Ensures {
         }
         let says = crate::trap::result_clause(func).into();
         let params = f.params.len();
-        let clause = (!payload.is_empty()).then(|| spelled(e).into());
+        let clause = (!payload.is_empty()).then(|| spelled_clause(e).into());
         Ok(Some(Ensures {
             atoms,
             or,
@@ -3067,7 +3127,7 @@ fn term(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Term, crate::rules::Rule>
             Ok(Term::At(seq(xs)?, sum(i)?))
         }
         Expr::Call { name, args, .. } if name == PAYLOAD => match args.as_slice() {
-            [o, Expr::Var { .. }, Expr::Int(i, _)] if *i >= 0 => {
+            [o, Expr::Var { .. }, Expr::Int(i, _), Expr::Int(..)] if *i >= 0 => {
                 Ok(Term::Payload(named(o)?.0, *i as usize))
             }
             _ => Err(of.form()),
@@ -3275,8 +3335,10 @@ fn payload(
     args: &[Expr],
     decls: &dyn Decls,
 ) -> Result<(Operand, Option<Type>), crate::rules::Rule> {
-    let (Of::Result(_), [Expr::Var { name, .. }, Expr::Var { name: c, .. }, Expr::Int(i, _)]) =
-        (of, args)
+    let (
+        Of::Result(_),
+        [Expr::Var { name, .. }, Expr::Var { name: c, .. }, Expr::Int(i, _), Expr::Int(..)],
+    ) = (of, args)
     else {
         return Err(of.form());
     };
