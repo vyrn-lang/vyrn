@@ -271,6 +271,7 @@ compiler/vyrn-cli/tests/check/a_promise_broken_in_a_loop_is_refused_at_the_write
 compiler/vyrn-cli/tests/check/a_promise_is_kept_through_insert_sorted.vyrn	0	cbf29ce484222325	20	20	9853b50481385aeb
 compiler/vyrn-cli/tests/check/a_proof_of_an_array_built_out_of_order_fails.vyrn	0	cbf29ce484222325	20	19	0caf0920d67660d0
 compiler/vyrn-cli/tests/check/a_proof_past_a_row_of_any_value_is_refused.vyrn	0	cbf29ce484222325	20	19	3adfd817f4614ecd
+compiler/vyrn-cli/tests/check/a_proof_past_a_store_no_slot_holds_is_refused.vyrn	0	cbf29ce484222325	20	19	e27b858e829ceab2
 compiler/vyrn-cli/tests/check/a_proof_reads_the_array_a_function_builds.vyrn	0	cbf29ce484222325	20	19	b7170094cf421551
 compiler/vyrn-cli/tests/check/a_proof_that_needs_an_unheld_value_is_refused.vyrn	0	cbf29ce484222325	20	19	664804c1109ab839
 compiler/vyrn-cli/tests/check/a_protocol_and_a_type_two_modules_implement.vyrn	0	cbf29ce484222325	20	17	5bfe7a7696835e72
@@ -358,6 +359,7 @@ compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn	0	
 compiler/vyrn-cli/tests/check/a_std_name_not_imported_is_named_by_its_specifier_and_kind.vyrn	0	cbf29ce484222325	20	19	817d079b8592b7ee
 compiler/vyrn-cli/tests/check/a_store_and_a_modify_call_may_break_a_promise.vyrn	0	cbf29ce484222325	20	18	b43eec0a27af8484
 compiler/vyrn-cli/tests/check/a_store_may_break_a_modify_parameter_atom.vyrn	0	cbf29ce484222325	20	17	7ee4e5c15ebda771
+compiler/vyrn-cli/tests/check/a_store_no_slot_holds_changes_nothing_the_model_reads.vyrn	0	cbf29ce484222325	20	18	37be05f561bfbb48
 compiler/vyrn-cli/tests/check/a_stream_box_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	840f1cfa48196f79
 compiler/vyrn-cli/tests/check/a_stream_box_pulled_after_unboxing_is_refused.vyrn	0	cbf29ce484222325	20	19	9668b754d27ffceb
 compiler/vyrn-cli/tests/check/a_stream_box_pulled_by_method_sugar_is_refused.vyrn	0	cbf29ce484222325	20	15	467defaf343a096d

@@ -1277,16 +1277,21 @@ fn reassigned(body: &Body, slots: &Slots) -> Vec<bool> {
     }
     let mut out = vec![false; body.names.len()];
     for (s, _) in rows(&body.stmts) {
-        if let St::Store {
+        let St::Store {
             place: Place::Name(n),
-            value: Val::Name(m),
+            value,
             ..
         } = s
-        {
-            let local = !body.params.contains(n);
-            if local && slots.list(n.index()) && root[n.index()] != root[m.index()] {
-                out[n.index()] = true;
-            }
+        else {
+            continue;
+        };
+        let other = match value {
+            Val::Name(m) => root[n.index()] != root[m.index()],
+            Val::Lit(Lit::Str(_)) => true,
+            Val::Lit(_) => false,
+        };
+        if other && !body.params.contains(n) && slots.list(n.index()) {
+            out[n.index()] = true;
         }
     }
     out
@@ -2995,6 +3000,30 @@ impl Arrays<'_> {
         }
     }
 
+    /// Whether no slot holds anything of place `p`: module state, an opaque
+    /// name, an element of an array whose elements no slot holds (a view's,
+    /// a field's), and any part of such a place.
+    fn unheld(&self, p: &Place) -> bool {
+        match p {
+            Place::Global(_) => true,
+            Place::Name(n) => matches!(self.slots.kind(n.index()), Kind::Opaque),
+            Place::Elem(q, _) => {
+                self.unheld(q)
+                    || match &**q {
+                        Place::Name(a) if self.view(*a).is_some() => true,
+                        Place::Name(a) => match self.slots.kind(a.index()) {
+                            Kind::Array { elem } => bounds(elem).is_none(),
+                            _ => false,
+                        },
+                        // A field's array is its length alone.
+                        Place::Field(r, f) => self.field_list(r, f).is_some(),
+                        _ => false,
+                    }
+            }
+            Place::Field(q, _) | Place::Key(q, _) => self.unheld(q),
+        }
+    }
+
     /// Each place of `args` a call modifies set to any value.
     fn modified_any(
         &mut self,
@@ -3017,6 +3046,9 @@ impl Arrays<'_> {
     /// ([`Arrays::havoc`]), a field's, and an element of an array no slot
     /// reads, whose length stays. `None` where the model cannot say so.
     fn store_any(&mut self, place: &Place) -> Option<Stmt> {
+        if self.unheld(place) {
+            return Some(Stmt::Block(Vec::new()));
+        }
         match place {
             Place::Name(n) if self.slots.list(n.index()) => self
                 .view(*n)
@@ -3208,6 +3240,11 @@ impl Arrays<'_> {
                 value: Val::Name(m),
                 ..
             } if self.reassigned[n.index()] => Stmt::Set(n.index(), self.length_of(*m)?),
+            St::Store {
+                place: Place::Name(n),
+                value: Val::Lit(Lit::Str(text)),
+                ..
+            } if self.reassigned[n.index()] => Stmt::Set(n.index(), Ex::Lit(text.len() as i128)),
             // A borrow of an element of an array of arrays keeps its index.
             St::Let(n, Rhs::Read(Place::Elem(p, i)))
                 if self.slots.list(n.index()) && self.nested_of(p).is_some() =>
