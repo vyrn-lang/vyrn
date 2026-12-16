@@ -1,0 +1,19 @@
+// A copy keeps the length its element had: once `rows[0]` holds the
+// second element, the index the first allows is refused.
+fn pick(rows: modify Array<Array<Int64>>) -> Int64 {
+    if rows.length > 1 && rows[0].length > 0 {
+        let first = rows[0].copy()
+        let second = rows[1].copy()
+        rows[0] = second
+        let k = first.length - 1
+        let a = first[k]
+        return rows[0][k]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

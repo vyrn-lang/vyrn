@@ -60,6 +60,7 @@ compiler/vyrn-cli/tests/check/a_consume_parameter_of_an_element_names_its_contai
 compiler/vyrn-cli/tests/check/a_consume_result_is_spelled_arrow_t.vyrn	1	02cefb9b09b1915f	20	20	f8313e376451c2e4
 compiler/vyrn-cli/tests/check/a_contract_member_must_declare_its_type.vyrn	1	b8fc49547bec88c2	20	20	17b61e610d71424b
 compiler/vyrn-cli/tests/check/a_copy_of_a_sorted_array_is_sorted.vyrn	0	cbf29ce484222325	20	18	5de871dff4f9e63c
+compiler/vyrn-cli/tests/check/a_copy_of_an_inner_array_keeps_its_length_after_a_store.vyrn	0	cbf29ce484222325	20	20	edd600ad62e2702d
 compiler/vyrn-cli/tests/check/a_data_annotation_needs_a_reader.vyrn	0	cbf29ce484222325	20	18	19a6acf3e76668f1
 compiler/vyrn-cli/tests/check/a_declaration_refused_in_an_import_names_its_file.vyrn	0	cbf29ce484222325	20	18	df87b521f49e8ba4
 compiler/vyrn-cli/tests/check/a_declaration_refused_in_an_import_names_its_file_lib.vyrn	0	cbf29ce484222325	20	16	5fc10b3c5fbcc1d1
@@ -445,9 +446,12 @@ compiler/vyrn-cli/tests/check/an_annotation_writes_with_its_declarations_visibil
 compiler/vyrn-cli/tests/check/an_arm_binder_fact_holds_of_the_binder_alone.vyrn	0	cbf29ce484222325	20	17	e90aeb0d3f20929c
 compiler/vyrn-cli/tests/check/an_arm_binder_holds_what_its_variant_holds.vyrn	0	cbf29ce484222325	20	20	25f13b61e37d3f66
 compiler/vyrn-cli/tests/check/an_array_keeps_length.vyrn	0	cbf29ce484222325	20	18	2ffdb6a606403614
+compiler/vyrn-cli/tests/check/an_array_of_arrays_keeps_each_length_through_its_stores.vyrn	0	cbf29ce484222325	20	17	024f341f9a8ee684
 compiler/vyrn-cli/tests/check/an_array_of_records_keeps_one_length_through_push_store_and_pop.vyrn	0	cbf29ce484222325	20	14	1f7342b9d8d6178c
 compiler/vyrn-cli/tests/check/an_array_of_records_proves_what_a_loop_reads_of_its_fields.vyrn	0	cbf29ce484222325	20	20	14d3e3aaf3653dd5
 compiler/vyrn-cli/tests/check/an_array_of_records_read_past_its_length_is_refused.vyrn	0	cbf29ce484222325	20	14	37c8fada17bdcb37
+compiler/vyrn-cli/tests/check/an_array_of_strings_proves_each_read_of_an_elements_bytes.vyrn	0	cbf29ce484222325	20	19	f378569d972535b4
+compiler/vyrn-cli/tests/check/an_array_of_strings_read_past_an_elements_bytes_is_refused.vyrn	0	cbf29ce484222325	20	19	fd9850233e05fccb
 compiler/vyrn-cli/tests/check/an_array_sorted_by_another_order_cannot_be_searched.vyrn	0	cbf29ce484222325	20	18	e186a538872ee20d
 compiler/vyrn-cli/tests/check/an_associated_constant_builds_a_checked_instance.vyrn	0	cbf29ce484222325	20	19	996260532eafdee8
 compiler/vyrn-cli/tests/check/an_associated_constant_fixes_the_result.vyrn	0	cbf29ce484222325	20	18	737e34530b6ff173

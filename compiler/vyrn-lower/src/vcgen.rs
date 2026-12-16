@@ -2617,6 +2617,30 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         Some((n, f)) => format!("{}[{j}].{f}", spoken(n)),
         None => format!("{}[{j}]", local(a)),
     };
+    // An element of an array of arrays is the length of the inner array at
+    // `j`.
+    let ty = |x: usize| body.names.get(x).map(|n| &n.ty);
+    let inner = |a: usize, at: String| {
+        let part = match ty(a)
+            .and_then(|t| t.array_of())
+            .is_some_and(|t| t.is_string())
+        {
+            true => vyrn_frontend::prelude::BYTE_LENGTH,
+            false => vyrn_frontend::prelude::LENGTH,
+        };
+        format!("{}[{at}].{part}", local(a))
+    };
+    // A local; the slot of a name of an array holds the length of the
+    // element of an array of arrays it took.
+    let scalar = |x: usize| match ty(x) {
+        Some(t) if t.is_string() => format!("{}.byteLength", local(x)),
+        Some(t) if t.array_of().is_some() => format!("{}.length", local(x)),
+        _ => local(x),
+    };
+    let elem_at = |a: usize, at: String| match slots.nested(a) {
+        Some(_) => inner(a, at),
+        None => elem(a, at),
+    };
     let length = |a: usize| match slots.list_owner(a) {
         Some((n, f)) if n != a => format!("{}.{f}.length", spoken(n)),
         _ if body.names.get(a).is_some_and(|n| n.ty.is_string()) => {
@@ -2625,17 +2649,17 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         _ => format!("{}.length", local(a)),
     };
     let word = |c: usize| match model::atomic(c) {
-        model::Atomic::Local(x) => local(x),
-        model::Atomic::Read { a, r: 1, j } => elem(a, local(j)),
-        model::Atomic::Read { a, j, .. } => elem(a, j.to_string()),
+        model::Atomic::Local(x) => scalar(x),
+        model::Atomic::Read { a, r: 1, j } => elem_at(a, local(j)),
+        model::Atomic::Read { a, j, .. } => elem_at(a, j.to_string()),
     };
     let name = |c: usize| match (model::rel_parts(c), model::atomic(c)) {
         (Some((k, x, y)), _) => format!("rel{k}({}, {})", word(x), word(y)),
         (None, a) => match a {
-            model::Atomic::Local(x) => local(x),
+            model::Atomic::Local(x) => scalar(x),
             model::Atomic::Read { a, r: 0, .. } => length(a),
-            model::Atomic::Read { a, r: 1, j } => elem(a, local(j)),
-            model::Atomic::Read { a, j, .. } => elem(a, j.to_string()),
+            model::Atomic::Read { a, r: 1, j } => elem_at(a, local(j)),
+            model::Atomic::Read { a, j, .. } => elem_at(a, j.to_string()),
         },
     };
     let terms = |l: &Poly| {
