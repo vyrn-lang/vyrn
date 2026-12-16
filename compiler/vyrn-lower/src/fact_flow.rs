@@ -889,11 +889,10 @@ pub(crate) struct State {
     /// Per Bool name a call of a declared function bound, the opaque atoms
     /// its truth and its falsehood give.
     said: BTreeMap<Name, [Vec<Opaque>; 2]>,
-    /// Per name a call of a declared function bound to an enum of a variant
-    /// with a value and one without, the tag of the first and the opaque
-    /// atoms its clause states on each (`value == N ==> q`), which the arm
-    /// that binds the variant holds.
-    variants: BTreeMap<Name, (u64, [Vec<Opaque>; 2])>,
+    /// Per name a call of a declared function bound to an enum, the opaque
+    /// atoms its clause states on each variant (`value == C(y) ==> q`), by
+    /// the variant's name, which the arm that binds the variant holds.
+    variants: BTreeMap<Name, BTreeMap<String, Vec<Opaque>>>,
 }
 
 impl State {
@@ -929,7 +928,7 @@ impl State {
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
         self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
         self.variants
-            .retain(|_, (_, [none, some])| !about(none) && !about(some));
+            .retain(|_, on| on.values().all(|atoms| !about(atoms)));
     }
 
     /// States each atom of `atoms`, which hold on one variant: an atom
@@ -1464,7 +1463,7 @@ impl<'a> Judge<'a> {
                                     (Arg::Val(Val::Name(m)), Capability::Modify),
                                     (Arg::Val(k.clone()), Capability::Read),
                                 ];
-                                self.call(&mut st, d, &args, &[], (None, None), *line);
+                                self.call(&mut st, d, &args, &[], None, *line);
                                 return st;
                             }
                             st.lose(r, Write::Store, *line);
@@ -1530,7 +1529,7 @@ impl<'a> Judge<'a> {
                     }
                     Val::Lit(_) => None,
                 };
-                let variants = match on {
+                let held = match on {
                     Val::Name(t) => st.variants.get(t).cloned(),
                     Val::Lit(_) => None,
                 };
@@ -1556,9 +1555,11 @@ impl<'a> Judge<'a> {
                             Test::Else | Test::Holds(_) => None,
                         }
                     };
-                    if let Some((some, atoms)) = &variants {
-                        if let Some(p) = present(*some) {
-                            here.holds(&atoms[usize::from(p)]);
+                    if let (Some(atoms), Val::Name(t)) = (&held, on) {
+                        let vs = variants(&self.body.names[t.index()].ty, self.facts.program);
+                        let c = vs.and_then(|vs| arm_variant(arms, i, vs));
+                        if let Some(atoms) = c.and_then(|c| atoms.get(c)) {
+                            here.holds(atoms);
                         }
                     }
                     if let Some((t, xs, some, none)) = taken {
@@ -1767,7 +1768,7 @@ impl<'a> Judge<'a> {
                                 decl,
                                 args,
                                 solved,
-                                (n, some_tag(rhs, self.facts.program)),
+                                n,
                                 line,
                             )
                         }
@@ -1787,24 +1788,18 @@ impl<'a> Judge<'a> {
                 }
                 (Callee::Builtin | Callee::Reserved, name, _, _) => {
                     match self.facts.intrinsic(name) {
-                        Some(decl) => self.call(
-                            st,
-                            decl,
-                            args,
-                            solved,
-                            (n, some_tag(rhs, self.facts.program)),
-                            line,
-                        ),
+                        Some(decl) => self.call(st, decl, args, solved, n, line),
                         None => self.writes(st, args, line),
                     }
                 }
                 // `t = C(v)`: what holds of `v` holds of the value `t` holds.
                 (Callee::Ctor, _, _, Some(t)) => {
-                    let some = variant_of(rhs, self.facts.program).filter(|_| self.facts.opaque);
-                    if let Some((true, Some(Arg::Val(Val::Name(v))))) = some {
+                    let made = variant_of(rhs, self.facts.program).filter(|_| self.facts.opaque);
+                    for (k, (a, _)) in made.map_or(&[][..], |(_, held)| held).iter().enumerate() {
+                        let Arg::Val(Val::Name(v)) = a else { continue };
                         let of_v: Vec<Opaque> = (st.opaque.iter())
                             .filter(|o| o.reads(*v))
-                            .filter_map(|o| paid(o, *v, t))
+                            .filter_map(|o| paid(o, *v, t, k))
                             .collect();
                         of_v.into_iter().for_each(|o| st.state(o));
                     }
@@ -1998,16 +1993,15 @@ impl<'a> Judge<'a> {
         held
     }
 
-    /// A call to the declared callee `d`, which binds `n`, an `Option` where
-    /// `some` is its `Some` tag: its requirements of the arguments, its
-    /// writes, and its result's guarantees or summary.
+    /// A call to the declared callee `d`, which binds `n`: its requirements
+    /// of the arguments, its writes, and its result's guarantees or summary.
     fn call(
         &mut self,
         st: &mut State,
         d: Decl<'_>,
         args: &[(Arg, Capability)],
         solved: &[(String, Bound)],
-        (n, some): (Option<Name>, Option<u64>),
+        n: Option<Name>,
         line: usize,
     ) {
         let f = d.f;
@@ -2110,11 +2104,11 @@ impl<'a> Judge<'a> {
             .cloned()
             .collect();
         for i in &c.implied {
-            if let (Some(n), Some(some), Some(on)) = (n, some, self.variant(&i.when)) {
+            if let (Some(n), Some((c, _))) = (n, Implied::variant(&i.when)) {
                 let each = i.then.iter().filter_map(|s| s.atom.with(&result));
                 let atoms: Vec<Opaque> = each.map(|o| self.typed(&o, &fixed)).collect();
-                let at = st.variants.entry(n).or_insert((some, Default::default()));
-                at.1[usize::from(on)].extend(atoms);
+                let on = st.variants.entry(n).or_default();
+                on.entry(c.to_string()).or_default().extend(atoms);
                 continue;
             }
             let side = |ss: &[Stated]| -> Option<Vec<Opaque>> {
@@ -2226,12 +2220,6 @@ impl<'a> Judge<'a> {
             }
         }
         kept
-    }
-
-    /// The variant `when` names, where it is `value == C(y)` (`true`) or
-    /// `value == N` (`false`) alone.
-    fn variant(&self, when: &[Stated]) -> Option<bool> {
-        Implied::variant(when)
     }
 
     /// What a call does to its `modify` and `consume` arguments: drops their
@@ -2407,8 +2395,8 @@ impl<'a> Judge<'a> {
         // literal `Some(..)` or `None` holds one under the other variant.
         let made = r.and_then(|r| literal(body, r, self.facts.program));
         for i in self.implied {
-            if let (Some(on), Some(some)) = (self.variant(&i.when), made) {
-                if on != some {
+            if let (Some((c, _)), Some(m)) = (Implied::variant(&i.when), made) {
+                if c != m {
                     continue;
                 }
             }
@@ -2417,10 +2405,10 @@ impl<'a> Judge<'a> {
             // Under `value == C(y)` or `value == N`, the facts the variant
             // of `r` holds show `then` too.
             let mut on = None;
-            if let (Some(v), Some(r)) = (self.variant(&i.when), r) {
-                if let Some((_, atoms)) = st.variants.get(&r) {
+            if let (Some((c, _)), Some(r)) = (Implied::variant(&i.when), r) {
+                if let Some(atoms) = st.variants.get(&r).and_then(|v| v.get(c)) {
                     let mut here = st.clone();
-                    here.holds(&atoms[usize::from(v)]);
+                    here.holds(atoms);
                     on = Some(here);
                 }
             }
@@ -2632,10 +2620,10 @@ fn arg_val(a: &Arg) -> Option<Val> {
     }
 }
 
-/// Whether the one `let` of `r` in `body` makes a literal `Some(..)`
-/// (`true`) or `None` (`false`), where no row stores into `r`.
-fn literal(body: &Body, r: Name, program: &Program) -> Option<bool> {
-    variant_of(let_of(body, r)?, program).map(|(some, _)| some)
+/// The variant the one `let` of `r` in `body` makes, `C(..)` or `N`, where
+/// no row stores into `r`.
+fn literal<'b>(body: &'b Body, r: Name, program: &Program) -> Option<&'b str> {
+    variant_of(let_of(body, r)?, program).map(|(c, _)| c)
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.
@@ -2672,10 +2660,9 @@ fn constant(body: &Body, v: &Val) -> Option<Lit> {
     None
 }
 
-/// What `rhs` makes where it is a variant of an enum one variant of which
-/// holds a value ([`some_tag`]): whether it is that variant, and the
-/// argument it holds.
-fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(bool, Option<&'r Arg>)> {
+/// What `rhs` makes where it is a variant of an enum: the variant's name,
+/// and the arguments it holds.
+fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(&'r str, &'r [(Arg, Capability)])> {
     let Rhs::Call {
         kind: Callee::Ctor,
         callee,
@@ -2686,29 +2673,44 @@ fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(bool, Option<&'r A
     else {
         return None;
     };
-    let tag = (0..)
-        .zip(variants(ty, program)?)
-        .find(|(_, v)| v.name == *callee)?
-        .0;
-    match (some_tag(rhs, program)?, args.as_slice()) {
-        (some, [(a, _)]) if some == tag => Some((true, Some(a))),
-        (some, []) if some != tag => Some((false, None)),
-        _ => None,
-    }
+    let v = variants(ty, program)?.iter().find(|v| v.name == *callee)?;
+    (v.payload.len() == args.len()).then_some((callee.as_str(), args.as_slice()))
 }
 
-/// `o` with each side that is `v` alone read as the value `t` holds
-/// ([`Element::Payload`]), where `t` is
-/// the `Some` that holds `v`; `None` where `o` reads `v` otherwise.
-fn paid(o: &Opaque, v: Name, t: Name) -> Option<Opaque> {
+/// The variant of `vs` that arm `i` of `arms` runs on: the one its tag
+/// names, or, for a `_`, the one variant no arm before it names. `None`
+/// where the walk cannot tell.
+fn arm_variant<'v>(arms: &[vyrn_frontend::core::Arm], i: usize, vs: &'v [EnumVariant]) -> Option<&'v str> {
+    let tag = match arms[i].test {
+        Test::Tag(x) => x,
+        Test::Else => {
+            let tried = |t: u64| (arms[..i].iter()).any(|e| matches!(e.test, Test::Tag(x) if x == t));
+            let mut left = (0..vs.len() as u64).filter(|t| !tried(*t));
+            match (left.next(), left.next()) {
+                (Some(t), None) => t,
+                _ => return None,
+            }
+        }
+        Test::Holds(_) => return None,
+    };
+    Some(vs.get(usize::try_from(tag).ok()?)?.name.as_str())
+}
+
+/// `o` with each side that is `v` alone read as the value `t` holds at
+/// position `k` ([`Element::Payload`]), where `t` is the variant that holds
+/// `v` there; `None` where `o` reads `v` otherwise.
+fn paid(o: &Opaque, v: Name, t: Name, k: usize) -> Option<Opaque> {
     let alone = |s: &Side| {
         s.alone()
             .is_some_and(|o| o.of == Val::Name(v) && o.part.is_none())
     };
-    let payload = Element::Payload(Operand {
-        of: Val::Name(t),
-        part: None,
-    });
+    let payload = Element::Payload(
+        Operand {
+            of: Val::Name(t),
+            part: None,
+        },
+        k,
+    );
     let args = (o.args.iter())
         .map(|a| match a {
             Element::Side(s) if alone(s) => Some(payload.clone()),

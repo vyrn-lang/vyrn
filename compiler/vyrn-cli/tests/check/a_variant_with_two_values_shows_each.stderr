@@ -1,0 +1,1 @@
+a_variant_with_two_values_shows_each.vyrn:11:0: the result clause of `span` needs `value == Span(x, y) ==> (small(x) && small(y))`, and nothing shows it holds here

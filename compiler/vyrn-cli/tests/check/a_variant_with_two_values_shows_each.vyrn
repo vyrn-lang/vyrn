@@ -1,0 +1,16 @@
+// `Span(a, b)` shows `small` of `a` only, so the clause on its second value
+// is refused.
+type Seen = enum { Nothing, One(Int64), Span(Int64, Int64) }
+
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn span(a: Int64 where small(value), b: Int64) -> Seen
+    where value == Span(x, y) ==> small(x) && small(y) {
+    return Span(a, b)
+}
+
+fn main() -> Int64 {
+    return 0
+}
