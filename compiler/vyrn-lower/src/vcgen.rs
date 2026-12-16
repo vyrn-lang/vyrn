@@ -126,7 +126,10 @@ fn conj(ls: &[Poly], qs: &[model::Quant], ob: impl Fn(usize) -> Ob) -> F {
         let b = (q.inner.iter().rev()).fold(b, |b, (j, lo)| {
             F::Bind(false, *j, lo.clone(), lo.clone().shift(1), Box::new(b), o)
         });
-        let b = F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o);
+        let b = match q.k == model::Quant::NONE {
+            true => b,
+            false => F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o),
+        };
         let b = (q.guard.iter().rev()).fold(b, |b, g| imp(F::Atom(g.clone(), Ob::Never), b));
         and(b, acc)
     });
@@ -2292,22 +2295,33 @@ fn prove_by<E>(
     // would run for nothing: the empty typing holds of every state.
     let none = Typing::default();
     // A body that does not tries again with the facts of the atoms its
-    // failed goals read, so the goals that closed keep few premises, and
-    // then with every fact.
+    // failed goals state, then of those they read, so the goals that closed
+    // keep few premises, and then with every fact.
     let (ss, cs, pfs, t) = match attempt(&none, Only::Atoms(&[]), true)? {
         Ok((ss, cs, pfs)) => (ss, cs, pfs, none),
         Err(failed) => {
             let t = typing(&ss, body, slots);
-            let fs: Vec<F> = (failed.iter())
+            let goals: Vec<F> = failed.iter().map(|(g, _)| g.goal.clone()).collect();
+            let read: Vec<F> = (failed.iter())
                 .flat_map(|(g, _)| g.hyps.iter().chain([&g.goal]))
                 .cloned()
                 .collect();
-            match attempt(&t, Only::Read(&fs), false)? {
-                Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
-                Err(_) => match attempt(&t, Only::All, false)? {
-                    Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
-                    Err(mut e) => return Some(Err(e.swap_remove(0))),
-                },
+            let tries = [Only::Read(&goals), Only::Read(&read), Only::All];
+            let mut last = None;
+            let mut found = None;
+            for only in tries {
+                match attempt(&t, only, false)? {
+                    Ok(r) => {
+                        found = Some(r);
+                        break;
+                    }
+                    Err(mut e) => last = Some(e.swap_remove(0)),
+                }
+            }
+            match (found, last) {
+                (Some((ss, cs, pfs)), _) => (ss, cs, pfs, t),
+                (None, Some(e)) => return Some(Err(e)),
+                (None, None) => return None,
             }
         }
     };

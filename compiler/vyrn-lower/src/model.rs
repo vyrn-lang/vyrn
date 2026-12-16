@@ -1317,6 +1317,25 @@ pub struct Quant {
     pub guard: Vec<Poly>,
 }
 
+impl Quant {
+    /// `k` of a quantifier that binds nothing: its body under its guard.
+    pub const NONE: usize = usize::MAX;
+
+    /// The body under the guard, binding nothing, as a law's call assumes
+    /// its conclusion under its premises.
+    pub fn plain(body: Vec<Poly>, guard: Vec<Poly>) -> Quant {
+        Quant {
+            any: false,
+            k: Quant::NONE,
+            lo: Poly::constant(0),
+            hi: Poly::constant(1),
+            inner: Vec::new(),
+            body,
+            guard,
+        }
+    }
+}
+
 /// The quantifier `q` over slots, `at` the slot of each name it reads.
 fn quant(
     q: &Bounded,
@@ -2126,18 +2145,17 @@ impl Arrays<'_> {
             let then = (i.then.iter())
                 .map(|st| held(st, &mut inner))
                 .collect::<Result<Vec<_>, _>>()?;
-            inner.push(Stmt::Assume(
-                then.into_iter().flat_map(|h| h.polys).collect(),
+            // The conclusion is assumed under its premises as one guarded
+            // fact, not as a branch: a branch would copy the rest of the
+            // body's goals into each case of every law's call.
+            assumed.extend(inner);
+            assumed.push(Stmt::Assume(
                 Vec::new(),
+                vec![Quant::plain(
+                    then.into_iter().flat_map(|h| h.polys).collect(),
+                    when.into_iter().flat_map(|h| h.polys).collect(),
+                )],
             ));
-            let mut s = inner;
-            for h in when.iter().rev() {
-                s = vec![match h.truth {
-                    true => Stmt::Ite(Ex::Var(h.slot), s, Vec::new()),
-                    false => Stmt::Ite(Ex::Var(h.slot), Vec::new(), s),
-                }];
-            }
-            assumed.extend(s);
         }
         Ok(Stmt::Block(
             (before.into_iter())
@@ -3131,7 +3149,7 @@ impl Logic {
     pub fn conj(&mut self, ls: &[Poly], qs: &[Quant]) -> ExprId {
         let mut out = self.k("Vyrn.F.tt", 0);
         for q in qs.iter().rev() {
-            let (k, lo, hi) = (self.nat(q.k as u64), self.poly(&q.lo), self.poly(&q.hi));
+            let (k, lo, hi) = (self.nat(q.k.min(u32::MAX as usize) as u64), self.poly(&q.lo), self.poly(&q.hi));
             let mut b = self.conj(&q.body, &[]);
             for (j, lo) in q.inner.iter().rev() {
                 let (j, lo) = (self.nat(*j as u64), lo.clone());
@@ -3139,8 +3157,12 @@ impl Logic {
                 b = self.app("Vyrn.F.all", 0, &[j, lo, hi, b]);
             }
             let head = if q.any { "Vyrn.F.any" } else { "Vyrn.F.all" };
+            let plain = q.k == Quant::NONE;
             let q = {
-                let b = self.app(head, 0, &[k, lo, hi, b]);
+                let b = match plain {
+                    true => b,
+                    false => self.app(head, 0, &[k, lo, hi, b]),
+                };
                 (q.guard.iter().rev()).fold(b, |b, g| {
                     let g = self.poly(g);
                     let g = self.app("Vyrn.F.atom", 0, &[g]);
