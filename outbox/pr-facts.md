@@ -1,7 +1,5 @@
 kind: pr
 number: 482
-head: feat-facts-from-theorems
-base: main
 title: The fact walk reads std's order laws by shape and names no function or word
 
 The fact search names no predicate, order or function: it finds facts from the laws std/order proves, so a program's own predicate or order combinator with the same laws gets the same facts, and factcert kernel-checks each walk step.
