@@ -48,7 +48,7 @@
 //! place under it, and a call that modifies it. A binding without a promise loses its facts silently.
 //! The sentence names the row that dropped the fact, where one did.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
 use vyrn_frontend::core::check::{
@@ -208,8 +208,22 @@ impl<'a> Facts<'a> {
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
         let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
-        let opaque = (clauses.values().chain(intrinsic.values()))
-            .any(|c| !c.opaque.is_empty() || !c.implied.is_empty())
+        // Only a clause a built body states or calls puts an atom in a
+        // walk: a law the program never calls, such as `std/order`'s, is
+        // read by [`Laws`] alone.
+        let mut reached: HashSet<usize> = (built.iter())
+            .filter_map(|b| Some(b.decl?.index()))
+            .collect();
+        for b in built {
+            each_call_in(b.body, &mut |g, _| {
+                if let Some((d, _)) = fns.declaration(program, g) {
+                    reached.insert(d.index());
+                }
+            });
+        }
+        let states = |c: &Clauses| !c.opaque.is_empty() || !c.implied.is_empty();
+        let opaque = (clauses.iter()).any(|(i, c)| reached.contains(i) && states(c))
+            || intrinsic.values().any(states)
             || built.iter().any(|b| promised(b.body));
         // Only an opaque atom reads what a store states, so a program with
         // none parses no std/builtins.
@@ -1094,6 +1108,30 @@ struct Judge<'a> {
     steps: Vec<Step>,
     /// What the row being walked gives, in the recording walk.
     given: Vec<Given>,
+    /// Per fact held and fact wanted, as a word and an index into
+    /// `orders`, whether a chain of laws derives the one from the other
+    /// ([`Laws::derives`]): a join asks the same pairs at each row.
+    derived: std::cell::RefCell<HashMap<(Held, Held), bool>>,
+    /// Per fact, the laws of its word that hold at its order ([`At`]).
+    laws_at: std::cell::RefCell<HashMap<Held, At>>,
+    /// Per order, by index into `orders`, the index of its reverse.
+    downs: HashMap<usize, usize>,
+}
+
+/// The laws of a word that hold at one order: small, prefix, and the
+/// extend and adjacent laws, by whether their order atom is strict (`[false,
+/// true]`).
+#[derive(Debug, Clone, Copy, Default)]
+struct At {
+    small: bool,
+    prefix: bool,
+    extend: [bool; 2],
+    adjacent: [bool; 2],
+}
+
+/// Which of `false` and `true` `strict` holds.
+fn stricts(strict: Vec<bool>) -> [bool; 2] {
+    [strict.contains(&false), strict.contains(&true)]
 }
 
 /// Rounds a loop head may take before it keeps nothing; each round only
@@ -1131,7 +1169,23 @@ impl<'a> Judge<'a> {
             returned: None,
             steps: Vec::new(),
             given: Vec::new(),
+            derived: Default::default(),
+            laws_at: Default::default(),
+            downs: HashMap::new(),
         }
+    }
+
+    /// The laws of `h`'s word at its order, once per fact.
+    fn law(&self, h: Held) -> At {
+        *self.laws_at.borrow_mut().entry(h).or_insert_with(|| {
+            let (laws, o) = (&self.facts.laws, &self.orders[h.order]);
+            At {
+                small: laws.small(h.word, o),
+                prefix: laws.prefix(h.word, o),
+                extend: stricts(laws.extend(h.word, o)),
+                adjacent: stricts(laws.adjacent(h.word, o)),
+            }
+        })
     }
 
     fn id(&mut self, o: Order) -> usize {
@@ -1226,13 +1280,16 @@ impl<'a> Judge<'a> {
     fn holds(&self, st: &State, n: Name, want: Held) -> bool {
         let laws = &self.facts.laws;
         let w = &self.orders[want.order];
-        if st.dead || (st.single.contains(&n) && laws.small(want.word, w)) {
+        if st.dead || (st.single.contains(&n) && self.law(want).small) {
             return true;
         }
         (st.held.get(&n).into_iter().flatten()).any(|h| {
             *h == want || {
-                let o = &self.orders[h.order];
-                laws.derives(h.word, o, want.word, w, DEPTH)
+                let mut derived = self.derived.borrow_mut();
+                *derived.entry((*h, want)).or_insert_with(|| {
+                    let o = &self.orders[h.order];
+                    laws.derives(h.word, o, want.word, w, DEPTH)
+                })
             }
         })
     }
@@ -1828,13 +1885,15 @@ impl<'a> Judge<'a> {
         let held = self.held(st, xs);
         let mut kept = BTreeSet::new();
         for h in held {
-            let o = self.orders[h.order].clone();
-            let needs = self.facts.laws.extend(h.word, &o);
+            let needs = self.law(h).extend;
             let ok = match value {
-                Some(v) => needs.into_iter().any(|strict| {
-                    let a = self.atom(Term::Last(xs), v, strict, h.order);
-                    st.proves(a)
-                }),
+                Some(v) => [false, true]
+                    .into_iter()
+                    .filter(|s| needs[usize::from(*s)])
+                    .any(|strict| {
+                        let a = self.atom(Term::Last(xs), v, strict, h.order);
+                        st.proves(a)
+                    }),
                 None => false,
             };
             if ok {
@@ -1879,8 +1938,11 @@ impl<'a> Judge<'a> {
         st.rename(Term::Last(xs), Term::Taken(t));
         let mut kept = BTreeSet::new();
         for h in held {
-            let o = self.orders[h.order].clone();
-            for strict in self.facts.laws.adjacent(h.word, &o) {
+            let at = self.law(h);
+            for strict in [false, true]
+                .into_iter()
+                .filter(|s| at.adjacent[usize::from(*s)])
+            {
                 let a = self.atom(Term::Last(xs), Term::Taken(t), strict, h.order);
                 self.give(Given::Law {
                     xs,
@@ -1890,7 +1952,7 @@ impl<'a> Judge<'a> {
                 });
                 st.atoms.insert(a);
             }
-            if self.facts.laws.prefix(h.word, &o) {
+            if at.prefix {
                 kept.insert(h);
             }
         }
@@ -1915,11 +1977,18 @@ impl<'a> Judge<'a> {
         let mut held: Vec<Held> = st.held.get(&xs).into_iter().flatten().copied().collect();
         if st.single.contains(&xs) && !st.empty.contains(&xs) {
             for o in 0..self.orders.len() {
-                let down = self.id(Order::desc(self.orders[o].clone()));
+                let down = match self.downs.get(&o) {
+                    Some(d) => *d,
+                    None => {
+                        let d = self.id(Order::desc(self.orders[o].clone()));
+                        self.downs.insert(o, d);
+                        d
+                    }
+                };
                 for order in [o, down] {
                     for word in 0..self.facts.laws.words.len() {
                         let h = Held { word, order };
-                        if self.facts.laws.small(word, &self.orders[order]) && !held.contains(&h) {
+                        if self.law(h).small && !held.contains(&h) {
                             held.push(h);
                         }
                     }
