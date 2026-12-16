@@ -2787,12 +2787,15 @@ fn candidates(
         match s {
             Stmt::Set(x, Ex::Lit(c)) => before.push((*x, *c)),
             Stmt::Set(x, _) => before.retain(|(y, _)| y != x),
-            Stmt::Loop { body, .. } => {
+            Stmt::Loop { inv, body, .. } => {
                 let mut c: Vec<Poly> = pre.to_vec();
                 for (x, v) in before.iter() {
                     c.push(Poly::var(*x, 1).shift(-v));
                     c.push(Poly::var(*x, -1).shift(*v));
                 }
+                // An entry the loop already keeps is no candidate: the
+                // invariant would state it twice.
+                c.retain(|l| !inv.contains(l));
                 cands.push(c);
                 candidates(body, pre, &mut Vec::new(), cands);
                 let written = writes(body);
