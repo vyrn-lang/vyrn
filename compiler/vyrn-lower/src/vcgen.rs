@@ -2053,12 +2053,35 @@ fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
         let small: Vec<usize> = (0..hs.len())
             .filter(|&i| first(i) && hs[i].linear() && hs[i].c.abs() < 1 << 62)
             .collect();
+        // A product helps only where its nonlinear monomials meet those the
+        // goal or a premise names, or a product so kept: no other row
+        // cancels them, and the n^2 products of n premises are rows every
+        // failing search pays for.
+        let mut wanted: std::collections::BTreeSet<Vec<usize>> = (hs.iter().chain([g]))
+            .flat_map(|p| p.ts.keys())
+            .filter(|m| m.len() > 1)
+            .cloned()
+            .collect();
+        let mut products: Vec<(Vec<usize>, Poly)> = Vec::new();
         for (a, &i) in small.iter().enumerate() {
             for &j in &small[a..] {
                 if let Some(p) = hs[i].mul(&hs[j]).filter(|p| !p.linear()) {
-                    ps.push((vec![i, j], p));
+                    products.push((vec![i, j], p));
                 }
             }
+        }
+        let mut grew = true;
+        while grew {
+            grew = false;
+            let (kept, rest): (Vec<_>, Vec<_>) = products
+                .into_iter()
+                .partition(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)));
+            for (_, p) in &kept {
+                wanted.extend(p.ts.keys().filter(|m| m.len() > 1).cloned());
+            }
+            grew = !kept.is_empty();
+            ps.extend(kept);
+            products = rest;
         }
     }
     combine(&ps, g)
