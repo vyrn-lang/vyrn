@@ -771,6 +771,9 @@ struct Search<'a> {
     /// The `any` premises read at a witness on the path so far: a second
     /// witness of one reads nothing new.
     used: Vec<F>,
+    /// Whether the search reads its `all` and `any` premises at a value:
+    /// a first search that does not stays among few premises.
+    deep: bool,
 }
 
 /// The search steps one goal's proof may take.
@@ -814,9 +817,10 @@ impl Search<'_> {
                     let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
                     (c.0 == 1).then(|| Pf::Void(c.1))
                 })
-                .or_else(|| self.lets(hs, g, *ob, depth))
-                .or_else(|| self.at_goal(hs, l, g, *ob, depth))
-                .or_else(|| self.any_e(hs, g, *ob, depth))
+                .or_else(|| self.deep.then(|| self.lets(hs, g, *ob, depth)).flatten())
+                .or_else(|| self.deep.then(|| self.at_goal(hs, l, g, *ob, depth)).flatten())
+                .or_else(|| self.deep.then(|| self.any_e(hs, g, *ob, depth)).flatten())
+                .or_else(|| self.back(hs, l, depth))
                 .or_else(|| self.split(hs, g, depth)),
             F::Tru(..) => None,
             F::Bind(..) if depth == 0 => None,
@@ -1203,6 +1207,30 @@ impl Search<'_> {
     /// `cases l` on the guard `0 <= l` of a premise `0 <= l ==> b` that the
     /// atom premises neither show nor refute, as an array write's case on an
     /// element's index leaves.
+    /// An atom goal from a premise `h ==> b` whose `b` closes it, with `h`
+    /// proved first: a law's clause read backward from what it gives.
+    fn back(&mut self, hs: &[F], l: &Poly, depth: usize) -> Option<Pf> {
+        for (j, h) in hs.iter().enumerate() {
+            let F::Imp(a, b) = h else { continue };
+            if has(hs, b) || matches!(&**a, F::Atom(..)) {
+                continue;
+            }
+            let more = add_hyp(b, hs);
+            let atoms = atoms_of(&more);
+            if !atoms.iter().any(|p| p.ts.keys().any(|m| l.ts.contains_key(m))) {
+                continue;
+            }
+            let Some(c) = (self.close)(&atoms, l, Ob::Never) else { continue };
+            let mark = self.next;
+            let Some(pa) = self.prove(hs, a, depth) else {
+                self.next = mark;
+                continue;
+            };
+            return Some(Pf::ImpE(j, Box::new(pa), Box::new(arith(c))));
+        }
+        None
+    }
+
     fn split(&mut self, hs: &[F], g: &F, depth: usize) -> Option<Pf> {
         let atoms = atoms_of(hs);
         let not = |l: &Poly| l.scale(-1).shift(-1);
@@ -1885,9 +1913,17 @@ impl Goal {
             close,
             next: r + 2 + model::INNER,
             end: r + 2 + model::INNER + model::FRESH,
-            fuel: STEPS,
+            fuel: STEPS / 10,
             used: Vec::new(),
+            deep: false,
         };
+        if let Some(p) = s.prove(&self.hyps, &self.goal, 8) {
+            return Some(p);
+        }
+        s.next = r + 2 + model::INNER;
+        s.fuel = STEPS;
+        s.used.clear();
+        s.deep = true;
         s.prove(&self.hyps, &self.goal, 8)
     }
 }
@@ -2039,7 +2075,24 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
         }
         closes(mu / d, &ks).then_some((mu / d, ks))
     };
-    let (mu, ks) = search(&small).or_else(|| search(&|_| true))?;
+    // A refutation the goal takes part in reads only premises linked to
+    // its terms through shared terms; the premises alone the caller refutes
+    // with a constant goal, which links every premise.
+    let mut linked: Vec<bool> = vec![g.ts.is_empty(); ps.len()];
+    let mut terms: std::collections::BTreeSet<&Vec<usize>> = g.ts.keys().collect();
+    let mut grew = !g.ts.is_empty();
+    while grew {
+        grew = false;
+        for (i, p) in ps.iter().enumerate() {
+            if !linked[i] && p.1.ts.keys().any(|m| terms.contains(m)) {
+                linked[i] = true;
+                terms.extend(p.1.ts.keys());
+                grew = true;
+            }
+        }
+    }
+    let at = |p: &Poly| ps.iter().position(|q| std::ptr::eq(&q.1, p)).is_some_and(|i| linked[i]);
+    let (mu, ks) = search(&|p| small(p) && at(p)).or_else(|| search(&at))?;
     Some((mu, found(ks)))
 }
 
@@ -2151,7 +2204,8 @@ fn prove_by<E>(
     let r = slots.r;
     // Most bodies close without the typing's facts, whose premises cost each
     // certificate's search; a body that does not tries again with them.
-    let attempt = |t: &Typing, only: Option<&[usize]>| {
+    // `keep_going` closes every goal and returns each that fails.
+    let attempt = |t: &Typing, only: Only, keep_going: bool| {
         let mut cands: Vec<Vec<Poly>> = Vec::new();
         candidates(&ss, &pre, &mut Vec::new(), &mut cands);
         let ((goals, cs), ss) = loop {
@@ -2182,24 +2236,44 @@ fn prove_by<E>(
             }
         };
         let mut pfs = Vec::with_capacity(goals.len());
+        let mut failed = Vec::new();
         for g in &goals {
             match close(g) {
                 Ok(p) => pfs.push(p),
-                Err(e) => return Some(Err((g.clone(), e))),
+                Err(e) => {
+                    failed.push((g.clone(), e));
+                    if !keep_going {
+                        break;
+                    }
+                }
             }
         }
-        Some(Ok((ss, cs, pfs)))
+        Some(if failed.is_empty() {
+            Ok((ss, cs, pfs))
+        } else {
+            Err(failed)
+        })
     };
     // A proof that reads no fact needs no typing, whose check the kernel
     // would run for nothing: the empty typing holds of every state.
     let none = Typing::default();
-    let (ss, cs, pfs, t) = match attempt(&none, Some(&[]))? {
+    // A body that does not tries again with the facts of the atoms its
+    // failed goals read, so the goals that closed keep few premises, and
+    // then with every fact.
+    let (ss, cs, pfs, t) = match attempt(&none, Only::Atoms(&[]), true)? {
         Ok((ss, cs, pfs)) => (ss, cs, pfs, none),
-        Err(_) => {
+        Err(failed) => {
             let t = typing(&ss, body, slots);
-            match attempt(&t, None)? {
+            let fs: Vec<F> = (failed.iter())
+                .flat_map(|(g, _)| g.hyps.iter().chain([&g.goal]))
+                .cloned()
+                .collect();
+            match attempt(&t, Only::Read(&fs), false)? {
                 Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
-                Err(e) => return Some(Err(e)),
+                Err(_) => match attempt(&t, Only::All, false)? {
+                    Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
+                    Err(mut e) => return Some(Err(e.swap_remove(0))),
+                },
             }
         }
     };
@@ -2355,7 +2429,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
         let post = model::post(body, &slots)
             .map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
         let t = typing(&ss, body, &slots);
-        let (gs, _) = goals(&vc, &ss, &pre, &post, &t, None)
+        let (gs, _) = goals(&vc, &ss, &pre, &post, &t, Only::All)
             .ok_or("`vcgen` reads no condition but a comparison")?;
         let loops = lines(&ss);
         let mut names: Vec<String> = Vec::new();
@@ -2535,7 +2609,7 @@ fn goals(
     pre: &[Poly],
     post: &[model::Quant],
     t: &Typing,
-    only: Option<&[usize]>,
+    only: Only,
 ) -> Option<(Vec<Goal>, Vec<usize>)> {
     let q = Post {
         next: ff(Ob::Never),
@@ -2552,13 +2626,16 @@ fn goals(
         bound(f, &mut binds);
     }
     let mut cs = Vec::new();
-    match only {
-        Some(only) => cs.extend_from_slice(only),
-        None => {
-            for f in &fs {
-                typed_atoms(f, t, &binds, &mut cs);
-            }
+    let read = match only {
+        Only::Atoms(only) => {
+            cs.extend_from_slice(only);
+            &[][..]
         }
+        Only::Read(fs) => fs,
+        Only::All => &fs[..],
+    };
+    for f in read {
+        typed_atoms(f, t, &binds, &mut cs);
     }
     let laws = F::Laws(t.o.clone(), t.t.clone());
     let typed = and(laws, conj(&facts(t, &cs), &[], |_| Ob::Typed));
@@ -2567,6 +2644,17 @@ fn goals(
         imp(typed.clone(), f).goals(&[], &mut out)?;
     }
     Some((out, cs))
+}
+
+/// Which atoms' typing facts [`goals`] gives every goal.
+#[derive(Clone, Copy)]
+enum Only<'a> {
+    /// These atoms'.
+    Atoms(&'a [usize]),
+    /// Those these formulas read.
+    Read(&'a [F]),
+    /// Those any goal reads.
+    All,
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
