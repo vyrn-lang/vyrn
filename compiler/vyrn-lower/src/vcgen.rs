@@ -818,7 +818,9 @@ impl Search<'_> {
                 // A guard the premises refute closes every goal under it,
                 // as a case of an update's index the step rules out.
                 if let F::Atom(..) = &**h {
-                    if let Some(c) = certificate(&atoms_of(&more), &Poly::constant(-1), Reach::Linear) {
+                    if let Some(c) =
+                        certificate(&atoms_of(&more), &Poly::constant(-1), Reach::Linear)
+                    {
                         return Some(Pf::ImpI(Box::new(Pf::Void(c))));
                     }
                 }
@@ -831,7 +833,11 @@ impl Search<'_> {
                     (c.0 == 1).then(|| Pf::Void(c.1))
                 })
                 .or_else(|| self.lets(hs, g, *ob, depth))
-                .or_else(|| self.deep.then(|| self.at_goal(hs, l, g, *ob, depth)).flatten())
+                .or_else(|| {
+                    self.deep
+                        .then(|| self.at_goal(hs, l, g, *ob, depth))
+                        .flatten()
+                })
                 .or_else(|| self.deep.then(|| self.any_e(hs, g, *ob, depth)).flatten())
                 .or_else(|| self.back(hs, l, depth))
                 .or_else(|| self.split(hs, g, depth)),
@@ -1230,10 +1236,15 @@ impl Search<'_> {
             }
             let more = add_hyp(b, hs);
             let atoms = atoms_of(&more);
-            if !atoms.iter().any(|p| p.ts.keys().any(|m| l.ts.contains_key(m))) {
+            if !atoms
+                .iter()
+                .any(|p| p.ts.keys().any(|m| l.ts.contains_key(m)))
+            {
                 continue;
             }
-            let Some(c) = (self.close)(&atoms, l, Ob::Never) else { continue };
+            let Some(c) = (self.close)(&atoms, l, Ob::Never) else {
+                continue;
+            };
             let mark = self.next;
             let Some(pa) = self.prove(hs, a, depth) else {
                 self.next = mark;
@@ -1824,7 +1835,10 @@ impl Vc {
                 // A push onto an array of `MAX` elements runs out of the
                 // model, so the rest reads a length below it.
                 let room = len.scale(-1).shift(9_223_372_036_854_775_806);
-                (and(fits(e), imp(F::Atom(room, Ob::Never), after)), Vec::new())
+                (
+                    and(fits(e), imp(F::Atom(room, Ob::Never), after)),
+                    Vec::new(),
+                )
             }
             Stmt::Pop(a) => {
                 let len = Poly::var(model::len_at(*a)?, 1);
@@ -2131,7 +2145,11 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
             }
         }
     }
-    let at = |p: &Poly| ps.iter().position(|q| std::ptr::eq(&q.1, p)).is_some_and(|i| linked[i]);
+    let at = |p: &Poly| {
+        ps.iter()
+            .position(|q| std::ptr::eq(&q.1, p))
+            .is_some_and(|i| linked[i])
+    };
     let (mu, ks) = search(&|p| small(p) && at(p)).or_else(|| search(&at))?;
     Some((mu, found(ks)))
 }

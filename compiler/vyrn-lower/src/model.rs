@@ -1685,17 +1685,25 @@ fn implied(
                 mark(m);
             }
         });
-        if let St::Let(_, Rhs::Call { args, .. }) | St::Do { rhs: Rhs::Call { args, .. }, .. } = s {
+        if let St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } = s
+        {
             for (a, c) in args {
-                if let (Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)), vyrn_frontend::ast::Capability::Modify) = (a, c) {
+                if let (
+                    Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)),
+                    vyrn_frontend::ast::Capability::Modify,
+                ) = (a, c)
+                {
                     mark(m);
                 }
             }
         }
     }
-    let mixed = |o: &Opaque| {
-        old(o) && (0..params).any(|k| written[k] && o.reads(Name(1 + k as u32)))
-    };
+    let mixed =
+        |o: &Opaque| old(o) && (0..params).any(|k| written[k] && o.reads(Name(1 + k as u32)));
     let names_result = (body.implied.iter())
         .flat_map(|i| i.when.iter().chain(&i.then))
         .any(|s| s.atom.reads(Name(0)));
@@ -3165,7 +3173,11 @@ impl Logic {
     pub fn conj(&mut self, ls: &[Poly], qs: &[Quant]) -> ExprId {
         let mut out = self.k("Vyrn.F.tt", 0);
         for q in qs.iter().rev() {
-            let (k, lo, hi) = (self.nat(q.k.min(u32::MAX as usize) as u64), self.poly(&q.lo), self.poly(&q.hi));
+            let (k, lo, hi) = (
+                self.nat(q.k.min(u32::MAX as usize) as u64),
+                self.poly(&q.lo),
+                self.poly(&q.hi),
+            );
             let mut b = self.conj(&q.body, &[]);
             for (j, lo) in q.inner.iter().rev() {
                 let (j, lo) = (self.nat(*j as u64), lo.clone());
