@@ -1,6 +1,6 @@
 // `a != b` compares the strings' bytes, which no slot of the model holds,
-// so the body is outside the model; were the slots compared, the read
-// would prove where two strings of one length differ.
+// so it answers any Bool and the read is refused; were the length slots
+// compared, it would prove where two strings of one length differ.
 fn tail(rows: Array<String>) -> Int64 {
     if rows.length > 1 {
         let a = rows[0]

@@ -130,6 +130,10 @@ enum Kind {
     /// An array of arrays, strings included, as the array of their lengths:
     /// each inner element, of type `elem`, reads as any value of its type.
     Nested { elem: Type },
+    /// A value the model holds nothing of: a float, a map, a function, a
+    /// sum of a record. A row that reads one sets what it writes to any
+    /// value of its type ([`Arrays::havoc`]).
+    Opaque,
     /// A sum: its tag, the variant's position in its declaration, in slot
     /// `tag`, and payload `j` of variant `i` in slot `variants[i].1 + j`.
     Sum {
@@ -137,6 +141,9 @@ enum Kind {
         variants: Vec<(String, usize, Vec<Type>)>,
     },
 }
+
+/// Why a type argument leaves a declaration outside the model.
+const OUTSIDE: &str = "a declaration whose type arguments the model cannot substitute";
 
 /// The fields of the record `ty` names, where each is an integer or a
 /// `Bool` and there is one at least.
@@ -177,9 +184,13 @@ fn flat(fields: &[Field], types: &Types, prefix: &str, out: &mut Vec<Field>) -> 
                 ty: f.ty.clone(),
             }),
             Some(fs) if out.len() + fs.len() < WIDE => flat(&fs, types, &format!("{name}."), out)?,
-            _ => return Err(
-                "a record with a field other than a word, a record, a string or an array of words",
-            ),
+            Some(_) => return Err("a record of more fields than a clause numbers"),
+            // Any other field has a slot no row reads: a read of it sets any
+            // value, a write of it sets nothing.
+            None => out.push(Field {
+                name,
+                ty: f.ty.clone(),
+            }),
         }
     }
     Ok(())
@@ -200,8 +211,6 @@ fn inner_elem(ty: &Type) -> Option<Type> {
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     let scalar = |t: &Type| matches!(t, Type::Int | Type::Bool);
-    let outside = "a name of a type other than an integer, Bool, a string, a record, a sum and \
-         an array of words, records, strings or arrays of words";
     if let Type::IntN { .. } = ty {
         return Ok(Kind::Scalar);
     }
@@ -242,15 +251,22 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             return Ok(Kind::Records { first, fields });
         }
         t if opaque(t) && matches!(t, Type::Param(_) | Type::Elem(_)) => return Ok(Kind::Scalar),
+        // An array of any other element is its length.
+        t if t.array_of().is_some() => {
+            let elem = t.array_of().cloned().unwrap_or(Type::Int);
+            return Ok(Kind::Array { elem });
+        }
         Type::Named(n) => match types.get(n.as_str()) {
             Some(d) if d.type_params.is_empty() => d.base.clone(),
-            _ => return Err(outside),
+            _ => return Ok(Kind::Opaque),
         },
         Type::App(vyrn_frontend::ast::Head::Decl(n), args) => {
             let d = types
                 .get(n.as_str())
                 .filter(|d| d.type_params.len() == args.len());
-            let d = d.ok_or(outside)?;
+            let Some(d) = d else {
+                return Ok(Kind::Opaque);
+            };
             let at = |t: &Type| match t {
                 Type::Param(p) => {
                     let i = d.type_params.iter().position(|q| q.name == *p)?;
@@ -268,7 +284,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                             })
                         })
                         .collect::<Option<_>>()
-                        .ok_or(outside)?,
+                        .ok_or(OUTSIDE)?,
                 ),
                 Type::Enum(vs) => Type::Enum(
                     (vs.iter())
@@ -280,9 +296,9 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                             })
                         })
                         .collect::<Option<_>>()
-                        .ok_or(outside)?,
+                        .ok_or(OUTSIDE)?,
                 ),
-                _ => return Err(outside),
+                _ => return Ok(Kind::Opaque),
             }
         }
         t => t.clone(),
@@ -300,12 +316,17 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             *next += 1;
             let mut variants = Vec::with_capacity(vs.len());
             for v in vs {
-                // A payload of a string or an array of words holds its length.
-                let fits = |p: &Type| bounds(p).is_some() || opaque(p) || inner_elem(p).is_some();
+                // A payload of a string or an array of words holds its length;
+                // a binder of a record, a sum or another array would hold
+                // nothing its rows read, so such a sum is opaque.
+                let fits = |p: &Type| {
+                    bounds(p).is_some()
+                        || opaque(p)
+                        || inner_elem(p).is_some()
+                        || !composite(p, types)
+                };
                 if !v.payload.iter().all(fits) {
-                    return Err(
-                        "a sum with a payload other than a word, a string or an array of words",
-                    );
+                    return Ok(Kind::Opaque);
                 }
                 let first = *next;
                 *next += v.payload.len();
@@ -313,7 +334,22 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             }
             Ok(Kind::Sum { tag, variants })
         }
-        _ => Err(outside),
+        _ => Ok(Kind::Opaque),
+    }
+}
+
+/// Whether a name of type `ty` has parts or arrays a row reads: a record,
+/// a sum or an array, which [`kind_of`] reads part by part.
+fn composite(ty: &Type, types: &Types) -> bool {
+    let decl = |n: &str| types.get(n).map(|d| &d.base);
+    match ty {
+        Type::Record(_) | Type::Enum(_) => true,
+        t if t.array_of().is_some() || t.is_string() => true,
+        Type::Named(n) => matches!(decl(n.as_str()), Some(Type::Record(_) | Type::Enum(_))),
+        Type::App(vyrn_frontend::ast::Head::Decl(n), _) => {
+            matches!(decl(n.as_str()), Some(Type::Record(_) | Type::Enum(_)))
+        }
+        _ => false,
     }
 }
 
@@ -876,9 +912,11 @@ impl Slots {
                     .chain(payloads)
                     .collect()
             }
-            Kind::Scalar | Kind::Array { .. } | Kind::Records { .. } | Kind::Nested { .. } => {
-                Vec::new()
-            }
+            Kind::Scalar
+            | Kind::Array { .. }
+            | Kind::Records { .. }
+            | Kind::Nested { .. }
+            | Kind::Opaque => Vec::new(),
         }
     }
 
@@ -919,9 +957,11 @@ impl Slots {
                 Kind::Sum { variants, .. } => variants
                     .iter()
                     .find_map(|(_, first, ps)| Some(window(ps.get(x.checked_sub(*first)?)?))),
-                Kind::Scalar | Kind::Array { .. } | Kind::Records { .. } | Kind::Nested { .. } => {
-                    None
-                }
+                Kind::Scalar
+                | Kind::Array { .. }
+                | Kind::Records { .. }
+                | Kind::Nested { .. }
+                | Kind::Opaque => None,
             })
             .flatten()
     }
@@ -947,6 +987,7 @@ impl Slots {
                     }
                 }
                 Kind::Nested { .. } => t.a.push((x, (0, MAX + 1))),
+                Kind::Opaque => {}
                 Kind::Records { first, fields } => {
                     let lists = std::iter::once(x).chain(*first..).zip(fields);
                     t.a.extend(lists.filter_map(|(a, f)| Some((a, bounds(&f.ty)?))));
@@ -1083,7 +1124,7 @@ impl Slots {
                 std::iter::once(tags).chain(payloads).collect()
             }
             Kind::Scalar | Kind::Array { .. } => vec![of(x, ty)],
-            Kind::Records { .. } | Kind::Nested { .. } => Vec::new(),
+            Kind::Records { .. } | Kind::Nested { .. } | Kind::Opaque => Vec::new(),
         }
     }
 
@@ -1112,7 +1153,7 @@ impl Slots {
                 }
             }
             Kind::Scalar | Kind::Array { .. } => at(x).to_string(),
-            Kind::Records { .. } | Kind::Nested { .. } => format!("{ty}"),
+            Kind::Records { .. } | Kind::Nested { .. } | Kind::Opaque => format!("{ty}"),
         }
     }
 
@@ -1207,6 +1248,58 @@ static BYTE: Type = Type::IntN {
     bits: 8,
     signed: false,
 };
+
+/// For each name, whether it is a local array some row stores another
+/// array into: not the one a push, a pop or a borrow of it answers, which
+/// is the same array ([`Arrays::root`]).
+fn reassigned(body: &Body, slots: &Slots) -> Vec<bool> {
+    let mut root: Vec<usize> = (0..body.names.len()).collect();
+    for (s, _) in rows(&body.stmts) {
+        let St::Let(n, rhs) = s else { continue };
+        let from = match rhs {
+            Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => Some(*m),
+            Rhs::Call { callee, args, .. } if pushes(callee) || pops(callee) => {
+                match args.first() {
+                    Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => Some(*m),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(m) = from.filter(|m| m.index() < n.index() || root[m.index()] != n.index()) {
+            root[n.index()] = root[m.index()];
+        }
+    }
+    let mut out = vec![false; body.names.len()];
+    for (s, _) in rows(&body.stmts) {
+        if let St::Store {
+            place: Place::Name(n),
+            value: Val::Name(m),
+            ..
+        } = s
+        {
+            let local = !body.params.contains(n);
+            if local && slots.list(n.index()) && root[n.index()] != root[m.index()] {
+                out[n.index()] = true;
+            }
+        }
+    }
+    out
+}
+
+/// Whether `rhs` writes no name but the one its row binds: a read, a value,
+/// an operator, a literal, or a call that modifies no argument and is no
+/// builtin that resizes or rewrites one.
+fn pure(rhs: &Rhs) -> bool {
+    match rhs {
+        Rhs::Read(_) | Rhs::Val(_) | Rhs::Prim(..) | Rhs::Make(..) => true,
+        Rhs::Call { callee, args, .. } => {
+            prelude::flows(callee).is_empty()
+                && (args.iter()).all(|(_, c)| *c != vyrn_frontend::ast::Capability::Modify)
+        }
+        _ => false,
+    }
+}
 
 /// The oracle an inner element of an array of arrays reads: `Vyrn.wp`
 /// reads no call's value, so each read is any value of its window.
@@ -1830,6 +1923,14 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
             }
         });
     }
+    let mut lets = vec![0u32; body.names.len()];
+    for (s, _) in rows(&body.stmts) {
+        if let St::Let(n, _) = s {
+            lets[n.index()] += 1;
+        }
+    }
+    let once: Vec<bool> = lets.iter().map(|k| *k == 1).collect();
+    let reassigned = reassigned(body, slots);
     let unread: Vec<usize> = (read.iter().enumerate())
         .filter(|(_, r)| !**r)
         .map(|(n, _)| n)
@@ -1855,6 +1956,8 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
                 .filter(|p| slots.list(*p))
                 .collect(),
             views: vec![None; body.names.len()],
+            once: once.clone(),
+            reassigned: reassigned.clone(),
         };
         let mut ss = m.rows(&body.stmts)?;
         // The arrays of a parameter's records start of one length.
@@ -2341,6 +2444,11 @@ struct Arrays<'a> {
     /// of a record, the type of its elements: the name's slot holds its
     /// length, as it stood where the name took it.
     views: Vec<Option<Type>>,
+    /// Whether one `let` alone binds each name.
+    once: Vec<bool>,
+    /// Whether a row stores another array into each name, a local array:
+    /// the model holds its length alone ([`reassigned`]).
+    reassigned: Vec<bool>,
 }
 
 impl Arrays<'_> {
@@ -2397,12 +2505,18 @@ impl Arrays<'_> {
                 if self.array(v) || self.whole(v) {
                     return Err("a law's push of other than a word");
                 }
+                if self.view(name(a)?).is_some() {
+                    return Err("a law's push onto an array whose elements no slot holds");
+                }
                 Stmt::Push(self.root[name(a)?.index()], Ex::Var(v.index()))
             }
             vyrn_frontend::core::Step::Pop(a)
                 if self.slots.records(self.root[name(a)?.index()]) =>
             {
                 return Err("a law's pop of an array of records")
+            }
+            vyrn_frontend::core::Step::Pop(a) if self.view(name(a)?).is_some() => {
+                return Err("a law's pop of an array whose elements no slot holds")
             }
             vyrn_frontend::core::Step::Pop(a) => Stmt::Pop(self.root[name(a)?.index()]),
             vyrn_frontend::core::Step::Hold => Stmt::Block(Vec::new()),
@@ -2521,6 +2635,9 @@ impl Arrays<'_> {
             }
             if self.view(*m).is_some() {
                 return Err("a call on an element of an array of arrays");
+            }
+            if matches!(self.slots.kind(m.index()), Kind::Opaque) {
+                return Err("a call on a value the model holds nothing of");
             }
             if self.array(*m) {
                 arrays.push(self.root[m.index()]);
@@ -2770,12 +2887,127 @@ impl Arrays<'_> {
     fn rows(&mut self, ss: &[St]) -> Result<Vec<Stmt>, Unfit> {
         let mut out = Vec::with_capacity(ss.len());
         for s in ss {
-            if let Some(s) = self.row(s)? {
+            let row = match self.row(s) {
+                Ok(row) => row,
+                Err(why) => Some(self.unread(s).ok_or(why)?),
+            };
+            if let Some(s) = row {
                 self.track(&s);
                 out.push(s);
             }
         }
         Ok(out)
+    }
+
+    /// Row `s`, which the model does not read, as what it may write: a
+    /// `let` or a `do` of a right-hand side that writes no other name
+    /// ([`pure`]) sets its name to any value ([`Arrays::havoc`]), and a
+    /// store into a value no slot holds sets nothing. `None` for any other
+    /// row, which leaves the body outside the model.
+    fn unread(&mut self, s: &St) -> Option<Stmt> {
+        match s {
+            St::Let(n, rhs) if pure(rhs) => self.havoc(*n, true),
+            St::Do { rhs, .. } if pure(rhs) => Some(Stmt::Block(Vec::new())),
+            // A trap the model cannot state is no goal: a run past it goes on
+            // either way, a run of the program only where it holds. A clause
+            // the program states stays one, so the body stays outside.
+            St::Check(c) if matches!(c.rule, Raises::Row(_) | Raises::Where) => {
+                Some(Stmt::Block(Vec::new()))
+            }
+            St::Store { place, .. } => match place {
+                Place::Name(n) if self.slots.list(n.index()) => self
+                    .view(*n)
+                    .is_some()
+                    .then(|| self.havoc(*n, false))
+                    .flatten(),
+                Place::Name(n) => self.havoc(*n, false),
+                Place::Field(p, f) => {
+                    let (r, prefix) = path(p)?;
+                    let name = format!("{prefix}{f}");
+                    let ty = &(self
+                        .slots
+                        .fields(r.index())
+                        .find(|(_, g)| g.name == name)?
+                        .1)
+                        .ty;
+                    (bounds(ty).is_none() && inner_elem(ty).is_none())
+                        .then(|| Stmt::Block(Vec::new()))
+                }
+                // An element of an array no slot reads: its length stays.
+                Place::Elem(q, _) => {
+                    let Place::Name(a) = &**q else { return None };
+                    let elem = match self.view(*a) {
+                        Some(t) => t.clone(),
+                        None => self.body.names[a.index()].ty.array_of()?.clone(),
+                    };
+                    (bounds(&elem).is_none() || self.view(*a).is_some())
+                        .then(|| Stmt::Block(Vec::new()))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Name `n` set to any value of its type: a word to any value of its
+    /// window, a record's or a sum's slots each so, and an array, where
+    /// `fresh` says this row binds it first, to a name that holds any
+    /// length and elements no slot holds ([`Arrays::views`]).
+    fn havoc(&mut self, n: Name, fresh: bool) -> Option<Stmt> {
+        let any = |w: Option<(i128, i128)>| {
+            let call = Ex::Call(OPAQUE, Vec::new(), Vec::new());
+            match w {
+                Some((lo, hi)) => Ex::Fit(lo, (hi - lo) as u128, Box::new(call)),
+                None => call,
+            }
+        };
+        let length = Some((0, MAX + 1));
+        let x = n.index();
+        Some(match self.slots.kind(x) {
+            Kind::Opaque => Stmt::Block(Vec::new()),
+            Kind::Scalar => Stmt::Set(x, any(bounds(&self.body.names[x].ty))),
+            Kind::Record { first, fields } => Stmt::Block(
+                (fields.iter().enumerate())
+                    .filter_map(|(i, f)| {
+                        let w = match inner_elem(&f.ty) {
+                            Some(_) => length,
+                            None => bounds(&f.ty),
+                        };
+                        w.map(|w| Stmt::Set(first + i, any(Some(w))))
+                    })
+                    .collect(),
+            ),
+            Kind::Sum { tag, variants } => {
+                let mut sets = vec![Stmt::Set(*tag, any(Some((0, variants.len() as i128))))];
+                for (_, first, ps) in variants {
+                    for (j, p) in ps.iter().enumerate() {
+                        let w = match inner_elem(p) {
+                            Some(_) => length,
+                            None => bounds(p),
+                        };
+                        sets.extend(w.map(|w| Stmt::Set(first + j, any(Some(w)))));
+                    }
+                }
+                Stmt::Block(sets)
+            }
+            Kind::Array { .. } | Kind::Records { .. } | Kind::Nested { .. } => {
+                // A name another row binds too may be read as an array there.
+                if !fresh && self.view(n).is_none() || !self.once[x] {
+                    return None;
+                }
+                self.views[x] = Some(self.havoc_elem(n)?);
+                Stmt::Set(x, any(length))
+            }
+        })
+    }
+
+    /// The type of the elements of array name `n`, a string's bytes.
+    fn havoc_elem(&self, n: Name) -> Option<Type> {
+        let ty = &self.body.names[n.index()].ty;
+        match ty.is_string() {
+            true => Some(BYTE.clone()),
+            false => ty.array_of().cloned(),
+        }
     }
 
     /// [`Arrays::known`] after `s`.
@@ -2854,6 +3086,27 @@ impl Arrays<'_> {
 
     fn row(&mut self, s: &St) -> Result<Option<Stmt>, Unfit> {
         Ok(Some(match s {
+            // An array another array is stored into is its length alone: its
+            // name's slot holds it, from each `let` of it on.
+            St::Let(n, rhs) if self.reassigned[n.index()] => {
+                let len = match rhs {
+                    Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => self.length_of(*m)?,
+                    Rhs::Make(Ctor::Array, vs) => Ex::Lit(vs.len() as i128),
+                    Rhs::Val(Val::Lit(Lit::Str(text))) => Ex::Lit(text.len() as i128),
+                    rhs if pure(rhs) => {
+                        let call = Ex::Call(OPAQUE, Vec::new(), Vec::new());
+                        Ex::Fit(0, MAX as u128 + 1, Box::new(call))
+                    }
+                    _ => return Err("an array of no length the model reads"),
+                };
+                self.views[n.index()] = self.havoc_elem(*n);
+                Stmt::Set(n.index(), len)
+            }
+            St::Store {
+                place: Place::Name(n),
+                value: Val::Name(m),
+                ..
+            } if self.reassigned[n.index()] => Stmt::Set(n.index(), self.length_of(*m)?),
             // A borrow of an element of an array of arrays keeps its index.
             St::Let(n, Rhs::Read(Place::Elem(p, i)))
                 if self.slots.list(n.index()) && self.nested_of(p).is_some() =>
@@ -3063,6 +3316,9 @@ impl Arrays<'_> {
                 let (Arg::Val(Val::Name(v)) | Arg::Place(Place::Name(v))) = v else {
                     return Err("a push of an array other than a name's");
                 };
+                if self.view(*m).is_some() {
+                    return Err("a push onto an array whose elements no slot holds");
+                }
                 let len = self.length_of(*v)?;
                 self.root[n.index()] = self.root[m.index()];
                 Stmt::Push(self.root[m.index()], len)
@@ -3072,6 +3328,9 @@ impl Arrays<'_> {
                 else {
                     return Err("a push other than onto a name");
                 };
+                if self.view(*m).is_some() {
+                    return Err("a push onto an array whose elements no slot holds");
+                }
                 let w = self.slots.elem_window(m.index());
                 let v = match v {
                     Arg::Val(v) => val(v, self.slots, w)?,
@@ -3374,7 +3633,7 @@ impl Arrays<'_> {
             } => self.switch(*on, arms)?,
             St::Trap => Stmt::Trap,
             // A release changes no value the model reads.
-            St::Drop(..) => return Ok(None),
+            St::Drop(..) | St::Row { .. } => return Ok(None),
             St::Check(c) => match &c.guard {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
                     self.measure(atoms, c.rule)?
@@ -3413,6 +3672,17 @@ impl Arrays<'_> {
                 }
                 _ => return Err("a check other than a clause or an index"),
             },
+            St::Return { is_try: true, .. } => return Err("a return of a `?`"),
+            St::Do { .. } => return Err("a call for its effect on its arguments"),
+            St::Store {
+                place: Place::Global(_),
+                ..
+            } => return Err("a store into module state"),
+            St::Store {
+                place: Place::Name(_),
+                ..
+            } => return Err("a store of an array into another"),
+            St::Store { .. } => return Err("a store outside the fragment"),
             _ => return Err("a row outside the fragment"),
         }))
     }
@@ -3432,6 +3702,15 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
                 .any(|v| matches!(v, Val::Name(n) if slots.list(n.index()))) =>
         {
             return Err("an operator on an array")
+        }
+        // An operator on a float or another value the model holds nothing
+        // of answers any value.
+        Rhs::Prim(_, args, _)
+            if (args.iter()).any(
+                |v| matches!(v, Val::Name(n) if matches!(slots.kind(n.index()), Kind::Opaque)),
+            ) =>
+        {
+            return Err("an operator on a value the model holds nothing of")
         }
         Rhs::Prim(op, args, _) => (op, args),
         // A call of a function a quantifier calls is its relation on the

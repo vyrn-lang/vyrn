@@ -1,1 +1,0 @@
-an_operator_on_two_strings_is_outside_the_model.vyrn:4:4: the proof of `tail` does not hold: `vcgen` reads no body with an operator on an array
