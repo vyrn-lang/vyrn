@@ -3424,6 +3424,15 @@ impl Arrays<'_> {
 fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
         Rhs::Val(v) => return val(v, slots, w),
+        // An operator on arrays, a string's equality, reads their contents,
+        // which no slot holds.
+        Rhs::Prim(_, args, _)
+            if args
+                .iter()
+                .any(|v| matches!(v, Val::Name(n) if slots.list(n.index()))) =>
+        {
+            return Err("an operator on an array")
+        }
         Rhs::Prim(op, args, _) => (op, args),
         // A call of a function a quantifier calls is its relation on the
         // words of the two arguments.
