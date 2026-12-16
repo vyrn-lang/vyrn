@@ -122,12 +122,30 @@ enum Kind {
     Array { elem: Type },
     /// A record: field `fields[i]` in slot `first + i`, in declaration order.
     Record { first: usize, fields: Vec<Field> },
+    /// An array of records, as one array per field, every array of one
+    /// length: the first field's in the name's own array, so its length is
+    /// the name's, and field `fields[i]` past it in array `first + i - 1`.
+    Records { first: usize, fields: Vec<Field> },
     /// A sum: its tag, the variant's position in its declaration, in slot
     /// `tag`, and payload `j` of variant `i` in slot `variants[i].1 + j`.
     Sum {
         tag: usize,
         variants: Vec<(String, usize, Vec<Type>)>,
     },
+}
+
+/// The fields of the record `ty` names, where each is an integer or a
+/// `Bool` and there is one at least.
+fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
+    let fields = match ty {
+        Type::Record(fs) => fs.clone(),
+        Type::Named(n) => match &types.get(n.as_str())?.base {
+            Type::Record(fs) if types[n.as_str()].type_params.is_empty() => fs.clone(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!fields.is_empty() && fields.iter().all(|f| bounds(&f.ty).is_some())).then_some(fields)
 }
 
 /// What a name of type `ty` holds, its parts numbered from `next`, which
@@ -153,6 +171,15 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
         {
             let elem = t.array_of().cloned().unwrap_or(Type::Int);
             return Ok(Kind::Array { elem });
+        }
+        t if t.array_of().and_then(|e| record_of(e, types)).is_some() => {
+            let fields = t
+                .array_of()
+                .and_then(|e| record_of(e, types))
+                .unwrap_or_default();
+            let first = *next;
+            *next += fields.len() - 1;
+            return Ok(Kind::Records { first, fields });
         }
         t if opaque(t) && matches!(t, Type::Param(_) | Type::Elem(_)) => return Ok(Kind::Scalar),
         Type::Named(n) => match types.get(n.as_str()) {
@@ -786,7 +813,7 @@ impl Slots {
                     .chain(payloads)
                     .collect()
             }
-            Kind::Scalar | Kind::Array { .. } => Vec::new(),
+            Kind::Scalar | Kind::Array { .. } | Kind::Records { .. } => Vec::new(),
         }
     }
 
@@ -827,7 +854,7 @@ impl Slots {
                 Kind::Sum { variants, .. } => variants
                     .iter()
                     .find_map(|(_, first, ps)| Some(window(ps.get(x.checked_sub(*first)?)?))),
-                Kind::Scalar | Kind::Array { .. } => None,
+                Kind::Scalar | Kind::Array { .. } | Kind::Records { .. } => None,
             })
             .flatten()
     }
@@ -844,6 +871,10 @@ impl Slots {
             match self.kind(x) {
                 Kind::Scalar => t.v.extend(bounds(ty).map(|b| (x, b))),
                 Kind::Array { elem } => t.a.extend(bounds(elem).map(|b| (x, b))),
+                Kind::Records { first, fields } => {
+                    let lists = std::iter::once(x).chain(*first..).zip(fields);
+                    t.a.extend(lists.filter_map(|(a, f)| Some((a, bounds(&f.ty)?))));
+                }
                 Kind::Record { first, fields } => {
                     let fs = fields.iter().enumerate();
                     t.v.extend(fs.filter_map(|(i, f)| Some((first + i, bounds(&f.ty)?))));
@@ -858,6 +889,36 @@ impl Slots {
             }
         }
         t
+    }
+
+    /// Whether name `x` is an array of records.
+    fn records(&self, x: usize) -> bool {
+        matches!(self.kind(x), Kind::Records { .. })
+    }
+
+    /// Whether name `x` is an array: of words, or of records.
+    fn list(&self, x: usize) -> bool {
+        matches!(self.kind(x), Kind::Array { .. } | Kind::Records { .. })
+    }
+
+    /// The arrays array name `x` holds, each with the field of a record
+    /// whose values it holds: `x` alone for an array of words.
+    fn lists(&self, x: usize) -> Vec<(usize, Option<&Field>)> {
+        match self.kind(x) {
+            Kind::Records { first, fields } => (std::iter::once(x).chain(*first..))
+                .zip(fields.iter().map(Some))
+                .collect(),
+            _ => vec![(x, None)],
+        }
+    }
+
+    /// The array of field `f` of the records array name `x` holds.
+    fn list_of(&self, x: usize, f: &str) -> Option<usize> {
+        let lists = self.lists(x).into_iter();
+        lists
+            .filter_map(|(a, g)| Some((a, g?)))
+            .find(|(_, g)| g.name == f)
+            .map(|(a, _)| a)
     }
 
     /// The [`window`] of the elements of array name `x`.
@@ -916,6 +977,7 @@ impl Slots {
                 std::iter::once(tags).chain(payloads).collect()
             }
             Kind::Scalar | Kind::Array { .. } => vec![of(x, ty)],
+            Kind::Records { .. } => Vec::new(),
         }
     }
 
@@ -944,6 +1006,7 @@ impl Slots {
                 }
             }
             Kind::Scalar | Kind::Array { .. } => at(x).to_string(),
+            Kind::Records { .. } => format!("{ty}"),
         }
     }
 
@@ -954,6 +1017,19 @@ impl Slots {
 
     /// The name, the result's slot for the result, and the part of it that
     /// slot `y` holds, as [`Slots::parts`] spells it.
+    /// The array of records name and the field whose values array `a`
+    /// holds, where it holds one's.
+    pub fn list_owner(&self, a: usize) -> Option<(usize, String)> {
+        let names = (0..self.kinds.len()).chain([self.r]);
+        names.filter(|x| self.records(*x)).find_map(|x| {
+            let lists = self.lists(x).into_iter();
+            lists
+                .filter_map(|(l, f)| Some((l, f?)))
+                .find(|(l, _)| *l == a)
+                .map(|(_, f)| (x, f.name.clone()))
+        })
+    }
+
     pub fn owner(&self, y: usize) -> Option<(usize, String)> {
         let names = (0..self.kinds.len()).chain([self.r]);
         let mut found = names.filter_map(|x| {
@@ -972,6 +1048,20 @@ fn code(a: usize, j: usize, r: usize) -> Option<usize> {
 /// `Vyrn.lenAt`: the length of array `a`.
 pub fn len_at(a: usize) -> Option<usize> {
     code(a, 0, 0)
+}
+
+/// `len a = len x` for each array `a` of array of records name `x` past the
+/// name's own, as pairs `0 <= p`: every array of one holds one length.
+fn same_lengths(slots: &Slots, x: usize) -> Result<Vec<Poly>, Unfit> {
+    let at = |a: usize| len_at(a).map(|l| Poly::var(l, 1));
+    let x_len = at(x).ok_or("an array past a clause's atoms")?;
+    let mut polys = Vec::new();
+    for (a, _) in slots.lists(x).into_iter().skip(1) {
+        let a_len = at(a).ok_or("an array past a clause's atoms")?;
+        polys.push(a_len.plus(&x_len, -1));
+        polys.push(x_len.plus(&a_len, -1));
+    }
+    Ok(polys)
 }
 
 /// `Vyrn.getAt`: the element of array `a` at local `x`.
@@ -1249,7 +1339,7 @@ fn operand_poly(k: i64, o: &Operand, slots: &Slots, w: Option<(i128, u128)>) -> 
     let k = i128::from(k);
     match (&o.of, o.part.as_deref()) {
         (Val::Name(n), None) if !slots.whole(n.index()) => Some(Poly::var(n.index(), k)),
-        (Val::Name(n), Some("length")) if slots.array(n.index()) => {
+        (Val::Name(n), Some("length")) if slots.list(n.index()) => {
             Some(Poly::var(len_at(n.index())?, k))
         }
         (Val::Name(n), Some(f)) => Some(Poly::var(slots.field(n.index(), f)?, k)),
@@ -1263,7 +1353,7 @@ fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
     let term = |(k, o): &(i64, Operand)| -> Option<Ex> {
         let e = match (&o.of, o.part.as_deref()) {
             (Val::Name(n), None) if !slots.whole(n.index()) => Ex::Var(n.index()),
-            (Val::Name(n), Some("length")) if slots.array(n.index()) => Ex::Len(n.index()),
+            (Val::Name(n), Some("length")) if slots.list(n.index()) => Ex::Len(n.index()),
             (Val::Name(n), Some(f)) => Ex::Var(slots.field(n.index(), f)?),
             (Val::Lit(Lit::Int(v)), None) => return Some(Ex::Lit(i128::from(*k) * i128::from(*v))),
             _ => return None,
@@ -1597,10 +1687,15 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
             ghosts,
             sized: (body.params.iter())
                 .map(|p| p.index())
-                .filter(|p| slots.array(*p))
+                .filter(|p| slots.list(*p))
                 .collect(),
         };
         let mut ss = m.rows(&body.stmts)?;
+        // The arrays of a parameter's records start of one length.
+        for p in body.params.iter().filter(|p| slots.records(p.index())) {
+            let polys = same_lengths(slots, p.index())?;
+            ss.insert(0, Stmt::Assume(polys, Vec::new()));
+        }
         if !crate::core::returns(&body.stmts) {
             ss.push(Stmt::Ret(Ex::Lit(0)));
         }
@@ -1924,6 +2019,9 @@ fn clause_atom(
         let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
         for t in &o.args {
             let n = name(t)?;
+            if slots.records(n) {
+                return Err("a call on an array of records in a clause");
+            }
             match slots.array(n) {
                 true => arrays.push(n),
                 false => words.push(n),
@@ -2131,6 +2229,11 @@ impl Arrays<'_> {
                 }
                 Stmt::Push(self.root[name(a)?.index()], Ex::Var(v.index()))
             }
+            vyrn_frontend::core::Step::Pop(a)
+                if self.slots.records(self.root[name(a)?.index()]) =>
+            {
+                return Err("a law's pop of an array of records")
+            }
             vyrn_frontend::core::Step::Pop(a) => Stmt::Pop(self.root[name(a)?.index()]),
             vyrn_frontend::core::Step::Hold => Stmt::Block(Vec::new()),
         };
@@ -2243,8 +2346,8 @@ impl Arrays<'_> {
             let Arg::Val(Val::Name(m)) = a else {
                 return Err("a call on other than names it reads");
             };
-            if self.whole(*m) {
-                return Err("a call on a record or a sum");
+            if self.whole(*m) || self.slots.records(m.index()) {
+                return Err("a call on a record, a sum or an array of records");
             }
             if self.array(*m) {
                 arrays.push(self.root[m.index()]);
@@ -2371,9 +2474,40 @@ impl Arrays<'_> {
     /// The slot of the array `p` names.
     fn of(&self, p: &Place) -> Result<usize, Unfit> {
         match p {
-            Place::Name(n) if self.array(*n) => Ok(self.root[n.index()]),
+            Place::Name(n) if self.slots.list(n.index()) => Ok(self.root[n.index()]),
             _ => Err("a read of a place other than an array name"),
         }
+    }
+
+    /// The pop of the array `p` names: of each of its arrays.
+    fn pop(&self, p: &Place) -> Result<Stmt, Unfit> {
+        let a = self.of(p)?;
+        let lists = self.slots.lists(a).into_iter();
+        Ok(Stmt::Block(lists.map(|(l, _)| Stmt::Pop(l)).collect()))
+    }
+
+    /// The array of field `f` of the elements of the array of records `p`
+    /// names.
+    fn list_of(&self, p: &Place, f: &str) -> Result<usize, Unfit> {
+        let a = self.of(p)?;
+        (self.slots.list_of(a, f)).ok_or("a field of an element other than a record's")
+    }
+
+    /// Each array of the array of records `p` names, with the slot of the
+    /// same field of record name `r`.
+    fn by_field(&self, p: &Place, r: Name) -> Result<Vec<(usize, usize)>, Unfit> {
+        let a = self.of(p)?;
+        if !self.slots.records(a) {
+            return Err("a record in an array other than of records");
+        }
+        let lists = self.slots.lists(a).into_iter();
+        lists
+            .map(|(l, f)| {
+                let f = f.ok_or("an array of records with a word")?;
+                let x = self.slots.field(r.index(), &f.name);
+                Ok((l, x.ok_or("a record of a type other than its array's")?))
+            })
+            .collect()
     }
 
     fn rows(&mut self, ss: &[St]) -> Result<Vec<Stmt>, Unfit> {
@@ -2509,8 +2643,8 @@ impl Arrays<'_> {
                 if callee == "@pop" && self.unread.contains(&n.index()) =>
             {
                 match &args[..] {
-                    [(Arg::Place(p), _)] => Stmt::Pop(self.of(p)?),
-                    [(Arg::Val(Val::Name(m)), _)] => Stmt::Pop(self.of(&Place::Name(*m))?),
+                    [(Arg::Place(p), _)] => self.pop(p)?,
+                    [(Arg::Val(Val::Name(m)), _)] => self.pop(&Place::Name(*m))?,
                     _ => return Err("a pop other than of a name"),
                 }
             }
@@ -2524,6 +2658,9 @@ impl Arrays<'_> {
                 };
                 // The builtin answers a sum of two variants: one with the
                 // element, one with nothing.
+                if self.slots.records(a) {
+                    return Err("a pop of a record");
+                }
                 let (tag, variants) = self.slots.sum(n.index()).ok_or("a pop into a record")?;
                 let at = |k: usize| variants.iter().position(|v| v.2.len() == k);
                 let (Some(some), Some(none), 2) = (at(1), at(0), variants.len()) else {
@@ -2544,15 +2681,46 @@ impl Arrays<'_> {
                     Stmt::Ite(Ex::Var(test), full, empty),
                 ])
             }
+            St::Let(n, Rhs::Read(Place::Elem(p, i))) if self.whole(*n) => {
+                let i = self.index(self.val(i)?);
+                let sets = self.by_field(p, *n)?.into_iter();
+                Stmt::Block(
+                    sets.map(|(l, x)| Stmt::Set(x, Ex::Get(l, Box::new(i.clone()))))
+                        .collect(),
+                )
+            }
             St::Let(n, _) if self.whole(*n) => {
                 return Err("a record or a sum other than a name's, a literal or a variant")
             }
-            St::Let(n, Rhs::Read(Place::Field(p, f))) if !matches!(&**p, Place::Name(m) if self.array(*m)) => {
+            St::Let(n, Rhs::Read(Place::Field(p, f))) if matches!(&**p, Place::Elem(..)) => {
+                let Place::Elem(p, i) = &**p else {
+                    unreachable!("matched above")
+                };
+                let i = self.index(self.val(i)?);
+                Stmt::Set(n.index(), Ex::Get(self.list_of(p, f)?, Box::new(i)))
+            }
+            St::Let(n, Rhs::Read(Place::Field(p, f))) if !matches!(&**p, Place::Name(m) if self.slots.list(m.index())) => {
                 Stmt::Set(n.index(), Ex::Var(self.field(p, f)?))
             }
-            St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m))) if self.array(*n) => {
+            St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)))
+                if self.slots.list(n.index()) =>
+            {
                 self.root[n.index()] = self.root[m.index()];
                 return Ok(None);
+            }
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if self.slots.records(n.index()) && callee == "@push" =>
+            {
+                let [(Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _), (v, _)] = &args[..]
+                else {
+                    return Err("a push other than onto a name");
+                };
+                let (Arg::Val(Val::Name(r)) | Arg::Place(Place::Name(r))) = v else {
+                    return Err("a push of a record other than a name's");
+                };
+                let pushes = self.by_field(&Place::Name(*m), *r)?.into_iter();
+                self.root[n.index()] = self.root[m.index()];
+                Stmt::Block(pushes.map(|(l, x)| Stmt::Push(l, Ex::Var(x))).collect())
             }
             St::Let(n, Rhs::Call { callee, args, .. }) if self.array(*n) && callee == "@push" => {
                 let [(Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _), (v, _)] = &args[..]
@@ -2572,13 +2740,19 @@ impl Arrays<'_> {
             // slot is read nowhere before, so the runs of the model that
             // keep it empty are the program's.
             St::Let(n, Rhs::Make(Ctor::Array, vs))
-                if self.array(*n) && vs.is_empty() && self.depth == 0 =>
+                if self.slots.list(n.index()) && vs.is_empty() && self.depth == 0 =>
             {
-                let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
+                let mut polys = Vec::new();
+                for (a, _) in self.slots.lists(n.index()) {
+                    let len = len_at(a).ok_or("an array past a clause's atoms")?;
+                    polys.extend([Poly::var(len, -1), Poly::var(len, 1)]);
+                }
                 self.sized.push(n.index());
-                Stmt::Assume(vec![Poly::var(len, -1), Poly::var(len, 1)], Vec::new())
+                Stmt::Assume(polys, Vec::new())
             }
-            St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
+            St::Let(n, _) if self.slots.list(n.index()) => {
+                return Err("an array other than a name's")
+            }
             St::Let(n, Rhs::Read(Place::Elem(p, i))) => {
                 let i = self.index(self.val(i)?);
                 Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(i)))
@@ -2628,6 +2802,19 @@ impl Arrays<'_> {
                 place: Place::Field(p, f),
                 value,
                 ..
+            } if matches!(&**p, Place::Elem(..)) => {
+                let Place::Elem(p, i) = &**p else {
+                    unreachable!("matched above")
+                };
+                let l = self.list_of(p, f)?;
+                let lists = self.slots.lists(self.of(p)?);
+                let w = (lists.iter()).find_map(|(m, g)| window(&g.filter(|_| *m == l)?.ty));
+                Stmt::Store(l, self.val(i)?, val(value, self.slots, w)?)
+            }
+            St::Store {
+                place: Place::Field(p, f),
+                value,
+                ..
             } => {
                 let x = self.field(p, f)?;
                 Stmt::Set(x, self.val_at(value, x)?)
@@ -2636,12 +2823,25 @@ impl Arrays<'_> {
                 place: Place::Name(n),
                 value,
                 ..
-            } if !self.array(*n) => self.set(n.index(), value)?,
+            } if !self.slots.list(n.index()) => self.set(n.index(), value)?,
             St::Store {
                 place: Place::Name(n),
                 value: Val::Name(m),
                 ..
             } if self.root[n.index()] == self.root[m.index()] => return Ok(None),
+            St::Store {
+                place: Place::Elem(p, i),
+                value: Val::Name(r),
+                ..
+            } if self.whole(*r) => {
+                let i = self.val(i)?;
+                let stores = self.by_field(p, *r)?.into_iter();
+                Stmt::Block(
+                    stores
+                        .map(|(l, x)| Stmt::Store(l, i.clone(), Ex::Var(x)))
+                        .collect(),
+                )
+            }
             St::Store {
                 place: Place::Elem(p, i),
                 value,
@@ -2675,8 +2875,8 @@ impl Arrays<'_> {
                 rhs: Rhs::Call { callee, args, .. },
                 ..
             } if callee == "@pop" => match &args[..] {
-                [(Arg::Place(p), _)] => Stmt::Pop(self.of(p)?),
-                [(Arg::Val(Val::Name(n)), _)] => Stmt::Pop(self.of(&Place::Name(*n))?),
+                [(Arg::Place(p), _)] => self.pop(p)?,
+                [(Arg::Val(Val::Name(n)), _)] => self.pop(&Place::Name(*n))?,
                 _ => return Err("a pop other than of a name"),
             },
             St::If {
@@ -2723,6 +2923,7 @@ impl Arrays<'_> {
                     let len = Poly::var(len_at(*a).ok_or("an array past a clause's atoms")?, 1);
                     inv.push(len.clone());
                     inv.push(len.scale(-1).shift(MAX));
+                    inv.extend(same_lengths(self.slots, *a)?);
                 }
                 self.depth += 1;
                 let body = self.nested(body, Vec::new());

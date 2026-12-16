@@ -1,0 +1,28 @@
+// `qs` may hold one record where the read takes the second, so the
+// goal `index` is refused.
+type P = { x: Int64, y: Int64 }
+
+fn grow(ps: Array<P>) -> Int64 where value >= 0 {
+    let mut qs: Array<P> = []
+    let mut i = 0
+    while i < ps.length where 0 <= i && i <= ps.length && qs.length == i {
+        let p = ps[i]
+        qs.push(p)
+        i = i + 1
+    }
+    let mut t = 0
+    if qs.length > 0 {
+        qs[0].x = 5
+        t = qs[1].x
+        let r = qs[qs.length - 1]
+        qs[0] = r
+        qs.pop()
+    }
+    return t
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

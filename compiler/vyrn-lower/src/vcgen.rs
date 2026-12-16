@@ -2611,18 +2611,28 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         (None, None) if x < r => slots.clause_name(x).map_or(format!("y{x}"), str::to_string),
         (None, None) => format!("y{}", x - r - 1),
     };
+    // An element of array `a` at `j`: of a field's array, the field of the
+    // record there.
+    let elem = |a: usize, j: String| match slots.list_owner(a) {
+        Some((n, f)) => format!("{}[{j}].{f}", spoken(n)),
+        None => format!("{}[{j}]", local(a)),
+    };
+    let length = |a: usize| match slots.list_owner(a) {
+        Some((n, f)) if n != a => format!("{}.{f}.length", spoken(n)),
+        _ => format!("{}.length", local(a)),
+    };
     let word = |c: usize| match model::atomic(c) {
         model::Atomic::Local(x) => local(x),
-        model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
-        model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
+        model::Atomic::Read { a, r: 1, j } => elem(a, local(j)),
+        model::Atomic::Read { a, j, .. } => elem(a, j.to_string()),
     };
     let name = |c: usize| match (model::rel_parts(c), model::atomic(c)) {
         (Some((k, x, y)), _) => format!("rel{k}({}, {})", word(x), word(y)),
         (None, a) => match a {
             model::Atomic::Local(x) => local(x),
-            model::Atomic::Read { a, r: 0, .. } => format!("{}.length", local(a)),
-            model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
-            model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
+            model::Atomic::Read { a, r: 0, .. } => length(a),
+            model::Atomic::Read { a, r: 1, j } => elem(a, local(j)),
+            model::Atomic::Read { a, j, .. } => elem(a, j.to_string()),
         },
     };
     let terms = |l: &Poly| {
