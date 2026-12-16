@@ -61,7 +61,7 @@ when neither is before the other.
 ## sorted
 
 ```vyrn
-fn sorted<O>(xs: Array<Elem<O>>) -> Bool
+fn sorted<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 ```
 
 Whether no value of `xs` is before the one ahead of it under `O`. In a
@@ -70,7 +70,7 @@ clause it states a fact the prover tracks and nothing checks at run time.
 ## strict
 
 ```vyrn
-fn strict<O>(xs: Array<Elem<O>>) -> Bool
+fn strict<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])) && !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
 ```
 
 Whether each value of `xs` is before the next under `O`: sorted, with no
