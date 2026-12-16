@@ -1464,7 +1464,13 @@ fn seeded<'a>(
                 // the implication from nothing.
                 if !f.proof.is_empty() {
                     let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+                    // A fact clause of the result is a predicate call as
+                    // any other to the prover.
+                    let facts = vyrn_frontend::core::check::guarantees(f, decls, &program.orders);
+                    let facts =
+                        (facts.unwrap_or_default().into_iter()).map(|g| (None, g.0.stated(0)));
                     let plain = (opaque.unwrap_or_default().into_iter())
+                        .chain(facts)
                         .filter(|(k, _)| k.is_none())
                         .map(|(_, s)| vyrn_frontend::core::check::Implied {
                             when: Vec::new(),
@@ -1477,8 +1483,11 @@ fn seeded<'a>(
             if !f.proof.is_empty() {
                 let decls = b.proto.types();
                 let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+                let facts = vyrn_frontend::core::check::requirements(f, decls, &program.orders);
+                let facts = (facts.unwrap_or_default().into_iter()).map(|r| r.fact.stated(r.param));
                 b.body.needs = (opaque.unwrap_or_default().into_iter())
                     .filter_map(|(k, s)| k.map(|_| s))
+                    .chain(facts)
                     .collect();
             }
             b.body.laws = laws(program, b.proto.types(), &b.body);
@@ -9394,7 +9403,7 @@ fn laws(
 
 /// The step of `f`'s body where it has a `proof` and its body is one push
 /// onto, or one pop of, a `modify` array parameter.
-fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend::core::Step> {
+pub(crate) fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend::core::Step> {
     use vyrn_frontend::ast::{Expr, Stmt};
     use vyrn_frontend::core::Step;
     if f.proof.is_empty() || f.ret_clause.is_none() {

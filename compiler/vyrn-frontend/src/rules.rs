@@ -816,7 +816,6 @@ rules! {
         "`{call}` orders here by `{order}`, which `{caller}` does not write, so no call of \
         `{caller}` answers that it joins orders of one type: write `{order}` in `{caller}`";
     NotAnOrder { ty } "`{ty}` is no order: an order is an `Asc`, a `Desc` or a `Then`";
-    FactForm { word } "a fact clause is written `{word}<O>(value)`, with one order";
     FactConjunct { word }
         "`{word}` states a fact, which no run-time check decides, so it is joined to \
         its clause only by `&&`, never under `||` or `!`";
@@ -847,15 +846,15 @@ rules! {
         "`{word}<{order}>(value)` states a fact of an `Array<{elem}>`, and `value` is of \
         type `{ty}`";
     FactMissing { callee, arg, word, order }
-        "`{callee}` needs {arg} {word} by `{order}`, and nothing shows it is";
+        "`{callee}` needs `{word}<{order}>` of {arg}, and nothing shows it holds";
     FactOtherOrder { callee, arg, word, order, held }
-        "`{callee}` needs {arg} {word} by `{order}`, and it is sorted by `{held}`";
+        "`{callee}` needs `{word}<{order}>` of {arg}, and it holds `{word}<{held}>`";
     FactBroken { callee, arg, word, order, write, at }
-        "`{callee}` needs {arg} {word} by `{order}`, and the {write} on line {at} may \
+        "`{callee}` needs `{word}<{order}>` of {arg}, and the {write} on line {at} may \
         break it";
     ResultFactMissing { name, word, order }
-        "the result of `{name}` is {word} by `{order}`, and nothing shows the value \
-        returned here is";
+        "the result of `{name}` holds `{word}<{order}>`, and nothing shows the value \
+        returned here does";
     FrameUnkept { name, state }
         "the result clause of `{name}` keeps every key of `{state}`, and a write \
         of `{state}` before this return may add or drop one: only a write \
@@ -863,7 +862,7 @@ rules! {
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
-        "the result of `{name}` is {word} by `{order}`, and the {write} on line {at} \
+        "the result of `{name}` holds `{word}<{order}>`, and the {write} on line {at} \
         may break it";
     LetClauseForm { name }
         "the `where` clause of `{name}` may compare only `value`, its `.length`, \

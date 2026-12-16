@@ -1,7 +1,8 @@
 //! The orders of `std/order`: `Asc`, `Desc`, `Then`, `Elem`, the `Order`
-//! bound, `before` and the fact words `sorted` and `strict`, which the compiler reads by their `std/order`
+//! bound and `before`, which the compiler reads by their `std/order`
 //! declarations, never by spelling, so a program that does not import them
-//! may declare its own.
+//! may declare its own. An order predicate, such as `std/order`'s `sorted`,
+//! is known by its signature alone ([`Names::pred`]).
 //!
 //! The loader records the linked names of those declarations ([`Names`]).
 //! [`name`] then rewrites every written order into [`Type::Order`], its
@@ -35,15 +36,6 @@ pub enum Known {
     Order,
     /// `before<O>(a, b)`: `a` strictly before `b` under `O`.
     Before,
-    /// `sorted<O>(xs)` and `strict<O>(xs)`, the facts the prover tracks
-    /// ([`crate::core::check::Word`]): `Vyrn.Seq.Sorted` and `Strict` in
-    /// std/logic. The walk (`vyrn_lower::fact_flow`) applies three theorems,
-    /// none about a call, and the kernel checks each step: a prefix of a
-    /// sorted array is sorted (`sorted_prefix`); a sorted array followed by
-    /// one element not before its last is sorted (`sorted_snoc`); each
-    /// element of a sorted array is not after the next (`pop_sorted_le`).
-    Sorted,
-    Strict,
     /// `std/option`'s `isSome(o)` and `isNone(o)`: a result clause
     /// `isSome(value) ==> q` states `q` on the arm that binds the variant.
     IsSome,
@@ -67,8 +59,6 @@ impl Known {
             "Elem" => Known::Elem,
             "Order" => Known::Order,
             "before" => Known::Before,
-            "sorted" => Known::Sorted,
-            "strict" => Known::Strict,
             "isSome" => Known::IsSome,
             "isNone" => Known::IsNone,
             "payload" => Known::Payload,
@@ -91,7 +81,7 @@ impl Known {
 /// The linked names of the compiler-known declarations of `std/order` and
 /// `std/option` in one program. Empty where the program links neither.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Names(Vec<(String, Known)>);
+pub struct Names(Vec<(String, Known)>, Vec<String>);
 
 impl Names {
     /// The declarations of `program` that `std/order` or `std/option` makes,
@@ -107,13 +97,39 @@ impl Names {
         let fns = (program.functions.iter().chain(program.intrinsics()))
             .filter(|f| ours(&f.module))
             .map(|f| f.name.as_str());
-        Names(
-            types
-                .chain(protocols)
-                .chain(fns)
-                .filter_map(|n| Some((n.to_string(), known(n)?)))
-                .collect(),
-        )
+        let known: Vec<(String, Known)> = types
+            .chain(protocols)
+            .chain(fns)
+            .filter_map(|n| Some((n.to_string(), known(n)?)))
+            .collect();
+        let bound = known
+            .iter()
+            .find(|(_, k)| *k == Known::Order)
+            .map(|(n, _)| n);
+        // An order predicate, by its signature alone: one type parameter
+        // bound by `Order`, one array parameter, a `Bool` answer.
+        let pred = |f: &crate::ast::Function| match (&f.type_params[..], &f.params[..], &f.ret) {
+            ([tp], [p], Type::Bool) if p.ty.array_of().is_some() => {
+                (f.type_bounds.get(&tp.name)).is_some_and(|bs| bs.iter().any(|b| Some(b) == bound))
+            }
+            _ => false,
+        };
+        let preds = (program.functions.iter())
+            .filter(|f| pred(f))
+            .map(|f| f.name.to_string())
+            .collect();
+        Names(known, preds)
+    }
+
+    /// Whether the function linked as `name` is an order predicate: a fact
+    /// clause `name<O>(value)` states it of a sequence.
+    pub fn pred(&self, name: &str) -> bool {
+        self.1.iter().any(|n| n == name)
+    }
+
+    /// The order predicates' linked names ([`Names::pred`]).
+    pub fn preds(&self) -> &[String] {
+        &self.1
     }
 
     /// The names an unlinked parse reads `std/option`'s declarations by, each
@@ -126,6 +142,7 @@ impl Names {
                 .iter()
                 .filter_map(|n| Some((n.to_string(), Known::of(n)?)))
                 .collect(),
+            Vec::new(),
         )
     }
 
@@ -258,6 +275,11 @@ impl Order {
         }));
         a.params.extend(b.params);
         Ok(a.normal())
+    }
+
+    /// The type parameters the order's parameter keys stand for.
+    pub fn params(&self) -> &[Type] {
+        &self.params
     }
 
     /// Whether a key is a type parameter's order.
@@ -412,6 +434,82 @@ impl Order {
         self.elem == o.elem
             && self.keys.len() >= o.keys.len()
             && self.keys.iter().zip(&o.keys).all(|(a, b)| same(a, b))
+    }
+
+    /// Each way `o` reads as `self`, an order whose parameter keys stand for
+    /// any orders: the order each parameter then stands for, by its type,
+    /// extending `bound`. A parameter key stands for one key of `o` or more,
+    /// reversed where the key runs descending. A theorem of orders of type
+    /// parameters applies to an instance by these bindings, so no order is
+    /// read by its name.
+    pub fn bindings(&self, o: &Order, bound: &[(Type, Order)]) -> Vec<Vec<(Type, Order)>> {
+        fn same(a: &Key, ao: &Order, b: &Key, bo: &Order) -> bool {
+            a.desc == b.desc
+                && match (&a.leaf, &b.leaf) {
+                    (Leaf::Param(i), Leaf::Param(j)) => ao.params[*i] == bo.params[*j],
+                    (x, y) => x == y,
+                }
+        }
+        fn go(
+            p: &Order,
+            i: usize,
+            o: &Order,
+            j: usize,
+            bound: Vec<(Type, Order)>,
+            out: &mut Vec<Vec<(Type, Order)>>,
+        ) {
+            let Some(k) = p.keys.get(i) else {
+                if j == o.keys.len() {
+                    out.push(bound);
+                }
+                return;
+            };
+            let Leaf::Param(n) = k.leaf else {
+                if o.keys.get(j).is_some_and(|x| same(k, p, x, o)) {
+                    go(p, i + 1, o, j + 1, bound, out);
+                }
+                return;
+            };
+            let ty = &p.params[n];
+            let sub = |l: usize| {
+                let keys = o.keys[j..j + l].to_vec();
+                let s = Order {
+                    elem: o.elem.clone(),
+                    keys,
+                    params: o.params.clone(),
+                };
+                if k.desc {
+                    Order::desc(s)
+                } else {
+                    s
+                }
+            };
+            match bound.iter().find(|(t, _)| t == ty) {
+                Some((_, b)) => {
+                    let b = if k.desc {
+                        Order::desc(b.clone())
+                    } else {
+                        b.clone()
+                    };
+                    let l = b.keys.len();
+                    let fits = j + l <= o.keys.len()
+                        && (b.keys.iter().zip(&o.keys[j..j + l])).all(|(x, y)| same(x, &b, y, o));
+                    if fits {
+                        go(p, i + 1, o, j + l, bound, out);
+                    }
+                }
+                None => {
+                    for l in 1..=o.keys.len().saturating_sub(j) {
+                        let mut more = bound.clone();
+                        more.push((ty.clone(), sub(l).normal()));
+                        go(p, i + 1, o, j + l, more, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(self, 0, o, 0, bound.to_vec(), &mut out);
+        out
     }
 
     /// The keys of `self` past `o`'s, as an order, where `self` refines `o`
@@ -594,7 +692,7 @@ fn convert(
         (Known::Asc, _) => return Err(arity("a type and field names")),
         (Known::Desc | Known::Elem, _) => return Err(arity("one order")),
         (Known::Then, _) => return Err(arity("two orders")),
-        (Known::Order | Known::Before | Known::Sorted | Known::Strict, _) => return Ok(None),
+        (Known::Order | Known::Before, _) => return Ok(None),
         (Known::IsSome | Known::IsNone, _) => return Ok(None),
         (Known::Payload | Known::Prefix | Known::Suffix | Known::Update, _) => return Ok(None),
     };

@@ -399,7 +399,9 @@ fn the_postulate_census_only_shrinks() {
                 externs.push(func.name.clone());
             } else if func.is_intrinsic {
                 intrinsics.push(func.name.clone());
-            } else if block.stmts.is_empty() {
+            } else if block.stmts.is_empty() && func.proof.is_empty() {
+                // An empty body with a proof is a theorem of its parameters
+                // as they stand, which the prover checks: no postulate.
                 empty += 1;
             } else if matches!(block.stmts.first(),
                 Some(vyrn_frontend::ast::Stmt::Expr(vyrn_frontend::ast::Expr::Call { name, .. }, _))

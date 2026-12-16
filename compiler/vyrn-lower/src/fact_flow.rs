@@ -56,6 +56,12 @@ use vyrn_frontend::core::check::{
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::rules::DeclName;
+
+use crate::laws::Laws;
+
+/// The implications a fact may take to reach another ([`Laws::derives`]).
+const DEPTH: usize = 3;
 use vyrn_frontend::effects::Effects;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::order::{Known, Order};
@@ -107,6 +113,8 @@ pub(crate) struct Facts<'a> {
             HashMap<String, vyrn_frontend::ast::TypeDecl>,
         )>,
     >,
+    /// The laws the walk reads by shape.
+    laws: Laws,
 }
 
 /// What a function's clauses state that the judgment reads: the parameters'
@@ -222,7 +230,9 @@ impl<'a> Facts<'a> {
                 }
             }
         }
+        let laws = Laws::of(program, &|i| clauses.get(&i).map(|c| c.implied.clone()));
         let mut facts = Facts {
+            laws,
             program,
             clauses,
             intrinsic,
@@ -237,6 +247,11 @@ impl<'a> Facts<'a> {
         };
         facts.summarize(built, served, decls);
         Some(facts)
+    }
+
+    /// The index of the word `w` in the laws' words.
+    fn word(&self, w: &Word) -> Option<usize> {
+        self.laws.words.iter().position(|x| *x == w.0)
     }
 
     /// The summary of `b`, for the judgment memo; empty for a body with
@@ -379,7 +394,7 @@ impl<'a> Facts<'a> {
         let start = (shown.into_iter().enumerate())
             .map(|(i, shown)| match open(i) {
                 true => (candidates[i].0.iter())
-                    .flat_map(|o| [false, true].map(|s| fact(s, o)))
+                    .flat_map(|o| (0..this.laws.words.len()).map(|w| fact(&this.laws, w, o)))
                     .collect(),
                 false => shown,
             })
@@ -423,11 +438,11 @@ impl<'a> Facts<'a> {
         let mut out = Vec::new();
         for o in orders.unwrap_or(&met) {
             let order = j.id(o.clone());
-            for strict in [false, true] {
-                let h = Held { strict, order };
+            for word in 0..self.laws.words.len() {
+                let h = Held { word, order };
                 let all = |(st, r): &(State, Name)| j.holds(st, *r, h);
                 if !returned.is_empty() && returned.iter().all(all) {
-                    out.push(fact(strict, o));
+                    out.push(fact(&self.laws, word, o));
                 }
             }
         }
@@ -718,10 +733,10 @@ impl crate::fixpoint::Lattice for Met {
     }
 }
 
-/// `strict<o>` or `sorted<o>` as a clause states it.
-fn fact(strict: bool, o: &Order) -> Fact {
+/// The word `w` of `laws` at `o`, as a clause states it.
+fn fact(laws: &Laws, w: usize, o: &Order) -> Fact {
     Fact {
-        word: if strict { Word::Strict } else { Word::Sorted },
+        word: Word(laws.words[w].clone()),
         order: Type::Order(Box::new(o.clone())),
     }
 }
@@ -792,10 +807,11 @@ pub(crate) struct Atom {
     pub(crate) order: usize,
 }
 
-/// A fact an array holds: sorted, or strictly sorted, by `order`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A fact an array holds: the order predicate [`Laws::words`] holds at
+/// `word`, at the order `order`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Held {
-    pub(crate) strict: bool,
+    pub(crate) word: usize,
     pub(crate) order: usize,
 }
 
@@ -1146,11 +1162,10 @@ impl<'a> Judge<'a> {
                 let Some(order) = self.order_of(&f.order, &[]) else {
                     continue;
                 };
-                let strict = f.word == Word::Strict;
-                st.held
-                    .entry(*n)
-                    .or_default()
-                    .insert(Held { strict, order });
+                let Some(word) = self.facts.word(&f.word) else {
+                    continue;
+                };
+                st.held.entry(*n).or_default().insert(Held { word, order });
             }
             for s in &p.opaque {
                 let o = self.typed(&s.atom, &[]);
@@ -1195,19 +1210,19 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether `n` holds `want`: an array of one element holds every fact, a strict
-    /// fact gives the sorted one, a finer order gives a coarser one, and a
-    /// strict fact of a coarser order gives a finer one.
+    /// Whether `n` holds `want`: by a law of small arrays where `n` has at
+    /// most one element, or by the laws that one fact implies another
+    /// ([`Laws::derives`]).
     fn holds(&self, st: &State, n: Name, want: Held) -> bool {
-        if st.dead || st.single.contains(&n) {
+        let laws = &self.facts.laws;
+        let w = &self.orders[want.order];
+        if st.dead || (st.single.contains(&n) && laws.small(want.word, w)) {
             return true;
         }
-        let w = &self.orders[want.order];
-        st.held.get(&n).into_iter().flatten().any(|h| {
-            let o = &self.orders[h.order];
-            match want.strict {
-                false => o.refines(w) || (h.strict && w.refines(o)),
-                true => h.strict && w.refines(o),
+        (st.held.get(&n).into_iter().flatten()).any(|h| {
+            *h == want || {
+                let o = &self.orders[h.order];
+                laws.derives(h.word, o, want.word, w, DEPTH)
             }
         })
     }
@@ -1783,11 +1798,13 @@ impl<'a> Judge<'a> {
         let held = self.held(st, xs);
         let mut kept = BTreeSet::new();
         for h in held {
+            let o = self.orders[h.order].clone();
+            let needs = self.facts.laws.extend(h.word, &o);
             let ok = match value {
-                Some(v) => {
-                    let a = self.atom(Term::Last(xs), v, h.strict, h.order);
+                Some(v) => needs.into_iter().any(|strict| {
+                    let a = self.atom(Term::Last(xs), v, strict, h.order);
                     st.proves(a)
-                }
+                }),
                 None => false,
             };
             if ok {
@@ -1823,16 +1840,29 @@ impl<'a> Judge<'a> {
     }
 
     /// `xs` loses its last element, which `t` holds where it is `Some`
-    /// ([`Flow::Truncate`]): `xs` is a prefix of what it was, so it keeps
-    /// its facts, and each fact puts its new last not after that element.
+    /// ([`Flow::Truncate`]): `xs` keeps each fact a law of prefixes keeps,
+    /// and each law of adjacent elements relates its new last and that
+    /// element.
     fn truncate(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
         self.give(Given::Pop { xs, t });
         let held = self.held(st, xs);
         st.rename(Term::Last(xs), Term::Taken(t));
+        let mut kept = BTreeSet::new();
         for h in held {
-            let a = self.atom(Term::Last(xs), Term::Taken(t), h.strict, h.order);
-            st.atoms.insert(a);
+            let o = self.orders[h.order].clone();
+            for strict in self.facts.laws.adjacent(h.word, &o) {
+                let a = self.atom(Term::Last(xs), Term::Taken(t), strict, h.order);
+                self.give(Given::Law(a));
+                st.atoms.insert(a);
+            }
+            if self.facts.laws.prefix(h.word, &o) {
+                kept.insert(h);
+            }
         }
+        match kept.is_empty() {
+            true => st.held.remove(&xs),
+            false => st.held.insert(xs, kept),
+        };
         let none = st.empty.contains(&xs);
         st.full.remove(&xs);
         if st.single.contains(&xs) {
@@ -1852,7 +1882,12 @@ impl<'a> Judge<'a> {
             for o in 0..self.orders.len() {
                 let down = self.id(Order::desc(self.orders[o].clone()));
                 for order in [o, down] {
-                    held.extend([false, true].map(|strict| Held { strict, order }));
+                    for word in 0..self.facts.laws.words.len() {
+                        let h = Held { word, order };
+                        if self.facts.laws.small(word, &self.orders[order]) && !held.contains(&h) {
+                            held.push(h);
+                        }
+                    }
                 }
             }
         }
@@ -1927,10 +1962,10 @@ impl<'a> Judge<'a> {
             let Some(order) = self.order_of(&r.fact.order, solved) else {
                 continue;
             };
-            let want = Held {
-                strict: r.fact.word == Word::Strict,
-                order,
+            let Some(word) = self.facts.word(&r.fact.word) else {
+                continue;
             };
+            let want = Held { word, order };
             let Some(a) = args.get(r.param).and_then(|(a, _)| a.root()) else {
                 continue;
             };
@@ -1998,12 +2033,11 @@ impl<'a> Judge<'a> {
         let summary = at.map_or(&[][..], |i| &self.told[i][..]);
         for f in guars.iter().map(|Guarantee(f)| f).chain(summary) {
             if let Some(order) = self.order_of(&f.order, solved) {
-                let h = Held {
-                    strict: f.word == Word::Strict,
-                    order,
+                let Some(word) = self.facts.word(&f.word) else {
+                    continue;
                 };
+                let h = Held { word, order };
                 st.held.entry(n).or_default().insert(h);
-                self.give(Given::Fact { n, held: h });
             }
         }
     }
@@ -2143,10 +2177,10 @@ impl<'a> Judge<'a> {
             let Some(order) = self.order_of(&f.order, &[]) else {
                 continue;
             };
-            let want = Held {
-                strict: f.word == Word::Strict,
-                order,
+            let Some(word) = self.facts.word(&f.word) else {
+                continue;
             };
+            let want = Held { word, order };
             if !self.record {
                 continue;
             }
@@ -2161,13 +2195,13 @@ impl<'a> Judge<'a> {
                     rule!(
                         ResultFactBroken,
                         name,
-                        word,
+                        word = DeclName(word),
                         order,
                         write = w.word(),
                         at = *at
                     )
                 }
-                None => rule!(ResultFactMissing, name, word, order),
+                None => rule!(ResultFactMissing, name, word = DeclName(word), order),
             };
             self.refused.push((line, rule));
         }
@@ -2192,10 +2226,10 @@ impl<'a> Judge<'a> {
                 let Some(order) = self.order_of(&f.order, &[]) else {
                     continue;
                 };
-                let want = Held {
-                    strict: f.word == Word::Strict,
-                    order,
+                let Some(word) = self.facts.word(&f.word) else {
+                    continue;
                 };
+                let want = Held { word, order };
                 if self.holds(st, n, want) {
                     self.need(st, n, want, line);
                     continue;
@@ -2205,17 +2239,34 @@ impl<'a> Judge<'a> {
                 if !self.record {
                     continue;
                 }
-                let (name, word) = (body.spoken(n).into_owned(), f.word.spelled());
+                let (name, word) = (body.spoken(n).into_owned(), f.word.0.clone());
                 let order = Type::Order(Box::new(self.orders[order].clone()));
                 let rule = match lost {
                     Some((w, at)) if body.params.contains(&n) => {
                         let (write, line) = (w.word(), p.line);
-                        rule!(ClauseBroken, write, at, name, line, word, order)
+                        rule!(
+                            ClauseBroken,
+                            write,
+                            at,
+                            name,
+                            line,
+                            word = DeclName(&word),
+                            order
+                        )
                     }
                     Some((w, at)) => {
                         let ty = body.names[n.index()].ty.clone();
                         let (write, line) = (w.word(), p.line);
-                        rule!(PromiseBroken, write, at, name, line, word, order, ty)
+                        rule!(
+                            PromiseBroken,
+                            write,
+                            at,
+                            name,
+                            line,
+                            word = DeclName(&word),
+                            order,
+                            ty
+                        )
                     }
                     None => rule!(PromiseMissing, name, word, order),
                 };
@@ -2365,14 +2416,14 @@ impl<'a> Judge<'a> {
         }
         let arg = self.spoken(a);
         let (word, order) = self.said(want);
-        let other = (st.held.get(&a).into_iter().flatten()).find(|h| !h.strict || want.strict);
+        let other = (st.held.get(&a).into_iter().flatten()).find(|h| h.word == want.word);
         let rule = match (st.lost.get(&a), other) {
             (Some((w, at)), _) => {
                 rule!(
                     FactBroken,
                     callee,
                     arg,
-                    word,
+                    word = DeclName(word),
                     order,
                     write = w.word(),
                     at = *at
@@ -2380,20 +2431,23 @@ impl<'a> Judge<'a> {
             }
             (None, Some(h)) => {
                 let held = Type::Order(Box::new(self.orders[h.order].clone()));
-                rule!(FactOtherOrder, callee, arg, word, order, held)
+                rule!(
+                    FactOtherOrder,
+                    callee,
+                    arg,
+                    word = DeclName(word),
+                    order,
+                    held
+                )
             }
-            (None, None) => rule!(FactMissing, callee, arg, word, order),
+            (None, None) => rule!(FactMissing, callee, arg, word = DeclName(word), order),
         };
         self.refused.push((line, rule));
     }
 
     /// The fact `h` as a sentence says it: its word and its order.
-    fn said(&self, h: Held) -> (&'static str, Type) {
-        let word = if h.strict {
-            "strictly sorted"
-        } else {
-            "sorted"
-        };
+    fn said(&self, h: Held) -> (&str, Type) {
+        let word = self.facts.laws.words[h.word].as_str();
         (word, Type::Order(Box::new(self.orders[h.order].clone())))
     }
 

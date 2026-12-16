@@ -1,1 +1,1 @@
-an_unsorted_array_cannot_be_searched.vyrn:5:0: `lowerBound` needs `xs` sorted by `Asc<Int64>`, and nothing shows it is
+an_unsorted_array_cannot_be_searched.vyrn:5:0: `lowerBound` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds

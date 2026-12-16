@@ -896,30 +896,31 @@ pub fn record_atoms(
     Ok(atoms)
 }
 
-/// Which fact a fact clause states of a sequence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Word {
-    /// `sorted<O>(value)`: no value is before the one ahead of it under `O`.
-    Sorted,
-    /// `strict<O>(value)`: each value is before the next under `O`.
-    Strict,
-}
+/// Which fact a fact clause states of a sequence: the linked name of the
+/// order predicate it calls ([`crate::order::Names::pred`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Word(pub String);
 
 impl Word {
-    /// The fact word a clause calls, if the function linked as `name` is
-    /// `std/order`'s `sorted` or `strict`.
-    pub(crate) fn of(name: &str, orders: &crate::order::Names) -> Option<Word> {
-        match orders.known(name)? {
-            crate::order::Known::Sorted => Some(Word::Sorted),
-            crate::order::Known::Strict => Some(Word::Strict),
+    /// The fact a clause `e` states: a call `p<O>(value)` of an order
+    /// predicate `p` at one order. Any other call of `p` is an opaque atom.
+    pub(crate) fn of(e: &Expr, orders: &crate::order::Names) -> Option<(Word, Type)> {
+        let Expr::Call {
+            name,
+            type_args,
+            args,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        match (type_args.as_slice(), args.as_slice()) {
+            ([crate::ast::Arg::Type(o)], [Expr::Var { name: v, .. }])
+                if v == "value" && orders.pred(name) =>
+            {
+                Some((Word(name.clone()), o.clone()))
+            }
             _ => None,
-        }
-    }
-
-    pub fn spelled(self) -> &'static str {
-        match self {
-            Word::Sorted => "sorted",
-            Word::Strict => "strict",
         }
     }
 }
@@ -930,6 +931,28 @@ impl Word {
 pub struct Fact {
     pub word: Word,
     pub order: Type,
+}
+
+impl Fact {
+    /// The fact as the opaque atom of a call of its word on name `n`, which
+    /// the prover reads as any other predicate call.
+    pub fn stated(&self, n: usize) -> Stated {
+        let atom = Opaque {
+            neg: false,
+            head: Head::Call(
+                self.word.0.clone(),
+                vec![crate::types::Bound::Type(self.order.clone())],
+            ),
+            args: vec![Term::Side(Side::one(Operand {
+                of: Val::Name(Name(n as u32)),
+                part: None,
+            }))],
+        };
+        Stated {
+            atom,
+            says: format!("{}<{}>(value)", self.word.0, self.order).into(),
+        }
+    }
 }
 
 /// What a parameter's fact clause requires of the argument. Every call
@@ -1781,15 +1804,20 @@ fn facts(
                     .then(|| Type::Elem(Box::new(order.clone()))),
                 _ => None,
             };
-            let elem =
-                elem.ok_or_else(|| rule!(FactOrder, word = word.spelled(), ty = order.clone()))?;
+            let elem = elem.ok_or_else(|| {
+                rule!(
+                    FactOrder,
+                    word = crate::rules::DeclName(&word.0),
+                    ty = order.clone()
+                )
+            })?;
             match resolve(subject) {
                 t if t.array_of().is_some_and(|e| resolve(e) == resolve(&elem)) => {
                     Ok(Fact { word, order })
                 }
                 ty => Err(rule!(
                     FactSubject,
-                    word = word.spelled(),
+                    word = crate::rules::DeclName(&word.0),
                     ty,
                     order = order.clone(),
                     elem
@@ -2287,7 +2315,7 @@ fn cases(
 /// under `||` or `!` is only ever a conjunct.
 fn form(of: Of, e: &Expr, orders: &crate::order::Names) -> crate::rules::Rule {
     match fact_under(e, orders) {
-        Some(word) => rule!(FactConjunct, word = word.spelled()),
+        Some(word) => rule!(FactConjunct, word = crate::rules::DeclName(&word.0)),
         None => of.form(),
     }
 }
@@ -2407,8 +2435,12 @@ fn conj(
             let mut parts = Vec::new();
             split(x, &mut parts);
             let each = parts.into_iter().map(|p| {
+                let word = Word::of(p, orders).is_some();
                 let atom = match (opaque(of, p, false, decls, orders)?, p) {
                     (Some(atom), _) => atom,
+                    (None, _) if word => {
+                        (atom_of(of, p, false, decls, orders)?).ok_or_else(form)?
+                    }
                     (None, Expr::Binary { op, lhs, rhs, .. }) if op.compare().is_some() => {
                         let args = [lhs, rhs].map(|t| term(of, t, decls, orders));
                         let [l, r] = args;
@@ -2487,20 +2519,10 @@ fn conj(
         return Ok(());
     }
     match e {
-        Expr::Call {
-            name,
-            type_args,
-            args,
-            ..
-        } if !neg => {
-            if let Some(word) = Word::of(name, rest.orders) {
-                return match (type_args.as_slice(), args.as_slice()) {
-                    ([crate::ast::Arg::Type(o)], [Expr::Var { name, .. }]) if name == "value" => {
-                        rest.facts.push((word, o.clone()));
-                        Ok(())
-                    }
-                    _ => Err(rule!(FactForm, word = word.spelled())),
-                };
+        Expr::Call { .. } if !neg => {
+            if let Some(fact) = Word::of(e, rest.orders) {
+                rest.facts.push(fact);
+                return Ok(());
             }
         }
         Expr::Unary {
@@ -2629,7 +2651,7 @@ fn is_opaque(e: &Expr, orders: &crate::order::Names) -> bool {
             ..
         } => is_opaque(expr, orders),
         Expr::Call { name, .. } => {
-            name != OLD && name != DECREASES && name != AT && Word::of(name, orders).is_none()
+            name != OLD && name != DECREASES && name != AT && Word::of(e, orders).is_none()
         }
         Expr::Binary { op, lhs, rhs, .. } => {
             op.compare().is_some() && (reads_at(lhs) || reads_at(rhs))
@@ -2650,6 +2672,18 @@ fn opaque(
     if !is_opaque(e, orders) {
         return Ok(None);
     }
+    atom_of(of, e, neg, decls, orders)
+}
+
+/// `e` as an opaque atom, a fact word's call included: under `==>` a word
+/// is a predicate call as any other.
+fn atom_of(
+    of: Of,
+    e: &Expr,
+    neg: bool,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Option<Opaque>, crate::rules::Rule> {
     let (head, args): (Head, Vec<&Expr>) = match e {
         Expr::Unary { expr, .. } => return opaque(of, expr, !neg, decls, orders),
         Expr::Call {
@@ -2891,9 +2925,7 @@ fn poly(
 fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
     let mut found = None;
     crate::ast::each_expr_in(e, &mut |x| {
-        if let Expr::Call { name, .. } = x {
-            found = found.or(Word::of(name, orders));
-        }
+        found = found.take().or_else(|| Some(Word::of(x, orders)?.0));
         found.is_none()
     });
     found

@@ -1,1 +1,1 @@
-a_strict_result_needs_the_ties_removed.vyrn:15:0: the result of `reversedTwice` is strictly sorted by `Asc<Int64>`, and nothing shows the value returned here is
+a_strict_result_needs_the_ties_removed.vyrn:15:0: the result of `reversedTwice` holds `strict<Asc<Int64>>`, and nothing shows the value returned here does

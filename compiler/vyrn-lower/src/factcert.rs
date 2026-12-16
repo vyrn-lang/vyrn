@@ -52,8 +52,9 @@ pub(crate) enum Given {
         a: Name,
         b: Name,
     },
-    /// `n` (post) holds the fact: a callee's result clause states it.
-    Fact { n: Name, held: Held },
+    /// The atom holds of its terms (post): a proved law of the step gives
+    /// it ([`crate::laws::Laws::adjacent`]).
+    Law(Atom),
     /// The Bool `c` answered `b`: a branch on it.
     Branch { c: Name, b: bool },
     /// The `Option` `t` is `Some` of `bind` (post), or `None`.
@@ -136,11 +137,6 @@ enum Tm {
 /// A proposition of the fact language over an obligation's variables.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum P {
-    Sorted {
-        strict: bool,
-        ord: usize,
-        xs: u32,
-    },
     Nil(u32),
     Small(u32),
     /// `arr xs` is nonempty.
@@ -240,14 +236,14 @@ impl Certifier {
         decls: &dyn Decls,
     ) -> Vec<(usize, String)> {
         let _pp = vyrn_frontend::prof::phase("factcert");
-        let (all, shapes) = shapes(orders, decls);
+        let (_, shapes) = shapes(orders, decls);
         let mut failed = Vec::new();
         // The steps share their terms; the store drops them all at the end.
         let mark = self.env.store.mark();
         // One session checks every term: its caches serve the next goal.
         let mut session = self.env.session();
         for s in steps.iter().filter(|s| !settled(s)) {
-            let mut ob = Ob::new(&mut session, &mut self.cache, &all, &shapes);
+            let mut ob = Ob::new(&mut session, &mut self.cache, &shapes);
             if let Err(why) = ob.step(s) {
                 let line = match s {
                     Step::Row { line, .. } | Step::Join { line, .. } | Step::Need { line, .. } => {
@@ -377,7 +373,6 @@ fn key_kinds(o: &Order, decls: &dyn Decls) -> Option<Vec<KeyKind>> {
 struct Ob<'e, 's> {
     env: &'e mut Session<'s>,
     cache: &'e mut Cache,
-    orders: &'e [Order],
     shapes: &'e [Shape],
     lctx: Vec<ExprId>,
     /// `V`, `d`, `arr`, `opt`, `bool`.
@@ -401,17 +396,11 @@ struct Ob<'e, 's> {
 type Res<T> = Result<T, String>;
 
 impl<'e, 's> Ob<'e, 's> {
-    fn new(
-        env: &'e mut Session<'s>,
-        cache: &'e mut Cache,
-        orders: &'e [Order],
-        shapes: &'e [Shape],
-    ) -> Ob<'e, 's> {
+    fn new(env: &'e mut Session<'s>, cache: &'e mut Cache, shapes: &'e [Shape]) -> Ob<'e, 's> {
         let z = env.store().bvar(0);
         let mut ob = Ob {
             env,
             cache,
-            orders,
             shapes,
             lctx: Vec::new(),
             v: z,
@@ -714,16 +703,6 @@ impl<'e, 's> Ob<'e, 's> {
     /// The type of `p`.
     fn prop(&mut self, p: &P) -> Res<ExprId> {
         Ok(match *p {
-            P::Sorted { strict, ord, xs } => {
-                let (r, _) = self.order(ord)?;
-                let a = self.arr_of(xs);
-                let name = if strict {
-                    "Vyrn.Seq.Strict"
-                } else {
-                    "Vyrn.Seq.Sorted"
-                };
-                self.seq(name, &[self.v, r, self.d, a])
-            }
             P::Nil(x) => self.is_nil(x),
             P::Full(x) => {
                 let a = self.arr_of(x);
@@ -934,12 +913,10 @@ impl<'e, 's> Ob<'e, 's> {
                 for (p, _) in ps {
                     self.hyp(p)?;
                 }
-                let xs = self.name_var(&mut vs, *n);
-                self.goals(vec![P::Sorted {
-                    strict: want.strict,
-                    ord: want.order,
-                    xs,
-                }])
+                // A fact is the walk's, by a proved law: what the kernel
+                // checks here is the state it holds in.
+                let _ = (n, want);
+                Ok(())
             }
         }
     }
@@ -977,16 +954,6 @@ impl<'e, 's> Ob<'e, 's> {
             strict: a.strict,
             ord: a.order,
         };
-        for (n, hs) in &st.held {
-            for h in hs {
-                let xs = at(*n, self);
-                out.push(P::Sorted {
-                    strict: h.strict,
-                    ord: h.order,
-                    xs,
-                });
-            }
-        }
         for n in &st.empty {
             let x = at(*n, self);
             out.push(P::Nil(x));
@@ -1064,11 +1031,20 @@ impl<'e, 's> Ob<'e, 's> {
                     b,
                 }]
             }
-            Given::Fact { n, held } => vec![P::Sorted {
-                strict: held.strict,
-                ord: held.order,
-                xs: qv(n, self, pre),
-            }],
+            Given::Law(a) => {
+                let tm = |t: Term, ob: &mut Self, pre: &mut HashMap<Name, u32>| match t {
+                    Term::Val(n) => Tm::Val(qv(n, ob, pre)),
+                    Term::Last(n) => Tm::Last(qv(n, ob, pre)),
+                    Term::Taken(n) => Tm::Taken(qv(n, ob, pre)),
+                };
+                let (lo, hi) = (tm(a.lo, self, pre), tm(a.hi, self, pre));
+                vec![P::Rel(Rel {
+                    lo,
+                    hi,
+                    strict: a.strict,
+                    ord: a.order,
+                })]
+            }
             Given::Branch { c, b } => vec![P::BoolIs { c: pv(c, self), b }],
             Given::Arm { t, bind } => {
                 let t = pv(t, self);
@@ -1147,7 +1123,6 @@ impl<'e, 's> Ob<'e, 's> {
 
     fn prove_by_rule(&mut self, g: &P) -> Option<ExprId> {
         match *g {
-            P::Sorted { strict, ord, xs } => self.sorted(strict, ord, xs),
             P::Nil(x) => self.nil_of(x),
             P::Full(x) => {
                 let mut ctx = Ctx {
@@ -1290,151 +1265,6 @@ impl<'e, 's> Ob<'e, 's> {
         self.seq("Vyrn.Seq.back", &[ty, p, a, b, h, q])
     }
 
-    fn sorted(&mut self, strict: bool, ord: usize, x: u32) -> Option<ExprId> {
-        let (r, w) = self.order(ord).ok()?;
-        let a = self.arr_of(x);
-        let (small, prefix_pop, snoc) = match strict {
-            true => (
-                "Vyrn.Seq.strict_small",
-                "Vyrn.Seq.pop_strict",
-                "Vyrn.Seq.strict_snoc",
-            ),
-            false => (
-                "Vyrn.Seq.sorted_small",
-                "Vyrn.Seq.pop_sorted",
-                "Vyrn.Seq.sorted_snoc",
-            ),
-        };
-        // Another fact of the same array: strict gives sorted, and an order
-        // gives the orders it refines or that refine it.
-        let held: Vec<(bool, usize, ExprId)> = (self.hyps.iter())
-            .filter_map(|(p, h)| match *p {
-                P::Sorted {
-                    strict: s,
-                    ord: o,
-                    xs,
-                } if xs == x => Some((s, o, *h)),
-                _ => None,
-            })
-            .collect();
-        for (s, o, h) in held {
-            if let Some(pf) = self.from_held(strict, ord, s, o, h, x) {
-                return Some(pf);
-            }
-        }
-        if let Some(hs) = self.small_of(x) {
-            return Some(self.seq(small, &[self.v, r, self.d, a, hs]));
-        }
-        if let Some((xs, v, he)) = self.snoc_of(x) {
-            let hb = self.prove(&P::Sorted { strict, ord, xs })?;
-            let rel = Rel {
-                lo: Tm::Last(xs),
-                hi: Tm::Val(v),
-                strict,
-                ord,
-            };
-            let hv = self.rel_any(rel)?;
-            let (b, y) = (self.arr_of(xs), self.vars[v as usize]);
-            let s = self.seq("Vyrn.Seq.snoc", &[self.v, b, y]);
-            let q = self.seq(snoc, &[self.v, r, self.d, b, y, hb, hv]);
-            let name = if strict {
-                "Vyrn.Seq.Strict"
-            } else {
-                "Vyrn.Seq.Sorted"
-            };
-            let p = self.pred(|ob, l| ob.seq(name, &[ob.v, r, ob.d, l]));
-            let l = self.list_ty();
-            return Some(self.back(l, p, a, s, he, q));
-        }
-        if let Some((a2, t, hp)) = self.pop_left(x) {
-            let h = self.prove(&P::Sorted {
-                strict,
-                ord,
-                xs: a2,
-            })?;
-            let (aa, o) = (self.arr_of(a2), self.opt_of(t));
-            return Some(self.seq(prefix_pop, &[self.v, r, self.d, aa, a, o, hp, h]));
-        }
-        let _ = w;
-        None
-    }
-
-    /// The fact `want` of `x` from a held fact `(s, o)` of it, proved `h`.
-    fn from_held(
-        &mut self,
-        strict: bool,
-        ord: usize,
-        s: bool,
-        o: usize,
-        h: ExprId,
-        x: u32,
-    ) -> Option<ExprId> {
-        let a = self.arr_of(x);
-        let orders = self.orders;
-        let (want, have) = (&orders[ord], &orders[o]);
-        // A strict fact is the sorted one of its own order.
-        let (h, o, s) = match (strict, s, o == ord) {
-            (_, _, true) if s == strict => return Some(h),
-            (false, true, _) => {
-                let (r, w) = self.order(o).ok()?;
-                (
-                    self.seq("Vyrn.Seq.strict_sorted", &[self.v, r, w, self.d, a, h]),
-                    o,
-                    false,
-                )
-            }
-            _ => (h, o, s),
-        };
-        if o == ord && s == strict {
-            return Some(h);
-        }
-        let shapes = self.shapes;
-        let (sw, sh) = (&shapes[ord], &shapes[o]);
-        if sw.flipped != sh.flipped {
-            return None;
-        }
-        let fh = sh.flipped;
-        let rel_ty = self.rel_ty();
-        // Split the finer order's canonical keys at the coarser one's.
-        let (fine, coarse) = match s {
-            false if have.refines(want) => (sh, sw),
-            true if want.refines(have) => (sw, sh),
-            _ => return None,
-        };
-        let n = orders[coarse.canon].keys().len();
-        let (ks, ks2) = self.key_lists(fine, n, rel_ty)?;
-        let name = match (s, fh) {
-            (false, false) => "Vyrn.Seq.sorted_coarse",
-            (false, true) => "Vyrn.Seq.sorted_coarse_flip",
-            (true, false) => "Vyrn.Seq.strict_fine",
-            (true, true) => "Vyrn.Seq.strict_fine_flip",
-        };
-        let pf = self.seq(name, &[self.v, ks, ks2, self.d, a, h]);
-        if strict == s {
-            return Some(pf);
-        }
-        None
-    }
-
-    /// The canonical key relations of `o`, split after `n` keys, as two
-    /// lists.
-    fn key_lists(&mut self, sh: &Shape, n: usize, rel_ty: ExprId) -> Option<(ExprId, ExprId)> {
-        let keys = sh.keys.as_ref()?;
-        let rs: Vec<ExprId> = keys.iter().map(|k| self.key_rel(*k).0).collect();
-        let mk = |ob: &mut Self, xs: &[ExprId]| {
-            let lnil = ob.k("List.nil", 1);
-            let mut l = ob.app(lnil, &[rel_ty]);
-            for r in xs.iter().rev() {
-                let cons = ob.k("List.cons", 1);
-                l = ob.app(cons, &[rel_ty, *r, l]);
-            }
-            l
-        };
-        let a = mk(self, &rs[..n]);
-        let b = mk(self, &rs[n..]);
-        Some((a, b))
-    }
-
     /// `False`, from the hypotheses: an arm of `Some` on an `Option` known
     /// `None`.
     fn absurd(&mut self) -> Option<ExprId> {
@@ -1554,11 +1384,6 @@ impl<'e, 's> Ob<'e, 's> {
             known: known.to_vec(),
         };
         self.chain(r, &mut ctx)
-    }
-
-    /// `r` where its guards may not hold: proves it guarded.
-    fn rel_any(&mut self, r: Rel) -> Option<ExprId> {
-        self.prove(&P::Rel(r))
     }
 }
 
@@ -1687,53 +1512,6 @@ impl<'e, 's> Ob<'e, 's> {
                                 pf,
                             });
                         }
-                    }
-                }
-                P::Pop { a, b, t } => {
-                    // Each fact of `a` puts the new last not after `y`.
-                    let facts: Vec<(bool, usize, ExprId)> = (hyps.iter())
-                        .filter_map(|(q, hq)| match *q {
-                            P::Sorted { strict, ord: o, xs } if xs == a => Some((strict, o, *hq)),
-                            _ => None,
-                        })
-                        .collect();
-                    for (strict, o, hf) in facts {
-                        let r = self.canon(Rel {
-                            lo: Tm::Last(b),
-                            hi: Tm::Taken(t),
-                            strict,
-                            ord: o,
-                        });
-                        if r.ord != ord {
-                            continue;
-                        }
-                        let Ok((rel, _)) = self.order(o) else {
-                            continue;
-                        };
-                        let (aa, bb, oo) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
-                        let name = if strict {
-                            "Vyrn.Seq.pop_strict_lt"
-                        } else {
-                            "Vyrn.Seq.pop_sorted_le"
-                        };
-                        let g = self.seq(name, &[self.v, rel, self.d, aa, bb, oo, *h, hf]);
-                        let Some((y, hy)) = self.taken(t, ctx) else {
-                            continue;
-                        };
-                        let Some((last, Some(hne))) = self.term(Tm::Last(b), ctx) else {
-                            continue;
-                        };
-                        let pf = self.app(g, &[y, hy, hne]);
-                        let (from, to) = match r.lo {
-                            Tm::Last(_) => (last, y),
-                            _ => (y, last),
-                        };
-                        out.push(Edge {
-                            from,
-                            to,
-                            strict,
-                            pf,
-                        });
                     }
                 }
                 _ => {}
@@ -1997,7 +1775,7 @@ impl Certifier {
         let params = f.params.len();
         let mark = self.env.store.mark();
         let mut session = self.env.session();
-        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &[]);
+        let mut ob = Ob::new(&mut session, &mut self.cache, &[]);
         let z = ob.env.store().zero();
         let one = ob.env.store().succ(z);
         let ty = ob.env.store().sort(one);
@@ -2197,7 +1975,7 @@ impl Certifier {
     fn rule(&mut self, r: KeyRule) -> Result<(), String> {
         let mark = self.env.store.mark();
         let mut session = self.env.session();
-        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &[]);
+        let mut ob = Ob::new(&mut session, &mut self.cache, &[]);
         let z = ob.env.store().zero();
         let one = ob.env.store().succ(z);
         let ty = ob.env.store().sort(one);

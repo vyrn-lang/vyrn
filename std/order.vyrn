@@ -217,3 +217,72 @@ test "lowerBound finds the first value not before" {
     assertEq(lowerBound<Asc<String>>(xs, "z"), 4)
     assertEq(lowerBound<Asc<String>>(xs, ""), 0)
 }
+
+// The laws of `sorted` and `strict`: theorems over each function's body,
+// which the prover checks. The fact walk reads them by their shape alone,
+// so a predicate of a program's own with the same laws gets the same facts.
+
+fn sortedSmall<O: Order>(xs: Array<Elem<O>>) -> Unit where xs.length <= 1 ==> sorted<O>(xs) {
+} proof {
+    case result => omega
+}
+
+fn sortedPush<O: Order>(xs: modify Array<Elem<O>>, v: Elem<O>) -> Unit
+where sorted<O>(old(xs)) && !before<O>(v, old(xs)[old(xs.length) - 1]) ==> sorted<O>(xs) {
+    xs.push(v)
+} proof {
+    case result => omega
+}
+
+fn sortedPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit where sorted<O>(old(xs)) ==> sorted<O>(xs) {
+    xs.pop()
+} proof {
+    case result => omega
+}
+
+fn sortedAdjacent<O: Order>(xs: Array<Elem<O>>, k: Int64) -> Unit
+where sorted<O>(xs) && 1 <= k && k < xs.length ==> !before<O>(xs[k], xs[k - 1]) {
+} proof {
+    case result => omega
+}
+
+fn strictSmall<O: Order>(xs: Array<Elem<O>>) -> Unit where xs.length <= 1 ==> strict<O>(xs) {
+} proof {
+    case result => omega
+}
+
+fn strictPush<O: Order>(xs: modify Array<Elem<O>>, v: Elem<O>) -> Unit
+where strict<O>(old(xs)) && before<O>(old(xs)[old(xs.length) - 1], v) ==> strict<O>(xs) {
+    xs.push(v)
+} proof {
+    case result => omega
+}
+
+fn strictPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit where strict<O>(old(xs)) ==> strict<O>(xs) {
+    xs.pop()
+} proof {
+    case result => omega
+}
+
+fn strictAdjacent<O: Order>(xs: Array<Elem<O>>, k: Int64) -> Unit
+where strict<O>(xs) && 1 <= k && k < xs.length ==> before<O>(xs[k - 1], xs[k]) {
+} proof {
+    case result => omega
+}
+
+fn strictIsSorted<O: Order>(xs: Array<Elem<O>>) -> Unit where strict<O>(xs) ==> sorted<O>(xs) {
+} proof {
+    case result => omega
+}
+
+fn sortedThenIsSorted<A: Order, B: Order>(xs: Array<Elem<A>>) -> Unit
+where sorted<Then<A, B>>(xs) ==> sorted<A>(xs) {
+} proof {
+    case result => omega
+}
+
+fn strictIsStrictThen<A: Order, B: Order>(xs: Array<Elem<A>>) -> Unit
+where strict<A>(xs) ==> strict<Then<A, B>>(xs) {
+} proof {
+    case result => omega
+}

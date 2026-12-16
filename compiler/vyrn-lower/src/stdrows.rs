@@ -984,7 +984,7 @@ impl<'a> Enc<'a> {
             });
         });
         self.list(j.summary.iter(), |e, fact| {
-            e.u(usize::from(matches!(fact.word, Word::Strict)));
+            e.s(&fact.word.0);
             e.ty(&fact.order);
         });
         self.list(j.calls.iter(), |e, (c, subst)| {
@@ -1199,7 +1199,7 @@ impl<'t> Dec<'t> {
             state.push(answer);
         }
         let summary = self.list(|d| {
-            let word = [Word::Sorted, Word::Strict].into_iter().nth(d.u()?)?;
+            let word = Word(d.s()?);
             Some(Fact {
                 word,
                 order: d.ty()?,
