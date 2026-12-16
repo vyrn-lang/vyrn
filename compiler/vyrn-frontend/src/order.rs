@@ -584,7 +584,10 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     }
     let names = program.orders.clone();
     let decls = crate::types::decl_map(program);
-    let mut aliases: HashMap<String, Type> = HashMap::new();
+    // Each alias's parameters, empty for a plain alias, and the order it
+    // names: a generic alias, `type Lex<A, B> = Then<A, B>`, is an order of
+    // its parameters, which each use instantiates.
+    let mut aliases: HashMap<String, (Vec<String>, Type)> = HashMap::new();
     let mut refused = Vec::new();
     // An alias may name another alias, so each round settles one more level;
     // the decls bound the rounds.
@@ -594,13 +597,26 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
             if names.known(&d.name).is_some() || aliases.contains_key(&d.name) {
                 continue;
             }
-            if let Ok(Some(t)) = convert(&d.base, &names, &aliases, &decls, &|_| false) {
-                aliases.insert(d.name.clone(), t);
+            let ps: Vec<String> = d.type_params.iter().map(|p| p.name.clone()).collect();
+            let param = |p: &str| ps.iter().any(|q| q == p);
+            if let Ok(Some(t)) = convert(&d.base, &names, &aliases, &decls, &param) {
+                if !ps.is_empty() && !matches!(&t, Type::Order(o) if o.is_generic()) {
+                    continue;
+                }
+                aliases.insert(d.name.clone(), (ps, t));
                 more = true;
             }
         }
         if !more {
             break;
+        }
+    }
+    // A generic alias's own declaration writes its parameters as orders.
+    for d in &mut program.type_decls {
+        if let Some((ps, t)) = aliases.get(&d.name) {
+            if !ps.is_empty() {
+                d.base = t.clone();
+            }
         }
     }
     let mut each = |t: &mut Type, line: usize, params: &dyn Fn(&str) -> bool| match convert(
@@ -645,7 +661,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
 fn convert(
     t: &Type,
     names: &Names,
-    aliases: &HashMap<String, Type>,
+    aliases: &HashMap<String, (Vec<String>, Type)>,
     decls: &dyn Decls,
     params: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Type>, Rule> {
@@ -663,10 +679,30 @@ fn convert(
     let (n, args) = match t {
         Type::Order(_) => return Ok(Some(t.clone())),
         Type::Named(n) => match aliases.get(n.as_str()) {
-            Some(a) => return Ok(Some(a.clone())),
-            None => (n, &[][..]),
+            Some((ps, a)) if ps.is_empty() => return Ok(Some(a.clone())),
+            _ => (n, &[][..]),
         },
-        Type::App(Head::Decl(n), args) => (n, args.as_slice()),
+        Type::App(Head::Decl(n), args) => match aliases.get(n.as_str()) {
+            Some((ps, Type::Order(a))) if !ps.is_empty() => {
+                if ps.len() != args.len() {
+                    let want = "one order for each of its parameters";
+                    return Err(rule!(OrderArity, name = crate::rules::DeclName(n), want));
+                }
+                let given = (args.iter()).map(&order).collect::<Result<Vec<_>, _>>()?;
+                let bound = |t: &Type| match t {
+                    Type::Param(p) => match ps.iter().position(|q| q == p) {
+                        Some(i) => Type::Order(Box::new(given[i].clone())),
+                        None => t.clone(),
+                    },
+                    t => t.clone(),
+                };
+                return match a.instance(&bound) {
+                    Some(o) => Ok(Some(o)),
+                    None => Err(rule!(NotAnOrder, ty = t.clone())),
+                };
+            }
+            _ => (n, args.as_slice()),
+        },
         _ => return Ok(None),
     };
     let Some(k) = names.known(n) else {
