@@ -1311,6 +1311,28 @@ fn pure(rhs: &Rhs) -> bool {
     }
 }
 
+/// Whether the model `ss` reads no oracle and assumes nothing, so
+/// `Vyrn.exec` evaluates it.
+fn evaluates(ss: &[Stmt]) -> bool {
+    fn ex(e: &Ex) -> bool {
+        match e {
+            Ex::Call(..) => false,
+            Ex::Var(_) | Ex::Lit(_) | Ex::Len(_) => true,
+            Ex::Get(_, e) | Ex::Div(e, _) | Ex::Fit(_, _, e) => ex(e),
+            Ex::Rel(_, a, b) => ex(a) && ex(b),
+            Ex::Op(_, a) => a.iter().all(ex),
+        }
+    }
+    ss.iter().all(|s| match s {
+        Stmt::Set(_, e) | Stmt::Ret(e) | Stmt::Push(_, e) => ex(e),
+        Stmt::Store(_, i, e) => ex(i) && ex(e),
+        Stmt::Ite(c, a, b) => ex(c) && evaluates(a) && evaluates(b),
+        Stmt::Loop { body, .. } | Stmt::Block(body) => evaluates(body),
+        Stmt::Assume(..) => false,
+        _ => true,
+    })
+}
+
 /// The oracle an inner element of an array of arrays reads: `Vyrn.wp`
 /// reads no call's value, so each read is any value of its window.
 const OPAQUE: usize = 1 << 20;
@@ -1929,6 +1951,25 @@ pub fn stmt(logic: &mut Logic, body: &Body, slots: &Slots) -> Result<ExprId, Unf
 /// The statements of `body` over `slots`, each loop's invariant taken from
 /// its row.
 pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
+    read_whole(body, slots).map(|(ss, _)| ss)
+}
+
+/// Whether the model of `body` reads each row, reads no oracle (a call's
+/// value, [`any`]) and assumes nothing: `Vyrn.exec` evaluates it, and each
+/// run from one entry is the program's one run, traps included.
+pub fn exact(body: &Body, slots: &Slots) -> bool {
+    read_whole(body, slots).is_ok_and(|(ss, whole)| whole && evaluates(&ss))
+}
+
+/// [`prog`], and whether it reads each row: no row left any value
+/// ([`Arrays::unread`]).
+fn read_whole(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, bool), Unfit> {
+    let whole = std::cell::Cell::new(true);
+    let ss = model_of(body, slots, &whole)?;
+    Ok((ss, whole.get()))
+}
+
+fn model_of(body: &Body, slots: &Slots, whole: &std::cell::Cell<bool>) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
@@ -1988,8 +2029,10 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
             views: vec![None; body.names.len()],
             once: once.clone(),
             reassigned: reassigned.clone(),
+            whole: true,
         };
         let mut ss = m.rows(&body.stmts)?;
+        whole.set(m.whole);
         // The arrays of a parameter's records start of one length.
         for p in body.params.iter().filter(|p| slots.records(p.index())) {
             let polys = same_lengths(slots, p.index())?;
@@ -2479,6 +2522,8 @@ struct Arrays<'a> {
     /// Whether a row stores another array into each name, a local array:
     /// the model holds its length alone ([`reassigned`]).
     reassigned: Vec<bool>,
+    /// Whether each row so far is read, none left any value.
+    whole: bool,
 }
 
 impl Arrays<'_> {
@@ -2955,7 +3000,10 @@ impl Arrays<'_> {
         for s in ss {
             let row = match self.row(s) {
                 Ok(row) => row,
-                Err(why) => Some(self.unread(s).ok_or(why)?),
+                Err(why) => {
+                    self.whole = false;
+                    Some(self.unread(s).ok_or(why)?)
+                }
             };
             if let Some(s) = row {
                 self.track(&s);

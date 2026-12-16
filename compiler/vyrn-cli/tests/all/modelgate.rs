@@ -93,10 +93,15 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
             let Some(body) = world.body_of(&f.name).filter(|_| fits) else {
                 return false;
             };
-            let built = model::Slots::of(body, &types)
-                .and_then(|slots| logic.scoped(|lg| model::stmt(lg, body, &slots).map(drop)));
+            // A model that leaves a row any value holds every run the row
+            // may take, which one run of the wasm cannot match.
+            let built = model::Slots::of(body, &types).and_then(|slots| {
+                model::prog(body, &slots)?;
+                logic.scoped(|lg| model::stmt(lg, body, &slots).map(drop))?;
+                Ok(model::exact(body, &slots))
+            });
             match built {
-                Ok(()) => true,
+                Ok(exact) => exact,
                 Err(why) => {
                     *t.unfit.entry(why).or_default() += 1;
                     false
