@@ -960,15 +960,15 @@ fn payload_site(
     }
     // Each payload type to erase, with the variants and positions that
     // hold it.
-    let mut sites: Vec<(&mut Type, Vec<(String, usize)>)> = Vec::new();
+    let mut sites: Vec<(&mut Type, Vec<(String, usize, usize)>)> = Vec::new();
     match ty {
         Type::App(Head::Decl(name), args) => {
-            let mut at: Vec<Vec<(String, usize)>> = vec![Vec::new(); args.len()];
+            let mut at: Vec<Vec<(String, usize, usize)>> = vec![Vec::new(); args.len()];
             if let Some(sum) = crate::sums::named(name.as_str()) {
                 for (c, ps) in &sum.variants {
                     for (i, k) in ps.iter().enumerate() {
                         if let Some(at) = at.get_mut(*k) {
-                            at.push((c.to_string(), i));
+                            at.push((c.to_string(), i, ps.len()));
                         }
                     }
                 }
@@ -980,7 +980,7 @@ fn payload_site(
                             |p| matches!(t, Type::Param(n) | Type::Named(n) if *n == p.name),
                         );
                         if let Some(at) = k.and_then(|k| at.get_mut(k)) {
-                            at.push((v.name.clone(), i));
+                            at.push((v.name.clone(), i, v.payload.len()));
                         }
                     }
                 }
@@ -993,9 +993,9 @@ fn payload_site(
         }
         Type::Enum(vs) => {
             for v in vs.iter_mut() {
-                let c = v.name.clone();
+                let (c, n) = (v.name.clone(), v.payload.len());
                 for (i, t) in v.payload.iter_mut().enumerate() {
-                    sites.push((t, vec![(c.clone(), i)]));
+                    sites.push((t, vec![(c.clone(), i, n)]));
                 }
             }
         }
@@ -1012,11 +1012,11 @@ fn payload_site(
         *inner = base;
         refused.append(&mut own);
         let Some(rule) = rule else { continue };
-        for (c, i) in held {
+        for (c, i, n) in held {
             let mut rule = rule.clone();
             crate::project::walk_bare(&mut rule, &mut |e| {
                 if matches!(e, Expr::Var { name, .. } if name == "value") {
-                    *e = crate::core::check::payload_read_of(&c, i, line);
+                    *e = crate::core::check::payload_read_of(&c, i, n, line);
                 }
             });
             *clause = Some(match clause.take() {
