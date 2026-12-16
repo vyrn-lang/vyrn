@@ -1,0 +1,29 @@
+// A push of any value breaks `mySorted`, so the goal `pre` that
+// `needSorted`'s parameter clause states at the call is refused.
+import { before, Asc } from "std/order"
+
+fn mySorted(xs: Array<Int64>) -> Bool where (value ==> all(k in 1..xs.length, !before<Asc<Int64>>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<Asc<Int64>>(xs[k], xs[k - 1]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<Asc<Int64>>(xs[k], xs[k - 1])) {
+        if before<Asc<Int64>>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn needSorted(xs: Array<Int64> where mySorted(value)) -> Int64 {
+    return xs.length
+}
+
+fn caller(xs: modify Array<Int64> where mySorted(value), v: Int64) -> Int64 {
+    xs.push(v)
+    return needSorted(xs)
+} proof {
+    case pre => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

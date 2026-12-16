@@ -1491,6 +1491,9 @@ fn seeded<'a>(
                     .collect();
             }
             b.body.laws = laws(program, b.proto.types(), &b.body);
+            if !f.proof.is_empty() {
+                b.body.requires = requires(program, b.proto.types(), &b.body);
+            }
             let law_implied = b.body.laws.iter().flat_map(|l| &l.implied);
             let implied: Vec<_> = b.body.implied.iter().chain(law_implied).cloned().collect();
             let invariants: Vec<_> = (rows(&b.body.stmts))
@@ -1503,7 +1506,10 @@ fn seeded<'a>(
                 })
                 .flatten()
                 .collect();
-            let needs: Vec<_> = b.body.needs.iter().chain(&invariants).cloned().collect();
+            let required = b.body.requires.iter().flat_map(|(_, ss)| ss);
+            let needs: Vec<_> = (b.body.needs.iter().chain(&invariants).chain(required))
+                .cloned()
+                .collect();
             b.body.implied_fns = implied_fns(program, &implied, &needs);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
             let before = program.orders.name(vyrn_frontend::order::Known::Before);
@@ -1877,6 +1883,7 @@ impl<'a> Builder<'a> {
                 called: Vec::new(),
                 implied: Vec::new(),
                 needs: Vec::new(),
+                requires: Vec::new(),
                 laws: Vec::new(),
                 implied_fns: Vec::new(),
                 before: None,
@@ -6451,6 +6458,7 @@ impl<'a> Builder<'a> {
                 called: Vec::new(),
                 implied: Vec::new(),
                 needs: Vec::new(),
+                requires: Vec::new(),
                 laws: Vec::new(),
                 implied_fns: Vec::new(),
                 before: None,
@@ -9434,6 +9442,45 @@ pub(crate) fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend
     }
 }
 
+/// The opaque atoms each declared function `body` calls requires of its
+/// parameters, where it requires one ([`Body::requires`]).
+fn requires(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    body: &Body,
+) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Stated>)> {
+    let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            ..
+        } = rhs
+        else {
+            continue;
+        };
+        if out.iter().any(|(h, _)| h == g) || body.laws.iter().any(|l| l.id == *g) {
+            continue;
+        }
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+        let facts = vyrn_frontend::core::check::requirements(f, decls, &program.orders);
+        let facts = (facts.unwrap_or_default().into_iter()).map(|r| r.fact.stated(r.param));
+        let need: Vec<_> = (opaque.unwrap_or_default().into_iter())
+            .filter_map(|(k, s)| k.map(|_| s))
+            .chain(facts)
+            .collect();
+        if !need.is_empty() {
+            out.push((*g, need));
+        }
+    }
+    out
+}
+
 /// The bounded quantifiers of the result clause of each declared function
 /// `body` calls, or an implication of its result clause names, that states
 /// one ([`Body::called`]).
@@ -9460,11 +9507,15 @@ fn called_posts(
         let Some(f) = program.functions.get(g.index()) else {
             continue;
         };
-        if f.ret_clause.is_none() {
+        let required = body.requires.iter().any(|(h, _)| h == g);
+        if f.ret_clause.is_none() && !required {
             continue;
         }
-        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
-        if !post.is_empty() {
+        let post = match f.ret_clause {
+            Some(_) => vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders),
+            None => Vec::new(),
+        };
+        if !post.is_empty() || required {
             out.push((*g, post));
         }
     }

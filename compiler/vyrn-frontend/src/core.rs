@@ -1376,6 +1376,11 @@ pub struct Body {
     /// The opaque atoms the parameters' `where` clauses state, over
     /// [`check::clauses`]' names: they hold where the body starts.
     pub needs: Vec<check::Stated>,
+    /// The opaque atoms each declared function the body calls requires of
+    /// its parameters, over [`check::clauses`]' names, by its id:
+    /// `vyrn_lower::vcgen` proves each at each call where a body has a
+    /// `proof` block.
+    pub requires: Vec<(crate::ast::FnId, Vec<check::Stated>)>,
     /// The laws the body calls ([`Law`]).
     pub laws: Vec<Law>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
