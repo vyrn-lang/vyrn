@@ -237,8 +237,14 @@ const LEFT_THE_CHECKER: &[(&str, &str)] = &[
     // A rule the checker never had: the fact judgment (`vyrn_lower::fact_flow`)
     // writes into the kernel's list. `tests/check` pins its sentences.
     (", and nothing shows it holds", "a fact a call needs"),
-    (", and it holds `", "a fact a call needs, under another order"),
-    ("nothing shows the value returned here does", "a fact a return needs"),
+    (
+        ", and it holds `",
+        "a fact a call needs, under another order",
+    ),
+    (
+        "nothing shows the value returned here does",
+        "a fact a return needs",
+    ),
     (
         "as `modify` and read again in the same call",
         "row 23, a `modify` borrow is exclusive",
