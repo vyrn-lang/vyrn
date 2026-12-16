@@ -2108,7 +2108,12 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
         let mut negated = row(g, -1)?;
         negated.c = negated.c.checked_sub(1)?;
         rows.push(negated);
-        let why = omega::refute_fewest(&rows)?;
+        // The simplex answers at once where no refutation exists; the
+        // elimination stays for the rows whose numbers overflow it.
+        let why = match vyrn_prove::farkas::refute(&rows) {
+            Some(found) => found?,
+            None => omega::refute_fewest(&rows)?,
+        };
         // A refutation that skips the negated goal (mu = 0) is one of the
         // premises alone, which `closes` admits only for a constant goal.
         // Where the goal's multiplier `mu` divides no premise's, the
