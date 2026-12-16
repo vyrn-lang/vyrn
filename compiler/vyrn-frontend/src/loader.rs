@@ -2736,6 +2736,12 @@ impl Bodies {
         let bytes = text.as_bytes();
         let mut found = Vec::new();
         for f in &program.functions {
+            // A proved function keeps its body and its proof in the
+            // interface: a law is read by its shape and checked by its
+            // proof, though no call reaches it.
+            if !f.proof.is_empty() {
+                continue;
+            }
             let (Some((open, close)), Some(start)) = (s.braces(f), s.start(f)) else {
                 continue;
             };
@@ -3415,7 +3421,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface13";
+const INTERFACE_TAG: &str = "interface14";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -8562,9 +8568,14 @@ fn parse_reached(
                 true => f.body.spelled(&mut unrun),
                 false => keys.spell(f, &mut names, &mut pairs),
             }
+            // A law's clauses reach the functions they call as a body does:
+            // the law is checked by its proof, which reads their bodies.
             let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
             for c in clauses.chain(&f.ret_clause) {
-                crate::ast::expr_spelled(c, &mut clause_names);
+                match f.proof.is_empty() {
+                    true => crate::ast::expr_spelled(c, &mut clause_names),
+                    false => crate::ast::expr_spelled(c, &mut names),
+                }
             }
         }
         for f in (m.program.impls.iter()).flat_map(|im| im.methods.iter().chain(&im.places)) {
@@ -8843,9 +8854,17 @@ fn drop_unreached(
     // roots, and a user module's functions are all roots.
     let named = named.iter().filter(|n| !generators.contains(*n));
     let mut roots: Vec<&str> = named.chain(&calls).map(String::as_str).collect();
+    // A proved function is a law the fact walk reads by its shape
+    // (`vyrn_lower::laws`), which no call reaches.
     for f in &program.functions {
-        if !is_lazy(&f.module) || f.is_extern || f.is_export_extern {
+        if !is_lazy(&f.module) || f.is_extern || f.is_export_extern || !f.proof.is_empty() {
             roots.push(&f.name);
+        }
+        if !f.proof.is_empty() {
+            let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
+            for c in clauses.chain(&f.ret_clause) {
+                crate::ast::expr_spelled(c, &mut roots);
+            }
         }
     }
     for t in program.tests.iter().chain(&program.benches) {
