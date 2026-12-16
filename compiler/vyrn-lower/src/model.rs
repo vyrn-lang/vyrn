@@ -2082,6 +2082,7 @@ impl Arrays<'_> {
                 Stmt::Push(self.root[name(a)?.index()], Ex::Var(v.index()))
             }
             vyrn_frontend::core::Step::Pop(a) => Stmt::Pop(self.root[name(a)?.index()]),
+            vyrn_frontend::core::Step::Hold => Stmt::Block(Vec::new()),
         };
         let root = |n: Name| Val::Name(Name(self.root[n.index()] as u32));
         let mut names = Vec::new();
@@ -2096,9 +2097,10 @@ impl Arrays<'_> {
         };
         let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
         let stepped = match l.step {
-            vyrn_frontend::core::Step::Push(a, _) | vyrn_frontend::core::Step::Pop(a) => a,
+            vyrn_frontend::core::Step::Push(a, _) | vyrn_frontend::core::Step::Pop(a) => Some(a),
+            vyrn_frontend::core::Step::Hold => None,
         };
-        let mixed = |o: &Opaque| old(o) && o.reads(Name(1 + stepped as u32));
+        let mixed = |o: &Opaque| old(o) && stepped.is_some_and(|a| o.reads(Name(1 + a as u32)));
         let (mut before, mut after) = (Vec::new(), Vec::new());
         let mut next = self.slots.law;
         let fns = &self.body.implied_fns;

@@ -9420,6 +9420,7 @@ fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend::core::Ste
             let [x] = &args[..] else { return None };
             Some(Step::Pop(param(x).filter(|a| modify(*a))?))
         }
+        [] if f.params.iter().all(|p| p.capability == Capability::Read) => Some(Step::Hold),
         _ => None,
     }
 }

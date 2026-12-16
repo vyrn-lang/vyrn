@@ -1,0 +1,32 @@
+// A law with no step: an empty body over parameters it only reads, whose
+// clause a call holds of the caller's values as they stand.
+import { before, Asc, Order, Elem } from "std/order"
+
+fn mySorted<O: Order>(xs: Array<Elem<O>>) -> Bool where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<O>(xs[k], xs[k - 1])) {
+        if before<O>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn adjacent<O: Order>(xs: Array<Elem<O>>, k: Int64) -> Unit where mySorted<O>(xs) && 1 <= k && k < xs.length ==> !before<O>(xs[k], xs[k - 1]) {
+} proof {
+    case result => omega
+}
+
+fn lastTwo<O: Order>(xs: Array<Elem<O>> where mySorted<O>(value)) -> Unit where xs.length >= 2 ==> !before<O>(xs[xs.length - 1], xs[xs.length - 2]) {
+    if xs.length >= 2 {
+        let k = xs.length - 1
+        adjacent<O>(xs, k)
+    }
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

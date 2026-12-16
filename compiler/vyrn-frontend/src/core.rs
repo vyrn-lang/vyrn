@@ -1321,6 +1321,9 @@ pub enum Step {
     Push(usize, usize),
     /// `a.pop()`.
     Pop(usize),
+    /// No step: an empty body over parameters it only reads, whose clause
+    /// is a theorem of their values as they stand.
+    Hold,
 }
 
 #[derive(Debug, Clone)]
