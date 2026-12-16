@@ -810,14 +810,24 @@ impl Search<'_> {
                 Box::new(self.prove(hs, a, depth)?),
                 Box::new(self.prove(hs, b, depth)?),
             )),
-            F::Imp(h, b) => Some(Pf::ImpI(Box::new(self.prove(&add_hyp(h, hs), b, depth)?))),
+            F::Imp(h, b) => {
+                let more = add_hyp(h, hs);
+                // A guard the premises refute closes every goal under it,
+                // as a case of an update's index the step rules out.
+                if let F::Atom(..) = &**h {
+                    if let Some(c) = certificate(&atoms_of(&more), &Poly::constant(-1), Reach::Linear) {
+                        return Some(Pf::ImpI(Box::new(Pf::Void(c))));
+                    }
+                }
+                Some(Pf::ImpI(Box::new(self.prove(&more, b, depth)?)))
+            }
             // A premise set with no model, as an empty range leaves, proves any atom.
             F::Atom(l, ob) => (self.atom(hs, l, *ob))
                 .or_else(|| {
                     let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
                     (c.0 == 1).then(|| Pf::Void(c.1))
                 })
-                .or_else(|| self.deep.then(|| self.lets(hs, g, *ob, depth)).flatten())
+                .or_else(|| self.lets(hs, g, *ob, depth))
                 .or_else(|| self.deep.then(|| self.at_goal(hs, l, g, *ob, depth)).flatten())
                 .or_else(|| self.deep.then(|| self.any_e(hs, g, *ob, depth)).flatten())
                 .or_else(|| self.back(hs, l, depth))
@@ -932,7 +942,7 @@ impl Search<'_> {
         }
         // Laws may leave the premises no model, which proves any goal.
         let void = match c {
-            None if !lawed.is_empty() => {
+            None if !lawed.is_empty() || !congs.is_empty() || !pins.is_empty() => {
                 let v = (self.close)(&atoms_of(&more), &Poly::constant(-1), ob);
                 v.filter(|v| v.0 == 1).map(|v| v.1)
             }
@@ -1933,7 +1943,7 @@ impl Goal {
 pub type PCert = Vec<(i128, Vec<usize>)>;
 
 /// What a tactic's certificate may read, weakest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reach {
     /// `omega`: a linear goal from the linear premises.
     Linear,
@@ -1983,6 +1993,30 @@ pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
 /// A certificate for `0 <= mu * g + mu - 1`, `mu >= 1`, as
 /// [`certificate`] finds one for `0 <= g`.
 fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
+    // A search asks the same elimination again on each path that reaches
+    // the same premises, and each attempt of a body asks them anew.
+    type Key = (Vec<Poly>, Poly, Reach);
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<Key, Option<(i128, PCert)>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let key = (hs.to_vec(), g.clone(), reach);
+    if let Some(r) = SEEN.with(|s| s.borrow().get(&key).cloned()) {
+        return r;
+    }
+    let r = eliminated(hs, g, reach);
+    SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.len() >= 1 << 14 {
+            s.clear();
+        }
+        s.insert(key, r.clone());
+    });
+    r
+}
+
+/// [`scaled`], found anew.
+fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
     let linear = reach == Reach::Linear;
     if linear && !g.linear() {
         return None;

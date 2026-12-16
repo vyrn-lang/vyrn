@@ -1041,7 +1041,7 @@ pub fn rel_on(a: usize, c: usize) -> bool {
 
 /// A polynomial `c + sum k * m` over the slots, as `Vyrn.Poly` reads it, and
 /// the fact `0 <= c + ...` where it stands for one. No coefficient is zero.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Poly {
     pub c: i128,
     pub ts: BTreeMap<Mono, i128>,
