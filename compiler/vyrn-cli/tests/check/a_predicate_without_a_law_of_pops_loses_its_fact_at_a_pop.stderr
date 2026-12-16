@@ -1,0 +1,1 @@
+a_predicate_without_a_law_of_pops_loses_its_fact_at_a_pop.vyrn:35:0: `count` needs `ascending<Asc<Int64>>` of `xs`, and nothing shows it holds
