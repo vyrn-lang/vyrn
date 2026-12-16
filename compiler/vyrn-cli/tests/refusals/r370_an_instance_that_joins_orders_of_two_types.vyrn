@@ -1,0 +1,13 @@
+// `Then<A, B>` joins two orders of one type; this call's `B` orders another.
+import { before, Asc, Then, Order, Elem } from "std/order"
+
+fn firstOf<A: Order, B: Order>(xs: Array<Elem<A>>, ys: Array<Elem<B>>) -> Bool {
+    return before<Then<A, B>>(xs[0], xs[1])
+}
+
+fn main() -> Int64 {
+    if firstOf<Asc<Int64>, Asc<String>>([1, 2], ["a"]) {
+        return 1
+    }
+    return 0
+}

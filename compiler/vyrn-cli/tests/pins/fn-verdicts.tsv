@@ -1332,6 +1332,9 @@ examples/slottable.vyrn	main	no, it calls `get`, which is not trap-free	no, its 
 examples/smallarray.vyrn	firstPoint	yes	no, its effect set is alloc
 examples/smallarray.vyrn	sumSmall	yes	yes, emulated Int64
 examples/smallarray.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/snocsorted.vyrn	mySorted	yes	yes, emulated Int64
+examples/snocsorted.vyrn	snoc	yes	no, its effect set is alloc
+examples/snocsorted.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/span.vyrn	firstAbove	yes	no, `s` is Span, not an integer, Bool or a read array of one
 examples/span.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/sparseset.vyrn	sparseSet	yes	no, its effect set is alloc

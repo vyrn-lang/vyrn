@@ -791,6 +791,9 @@ rules! {
     ClauseProduct { a, b }
         "a `where` clause multiplies `{a}` by `{b}`, and only a conjunct of a result \
         clause or a loop invariant of a function with a `proof` block multiplies two values";
+    ClauseOwn { param }
+        "the `where` clause of parameter `{param}` names `{param}`: a clause writes \
+        the value it constrains as `value`";
     ClauseLater { param, name }
         "the `where` clause of parameter `{param}` names `{name}`, which is no \
         parameter declared before it";
@@ -810,8 +813,12 @@ rules! {
     OrderThen { a, b }
         "`Then` joins two orders of one type: `{a}` and `{b}` order different types";
     OrderArity { name, want } "`{name}` takes {want}";
+    OrderInstance { call, order }
+        "`{call}` orders by `{order}`, and these type arguments join orders of different types";
+    OrderUnwritten { call, order, caller }
+        "`{call}` orders here by `{order}`, which `{caller}` does not write, so no call of \
+        `{caller}` answers that it joins orders of one type: write `{order}` in `{caller}`";
     NotAnOrder { ty } "`{ty}` is no order: an order is an `Asc`, a `Desc` or a `Then`";
-    FactForm { word } "a fact clause is written `{word}<O>(value)`, with one order";
     FactConjunct { word }
         "`{word}` states a fact, which no run-time check decides, so it is joined to \
         its clause only by `&&`, never under `||` or `!`";
@@ -823,10 +830,13 @@ rules! {
         takes `read` parameters and answers `Bool`";
     ImpliesForm { clause }
         "`{clause}` states an implication, which only a result clause states, as a \
-        conjunct, from a conjunction of predicate calls and element comparisons \
-        to one that may also compare integers";
-    ClauseOnlyCall { name }
-        "`{name}` names what a `where` clause reads, and no run calls it";
+        conjunct, between conjunctions of predicate calls and comparisons";
+    WindowForm { clause }
+        "`{clause}` compares two arrays element for element, which a clause writes \
+        `all(k in 0..n, xs[from + k] == ys[k])`: `xs` and `ys` arrays or `old(..)` of \
+        one, an offset `from` on one side at most, `k != i ==>` before the comparison \
+        to leave slot `i` out, and integer sums that do not read `k` for `n`, `from` \
+        and `i`";
     ImpliesOutside {}
         "`==>` states an implication, which only a `where` clause on a result reads";
     OpaqueImpure { name, effects }
@@ -843,15 +853,15 @@ rules! {
         "`{word}<{order}>(value)` states a fact of an `Array<{elem}>`, and `value` is of \
         type `{ty}`";
     FactMissing { callee, arg, word, order }
-        "`{callee}` needs {arg} {word} by `{order}`, and nothing shows it is";
+        "`{callee}` needs `{word}<{order}>` of {arg}, and nothing shows it holds";
     FactOtherOrder { callee, arg, word, order, held }
-        "`{callee}` needs {arg} {word} by `{order}`, and it is sorted by `{held}`";
+        "`{callee}` needs `{word}<{order}>` of {arg}, and it holds `{word}<{held}>`";
     FactBroken { callee, arg, word, order, write, at }
-        "`{callee}` needs {arg} {word} by `{order}`, and the {write} on line {at} may \
+        "`{callee}` needs `{word}<{order}>` of {arg}, and the {write} on line {at} may \
         break it";
     ResultFactMissing { name, word, order }
-        "the result of `{name}` is {word} by `{order}`, and nothing shows the value \
-        returned here is";
+        "the result of `{name}` holds `{word}<{order}>`, and nothing shows the value \
+        returned here does";
     FrameUnkept { name, state }
         "the result clause of `{name}` keeps every key of `{state}`, and a write \
         of `{state}` before this return may add or drop one: only a write \
@@ -859,7 +869,7 @@ rules! {
     FactUnproved { why }
         "the logic kernel accepts no proof of a fact the judgment derives here: {why}";
     ResultFactBroken { name, word, order, write, at }
-        "the result of `{name}` is {word} by `{order}`, and the {write} on line {at} \
+        "the result of `{name}` holds `{word}<{order}>`, and the {write} on line {at} \
         may break it";
     LetClauseForm { name }
         "the `where` clause of `{name}` may compare only `value`, its `.length`, \
@@ -1125,8 +1135,10 @@ rules! {
         parameter and `s` a `modify` parameter";
     BoundedForm {}
         "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a \
-        conjunct of a loop invariant or a result clause, and `P` is a conjunction \
-        of comparisons of `Int64` sums";
+        conjunct of a loop invariant or a result clause, guarded by `value ==>` or \
+        `!value ==>` where the result is a `Bool`, and `P` is a conjunction of \
+        comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, \
+        whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`";
     FrameOfBody { name }
         "the `forall` frame of `{name}` needs an `intrinsic` declaration: \
         the prover cannot show a body keeps it, and it is no run-time check";

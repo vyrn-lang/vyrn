@@ -7,21 +7,22 @@
 //! takes a fact as a premise, so a wrong fact can wrongly accept a program
 //! but never moves emitted code.
 //!
-//! A fact lives on a name: `sorted<O>` or `strict<O>` of an array. The walk
+//! A fact lives on a name: an order predicate `p<O>` of an array, such as
+//! `std/order`'s `sorted` and `strict` or one of the program's own. The walk
 //! gains and loses facts through the rows. A parameter holds what its clause
-//! requires; an array of at most one element holds every fact; a move or a
-//! store carries the facts of its value; a call's result holds what its
-//! callee's result clause guarantees, or a private callee's summary. A
-//! builtin's clause may state that its result extends an array by one
-//! element, or that it drops an array's last element into the `Some` it
-//! returns ([`Flow`]). The walk reads both by the three rules of `sorted` and
-//! `strict` ([`Known::Sorted`]): an extension keeps a fact only where an
-//! order atom shows the element not before the array's last (`sorted`) or
-//! after it (`strict`); a prefix keeps every fact; and the element after a
-//! sorted prefix is not before the prefix's last. Any other write drops the
-//! facts of the array it writes. Order atoms relate terms, a value, an
-//! array's last element or the element a `Some` holds, and come from
-//! `before`'s answers and from those rules. An atom about the last of an
+//! requires; a move or a store carries the facts of its value; a call's
+//! result holds what its callee's result clause guarantees, or a private
+//! callee's summary. A builtin's clause may state that its result extends an
+//! array by one element, or that it drops an array's last element into the
+//! variant it returns ([`Flow`]). The walk reads both by the laws the
+//! predicate's module proves ([`crate::laws`]), found by their shape alone:
+//! an array of at most one element holds a predicate with a small law; an
+//! extension keeps a fact only where an order atom shows the premise of an
+//! extend law; a prefix keeps a fact with a prefix law; and an adjacent law
+//! orders the element a pop takes against the new last. Any other write drops
+//! the facts of the array it writes. Order atoms relate terms, a value, an
+//! array's last element or the value a variant holds, and come from
+//! `before`'s answers and from those laws. An atom about the last of an
 //! array the walk knows empty holds. A loop's head keeps what holds at entry and
 //! after every turn (Houdini).
 //!
@@ -47,15 +48,21 @@
 //! place under it, and a call that modifies it. A binding without a promise loses its facts silently.
 //! The sentence names the row that dropped the fact, where one did.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use vyrn_frontend::ast::{BinOp, Bound, Capability, FnId, Function, Program, Type};
+use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
 use vyrn_frontend::core::check::{
     frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
     Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::rules::DeclName;
+
+use crate::laws::Laws;
+
+/// The implications a fact may take to reach another ([`Laws::derives`]).
+pub(crate) const DEPTH: usize = 3;
 use vyrn_frontend::effects::Effects;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::order::{Known, Order};
@@ -107,6 +114,8 @@ pub(crate) struct Facts<'a> {
             HashMap<String, vyrn_frontend::ast::TypeDecl>,
         )>,
     >,
+    /// The laws the walk reads by shape.
+    laws: Laws,
 }
 
 /// What a function's clauses state that the judgment reads: the parameters'
@@ -185,7 +194,7 @@ impl<'a> Facts<'a> {
         if orders.is_empty()
             && clauses.is_empty()
             && intrinsic.is_empty()
-            && !built.iter().any(|b| states(b.body))
+            && !built.iter().any(|b| states(b.body) || quantifies(b.body))
         {
             return None;
         }
@@ -199,8 +208,22 @@ impl<'a> Facts<'a> {
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
         let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
-        let opaque = (clauses.values().chain(intrinsic.values()))
-            .any(|c| !c.opaque.is_empty() || !c.implied.is_empty())
+        // Only a clause a built body states or calls puts an atom in a
+        // walk: a law the program never calls, such as `std/order`'s, is
+        // read by [`Laws`] alone.
+        let mut reached: HashSet<usize> = (built.iter())
+            .filter_map(|b| Some(b.decl?.index()))
+            .collect();
+        for b in built {
+            each_call_in(b.body, &mut |g, _| {
+                if let Some((d, _)) = fns.declaration(program, g) {
+                    reached.insert(d.index());
+                }
+            });
+        }
+        let states = |c: &Clauses| !c.opaque.is_empty() || !c.implied.is_empty();
+        let opaque = (clauses.iter()).any(|(i, c)| reached.contains(i) && states(c))
+            || intrinsic.values().any(states)
             || built.iter().any(|b| promised(b.body));
         // Only an opaque atom reads what a store states, so a program with
         // none parses no std/builtins.
@@ -222,7 +245,9 @@ impl<'a> Facts<'a> {
                 }
             }
         }
+        let laws = Laws::of(program, &|i| clauses.get(&i).map(|c| c.implied.clone()));
         let mut facts = Facts {
+            laws,
             program,
             clauses,
             intrinsic,
@@ -237,6 +262,11 @@ impl<'a> Facts<'a> {
         };
         facts.summarize(built, served, decls);
         Some(facts)
+    }
+
+    /// The index of the word `w` in the laws' words.
+    fn word(&self, w: &Word) -> Option<usize> {
+        self.laws.words.iter().position(|x| *x == w.0)
     }
 
     /// The summary of `b`, for the judgment memo; empty for a body with
@@ -379,7 +409,7 @@ impl<'a> Facts<'a> {
         let start = (shown.into_iter().enumerate())
             .map(|(i, shown)| match open(i) {
                 true => (candidates[i].0.iter())
-                    .flat_map(|o| [false, true].map(|s| fact(s, o)))
+                    .flat_map(|o| (0..this.laws.words.len()).map(|w| fact(&this.laws, w, o)))
                     .collect(),
                 false => shown,
             })
@@ -423,11 +453,11 @@ impl<'a> Facts<'a> {
         let mut out = Vec::new();
         for o in orders.unwrap_or(&met) {
             let order = j.id(o.clone());
-            for strict in [false, true] {
-                let h = Held { strict, order };
+            for word in 0..self.laws.words.len() {
+                let h = Held { word, order };
                 let all = |(st, r): &(State, Name)| j.holds(st, *r, h);
                 if !returned.is_empty() && returned.iter().all(all) {
-                    out.push(fact(strict, o));
+                    out.push(fact(&self.laws, word, o));
                 }
             }
         }
@@ -447,6 +477,14 @@ impl<'a> Facts<'a> {
         if !self.needs(b) {
             return;
         }
+        // A proved std function is judged where its module is the root, as
+        // its proof is ([`crate::core::std_keys`]).
+        let proved_std = decl.is_some_and(|d| !self.program.functions[d.index()].proof.is_empty())
+            && (top.file.as_deref())
+                .is_some_and(|k| crate::core::std_keys(self.program).contains(k));
+        if proved_std {
+            return;
+        }
         let subst: HashMap<String, Bound> = b.subst.clone().into_iter().collect();
         let first = out.len();
         for (k, body) in top.frames().into_iter().enumerate() {
@@ -456,7 +494,10 @@ impl<'a> Facts<'a> {
                 _ => (&[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);
-            j.implied = if k == 0 { &c.implied } else { &[] };
+            // A body with a `proof` block has its implications proved by
+            // `vcgen`, which refuses the body where it cannot.
+            let proved = decl.is_some_and(|d| !self.program.functions[d.index()].proof.is_empty());
+            j.implied = if k == 0 && !proved { &c.implied } else { &[] };
             j.frames = if k == 0 { &c.frames } else { &[] };
             if k == 0 {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
@@ -478,7 +519,7 @@ impl<'a> Facts<'a> {
                     let decls = vyrn_frontend::types::decl_map(self.program);
                     (crate::factcert::Certifier::new(), decls)
                 });
-                for (line, why) in c.check(&j.steps, &j.orders, &*decls) {
+                for (line, why) in c.check(&j.steps, &j.orders, &self.laws, &*decls) {
                     j.refused.push((line, rule!(FactUnproved, why)));
                 }
             }
@@ -521,7 +562,7 @@ impl<'a> Facts<'a> {
                 || !c.implied.is_empty()
                 || c.frames.iter().any(|fr| fr.every)
         };
-        own.is_some_and(said) || self.calls(b.body) || states(b.body)
+        own.is_some_and(said) || self.calls(b.body) || states(b.body) || quantifies(b.body)
     }
 
     /// The callee a call of the builtin row or `intrinsic fn` `name`
@@ -633,7 +674,63 @@ fn heads(b: &Body, out: &mut Vec<String>) {
     }
     (b.promises.iter()).for_each(|(_, p)| p.opaque.iter().for_each(|o| called(o, out)));
     loops(&b.stmts, out);
+    quantified(b, out);
     b.lambdas.iter().for_each(|l| heads(l, out));
+}
+
+/// Whether a quantifier of `b` calls a function.
+fn quantifies(b: &Body) -> bool {
+    let mut q = Vec::new();
+    quantified(b, &mut q);
+    !q.is_empty()
+}
+
+/// Adds to `out` each function a quantifier of `b`'s result clause or loop
+/// invariants calls, and each callee whose clause it assumes, once: `vcgen` reads each as a relation its calls
+/// compute, so it may do no more than a predicate.
+fn quantified(b: &Body, out: &mut Vec<String>) {
+    use vyrn_frontend::core::check::{Arm, Bounded};
+    fn arm(t: &Arm, out: &mut Vec<String>) {
+        match t {
+            Arm::Call(n, _, xs) => {
+                if !out.contains(n) {
+                    out.push(n.clone());
+                }
+                xs.iter().for_each(|x| arm(x, out));
+            }
+            Arm::At(_, i) => i.iter().for_each(|(_, t)| arm(t, out)),
+            Arm::Bound | Arm::Of(_) => {}
+        }
+    }
+    let each = |q: &Bounded, out: &mut Vec<String>| {
+        for (l, _, r) in &q.atoms {
+            l.iter().chain(r).for_each(|(_, t)| arm(t, out));
+        }
+    };
+    b.post.iter().for_each(|q| each(q, out));
+    for (s, _) in vyrn_frontend::core::rows(&b.stmts) {
+        if let St::Loop {
+            invariant: Some(i), ..
+        } = s
+        {
+            i.bounded.iter().for_each(|q| each(q, out));
+        }
+        // A call whose callee's clause `vcgen` assumes reads it as a value
+        // of its arguments alone.
+        if let St::Let(
+            _,
+            Rhs::Call {
+                callee,
+                kind: Callee::Fn(g),
+                ..
+            },
+        ) = s
+        {
+            if b.called.iter().any(|(h, _)| h == g) && !out.contains(callee) {
+                out.push(callee.clone());
+            }
+        }
+    }
 }
 
 /// Whether a loop of `ss`, at any depth, states an opaque invariant.
@@ -659,10 +756,10 @@ impl crate::fixpoint::Lattice for Met {
     }
 }
 
-/// `strict<o>` or `sorted<o>` as a clause states it.
-fn fact(strict: bool, o: &Order) -> Fact {
+/// The word `w` of `laws` at `o`, as a clause states it.
+fn fact(laws: &Laws, w: usize, o: &Order) -> Fact {
     Fact {
-        word: if strict { Word::Strict } else { Word::Sorted },
+        word: Word(laws.words[w].clone()),
         order: Type::Order(Box::new(o.clone())),
     }
 }
@@ -733,10 +830,11 @@ pub(crate) struct Atom {
     pub(crate) order: usize,
 }
 
-/// A fact an array holds: sorted, or strictly sorted, by `order`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A fact an array holds: the order predicate [`Laws::words`] holds at
+/// `word`, at the order `order`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Held {
-    pub(crate) strict: bool,
+    pub(crate) word: usize,
     pub(crate) order: usize,
 }
 
@@ -791,9 +889,10 @@ pub(crate) struct State {
     /// Per Bool name a call of a declared function bound, the opaque atoms
     /// its truth and its falsehood give.
     said: BTreeMap<Name, [Vec<Opaque>; 2]>,
-    /// Per `Option` name a call of a declared function bound, the tag of
-    /// `Some` and the opaque atoms its clause states on `None` and on `Some`
-    /// (`isNone(value) ==> q`), which the arm that binds the variant holds.
+    /// Per name a call of a declared function bound to an enum of a variant
+    /// with a value and one without, the tag of the first and the opaque
+    /// atoms its clause states on each (`value == N ==> q`), which the arm
+    /// that binds the variant holds.
     variants: BTreeMap<Name, (u64, [Vec<Opaque>; 2])>,
 }
 
@@ -1009,6 +1108,30 @@ struct Judge<'a> {
     steps: Vec<Step>,
     /// What the row being walked gives, in the recording walk.
     given: Vec<Given>,
+    /// Per fact held and fact wanted, as a word and an index into
+    /// `orders`, whether a chain of laws derives the one from the other
+    /// ([`Laws::derives`]): a join asks the same pairs at each row.
+    derived: std::cell::RefCell<HashMap<(Held, Held), bool>>,
+    /// Per fact, the laws of its word that hold at its order ([`At`]).
+    laws_at: std::cell::RefCell<HashMap<Held, At>>,
+    /// Per order, by index into `orders`, the index of its reverse.
+    downs: HashMap<usize, usize>,
+}
+
+/// The laws of a word that hold at one order: small, prefix, and the
+/// extend and adjacent laws, by whether their order atom is strict (`[false,
+/// true]`).
+#[derive(Debug, Clone, Copy, Default)]
+struct At {
+    small: bool,
+    prefix: bool,
+    extend: [bool; 2],
+    adjacent: [bool; 2],
+}
+
+/// Which of `false` and `true` `strict` holds.
+fn stricts(strict: Vec<bool>) -> [bool; 2] {
+    [strict.contains(&false), strict.contains(&true)]
 }
 
 /// Rounds a loop head may take before it keeps nothing; each round only
@@ -1046,7 +1169,23 @@ impl<'a> Judge<'a> {
             returned: None,
             steps: Vec::new(),
             given: Vec::new(),
+            derived: Default::default(),
+            laws_at: Default::default(),
+            downs: HashMap::new(),
         }
+    }
+
+    /// The laws of `h`'s word at its order, once per fact.
+    fn law(&self, h: Held) -> At {
+        *self.laws_at.borrow_mut().entry(h).or_insert_with(|| {
+            let (laws, o) = (&self.facts.laws, &self.orders[h.order]);
+            At {
+                small: laws.small(h.word, o),
+                prefix: laws.prefix(h.word, o),
+                extend: stricts(laws.extend(h.word, o)),
+                adjacent: stricts(laws.adjacent(h.word, o)),
+            }
+        })
     }
 
     fn id(&mut self, o: Order) -> usize {
@@ -1087,11 +1226,10 @@ impl<'a> Judge<'a> {
                 let Some(order) = self.order_of(&f.order, &[]) else {
                     continue;
                 };
-                let strict = f.word == Word::Strict;
-                st.held
-                    .entry(*n)
-                    .or_default()
-                    .insert(Held { strict, order });
+                let Some(word) = self.facts.word(&f.word) else {
+                    continue;
+                };
+                st.held.entry(*n).or_default().insert(Held { word, order });
             }
             for s in &p.opaque {
                 let o = self.typed(&s.atom, &[]);
@@ -1136,19 +1274,22 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether `n` holds `want`: an array of one element holds every fact, a strict
-    /// fact gives the sorted one, a finer order gives a coarser one, and a
-    /// strict fact of a coarser order gives a finer one.
+    /// Whether `n` holds `want`: by a law of small arrays where `n` has at
+    /// most one element, or by the laws that one fact implies another
+    /// ([`Laws::derives`]).
     fn holds(&self, st: &State, n: Name, want: Held) -> bool {
-        if st.dead || st.single.contains(&n) {
+        let laws = &self.facts.laws;
+        let w = &self.orders[want.order];
+        if st.dead || (st.single.contains(&n) && self.law(want).small) {
             return true;
         }
-        let w = &self.orders[want.order];
-        st.held.get(&n).into_iter().flatten().any(|h| {
-            let o = &self.orders[h.order];
-            match want.strict {
-                false => o.refines(w) || (h.strict && w.refines(o)),
-                true => h.strict && w.refines(o),
+        (st.held.get(&n).into_iter().flatten()).any(|h| {
+            *h == want || {
+                let mut derived = self.derived.borrow_mut();
+                *derived.entry((*h, want)).or_insert_with(|| {
+                    let o = &self.orders[h.order];
+                    laws.derives(h.word, o, want.word, w, DEPTH)
+                })
             }
         })
     }
@@ -1621,7 +1762,14 @@ impl<'a> Judge<'a> {
                                 at,
                             };
                             let solved = if of.is_empty() { solved } else { of };
-                            self.call(st, decl, args, solved, (n, some_tag(rhs)), line)
+                            self.call(
+                                st,
+                                decl,
+                                args,
+                                solved,
+                                (n, some_tag(rhs, self.facts.program)),
+                                line,
+                            )
                         }
                         None => self.writes(st, args, line),
                     }
@@ -1629,17 +1777,30 @@ impl<'a> Judge<'a> {
                 (Callee::Builtin | Callee::Reserved, name, _, Some(t))
                     if !prelude::flows(name).is_empty() =>
                 {
-                    self.flows(st, prelude::flows(name), args, (t, some_tag(rhs)), line)
+                    self.flows(
+                        st,
+                        prelude::flows(name),
+                        args,
+                        (t, some_tag(rhs, self.facts.program)),
+                        line,
+                    )
                 }
                 (Callee::Builtin | Callee::Reserved, name, _, _) => {
                     match self.facts.intrinsic(name) {
-                        Some(decl) => self.call(st, decl, args, solved, (n, some_tag(rhs)), line),
+                        Some(decl) => self.call(
+                            st,
+                            decl,
+                            args,
+                            solved,
+                            (n, some_tag(rhs, self.facts.program)),
+                            line,
+                        ),
                         None => self.writes(st, args, line),
                     }
                 }
-                // `t = Some(v)`: what holds of `v` holds of `payload(t)`.
+                // `t = C(v)`: what holds of `v` holds of the value `t` holds.
                 (Callee::Ctor, _, _, Some(t)) => {
-                    let some = variant_of(rhs).filter(|_| self.facts.opaque);
+                    let some = variant_of(rhs, self.facts.program).filter(|_| self.facts.opaque);
                     if let Some((true, Some(Arg::Val(Val::Name(v))))) = some {
                         let of_v: Vec<Opaque> = (st.opaque.iter())
                             .filter(|o| o.reads(*v))
@@ -1724,11 +1885,15 @@ impl<'a> Judge<'a> {
         let held = self.held(st, xs);
         let mut kept = BTreeSet::new();
         for h in held {
+            let needs = self.law(h).extend;
             let ok = match value {
-                Some(v) => {
-                    let a = self.atom(Term::Last(xs), v, h.strict, h.order);
-                    st.proves(a)
-                }
+                Some(v) => [false, true]
+                    .into_iter()
+                    .filter(|s| needs[usize::from(*s)])
+                    .any(|strict| {
+                        let a = self.atom(Term::Last(xs), v, strict, h.order);
+                        st.proves(a)
+                    }),
                 None => false,
             };
             if ok {
@@ -1764,16 +1929,37 @@ impl<'a> Judge<'a> {
     }
 
     /// `xs` loses its last element, which `t` holds where it is `Some`
-    /// ([`Flow::Truncate`]): `xs` is a prefix of what it was, so it keeps
-    /// its facts, and each fact puts its new last not after that element.
+    /// ([`Flow::Truncate`]): `xs` keeps each fact a law of prefixes keeps,
+    /// and each law of adjacent elements relates its new last and that
+    /// element.
     fn truncate(&mut self, st: &mut State, xs: Name, t: Name, some: u64) {
         self.give(Given::Pop { xs, t });
         let held = self.held(st, xs);
         st.rename(Term::Last(xs), Term::Taken(t));
+        let mut kept = BTreeSet::new();
         for h in held {
-            let a = self.atom(Term::Last(xs), Term::Taken(t), h.strict, h.order);
-            st.atoms.insert(a);
+            let at = self.law(h);
+            for strict in [false, true]
+                .into_iter()
+                .filter(|s| at.adjacent[usize::from(*s)])
+            {
+                let a = self.atom(Term::Last(xs), Term::Taken(t), strict, h.order);
+                self.give(Given::Law {
+                    xs,
+                    t,
+                    held: h,
+                    strict,
+                });
+                st.atoms.insert(a);
+            }
+            if at.prefix {
+                kept.insert(h);
+            }
         }
+        match kept.is_empty() {
+            true => st.held.remove(&xs),
+            false => st.held.insert(xs, kept),
+        };
         let none = st.empty.contains(&xs);
         st.full.remove(&xs);
         if st.single.contains(&xs) {
@@ -1791,9 +1977,21 @@ impl<'a> Judge<'a> {
         let mut held: Vec<Held> = st.held.get(&xs).into_iter().flatten().copied().collect();
         if st.single.contains(&xs) && !st.empty.contains(&xs) {
             for o in 0..self.orders.len() {
-                let down = self.id(Order::desc(self.orders[o].clone()));
+                let down = match self.downs.get(&o) {
+                    Some(d) => *d,
+                    None => {
+                        let d = self.id(Order::desc(self.orders[o].clone()));
+                        self.downs.insert(o, d);
+                        d
+                    }
+                };
                 for order in [o, down] {
-                    held.extend([false, true].map(|strict| Held { strict, order }));
+                    for word in 0..self.facts.laws.words.len() {
+                        let h = Held { word, order };
+                        if self.law(h).small && !held.contains(&h) {
+                            held.push(h);
+                        }
+                    }
                 }
             }
         }
@@ -1868,10 +2066,10 @@ impl<'a> Judge<'a> {
             let Some(order) = self.order_of(&r.fact.order, solved) else {
                 continue;
             };
-            let want = Held {
-                strict: r.fact.word == Word::Strict,
-                order,
+            let Some(word) = self.facts.word(&r.fact.word) else {
+                continue;
             };
+            let want = Held { word, order };
             let Some(a) = args.get(r.param).and_then(|(a, _)| a.root()) else {
                 continue;
             };
@@ -1939,10 +2137,10 @@ impl<'a> Judge<'a> {
         let summary = at.map_or(&[][..], |i| &self.told[i][..]);
         for f in guars.iter().map(|Guarantee(f)| f).chain(summary) {
             if let Some(order) = self.order_of(&f.order, solved) {
-                let h = Held {
-                    strict: f.word == Word::Strict,
-                    order,
+                let Some(word) = self.facts.word(&f.word) else {
+                    continue;
                 };
+                let h = Held { word, order };
                 st.held.entry(n).or_default().insert(h);
                 self.give(Given::Fact { n, held: h });
             }
@@ -2030,23 +2228,10 @@ impl<'a> Judge<'a> {
         kept
     }
 
-    /// The variant `when` names, where it is `isSome(value)` (`true`) or
-    /// `isNone(value)` (`false`) alone.
+    /// The variant `when` names, where it is `value == C(y)` (`true`) or
+    /// `value == N` (`false`) alone.
     fn variant(&self, when: &[Stated]) -> Option<bool> {
-        let [s] = when else { return None };
-        let (Head::Call(name, _), [Element::Side(v)], false) =
-            (&s.atom.head, &s.atom.args[..], s.atom.neg)
-        else {
-            return None;
-        };
-        let value = v
-            .alone()
-            .is_some_and(|o| o.of == Val::Name(Name(0)) && o.part.is_none());
-        match (value, self.facts.program.orders.known(name)) {
-            (true, Some(Known::IsSome)) => Some(true),
-            (true, Some(Known::IsNone)) => Some(false),
-            _ => None,
-        }
+        Implied::variant(when)
     }
 
     /// What a call does to its `modify` and `consume` arguments: drops their
@@ -2084,10 +2269,10 @@ impl<'a> Judge<'a> {
             let Some(order) = self.order_of(&f.order, &[]) else {
                 continue;
             };
-            let want = Held {
-                strict: f.word == Word::Strict,
-                order,
+            let Some(word) = self.facts.word(&f.word) else {
+                continue;
             };
+            let want = Held { word, order };
             if !self.record {
                 continue;
             }
@@ -2102,13 +2287,13 @@ impl<'a> Judge<'a> {
                     rule!(
                         ResultFactBroken,
                         name,
-                        word,
+                        word = DeclName(word),
                         order,
                         write = w.word(),
                         at = *at
                     )
                 }
-                None => rule!(ResultFactMissing, name, word, order),
+                None => rule!(ResultFactMissing, name, word = DeclName(word), order),
             };
             self.refused.push((line, rule));
         }
@@ -2133,10 +2318,10 @@ impl<'a> Judge<'a> {
                 let Some(order) = self.order_of(&f.order, &[]) else {
                     continue;
                 };
-                let want = Held {
-                    strict: f.word == Word::Strict,
-                    order,
+                let Some(word) = self.facts.word(&f.word) else {
+                    continue;
                 };
+                let want = Held { word, order };
                 if self.holds(st, n, want) {
                     self.need(st, n, want, line);
                     continue;
@@ -2146,17 +2331,34 @@ impl<'a> Judge<'a> {
                 if !self.record {
                     continue;
                 }
-                let (name, word) = (body.spoken(n).into_owned(), f.word.spelled());
+                let (name, word) = (body.spoken(n).into_owned(), f.word.0.clone());
                 let order = Type::Order(Box::new(self.orders[order].clone()));
                 let rule = match lost {
                     Some((w, at)) if body.params.contains(&n) => {
                         let (write, line) = (w.word(), p.line);
-                        rule!(ClauseBroken, write, at, name, line, word, order)
+                        rule!(
+                            ClauseBroken,
+                            write,
+                            at,
+                            name,
+                            line,
+                            word = DeclName(&word),
+                            order
+                        )
                     }
                     Some((w, at)) => {
                         let ty = body.names[n.index()].ty.clone();
                         let (write, line) = (w.word(), p.line);
-                        rule!(PromiseBroken, write, at, name, line, word, order, ty)
+                        rule!(
+                            PromiseBroken,
+                            write,
+                            at,
+                            name,
+                            line,
+                            word = DeclName(&word),
+                            order,
+                            ty
+                        )
                     }
                     None => rule!(PromiseMissing, name, word, order),
                 };
@@ -2203,7 +2405,7 @@ impl<'a> Judge<'a> {
         // An implication holds where each atom of `then` is shown, or is an
         // atom of `when`, which holds wherever the implication is read. A
         // literal `Some(..)` or `None` holds one under the other variant.
-        let made = r.and_then(|r| literal(body, r));
+        let made = r.and_then(|r| literal(body, r, self.facts.program));
         for i in self.implied {
             if let (Some(on), Some(some)) = (self.variant(&i.when), made) {
                 if on != some {
@@ -2212,8 +2414,8 @@ impl<'a> Judge<'a> {
             }
             let at = |s: &Stated| Some(self.typed(&s.atom.with(&at)?, &[]));
             let when: Vec<Option<Opaque>> = i.when.iter().map(at).collect();
-            // Under `isSome(value)` or `isNone(value)`, the facts the
-            // variant of `r` holds show `then` too.
+            // Under `value == C(y)` or `value == N`, the facts the variant
+            // of `r` holds show `then` too.
             let mut on = None;
             if let (Some(v), Some(r)) = (self.variant(&i.when), r) {
                 if let Some((_, atoms)) = st.variants.get(&r) {
@@ -2306,14 +2508,14 @@ impl<'a> Judge<'a> {
         }
         let arg = self.spoken(a);
         let (word, order) = self.said(want);
-        let other = (st.held.get(&a).into_iter().flatten()).find(|h| !h.strict || want.strict);
+        let other = (st.held.get(&a).into_iter().flatten()).find(|h| h.word == want.word);
         let rule = match (st.lost.get(&a), other) {
             (Some((w, at)), _) => {
                 rule!(
                     FactBroken,
                     callee,
                     arg,
-                    word,
+                    word = DeclName(word),
                     order,
                     write = w.word(),
                     at = *at
@@ -2321,20 +2523,23 @@ impl<'a> Judge<'a> {
             }
             (None, Some(h)) => {
                 let held = Type::Order(Box::new(self.orders[h.order].clone()));
-                rule!(FactOtherOrder, callee, arg, word, order, held)
+                rule!(
+                    FactOtherOrder,
+                    callee,
+                    arg,
+                    word = DeclName(word),
+                    order,
+                    held
+                )
             }
-            (None, None) => rule!(FactMissing, callee, arg, word, order),
+            (None, None) => rule!(FactMissing, callee, arg, word = DeclName(word), order),
         };
         self.refused.push((line, rule));
     }
 
     /// The fact `h` as a sentence says it: its word and its order.
-    fn said(&self, h: Held) -> (&'static str, Type) {
-        let word = if h.strict {
-            "strictly sorted"
-        } else {
-            "sorted"
-        };
+    fn said(&self, h: Held) -> (&str, Type) {
+        let word = self.facts.laws.words[h.word].as_str();
         (word, Type::Order(Box::new(self.orders[h.order].clone())))
     }
 
@@ -2429,8 +2634,8 @@ fn arg_val(a: &Arg) -> Option<Val> {
 
 /// Whether the one `let` of `r` in `body` makes a literal `Some(..)`
 /// (`true`) or `None` (`false`), where no row stores into `r`.
-fn literal(body: &Body, r: Name) -> Option<bool> {
-    variant_of(let_of(body, r)?).map(|(some, _)| some)
+fn literal(body: &Body, r: Name, program: &Program) -> Option<bool> {
+    variant_of(let_of(body, r)?, program).map(|(some, _)| some)
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.
@@ -2467,28 +2672,33 @@ fn constant(body: &Body, v: &Val) -> Option<Lit> {
     None
 }
 
-/// What `rhs` makes where it is a variant of an `Option`: whether it is
-/// `Some`, and the argument a `Some` holds.
-fn variant_of(rhs: &Rhs) -> Option<(bool, Option<&Arg>)> {
+/// What `rhs` makes where it is a variant of an enum one variant of which
+/// holds a value ([`some_tag`]): whether it is that variant, and the
+/// argument it holds.
+fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(bool, Option<&'r Arg>)> {
     let Rhs::Call {
         kind: Callee::Ctor,
         callee,
         args,
-        ret: Some(Type::Enum(vs)),
+        ret: Some(ty),
         ..
     } = rhs
     else {
         return None;
     };
-    let tag = (0..).zip(vs).find(|(_, v)| v.name == *callee)?.0;
-    match (some_tag(rhs)?, args.as_slice()) {
+    let tag = (0..)
+        .zip(variants(ty, program)?)
+        .find(|(_, v)| v.name == *callee)?
+        .0;
+    match (some_tag(rhs, program)?, args.as_slice()) {
         (some, [(a, _)]) if some == tag => Some((true, Some(a))),
         (some, []) if some != tag => Some((false, None)),
         _ => None,
     }
 }
 
-/// `o` with each side that is `v` alone read as `payload(t)`, where `t` is
+/// `o` with each side that is `v` alone read as the value `t` holds
+/// ([`Element::Payload`]), where `t` is
 /// the `Some` that holds `v`; `None` where `o` reads `v` otherwise.
 fn paid(o: &Opaque, v: Name, t: Name) -> Option<Opaque> {
     let alone = |s: &Side| {
@@ -2586,17 +2796,29 @@ fn emptied(o: &Opaque) -> Option<Name> {
     }
 }
 
-fn some_tag(rhs: &Rhs) -> Option<u64> {
-    let Rhs::Call {
-        ret: Some(Type::Enum(vs)),
-        ..
-    } = rhs
-    else {
+/// The tag of the one variant that holds a value of the enum `rhs` makes,
+/// where it makes one.
+fn some_tag(rhs: &Rhs, program: &Program) -> Option<u64> {
+    let Rhs::Call { ret: Some(ty), .. } = rhs else {
         return None;
     };
-    let mut full = (0..).zip(vs).filter(|(_, v)| !v.payload.is_empty());
+    let mut full = (0..)
+        .zip(variants(ty, program)?)
+        .filter(|(_, v)| !v.payload.is_empty());
     match (full.next(), full.next()) {
         (Some((i, _)), None) => Some(i),
+        _ => None,
+    }
+}
+
+/// The variants of `ty`, an enum or the name of one the program declares.
+fn variants<'t>(ty: &'t Type, program: &'t Program) -> Option<&'t [EnumVariant]> {
+    match ty {
+        Type::Enum(vs) => Some(vs),
+        Type::Named(n) => match &program.type_decls.iter().find(|d| d.name == *n)?.base {
+            Type::Enum(vs) => Some(vs),
+            _ => None,
+        },
         _ => None,
     }
 }

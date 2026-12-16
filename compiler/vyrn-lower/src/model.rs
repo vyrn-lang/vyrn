@@ -36,11 +36,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
-use vyrn_frontend::ast::{BinOp, Field, Type, TypeDecl, UnOp};
-use vyrn_frontend::core::check::{Arm, Arms, Atom, Bounded, Guard, Operand, Product, Raises, Side};
-use vyrn_frontend::core::{
-    rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val,
+use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
+use vyrn_frontend::core::check::{
+    Arm, Arms, Atom, Bounded, Guard, Head, Implied, Opaque, Operand, Product, Raises, Side, Stated,
+    Term,
 };
+use vyrn_frontend::core::{
+    rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
+};
+use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{export, image, BigUint, Env, Expr};
 
@@ -65,8 +69,46 @@ pub const ATOMS: usize = 1 << 20;
 /// `Vyrn.wide`: an element's index, a local or a literal, is below it.
 pub const WIDE: usize = 1 << 10;
 
-/// How many fresh locals a proof may take past [`Slots::bound`].
+/// How many fresh locals a proof may take past [`Slots::bound`] and the
+/// inner binders.
 pub const FRESH: usize = 16;
+
+/// The most ghosts a body keeps ([`Ghosts`]), and the most writes that set
+/// one again: each such write sets a slot of its own, which it then copies
+/// into the ghost, so a later write moves no fact an earlier one stated.
+pub const GHOSTS: usize = 16;
+pub const REGHOSTS: usize = 48;
+
+/// The slots that hold a predicate's value on an array where a clause reads
+/// it: each `(call, array, slot)` is set where the body starts and again
+/// after each write of the array, so it holds the call's value on the array
+/// as it stands. A loop invariant states the predicate as the slot, and a
+/// law's call assumes it, so a proof of an array's order through a loop
+/// reads no quantifier.
+#[derive(Default)]
+struct Ghosts {
+    known: Vec<(usize, usize, usize)>,
+    wanted: std::cell::RefCell<Vec<(usize, usize)>>,
+}
+
+impl Ghosts {
+    /// The slot of call `k` on array `a`, where one is known; else `None`,
+    /// and the pair is wanted.
+    fn slot(&self, k: usize, a: usize) -> Option<usize> {
+        if let Some((.., g)) = self.known.iter().find(|(c, b, _)| *c == k && *b == a) {
+            return Some(*g);
+        }
+        let mut w = self.wanted.borrow_mut();
+        if !w.contains(&(k, a)) {
+            w.push((k, a));
+        }
+        None
+    }
+}
+
+/// How many inner binders a quantifier may take, each holding the bound
+/// name plus a literal for an element at it: `xs[k - 1]`.
+pub const INNER: usize = 2;
 
 /// The program's type declarations, by name.
 pub type Types = HashMap<String, TypeDecl>;
@@ -99,12 +141,20 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
     }
     // A declaration reads as its base, each type parameter as the argument
     // at its position.
+    // A value of a type parameter is opaque: the body only moves it and
+    // hands it to calls, so a word stands for it, one word per value a run
+    // meets, and each call of a quantifier's function is a relation on them.
+    let opaque = |t: &Type| bounds(t).is_none() && vyrn_frontend::types::mentions_param(t);
     let base = match ty {
         t if scalar(t) || *t == Type::Unit => return Ok(Kind::Scalar),
-        t if t.array_of().is_some_and(|e| bounds(e).is_some()) => {
+        t if t
+            .array_of()
+            .is_some_and(|e| bounds(e).is_some() || opaque(e)) =>
+        {
             let elem = t.array_of().cloned().unwrap_or(Type::Int);
             return Ok(Kind::Array { elem });
         }
+        t if opaque(t) && matches!(t, Type::Param(_) | Type::Elem(_)) => return Ok(Kind::Scalar),
         Type::Named(n) => match types.get(n.as_str()) {
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Err(outside),
@@ -164,7 +214,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             *next += 1;
             let mut variants = Vec::with_capacity(vs.len());
             for v in vs {
-                if !v.payload.iter().all(scalar) {
+                if !v.payload.iter().all(|p| scalar(p) || opaque(p)) {
                     return Err("a sum with a payload other than Int64 or Bool");
                 }
                 let first = *next;
@@ -209,6 +259,10 @@ pub fn bounds(ty: &Type) -> Option<(i128, i128)> {
 pub struct Typing {
     pub v: Vec<(usize, (i128, i128))>,
     pub a: Vec<(usize, (i128, i128))>,
+    /// The relations that are orders' `before`: none holds both ways.
+    pub o: Vec<usize>,
+    /// `(t, (a, b))`: relation `t` is `a`, then `b` among `a`'s ties.
+    pub t: Vec<(usize, (usize, usize))>,
 }
 
 /// `Vyrn.wordWin`: the bounds of every `Vyrn.Word`.
@@ -253,6 +307,11 @@ pub struct Slots {
     kinds: Vec<Kind>,
     /// Each name's [`window`].
     windows: Vec<Option<(i128, u128)>>,
+    /// Each name's [`bounds`].
+    bounds: Vec<Option<(i128, i128)>>,
+    /// Whether each name holds a value of a type parameter, which only an
+    /// equality may compare.
+    opaque: Vec<bool>,
     /// The result's [`window`]; `None` where every `return` hands back a
     /// literal, whose type the body does not say.
     result_window: Option<Option<(i128, u128)>>,
@@ -263,8 +322,144 @@ pub struct Slots {
     /// For each loop that states a measure, by its clause's line, the slot
     /// that holds the measure where a turn starts.
     measures: Vec<(usize, usize)>,
+    /// The functions a clause's quantifier calls, relation `k` the `k`th,
+    /// each at its type arguments and with the row the body's calls of it
+    /// reach.
+    rels: Vec<Rel>,
+    /// The functions the body calls whose result clause states a
+    /// quantifier, call `k` the `k`th, each with its type arguments here and
+    /// its clause's quantifiers: a call assumes them.
+    calls: Vec<Called>,
+    /// The first of the slots the implications of the result clause take,
+    /// one for each atom's value and one for each element index it reads.
+    clause: usize,
+    /// How a refusal spells each of those slots: the atom's clause text, or
+    /// the index of an element it reads.
+    clause_names: Vec<String>,
+    /// The first of the slots a call of a law takes.
+    law: usize,
+    /// The first of the [`GHOSTS`] slots [`Ghosts`] take.
+    ghost: usize,
+    /// The relations of `std/order`'s `before`, which are orders
+    /// ([`Typing::o`]), and each `(t, (a, b))` where order `t` is `a` then
+    /// `b` ([`Typing::t`]).
+    orders: Vec<usize>,
+    thens: Vec<(usize, (usize, usize))>,
     /// The result's slot, past every part's.
     pub r: usize,
+}
+
+/// A relation: a function a quantifier calls, at its type arguments, and
+/// the row the body's calls of it reach.
+#[derive(Clone, Debug)]
+struct Rel {
+    name: String,
+    args: Vec<Bound>,
+    row: Option<FnId>,
+}
+
+/// A function the body calls whose result clause states a quantifier.
+#[derive(Clone, Debug)]
+struct Called {
+    row: FnId,
+    /// The call's type arguments, by the callee's parameter name.
+    solved: HashMap<String, Bound>,
+    post: Vec<Bounded>,
+}
+
+/// The implications of law `l` at a call's type arguments `solved`.
+pub fn law_implied(l: &vyrn_frontend::core::Law, solved: &[(String, Bound)]) -> Vec<Implied> {
+    let sub: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let at = |st: &Stated| -> Stated {
+        let mut st = st.clone();
+        if let Head::Call(_, ts) = &mut st.atom.head {
+            for t in ts.iter_mut() {
+                *t = substitute_bound(t, &sub);
+            }
+        }
+        st
+    };
+    (l.implied.iter())
+        .map(|i| Implied {
+            when: i.when.iter().map(at).collect(),
+            then: i.then.iter().map(at).collect(),
+            says: i.says.clone(),
+        })
+        .collect()
+}
+
+/// The functions `a` calls, at their type arguments after `sub`, in order,
+/// once each.
+fn called(a: &Arms, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
+    fn arm(t: &Arm, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
+        match t {
+            Arm::Call(n, ts, xs) => {
+                let args: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
+                if !out.iter().any(|r| r.name == *n && r.args == args) {
+                    out.push(Rel {
+                        name: n.clone(),
+                        args,
+                        row: None,
+                    });
+                }
+                xs.iter().for_each(|x| arm(x, sub, out));
+            }
+            Arm::At(_, i) => i.iter().for_each(|(_, t)| arm(t, sub, out)),
+            _ => {}
+        }
+    }
+    a.iter().for_each(|(_, t)| arm(t, sub, out));
+}
+
+/// The relations of `rels` that are orders, those of `before`, and each
+/// `(t, (a, b))` where order `t` refines order `a` by the order `b` of the
+/// keys past `a`'s: `before<t>` is `before<a>`, then `before<b>` among the
+/// values `a` ties. `b` joins `rels` where no relation is it.
+fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (usize, usize))>) {
+    let Some(before) = before else {
+        return (Vec::new(), Vec::new());
+    };
+    let order = |r: &Rel| match &r.args[..] {
+        [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
+        [Bound::Type(Type::Param(p))] if r.name == before => {
+            Some(vyrn_frontend::order::Order::param(p))
+        }
+        _ => None,
+    };
+    let orders: Vec<usize> = (rels.iter().enumerate())
+        .filter(|(_, r)| r.name == before)
+        .map(|(k, _)| k)
+        .collect();
+    let mut thens = Vec::new();
+    for t in orders.clone() {
+        for &a in &orders {
+            let (Some(ot), Some(oa)) = (order(&rels[t]), order(&rels[a])) else {
+                continue;
+            };
+            let Some(rest) = ot.rest(&oa) else { continue };
+            let Some(rest) = rest.instance(&|t| t.clone()) else {
+                continue;
+            };
+            let args = vec![Bound::Type(rest)];
+            let b = match rels.iter().position(|r| r.name == before && r.args == args) {
+                Some(b) => b,
+                None => {
+                    rels.push(Rel {
+                        name: before.to_string(),
+                        args,
+                        row: None,
+                    });
+                    rels.len() - 1
+                }
+            };
+            thens.push((t, (a, b)));
+        }
+    }
+    let orders = (rels.iter().enumerate())
+        .filter(|(_, r)| r.name == before)
+        .map(|(k, _)| k)
+        .collect();
+    (orders, thens)
 }
 
 impl Slots {
@@ -276,6 +471,10 @@ impl Slots {
             .map(|n| kind_of(&n.ty, types, &mut next))
             .collect::<Result<Vec<_>, _>>()?;
         let windows = body.names.iter().map(|n| window(&n.ty)).collect();
+        let named = body.names.iter().map(|n| bounds(&n.ty)).collect();
+        let opaque = (body.names.iter())
+            .map(|n| bounds(&n.ty).is_none() && vyrn_frontend::types::mentions_param(&n.ty))
+            .collect();
         let test = next;
         next += 1;
         let mut measures = Vec::new();
@@ -303,15 +502,199 @@ impl Slots {
             None => Kind::Scalar,
         };
         let result_window = returned.map(window);
+        // Each function a quantifier calls is a relation, which every call
+        // of it in the body computes: the body may reach one row of it.
+        let mut rels = Vec::new();
+        let quants = (body.post.iter()).chain(rows(&body.stmts).flat_map(|(s, _)| match s {
+            St::Loop {
+                invariant: Some(i), ..
+            } => i.bounded.as_slice(),
+            _ => &[],
+        }));
+        let own = HashMap::new();
+        for q in quants {
+            for (l, _, r) in &q.atoms {
+                called(l, &own, &mut rels);
+                called(r, &own, &mut rels);
+            }
+        }
+        // A call of a function whose result clause states a quantifier
+        // assumes it: the relations it calls join the body's.
+        let mut calls: Vec<Called> = Vec::new();
+        for (s, _) in rows(&body.stmts) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+                continue;
+            };
+            let Rhs::Call {
+                kind: Callee::Fn(g),
+                solved,
+                ..
+            } = rhs
+            else {
+                continue;
+            };
+            let Some((_, post)) = body.called.iter().find(|(h, _)| h == g) else {
+                continue;
+            };
+            let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
+            if calls.iter().any(|c| c.row == *g && c.solved == solved) {
+                continue;
+            }
+            for q in post {
+                for (l, _, r) in &q.atoms {
+                    called(l, &solved, &mut rels);
+                    called(r, &solved, &mut rels);
+                }
+            }
+            calls.push(Called {
+                row: *g,
+                solved,
+                post: post.clone(),
+            });
+        }
+        // An atom of an implication of the result clause is a call that
+        // states a quantifier, which it assumes, or a relation.
+        let implied = body
+            .implied
+            .iter()
+            .flat_map(|i| i.when.iter().chain(&i.then));
+        let own: Vec<Stated> = implied.chain(&body.needs).cloned().collect();
+        // A call of a law holds its implications at the call's type
+        // arguments; every call's atoms take the same slots, past the
+        // clause's, as each sets them before it reads them.
+        let mut instances: Vec<Vec<Stated>> = Vec::new();
+        for (s, _) in rows(&body.stmts) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+                continue;
+            };
+            let Rhs::Call {
+                kind: Callee::Fn(g),
+                solved,
+                ..
+            } = rhs
+            else {
+                continue;
+            };
+            if let Some(l) = body.laws.iter().find(|l| l.id == *g) {
+                let atoms = law_implied(l, solved).into_iter();
+                instances.push(
+                    atoms
+                        .flat_map(|i| i.when.into_iter().chain(i.then))
+                        .collect(),
+                );
+            }
+        }
+        let names = |ss: &[Stated]| -> Vec<String> {
+            let mut out = Vec::new();
+            for st in ss {
+                let at = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
+                out.push(format!("`{}`", st.says));
+                out.extend(at.map(|_| format!("the index `{}` reads", st.says)));
+            }
+            out
+        };
+        let widest = instances.iter().map(|ss| names(ss)).max_by_key(Vec::len);
+        let own_width = names(&own).len();
+        let clause_names = [names(&own), widest.unwrap_or_default()].concat();
+        // A loop invariant's atom is a ghost's ([`Ghosts`]).
+        let invariants: Vec<Stated> = (rows(&body.stmts))
+            .filter_map(|(s, _)| match s {
+                St::Loop {
+                    invariant: Some(inv),
+                    ..
+                } => Some(inv.opaque.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for st in (own.iter().chain(instances.iter().flatten())).chain(&invariants) {
+            let Head::Call(name, ts) = &st.atom.head else {
+                continue;
+            };
+            let g = (body.implied_fns.iter()).find(|(n, ..)| n == name);
+            let post =
+                g.and_then(|(_, g, ps)| Some((ps, body.called.iter().find(|(h, _)| h == g)?)));
+            match post {
+                Some((ps, (g, post))) if ps.len() == ts.len() => {
+                    let solved: HashMap<String, Bound> =
+                        ps.iter().cloned().zip(ts.iter().cloned()).collect();
+                    if !calls.iter().any(|c| c.row == *g && c.solved == solved) {
+                        for q in post {
+                            for (l, _, r) in &q.atoms {
+                                called(l, &solved, &mut rels);
+                                called(r, &solved, &mut rels);
+                            }
+                        }
+                        calls.push(Called {
+                            row: *g,
+                            solved,
+                            post: post.clone(),
+                        });
+                    }
+                }
+                Some(_) => return Err("a call in an implication without its type arguments"),
+                None if !rels.iter().any(|r| r.name == *name && r.args == *ts) => rels.push(Rel {
+                    name: name.clone(),
+                    args: ts.clone(),
+                    row: None,
+                }),
+                None => {}
+            }
+        }
+        let clause = next;
+        let law = clause + own_width;
+        next += clause_names.len();
+        let ghost = next;
+        next += GHOSTS + REGHOSTS;
+        for (s, _) in rows(&body.stmts) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+                continue;
+            };
+            let Rhs::Call {
+                callee,
+                kind: Callee::Fn(g),
+                solved,
+                ..
+            } = rhs
+            else {
+                continue;
+            };
+            let args: Vec<&Bound> = solved.iter().map(|(_, b)| b).collect();
+            let same = |r: &&mut Rel| r.name == *callee && r.args.iter().eq(args.iter().copied());
+            if let Some(r) = rels.iter_mut().find(same) {
+                if r.row.is_some_and(|h| h != *g) {
+                    return Err("two rows of a function a quantifier calls");
+                }
+                r.row = Some(*g);
+            }
+        }
+        let (orders, thens) = laws(body.before.as_deref(), &mut rels);
         Ok(Slots {
             kinds,
             windows,
+            bounds: named,
+            opaque,
             result_window,
             result,
             test,
             measures,
+            rels,
+            calls,
+            clause,
+            clause_names,
+            law,
+            ghost,
+            orders,
+            thens,
             r: next,
         })
+    }
+
+    /// How a refusal spells slot `x`, where an implication of the result
+    /// clause takes it.
+    pub fn clause_name(&self, x: usize) -> Option<&str> {
+        let k = x.checked_sub(self.clause)?;
+        self.clause_names.get(k).map(String::as_str)
     }
 
     /// The slot that holds the measure of the loop whose clause is on
@@ -321,9 +704,30 @@ impl Slots {
     }
 
     /// The slot a quantifier binds, past the result's: one serves them all,
-    /// as none nests in another. The proof's fresh locals follow it.
+    /// as none nests in another but its [`INNER`] ones, which follow it. The
+    /// proof's fresh locals follow those.
     pub fn bound(&self) -> usize {
         self.r + 1
+    }
+
+    /// The relation a call of `callee` is, where a quantifier calls it.
+    /// The relation of the function `callee` at the type arguments `args`.
+    pub fn rel<'b>(
+        &self,
+        callee: &str,
+        args: impl IntoIterator<Item = &'b Bound>,
+    ) -> Option<usize> {
+        let args: Vec<&Bound> = args.into_iter().collect();
+        (self.rels.iter()).position(|r| r.name == callee && r.args.iter().eq(args.iter().copied()))
+    }
+
+    /// The call number of the function `g` at the type arguments `solved`,
+    /// whose result clause states a quantifier.
+    fn call(&self, g: FnId, solved: &[(String, Bound)]) -> Option<usize> {
+        let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
+        self.calls
+            .iter()
+            .position(|c| c.row == g && c.solved == solved)
     }
 
     fn kind(&self, x: usize) -> &Kind {
@@ -416,7 +820,11 @@ impl Slots {
     /// The typing of the body's types: each name's, field's, payload's and
     /// tag's bounds, and each array's elements'.
     pub fn typing(&self, names: &[Type]) -> Typing {
-        let mut t = Typing::default();
+        let mut t = Typing {
+            o: self.orders.clone(),
+            t: self.thens.clone(),
+            ..Typing::default()
+        };
         for (x, ty) in names.iter().enumerate() {
             match self.kind(x) {
                 Kind::Scalar => t.v.extend(bounds(ty).map(|b| (x, b))),
@@ -581,14 +989,59 @@ pub fn atomic(c: usize) -> Atomic {
     }
 }
 
-/// `Vyrn.dep`: whether atom `c` is an element at local `x`.
-fn dep(x: usize, c: usize) -> bool {
+/// `Vyrn.span`: each part of a relation atom is an atom code below it.
+pub const SPAN: usize = 1 << 24;
+
+/// `Vyrn.relAt`: relation `k` on the words atoms `x` and `y` hold; `None`
+/// where a part is past [`SPAN`] or the code past `usize`.
+pub fn rel_at(k: usize, x: usize, y: usize) -> Option<usize> {
+    if x >= SPAN || y >= SPAN {
+        return None;
+    }
+    let q = k
+        .checked_mul(SPAN)?
+        .checked_add(x)?
+        .checked_mul(SPAN)?
+        .checked_add(y)?;
+    let q = q.checked_mul(WIDE)?.checked_add(1)?;
+    ATOMS.checked_add(q.checked_mul(3)?)
+}
+
+/// `Vyrn.isRel` with `relK`, `relX` and `relY`: the relation and the parts
+/// of relation atom `c`.
+pub fn rel_parts(c: usize) -> Option<(usize, usize, usize)> {
+    let d = c.checked_sub(ATOMS)?;
+    (d % 3 == 0 && d / 3 % WIDE == 1).then(|| {
+        let m = d / 3 / WIDE;
+        (m / SPAN / SPAN, m / SPAN % SPAN, m % SPAN)
+    })
+}
+
+/// `Vyrn.dep0`: whether atom `c` is an element at local `x`.
+pub fn dep0(x: usize, c: usize) -> bool {
     matches!(atomic(c), Atomic::Read { r: 1, j, .. } if j == x)
+}
+
+/// `Vyrn.dep`: whether atom `c` reads local `x` other than as `x`: an
+/// element at it, or a relation atom with a part that reads it.
+fn dep(x: usize, c: usize) -> bool {
+    let reads = |d: usize| d == x || dep0(x, d);
+    dep0(x, c) || rel_parts(c).is_some_and(|(_, a, b)| reads(a) || reads(b))
+}
+
+/// `Vyrn.readsArr`: whether word atom `d` is an element of array `a`.
+pub fn reads_arr(a: usize, d: usize) -> bool {
+    matches!(atomic(d), Atomic::Read { a: b, r, .. } if r != 0 && b == a)
+}
+
+/// `Vyrn.relOn`: whether `c` is a relation atom over an element of array `a`.
+pub fn rel_on(a: usize, c: usize) -> bool {
+    rel_parts(c).is_some_and(|(_, x, y)| reads_arr(a, x) || reads_arr(a, y))
 }
 
 /// A polynomial `c + sum k * m` over the slots, as `Vyrn.Poly` reads it, and
 /// the fact `0 <= c + ...` where it stands for one. No coefficient is zero.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Poly {
     pub c: i128,
     pub ts: BTreeMap<Mono, i128>,
@@ -663,6 +1116,19 @@ impl Poly {
                     false => Poly::var(*y, 1),
                 };
                 t = t.mul(&f)?;
+            }
+            out = out.plus(&t, 1);
+        }
+        Some(out)
+    }
+
+    /// `Vyrn.Poly.renAll`: `self` with each atom `c` read as `f(c)`.
+    pub fn rename(&self, f: impl Fn(usize) -> usize) -> Option<Poly> {
+        let mut out = Poly::constant(self.c);
+        for (m, k) in &self.ts {
+            let mut t = Poly::constant(*k);
+            for y in m {
+                t = t.mul(&Poly::var(f(*y), 1))?;
             }
             out = out.plus(&t, 1);
         }
@@ -842,12 +1308,47 @@ pub struct Quant {
     pub k: usize,
     pub lo: Poly,
     pub hi: Poly,
+    /// The inner binders, each local `j` over the one value of its sum, as
+    /// `k - 1`, the body inside the last.
+    pub inner: Vec<(usize, Poly)>,
     pub body: Vec<Poly>,
+    /// The premises the quantifier holds under: the `Bool` result true, or
+    /// false, then each comparison of `C ==> q`.
+    pub guard: Vec<Poly>,
+}
+
+impl Quant {
+    /// `k` of a quantifier that binds nothing: its body under its guard.
+    pub const NONE: usize = usize::MAX;
+
+    /// The body under the guard, binding nothing, as a law's call assumes
+    /// its conclusion under its premises.
+    pub fn plain(body: Vec<Poly>, guard: Vec<Poly>) -> Quant {
+        Quant {
+            any: false,
+            k: Quant::NONE,
+            lo: Poly::constant(0),
+            hi: Poly::constant(1),
+            inner: Vec::new(),
+            body,
+            guard,
+        }
+    }
 }
 
 /// The quantifier `q` over slots, `at` the slot of each name it reads.
-fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Option<Quant> {
+fn quant(
+    q: &Bounded,
+    slots: &Slots,
+    at: &dyn Fn(Name) -> Option<usize>,
+    sub: &HashMap<String, Bound>,
+) -> Option<Quant> {
     let k = slots.bound();
+    let by = |n: usize| Some(Val::Name(Name(at(Name(n as u32))? as u32)));
+    let pre = (q.pre.iter())
+        .map(|a| a.with(&by))
+        .collect::<Option<Vec<_>>>();
+    let pre = pre.and_then(|atoms| clause_polys(&atoms, &[], slots));
     let name = |o: &Operand| match &o.of {
         Val::Name(n) => Some(Operand {
             of: Val::Name(Name(at(*n)? as u32)),
@@ -855,30 +1356,79 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
         }),
         _ => Some(o.clone()),
     };
+    let inner = std::cell::RefCell::new(Vec::<(usize, Poly)>::new());
+    // The local that holds index `i`: the bound name, a name, a literal, or
+    // an inner binder over a sum of the bound name, lengths, names and
+    // literals, as `k - 1` or `xs.length - 1`.
+    let index = |i: &Arms| -> Option<Result<usize, i128>> {
+        if let [(1, Arm::Of(o))] = &i[..] {
+            return match name(o)? {
+                Operand {
+                    of: Val::Name(j),
+                    part: None,
+                } => Some(Ok(j.index())),
+                Operand {
+                    of: Val::Lit(Lit::Int(j)),
+                    part: None,
+                } => Some(Err(i128::from(j))),
+                _ => None,
+            };
+        }
+        let lo = i.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
+            let t = match t {
+                Arm::Bound => Poly::var(k, i128::from(*f)),
+                Arm::Of(o) => operand_poly(*f, &name(o)?, slots, None)?,
+                _ => return None,
+            };
+            Some(acc.plus(&t, 1))
+        })?;
+        if lo == Poly::var(k, 1) {
+            return Some(Ok(k));
+        }
+        let mut inner = inner.borrow_mut();
+        Some(match inner.iter().find(|(_, e)| *e == lo) {
+            Some((j, _)) => Ok(*j),
+            None if inner.len() < INNER => {
+                let j = k + 1 + inner.len();
+                inner.push((j, lo));
+                Ok(j)
+            }
+            None => return None,
+        })
+    };
+    // The atom of the word an argument of a call holds.
+    let word = |t: &Arm| -> Option<usize> {
+        match t {
+            Arm::Bound => Some(k),
+            Arm::Of(o) => match name(o)? {
+                Operand {
+                    of: Val::Name(n),
+                    part: None,
+                } if !slots.whole(n.index()) => Some(n.index()),
+                _ => None,
+            },
+            Arm::At(xs, i) => {
+                let Val::Name(xs) = name(xs)?.of else {
+                    return None;
+                };
+                match index(i)? {
+                    Ok(j) => get_at(xs.index(), j),
+                    Err(j) => lit_at(xs.index(), j),
+                }
+            }
+            Arm::Call(..) => None,
+        }
+    };
     let arms = |a: &Arms| -> Option<Poly> {
         a.iter().try_fold(Poly::constant(0), |acc, (f, t)| {
             let t = match t {
                 Arm::Bound => Poly::var(k, i128::from(*f)),
                 Arm::Of(o) => operand_poly(*f, &name(o)?, slots, None)?,
-                Arm::At(xs, i) => {
-                    let Val::Name(xs) = name(xs)?.of else {
-                        return None;
-                    };
-                    let c = match &i[..] {
-                        [(1, Arm::Bound)] => get_at(xs.index(), k)?,
-                        [(1, Arm::Of(o))] => match name(o)? {
-                            Operand {
-                                of: Val::Name(j),
-                                part: None,
-                            } => get_at(xs.index(), j.index())?,
-                            Operand {
-                                of: Val::Lit(Lit::Int(j)),
-                                part: None,
-                            } => lit_at(xs.index(), i128::from(j))?,
-                            _ => return None,
-                        },
-                        _ => return None,
-                    };
+                Arm::At(..) => Poly::var(word(t)?, i128::from(*f)),
+                Arm::Call(n, ts, xs) => {
+                    let [x, y] = &xs[..] else { return None };
+                    let ts: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
+                    let c = rel_at(slots.rel(n, &ts)?, word(x)?, word(y)?)?;
                     Poly::var(c, i128::from(*f))
                 }
             };
@@ -906,7 +1456,16 @@ fn quant(q: &Bounded, slots: &Slots, at: &dyn Fn(Name) -> Option<usize>) -> Opti
         k,
         lo: side(&q.lo)?,
         hi: side(&q.hi)?,
+        inner: inner.into_inner(),
         body,
+        guard: match q.when {
+            None => Vec::new(),
+            Some(true) => vec![Poly::var(at(Name(0))?, 1).shift(-1)],
+            Some(false) => vec![Poly::var(at(Name(0))?, -1)],
+        }
+        .into_iter()
+        .chain(pre?)
+        .collect(),
     })
 }
 
@@ -918,7 +1477,9 @@ pub fn post(body: &Body, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
         Some(k) => body.params.get(k).map(|p| p.index()),
     };
     (body.post.iter())
-        .map(|q| quant(q, slots, &at).ok_or("a result quantifier outside the fragment"))
+        .map(|q| {
+            quant(q, slots, &at, &HashMap::new()).ok_or("a result quantifier outside the fragment")
+        })
         .collect()
 }
 
@@ -940,6 +1501,12 @@ pub enum Ex {
     /// `Vyrn.Ex.fit`: the operand wrapped into the `m` values from `lo`, as
     /// an operation of a type other than `Int64` wraps at its width.
     Fit(i128, u128, Box<Ex>),
+    /// `Vyrn.Ex.rel`: whether relation `k` holds on the two words, as `1`
+    /// or `0`; a pure `Bool` call over values of a type parameter.
+    Rel(usize, Box<Ex>, Box<Ex>),
+    /// `Vyrn.Ex.call`: call `k` on the arrays and the words of the locals
+    /// it lists, a value the proof reads only through its clause.
+    Call(usize, Vec<usize>, Vec<usize>),
     Op(&'static str, Vec<Ex>),
 }
 
@@ -965,6 +1532,9 @@ pub enum Stmt {
     Push(usize, Ex),
     Pop(usize),
     Trap,
+    /// `Vyrn.Stmt.assume`: what a call's clause states of its result, or
+    /// that a fresh array is empty.
+    Assume(Vec<Poly>, Vec<Quant>),
 }
 
 /// The `Vyrn.Stmt` of `body`, built in `logic`'s store, with each loop's
@@ -979,15 +1549,476 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
-    if slots.bound() + FRESH >= WIDE {
+    if slots.bound() + INNER + FRESH >= WIDE {
         return Err("more names than a clause numbers");
     }
-    let mut m = Arrays {
-        slots,
-        root: (0..body.names.len()).collect(),
-        known: Vec::new(),
+    let mut read = vec![false; body.names.len()];
+    for (s, _) in rows(&body.stmts) {
+        s.operands(&mut |v, u| {
+            if let (Val::Name(m), false) = (v, matches!(u, Use::Bind | Use::Release)) {
+                read[m.index()] = true;
+            }
+        });
+    }
+    let unread: Vec<usize> = (read.iter().enumerate())
+        .filter(|(_, r)| !**r)
+        .map(|(n, _)| n)
+        .collect();
+    // An implication that names an array result is checked at each return
+    // over the array it hands back.
+    let result = Name(0);
+    let names_result = (body.implied.iter())
+        .flat_map(|i| i.when.iter().chain(&i.then))
+        .any(|s| s.atom.reads(result));
+    let build = |ghosts: &Ghosts| -> Result<Vec<Stmt>, Unfit> {
+        let mut m = Arrays {
+            slots,
+            root: (0..body.names.len()).collect(),
+            known: Vec::new(),
+            unread: unread.clone(),
+            depth: 0,
+            returned: names_result.then_some(body),
+            body,
+            ghosts,
+            sized: (body.params.iter())
+                .map(|p| p.index())
+                .filter(|p| slots.array(*p))
+                .collect(),
+        };
+        let mut ss = m.rows(&body.stmts)?;
+        if !crate::core::returns(&body.stmts) {
+            ss.push(Stmt::Ret(Ex::Lit(0)));
+        }
+        if body.implied.is_empty() && body.needs.is_empty() {
+            return Ok(ss);
+        }
+        if names_result {
+            let (entry, _) = implied(body, slots, ghosts, None)?;
+            return Ok(entry.into_iter().chain(ss).collect());
+        }
+        let (entry, at_ret) = implied(body, slots, ghosts, None)?;
+        Ok(entry
+            .into_iter()
+            .chain(before_returns(ss, &at_ret))
+            .collect())
     };
-    m.rows(&body.stmts)
+    // A first build finds the ghosts the clauses read; a second reads them.
+    let mut ghosts = Ghosts::default();
+    let first = build(&ghosts);
+    let wanted = ghosts.wanted.take();
+    if wanted.is_empty() {
+        return first;
+    }
+    if wanted.len() > GHOSTS {
+        return Err("more ghosts than the model keeps");
+    }
+    ghosts.known = (wanted.into_iter().enumerate())
+        .map(|(i, (k, a))| (k, a, slots.ghost + i))
+        .collect();
+    let ss = build(&ghosts)?;
+    let mut init = Vec::new();
+    for (k, a, g) in &ghosts.known {
+        call_stmts(*k, vec![*a], Vec::new(), &[*a], *g, slots, &mut init)?;
+    }
+    let mut temp = slots.ghost + GHOSTS;
+    Ok(init
+        .into_iter()
+        .chain(reghost(ss, &ghosts, slots, &mut temp)?)
+        .collect())
+}
+
+/// Each statement of `ss` with `pre` before each `return`.
+fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
+    let each = |ss: Vec<Stmt>| before_returns(ss, pre);
+    (ss.into_iter())
+        .map(|s| match s {
+            Stmt::Ret(e) => Stmt::Block(pre.iter().cloned().chain([Stmt::Ret(e)]).collect()),
+            Stmt::Block(b) => Stmt::Block(each(b)),
+            Stmt::Ite(c, a, b) => Stmt::Ite(c, each(a), each(b)),
+            Stmt::Loop {
+                inv,
+                quants,
+                body,
+                line,
+            } => Stmt::Loop {
+                inv,
+                quants,
+                body: each(body),
+                line,
+            },
+            s => s,
+        })
+        .collect()
+}
+
+/// The statements that read the implications of `body`'s result clause:
+/// where the body starts, the value of each atom that reads `old(..)`, and
+/// before each return, the value of each other atom, then for each
+/// implication `P ==> Q`, where each atom of `P` holds, a check of each atom
+/// of `Q`.
+fn implied(
+    body: &Body,
+    slots: &Slots,
+    ghosts: &Ghosts,
+    result: Option<usize>,
+) -> Result<(Vec<Stmt>, Vec<Stmt>), Unfit> {
+    let params = body.params.len();
+    // A name of the clause: the result, the array `result` where a return
+    // hands one back, a parameter, or `old(..)` of one, which the body reads
+    // where it starts.
+    let by = |n: usize| match n.checked_sub(1) {
+        None => result.map(|r| Val::Name(Name(r as u32))),
+        Some(k) if k < params => Some(Val::Name(body.params[k])),
+        Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
+    };
+    let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+    // The parameters the body writes, whose value where it ends may differ.
+    let mut written = vec![false; params];
+    for (s, _) in rows(&body.stmts) {
+        let mut mark = |m: &Name| {
+            if let Some(k) = body.params.iter().position(|p| p == m) {
+                written[k] = true;
+            }
+        };
+        s.operands(&mut |v, u| {
+            if let (Val::Name(m), Use::Root | Use::Bind) = (v, u) {
+                mark(m);
+            }
+        });
+        if let St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } = s
+        {
+            for (a, c) in args {
+                if let (
+                    Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)),
+                    vyrn_frontend::ast::Capability::Modify,
+                ) = (a, c)
+                {
+                    mark(m);
+                }
+            }
+        }
+    }
+    let mixed =
+        |o: &Opaque| old(o) && (0..params).any(|k| written[k] && o.reads(Name(1 + k as u32)));
+    let names_result = (body.implied.iter())
+        .flat_map(|i| i.when.iter().chain(&i.then))
+        .any(|s| s.atom.reads(Name(0)));
+    let (mut entry, mut at_ret, mut checks) = (Vec::new(), Vec::new(), Vec::new());
+    let mut next = slots.clause;
+    for i in &body.implied {
+        // An atom of `Q` is read where `P` holds, so a value it computes,
+        // as an index, need fit only there.
+        let mut inner = Vec::new();
+        let mut value =
+            |st: &vyrn_frontend::core::check::Stated, then: bool| -> Result<Held, Unfit> {
+                // An atom read where the body starts sees each parameter as
+                // it was, so one that also reads a parameter as it ends is
+                // outside the model.
+                if mixed(&st.atom) {
+                    return Err("an atom of both `old(..)` and a parameter as it ends");
+                }
+                // Where no return is in view, only the atoms the start reads
+                // are set.
+                let o = match (st.atom.with(&by), result) {
+                    (Some(o), _) => o,
+                    (None, None) if !old(&st.atom) && names_result => {
+                        return Ok(Held {
+                            slot: 0,
+                            truth: true,
+                            polys: Vec::new(),
+                        })
+                    }
+                    (None, _) => return Err("an implication that names the result"),
+                };
+                let out = match (old(&st.atom), then) {
+                    (true, _) => &mut entry,
+                    (false, false) => &mut at_ret,
+                    (false, true) => &mut inner,
+                };
+                clause_atom(&o, slots, &body.implied_fns, ghosts, &mut next, out)
+            };
+        let when = (i.when.iter())
+            .map(|st| value(st, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        let then = (i.then.iter())
+            .map(|st| value(st, true))
+            .collect::<Result<Vec<_>, _>>()?;
+        inner.push(Stmt::Check(
+            then.into_iter().flat_map(|h| h.polys).collect(),
+            Raises::Result,
+        ));
+        let mut check = inner;
+        for h in when.iter().rev() {
+            check = vec![match h.truth {
+                true => Stmt::Ite(Ex::Var(h.slot), check, Vec::new()),
+                false => Stmt::Ite(Ex::Var(h.slot), Vec::new(), check),
+            }];
+        }
+        checks.extend(check);
+    }
+    // Each parameter's opaque atom holds where the body starts; one the model
+    // does not read is left unassumed.
+    for st in &body.needs {
+        let o = st
+            .atom
+            .with(&|n: usize| body.params.get(n).map(|p| Val::Name(*p)));
+        let mut set = Vec::new();
+        let at = next;
+        match o.map(|o| clause_atom(&o, slots, &body.implied_fns, ghosts, &mut next, &mut set)) {
+            Some(Ok(h)) => {
+                entry.extend(set);
+                entry.push(Stmt::Assume(h.polys, Vec::new()));
+            }
+            _ => {
+                let at_args = st.atom.args.iter().filter(|t| matches!(t, Term::At(..)));
+                next = at + 1 + at_args.count();
+            }
+        }
+    }
+    at_ret.extend(checks);
+    Ok((entry, at_ret))
+}
+
+/// How an atom of an implication holds: where slot `slot` holds `truth`,
+/// and as a check, where `polys` hold.
+struct Held {
+    slot: usize,
+    truth: bool,
+    polys: Vec<Poly>,
+}
+
+/// The statements that set the value of atom `o`, over the body's names,
+/// into the next slot from `next`, onto `out`, and how the atom holds.
+fn clause_atom(
+    o: &Opaque,
+    slots: &Slots,
+    fns: &[(String, FnId, Vec<String>)],
+    ghosts: &Ghosts,
+    next: &mut usize,
+    out: &mut Vec<Stmt>,
+) -> Result<Held, Unfit> {
+    let mut take = || {
+        *next += 1;
+        *next - 1
+    };
+    let name = |t: &Term| match t {
+        Term::Side(s) => match s.alone() {
+            Some(Operand {
+                of: Val::Name(n),
+                part: None,
+            }) if !slots.whole(n.index()) => Ok(n.index()),
+            _ => Err("an implication's argument other than a name or an element"),
+        },
+        _ => Err("an implication's argument other than a name or an element"),
+    };
+    // An element's index or a side, as an expression.
+    let mut arg = |t: &Term, out: &mut Vec<Stmt>| -> Result<Ex, Unfit> {
+        match t {
+            Term::At(
+                Operand {
+                    of: Val::Name(a),
+                    part: None,
+                },
+                i,
+            ) if slots.array(a.index()) => {
+                let x = take();
+                let i = side_ex(i, slots).ok_or("an index outside the fragment")?;
+                out.push(Stmt::Set(x, i));
+                Ok(Ex::Get(a.index(), Box::new(Ex::Var(x))))
+            }
+            Term::Side(s) => side_ex(s, slots).ok_or("an implication's side outside the fragment"),
+            _ => Err("an implication's argument outside the fragment"),
+        }
+    };
+    let (callee, ts) = match &o.head {
+        Head::Call(callee, ts) => (callee, ts),
+        Head::Is { .. } => return Err("a variant of an enum outside the fragment"),
+        Head::Compare(op) => {
+            let [l, r] = &o.args[..] else {
+                return Err("a comparison of other than two sides");
+            };
+            let (l, r) = (arg(l, out)?, arg(r, out)?);
+            let (lp, rp) = (crate::vcgen::ex_poly(&l), crate::vcgen::ex_poly(&r));
+            let (Some(lp), Some(rp)) = (lp, rp) else {
+                return Err("a comparison outside the fragment");
+            };
+            let (le, lt) = ("Vyrn.Ex.le", "Vyrn.Ex.lt");
+            let (e, polys) = match (op, o.neg) {
+                (BinOp::LtEq, false) | (BinOp::Gt, true) => {
+                    (Ex::Op(le, vec![l, r]), vec![rp.plus(&lp, -1)])
+                }
+                (BinOp::Lt, false) | (BinOp::GtEq, true) => {
+                    (Ex::Op(lt, vec![l, r]), vec![rp.plus(&lp, -1).shift(-1)])
+                }
+                (BinOp::GtEq, false) | (BinOp::Lt, true) => {
+                    (Ex::Op(le, vec![r, l]), vec![lp.plus(&rp, -1)])
+                }
+                (BinOp::Gt, false) | (BinOp::LtEq, true) => {
+                    (Ex::Op(lt, vec![r, l]), vec![lp.plus(&rp, -1).shift(-1)])
+                }
+                _ => return Err("a comparison other than an order in an implication"),
+            };
+            let t = take();
+            out.push(Stmt::Set(t, e));
+            return Ok(Held {
+                slot: t,
+                truth: true,
+                polys,
+            });
+        }
+    };
+    let b = take();
+    let e = match slots.rel(callee, ts) {
+        Some(k) => {
+            let mut word = |t: &Term| match t {
+                Term::At(
+                    Operand {
+                        of: Val::Name(a),
+                        part: None,
+                    },
+                    i,
+                ) if slots.array(a.index()) => {
+                    let x = take();
+                    let i = side_ex(i, slots).ok_or("an index outside the fragment")?;
+                    out.push(Stmt::Set(x, i));
+                    Ok(Ex::Get(a.index(), Box::new(Ex::Var(x))))
+                }
+                t => Ok(Ex::Var(name(t)?)),
+            };
+            let [x, y] = &o.args[..] else {
+                return Err("a relation on other than two words");
+            };
+            let (x, y) = (word(x)?, word(y)?);
+            out.push(Stmt::Set(b, Ex::Rel(k, Box::new(x), Box::new(y))));
+            None
+        }
+        None => {
+            let solved = |ps: &[String]| -> Vec<(String, Bound)> {
+                ps.iter().cloned().zip(ts.iter().cloned()).collect()
+            };
+            let g = fns.iter().find(|(n, ..)| n == callee);
+            let k = g.and_then(|(_, g, ps)| slots.call(*g, &solved(ps)));
+            Some(k.ok_or("a call in an implication")?)
+        }
+    };
+    if let Some(k) = e {
+        let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
+        for t in &o.args {
+            let n = name(t)?;
+            match slots.array(n) {
+                true => arrays.push(n),
+                false => words.push(n),
+            }
+            slot.push(n);
+        }
+        // A ghost's value, as it stands here.
+        let ghost = match (&arrays[..], &words[..]) {
+            ([a], []) => ghosts.slot(k, *a),
+            _ => None,
+        };
+        match ghost {
+            // A ghost holds the call's value on the array as it stands, so
+            // the call's clause holds of it here.
+            Some(g) => {
+                out.push(Stmt::Assume(Vec::new(), posts(k, &slot, g, slots)?));
+                out.push(Stmt::Set(b, Ex::Var(g)));
+            }
+            None => call_stmts(k, arrays, words, &slot, b, slots, out)?,
+        }
+    }
+    Ok(Held {
+        slot: b,
+        truth: !o.neg,
+        polys: vec![match o.neg {
+            true => Poly::var(b, -1),
+            false => Poly::var(b, 1).shift(-1),
+        }],
+    })
+}
+
+/// Sets slot `b` to call `k`'s value on `arrays` and `words` (`slot` each
+/// argument in order) and assumes the call's quantifiers.
+fn call_stmts(
+    k: usize,
+    arrays: Vec<usize>,
+    words: Vec<usize>,
+    slot: &[usize],
+    b: usize,
+    slots: &Slots,
+    out: &mut Vec<Stmt>,
+) -> Result<(), Unfit> {
+    let call = Ex::Fit(0, 2, Box::new(Ex::Call(k, arrays, words)));
+    let quants = posts(k, slot, b, slots)?;
+    out.push(Stmt::Set(b, call));
+    out.push(Stmt::Assume(Vec::new(), quants));
+    Ok(())
+}
+
+/// The quantifiers of call `k`'s clause where slot `b` holds its value on
+/// the arguments `slot`.
+fn posts(k: usize, slot: &[usize], b: usize, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
+    let at = |p: Name| match p.index().checked_sub(1) {
+        None => Some(b),
+        Some(j) => slot.get(j).copied(),
+    };
+    let c = &slots.calls[k];
+    (c.post.iter())
+        .map(|q| quant(q, slots, &at, &c.solved))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a call whose clause is outside the fragment")
+}
+
+/// Each statement of `ss` with each ghost of an array set again after each
+/// write of the array.
+fn reghost(
+    ss: Vec<Stmt>,
+    ghosts: &Ghosts,
+    slots: &Slots,
+    temp: &mut usize,
+) -> Result<Vec<Stmt>, Unfit> {
+    let mut out = Vec::new();
+    for s in ss {
+        let written = match &s {
+            Stmt::Push(a, _) | Stmt::Pop(a) | Stmt::Store(a, ..) => Some(*a),
+            _ => None,
+        };
+        out.push(match s {
+            Stmt::Block(b) => Stmt::Block(reghost(b, ghosts, slots, temp)?),
+            Stmt::Ite(c, a, b) => {
+                let a = reghost(a, ghosts, slots, temp)?;
+                Stmt::Ite(c, a, reghost(b, ghosts, slots, temp)?)
+            }
+            Stmt::Loop {
+                inv,
+                quants,
+                body,
+                line,
+            } => Stmt::Loop {
+                inv,
+                quants,
+                body: reghost(body, ghosts, slots, temp)?,
+                line,
+            },
+            s => s,
+        });
+        if let Some(a) = written {
+            for (k, b, g) in &ghosts.known {
+                if *b == a {
+                    if *temp >= slots.ghost + GHOSTS + REGHOSTS {
+                        return Err("more writes of an array a ghost reads than the model keeps");
+                    }
+                    call_stmts(*k, vec![a], Vec::new(), &[a], *temp, slots, &mut out)?;
+                    out.push(Stmt::Set(*g, Ex::Var(*temp)));
+                    *temp += 1;
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Whether the model reads a check of `guard` as a check, so a proof of the
@@ -1014,9 +2045,143 @@ struct Arrays<'a> {
     /// a copy `x` of `y` read `y`, and a copy of a comparison sets the
     /// comparison, which `wp` splits on. Each reads the same value.
     known: Vec<(usize, Ex)>,
+    /// The names no row reads but a drop: a value of a type parameter one
+    /// binds is never read.
+    unread: Vec<usize>,
+    /// How many loops enclose the row being read.
+    depth: usize,
+    /// Where an implication of the result clause names an array result, the
+    /// body: each return checks it over the array it hands back.
+    returned: Option<&'a Body>,
+    body: &'a Body,
+    ghosts: &'a Ghosts,
+    /// The arrays whose length the rows so far bound in `0..=MAX`: each
+    /// parameter's, and each fresh array's. A loop keeps each bound.
+    sized: Vec<usize>,
 }
 
 impl Arrays<'_> {
+    /// `0 <= p` where the invariant's atom `o`, a predicate of one array,
+    /// holds: of its ghost's slot.
+    fn ghost_atom(&self, o: &Opaque) -> Result<Poly, Unfit> {
+        let Head::Call(callee, ts) = &o.head else {
+            return Err("an invariant's atom other than a call");
+        };
+        let [Term::Side(side)] = &o.args[..] else {
+            return Err("an invariant's call of other than one array");
+        };
+        let Some(Operand {
+            of: Val::Name(n),
+            part: None,
+        }) = side.alone()
+        else {
+            return Err("an invariant's call of other than one array");
+        };
+        if !self.array(*n) {
+            return Err("an invariant's call of other than one array");
+        }
+        let g = (self.body.implied_fns.iter()).find(|(f, ..)| f == callee);
+        let solved = |ps: &[String]| -> Vec<(String, Bound)> {
+            ps.iter().cloned().zip(ts.iter().cloned()).collect()
+        };
+        let k = g.and_then(|(_, g, ps)| self.slots.call(*g, &solved(ps)));
+        let k = k.ok_or("an invariant's call of a predicate with no clause")?;
+        // The first build only learns the ghost; its slot comes later.
+        let g = self.ghosts.slot(k, self.root[n.index()]).unwrap_or(0);
+        Ok(match o.neg {
+            true => Poly::var(g, -1),
+            false => Poly::var(g, 1).shift(-1),
+        })
+    }
+
+    /// A call of law `l` on `args` at `solved`: its step, run on the
+    /// caller's names, with its implications assumed. Each atom of a premise
+    /// that reads `old(..)` is set before the step, every other after it.
+    fn law(
+        &mut self,
+        l: &vyrn_frontend::core::Law,
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        solved: &[(String, Bound)],
+    ) -> Result<Stmt, Unfit> {
+        let name = |k: usize| match args.get(k) {
+            Some((Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)), _)) => Ok(*n),
+            _ => Err("a law's argument other than a name"),
+        };
+        let params = args.len();
+        let step = match l.step {
+            vyrn_frontend::core::Step::Push(a, v) => {
+                let v = name(v)?;
+                if self.array(v) || self.whole(v) {
+                    return Err("a law's push of other than a word");
+                }
+                Stmt::Push(self.root[name(a)?.index()], Ex::Var(v.index()))
+            }
+            vyrn_frontend::core::Step::Pop(a) => Stmt::Pop(self.root[name(a)?.index()]),
+            vyrn_frontend::core::Step::Hold => Stmt::Block(Vec::new()),
+        };
+        let root = |n: Name| Val::Name(Name(self.root[n.index()] as u32));
+        let mut names = Vec::new();
+        for k in 0..params {
+            names.push(root(name(k)?));
+        }
+        // The result (none: a law answers `Unit`), each parameter, then
+        // `old(..)` of each.
+        let by = |n: usize| match n.checked_sub(1) {
+            None => None,
+            Some(k) => names.get(k % params.max(1)).cloned(),
+        };
+        let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+        let stepped = match l.step {
+            vyrn_frontend::core::Step::Push(a, _) | vyrn_frontend::core::Step::Pop(a) => Some(a),
+            vyrn_frontend::core::Step::Hold => None,
+        };
+        let mixed = |o: &Opaque| old(o) && stepped.is_some_and(|a| o.reads(Name(1 + a as u32)));
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        let mut next = self.slots.law;
+        let fns = &self.body.implied_fns;
+        let mut assumed = Vec::new();
+        for i in law_implied(l, solved) {
+            let mut held = |st: &Stated, out: &mut Vec<Stmt>| -> Result<Held, Unfit> {
+                if mixed(&st.atom) {
+                    return Err("an atom of both `old(..)` and a parameter as it ends");
+                }
+                let o = st.atom.with(&by).ok_or("a law's atom over its result")?;
+                clause_atom(&o, self.slots, fns, self.ghosts, &mut next, out)
+            };
+            let mut when = Vec::new();
+            for st in &i.when {
+                let out = if old(&st.atom) {
+                    &mut before
+                } else {
+                    &mut after
+                };
+                when.push(held(st, out)?);
+            }
+            let mut inner = Vec::new();
+            let then = (i.then.iter())
+                .map(|st| held(st, &mut inner))
+                .collect::<Result<Vec<_>, _>>()?;
+            // The conclusion is assumed under its premises as one guarded
+            // fact, not as a branch: a branch would copy the rest of the
+            // body's goals into each case of every law's call.
+            assumed.extend(inner);
+            assumed.push(Stmt::Assume(
+                Vec::new(),
+                vec![Quant::plain(
+                    then.into_iter().flat_map(|h| h.polys).collect(),
+                    when.into_iter().flat_map(|h| h.polys).collect(),
+                )],
+            ));
+        }
+        Ok(Stmt::Block(
+            (before.into_iter())
+                .chain([step])
+                .chain(after)
+                .chain(assumed)
+                .collect(),
+        ))
+    }
+
     /// A measure's row: where a turn starts, `m >= 0`, then `m` kept in the
     /// loop's measure slot; where a turn ends, `m >= 0` and `m` below the
     /// kept value, so the proof shows the measure falls.
@@ -1046,6 +2211,52 @@ impl Arrays<'_> {
 
     fn array(&self, n: Name) -> bool {
         self.slots.array(n.index())
+    }
+
+    /// The call of `g` at `solved` on `args` into local `n`: its value is
+    /// any its window holds, of which the callee's clause holds.
+    fn call(
+        &self,
+        n: usize,
+        g: FnId,
+        solved: &[(String, Bound)],
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+    ) -> Result<Stmt, Unfit> {
+        let k = self.slots.call(g, solved).ok_or("a call")?;
+        let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
+        for (a, _) in args {
+            let Arg::Val(Val::Name(m)) = a else {
+                return Err("a call on other than names it reads");
+            };
+            if self.whole(*m) {
+                return Err("a call on a record or a sum");
+            }
+            if self.array(*m) {
+                arrays.push(self.root[m.index()]);
+                slot.push(self.root[m.index()]);
+            } else {
+                words.push(m.index());
+                slot.push(m.index());
+            }
+        }
+        let e = Ex::Call(k, arrays, words);
+        let e = match self.slots.bounds.get(n).copied().flatten() {
+            Some((lo, hi)) => Ex::Fit(lo, (hi - lo) as u128, Box::new(e)),
+            None => e,
+        };
+        let at = |p: Name| match p.index().checked_sub(1) {
+            None => Some(n),
+            Some(j) => slot.get(j).copied(),
+        };
+        let c = &self.slots.calls[k];
+        let quants = (c.post.iter())
+            .map(|q| quant(q, self.slots, &at, &c.solved))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("a call whose clause is outside the fragment")?;
+        Ok(Stmt::Block(vec![
+            Stmt::Set(n, e),
+            Stmt::Assume(Vec::new(), quants),
+        ]))
     }
 
     fn whole(&self, n: Name) -> bool {
@@ -1259,6 +2470,46 @@ impl Arrays<'_> {
                 }
                 Stmt::Block(sets)
             }
+            // A popped value no row reads leaves only the pop.
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if callee == "@pop" && self.unread.contains(&n.index()) =>
+            {
+                match &args[..] {
+                    [(Arg::Place(p), _)] => Stmt::Pop(self.of(p)?),
+                    [(Arg::Val(Val::Name(m)), _)] => Stmt::Pop(self.of(&Place::Name(*m))?),
+                    _ => return Err("a pop other than of a name"),
+                }
+            }
+            // `pop` answers the `Some` of the last element, which it drops,
+            // or `None` from an empty array.
+            St::Let(n, Rhs::Call { callee, args, .. }) if self.whole(*n) && callee == "@pop" => {
+                let a = match &args[..] {
+                    [(Arg::Place(p), _)] => self.of(p)?,
+                    [(Arg::Val(Val::Name(m)), _)] => self.of(&Place::Name(*m))?,
+                    _ => return Err("a pop other than of a name"),
+                };
+                // The builtin answers a sum of two variants: one with the
+                // element, one with nothing.
+                let (tag, variants) = self.slots.sum(n.index()).ok_or("a pop into a record")?;
+                let at = |k: usize| variants.iter().position(|v| v.2.len() == k);
+                let (Some(some), Some(none), 2) = (at(1), at(0), variants.len()) else {
+                    return Err("a pop into a sum other than an option");
+                };
+                let payload = variants[some].1;
+                let test = self.slots.test;
+                let last = Ex::Op("Vyrn.Ex.sub", vec![Ex::Len(a), Ex::Lit(1)]);
+                let full = vec![
+                    Stmt::Set(tag, Ex::Lit(some as i128)),
+                    Stmt::Set(payload, Ex::Get(a, Box::new(last))),
+                    Stmt::Pop(a),
+                ];
+                let empty = vec![Stmt::Set(tag, Ex::Lit(none as i128))];
+                let nonempty = Ex::Op("Vyrn.Ex.lt", vec![Ex::Lit(0), Ex::Len(a)]);
+                Stmt::Block(vec![
+                    Stmt::Set(test, nonempty),
+                    Stmt::Ite(Ex::Var(test), full, empty),
+                ])
+            }
             St::Let(n, _) if self.whole(*n) => {
                 return Err("a record or a sum other than a name's, a literal or a variant")
             }
@@ -1283,6 +2534,16 @@ impl Arrays<'_> {
                 self.root[n.index()] = self.root[m.index()];
                 Stmt::Push(self.root[m.index()], v)
             }
+            // An empty array no loop encloses is the array's first value: its
+            // slot is read nowhere before, so the runs of the model that
+            // keep it empty are the program's.
+            St::Let(n, Rhs::Make(Ctor::Array, vs))
+                if self.array(*n) && vs.is_empty() && self.depth == 0 =>
+            {
+                let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
+                self.sized.push(n.index());
+                Stmt::Assume(vec![Poly::var(len, -1), Poly::var(len, 1)], Vec::new())
+            }
             St::Let(n, _) if self.array(*n) => return Err("an array other than a name's"),
             St::Let(n, Rhs::Read(Place::Elem(p, i))) => {
                 let i = self.index(self.val(i)?);
@@ -1292,6 +2553,15 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), Ex::Len(self.of(p)?))
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,
+            St::Let(
+                n,
+                Rhs::Call {
+                    kind: Callee::Fn(g),
+                    args,
+                    solved,
+                    ..
+                },
+            ) if self.slots.call(*g, solved).is_some() => self.call(n.index(), *g, solved, args)?,
             St::Let(n, rhs) => {
                 let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
                 // An operation or a conversion wraps at its result's width.
@@ -1350,6 +2620,24 @@ impl Arrays<'_> {
                 Stmt::Store(self.of(p)?, self.val(i)?, val(value, self.slots, w)?)
             }
             St::Do {
+                rhs:
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        args,
+                        solved,
+                        ..
+                    },
+                ..
+            } if self.body.laws.iter().any(|l| l.id == *g) => {
+                let body = self.body;
+                let l = body
+                    .laws
+                    .iter()
+                    .find(|l| l.id == *g)
+                    .expect("matched above");
+                self.law(l, args, solved)?
+            }
+            St::Do {
                 rhs: Rhs::Call { callee, args, .. },
                 ..
             } if callee == "@pop" => match &args[..] {
@@ -1361,6 +2649,13 @@ impl Arrays<'_> {
                 cond, then, els, ..
             } => {
                 let (at, cond) = (self.known.clone(), self.index(self.val(cond)?));
+                // A literal condition runs one branch.
+                if let Ex::Lit(v) = cond {
+                    return Ok(Some(Stmt::Block(match v != 0 {
+                        true => self.nested(then, at)?,
+                        false => self.nested(els, at)?,
+                    })));
+                }
                 let then = self.nested(then, at.clone())?;
                 Stmt::Ite(cond, then, self.nested(els, at)?)
             }
@@ -1369,9 +2664,10 @@ impl Arrays<'_> {
             } => {
                 let (inv, quants) = match invariant {
                     None => (Vec::new(), Vec::new()),
-                    Some(inv) if inv.opaque.is_empty() => {
+                    Some(inv) => {
                         let at = |n: Name| Some(self.root[n.index()]);
-                        let quants = (inv.bounded.iter()).map(|q| quant(q, self.slots, &at));
+                        let quants = (inv.bounded.iter())
+                            .map(|q| quant(q, self.slots, &at, &HashMap::new()));
                         (
                             clause_polys(&inv.atoms, &inv.products, self.slots)
                                 .ok_or("an invariant outside the fragment")?,
@@ -1380,12 +2676,27 @@ impl Arrays<'_> {
                                 .ok_or("an invariant quantifier outside the fragment")?,
                         )
                     }
-                    Some(_) => return Err("an invariant with an opaque atom"),
                 };
+                // Each predicate of an array the invariant calls is its ghost.
+                let mut inv = inv;
+                for st in invariant.iter().flat_map(|i| &i.opaque) {
+                    inv.push(self.ghost_atom(&st.atom)?);
+                }
+                // Each bounded length stays in `0..=MAX`: a pop lowers one
+                // only where it is past 0, and a push raises one only where
+                // it is below `MAX` (`Vyrn.wp`'s room).
+                for a in &self.sized {
+                    let len = Poly::var(len_at(*a).ok_or("an array past a clause's atoms")?, 1);
+                    inv.push(len.clone());
+                    inv.push(len.scale(-1).shift(MAX));
+                }
+                self.depth += 1;
+                let body = self.nested(body, Vec::new());
+                self.depth -= 1;
                 Stmt::Loop {
                     inv,
                     quants,
-                    body: self.nested(body, Vec::new())?,
+                    body: body?,
                     line: invariant.as_ref().map(|i| i.line),
                 }
             }
@@ -1404,6 +2715,25 @@ impl Arrays<'_> {
                 Stmt::Block(sets)
             }
             St::Return {
+                value: Some(Val::Name(o)),
+                is_try: false,
+                ..
+            } if self.returned.is_some() => {
+                let body = self.returned.expect("matched above");
+                if !self.array(*o) {
+                    return Err("an implication that names a result other than an array");
+                }
+                let (_, mut at) =
+                    implied(body, self.slots, self.ghosts, Some(self.root[o.index()]))?;
+                at.push(Stmt::Ret(Ex::Lit(0)));
+                Stmt::Block(at)
+            }
+            St::Return {
+                value: None,
+                is_try: false,
+                ..
+            } => Stmt::Ret(Ex::Lit(0)),
+            St::Return {
                 value: Some(v),
                 is_try: false,
                 ..
@@ -1417,6 +2747,8 @@ impl Arrays<'_> {
                 ..
             } => self.switch(*on, arms)?,
             St::Trap => Stmt::Trap,
+            // A release changes no value the model reads.
+            St::Drop(..) => return Ok(None),
             St::Check(c) => match &c.guard {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
                     self.measure(atoms, c.rule)?
@@ -1461,12 +2793,41 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     let (op, args) = match rhs {
         Rhs::Val(v) => return val(v, slots, w),
         Rhs::Prim(op, args, _) => (op, args),
+        // A call of a function a quantifier calls is its relation on the
+        // words of the two arguments.
+        Rhs::Call {
+            callee,
+            kind: Callee::Fn(_),
+            args,
+            solved,
+            ..
+        } => {
+            let k = slots
+                .rel(callee, solved.iter().map(|(_, b)| b))
+                .ok_or("a call")?;
+            let word = |a: &Arg| match a {
+                Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if !slots.whole(n.index()) => {
+                    Ok(Ex::Var(n.index()))
+                }
+                _ => Err("a relation on other than two words"),
+            };
+            return match &args[..] {
+                [(a, _), (b, _)] => Ok(Ex::Rel(k, Box::new(word(a)?), Box::new(word(b)?))),
+                _ => Err("a relation on other than two words"),
+            };
+        }
         _ => return Err("a right-hand side other than a value or an operator"),
     };
     let named = args.iter().find_map(|v| match v {
         Val::Name(n) => Some(slots.window(n.index())),
         Val::Lit(_) => None,
     });
+    // A value of a type parameter is a word that stands for it: only an
+    // equality reads it.
+    let opaque = |v: &Val| matches!(v, Val::Name(n) if slots.opaque[n.index()]);
+    if args.iter().any(opaque) && !matches!(op, Op::Bin(BinOp::Eq | BinOp::NotEq)) {
+        return Err("an operation on a value of a type parameter");
+    }
     let w = match op {
         Op::Bin(
             BinOp::Eq
@@ -1590,6 +2951,10 @@ fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
             lg.app("Vyrn.Stmt.pop", 0, &[a])
         }
         Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
+        Stmt::Assume(ps, qs) => {
+            let f = lg.conj(ps, qs);
+            lg.app("Vyrn.Stmt.assume", 0, &[f])
+        }
     }
 }
 
@@ -1618,6 +2983,14 @@ fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
         Ex::Fit(lo, m, a) => {
             let (lo, m, a) = (lg.int(*lo), lg.nat_wide(*m), ex_term(lg, a));
             lg.app("Vyrn.Ex.fit", 0, &[lo, m, a])
+        }
+        Ex::Rel(k, a, b) => {
+            let (k, a, b) = (lg.nat(*k as u64), ex_term(lg, a), ex_term(lg, b));
+            lg.app("Vyrn.Ex.rel", 0, &[k, a, b])
+        }
+        Ex::Call(k, xs, ws) => {
+            let (k, xs, ws) = (lg.nat(*k as u64), lg.nats(xs), lg.nats(ws));
+            lg.app("Vyrn.Ex.call", 0, &[k, xs, ws])
         }
         Ex::Op(head, args) => {
             let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();
@@ -1670,6 +3043,11 @@ impl Logic {
         self.env.store.apps(f, args)
     }
 
+    /// `Bool.true` or `Bool.false`.
+    pub fn bool(&mut self, b: bool) -> ExprId {
+        self.k(if b { "Bool.true" } else { "Bool.false" }, 0)
+    }
+
     pub fn nat(&mut self, n: u64) -> ExprId {
         self.env.store.nat_lit(BigUint::from(n))
     }
@@ -1708,7 +3086,22 @@ impl Logic {
             lg.list(row, &rows)
         };
         let (v, a) = (list(self, &t.v), list(self, &t.a));
-        self.app("Vyrn.Typing.mk", 0, &[v, a])
+        let o = self.nats(&t.o);
+        let nn = self.app("Prod", 2, &[nat, nat]);
+        let row = self.app("Prod", 2, &[nat, nn]);
+        let thens: Vec<ExprId> = (t.t.iter())
+            .map(|(t, (a, b))| {
+                let (t, a, b) = (
+                    self.nat(*t as u64),
+                    self.nat(*a as u64),
+                    self.nat(*b as u64),
+                );
+                let ab = self.app("Prod.mk", 2, &[nat, nat, a, b]);
+                self.app("Prod.mk", 2, &[nat, nn, t, ab])
+            })
+            .collect();
+        let thens = self.list(row, &thens);
+        self.app("Vyrn.Typing.mk", 0, &[v, a, o, thens])
     }
 
     /// The list of the naturals `xs`.
@@ -1781,10 +3174,30 @@ impl Logic {
     pub fn conj(&mut self, ls: &[Poly], qs: &[Quant]) -> ExprId {
         let mut out = self.k("Vyrn.F.tt", 0);
         for q in qs.iter().rev() {
-            let (k, lo, hi) = (self.nat(q.k as u64), self.poly(&q.lo), self.poly(&q.hi));
-            let b = self.conj(&q.body, &[]);
+            let (k, lo, hi) = (
+                self.nat(q.k.min(u32::MAX as usize) as u64),
+                self.poly(&q.lo),
+                self.poly(&q.hi),
+            );
+            let mut b = self.conj(&q.body, &[]);
+            for (j, lo) in q.inner.iter().rev() {
+                let (j, lo) = (self.nat(*j as u64), lo.clone());
+                let (lo, hi) = (self.poly(&lo), self.poly(&lo.clone().shift(1)));
+                b = self.app("Vyrn.F.all", 0, &[j, lo, hi, b]);
+            }
             let head = if q.any { "Vyrn.F.any" } else { "Vyrn.F.all" };
-            let q = self.app(head, 0, &[k, lo, hi, b]);
+            let plain = q.k == Quant::NONE;
+            let q = {
+                let b = match plain {
+                    true => b,
+                    false => self.app(head, 0, &[k, lo, hi, b]),
+                };
+                (q.guard.iter().rev()).fold(b, |b, g| {
+                    let g = self.poly(g);
+                    let g = self.app("Vyrn.F.atom", 0, &[g]);
+                    self.app("Vyrn.F.imp", 0, &[g, b])
+                })
+            };
             out = self.app("Vyrn.F.and", 0, &[q, out]);
         }
         for l in ls.iter().rev() {

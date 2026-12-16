@@ -125,6 +125,7 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Seq.back",
             "Vyrn.Seq.fwd",
             "Vyrn.Seq.vacuous",
+            "Vyrn.Seq.nil_cases",
             "Vyrn.Seq.get_append_left",
             "Vyrn.Seq.get_snoc",
             "Vyrn.Seq.last_snoc",
@@ -132,36 +133,18 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Seq.snoc_last",
             "Vyrn.Seq.small_nil",
             "Vyrn.Seq.small_snoc",
-            "Vyrn.Seq.sorted_small",
-            "Vyrn.Seq.strict_small",
-            "Vyrn.Seq.sorted_prefix",
-            "Vyrn.Seq.strict_prefix",
-            "Vyrn.Seq.sorted_snoc",
-            "Vyrn.Seq.strict_snoc",
-            "Vyrn.Seq.sorted_last",
-            "Vyrn.Seq.strict_last",
             "Vyrn.Seq.le_refl",
             "Vyrn.Seq.le_of_lt",
             "Vyrn.Seq.le_trans",
             "Vyrn.Seq.lt_le",
             "Vyrn.Seq.le_lt",
             "Vyrn.Seq.lt_lt",
-            "Vyrn.Seq.strict_sorted",
             "Vyrn.Seq.weak_flip",
             "Vyrn.Seq.weak_nil",
             "Vyrn.Seq.weak_cons",
-            "Vyrn.Seq.lex_append",
-            "Vyrn.Seq.sorted_coarse",
-            "Vyrn.Seq.sorted_coarse_flip",
-            "Vyrn.Seq.strict_fine",
-            "Vyrn.Seq.strict_fine_flip",
             "Vyrn.Seq.weak_int",
             "Vyrn.Seq.weak_bool",
             "Vyrn.Seq.weak_bytes",
-            "Vyrn.Seq.pop_sorted",
-            "Vyrn.Seq.pop_strict",
-            "Vyrn.Seq.pop_sorted_le",
-            "Vyrn.Seq.pop_strict_lt",
             "Vyrn.Seq.pop_last",
             "Vyrn.Seq.pop_none",
             "Vyrn.Seq.pop_of_nil",
@@ -314,10 +297,14 @@ fn std_logic_is_the_export_of_its_source() {
             .output()
             .expect("leanexport");
         assert!(made.status.success(), "leanexport {file}");
-        let kept = std::fs::read(logic_dir().join(file)).expect("the committed export");
+        let at = logic_dir().join(file);
+        if std::env::var("VYRN_PIN").as_deref() == Ok("write") {
+            std::fs::write(&at, &made.stdout).expect("a writable export");
+        }
+        let kept = std::fs::read(&at).expect("the committed export");
         assert!(
             made.stdout == kept,
-            "{file} differs from the export of Logic.lean"
+            "{file} differs from the export of Logic.lean: run with VYRN_PIN=write"
         );
     }
 }

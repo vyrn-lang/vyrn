@@ -1,0 +1,44 @@
+// A program's own order predicate with laws of the shapes std/order states
+// of `sorted` gets the facts `sorted` gets: the walk reads a law by its
+// shape, never by its name, and the prover checks each law from its body.
+import { before, Asc, Order, Elem } from "std/order"
+
+fn ascending<O: Order>(xs: Array<Elem<O>>) -> Bool
+where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])))
+&& (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<O>(xs[k], xs[k - 1])) {
+        if before<O>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn ascendingSmall<O: Order>(xs: Array<Elem<O>>) -> Unit where xs.length <= 1 ==> ascending<O>(xs) {
+} proof {
+    case result => omega
+}
+
+fn ascendingPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit where ascending<O>(old(xs)) ==> ascending<O>(xs) {
+    xs.pop()
+} proof {
+    case result => omega
+}
+
+fn count<O: Order>(xs: Array<Elem<O>> where ascending<O>(value)) -> Int64 {
+    return xs.length
+}
+
+// The pop keeps `ascending` by `ascendingPop`'s law, so `count` may take
+// what is left; the empty array `main` passes holds it by `ascendingSmall`'s.
+fn trim<O: Order>(xs: modify Array<Elem<O>> where ascending<O>(value)) -> Int64 {
+    let t = xs.pop()
+    return count<O>(xs)
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = []
+    return trim<Asc<Int64>>(xs)
+}

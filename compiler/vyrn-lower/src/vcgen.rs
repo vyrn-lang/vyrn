@@ -101,6 +101,9 @@ enum F {
     Tru(usize, Box<F>, Box<F>),
     /// `all` (false) or `any` (true) local `k` in `lo..hi`.
     Bind(bool, usize, Poly, Poly, Box<F>, Ob),
+    /// `F.laws o t`: the relations keep the laws of the orders `o` and the
+    /// `Then`s `t` ([`Typing::o`], [`Typing::t`]).
+    Laws(Vec<usize>, Vec<(usize, (usize, usize))>),
 }
 
 fn and(a: F, b: F) -> F {
@@ -120,10 +123,15 @@ fn conj(ls: &[Poly], qs: &[model::Quant], ob: impl Fn(usize) -> Ob) -> F {
     let quants = (qs.iter().rev()).fold(F::Tt, |acc, q| {
         let o = ob(ls.len());
         let b = (q.body.iter().rev()).fold(F::Tt, |acc, l| and(F::Atom(l.clone(), o), acc));
-        and(
-            F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o),
-            acc,
-        )
+        let b = (q.inner.iter().rev()).fold(b, |b, (j, lo)| {
+            F::Bind(false, *j, lo.clone(), lo.clone().shift(1), Box::new(b), o)
+        });
+        let b = match q.k == model::Quant::NONE {
+            true => b,
+            false => F::Bind(q.any, q.k, q.lo.clone(), q.hi.clone(), Box::new(b), o),
+        };
+        let b = (q.guard.iter().rev()).fold(b, |b, g| imp(F::Atom(g.clone(), Ob::Never), b));
+        and(b, acc)
     });
     (ls.iter().enumerate().rev()).fold(quants, |acc, (i, l)| and(F::Atom(l.clone(), ob(i)), acc))
 }
@@ -146,53 +154,123 @@ fn elem_idx(a: usize, c: usize) -> Option<Poly> {
 /// array `a`, nor (`len`) its length.
 fn clear(p: &Poly, a: usize, len: bool) -> bool {
     let at = model::len_at(a);
-    (p.ts.keys().flatten()).all(|c| elem_idx(a, *c).is_none() && !(len && Some(*c) == at))
+    (p.ts.keys().flatten())
+        .all(|c| elem_idx(a, *c).is_none() && !(len && Some(*c) == at) && !model::rel_on(a, *c))
 }
 
-/// `upd1`: `0 <= l` after array `a` holds `v` at `j` and has length `len`,
-/// as a formula before, with a case for each element atom of `rs`.
-#[allow(clippy::too_many_arguments)]
-fn upd1(
-    a: usize,
-    j: &Poly,
-    v: &Poly,
-    len: &Poly,
-    rs: &[usize],
-    keeps: &[usize],
-    eqs: &[usize],
-    l: &Poly,
-    ob: Ob,
-) -> Option<F> {
-    let Some((&c, rest)) = rs.split_first() else {
-        let mut acc = l.clone();
-        for c in eqs.iter().rev() {
-            acc = acc.subst(*c, v)?;
-        }
-        return Some(F::Atom(acc.subst(model::len_at(a)?, len)?, ob));
-    };
-    let at = |keeps: &[usize], eqs: &[usize]| upd1(a, j, v, len, rest, keeps, eqs, l, ob);
-    if keeps.contains(&c) || eqs.contains(&c) {
-        return at(keeps, eqs);
+/// `wordy`: whether atom `c` holds a word, a local or an element.
+fn wordy(c: usize) -> bool {
+    c < model::ATOMS || (c - model::ATOMS) % 3 != 0
+}
+
+/// `wOk` with `vWord`: the word atom `v` is, where it is a local or an
+/// element of an array other than `a`, which a relation atom may hold, or
+/// `zeroW` where `v` is `0`.
+fn word_of(a: usize, v: &Poly) -> Option<usize> {
+    // `0`, which a pop leaves past the end, is the word of `zeroW`.
+    if v.c == 0 && v.ts.is_empty() {
+        return Some(zero_w());
     }
-    let Some(t) = elem_idx(a, c) else {
-        return at(keeps, eqs);
+    let mut ts = v.ts.iter();
+    let (m, k) = ts.next()?;
+    let w = match (m.as_slice(), *k, ts.next()) {
+        ([w], 1, None) if v.c == 0 => *w,
+        _ => return None,
     };
-    let with = |xs: &[usize]| {
-        std::iter::once(c)
-            .chain(xs.iter().copied())
-            .collect::<Vec<_>>()
-    };
-    let keep = at(&with(keeps), eqs)?;
-    let eq = at(keeps, &with(eqs))?;
-    let (tj, jt) = (t.plus(j, -1), j.plus(&t, -1));
-    let atom = |p: Poly| F::Atom(p, ob);
-    Some(and(
-        imp(atom(tj.clone().shift(-1)), keep.clone()),
+    (w < model::SPAN && wordy(w) && !model::reads_arr(a, w)).then_some(w)
+}
+
+/// `Vyrn.zeroW`: an atom whose word is `0` in every state.
+fn zero_w() -> usize {
+    model::ATOMS
+}
+
+/// What `upd1` reads of array `a`'s write: index `j`, value `v` (the word
+/// atom `w`, where it is one), length `len`, and the fact's obligation.
+struct Upd<'a> {
+    a: usize,
+    j: &'a Poly,
+    v: &'a Poly,
+    w: usize,
+    len: &'a Poly,
+    l: &'a Poly,
+    ob: Ob,
+}
+
+impl Upd<'_> {
+    /// The three cases on whether element atom index `t` is `j`: below,
+    /// above, equal.
+    fn cases(&self, t: &Poly, other: F, equal: F) -> F {
+        let (tj, jt) = (t.plus(self.j, -1), self.j.plus(t, -1));
+        let atom = |p: Poly| F::Atom(p, self.ob);
         and(
-            imp(atom(jt.clone().shift(-1)), keep),
-            imp(atom(tj), imp(atom(jt), eq)),
-        ),
-    ))
+            imp(atom(tj.clone().shift(-1)), other.clone()),
+            and(
+                imp(atom(jt.clone().shift(-1)), other),
+                imp(atom(tj), imp(atom(jt), equal)),
+            ),
+        )
+    }
+
+    /// `relPart`: part `p` of a relation atom, `w` where `p` is the element
+    /// at `j`, else `p`.
+    fn part(&self, p: usize, k: &dyn Fn(usize) -> Option<F>) -> Option<F> {
+        match elem_idx(self.a, p) {
+            None => k(p),
+            Some(t) => Some(self.cases(&t, k(p)?, k(self.w)?)),
+        }
+    }
+
+    /// `upd1`: `0 <= l` after the write, as a formula before, with a case for
+    /// each element atom and each relation atom over `a` of `rs`.
+    fn at(
+        &self,
+        rs: &[usize],
+        keeps: &[usize],
+        eqs: &[usize],
+        ren: &[(usize, usize)],
+    ) -> Option<F> {
+        let Some((&c, rest)) = rs.split_first() else {
+            let mut acc = self.l.clone();
+            for c in eqs.iter().rev() {
+                acc = acc.subst(*c, self.v)?;
+            }
+            let of = |c: usize| ren.iter().find(|p| p.0 == c).map_or(c, |p| p.1);
+            let acc = acc.rename(of)?;
+            return Some(F::Atom(
+                acc.subst(model::len_at(self.a)?, self.len)?,
+                self.ob,
+            ));
+        };
+        let with = |c: usize, xs: &[usize]| {
+            std::iter::once(c)
+                .chain(xs.iter().copied())
+                .collect::<Vec<_>>()
+        };
+        if model::rel_on(self.a, c) {
+            if ren.iter().any(|p| p.0 == c) {
+                return self.at(rest, keeps, eqs, ren);
+            }
+            let (k, x, y) = model::rel_parts(c)?;
+            return self.part(x, &|x| {
+                self.part(y, &|y| {
+                    let ren: Vec<_> = std::iter::once((c, model::rel_at(k, x, y)?))
+                        .chain(ren.iter().copied())
+                        .collect();
+                    self.at(rest, keeps, eqs, &ren)
+                })
+            });
+        }
+        if keeps.contains(&c) || eqs.contains(&c) {
+            return self.at(rest, keeps, eqs, ren);
+        }
+        let Some(t) = elem_idx(self.a, c) else {
+            return self.at(rest, keeps, eqs, ren);
+        };
+        let keep = self.at(rest, &with(c, keeps), eqs, ren)?;
+        let eq = self.at(rest, keeps, &with(c, eqs), ren)?;
+        Some(self.cases(&t, keep, eq))
+    }
 }
 
 impl F {
@@ -203,6 +281,18 @@ impl F {
             F::And(a, b) | F::Imp(a, b) => a.free(x) && b.free(x),
             F::Tru(y, a, b) => *y != x && a.free(x) && b.free(x),
             F::Bind(_, k, lo, hi, b, _) => *k != x && free(lo, x) && free(hi, x) && b.free(x),
+            F::Laws(..) => true,
+        }
+    }
+
+    /// `F.keeps`: no atom reads local `x` outside a binder of `x`.
+    fn keeps(&self, x: usize) -> bool {
+        match self {
+            F::Tt | F::Laws(..) => true,
+            F::Atom(l, _) => free(l, x),
+            F::And(a, b) | F::Imp(a, b) => a.keeps(x) && b.keeps(x),
+            F::Tru(y, a, b) => *y != x && a.keeps(x) && b.keeps(x),
+            F::Bind(_, k, lo, hi, b, _) => free(lo, x) && free(hi, x) && (*k == x || b.keeps(x)),
         }
     }
 
@@ -210,6 +300,7 @@ impl F {
         let local = x < model::ATOMS;
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, ob) if local && l.clean(x) => F::Atom(l.subst(x, e)?, *ob),
             F::Atom(..) => return None,
             F::And(a, b) => and(a.subst(x, e)?, b.subst(x, e)?),
@@ -232,13 +323,30 @@ impl F {
         let both = |p: &F, q: &F| Some((p.upd(a, j, v, len)?, q.upd(a, j, v, len)?));
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, ob) => {
-                let rs: std::collections::BTreeSet<usize> = (l.ts.keys().flatten())
-                    .copied()
-                    .filter(|c| elem_idx(a, *c).is_some())
-                    .collect();
-                let rs: Vec<usize> = rs.into_iter().collect();
-                upd1(a, j, v, len, &rs, &[], &[], l, *ob)?
+                let atoms = || (l.ts.keys().flatten()).copied();
+                let rels: std::collections::BTreeSet<usize> =
+                    atoms().filter(|c| model::rel_on(a, *c)).collect();
+                let w = match word_of(a, v) {
+                    Some(w) => w,
+                    // No relation atom reads `w` then.
+                    None if rels.is_empty() => zero_w(),
+                    None => return None,
+                };
+                let elems: std::collections::BTreeSet<usize> =
+                    atoms().filter(|c| elem_idx(a, *c).is_some()).collect();
+                let rs: Vec<usize> = elems.into_iter().chain(rels).collect();
+                Upd {
+                    a,
+                    j,
+                    v,
+                    w,
+                    len,
+                    l,
+                    ob: *ob,
+                }
+                .at(&rs, &[], &[], &[])?
             }
             F::And(p, q) => {
                 let (p, q) = both(p, q)?;
@@ -269,6 +377,7 @@ impl F {
     fn resolve(&self, x: usize, t: &Poly, f: &Poly) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, _) if !free(l, x) => return None,
             F::Atom(..) => self.clone(),
             F::And(a, b) => and(a.resolve(x, t, f)?, b.resolve(x, t, f)?),
@@ -298,6 +407,21 @@ impl F {
     fn goals(&self, hs: &[F], out: &mut Vec<Goal>) -> Option<()> {
         match self {
             F::Tt => {}
+            // An `all` whose local no premise binds takes the local as it
+            // stands, its range as premises; the premises that read the
+            // local's old value go.
+            F::Bind(false, k, lo, hi, b, _)
+                if *k < model::ATOMS
+                    && free(lo, *k)
+                    && free(hi, *k)
+                    && hs.iter().all(|h| h.free(*k) || !h.keeps(*k)) =>
+            {
+                let at = |p: Poly| F::Atom(p, Ob::Never);
+                let kept: Vec<F> = hs.iter().filter(|h| h.keeps(*k)).cloned().collect();
+                let hs = add_hyp(&at(Poly::var(*k, 1).plus(lo, -1)), &kept);
+                let hs = add_hyp(&at(hi.plus(&Poly::var(*k, 1), -1).shift(-1)), &hs);
+                b.goals(&hs, out)?;
+            }
             F::Atom(_, ob) | F::Bind(.., ob) => out.push(Goal {
                 hyps: hs.to_vec(),
                 goal: self.clone(),
@@ -308,7 +432,15 @@ impl F {
                 b.goals(hs, out)?;
             }
             F::Imp(h, b) => b.goals(&add_hyp(h, hs), out)?,
-            F::Tru(..) => return None,
+            // A Bool local is nonzero (`x >= 1` or `-x >= 1`) or zero.
+            F::Tru(x, a, b) if *x < model::ATOMS => {
+                let at = |p: Poly| F::Atom(p, Ob::Never);
+                a.goals(&add_hyp(&at(Poly::var(*x, 1).shift(-1)), hs), out)?;
+                a.goals(&add_hyp(&at(Poly::var(*x, -1).shift(-1)), hs), out)?;
+                let hs = add_hyp(&at(Poly::var(*x, 1)), hs);
+                b.goals(&add_hyp(&at(Poly::var(*x, -1)), &hs), out)?;
+            }
+            F::Tru(..) | F::Laws(..) => return None,
         }
         Some(())
     }
@@ -317,6 +449,7 @@ impl F {
     fn ren(&self, k: usize, y: usize) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
+            F::Laws(..) => self.clone(),
             F::Atom(l, ob) => F::Atom(ren(l, k, y)?, *ob),
             F::And(a, b) => and(a.ren(k, y)?, b.ren(k, y)?),
             F::Imp(a, b) => imp(a.ren(k, y)?, b.ren(k, y)?),
@@ -341,10 +474,18 @@ impl F {
 
 /// `Poly.ren`: atom `k` read as `y`, and an element at `k` as one at `y`.
 fn ren(p: &Poly, k: usize, y: usize) -> Option<Poly> {
-    let one = |c: usize| match model::atomic(c) {
+    let one0 = |c: usize| match model::atomic(c) {
         _ if c == k => Some(y),
         model::Atomic::Read { a, r: 1, j } if j == k => model::get_at(a, y),
         _ => Some(c),
+    };
+    // `ren1`: a relation atom's parts renamed, where they stay below `span`.
+    let one = |c: usize| match model::rel_parts(c) {
+        Some((r, x, z)) => match (one0(x)?, one0(z)?) {
+            (x, z) if x < model::SPAN && z < model::SPAN => model::rel_at(r, x, z),
+            _ => Some(c),
+        },
+        None => one0(c),
     };
     let mut out = Poly::constant(p.c);
     for (m, v) in &p.ts {
@@ -422,8 +563,163 @@ enum Pf {
     AnyE(usize, usize, Box<Pf>),
     ImpE(usize, Box<Pf>, Box<Pf>),
     Pick(usize, usize, Box<Pf>),
+    /// `letP y l`: a fresh local `y` that holds `l`.
+    Let(usize, Poly, PCert, PCert, Box<Pf>),
     Same(usize, usize, usize, PCert, PCert, Box<Pf>),
+    Cong(Cong, PCert, PCert, Box<Pf>),
+    /// `congv k x x' w left`: relation `k` with word atom `x` read as with
+    /// `x'`, which holds the same value.
+    CongV([usize; 4], bool, PCert, PCert, Box<Pf>),
+    /// `cases l`: the goal where `0 <= l`, then where `l < 0`.
+    Cases(Poly, Box<Pf>, Box<Pf>),
+    /// `relb c`: relation atom `c` is `0` or `1`.
+    Relb(usize, Box<Pf>),
+    /// `law j c`: the laws premise `j` states give of relation atom `c`.
+    Law(usize, usize, Box<Pf>),
     Void(PCert),
+}
+
+/// `cong k a y z w el left`: relation `k` with the word of local `y` (of
+/// `a[y]` where `el`) read as with that of `z`, in its first part where
+/// `left`, the other part `w`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cong {
+    k: usize,
+    a: usize,
+    y: usize,
+    z: usize,
+    w: usize,
+    el: bool,
+    left: bool,
+}
+
+impl Cong {
+    /// `eqC`: the two relation atoms' difference, zero where `y` and `z`
+    /// hold one value.
+    fn eq(&self) -> Option<Poly> {
+        let word = |y: usize| match self.el {
+            true => model::get_at(self.a, y),
+            false => Some(y),
+        };
+        let side = |x: usize| match self.left {
+            true => model::rel_at(self.k, x, self.w),
+            false => model::rel_at(self.k, self.w, x),
+        };
+        let (p, q) = (side(word(self.y)?)?, side(word(self.z)?)?);
+        Some(Poly::var(p, 1).plus(&Poly::var(q, 1), -1))
+    }
+}
+
+/// A congruence step of a relation atom's part.
+enum Step {
+    Idx(Cong, PCert, PCert),
+    Val([usize; 4], bool, PCert, PCert),
+}
+
+/// Adds to `more` the premises that read relation atom `from` as `to`,
+/// one part at a time, and their steps to `steps`; `None` where a part
+/// holds no word the premises show equal.
+fn rel_path(from: usize, to: usize, more: &mut Vec<F>, steps: &mut Vec<Step>) -> Option<()> {
+    let ((k, fx, fy), (k2, tx, ty)) = (model::rel_parts(from)?, model::rel_parts(to)?);
+    if k != k2 || from == to {
+        return None;
+    }
+    // `left`: the first part moves from `u` to `v`, the second is `w`. A
+    // path is a value step then an index step; its equalities read either
+    // way, so `part` tries it from each end.
+    let mut link = |u: usize, v: usize, w: usize, left: bool| -> Option<()> {
+        let atoms = atoms_of(more);
+        let both = |p: &Poly| {
+            let c = certificate(&atoms, p, Reach::Linear)?;
+            let d = certificate(&atoms, &p.scale(-1), Reach::Linear)?;
+            Some((c, d))
+        };
+        let idx = |u: usize, v: usize| match (model::atomic(u), model::atomic(v)) {
+            (model::Atomic::Read { a, r: 1, j: y }, model::Atomic::Read { a: b, r: 1, j: z })
+                if a == b =>
+            {
+                Some((a, y, z))
+            }
+            _ => None,
+        };
+        let (side, mut push) = (
+            |x: usize| match left {
+                true => model::rel_at(k, x, w),
+                false => model::rel_at(k, w, x),
+            },
+            |p: Poly, step: Step, more: &mut Vec<F>| {
+                more.insert(0, F::Atom(p.scale(-1), Ob::Never));
+                more.insert(0, F::Atom(p, Ob::Never));
+                steps.push(step);
+            },
+        );
+        let diff =
+            |x: usize, y: usize| Some(Poly::var(side(x)?, 1).plus(&Poly::var(side(y)?, 1), -1));
+        if let Some((c, d)) = both(&eq_l(u, v)) {
+            let p = diff(u, v)?;
+            push(p, Step::Val([k, u, v, w], left, c, d), more);
+            return Some(());
+        }
+        let mut ms = vec![u];
+        for p in &atoms {
+            for &c in p.ts.keys().flatten() {
+                if idx(c, v).is_some() && !ms.contains(&c) {
+                    ms.push(c);
+                }
+            }
+        }
+        for m in ms {
+            let Some((a, y, z)) = idx(m, v) else { continue };
+            if both(&eq_l(y, z)).is_none() {
+                continue;
+            }
+            if m != u {
+                let Some((c, d)) = both(&eq_l(u, m)) else {
+                    continue;
+                };
+                let p = diff(u, m)?;
+                push(p, Step::Val([k, u, m, w], left, c, d), more);
+            }
+            // The certificates read the premises the step above added.
+            let atoms = atoms_of(more);
+            let i = (
+                certificate(&atoms, &eq_l(y, z), Reach::Linear)?,
+                certificate(&atoms, &eq_l(y, z).scale(-1), Reach::Linear)?,
+            );
+            let g = Cong {
+                k,
+                a,
+                y,
+                z,
+                w,
+                el: true,
+                left,
+            };
+            push(g.eq()?, Step::Idx(g, i.0, i.1), more);
+            return Some(());
+        }
+        None
+    };
+    let mut part = |u: usize, v: usize, w: usize, left: bool| match u == v {
+        true => Some(()),
+        false => link(u, v, w, left).or_else(|| link(v, u, w, left)),
+    };
+    part(fx, tx, fy, true)?;
+    part(fy, ty, tx, false)
+}
+
+/// `eqL y z`: `y - z`.
+fn eq_l(y: usize, z: usize) -> Poly {
+    Poly::var(y, 1).plus(&Poly::var(z, 1), -1)
+}
+
+/// The relation atoms `p` reads.
+fn rels(p: &Poly, out: &mut Vec<usize>) {
+    for &c in p.ts.keys().flatten() {
+        if model::rel_parts(c).is_some() && !out.contains(&c) {
+            out.push(c);
+        }
+    }
 }
 
 /// How a proof search closes an atom goal of an obligation from atom
@@ -438,13 +734,53 @@ fn arith((mu, c): (i128, PCert)) -> Pf {
     }
 }
 
+/// An `all` premise read at a local: its number among the premises then,
+/// and the certificates of the local's range, where the premises show it;
+/// else the instance stays a premise guarded by the range.
+type AllStep = (usize, Option<((i128, PCert), (i128, PCert))>);
+
+/// `p` under the `all` premises `steps` read at `y`.
+fn alls_e(steps: Vec<AllStep>, y: usize, mut p: Pf) -> Pf {
+    for (j, cs) in steps.into_iter().rev() {
+        if let Some((c1, c2)) = cs {
+            p = Pf::ImpE(
+                0,
+                Box::new(arith(c1)),
+                Box::new(Pf::ImpE(0, Box::new(arith(c2)), Box::new(p))),
+            );
+        }
+        p = Pf::AllE(j, y, Box::new(p));
+    }
+    p
+}
+
+/// Whether the premises `hs` hold each conjunct of `f`.
+fn has(hs: &[F], f: &F) -> bool {
+    match f {
+        F::Tt => true,
+        F::And(a, b) => has(hs, a) && has(hs, b),
+        f => hs.contains(f),
+    }
+}
+
 /// The search for a [`Pf`]: the fresh locals it takes run from `next` to
 /// `end`, past [`Slots::bound`].
 struct Search<'a> {
     close: Close<'a>,
     next: usize,
     end: usize,
+    /// The search steps left, so a goal with no proof ends.
+    fuel: usize,
+    /// The `any` premises read at a witness on the path so far: a second
+    /// witness of one reads nothing new.
+    used: Vec<F>,
+    /// Whether the search reads its `all` and `any` premises at a value:
+    /// a first search that does not stays among few premises.
+    deep: bool,
 }
+
+/// The search steps one goal's proof may take.
+const STEPS: usize = 2000;
 
 impl Search<'_> {
     fn fresh(&mut self) -> Option<usize> {
@@ -455,18 +791,56 @@ impl Search<'_> {
 
     /// A proof of `g` from `hs`; `depth` bounds the nested quantifier steps.
     fn prove(&mut self, hs: &[F], g: &F, depth: usize) -> Option<Pf> {
+        self.fuel = self.fuel.checked_sub(1)?;
+        // A premise `h ==> b` whose `h` the atom premises show gives `b`,
+        // as a call's clause guarded by its result does.
+        for (j, h) in hs.iter().enumerate() {
+            let F::Imp(a, b) = h else { continue };
+            let F::Atom(l, _) = &**a else { continue };
+            if has(hs, b) {
+                continue;
+            }
+            let Some(c) = certificate(&atoms_of(hs), l, Reach::Linear) else {
+                continue;
+            };
+            let p = self.prove(&add_hyp(b, hs), g, depth)?;
+            return Some(Pf::ImpE(j, Box::new(Pf::Arith(c)), Box::new(p)));
+        }
         match g {
             F::Tt => Some(Pf::Tt),
+            F::Laws(..) => None,
             F::And(a, b) => Some(Pf::AndI(
                 Box::new(self.prove(hs, a, depth)?),
                 Box::new(self.prove(hs, b, depth)?),
             )),
-            F::Imp(h, b) => Some(Pf::ImpI(Box::new(self.prove(&add_hyp(h, hs), b, depth)?))),
+            F::Imp(h, b) => {
+                let more = add_hyp(h, hs);
+                // A guard the premises refute closes every goal under it,
+                // as a case of an update's index the step rules out.
+                if let F::Atom(..) = &**h {
+                    if let Some(c) =
+                        certificate(&atoms_of(&more), &Poly::constant(-1), Reach::Linear)
+                    {
+                        return Some(Pf::ImpI(Box::new(Pf::Void(c))));
+                    }
+                }
+                Some(Pf::ImpI(Box::new(self.prove(&more, b, depth)?)))
+            }
             // A premise set with no model, as an empty range leaves, proves any atom.
-            F::Atom(l, ob) => (self.atom(hs, l, *ob)).or_else(|| {
-                let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
-                (c.0 == 1).then(|| Pf::Void(c.1))
-            }),
+            F::Atom(l, ob) => (self.atom(hs, l, *ob))
+                .or_else(|| {
+                    let c = (self.close)(&atoms_of(hs), &Poly::constant(-1), *ob)?;
+                    (c.0 == 1).then(|| Pf::Void(c.1))
+                })
+                .or_else(|| self.lets(hs, g, *ob, depth))
+                .or_else(|| {
+                    self.deep
+                        .then(|| self.at_goal(hs, l, g, *ob, depth))
+                        .flatten()
+                })
+                .or_else(|| self.deep.then(|| self.any_e(hs, g, *ob, depth)).flatten())
+                .or_else(|| self.back(hs, l, depth))
+                .or_else(|| self.split(hs, g, depth)),
             F::Tru(..) => None,
             F::Bind(..) if depth == 0 => None,
             F::Bind(false, k, lo, hi, b, ob) => {
@@ -517,7 +891,92 @@ impl Search<'_> {
             more.insert(0, F::Atom(e, Ob::Never));
             pins.push((a, y, n, c, d));
         }
-        let mut p = arith((self.close)(&atoms_of(&more), l, ob)?);
+        // Each relation atom of the goal, then of a premise, read as one of
+        // an earlier premise, part by part, through words that hold the same
+        // value.
+        let mut congs = Vec::new();
+        let (mut goal, mut given) = (Vec::new(), Vec::new());
+        rels(l, &mut goal);
+        atoms_of(&more).iter().for_each(|p| rels(p, &mut given));
+        let pairs = goal.iter().map(|g| (*g, given.len()));
+        let pairs = pairs.chain(given.iter().enumerate().map(|(i, g)| (*g, i)));
+        for (g, upto) in pairs.collect::<Vec<_>>() {
+            for d in &given[..upto] {
+                let mark = (more.len(), congs.len());
+                if rel_path(*d, g, &mut more, &mut congs).is_some() {
+                    break;
+                }
+                more.drain(..more.len() - mark.0);
+                congs.truncate(mark.1);
+            }
+        }
+        // Each relation atom read as `0` or `1`, where the goal needs it.
+        let mut bools = Vec::new();
+        let relb = |cs: &[usize], more: &mut Vec<F>| {
+            for &c in cs {
+                more.insert(0, F::Atom(Poly::var(c, -1).shift(1), Ob::Never));
+                more.insert(0, F::Atom(Poly::var(c, 1), Ob::Never));
+            }
+        };
+        let mut c = (self.close)(&atoms_of(&more), l, ob);
+        if c.is_none() {
+            rels(l, &mut bools);
+            atoms_of(&more).iter().for_each(|p| rels(p, &mut bools));
+            relb(&bools, &mut more);
+            c = (self.close)(&atoms_of(&more), l, ob);
+        }
+        // Then the laws of each relation atom's order, and each atom they
+        // read as `0` or `1`.
+        let (mut lawed, mut later) = (Vec::new(), Vec::new());
+        if c.is_none() {
+            for &r in &bools {
+                let Some(j) = more.iter().position(|h| matches!(h, F::Laws(..))) else {
+                    break;
+                };
+                let F::Laws(o, t) = &more[j] else { break };
+                let Some(ps) = laws(o, t, r) else { continue };
+                if ps.is_empty() {
+                    continue;
+                }
+                for p in ps.into_iter().rev() {
+                    more.insert(0, F::Atom(p, Ob::Never));
+                }
+                lawed.push((j, r));
+            }
+            let mut now = Vec::new();
+            atoms_of(&more).iter().for_each(|p| rels(p, &mut now));
+            later.extend(now.into_iter().filter(|c| !bools.contains(c)));
+            relb(&later, &mut more);
+            c = (self.close)(&atoms_of(&more), l, ob);
+        }
+        // Laws may leave the premises no model, which proves any goal.
+        let void = match c {
+            None if !lawed.is_empty() || !congs.is_empty() || !pins.is_empty() => {
+                let v = (self.close)(&atoms_of(&more), &Poly::constant(-1), ob);
+                v.filter(|v| v.0 == 1).map(|v| v.1)
+            }
+            _ => None,
+        };
+        let mut p = match (c, void) {
+            (Some(c), _) => arith(c),
+            (None, Some(v)) => Pf::Void(v),
+            (None, None) => return None,
+        };
+        for c in later.into_iter().rev() {
+            p = Pf::Relb(c, Box::new(p));
+        }
+        for (j, c) in lawed.into_iter().rev() {
+            p = Pf::Law(j, c, Box::new(p));
+        }
+        for c in bools.into_iter().rev() {
+            p = Pf::Relb(c, Box::new(p));
+        }
+        for step in congs.into_iter().rev() {
+            p = match step {
+                Step::Idx(g, c, d) => Pf::Cong(g, c, d, Box::new(p)),
+                Step::Val(v, left, c, d) => Pf::CongV(v, left, c, d, Box::new(p)),
+            };
+        }
         for (a, y, n, c, d) in pins.into_iter().rev() {
             p = Pf::Same(a, y, n, c, d, Box::new(p));
         }
@@ -544,6 +1003,15 @@ impl Search<'_> {
         .into_iter()
         .chain(hs.iter().cloned())
         .collect();
+        let (hs, steps) = self.alls_at(start, y, ob, false);
+        let p = self.prove(&hs, &b, depth - 1)?;
+        Some(Pf::AllI(y, Box::new(alls_e(steps, y, p))))
+    }
+
+    /// The premises `start` with each `all` premise among them read at `y`
+    /// where its range admits it, else (`guarded`) guarded by the range,
+    /// and the steps that read them.
+    fn alls_at(&self, start: Vec<F>, y: usize, ob: Ob, guarded: bool) -> (Vec<F>, Vec<AllStep>) {
         let mut hs = start.clone();
         let mut steps = Vec::new();
         for (o, h) in start.iter().enumerate() {
@@ -554,28 +1022,266 @@ impl Search<'_> {
             let atoms = atoms_of(&hs);
             let c1 = (self.close)(&atoms, &geq(y, lo2), ob);
             let c2 = (self.close)(&atoms, &below(y, hi2), ob);
-            let (Some(c1), Some(c2)) = (c1, c2) else {
+            let cs = c1.zip(c2);
+            if cs.is_none() && !guarded {
                 continue;
-            };
-            steps.push((o + hs.len() - start.len(), c1, c2));
+            }
+            let at = o + hs.len() - start.len();
             let tail = imp(F::Atom(below(y, hi2), Ob::Never), b2.clone());
             let mut next = vec![imp(F::Atom(geq(y, lo2), Ob::Never), tail.clone())];
             next.extend(hs);
-            hs = add_hyp(&b2, &add_hyp(&tail, &next));
+            match cs {
+                Some(cs) => {
+                    steps.push((at, Some(cs)));
+                    hs = add_hyp(&b2, &add_hyp(&tail, &next));
+                }
+                None => {
+                    steps.push((at, None));
+                    hs = next;
+                }
+            }
         }
-        let mut p = self.prove(&hs, &b, depth - 1)?;
-        for (j, c1, c2) in steps.into_iter().rev() {
-            p = Pf::AllE(
-                j,
-                y,
-                Box::new(Pf::ImpE(
-                    0,
-                    Box::new(arith(c1)),
-                    Box::new(Pf::ImpE(0, Box::new(arith(c2)), Box::new(p))),
-                )),
-            );
+        (hs, steps)
+    }
+
+    /// The premises `hs` with each `all` premise over one value `lo` read at
+    /// a fresh local that holds `lo`, and the proof steps that read them.
+    /// `None` where there is no such premise or no fresh local.
+    #[allow(clippy::type_complexity)]
+    fn ones(&mut self, hs: &[F], ob: Ob) -> Option<(Vec<F>, Box<dyn FnOnce(Pf) -> Pf>)> {
+        let ones: Vec<(usize, Poly)> = (hs.iter().enumerate())
+            .filter_map(|(j, h)| match h {
+                F::Bind(false, _, lo, hi, _, _)
+                    if hi.plus(lo, -1) == Poly::constant(1) && !self.used.contains(h) =>
+                {
+                    Some((j, lo.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        if ones.is_empty() {
+            return None;
         }
-        Some(Pf::AllI(y, Box::new(p)))
+        let mut cur = hs.to_vec();
+        // Each value's local, and the steps in the order they apply.
+        let mut lets: Vec<(usize, Poly)> = Vec::new();
+        let mut ops: Vec<Result<(usize, Poly, PCert, PCert), (usize, AllStep)>> = Vec::new();
+        let n0 = hs.len();
+        for (j, lo) in ones {
+            let mut next = cur;
+            let z = match lets.iter().position(|l| l.1 == lo) {
+                Some(i) => lets[i].0,
+                None => {
+                    let z = self.fresh()?;
+                    let atoms = atoms_of(&next);
+                    let top = i128::from(i64::MAX);
+                    let c = certificate(&atoms, &lo.clone().shift(top + 1), Reach::Linear)?;
+                    let d = certificate(&atoms, &lo.scale(-1).shift(top), Reach::Linear)?;
+                    let mut with = vec![
+                        F::Atom(Poly::var(z, 1).plus(&lo, -1), Ob::Never),
+                        F::Atom(lo.plus(&Poly::var(z, 1), -1), Ob::Never),
+                    ];
+                    with.extend(next);
+                    next = with;
+                    lets.push((z, lo.clone()));
+                    ops.push(Ok((z, lo.clone(), c, d)));
+                    z
+                }
+            };
+            // The premise's number now: every premise added since sits before it.
+            let at = j + next.len() - n0;
+            let F::Bind(_, k, lo2, hi2, b, _) = &next[at] else {
+                return None;
+            };
+            let atoms = atoms_of(&next);
+            let c1 = (self.close)(&atoms, &geq(z, lo2), ob)?;
+            let c2 = (self.close)(&atoms, &below(z, hi2), ob)?;
+            let b = b.inst(*k, z)?;
+            let tail = imp(F::Atom(below(z, hi2), Ob::Never), b.clone());
+            let mut more = vec![imp(F::Atom(geq(z, lo2), Ob::Never), tail.clone())];
+            more.extend(next);
+            cur = add_hyp(&b, &add_hyp(&tail, &more));
+            ops.push(Err((z, (at, Some((c1, c2))))));
+        }
+        let wrap = move |mut p: Pf| {
+            for op in ops.into_iter().rev() {
+                p = match op {
+                    Ok((z, lo, c, d)) => Pf::Let(z, lo, c, d, Box::new(p)),
+                    Err((z, step)) => alls_e(vec![step], z, p),
+                };
+            }
+            p
+        };
+        Some((cur, Box::new(wrap)))
+    }
+
+    /// A goal under an `any` premise: its witness, a fresh local, read into
+    /// each `all` premise, as `any` against `all` refutes.
+    fn any_e(&mut self, hs: &[F], g: &F, ob: Ob, depth: usize) -> Option<Pf> {
+        if depth == 0 {
+            return None;
+        }
+        for j in 0..hs.len() {
+            let F::Bind(true, k2, lo2, hi2, b2, _) = &hs[j] else {
+                continue;
+            };
+            if self.used.contains(&hs[j]) {
+                continue;
+            }
+            let mark = self.next;
+            let y = self.fresh()?;
+            let Some(b2) = b2.inst(*k2, y) else {
+                self.next = mark;
+                continue;
+            };
+            let start: Vec<F> = [
+                F::Atom(geq(y, lo2), Ob::Never),
+                F::Atom(below(y, hi2), Ob::Never),
+            ]
+            .into_iter()
+            .chain(add_hyp(&b2, hs))
+            .collect();
+            let (more, steps) = self.alls_at(start, y, ob, true);
+            let mark2 = self.next;
+            self.used.push(hs[j].clone());
+            let found = match self.ones(&more, ob) {
+                Some((with, wrap)) => self.prove(&with, g, depth - 1).map(wrap),
+                None => None,
+            };
+            let found = found.or_else(|| {
+                self.next = mark2;
+                self.prove(&more, g, depth - 1)
+            });
+            self.used.pop();
+            if let Some(p) = found {
+                return Some(Pf::AnyE(j, y, Box::new(alls_e(steps, y, p))));
+            }
+            self.next = mark;
+        }
+        None
+    }
+
+    /// The goal with each `all` premise read at a local an element of a
+    /// relation atom of the goal is at, where the premises show its range.
+    fn at_goal(&mut self, hs: &[F], l: &Poly, g: &F, ob: Ob, depth: usize) -> Option<Pf> {
+        if depth == 0 || !hs.iter().any(|h| matches!(h, F::Bind(false, ..))) {
+            return None;
+        }
+        let mut goal = Vec::new();
+        rels(l, &mut goal);
+        let mut at = Vec::new();
+        for c in goal {
+            let Some((_, x, y)) = model::rel_parts(c) else {
+                continue;
+            };
+            for w in [x, y] {
+                if let model::Atomic::Read { r: 1, j, .. } = model::atomic(w) {
+                    if !at.contains(&j) {
+                        at.push(j);
+                    }
+                }
+            }
+        }
+        for y in at {
+            let (more, steps) = self.alls_at(hs.to_vec(), y, ob, false);
+            if steps.is_empty() {
+                continue;
+            }
+            // Each instance read is one fewer `all` to read again.
+            let n = self.used.len();
+            let read = hs.iter().filter(|h| matches!(h, F::Bind(false, ..)));
+            self.used.extend(read.cloned().collect::<Vec<_>>());
+            let mark = self.next;
+            let p = self.prove(&more, g, depth - 1);
+            self.used.truncate(n);
+            match p {
+                Some(p) => return Some(alls_e(steps, y, p)),
+                None => self.next = mark,
+            }
+        }
+        None
+    }
+
+    /// The goal with each `all` premise over one value, as a guarded
+    /// instance leaves one, read at a local that holds the value.
+    fn lets(&mut self, hs: &[F], g: &F, ob: Ob, depth: usize) -> Option<Pf> {
+        let mark = self.next;
+        let (with, wrap) = self.ones(hs, ob)?;
+        let n = self.used.len();
+        let fresh = hs
+            .iter()
+            .filter(|h| matches!(h, F::Bind(false, ..)) && !self.used.contains(h));
+        self.used.extend(fresh.cloned().collect::<Vec<_>>());
+        let p = self.prove(&with, g, depth);
+        self.used.truncate(n);
+        match p {
+            Some(p) => Some(wrap(p)),
+            None => {
+                self.next = mark;
+                None
+            }
+        }
+    }
+
+    /// `cases l` on the guard `0 <= l` of a premise `0 <= l ==> b` that the
+    /// atom premises neither show nor refute, as an array write's case on an
+    /// element's index leaves.
+    /// An atom goal from a premise `h ==> b` whose `b` closes it, with `h`
+    /// proved first: a law's clause read backward from what it gives.
+    fn back(&mut self, hs: &[F], l: &Poly, depth: usize) -> Option<Pf> {
+        for (j, h) in hs.iter().enumerate() {
+            let F::Imp(a, b) = h else { continue };
+            if has(hs, b) || matches!(&**a, F::Atom(..)) {
+                continue;
+            }
+            let more = add_hyp(b, hs);
+            let atoms = atoms_of(&more);
+            if !atoms
+                .iter()
+                .any(|p| p.ts.keys().any(|m| l.ts.contains_key(m)))
+            {
+                continue;
+            }
+            let Some(c) = (self.close)(&atoms, l, Ob::Never) else {
+                continue;
+            };
+            let mark = self.next;
+            let Some(pa) = self.prove(hs, a, depth) else {
+                self.next = mark;
+                continue;
+            };
+            return Some(Pf::ImpE(j, Box::new(pa), Box::new(arith(c))));
+        }
+        None
+    }
+
+    fn split(&mut self, hs: &[F], g: &F, depth: usize) -> Option<Pf> {
+        let atoms = atoms_of(hs);
+        let not = |l: &Poly| l.scale(-1).shift(-1);
+        let open = |l: &Poly| {
+            certificate(&atoms, l, Reach::Linear).is_none()
+                && certificate(&atoms, &not(l), Reach::Linear).is_none()
+        };
+        let l = hs.iter().find_map(|h| match h {
+            F::Imp(a, _) => match &**a {
+                F::Atom(l, _) if open(l) => Some(l.clone()),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        let mark = self.next;
+        let p = self.prove(&add_hyp(&F::Atom(l.clone(), Ob::Never), hs), g, depth);
+        // The branches read apart, so each takes its fresh locals from `mark`.
+        self.next = mark;
+        let q = p.and_then(|p| {
+            let q = self.prove(&add_hyp(&F::Atom(not(&l), Ob::Never), hs), g, depth)?;
+            Some((p, q))
+        });
+        let Some((p, q)) = q else {
+            self.next = mark;
+            return None;
+        };
+        Some(Pf::Cases(l, Box::new(p), Box::new(q)))
     }
 
     /// `snoc y` for a local `y` with `hi == y + 1`.
@@ -647,6 +1353,25 @@ impl Search<'_> {
                 }
             }
         }
+        // Each local a premise reads an element at, in a relation atom too.
+        let mut at = |c: usize| {
+            if let model::Atomic::Read { r: 1, j, .. } = model::atomic(c) {
+                if !locals.contains(&j) {
+                    locals.push(j);
+                }
+            }
+        };
+        for p in atoms_of(hs) {
+            for &c in p.ts.keys().flatten() {
+                match model::rel_parts(c) {
+                    Some((_, x, y)) => {
+                        at(x);
+                        at(y);
+                    }
+                    None => at(c),
+                }
+            }
+        }
         for y in locals {
             let mark = self.next;
             if let Some(p) = witness(self, hs, y) {
@@ -674,7 +1399,7 @@ impl Search<'_> {
 }
 
 /// `Ex.poly`.
-fn ex_poly(e: &Ex) -> Option<Poly> {
+pub(crate) fn ex_poly(e: &Ex) -> Option<Poly> {
     let at = |i: usize, a: &[Ex]| ex_poly(&a[i]);
     match e {
         Ex::Var(x) => (*x < model::ATOMS).then(|| Poly::var(*x, 1)),
@@ -690,6 +1415,21 @@ fn ex_poly(e: &Ex) -> Option<Poly> {
         Ex::Op("Vyrn.Ex.neg", a) => Some(at(0, a)?.scale(-1)),
         Ex::Op("Vyrn.Ex.mul", a) => at(0, a)?.mul(&at(1, a)?),
         Ex::Fit(_, _, a) => ex_poly(a),
+        Ex::Rel(k, a, b) => Some(Poly::var(model::rel_at(*k, word_at(a)?, word_at(b)?)?, 1)),
+        _ => None,
+    }
+}
+
+/// `Ex.wordAt`: the atom whose word `e` is, a local or an element at a
+/// local or a literal.
+fn word_at(e: &Ex) -> Option<usize> {
+    match e {
+        Ex::Var(x) => (*x < model::ATOMS).then_some(*x),
+        Ex::Get(a, i) => match **i {
+            Ex::Var(x) => model::get_at(*a, x),
+            Ex::Lit(j) => model::lit_at(*a, j),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -729,6 +1469,7 @@ fn fits(e: &Ex) -> F {
         Ex::Var(_) | Ex::Len(_) => F::Tt,
         Ex::Lit(v) => range(&Poly::constant(*v)),
         Ex::Get(_, i) => fits(i),
+        Ex::Rel(_, a, b) => and(fits(a), fits(b)),
         Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg"), a) => {
             let inner = match &a[..] {
                 [x] => fits(x),
@@ -807,6 +1548,7 @@ fn win_t(e: &Ex, t: &Typing) -> (i128, i128) {
             | "Vyrn.Ex.or" | "Vyrn.Ex.not",
             _,
         ) => (0, 2),
+        Ex::Rel(..) => (0, 2),
         Ex::Div(a, _) => win_t(a, t),
         e => win(e),
     }
@@ -848,7 +1590,7 @@ fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
 /// The locals a binder of `f` binds.
 fn bound(f: &F, out: &mut Vec<usize>) {
     match f {
-        F::Tt | F::Atom(..) => {}
+        F::Tt | F::Atom(..) | F::Laws(..) => {}
         F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
             bound(a, out);
             bound(b, out);
@@ -868,6 +1610,8 @@ fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
         for c in l.ts.keys().flatten() {
             let bounded = match model::atomic(*c) {
                 model::Atomic::Local(x) => !binds.contains(&x) && t.v.iter().any(|(y, _)| *y == x),
+                // A relation atom is `0` or `1` under any typing.
+                model::Atomic::Read { r: 0, j, .. } => j == 1,
                 model::Atomic::Read { a, r, j } => {
                     r != 0 && !(r == 1 && binds.contains(&j)) && t.a.iter().any(|(b, _)| *b == a)
                 }
@@ -878,7 +1622,7 @@ fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
         }
     };
     match f {
-        F::Tt => {}
+        F::Tt | F::Laws(..) => {}
         F::Atom(l, _) => poly(l, out),
         F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
             typed_atoms(a, t, binds, out);
@@ -892,12 +1636,14 @@ fn typed_atoms(f: &F, t: &Typing, binds: &[usize], out: &mut Vec<usize>) {
     }
 }
 
-/// `Typing.facts t cs`: each atom of `cs` within its bounds.
+/// `Typing.facts t cs`: each atom of `cs` within its bounds, and a
+/// relation atom's laws (`Typing.laws`).
 fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
     let mut out = Vec::with_capacity(2 * cs.len());
     for c in cs {
         let (lo, hi) = match model::atomic(*c) {
             model::Atomic::Local(x) => t.slot(x),
+            model::Atomic::Read { r: 0, j: 1, .. } => (0, 2),
             model::Atomic::Read { r: 0, .. } => continue,
             model::Atomic::Read { a, .. } => t.elems(a),
         };
@@ -907,19 +1653,77 @@ fn facts(t: &Typing, cs: &[usize]) -> Vec<Poly> {
     out
 }
 
+/// `Typing.laws ⟨[], [], o, t⟩ c`: where `c` is `r x y` of an order `r`,
+/// `r y x` does not hold with it; where `r` is `a` then `b`, `a x y` gives
+/// it. `None` where an atom of one is past `usize`.
+fn laws(o: &[usize], t: &[(usize, (usize, usize))], c: usize) -> Option<Vec<Poly>> {
+    let mut out = Vec::new();
+    let (k, x, y) = model::rel_parts(c)?;
+    if o.contains(&k) {
+        let yx = model::rel_at(k, y, x)?;
+        out.push(Poly::var(c, -1).plus(&Poly::var(yx, -1), 1).shift(1));
+    }
+    for (_, (a, _)) in t.iter().filter(|(t, _)| *t == k) {
+        let axy = model::rel_at(*a, x, y)?;
+        out.push(Poly::var(c, 1).plus(&Poly::var(axy, -1), 1));
+    }
+    Some(out)
+}
+
 /// `setF`.
 fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(l) = ex_poly(e) {
-        return match q.subst(x, &l) {
-            Some(q) => Some(and(fits(e), q)),
-            None => (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, win(e), q))),
-        };
+        if let Some(q) = q.subst(x, &l) {
+            return Some(and(fits(e), q));
+        }
+        // `cmpF`'s relation: a branch on its value splits on it.
+        if let Ex::Rel(_, a, b) = e {
+            let (t, f) = (l.clone().shift(-1), l.scale(-1));
+            if let Some(q) = q.resolve(x, &t, &f) {
+                return Some(and(and(fits(a), fits(b)), q));
+            }
+        }
+        return (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, win(e), q)));
     }
     if let Ex::Div(a, d) = e {
         let la = ex_poly(a)?;
         let ok = x < model::ATOMS && free(&la, x) && *d >= 1;
         return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), win(a), q)));
     }
+    if let Some(q) = cmp_f(x, e, q) {
+        return Some(q);
+    }
+    // `havoc`: any other value the logic does not read is every value of
+    // its window.
+    let (lo, hi) = win(e);
+    let q = match x < model::ATOMS && 0 <= lo && hi <= 2 {
+        true => split(x, q),
+        false => q.clone(),
+    };
+    let (lo, hi) = (Poly::constant(lo), Poly::constant(hi));
+    Some(F::Bind(false, x, lo, hi, Box::new(q), Ob::Set))
+}
+
+/// `F.split`: each branch on local `x` read as `x >= 1` or `x <= 0`.
+fn split(x: usize, q: &F) -> F {
+    let s = |f: &F| Box::new(split(x, f));
+    match q {
+        F::Tru(y, a, b) if *y == x => and(
+            imp(F::Atom(Poly::var(x, 1).shift(-1), Ob::Never), split(x, a)),
+            imp(F::Atom(Poly::var(x, -1), Ob::Never), split(x, b)),
+        ),
+        F::Tru(y, a, b) => F::Tru(*y, s(a), s(b)),
+        F::And(a, b) => F::And(s(a), s(b)),
+        F::Imp(a, b) => F::Imp(s(a), s(b)),
+        F::Bind(any, k, lo, hi, b, ob) if *k != x => {
+            F::Bind(*any, *k, lo.clone(), hi.clone(), s(b), *ob)
+        }
+        q => q.clone(),
+    }
+}
+
+/// `cmpF` on a comparison the logic reads no value of.
+fn cmp_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a) = e else {
         return None;
     };
@@ -1028,7 +1832,13 @@ impl Vc {
                     return None;
                 }
                 let after = q.next.upd(*a, &len, &v, &len.clone().shift(1))?;
-                (and(fits(e), after), Vec::new())
+                // A push onto an array of `MAX` elements runs out of the
+                // model, so the rest reads a length below it.
+                let room = len.scale(-1).shift(9_223_372_036_854_775_806);
+                (
+                    and(fits(e), imp(F::Atom(room, Ob::Never), after)),
+                    Vec::new(),
+                )
             }
             Stmt::Pop(a) => {
                 let len = Poly::var(model::len_at(*a)?, 1);
@@ -1041,6 +1851,7 @@ impl Vc {
                 (cases, Vec::new())
             }
             Stmt::Trap => (ff(Ob::Never), Vec::new()),
+            Stmt::Assume(ps, qs) => (imp(conj(ps, qs, |_| Ob::Never), q.next.clone()), Vec::new()),
         })
     }
 }
@@ -1114,7 +1925,7 @@ impl Goal {
                     goal: g.clone(),
                     ob: *ob,
                 }),
-                F::Tru(..) => out.push(Goal {
+                F::Tru(..) | F::Laws(..) => out.push(Goal {
                     hyps: hs.to_vec(),
                     goal: g.clone(),
                     ob: Ob::Never,
@@ -1130,10 +1941,20 @@ impl Goal {
     fn proof(&self, close: Close<'_>, r: usize) -> Option<Pf> {
         let mut s = Search {
             close,
-            next: r + 2,
-            end: r + 2 + model::FRESH,
+            next: r + 2 + model::INNER,
+            end: r + 2 + model::INNER + model::FRESH,
+            fuel: STEPS / 10,
+            used: Vec::new(),
+            deep: false,
         };
-        s.prove(&self.hyps, &self.goal, 4)
+        if let Some(p) = s.prove(&self.hyps, &self.goal, 8) {
+            return Some(p);
+        }
+        s.next = r + 2 + model::INNER;
+        s.fuel = STEPS;
+        s.used.clear();
+        s.deep = true;
+        s.prove(&self.hyps, &self.goal, 8)
     }
 }
 
@@ -1142,7 +1963,7 @@ impl Goal {
 pub type PCert = Vec<(i128, Vec<usize>)>;
 
 /// What a tactic's certificate may read, weakest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reach {
     /// `omega`: a linear goal from the linear premises.
     Linear,
@@ -1192,6 +2013,30 @@ pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
 /// A certificate for `0 <= mu * g + mu - 1`, `mu >= 1`, as
 /// [`certificate`] finds one for `0 <= g`.
 fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
+    // A search asks the same elimination again on each path that reaches
+    // the same premises, and each attempt of a body asks them anew.
+    type Key = (Vec<Poly>, Poly, Reach);
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<Key, Option<(i128, PCert)>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let key = (hs.to_vec(), g.clone(), reach);
+    if let Some(r) = SEEN.with(|s| s.borrow().get(&key).cloned()) {
+        return r;
+    }
+    let r = eliminated(hs, g, reach);
+    SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.len() >= 1 << 14 {
+            s.clear();
+        }
+        s.insert(key, r.clone());
+    });
+    r
+}
+
+/// [`scaled`], found anew.
+fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
     let linear = reach == Reach::Linear;
     if linear && !g.linear() {
         return None;
@@ -1208,12 +2053,35 @@ fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
         let small: Vec<usize> = (0..hs.len())
             .filter(|&i| first(i) && hs[i].linear() && hs[i].c.abs() < 1 << 62)
             .collect();
+        // A product helps only where its nonlinear monomials meet those the
+        // goal or a premise names, or a product so kept: no other row
+        // cancels them, and the n^2 products of n premises are rows every
+        // failing search pays for.
+        let mut wanted: std::collections::BTreeSet<Vec<usize>> = (hs.iter().chain([g]))
+            .flat_map(|p| p.ts.keys())
+            .filter(|m| m.len() > 1)
+            .cloned()
+            .collect();
+        let mut products: Vec<(Vec<usize>, Poly)> = Vec::new();
         for (a, &i) in small.iter().enumerate() {
             for &j in &small[a..] {
                 if let Some(p) = hs[i].mul(&hs[j]).filter(|p| !p.linear()) {
-                    ps.push((vec![i, j], p));
+                    products.push((vec![i, j], p));
                 }
             }
+        }
+        loop {
+            let (kept, rest): (Vec<_>, Vec<_>) = products
+                .into_iter()
+                .partition(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)));
+            if kept.is_empty() {
+                break;
+            }
+            for (_, p) in &kept {
+                wanted.extend(p.ts.keys().filter(|m| m.len() > 1).cloned());
+            }
+            ps.extend(kept);
+            products = rest;
         }
     }
     combine(&ps, g)
@@ -1263,7 +2131,12 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
         let mut negated = row(g, -1)?;
         negated.c = negated.c.checked_sub(1)?;
         rows.push(negated);
-        let why = omega::refute_fewest(&rows)?;
+        // The simplex answers at once where no refutation exists; the
+        // elimination stays for the rows whose numbers overflow it.
+        let why = match vyrn_prove::farkas::refute(&rows) {
+            Some(found) => found?,
+            None => omega::refute_fewest(&rows)?,
+        };
         // A refutation that skips the negated goal (mu = 0) is one of the
         // premises alone, which `closes` admits only for a constant goal.
         // Where the goal's multiplier `mu` divides no premise's, the
@@ -1284,7 +2157,28 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
         }
         closes(mu / d, &ks).then_some((mu / d, ks))
     };
-    let (mu, ks) = search(&small).or_else(|| search(&|_| true))?;
+    // A refutation the goal takes part in reads only premises linked to
+    // its terms through shared terms; the premises alone the caller refutes
+    // with a constant goal, which links every premise.
+    let mut linked: Vec<bool> = vec![g.ts.is_empty(); ps.len()];
+    let mut terms: std::collections::BTreeSet<&Vec<usize>> = g.ts.keys().collect();
+    let mut grew = !g.ts.is_empty();
+    while grew {
+        grew = false;
+        for (i, p) in ps.iter().enumerate() {
+            if !linked[i] && p.1.ts.keys().any(|m| terms.contains(m)) {
+                linked[i] = true;
+                terms.extend(p.1.ts.keys());
+                grew = true;
+            }
+        }
+    }
+    let at = |p: &Poly| {
+        ps.iter()
+            .position(|q| std::ptr::eq(&q.1, p))
+            .is_some_and(|i| linked[i])
+    };
+    let (mu, ks) = search(&|p| small(p) && at(p)).or_else(|| search(&at))?;
     Some((mu, found(ks)))
 }
 
@@ -1396,7 +2290,8 @@ fn prove_by<E>(
     let r = slots.r;
     // Most bodies close without the typing's facts, whose premises cost each
     // certificate's search; a body that does not tries again with them.
-    let attempt = |t: &Typing, only: Option<&[usize]>| {
+    // `keep_going` closes every goal and returns each that fails.
+    let attempt = |t: &Typing, only: Only, keep_going: bool| {
         let mut cands: Vec<Vec<Poly>> = Vec::new();
         candidates(&ss, &pre, &mut Vec::new(), &mut cands);
         let ((goals, cs), ss) = loop {
@@ -1427,24 +2322,55 @@ fn prove_by<E>(
             }
         };
         let mut pfs = Vec::with_capacity(goals.len());
+        let mut failed = Vec::new();
         for g in &goals {
             match close(g) {
                 Ok(p) => pfs.push(p),
-                Err(e) => return Some(Err((g.clone(), e))),
+                Err(e) => {
+                    failed.push((g.clone(), e));
+                    if !keep_going {
+                        break;
+                    }
+                }
             }
         }
-        Some(Ok((ss, cs, pfs)))
+        Some(if failed.is_empty() {
+            Ok((ss, cs, pfs))
+        } else {
+            Err(failed)
+        })
     };
     // A proof that reads no fact needs no typing, whose check the kernel
     // would run for nothing: the empty typing holds of every state.
     let none = Typing::default();
-    let (ss, cs, pfs, t) = match attempt(&none, Some(&[]))? {
+    // A body that does not tries again with the facts of the atoms its
+    // failed goals state, then of those they read, so the goals that closed
+    // keep few premises, and then with every fact.
+    let (ss, cs, pfs, t) = match attempt(&none, Only::Atoms(&[]), true)? {
         Ok((ss, cs, pfs)) => (ss, cs, pfs, none),
-        Err(_) => {
+        Err(failed) => {
             let t = typing(&ss, body, slots);
-            match attempt(&t, None)? {
-                Ok((ss, cs, pfs)) => (ss, cs, pfs, t),
-                Err(e) => return Some(Err(e)),
+            let goals: Vec<F> = failed.iter().map(|(g, _)| g.goal.clone()).collect();
+            let read: Vec<F> = (failed.iter())
+                .flat_map(|(g, _)| g.hyps.iter().chain([&g.goal]))
+                .cloned()
+                .collect();
+            let tries = [Only::Read(&goals), Only::Read(&read), Only::All];
+            let mut last = None;
+            let mut found = None;
+            for only in tries {
+                match attempt(&t, only, false)? {
+                    Ok(r) => {
+                        found = Some(r);
+                        break;
+                    }
+                    Err(mut e) => last = Some(e.swap_remove(0)),
+                }
+            }
+            match (found, last) {
+                (Some((ss, cs, pfs)), _) => (ss, cs, pfs, t),
+                (None, Some(e)) => return Some(Err(e)),
+                (None, None) => return None,
             }
         }
     };
@@ -1480,6 +2406,19 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
             let c = lg.pcert(c);
             lg.app("Vyrn.Pf.void", 0, &[c])
         }
+        Pf::Relb(c, a) => {
+            let (c, a) = (n(lg, *c), pf_term(lg, a));
+            lg.app("Vyrn.Pf.relb", 0, &[c, a])
+        }
+        Pf::Law(j, c, a) => {
+            let (j, c, a) = (n(lg, *j), n(lg, *c), pf_term(lg, a));
+            lg.app("Vyrn.Pf.law", 0, &[j, c, a])
+        }
+        Pf::Cases(l, a, b) => {
+            let l = lg.poly(l);
+            let (a, b) = (pf_term(lg, a), pf_term(lg, b));
+            lg.app("Vyrn.Pf.cases", 0, &[l, a, b])
+        }
         Pf::Tt => lg.k("Vyrn.Pf.tt", 0),
         Pf::AndI(a, b) => {
             let (a, b) = (pf_term(lg, a), pf_term(lg, b));
@@ -1514,10 +2453,29 @@ fn pf_term(lg: &mut Logic, p: &Pf) -> vyrn_logic::ExprId {
             let (y, k, a) = (n(lg, *y), n(lg, *k), pf_term(lg, a));
             lg.app("Vyrn.Pf.pick", 0, &[y, k, a])
         }
+        Pf::Let(y, l, c, d, q) => {
+            let (y, l) = (n(lg, *y), lg.poly(l));
+            let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
+            lg.app("Vyrn.Pf.letP", 0, &[y, l, c, d, q])
+        }
         Pf::Same(a, y, k, c, d, q) => {
             let (a, y, k) = (n(lg, *a), n(lg, *y), n(lg, *k));
             let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
             lg.app("Vyrn.Pf.same", 0, &[a, y, k, c, d, q])
+        }
+        Pf::Cong(g, c, d, q) => {
+            let parts = [g.k, g.a, g.y, g.z, g.w].map(|x| n(lg, x));
+            let (el, left) = (lg.bool(g.el), lg.bool(g.left));
+            let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
+            let args = [parts.as_slice(), &[el, left, c, d, q]].concat();
+            lg.app("Vyrn.Pf.cong", 0, &args)
+        }
+        Pf::CongV(v, left, c, d, q) => {
+            let parts = v.map(|x| n(lg, x));
+            let left = lg.bool(*left);
+            let (c, d, q) = (lg.pcert(c), lg.pcert(d), pf_term(lg, q));
+            let args = [parts.as_slice(), &[left, c, d, q]].concat();
+            lg.app("Vyrn.Pf.congv", 0, &args)
         }
     }
 }
@@ -1568,7 +2526,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
         let post = model::post(body, &slots)
             .map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
         let t = typing(&ss, body, &slots);
-        let (gs, _) = goals(&vc, &ss, &pre, &post, &t, None)
+        let (gs, _) = goals(&vc, &ss, &pre, &post, &t, Only::All)
             .ok_or("`vcgen` reads no condition but a comparison")?;
         let loops = lines(&ss);
         let mut names: Vec<String> = Vec::new();
@@ -1650,13 +2608,22 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         (None, Some((n, f))) => format!("{}.{f}", spoken(n)),
         (None, None) if x == r => "value".to_string(),
         (None, None) if x == r + 1 => "k".to_string(),
+        (None, None) if x < r => slots.clause_name(x).map_or(format!("y{x}"), str::to_string),
         (None, None) => format!("y{}", x - r - 1),
     };
-    let name = |c: usize| match model::atomic(c) {
+    let word = |c: usize| match model::atomic(c) {
         model::Atomic::Local(x) => local(x),
-        model::Atomic::Read { a, r: 0, .. } => format!("{}.length", local(a)),
         model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
         model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
+    };
+    let name = |c: usize| match (model::rel_parts(c), model::atomic(c)) {
+        (Some((k, x, y)), _) => format!("rel{k}({}, {})", word(x), word(y)),
+        (None, a) => match a {
+            model::Atomic::Local(x) => local(x),
+            model::Atomic::Read { a, r: 0, .. } => format!("{}.length", local(a)),
+            model::Atomic::Read { a, r: 1, j } => format!("{}[{}]", local(a), local(j)),
+            model::Atomic::Read { a, j, .. } => format!("{}[{j}]", local(a)),
+        },
     };
     let terms = |l: &Poly| {
         let mut out = String::new();
@@ -1701,6 +2668,7 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
             F::And(a, b) => format!("{} && {}", say(a), say(b)),
             F::Imp(a, b) => format!("({} ==> {})", say(a), say(b)),
             F::Tru(x, ..) => local(*x),
+            F::Laws(..) => "the orders' laws".into(),
             F::Bind(any, k, lo, hi, b, _) => format!(
                 "{}({} in {}..{}, {})",
                 if *any { "any" } else { "all" },
@@ -1712,7 +2680,12 @@ fn said(g: &Goal, body: &Body, slots: &Slots) -> String {
         }
     }
     let hyps: Vec<String> = (g.hyps.iter())
-        .filter(|h| !matches!(h, F::Imp(..) | F::Tru(..) | F::Atom(_, Ob::Typed)))
+        .filter(|h| {
+            !matches!(
+                h,
+                F::Imp(..) | F::Tru(..) | F::Laws(..) | F::Atom(_, Ob::Typed)
+            )
+        })
         .map(|h| said_f(h, &lin, &sum, &local))
         .collect();
     format!(
@@ -1733,7 +2706,7 @@ fn goals(
     pre: &[Poly],
     post: &[model::Quant],
     t: &Typing,
-    only: Option<&[usize]>,
+    only: Only,
 ) -> Option<(Vec<Goal>, Vec<usize>)> {
     let q = Post {
         next: ff(Ob::Never),
@@ -1750,20 +2723,35 @@ fn goals(
         bound(f, &mut binds);
     }
     let mut cs = Vec::new();
-    match only {
-        Some(only) => cs.extend_from_slice(only),
-        None => {
-            for f in &fs {
-                typed_atoms(f, t, &binds, &mut cs);
-            }
+    let read = match only {
+        Only::Atoms(only) => {
+            cs.extend_from_slice(only);
+            &[][..]
         }
+        Only::Read(fs) => fs,
+        Only::All => &fs[..],
+    };
+    for f in read {
+        typed_atoms(f, t, &binds, &mut cs);
     }
-    let typed = conj(&facts(t, &cs), &[], |_| Ob::Typed);
+    let laws = F::Laws(t.o.clone(), t.t.clone());
+    let typed = and(laws, conj(&facts(t, &cs), &[], |_| Ob::Typed));
     let mut out = Vec::new();
     for f in fs {
         imp(typed.clone(), f).goals(&[], &mut out)?;
     }
     Some((out, cs))
+}
+
+/// Which atoms' typing facts [`goals`] gives every goal.
+#[derive(Clone, Copy)]
+enum Only<'a> {
+    /// These atoms'.
+    Atoms(&'a [usize]),
+    /// Those these formulas read.
+    Read(&'a [F]),
+    /// Those any goal reads.
+    All,
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
@@ -1799,12 +2787,15 @@ fn candidates(
         match s {
             Stmt::Set(x, Ex::Lit(c)) => before.push((*x, *c)),
             Stmt::Set(x, _) => before.retain(|(y, _)| y != x),
-            Stmt::Loop { body, .. } => {
+            Stmt::Loop { inv, body, .. } => {
                 let mut c: Vec<Poly> = pre.to_vec();
                 for (x, v) in before.iter() {
                     c.push(Poly::var(*x, 1).shift(-v));
                     c.push(Poly::var(*x, -1).shift(*v));
                 }
+                // An entry the loop already keeps is no candidate: the
+                // invariant would state it twice.
+                c.retain(|l| !inv.contains(l));
                 cands.push(c);
                 candidates(body, pre, &mut Vec::new(), cands);
                 let written = writes(body);
@@ -1913,7 +2904,7 @@ fn eval(e: &Ex, env: &[i128]) -> i128 {
     match e {
         Ex::Var(x) => env[*x],
         Ex::Lit(v) => *v,
-        Ex::Len(_) | Ex::Get(..) => 0,
+        Ex::Len(_) | Ex::Get(..) | Ex::Rel(..) | Ex::Call(..) => 0,
         Ex::Div(a, d) => eval(a, env) / i128::from(*d),
         Ex::Fit(lo, m, a) => {
             let m = *m as i128;
@@ -1978,6 +2969,8 @@ fn run(ss: &[Stmt], env: &mut Vec<i128>, fuel: u64, skip: Option<Raises>) -> End
             // The sampled run holds every array empty; a write leaves that state.
             Stmt::Store(..) | Stmt::Push(..) => End::Out,
             Stmt::Pop(_) => End::Next,
+            // A sampled run reads no callee's value.
+            Stmt::Assume(..) => End::Out,
         };
         if end != End::Next {
             return end;

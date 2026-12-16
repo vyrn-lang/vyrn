@@ -369,6 +369,12 @@ impl Side {
 /// body is refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bounded {
+    /// Where a result clause guards the quantifier by `value ==>`, `true`,
+    /// or by `!value ==>`, `false`: it holds where the `Bool` result is.
+    pub when: Option<bool>,
+    /// The comparisons `C` of `C ==> q`: the quantifier holds where each
+    /// does.
+    pub pre: Vec<Atom>,
     pub any: bool,
     pub lo: Side,
     pub hi: Side,
@@ -388,6 +394,10 @@ pub enum Arm {
     Of(Operand),
     /// The element of the array at the index.
     At(Operand, Arms),
+    /// A call of the function linked under the name, at the type
+    /// arguments, that answers `Bool`: `1` where it holds, else `0`. Each
+    /// argument is the bound name, an element or an operand, of any type.
+    Call(String, Vec<crate::ast::Bound>, Vec<Arm>),
 }
 
 impl Bounded {
@@ -395,25 +405,31 @@ impl Bounded {
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Bounded> {
         let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);
         fn arms(a: &Arms, name: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Arms> {
-            let each = |(k, t): &(i64, Arm)| {
-                Some((
-                    *k,
-                    match t {
-                        Arm::Bound => Arm::Bound,
-                        Arm::Of(o) => Arm::Of(name(o)?),
-                        Arm::At(o, i) => Arm::At(name(o)?, arms(i, name)?),
-                    },
-                ))
-            };
-            a.iter().map(each).collect()
+            a.iter().map(|(k, t)| Some((*k, arm(t, name)?))).collect()
+        }
+        fn arm(t: &Arm, name: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Arm> {
+            Some(match t {
+                Arm::Bound => Arm::Bound,
+                Arm::Of(o) => Arm::Of(name(o)?),
+                Arm::At(o, i) => Arm::At(name(o)?, arms(i, name)?),
+                Arm::Call(n, ts, xs) => Arm::Call(
+                    n.clone(),
+                    ts.clone(),
+                    xs.iter().map(|x| arm(x, name)).collect::<Option<_>>()?,
+                ),
+            })
         }
         let atoms = (self.atoms.iter())
             .map(|(l, op, r)| Some((arms(l, &name)?, *op, arms(r, &name)?)))
+            .collect::<Option<_>>()?;
+        let pre = (self.pre.iter())
+            .map(|a| a.with(by))
             .collect::<Option<_>>()?;
         Some(Bounded {
             lo: self.lo.with(by)?,
             hi: self.hi.with(by)?,
             atoms,
+            pre,
             ..self.clone()
         })
     }
@@ -443,7 +459,7 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
                     arms(of, rhs, var, 1, decls)?,
                 ))
             }
-            _ => Err(of.form()),
+            p => holds(of, p, false, var, decls),
         })
         .collect::<Result<_, _>>()?;
     let int = |x: &Expr| {
@@ -455,12 +471,85 @@ fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate
         }
     };
     Ok(Some(Bounded {
+        when: None,
+        pre: Vec::new(),
         any: *any,
         lo: int(lo)?,
         hi: int(hi)?,
         atoms,
         says: spelled(e).into(),
     }))
+}
+
+/// `e`, a part of a quantifier of the clause `of` that binds `var` under
+/// `neg`: a call that answers `Bool`, as the comparison of its value with
+/// `1`, or with `0` where `neg`.
+fn holds(
+    of: Of,
+    e: &Expr,
+    neg: bool,
+    var: &str,
+    decls: &dyn Decls,
+) -> Result<(Arms, BinOp, Arms), crate::rules::Rule> {
+    let (name, type_args, args) = match e {
+        Expr::Unary {
+            op: UnOp::Not,
+            expr,
+            ..
+        } => return holds(of, expr, !neg, var, decls),
+        Expr::Call {
+            name,
+            type_args,
+            args,
+            ..
+        } if name != OLD && name != DECREASES && name != AT => (name, type_args, args),
+        _ => return Err(of.form()),
+    };
+    let arg = |a: &Expr| match a {
+        Expr::Var { name, .. } if name == var => Ok(Arm::Bound),
+        Expr::Var { name, .. } => {
+            let (j, _) = sibling(of, name, false)?;
+            Ok(Arm::Of(Operand {
+                of: Val::Name(Name(j as u32)),
+                part: None,
+            }))
+        }
+        Expr::Call { name, args, .. } if name == AT => {
+            let [Expr::Var { name: xs, .. }, i] = args.as_slice() else {
+                return Err(of.form());
+            };
+            let (j, _) = sibling(of, xs, false)?;
+            let xs = Operand {
+                of: Val::Name(Name(j as u32)),
+                part: None,
+            };
+            // The index is an `Int64` sum of the bound name, names, lengths
+            // and literals, as `k - 1` or `xs.length - 1`.
+            let at = arms(of, i, var, 1, decls)?;
+            if at
+                .iter()
+                .any(|(_, a)| !matches!(a, Arm::Bound | Arm::Of(_)))
+            {
+                return Err(of.form());
+            }
+            Ok(Arm::At(xs, at))
+        }
+        _ => Err(of.form()),
+    };
+    let args = args.iter().map(arg).collect::<Result<_, _>>()?;
+    let ts = type_args.iter().cloned().map(Into::into).collect();
+    let lit = |v: i64| {
+        let o = Operand {
+            of: Val::Lit(Lit::Int(v)),
+            part: None,
+        };
+        vec![(1, Arm::Of(o))]
+    };
+    let call = vec![(1, Arm::Call(name.clone(), ts, args))];
+    Ok(match neg {
+        false => (call, BinOp::GtEq, lit(1)),
+        true => (call, BinOp::LtEq, lit(0)),
+    })
 }
 
 /// `e` times `k`, one side of a comparison of a quantifier of the clause
@@ -479,8 +568,9 @@ fn arms(
         !reads
     });
     let neg = |k: i64| k.checked_neg().ok_or_else(|| of.form());
+    let at = matches!(e, Expr::Call { name, .. } if name == AT);
     match e {
-        _ if !reads => {
+        _ if !reads && !at => {
             let (mut s, mut ty) = (None, None);
             side(of, e, k, decls, &mut s, &mut ty)?;
             match (s, ty) {
@@ -555,6 +645,11 @@ pub enum Head {
     Call(String, Vec<crate::ast::Bound>),
     /// A comparison of the two arguments.
     Compare(BinOp),
+    /// The argument is the variant of its enum that holds a value
+    /// (`payload`), or the one that holds none: `value == C(y)` or `value
+    /// == N`, the premise of an implication of a result clause, whose type
+    /// has exactly those two variants ([`variant_premise`]).
+    Is { variant: String, payload: bool },
 }
 
 /// An argument of an [`Opaque`] atom.
@@ -564,32 +659,44 @@ pub enum Term {
     Side(Side),
     /// The element of the array at the index.
     At(Operand, Side),
-    /// The value `Some` holds: `payload(o)` ([`crate::order::Known::Payload`]).
+    /// The value the variant holds that the premise `value == C(y)` of an
+    /// implication names: the `y` of its conclusion ([`PAYLOAD`]).
     Payload(Operand),
-    /// The first elements of the array, as many as the side says:
-    /// `prefix(xs, n)` ([`crate::order::Known::Prefix`]).
-    Prefix(Box<Term>, Side),
-    /// The array without its first elements, as many as the side says:
-    /// `suffix(xs, n)` ([`crate::order::Known::Suffix`]).
-    Suffix(Box<Term>, Side),
-    /// The array with the element at the index replaced by the value:
-    /// `update(xs, i, v)` ([`crate::order::Known::Update`]). An index out of
-    /// range replaces nothing.
-    Update(Box<Term>, Side, Box<Term>),
+    /// The elements `arr[from + k]` for `k` in `0..len`, `k` other than
+    /// `skip`: one side of `all(k in 0..len, k != skip ==> xs[from + k] ==
+    /// ys[k])`, a comparison of two arrays element for element ([`window`]).
+    /// No `from` is `0`.
+    Window {
+        arr: Operand,
+        from: Option<Side>,
+        len: Side,
+        skip: Option<Side>,
+    },
 }
 
 impl Term {
     /// The term with each name replaced as [`Atom::with`] replaces it.
     fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Term> {
         let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);
-        let of = |t: &Term| t.with(by).map(Box::new);
+        let opt = |s: &Option<Side>| match s {
+            Some(s) => s.with(by).map(Some),
+            None => Some(None),
+        };
         Some(match self {
             Term::Side(s) => Term::Side(s.with(by)?),
             Term::At(o, i) => Term::At(name(o)?, i.with(by)?),
             Term::Payload(o) => Term::Payload(name(o)?),
-            Term::Prefix(xs, n) => Term::Prefix(of(xs)?, n.with(by)?),
-            Term::Suffix(xs, n) => Term::Suffix(of(xs)?, n.with(by)?),
-            Term::Update(xs, i, v) => Term::Update(of(xs)?, i.with(by)?, of(v)?),
+            Term::Window {
+                arr,
+                from,
+                len,
+                skip,
+            } => Term::Window {
+                arr: name(arr)?,
+                from: opt(from)?,
+                len: len.with(by)?,
+                skip: opt(skip)?,
+            },
         })
     }
 
@@ -601,8 +708,14 @@ impl Term {
             Term::Side(s) => side(s),
             Term::At(o, i) => named(o) || side(i),
             Term::Payload(o) => named(o),
-            Term::Prefix(xs, i) | Term::Suffix(xs, i) => xs.reads(n) || side(i),
-            Term::Update(xs, i, v) => xs.reads(n) || side(i) || v.reads(n),
+            Term::Window {
+                arr,
+                from,
+                len,
+                skip,
+            } => {
+                named(arr) || [from, skip].iter().any(|s| s.as_ref().is_some_and(side)) || side(len)
+            }
         }
     }
 }
@@ -618,6 +731,97 @@ pub struct Implied {
     pub when: Vec<Stated>,
     pub then: Vec<Stated>,
     pub says: Arc<str>,
+}
+
+impl Implied {
+    /// The variant `when` names, where it is `value == C(y)` (`true`) or
+    /// `value == N` (`false`) alone ([`Head::Is`]).
+    pub fn variant(when: &[Stated]) -> Option<bool> {
+        let [s] = when else { return None };
+        let (Head::Is { payload, .. }, [Term::Side(v)], false) =
+            (&s.atom.head, &s.atom.args[..], s.atom.neg)
+        else {
+            return None;
+        };
+        let value = Operand {
+            of: Val::Name(Name(0)),
+            part: None,
+        };
+        (v.alone() == Some(&value)).then_some(*payload)
+    }
+}
+
+/// `value == C(y)` or `value == N`, `e` the premise of an implication of the
+/// result clause `of` whose type is an enum of two variants, `C` with one
+/// value and `N` with none: the atom that the result is the variant, and the
+/// name `y`, which no parameter takes, that the conclusion reads as the value
+/// `C` holds ([`PAYLOAD`]). `None` where `e` is no such premise.
+fn variant_premise(of: Of, e: &Expr, decls: &dyn Decls) -> Option<(Opaque, Option<String>)> {
+    let Expr::Binary {
+        op: BinOp::Eq,
+        lhs,
+        rhs,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if !matches!(&**lhs, Expr::Var { name, .. } if name == "value") {
+        return None;
+    }
+    let Type::Enum(vs) = crate::types::resolve(of.subject(), decls) else {
+        return None;
+    };
+    let arity: Vec<usize> = vs.iter().map(|v| v.payload.len()).collect();
+    if !matches!(arity[..], [0, 1] | [1, 0]) {
+        return None;
+    }
+    let (c, binder) = match &**rhs {
+        Expr::Var { name, .. } => (name, None),
+        Expr::Call {
+            name,
+            type_args,
+            args,
+            ..
+        } if type_args.is_empty() => match args.as_slice() {
+            [Expr::Var { name: y, .. }] => (name, Some(y.clone())),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let v = vs.iter().find(|v| v.name == *c)?;
+    let payload = binder.is_some();
+    if v.payload.len() != usize::from(payload)
+        || binder
+            .as_ref()
+            .is_some_and(|y| sibling(of, y, false).is_ok())
+    {
+        return None;
+    }
+    let atom = Opaque {
+        neg: false,
+        head: Head::Is {
+            variant: c.clone(),
+            payload,
+        },
+        args: vec![Term::Side(one(0))],
+    };
+    Some((atom, binder))
+}
+
+/// `e` with each read of the name `y` read as the value the result's
+/// variant holds ([`PAYLOAD`]).
+fn bind_payload(e: &Expr, y: &str) -> Expr {
+    let mut q = e.clone();
+    crate::project::walk_bare(&mut q, &mut |x| {
+        if let Expr::Var { name, line, .. } = x {
+            if name == y {
+                let value = Expr::var("value", *line);
+                *x = Expr::call(PAYLOAD, vec![value], *line);
+            }
+        }
+    });
+    q
 }
 
 /// `forall j: K, j != k ==> f(s, j) == f(old(s), j)` in a result clause,
@@ -806,30 +1010,31 @@ pub fn record_atoms(
     Ok(atoms)
 }
 
-/// Which fact a fact clause states of a sequence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Word {
-    /// `sorted<O>(value)`: no value is before the one ahead of it under `O`.
-    Sorted,
-    /// `strict<O>(value)`: each value is before the next under `O`.
-    Strict,
-}
+/// Which fact a fact clause states of a sequence: the linked name of the
+/// order predicate it calls ([`crate::order::Names::pred`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Word(pub String);
 
 impl Word {
-    /// The fact word a clause calls, if the function linked as `name` is
-    /// `std/order`'s `sorted` or `strict`.
-    pub(crate) fn of(name: &str, orders: &crate::order::Names) -> Option<Word> {
-        match orders.known(name)? {
-            crate::order::Known::Sorted => Some(Word::Sorted),
-            crate::order::Known::Strict => Some(Word::Strict),
+    /// The fact a clause `e` states: a call `p<O>(value)` of an order
+    /// predicate `p` at one order. Any other call of `p` is an opaque atom.
+    pub(crate) fn of(e: &Expr, orders: &crate::order::Names) -> Option<(Word, Type)> {
+        let Expr::Call {
+            name,
+            type_args,
+            args,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        match (type_args.as_slice(), args.as_slice()) {
+            ([crate::ast::Arg::Type(o)], [Expr::Var { name: v, .. }])
+                if v == "value" && orders.pred(name) =>
+            {
+                Some((Word(name.clone()), o.clone()))
+            }
             _ => None,
-        }
-    }
-
-    pub fn spelled(self) -> &'static str {
-        match self {
-            Word::Sorted => "sorted",
-            Word::Strict => "strict",
         }
     }
 }
@@ -840,6 +1045,28 @@ impl Word {
 pub struct Fact {
     pub word: Word,
     pub order: Type,
+}
+
+impl Fact {
+    /// The fact as the opaque atom of a call of its word on name `n`, which
+    /// the prover reads as any other predicate call.
+    pub fn stated(&self, n: usize) -> Stated {
+        let atom = Opaque {
+            neg: false,
+            head: Head::Call(
+                self.word.0.clone(),
+                vec![crate::types::Bound::Type(self.order.clone())],
+            ),
+            args: vec![Term::Side(Side::one(Operand {
+                of: Val::Name(Name(n as u32)),
+                part: None,
+            }))],
+        };
+        Stated {
+            atom,
+            says: format!("{}<{}>(value)", self.word.0, self.order).into(),
+        }
+    }
 }
 
 /// What a parameter's fact clause requires of the argument. Every call
@@ -1409,22 +1636,25 @@ pub fn implications(
 }
 
 /// What the result clause of a call states about arrays: the shapes the
-/// fact judgment reads by the rules of `sorted` and `strict`
-/// ([`crate::order::Known::Sorted`]), and a builtin's shape map
-/// ([`crate::prelude::ShapeMap`]). Indices are the call's parameters.
+/// fact judgment reads by the laws an order predicate states
+/// (`vyrn_lower::laws`), and a builtin's shape map
+/// ([`crate::prelude::ShapeMap`]). Indices are the call's parameters. Each
+/// is read by the shape of the clause alone: `same(xs, ys)` below spells
+/// `all(k in 0..ys.length, xs[k] == ys[k])`, and `xs[from..] == ys` spells
+/// `all(k in 0..ys.length, xs[from + k] == ys[k])`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     /// The result is parameter `from` followed by parameter `elem`:
-    /// `prefix(value, xs.length) == xs && value[xs.length] == v`.
+    /// `same(value, xs) && value[xs.length] == v`.
     Extend { from: usize, elem: usize },
-    /// The `modify` parameter `arr` loses its last element, which `Some`
-    /// holds: under `isSome(value)`, `arr.length == old(arr.length) - 1`,
-    /// `arr == prefix(old(arr), arr.length)` and
-    /// `payload(value) == old(arr)[arr.length]`; under `isNone(value)`,
+    /// The `modify` parameter `arr` loses its last element, which the variant
+    /// with a value holds: under `value == C(y)`, `arr.length ==
+    /// old(arr.length) - 1`, `same(arr, old(arr))` and `y ==
+    /// old(arr)[arr.length]`; under `value == N` of a variant without one,
     /// `arr.length == 0`.
     Truncate { arr: usize },
     /// The result is parameter `from`, element for element:
-    /// `value.length == xs.length && prefix(value, xs.length) == xs`.
+    /// `value.length == xs.length && same(value, xs)`.
     Copy { from: usize },
     /// The result is parameter `from`, of any type: `value == x`. The
     /// fact judgment reads it as a substitution, so what holds of `x` holds
@@ -1433,31 +1663,28 @@ pub enum Flow {
     /// The result is empty: `value.length == 0`.
     Empty,
     /// The result is parameter `from` followed by the elements of parameter
-    /// `rest`: `prefix(value, xs.length) == xs && suffix(value, xs.length) ==
-    /// ys`.
+    /// `rest`: `same(value, xs) && value[xs.length..] == ys`.
     Append { from: usize, rest: usize },
     /// The `modify` parameter `arr` has the element at parameter `at`
-    /// replaced by parameter `elem`: `xs == update(old(xs), i, v)`.
+    /// replaced by parameter `elem`: `xs[i] == v && all(k in 0..xs.length, k
+    /// != i ==> xs[k] == old(xs)[k])`.
     Write { arr: usize, at: usize, elem: usize },
     /// The `modify` parameter `arr` loses its last element, which moves into
-    /// the slot parameter `at` names:
-    /// `xs == prefix(update(old(xs), i, old(xs)[xs.length]), xs.length)`.
+    /// the slot parameter `at` names: `all(k in 0..xs.length, k != i ==>
+    /// xs[k] == old(xs)[k]) && (i < xs.length ==> xs[i] ==
+    /// old(xs)[xs.length])`.
     SwapOut { arr: usize, at: usize },
 }
 
 impl Flow {
     /// The opaque atoms the flow states whatever the call answers, over
     /// [`Ensures`]' names for a call of `params` parameters. [`Flow::Truncate`]
-    /// states its atoms under a variant, and [`Flow::Empty`] an integer
-    /// comparison, so neither states one here.
+    /// states its atoms under a variant, [`Flow::Empty`] an integer
+    /// comparison, and [`Flow::SwapOut`] its moved element under a
+    /// comparison ([`Flow::implied`]), so none of those states one here.
     pub fn atoms(self, params: usize) -> Vec<Opaque> {
         let old = |k: usize| 1 + params + k;
-        let starts = |k: usize| {
-            eq(
-                Term::Prefix(whole(0), length(k + 1)),
-                Term::Side(one(k + 1)),
-            )
-        };
+        let starts = |k: usize| same_window(0, None, k + 1);
         match self {
             Flow::Copy { from } => vec![starts(from)],
             Flow::Same { from } => vec![eq(Term::Side(one(0)), Term::Side(one(from + 1)))],
@@ -1470,24 +1697,63 @@ impl Flow {
             ],
             Flow::Append { from, rest } => vec![
                 starts(from),
-                eq(
-                    Term::Suffix(whole(0), length(from + 1)),
-                    Term::Side(one(rest + 1)),
-                ),
+                same_window(0, Some(length(from + 1)), rest + 1),
             ],
-            Flow::Write { arr, at, elem } => {
-                let written = Term::Update(whole(old(arr)), one(at + 1), whole(elem + 1));
-                vec![eq(Term::Side(one(arr + 1)), written)]
-            }
-            Flow::SwapOut { arr, at } => {
-                let last = Term::At(named(old(arr), None), length(arr + 1));
-                let swapped = Term::Update(whole(old(arr)), one(at + 1), Box::new(last));
-                let kept = Term::Prefix(Box::new(swapped), length(arr + 1));
-                vec![eq(Term::Side(one(arr + 1)), kept)]
-            }
+            Flow::Write { arr, at, elem } => vec![
+                eq(
+                    Term::At(named(arr + 1, None), one(at + 1)),
+                    Term::Side(one(elem + 1)),
+                ),
+                kept(arr + 1, old(arr), at + 1),
+            ],
+            Flow::SwapOut { arr, at } => vec![kept(arr + 1, old(arr), at + 1)],
             Flow::Truncate { .. } | Flow::Empty => Vec::new(),
         }
     }
+
+    /// The implication the flow states besides its atoms: the moved element
+    /// of [`Flow::SwapOut`], `i < xs.length ==> xs[i] == old(xs)[xs.length]`.
+    fn implied(self, params: usize) -> Option<(Opaque, Opaque)> {
+        let Flow::SwapOut { arr, at } = self else {
+            return None;
+        };
+        let (x, old) = (arr + 1, 1 + params + arr);
+        let within = Opaque {
+            neg: false,
+            head: Head::Compare(BinOp::Lt),
+            args: vec![Term::Side(one(at + 1)), Term::Side(length(x))],
+        };
+        let moved = eq(
+            Term::At(named(x, None), one(at + 1)),
+            Term::At(named(old, None), length(x)),
+        );
+        Some((within, moved))
+    }
+}
+
+/// `all(k in 0..len, k != skip ==> xs[from + k] == ys[k])`, where `xs` is
+/// name `x` and `ys` name `y`; without `k != skip ==>` where no `skip` is
+/// given.
+fn windows(x: usize, from: Option<Side>, y: usize, len: Side, skip: Option<Side>) -> Opaque {
+    let window = |j: usize, from: Option<Side>| Term::Window {
+        arr: named(j, None),
+        from,
+        len: len.clone(),
+        skip: skip.clone(),
+    };
+    eq(window(x, from), window(y, None))
+}
+
+/// `all(k in 0..ys.length, xs[from + k] == ys[k])`, where `xs` is name `x`
+/// and `ys` name `y`.
+fn same_window(x: usize, from: Option<Side>, y: usize) -> Opaque {
+    windows(x, from, y, length(y), None)
+}
+
+/// `all(k in 0..xs.length, k != i ==> xs[k] == old(xs)[k])`, where `xs` is
+/// name `x`, `old(xs)` name `old` and `i` name `i`.
+fn kept(x: usize, old: usize, i: usize) -> Opaque {
+    windows(x, None, old, length(x), Some(one(i)))
 }
 
 /// The operand of [`Ensures`]' name `j`, or of its `part`.
@@ -1508,11 +1774,6 @@ fn length(j: usize) -> Side {
     Side::one(named(j, Some(crate::prelude::LENGTH)))
 }
 
-/// The array that is name `j`.
-fn whole(j: usize) -> Box<Term> {
-    Box::new(Term::Side(one(j)))
-}
-
 /// `l == r` as an opaque atom.
 fn eq(l: Term, r: Term) -> Opaque {
     Opaque {
@@ -1525,7 +1786,6 @@ fn eq(l: Term, r: Term) -> Opaque {
 /// The [`Flow`]s the result clause of `f` states, each where every atom of
 /// its shape is a conjunct, in either order of its sides.
 pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> Vec<Flow> {
-    use crate::order::Known;
     let params = f.params.len();
     let opaque: Vec<Opaque> = (opaques(f, decls, orders).unwrap_or_default().into_iter())
         .filter(|(k, _)| k.is_none())
@@ -1534,20 +1794,18 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
     let implied = implications(f, decls, orders).unwrap_or_default();
     let ensures = Ensures::of(f, decls, orders, &f.name).ok().flatten();
     let all = |_: usize| true;
-    let on = |known: Known| -> Vec<Opaque> {
-        let value = Term::Side(one(0));
-        let when = |i: &&Implied| match &i.when[..] {
-            [s] => {
-                matches!(&s.atom.head, Head::Call(n, _) if orders.known(n) == Some(known))
-                    && s.atom.args == [value.clone()]
-                    && !s.atom.neg
-            }
-            _ => false,
-        };
+    let on = |held: bool| -> Vec<Opaque> {
+        let when = |i: &&Implied| Implied::variant(&i.when) == Some(held);
         let then = implied.iter().filter(when).flat_map(|i| &i.then);
         then.map(|s| s.atom.clone()).collect()
     };
-    let (some, none) = (on(Known::IsSome), on(Known::IsNone));
+    let (some, none) = (on(true), on(false));
+    let guarded = |(when, then): (Opaque, Opaque)| {
+        let atom = |ss: &[Stated], o: &Opaque| matches!(ss, [s] if s.atom == *o);
+        implied
+            .iter()
+            .any(|i| atom(&i.when, &when) && atom(&i.then, &then))
+    };
     let holds = |atoms: &[Opaque], o: &Opaque| {
         let flipped = Opaque {
             args: o.args.iter().rev().cloned().collect(),
@@ -1587,7 +1845,10 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
                 }
             }
         }
-        let stated = |s: &Flow| s.atoms(params).iter().all(|o| holds(&opaque, o));
+        let stated = |s: &Flow| {
+            s.atoms(params).iter().all(|o| holds(&opaque, o))
+                && s.implied(params).is_none_or(guarded)
+        };
         out.extend(shapes.into_iter().filter(stated));
         if p.capability != Capability::Modify {
             continue;
@@ -1603,7 +1864,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         ));
         let truncate = [
             eq(Term::Side(length(x)), Term::Side(shrunk)),
-            eq(Term::Side(one(x)), Term::Prefix(whole(old), length(x))),
+            windows(x, None, old, length(x), None),
             eq(
                 Term::Payload(named(0, None)),
                 Term::At(named(old, None), length(x)),
@@ -1691,15 +1952,20 @@ fn facts(
                     .then(|| Type::Elem(Box::new(order.clone()))),
                 _ => None,
             };
-            let elem =
-                elem.ok_or_else(|| rule!(FactOrder, word = word.spelled(), ty = order.clone()))?;
+            let elem = elem.ok_or_else(|| {
+                rule!(
+                    FactOrder,
+                    word = crate::rules::DeclName(&word.0),
+                    ty = order.clone()
+                )
+            })?;
             match resolve(subject) {
                 t if t.array_of().is_some_and(|e| resolve(e) == resolve(&elem)) => {
                     Ok(Fact { word, order })
                 }
                 ty => Err(rule!(
                     FactSubject,
-                    word = word.spelled(),
+                    word = crate::rules::DeclName(&word.0),
                     ty,
                     order = order.clone(),
                     elem
@@ -2197,7 +2463,7 @@ fn cases(
 /// under `||` or `!` is only ever a conjunct.
 fn form(of: Of, e: &Expr, orders: &crate::order::Names) -> crate::rules::Rule {
     match fact_under(e, orders) {
-        Some(word) => rule!(FactConjunct, word = word.spelled()),
+        Some(word) => rule!(FactConjunct, word = crate::rules::DeclName(&word.0)),
         None => of.form(),
     }
 }
@@ -2212,14 +2478,83 @@ fn conj(
     out: &mut Vec<Atom>,
     rest: &mut Rest<'_>,
 ) -> Result<(), crate::rules::Rule> {
+    let windowed = window_parts(e).is_some();
     if matches!(e, Expr::Bounded { .. })
+        && !windowed
         && (neg || rest.joined || !matches!(of, Of::Result(_) | Of::Loop { .. }))
     {
         return Err(rule!(BoundedForm));
     }
-    if let Some(q) = bounded(of, e, decls)? {
+    if let Some(q) = (!windowed)
+        .then(|| bounded(of, e, decls))
+        .transpose()?
+        .flatten()
+    {
         rest.bounded.push(q);
         return Ok(());
+    }
+    // `C ==> q` in a loop invariant, `C` a conjunction of comparisons.
+    if let (
+        Expr::Binary {
+            op: BinOp::Implies,
+            lhs,
+            rhs,
+            ..
+        },
+        Of::Loop { .. },
+        false,
+        false,
+    ) = (e, of, neg, rest.joined)
+    {
+        if let Some(q) = bounded(of, rhs, decls)? {
+            let (mut pre, mut inner) = (Vec::new(), Rest::of(rest.orders));
+            conj(of, lhs, false, decls, &mut pre, &mut inner)?;
+            let plain = inner.facts.is_empty()
+                && inner.opaque.is_empty()
+                && inner.products.is_empty()
+                && inner.payload.is_empty()
+                && inner.bounded.is_empty()
+                && inner.implied.is_empty()
+                && inner.frames.is_empty();
+            if !plain || pre.is_empty() {
+                return Err(of.form());
+            }
+            rest.bounded.push(Bounded { pre, ..q });
+            return Ok(());
+        }
+    }
+    // `value ==> q` or `!value ==> q` of a `Bool` result.
+    if let (
+        Expr::Binary {
+            op: BinOp::Implies,
+            lhs,
+            rhs,
+            ..
+        },
+        Of::Result(_),
+        false,
+        false,
+    ) = (e, of, neg, rest.joined)
+    {
+        let when = match &**lhs {
+            Expr::Var { name, .. } if name == "value" => Some(true),
+            Expr::Unary {
+                op: UnOp::Not,
+                expr,
+                ..
+            } if matches!(&**expr, Expr::Var { name, .. } if name == "value") => Some(false),
+            _ => None,
+        };
+        let bool_result = crate::types::resolve(of.subject(), decls) == Type::Bool;
+        if let (Some(when), true) = (when, bool_result) {
+            if let Some(q) = bounded(of, rhs, decls)? {
+                rest.bounded.push(Bounded {
+                    when: Some(when),
+                    ..q
+                });
+                return Ok(());
+            }
+        }
     }
     if let Expr::Forall { var, body, .. } = e {
         let Of::Result(f) = of else {
@@ -2248,16 +2583,19 @@ fn conj(
             return Err(form());
         }
         let orders = rest.orders;
-        // `then` may also compare integers, as an opaque atom: the fact
-        // judgment shows it where a variant's facts state it.
-        let side = |x: &Expr, then: bool| -> Result<Vec<Stated>, crate::rules::Rule> {
-            let mut parts = Vec::new();
-            split(x, &mut parts);
-            let each = parts.into_iter().map(|p| {
+        // Either side may also compare integers, as an opaque atom: the fact
+        // judgment shows one where a variant's facts state it.
+        // `p` as an atom, which a refusal quotes as `says`.
+        let stated = |p: &Expr, says: &Expr| -> Result<Stated, crate::rules::Rule> {
+            {
+                let word = Word::of(p, orders).is_some();
                 let atom = match (opaque(of, p, false, decls, orders)?, p) {
                     (Some(atom), _) => atom,
-                    (None, Expr::Binary { op, lhs, rhs, .. }) if then && op.compare().is_some() => {
-                        let args = [lhs, rhs].map(|t| term(of, t, decls, orders));
+                    (None, _) if word => {
+                        (atom_of(of, p, false, decls, orders)?).ok_or_else(form)?
+                    }
+                    (None, Expr::Binary { op, lhs, rhs, .. }) if op.compare().is_some() => {
+                        let args = [lhs, rhs].map(|t| term(of, t, decls));
                         let [l, r] = args;
                         Opaque {
                             neg: false,
@@ -2269,44 +2607,41 @@ fn conj(
                 };
                 Ok(Stated {
                     atom,
-                    says: spelled(p).into(),
+                    says: spelled(says).into(),
                 })
-            });
-            each.collect()
-        };
-        let when = side(lhs, false)?;
-        // Under `isSome(value)` alone, a comparison of integers that reads
-        // `payload(value)` reads it as [`PAYLOAD`], a comparison of the
-        // integer prover's.
-        let some = match when.as_slice() {
-            [Stated {
-                atom:
-                    Opaque {
-                        neg: false,
-                        head: Head::Call(n, _),
-                        args,
-                    },
-                ..
-            }] => {
-                let value = Operand {
-                    of: Val::Name(Name(0)),
-                    part: None,
-                };
-                orders.known(n) == Some(crate::order::Known::IsSome)
-                    && matches!(args.as_slice(), [Term::Side(s)] if s.alone() == Some(&value))
             }
-            _ => false,
         };
-        let then = match some {
-            false => side(rhs, true)?,
-            true => {
+        let side = |x: &Expr| -> Result<Vec<Stated>, crate::rules::Rule> {
+            let mut parts = Vec::new();
+            split(x, &mut parts);
+            parts.into_iter().map(|p| stated(p, p)).collect()
+        };
+        let (when, binder) = match variant_premise(of, lhs, decls) {
+            Some((atom, binder)) => {
+                let says = spelled(lhs).into();
+                (vec![Stated { atom, says }], binder)
+            }
+            None => (side(lhs)?, None),
+        };
+        // Under `value == C(y)`, the conclusion reads `y` as [`PAYLOAD`]; a
+        // comparison of integers that reads it is the integer prover's.
+        let then = match binder {
+            None => side(rhs)?,
+            Some(y) => {
+                // The value is an integer only in a variant of an integer.
+                let int = match crate::types::resolve(of.subject(), decls) {
+                    Type::Enum(vs) => (vs.iter().flat_map(|v| &v.payload))
+                        .all(|t| crate::types::resolve(t, decls).is_integral()),
+                    _ => false,
+                };
                 let mut parts = Vec::new();
                 split(rhs, &mut parts);
                 let mut then = Vec::new();
                 for p in parts {
-                    match payload_read(p, orders) {
-                        Some(q) => conj(of, &q, false, decls, &mut Vec::new(), rest)?,
-                        None => then.extend(side(p, true)?),
+                    let q = bind_payload(p, &y);
+                    match int && payload_read(&q, orders) {
+                        true => conj(of, &q, false, decls, &mut Vec::new(), rest)?,
+                        false => then.push(stated(&q, p)?),
                     }
                 }
                 then
@@ -2334,20 +2669,10 @@ fn conj(
         return Ok(());
     }
     match e {
-        Expr::Call {
-            name,
-            type_args,
-            args,
-            ..
-        } if !neg => {
-            if let Some(word) = Word::of(name, rest.orders) {
-                return match (type_args.as_slice(), args.as_slice()) {
-                    ([crate::ast::Arg::Type(o)], [Expr::Var { name, .. }]) if name == "value" => {
-                        rest.facts.push((word, o.clone()));
-                        Ok(())
-                    }
-                    _ => Err(rule!(FactForm, word = word.spelled())),
-                };
+        Expr::Call { .. } if !neg => {
+            if let Some(fact) = Word::of(e, rest.orders) {
+                rest.facts.push(fact);
+                return Ok(());
             }
         }
         Expr::Unary {
@@ -2426,57 +2751,194 @@ fn conj(
 /// The read of an element, `xs[i]`, as the parser writes it.
 const AT: &str = "@at";
 
-/// `e`, a comparison of a result clause under `isSome(value)`, with each
-/// `payload(value)` written [`PAYLOAD`]: `None` where it reads none, or
-/// reads an element, a prefix or another payload, so it stays opaque.
-fn payload_read(e: &Expr, orders: &crate::order::Names) -> Option<Expr> {
+/// Whether `e`, a part of the conclusion under `value == C(y)` with `y`
+/// read as [`PAYLOAD`], is a comparison of integers the integer prover
+/// reads: it reads the payload, and no element or other opaque atom.
+fn payload_read(e: &Expr, orders: &crate::order::Names) -> bool {
     let Expr::Binary { op, .. } = e else {
-        return None;
+        return false;
     };
-    op.compare()?;
-    let mut q = e.clone();
     let mut read = false;
-    crate::project::walk_bare(&mut q, &mut |x| {
-        if let Expr::Call { name, args, .. } = x {
-            let value = matches!(args.as_slice(), [Expr::Var { name, .. }] if name == "value");
-            if value && orders.known(name) == Some(crate::order::Known::Payload) {
-                *name = PAYLOAD.to_string();
-                read = true;
-            }
-        }
+    crate::ast::each_expr_in(e, &mut |x| {
+        read |= matches!(x, Expr::Call { name, .. } if name == PAYLOAD);
+        !read
     });
-    (read && !is_opaque(&q, orders)).then_some(q)
+    op.compare().is_some() && read && !is_opaque(e, orders)
 }
 
-/// Whether `name` is a clause-only intrinsic of `std/option`
-/// ([`crate::order::Known::clause_only`]), which only a term of an opaque
-/// comparison calls.
-fn part(name: &str, orders: &crate::order::Names) -> bool {
-    orders
-        .known(name)
-        .is_some_and(crate::order::Known::clause_only)
+/// The parts of `all(k in 0..n, k != i ==> l == r)`, the guard `k != i`
+/// (or `i != k`) optional, where `l` and `r` read an element each: `k`, `n`,
+/// `i`, and the arrays and indices of `l` and `r`. Allocates nothing.
+#[allow(clippy::type_complexity)]
+fn window_parts(e: &Expr) -> Option<(&str, &Expr, Option<&Expr>, [(&Expr, &Expr); 2])> {
+    let Expr::Bounded {
+        any: false,
+        var,
+        lo,
+        hi,
+        body,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if !matches!(**lo, Expr::Int(0, _)) {
+        return None;
+    }
+    let bound = |x: &Expr| matches!(x, Expr::Var { name, .. } if name == var);
+    let (skip, eq) = match &**body {
+        Expr::Binary {
+            op: BinOp::Implies,
+            lhs,
+            rhs,
+            ..
+        } => match &**lhs {
+            Expr::Binary {
+                op: BinOp::NotEq,
+                lhs: a,
+                rhs: b,
+                ..
+            } if bound(a) != bound(b) => (Some(if bound(a) { &**b } else { &**a }), &**rhs),
+            _ => return None,
+        },
+        b => (None, b),
+    };
+    let Expr::Binary {
+        op: BinOp::Eq,
+        lhs,
+        rhs,
+        ..
+    } = eq
+    else {
+        return None;
+    };
+    Some((var, hi, skip, [element(lhs)?, element(rhs)?]))
+}
+
+/// The array and the index of `x`, where it is an element read `xs[i]`.
+fn element(x: &Expr) -> Option<(&Expr, &Expr)> {
+    match x {
+        Expr::Call { name, args, .. } if name == AT => match args.as_slice() {
+            [xs, i] => Some((xs, i)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `e`, a part of a clause of `of`, as the comparison of two windows of
+/// arrays ([`Term::Window`]): `all(k in 0..n, k != i ==> xs[from + k] ==
+/// ys[k])`, the guard optional, `from` (or `k + from`) on either side or
+/// neither, where `xs` and `ys` are arrays of any element type, names or
+/// `old(..)` of one, and `n`, `i` and `from` integer sums that do not read
+/// `k`. `None` where `e` has no such shape.
+fn window(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Opaque>, crate::rules::Rule> {
+    let Some((var, n, skip, [l, r])) = window_parts(e) else {
+        return Ok(None);
+    };
+    let says = spelled(e);
+    let window_form = |_| rule!(WindowForm, clause = says.as_str());
+    window_shape(of, var, n, skip, [l, r], decls)
+        .map(Some)
+        .map_err(window_form)
+}
+
+/// The windows of [`window`]'s parts; the error is any form.
+fn window_shape(
+    of: Of,
+    var: &str,
+    n: &Expr,
+    skip: Option<&Expr>,
+    [l, r]: [(&Expr, &Expr); 2],
+    decls: &dyn Decls,
+) -> Result<Opaque, crate::rules::Rule> {
+    let reads_var = |x: &Expr| {
+        let mut found = false;
+        crate::ast::each_expr_in(x, &mut |y| {
+            found |= matches!(y, Expr::Var { name, .. } if name == var);
+            !found
+        });
+        found
+    };
+    let sum = |x: &Expr| -> Result<Side, crate::rules::Rule> {
+        if reads_var(x) {
+            return Err(of.form());
+        }
+        let (mut s, mut ty) = (None, None);
+        side(of, x, 1, decls, &mut s, &mut ty)?;
+        match (s, ty) {
+            (Some(s), None | Some(Type::Int)) => Ok(s),
+            _ => Err(of.form()),
+        }
+    };
+    // The offset of an index: none for `k`, `m` for `k + m` or `m + k`.
+    let offset = |i: &Expr| -> Result<Option<Side>, crate::rules::Rule> {
+        let bound = |x: &Expr| matches!(x, Expr::Var { name, .. } if name == var);
+        match i {
+            _ if bound(i) => Ok(None),
+            Expr::Binary {
+                op: BinOp::Add,
+                lhs,
+                rhs,
+                ..
+            } if bound(lhs) != bound(rhs) => {
+                let m = if bound(lhs) { rhs } else { lhs };
+                sum(m).map(Some)
+            }
+            _ => Err(of.form()),
+        }
+    };
+    let arr = |xs: &Expr| -> Result<Operand, crate::rules::Rule> {
+        match term(of, xs, decls)? {
+            Term::Side(s) => match s.alone() {
+                Some(o) if o.part.is_none() => Ok(o.clone()),
+                _ => Err(of.form()),
+            },
+            _ => Err(of.form()),
+        }
+    };
+    let (mut a, mut b) = ((arr(l.0)?, offset(l.1)?), (arr(r.0)?, offset(r.1)?));
+    if a.1.is_none() && b.1.is_some() {
+        std::mem::swap(&mut a, &mut b);
+    }
+    if b.1.is_some() {
+        return Err(of.form());
+    }
+    let (len, skip) = (sum(n)?, skip.map(sum).transpose()?);
+    let window = |(arr, from): (Operand, Option<Side>)| Term::Window {
+        arr,
+        from,
+        len: len.clone(),
+        skip: skip.clone(),
+    };
+    Ok(Opaque {
+        neg: false,
+        head: Head::Compare(BinOp::Eq),
+        args: vec![window(a), window(b)],
+    })
 }
 
 /// Whether `e` is an opaque atom: a call that is no fact word, `old`,
-/// `decreases` or element read, or a comparison a side of which reads an
-/// element, a payload or a prefix; under `!` or not.
+/// `decreases` or element read, a comparison a side of which reads an
+/// element, or the comparison of two windows ([`window`]); under `!` or not.
 fn is_opaque(e: &Expr, orders: &crate::order::Names) -> bool {
     let reads_at = |e: &Expr| {
         let mut found = false;
         crate::ast::each_expr_in(e, &mut |x| {
-            found |= matches!(x, Expr::Call { name, .. } if name == AT || part(name, orders));
+            found |= matches!(x, Expr::Call { name, .. } if name == AT);
             !found
         });
         found
     };
     match e {
+        Expr::Bounded { .. } => window_parts(e).is_some(),
         Expr::Unary {
             op: UnOp::Not,
             expr,
             ..
         } => is_opaque(expr, orders),
         Expr::Call { name, .. } => {
-            name != OLD && name != DECREASES && name != AT && Word::of(name, orders).is_none()
+            name != OLD && name != DECREASES && name != AT && Word::of(e, orders).is_none()
         }
         Expr::Binary { op, lhs, rhs, .. } => {
             op.compare().is_some() && (reads_at(lhs) || reads_at(rhs))
@@ -2497,8 +2959,24 @@ fn opaque(
     if !is_opaque(e, orders) {
         return Ok(None);
     }
+    atom_of(of, e, neg, decls, orders)
+}
+
+/// `e` as an opaque atom, a fact word's call included: under `==>` a word
+/// is a predicate call as any other.
+fn atom_of(
+    of: Of,
+    e: &Expr,
+    neg: bool,
+    decls: &dyn Decls,
+    orders: &crate::order::Names,
+) -> Result<Option<Opaque>, crate::rules::Rule> {
     let (head, args): (Head, Vec<&Expr>) = match e {
         Expr::Unary { expr, .. } => return opaque(of, expr, !neg, decls, orders),
+        Expr::Bounded { .. } => {
+            let atom = window(of, e, decls)?;
+            return Ok(atom.map(|a| Opaque { neg, ..a }));
+        }
         Expr::Call {
             name,
             type_args,
@@ -2515,25 +2993,16 @@ fn opaque(
         _ => return Ok(None),
     };
     let args = (args.into_iter())
-        .map(|a| term(of, a, decls, orders))
+        .map(|a| term(of, a, decls))
         .collect::<Result<_, _>>()?;
     Ok(Some(Opaque { neg, head, args }))
 }
 
 /// `e` as an argument of an opaque atom of the clause `of`: an element
-/// `xs[i]` with an integer sum for `i`, `payload(o)`, `prefix(xs, n)` and
-/// `suffix(xs, n)` with an integer sum for `n`, `update(xs, i, v)` with an
-/// integer sum for `i` and a term for `v`, a name of any type, or an integer
-/// sum. The `xs` of `prefix`, `suffix` and `update` is an array name or one of
-/// them. An array or an `Option` of a result clause may be `old(..)` of a
-/// parameter.
-fn term(
-    of: Of,
-    e: &Expr,
-    decls: &dyn Decls,
-    orders: &crate::order::Names,
-) -> Result<Term, crate::rules::Rule> {
-    use crate::order::Known;
+/// `xs[i]` with an integer sum for `i`, the value of the result's variant
+/// ([`PAYLOAD`]), a name of any type, or an integer sum. An array of a result
+/// clause may be `old(..)` of a parameter.
+fn term(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Term, crate::rules::Rule> {
     let named = |e: &Expr| {
         let (name, old) = match e {
             Expr::Var { name, .. } => (name, false),
@@ -2566,30 +3035,12 @@ fn term(
             };
             Ok(Term::At(seq(xs)?, sum(i)?))
         }
-        Expr::Call { name, args, .. } if part(name, orders) => {
-            // An array a part reads: a name, or a part that makes one.
-            let arr = |xs: &Expr| -> Result<Box<Term>, crate::rules::Rule> {
-                let t = match xs {
-                    Expr::Call { name, .. } if part(name, orders) => term(of, xs, decls, orders)?,
-                    _ => Term::Side(Side::one(seq(xs)?)),
-                };
-                match t {
-                    Term::Side(_) | Term::Prefix(..) | Term::Suffix(..) | Term::Update(..) => {
-                        Ok(Box::new(t))
-                    }
-                    Term::At(..) | Term::Payload(_) => Err(of.form()),
-                }
-            };
-            let value = |v: &Expr| term(of, v, decls, orders).map(Box::new);
-            match (orders.known(name), args.as_slice()) {
-                (Some(Known::Payload), [o]) => Ok(Term::Payload(named(o)?.0)),
-                (Some(Known::Prefix), [xs, n]) => Ok(Term::Prefix(arr(xs)?, sum(n)?)),
-                (Some(Known::Suffix), [xs, n]) => Ok(Term::Suffix(arr(xs)?, sum(n)?)),
-                (Some(Known::Update), [xs, i, v]) => Ok(Term::Update(arr(xs)?, sum(i)?, value(v)?)),
-                _ => Err(of.form()),
-            }
-        }
+        Expr::Call { name, args, .. } if name == PAYLOAD => match args.as_slice() {
+            [o] => Ok(Term::Payload(named(o)?.0)),
+            _ => Err(of.form()),
+        },
         Expr::Var { .. } => Ok(Term::Side(Side::one(named(e)?.0))),
+        Expr::Call { name, .. } if name == OLD => Ok(Term::Side(Side::one(named(e)?.0))),
         _ => {
             let (mut s, mut t) = (None, None);
             side(of, e, 1, decls, &mut s, &mut t)?;
@@ -2737,9 +3188,7 @@ fn poly(
 fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
     let mut found = None;
     crate::ast::each_expr_in(e, &mut |x| {
-        if let Expr::Call { name, .. } = x {
-            found = found.or(Word::of(name, orders));
-        }
+        found = found.take().or_else(|| Some(Word::of(x, orders)?.0));
         found.is_none()
     });
     found
@@ -2780,10 +3229,10 @@ fn operand(
 }
 
 /// The spelling of the integer a `Some` result holds in a result clause:
-/// `@some(value)`. `std/option`'s `payload(value)` under `isSome(value)
-/// ==>` reads as it. `@` is no identifier character, so only the erasure of
-/// a value type writes it ([`crate::ctor`]): `Option<Index<xs>>` states
-/// `@some(value) < xs.length`.
+/// `@some(value)`. The `y` of `value == C(y) ==>` reads as it. `@` is no
+/// identifier character, so only the compiler writes it: the erasure of a
+/// value type ([`crate::ctor`]), where `Option<Index<xs>>` states
+/// `@some(value) < xs.length`, and [`bind_payload`].
 pub const PAYLOAD: &str = "@some";
 
 /// [`operand`] of `@some(value)` in the clause `of`: the integer the
@@ -3002,6 +3451,7 @@ fn sibling<'f>(of: Of<'f>, name: &str, old: bool) -> Result<(usize, &'f Type), c
     let at = f.params[..before].iter().position(|p| p.name == name);
     let fname = crate::rules::DeclName(&f.name);
     match (at, of) {
+        (None, Of::Param(_, k)) if f.params[k].name == name => Err(rule!(ClauseOwn, param = name)),
         (None, Of::Param(_, k)) => Err(rule!(ClauseLater, param = f.params[k].name.as_str(), name)),
         (None, _) => Err(rule!(ResultClauseName, name = fname, param = name)),
         // A `modify` parameter is its value at the return, or where the call

@@ -305,7 +305,7 @@ fn a_root_protocol_doc_edit_keeps_an_imported_instances_verdict() {
 }
 
 /// The fact refusal the fact witnesses turn on.
-const UNSORTED: &str = "needs `xs` sorted by `Asc<Int64>`";
+const UNSORTED: &str = "needs `sorted<Asc<Int64>>` of `xs`";
 
 const A_SEARCHES: &str = "import { Asc, lowerBound } from \"std/order\"\n\
     export fn find(xs: Array<Int64>) -> Int64 {\n  return lowerBound<Asc<Int64>>(xs, 3)\n}\n";

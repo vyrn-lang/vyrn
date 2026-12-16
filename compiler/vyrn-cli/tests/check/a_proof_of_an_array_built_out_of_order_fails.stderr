@@ -1,0 +1,1 @@
+a_proof_of_an_array_built_out_of_order_fails.vyrn:27:4: the proof of `twoSorted<O>` does not hold: `omega` finds no linear proof of `result`, at the goal `-y27 + 1 >= 0, y27 >= 0, -out.length + 9223372036854775805 >= 0, -y26 + 1 >= 0, y26 >= 0, -out.length + 9223372036854775806 >= 0, rel0(b, a) >= 1, out.length >= 0, -out.length >= 0, -y10 + 1 >= 0, y10 >= 0 |- y27 >= 1`

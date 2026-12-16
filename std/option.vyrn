@@ -33,24 +33,6 @@ export fn isNone<T>(o: Option<T>) -> Bool {
     }
 }
 
-/// The value `o` holds where it is `Some`, for a clause only:
-/// `isSome(value) ==> payload(value) == old(xs)[xs.length]`. No run calls
-/// it. The logic defines it as `Vyrn.Seq.payload`.
-export intrinsic fn payload<T>(o: Option<T>) -> T
-
-/// The first `n` elements of `xs` (`Vyrn.Seq.pre`), for a clause only:
-/// `prefix(value, xs.length) == xs`. No run calls it.
-export intrinsic fn prefix<T>(xs: Array<T>, n: Int64) -> Array<T>
-
-/// `xs` without its first `n` elements (`Vyrn.Seq.suf`), for a clause only:
-/// `suffix(value, xs.length) == ys`. No run calls it.
-export intrinsic fn suffix<T>(xs: Array<T>, n: Int64) -> Array<T>
-
-/// `xs` with element `i` replaced by `v`, for a clause only:
-/// `xs == update(old(xs), i, v)`. An `i` out of range replaces nothing. No
-/// run calls it. The logic defines it as `Vyrn.Seq.upd`.
-export intrinsic fn update<T>(xs: Array<T>, i: Int64, v: T) -> Array<T>
-
 impl Mappable for Option<_> {
     /// `Some(f(x))` for `Some(x)`, and `None` for `None`.
     fn map<A, B>(consume self: Option<A>, f: fn(A) -> B) -> Option<B> {

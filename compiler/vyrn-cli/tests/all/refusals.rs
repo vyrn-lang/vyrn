@@ -1034,14 +1034,16 @@ fn census() -> Vec<Row> {
             "r316_a_quantifier_is_only_a_clause_conjunct.vyrn",
             "a bounded quantifier stands only as a conjunct of a loop invariant or a result clause",
             "a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of \
-             a loop invariant or a result clause, and `P` is a conjunction of comparisons of \
-             `Int64` sums",
+             a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where \
+             the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums \
+             and of calls that answer `Bool`, negated or not, whose arguments are names and \
+             elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`",
             Kernel::Elsewhere,
         ),
         row(
             "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
             "a measure the proof cannot show falls on each turn is refused, with its goal",
-            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, mid + 9223372036854775808 >= 0, -mid + 9223372036854775807 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, the value of line 9 + 9223372036854775808 >= 0, -the value of line 9 + 18446744073709551615 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, -mid + 9223372036854775807 >= 0, mid + 9223372036854775808 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, -the value of line 9 + 18446744073709551615 >= 0, the value of line 9 + 9223372036854775808 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1191,6 +1193,24 @@ fn census() -> Vec<Row> {
             "r369_a_string_literal_into_a_type_parameter_with_no_from_string.vyrn",
             "a string literal is a type parameter only under a `FromString` bound",
             "`y` declared T but initializer is String",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r370_an_instance_that_joins_orders_of_two_types.vyrn",
+            "an instance of an order over order parameters orders one type",
+            "`firstOf` orders by `Then<A, B>`, and these type arguments join orders of different types",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r371_a_generic_order_its_caller_does_not_write.vyrn",
+            "a caller writes each order over its parameters that a callee orders by",
+            "`firstOf` orders here by `Then<A, B>`, which `pass` does not write, so no call of `pass` answers that it joins orders of one type: write `Then<A, B>` in `pass`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r372_a_clause_names_its_own_parameter.vyrn",
+            "a parameter's clause writes its own value as `value`",
+            "the `where` clause of parameter `n` names `n`: a clause writes the value it constrains as `value`",
             Kernel::Elsewhere,
         ),
     ]
@@ -3597,10 +3617,10 @@ fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/option.vyrn:56:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+        "std/option.vyrn:38:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
          it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
          this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
-         std/option.vyrn:58:24: `Some` payload is B but Option<Int64> was expected\n"
+         std/option.vyrn:40:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 
@@ -3786,7 +3806,7 @@ fn a_std_result_clause_may_not_weaken() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:166:0: `lowerBound` no longer promises `value <= xs.length`, which \
+        "std/order.vyrn:171:0: `lowerBound` no longer promises `value <= xs.length`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -3872,7 +3892,7 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
     assert!(
-        err.starts_with("order.vyrn:166:0: `lowerBound` no longer promises"),
+        err.starts_with("order.vyrn:171:0: `lowerBound` no longer promises"),
         "{err}"
     );
 }

@@ -1302,6 +1302,30 @@ impl Spelled {
     }
 }
 
+/// A function whose `proof` holds its result clause and whose body is one
+/// step on a `modify` array parameter: a call runs the step and holds the
+/// clause's implications, its arguments in place of the parameters.
+#[derive(Debug, Clone)]
+pub struct Law {
+    pub id: FnId,
+    pub step: Step,
+    pub implied: Vec<check::Implied>,
+    /// The function's type parameters' names, in order.
+    pub params: Vec<String>,
+}
+
+/// The one step of a [`Law`]'s body, by parameter index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// `a.push(v)`.
+    Push(usize, usize),
+    /// `a.pop()`.
+    Pop(usize),
+    /// No step: an empty body over parameters it only reads, whose clause
+    /// is a theorem of their values as they stand.
+    Hold,
+}
+
 #[derive(Debug, Clone)]
 pub struct Body {
     pub name: String,
@@ -1340,6 +1364,24 @@ pub struct Body {
     /// [`check::Ensures`] numbers its comparisons. Nothing checks them at run
     /// time; only `vyrn_lower::vcgen` reads them.
     pub post: Vec<check::Bounded>,
+    /// The bounded quantifiers of the result clause of each function the
+    /// body calls that states one, by its id: `vyrn_lower::vcgen` assumes
+    /// them over a call's arguments and result.
+    pub called: Vec<(crate::ast::FnId, Vec<check::Bounded>)>,
+    /// The implications of the result's `where` clause, `P ==> Q` of opaque
+    /// atoms, and the function each atom's call names, with its type
+    /// parameters' names: `vyrn_lower::vcgen` proves them where a body has a
+    /// `proof` block.
+    pub implied: Vec<check::Implied>,
+    /// The opaque atoms the parameters' `where` clauses state, over
+    /// [`check::clauses`]' names: they hold where the body starts.
+    pub needs: Vec<check::Stated>,
+    /// The laws the body calls ([`Law`]).
+    pub laws: Vec<Law>,
+    pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
+    /// The name `std/order`'s `before` links under, where the program links
+    /// it: `vyrn_lower::model` gives each relation of it an order's laws.
+    pub before: Option<String>,
     /// Whether the result clause or a loop invariant states a bounded
     /// quantifier, so that only `vyrn_lower::vcgen` proves the body.
     pub bounded: bool,

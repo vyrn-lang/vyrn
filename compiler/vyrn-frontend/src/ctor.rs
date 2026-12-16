@@ -1460,6 +1460,13 @@ impl TypeSites for Sites<'_> {
                 sites_expr(c, &mut HashSet::new(), self);
             }
         }
+        // A loop's invariant writes types as a clause does.
+        if let Stmt::While {
+            invariant: Some(c), ..
+        } = s
+        {
+            sites_expr(c, &mut HashSet::new(), self);
+        }
     }
 
     fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
@@ -1479,6 +1486,17 @@ impl TypeSites for Sites<'_> {
         }
         true
     }
+}
+
+/// [`each_written_type`] over one function: its signature, clauses and body.
+pub(crate) fn each_type_of(f: &mut Function, ty: &mut dyn FnMut(&mut Type, usize)) {
+    let mut sites = Sites {
+        ty,
+        args: None,
+        value: None,
+        lets: None,
+    };
+    sites.function(f);
 }
 
 /// Calls `f` on every type `program` writes, and on each part of it, outer

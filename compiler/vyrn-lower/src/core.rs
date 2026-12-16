@@ -1456,6 +1456,58 @@ fn seeded<'a>(
             b.block(body, &mut out)?;
             cut(&mut out);
             b.body.stmts = out;
+            if f.ret_clause.is_some() {
+                let decls = b.proto.types();
+                let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
+                b.body.implied = implied.unwrap_or_default();
+                // A proof states each opaque atom of the result clause as
+                // the implication from nothing.
+                if !f.proof.is_empty() {
+                    let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+                    // A fact clause of the result is a predicate call as
+                    // any other to the prover.
+                    let facts = vyrn_frontend::core::check::guarantees(f, decls, &program.orders);
+                    let facts =
+                        (facts.unwrap_or_default().into_iter()).map(|g| (None, g.0.stated(0)));
+                    let plain = (opaque.unwrap_or_default().into_iter())
+                        .chain(facts)
+                        .filter(|(k, _)| k.is_none())
+                        .map(|(_, s)| vyrn_frontend::core::check::Implied {
+                            when: Vec::new(),
+                            says: s.says.clone(),
+                            then: vec![s],
+                        });
+                    b.body.implied.extend(plain);
+                }
+            }
+            if !f.proof.is_empty() {
+                let decls = b.proto.types();
+                let opaque = vyrn_frontend::core::check::opaques(f, decls, &program.orders);
+                let facts = vyrn_frontend::core::check::requirements(f, decls, &program.orders);
+                let facts = (facts.unwrap_or_default().into_iter()).map(|r| r.fact.stated(r.param));
+                b.body.needs = (opaque.unwrap_or_default().into_iter())
+                    .filter_map(|(k, s)| k.map(|_| s))
+                    .chain(facts)
+                    .collect();
+            }
+            b.body.laws = laws(program, b.proto.types(), &b.body);
+            let law_implied = b.body.laws.iter().flat_map(|l| &l.implied);
+            let implied: Vec<_> = b.body.implied.iter().chain(law_implied).cloned().collect();
+            let invariants: Vec<_> = (rows(&b.body.stmts))
+                .filter_map(|(s, _)| match s {
+                    St::Loop {
+                        invariant: Some(inv),
+                        ..
+                    } => Some(inv.opaque.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let needs: Vec<_> = b.body.needs.iter().chain(&invariants).cloned().collect();
+            b.body.implied_fns = implied_fns(program, &implied, &needs);
+            b.body.called = called_posts(program, b.proto.types(), &b.body);
+            let before = program.orders.name(vyrn_frontend::order::Known::Before);
+            b.body.before = before.map(str::to_string);
             let name = b.body.spelled(&f.name).to_string();
             falls_through(&mut b.body, &f.ret, |owes| {
                 let rule = rule!(FunctionFallsThrough, name, owes);
@@ -1822,6 +1874,12 @@ impl<'a> Builder<'a> {
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
+                called: Vec::new(),
+                implied: Vec::new(),
+                needs: Vec::new(),
+                laws: Vec::new(),
+                implied_fns: Vec::new(),
+                before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -1951,7 +2009,7 @@ impl<'a> Builder<'a> {
                 let ty = order
                     .key_type(k, decls)
                     .expect("`order::name` checked each key");
-                (k.field.clone(), k.desc, ty)
+                (k.field().map(str::to_string), k.desc, ty)
             })
             .collect();
         let mut rows = vec![store(false)];
@@ -6390,6 +6448,12 @@ impl<'a> Builder<'a> {
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
+                called: Vec::new(),
+                implied: Vec::new(),
+                needs: Vec::new(),
+                laws: Vec::new(),
+                implied_fns: Vec::new(),
+                before: None,
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
@@ -9268,6 +9332,157 @@ fn stated(program: &Program, own: &Ownership, body: &Body) -> Body {
     out
 }
 
+/// The declared function each call of an atom of `implied` names
+/// ([`Body::implied_fns`]).
+fn implied_fns(
+    program: &Program,
+    implied: &[vyrn_frontend::core::check::Implied],
+    needs: &[vyrn_frontend::core::check::Stated],
+) -> Vec<(String, FnId, Vec<String>)> {
+    use vyrn_frontend::core::check::Head;
+    let mut out: Vec<(String, FnId, Vec<String>)> = Vec::new();
+    let stated = implied.iter().flat_map(|i| i.when.iter().chain(&i.then));
+    for s in stated.chain(needs) {
+        let Head::Call(name, _) = &s.atom.head else {
+            continue;
+        };
+        if out.iter().any(|(n, ..)| n == name) {
+            continue;
+        }
+        if let Some(i) = program.functions.iter().position(|f| f.name == *name) {
+            let params = program.functions[i]
+                .type_params
+                .iter()
+                .map(|p| p.name.clone());
+            out.push((name.clone(), FnId::nth(i), params.collect()));
+        }
+    }
+    out
+}
+
+/// The laws `body` calls ([`vyrn_frontend::core::Law`]).
+fn laws(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    body: &Body,
+) -> Vec<vyrn_frontend::core::Law> {
+    let mut out: Vec<vyrn_frontend::core::Law> = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            ..
+        } = rhs
+        else {
+            continue;
+        };
+        if out.iter().any(|l| l.id == *g) {
+            continue;
+        }
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        let Some(step) = law_step(f) else { continue };
+        let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
+        let implied = implied.unwrap_or_default();
+        if implied.is_empty() {
+            continue;
+        }
+        let params = f.type_params.iter().map(|p| p.name.clone()).collect();
+        out.push(vyrn_frontend::core::Law {
+            id: *g,
+            step,
+            implied,
+            params,
+        });
+    }
+    out
+}
+
+/// The step of `f`'s body where it has a `proof` and its body is one push
+/// onto, or one pop of, a `modify` array parameter.
+pub(crate) fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend::core::Step> {
+    use vyrn_frontend::ast::{Expr, Stmt};
+    use vyrn_frontend::core::Step;
+    if f.proof.is_empty() || f.ret_clause.is_none() {
+        return None;
+    }
+    let param = |e: &Expr| match e {
+        Expr::Var { name, .. } => f.params.iter().position(|p| p.name == *name),
+        _ => None,
+    };
+    let modify = |a: usize| f.params[a].capability == Capability::Modify;
+    match &f.body.written()?.stmts[..] {
+        // `xs.push(v)` is `xs = @push(xs, v)`.
+        [Stmt::Assign {
+            name: to,
+            value: Expr::Call { name, args, .. },
+            ..
+        }] if name == "@push" => {
+            let [x, v] = &args[..] else { return None };
+            let a = param(x).filter(|a| modify(*a) && f.params[*a].name == *to)?;
+            Some(Step::Push(a, param(v)?))
+        }
+        [Stmt::Expr(Expr::Call { name, args, .. }, _)] if name == "@pop" => {
+            let [x] = &args[..] else { return None };
+            Some(Step::Pop(param(x).filter(|a| modify(*a))?))
+        }
+        [] if f.params.iter().all(|p| p.capability == Capability::Read) => Some(Step::Hold),
+        _ => None,
+    }
+}
+
+/// The bounded quantifiers of the result clause of each declared function
+/// `body` calls, or an implication of its result clause names, that states
+/// one ([`Body::called`]).
+fn called_posts(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    body: &Body,
+) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Bounded>)> {
+    let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            ..
+        } = rhs
+        else {
+            continue;
+        };
+        if out.iter().any(|(h, _)| h == g) {
+            continue;
+        }
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        if f.ret_clause.is_none() {
+            continue;
+        }
+        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        if !post.is_empty() {
+            out.push((*g, post));
+        }
+    }
+    for (_, g, _) in &body.implied_fns {
+        let Some(f) = program.functions.get(g.index()) else {
+            continue;
+        };
+        if out.iter().any(|(h, _)| h == g) || f.ret_clause.is_none() {
+            continue;
+        }
+        let post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
+        if !post.is_empty() {
+            out.push((*g, post));
+        }
+    }
+    out
+}
+
 /// The result clauses of the declared functions the frames of `body` call,
 /// which a demanded walk reads ([`crate::elide::Summaries::declared`]).
 fn declared(program: &Program, own: &Ownership, body: &Body) -> crate::elide::Summaries {
@@ -9417,6 +9632,25 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
 /// refused. The judgment memo serves only the kernel's refusals, so a refused
 /// body is built and judged again next time. `as_written` is false for an
 /// instance of a generic function, whose types are the instance's.
+/// `top`'s name as its module writes it: a generic declaration's body is
+/// named with its type parameters, which follow the written name.
+fn spoken_fn(top: &Body) -> String {
+    match top.name.find('<') {
+        Some(i) => format!("{}{}", top.spelled(&top.name[..i]), &top.name[i..]),
+        None => top.spelled(&top.name).to_string(),
+    }
+}
+
+/// The keys of the modules outside the root's: each a module imports by a
+/// `std/` path, and each type's home, which no import names.
+pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+    (program.spellings.paths.iter())
+        .filter(|(_, p)| p.starts_with("std/"))
+        .map(|((_, to), _)| to.as_str())
+        .chain(program.homes.values().map(String::as_str))
+        .collect()
+}
+
 fn typed(
     program: &Program,
     own: &Ownership,
@@ -9424,6 +9658,7 @@ fn typed(
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
+    decl: Option<FnId>,
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
@@ -9462,16 +9697,24 @@ fn typed(
     let types = own.proto.types();
     let ruled =
         |t: &Type| matches!(t, Type::Named(n) if types.get(n.as_str()).is_some_and(|d| d.proved));
-    let clause = proves(top, &ruled);
+    // A std module's proofs run where the module is checked itself, as its
+    // stored rows are written by its own load; an importer reads them as
+    // proved, as it reads those rows.
+    let std = file
+        .as_deref()
+        .is_some_and(|k| std_keys(program).contains(k));
+    let clause = !std && proves(top, &ruled);
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
-    let written = top.id.and_then(|g| program.functions.get(g.index()));
-    let cased = written.filter(|f| as_written && (!f.proof.is_empty() || top.bounded));
+    // A generic function's body as written has no row of its own: its
+    // declaration names the function.
+    let written = (decl.or(top.id)).and_then(|g| program.functions.get(g.index()));
+    let cased = written.filter(|f| as_written && !std && (!f.proof.is_empty() || top.bounded));
     // A call that breaks the result clause, refused with the call, which the
     // logic kernel confirms.
     let falsified = |r: crate::vcgen::Refuted| {
-        let name = top.spelled(&top.name);
+        let name = spoken_fn(top);
         let call = format!("{name}({})", r.args.join(", "));
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
@@ -9575,7 +9818,7 @@ fn typed(
                 let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
                     Some(r) => falsified(r),
                     None => {
-                        let rule = rule!(ProofUnproved, name = top.spelled(&top.name), why);
+                        let rule = rule!(ProofUnproved, name = spoken_fn(top), why);
                         Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone())
                     }
                 };
@@ -9955,11 +10198,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .collect();
             // Per frame, whether its module is outside the root's: one a module
             // imports by a `std/` path, or a type's home no import names.
-            let std: HashSet<&str> = (program.spellings.paths.iter())
-                .filter(|(_, p)| p.starts_with("std/"))
-                .map(|((_, to), _)| to.as_str())
-                .chain(program.homes.values().map(String::as_str))
-                .collect();
+            let std = std_keys(program);
             let lazy = |m: &Option<vyrn_frontend::ast::Name>| {
                 m.as_deref().is_some_and(|k| std.contains(k))
             };
@@ -10167,7 +10406,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut r.kernel,
             trace,
         );
-        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written());
+        let refused = typed(program, own, &mut r, &top, j.module(), j.as_written(), None);
         let b = j.built(&top, &unsolved);
         if let Some(facts) = &facts {
             facts.judge(&b, &mut r.kernel);
@@ -10193,7 +10432,15 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     for inst in crate::as_written(program, own, |_, _| true) {
         match build_in(program, &inst, own, &written, &w.fns, &mut names) {
             Ok(top) => {
-                typed(program, own, &mut r, &top, &inst.func.module, true);
+                typed(
+                    program,
+                    own,
+                    &mut r,
+                    &top,
+                    &inst.func.module,
+                    true,
+                    Some(inst.func_id),
+                );
                 for body in top.frames() {
                     if let Err(rs) = crate::kernel::placement(body, &own.state_callees) {
                         r.kernel.extend(rs);
@@ -10211,7 +10458,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
-                typed(program, own, &mut r, top, &p.func.module, true);
+                typed(program, own, &mut r, top, &p.func.module, true, None);
             }
             Err(g) => refuse_gap(g.clone(), &p.func.module, &p.func.name, &mut r),
         }
@@ -10221,7 +10468,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
-                typed(program, own, &mut r, &top, file, true);
+                typed(program, own, &mut r, &top, file, true, None);
             }
             Err(e) => refuse_gap(e, file, name, &mut r),
         }
@@ -10241,7 +10488,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             Ok(top) => {
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
-                typed(program, own, &mut r, &top, &d.module, true);
+                typed(program, own, &mut r, &top, &d.module, true, None);
             }
             Err(e) => {
                 refuse_gap(e, &d.module, &d.name, &mut r);

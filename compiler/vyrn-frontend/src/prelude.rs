@@ -2156,7 +2156,7 @@ mod tests {
         let framed = |f: &Function| {
             let (decls, orders) = (
                 std::collections::HashMap::new(),
-                crate::order::Names::of_option(),
+                crate::order::Names::default(),
             );
             crate::core::check::frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
         };
@@ -2208,7 +2208,7 @@ mod tests {
             let f = &f;
             let row = declared_row(&f.name).expect("a builtin's row");
             let decls = std::collections::HashMap::new();
-            let orders = crate::order::Names::of_option();
+            let orders = crate::order::Names::default();
             let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
             let e = e.expect("a clause the prover reads");
             let length = Some(LENGTH);

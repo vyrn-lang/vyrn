@@ -2154,6 +2154,7 @@ fn load_modules(
                     expansions: Default::default(),
                     spellings: Default::default(),
                     orders: Default::default(),
+                    param_orders: Default::default(),
                     proved: Default::default(),
                     given: Default::default(),
                     session: Default::default(),
@@ -2735,6 +2736,12 @@ impl Bodies {
         let bytes = text.as_bytes();
         let mut found = Vec::new();
         for f in &program.functions {
+            // A law keeps its body and its proof in the interface: it is read
+            // by its shape and checked by its proof, though no call reaches
+            // it. A longer proved body is cut as any other.
+            if !f.proof.is_empty() && f.body.written().is_some_and(|b| b.stmts.len() <= 1) {
+                continue;
+            }
             let (Some((open, close)), Some(start)) = (s.braces(f), s.start(f)) else {
                 continue;
             };
@@ -3414,7 +3421,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface13";
+const INTERFACE_TAG: &str = "interface15";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -7239,14 +7246,7 @@ fn link(
             }
         })
     };
-    // `std/option` declares nothing its own clauses read, so only an import
-    // of it pays for its key.
-    let option = crate::sums::option().home;
-    let file = option.rsplit('/').next().unwrap_or(option);
-    let stem = |k: &str| k.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file));
-    let imported = (modules.iter()).any(|m| m.key != root_key && stem(&m.key));
-    let option_key = imported.then(|| resolve_spec(option, root_key, opts).ok());
-    let known_keys = [std_key(crate::order::SPEC), option_key.flatten()];
+    let known_keys = [std_key(crate::order::SPEC)];
     // std/logic's key, where a module of its file name is linked: the root's
     // where the root is that file.
     let logic_file = LOGIC_SPEC.rsplit('/').next().unwrap_or(LOGIC_SPEC);
@@ -8561,9 +8561,14 @@ fn parse_reached(
                 true => f.body.spelled(&mut unrun),
                 false => keys.spell(f, &mut names, &mut pairs),
             }
+            // A law's clauses reach the functions they call as a body does:
+            // the law is checked by its proof, which reads their bodies.
             let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
             for c in clauses.chain(&f.ret_clause) {
-                crate::ast::expr_spelled(c, &mut clause_names);
+                match f.proof.is_empty() {
+                    true => crate::ast::expr_spelled(c, &mut clause_names),
+                    false => crate::ast::expr_spelled(c, &mut names),
+                }
             }
         }
         for f in (m.program.impls.iter()).flat_map(|im| im.methods.iter().chain(&im.places)) {
@@ -8842,9 +8847,17 @@ fn drop_unreached(
     // roots, and a user module's functions are all roots.
     let named = named.iter().filter(|n| !generators.contains(*n));
     let mut roots: Vec<&str> = named.chain(&calls).map(String::as_str).collect();
+    // A proved function is a law the fact walk reads by its shape
+    // (`vyrn_lower::laws`), which no call reaches.
     for f in &program.functions {
-        if !is_lazy(&f.module) || f.is_extern || f.is_export_extern {
+        if !is_lazy(&f.module) || f.is_extern || f.is_export_extern || !f.proof.is_empty() {
             roots.push(&f.name);
+        }
+        if !f.proof.is_empty() {
+            let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
+            for c in clauses.chain(&f.ret_clause) {
+                crate::ast::expr_spelled(c, &mut roots);
+            }
         }
     }
     for t in program.tests.iter().chain(&program.benches) {

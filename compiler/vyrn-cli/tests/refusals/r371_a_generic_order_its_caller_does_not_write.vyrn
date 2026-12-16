@@ -1,0 +1,15 @@
+// `pass` hands its own `A` and `B` on to an order it never writes, so no
+// call of `pass` is held to joining orders of one type.
+import { before, Asc, Then, Order, Elem } from "std/order"
+
+fn firstOf<A: Order, B: Order>(xs: Array<Elem<A>>, ys: Array<Elem<B>>) -> Bool {
+    return before<Then<A, B>>(xs[0], xs[1])
+}
+
+fn pass<A: Order, B: Order>(xs: Array<Elem<A>>, ys: Array<Elem<B>>) -> Bool {
+    return firstOf<A, B>(xs, ys)
+}
+
+fn main() -> Int64 {
+    return 0
+}

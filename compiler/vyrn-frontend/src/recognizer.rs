@@ -527,7 +527,11 @@ impl<'t> Recognizer<'t> {
     fn skipped(&mut self, hook: Hook) -> Option<R> {
         let skip = match hook {
             // A projection is never flattened, so its body is read.
-            Hook::SkimBody => self.cx.skim && !self.projection && !self.whole,
+            // A proved function's body is read: its proof checks it, and the
+            // fact walk reads a law's step (`vyrn_lower::laws`).
+            Hook::SkimBody => {
+                self.cx.skim && !self.projection && !self.whole && !self.proof_follows()
+            }
             Hook::TestBody => self.cx.imported,
             Hook::OwnBody => self.cx.imported && self.only_intrinsics(),
             _ => false,
@@ -540,6 +544,36 @@ impl<'t> Recognizer<'t> {
             }
             hit
         })
+    }
+
+    /// Whether the block at the cursor is a law's: one with no statement but
+    /// a call, which `proof {` follows. A longer proved body is skimmed as
+    /// any other, as its proof runs in its own module's load.
+    fn proof_follows(&self) -> bool {
+        if !matches!(self.peek(), Tok::LBrace) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut k = 0;
+        loop {
+            match self.ahead(k) {
+                Tok::Let | Tok::If | Tok::While | Tok::For | Tok::Match | Tok::Return => {
+                    return false
+                }
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Eof => return false,
+                _ => {}
+            }
+            k += 1;
+        }
+        matches!(self.ahead(k + 1), Tok::Ident(w) if w == "proof")
+            && matches!(self.ahead(k + 2), Tok::LBrace)
     }
 
     /// Records for a reader that the rule of `hook` matched from `start` to the cursor.

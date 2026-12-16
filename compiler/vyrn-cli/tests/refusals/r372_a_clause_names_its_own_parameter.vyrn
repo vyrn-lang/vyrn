@@ -1,0 +1,8 @@
+// A parameter's clause names the parameter itself, not `value`.
+fn half(n: Int64 where n >= 0) -> Int64 {
+    return n / 2
+}
+
+fn main() -> Int64 {
+    return half(4)
+}

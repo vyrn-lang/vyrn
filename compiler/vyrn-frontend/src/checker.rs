@@ -1229,6 +1229,7 @@ fn check_accum_inner(
         contracts: &contracts,
         variants: &variants,
         all_bounds: &all_bounds,
+        param_orders: &program.param_orders,
         protocol_methods: &protocol_methods,
         protocols: &program.protocols,
         spellings: &program.spellings,
@@ -1938,6 +1939,8 @@ struct Cx<'a> {
     variants: &'a HashMap<String, VariantInfo>,
     /// Function name to (type parameter to bounds).
     all_bounds: &'a HashMap<&'a str, &'a crate::ast::Bounds>,
+    /// Function name to the orders it writes over its `Order` parameters.
+    param_orders: &'a HashMap<String, Vec<crate::order::Order>>,
     /// Method name to (protocol, signature).
     protocol_methods: &'a ProtocolMethods<'a>,
     /// The declared protocols, the prelude's included.
@@ -3116,6 +3119,11 @@ impl<'a> Checker<'a> {
                 return Err(cerr!(line, UnfixedNamed, name = n));
             }
             Type::Param(_) => {}
+            Type::Order(o) => {
+                for p in &o.params {
+                    self.ensure_type_exists(p, line)?;
+                }
+            }
             // A function type may not take or return a function value. The
             // `extern` and `gen` signature refusals sit at their own sites.
             Type::Fn(ptys, ret) => {
@@ -7382,11 +7390,6 @@ impl<'a> Checker<'a> {
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
                 .or_else(|| crate::prelude::checkable(name)),
         };
-        let clause_only = (seeded.and_then(|f| self.orders.known(&f.name)))
-            .is_some_and(crate::order::Known::clause_only);
-        if clause_only {
-            return Err(cerr!(line, ClauseOnlyCall, name = DeclName(name)));
-        }
         let seeded_sig = seeded.map(|f| {
             (
                 f.params.iter().map(|p| p.ty.clone()).collect::<Vec<Type>>(),
@@ -7716,6 +7719,37 @@ impl<'a> Checker<'a> {
                             return Err(cerr!(line, BoundUnsatisfied, shown, tp, b, concrete));
                         }
                     }
+                }
+            }
+            // Each order the callee writes over its `Order` parameters
+            // compares one type in this instance; one that still names the
+            // caller's parameters is the caller's to answer for, so it must
+            // write it too.
+            for o in self.cx.param_orders.get(d.key).into_iter().flatten() {
+                let order = Type::Order(Box::new(o.clone()));
+                let fresh = crate::types::substitute(&order, &pairs[..]);
+                // A parameter no call fixes stands in a clause alone.
+                let open = |i: &crate::order::Order| {
+                    let p =
+                        |t: &Type| matches!(t, Type::Param(n) if pairs.iter().any(|(_, f)| f == n));
+                    i.params.iter().any(p)
+                };
+                match crate::types::substitute(&fresh, &subst) {
+                    Type::Order(i) if open(&i) => {}
+                    Type::Err => {
+                        let call = DeclName(shown);
+                        return Err(cerr!(line, OrderInstance, call, order));
+                    }
+                    Type::Order(i) if i.is_generic() => {
+                        let caller = self.frame.borrow().name.to_string();
+                        let own = self.cx.param_orders.get(&caller);
+                        if !own.is_some_and(|os| os.contains(&i)) {
+                            let (call, caller) = (DeclName(shown), DeclName(&caller));
+                            let order = Type::Order(i);
+                            return Err(cerr!(line, OrderUnwritten, call, order, caller));
+                        }
+                    }
+                    _ => {}
                 }
             }
             let rty = crate::types::substitute(ret, &subst);

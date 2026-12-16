@@ -1,6 +1,4 @@
-import { isNone } from "std/option"
-
-fn keep(o: Option<Int64>, xs: Array<Int64>) -> Option<Int64> where isNone(value) ==> xs.length == 0 {
+fn keep(o: Option<Int64>, xs: Array<Int64>) -> Option<Int64> where value == None ==> xs.length == 0 {
     return o
 }
 

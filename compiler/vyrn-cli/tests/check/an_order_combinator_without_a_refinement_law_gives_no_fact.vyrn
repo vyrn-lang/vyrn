@@ -1,0 +1,33 @@
+// The twin of an_order_combinator_of_the_programs_own_gets_facts_by_its_
+// refinement_law without its law: nothing passes `ascending` by `Lex<A, B>`
+// to `ascending` by `A`, so the call is refused.
+import { before, Asc, Then, Order, Elem } from "std/order"
+
+type Lex<A, B> = Then<A, B>
+
+fn ascending<O: Order>(xs: Array<Elem<O>>) -> Bool
+where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])))
+&& (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<O>(xs[k], xs[k - 1])) {
+        if before<O>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+type Person = { age: Int64, name: Int64 }
+
+fn oldest(xs: Array<Person> where ascending<Asc<Person, age>>(value)) -> Int64 {
+    return xs.length
+}
+
+fn byAgeThenName(xs: Array<Person> where ascending<Lex<Asc<Person, age>, Asc<Person, name>>>(value)) -> Int64 {
+    return oldest(xs)
+}
+
+fn main() -> Int64 {
+    return 0
+}

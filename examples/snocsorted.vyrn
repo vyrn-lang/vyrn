@@ -1,0 +1,33 @@
+// A theorem over an array's order, proved from a body: `snoc` pushes `v`
+// onto a sorted array whose last element `v` does not precede, and its result
+// clause states that the array is sorted after the push. `mySorted`'s clause
+// states its meaning both ways, so `vcgen` reads each call of it in the
+// theorem's clause by that meaning, carries the order's atoms through the
+// push, and the logic kernel checks the proof.
+
+import { print } from "std/io"
+import { before, Asc, Order, Elem } from "std/order"
+
+fn mySorted(xs: Array<Int64>) -> Bool where (value ==> all(k in 1..xs.length, !before<Asc<Int64>>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<Asc<Int64>>(xs[k], xs[k - 1]))) {
+    let mut i = 1
+    while i < xs.length where 1 <= i && all(k in 1..i, !before<Asc<Int64>>(xs[k], xs[k - 1])) {
+        if before<Asc<Int64>>(xs[i], xs[i - 1]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn snoc(xs: modify Array<Int64>, v: Int64) -> Unit where mySorted(old(xs)) && !before<Asc<Int64>>(v, old(xs)[old(xs.length) - 1]) ==> mySorted(xs) {
+    xs.push(v)
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [1, 2, 3]
+    snoc(xs, 5)
+    print(mySorted(xs).toString())
+    return 0
+}

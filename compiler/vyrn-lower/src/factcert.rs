@@ -12,6 +12,12 @@
 //! step alone checks the walk's states as an inductive invariant: entry,
 //! every row, every join and every loop head's entry and back edge.
 //!
+//! An order predicate's fact is a local predicate on sequences, one per
+//! word and order, so the kernel knows nothing of it but the laws the step
+//! uses ([`Premise`]): each the statement over sequences of a function of
+//! [`Laws`], which `vcgen` proves from its body. A step's goal is then
+//! proved for every predicate those laws hold of.
+//!
 //! A value is a `V`; `arr`, `opt` and `bool` read one as a sequence, an
 //! `Option` and a `Bool`; each order key reads a field through a getter.
 //! The givens and [`writes`] are the model the certificates trust: what a
@@ -27,6 +33,7 @@ use vyrn_frontend::types::Decls;
 use vyrn_logic::{image, Env, Expr, ExprId, LevelId, Session};
 
 use crate::fact_flow::{Atom, Held, State, Term};
+use crate::laws::Laws;
 
 static SEQ: &[u8] = include_bytes!("../../vyrn-logic/logic/seq.image");
 
@@ -52,8 +59,19 @@ pub(crate) enum Given {
         a: Name,
         b: Name,
     },
-    /// `n` (post) holds the fact: a callee's result clause states it.
+    /// `n` (post) holds the fact: a callee's result clause states it, which
+    /// the callee's own judgment proves.
     Fact { n: Name, held: Held },
+    /// A pop of `xs` that binds `t`, where `xs` held `held` (pre): the law
+    /// of adjacent elements of `held`'s word relates the element `t` takes
+    /// and the new last, strictly where `strict`
+    /// ([`crate::laws::Laws::adjacent`]).
+    Law {
+        xs: Name,
+        t: Name,
+        held: Held,
+        strict: bool,
+    },
     /// The Bool `c` answered `b`: a branch on it.
     Branch { c: Name, b: bool },
     /// The `Option` `t` is `Some` of `bind` (post), or `None`.
@@ -136,11 +154,6 @@ enum Tm {
 /// A proposition of the fact language over an obligation's variables.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum P {
-    Sorted {
-        strict: bool,
-        ord: usize,
-        xs: u32,
-    },
     Nil(u32),
     Small(u32),
     /// `arr xs` is nonempty.
@@ -165,8 +178,8 @@ enum P {
         xs: u32,
         v: u32,
     },
-    /// The result clause of an extension (`Vyrn.Seq.Extends`), in
-    /// std/option's `prefix` and the element read.
+    /// The result clause of an extension (`Vyrn.Seq.Extends`), in the
+    /// prefix the element comparison states and the element read.
     Extends {
         t: u32,
         xs: u32,
@@ -198,7 +211,34 @@ enum P {
         t: u32,
         y: u32,
     },
+    /// `arr x` holds the order predicate `w` at the order `ord`.
+    Word {
+        w: usize,
+        ord: usize,
+        x: u32,
+    },
     False,
+}
+
+/// A law of the program's, as the obligation assumes it: the statement of
+/// a proved function of [`Laws`] at one instance, over sequences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Premise {
+    /// `small (arr x) -> p (arr x)`.
+    Small { w: usize, ord: usize },
+    /// `Pop (arr a) (arr b) (opt t) -> p (arr a) -> p (arr b)`.
+    Prefix { w: usize, ord: usize },
+    /// `p (arr a) -> arr a != [] -> last (arr a) <= y -> p (snoc (arr a) y)`,
+    /// `<` where `strict`.
+    Extend { w: usize, ord: usize, strict: bool },
+    /// `Pop (arr a) (arr b) (opt t) -> p (arr a) -> forall y, opt t = some y
+    /// -> arr b != [] -> last (arr b) <= y`, `<` where `strict`.
+    Adjacent { w: usize, ord: usize, strict: bool },
+    /// `p (arr x) -> q (arr x)`.
+    Implies {
+        from: (usize, usize),
+        to: (usize, usize),
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -237,17 +277,18 @@ impl Certifier {
         &mut self,
         steps: &[Step],
         orders: &[Order],
+        laws: &Laws,
         decls: &dyn Decls,
     ) -> Vec<(usize, String)> {
         let _pp = vyrn_frontend::prof::phase("factcert");
-        let (all, shapes) = shapes(orders, decls);
+        let (_, shapes) = shapes(orders, decls);
         let mut failed = Vec::new();
         // The steps share their terms; the store drops them all at the end.
         let mark = self.env.store.mark();
         // One session checks every term: its caches serve the next goal.
         let mut session = self.env.session();
         for s in steps.iter().filter(|s| !settled(s)) {
-            let mut ob = Ob::new(&mut session, &mut self.cache, &all, &shapes);
+            let mut ob = Ob::new(&mut session, &mut self.cache, &shapes, laws, orders);
             if let Err(why) = ob.step(s) {
                 let line = match s {
                     Step::Row { line, .. } | Step::Join { line, .. } | Step::Need { line, .. } => {
@@ -280,7 +321,19 @@ pub(crate) fn settled(s: &Step) -> bool {
                     .iter()
                     .any(|g| matches!(g, Given::Copy { to, .. } if *to == n))
             };
-            pre.dead || (!post.dead && within(post, pre, &|n| writes.contains(&n) || copied(n)))
+            // A fact a callee's clause gives is its own hypothesis.
+            let mut post = post.clone();
+            for g in given {
+                if let Given::Fact { n, held } = g {
+                    if let Some(hs) = post.held.get_mut(n) {
+                        hs.remove(held);
+                        if hs.is_empty() {
+                            post.held.remove(n);
+                        }
+                    }
+                }
+            }
+            pre.dead || (!post.dead && within(&post, pre, &|n| writes.contains(&n) || copied(n)))
         }
         Step::Join { ins, out, .. } => {
             out.dead || ins.iter().all(|i| i.dead || within(out, i, &|_| false))
@@ -339,7 +392,7 @@ fn shapes(orders: &[Order], decls: &dyn Decls) -> (Vec<Order>, Vec<Shape>) {
         let keys = key_kinds(&c, decls).map(|kinds| {
             (c.keys().iter().zip(kinds))
                 .map(|(k, kind)| {
-                    let key = (c.elem().to_string(), k.field.clone());
+                    let key = (c.elem().to_string(), k.field().map(str::to_string));
                     let g = match getters.iter().position(|x| *x == key) {
                         Some(g) => g,
                         None => {
@@ -377,7 +430,6 @@ fn key_kinds(o: &Order, decls: &dyn Decls) -> Option<Vec<KeyKind>> {
 struct Ob<'e, 's> {
     env: &'e mut Session<'s>,
     cache: &'e mut Cache,
-    orders: &'e [Order],
     shapes: &'e [Shape],
     lctx: Vec<ExprId>,
     /// `V`, `d`, `arr`, `opt`, `bool`.
@@ -396,6 +448,15 @@ struct Ob<'e, 's> {
     hyps: Vec<(P, ExprId)>,
     /// Each element known equal to another, with the proof of `a = b`.
     depth: u32,
+    laws: &'e Laws,
+    /// The walk's orders, then each order a chain of implications passes
+    /// through.
+    ords: Vec<Order>,
+    /// The local each word at each order stands for, a predicate on
+    /// sequences: the obligation holds of every predicate its laws hold of.
+    words: HashMap<(usize, usize), ExprId>,
+    /// The local each law the obligation assumes is.
+    premises: HashMap<Premise, ExprId>,
 }
 
 type Res<T> = Result<T, String>;
@@ -404,14 +465,14 @@ impl<'e, 's> Ob<'e, 's> {
     fn new(
         env: &'e mut Session<'s>,
         cache: &'e mut Cache,
-        orders: &'e [Order],
         shapes: &'e [Shape],
+        laws: &'e Laws,
+        orders: &[Order],
     ) -> Ob<'e, 's> {
         let z = env.store().bvar(0);
         let mut ob = Ob {
             env,
             cache,
-            orders,
             shapes,
             lctx: Vec::new(),
             v: z,
@@ -425,6 +486,10 @@ impl<'e, 's> Ob<'e, 's> {
             built: vec![None; shapes.len()],
             hyps: Vec::new(),
             depth: 0,
+            laws,
+            ords: orders.to_vec(),
+            words: HashMap::new(),
+            premises: HashMap::new(),
         };
         let z = ob.env.store().zero();
         let one = ob.env.store().succ(z);
@@ -714,16 +779,6 @@ impl<'e, 's> Ob<'e, 's> {
     /// The type of `p`.
     fn prop(&mut self, p: &P) -> Res<ExprId> {
         Ok(match *p {
-            P::Sorted { strict, ord, xs } => {
-                let (r, _) = self.order(ord)?;
-                let a = self.arr_of(xs);
-                let name = if strict {
-                    "Vyrn.Seq.Strict"
-                } else {
-                    "Vyrn.Seq.Sorted"
-                };
-                self.seq(name, &[self.v, r, self.d, a])
-            }
             P::Nil(x) => self.is_nil(x),
             P::Full(x) => {
                 let a = self.arr_of(x);
@@ -787,6 +842,11 @@ impl<'e, 's> Ob<'e, 's> {
                 let y = self.vars[y as usize];
                 let s = self.some(y);
                 self.eq(ty, o, s)
+            }
+            P::Word { w, ord, x } => {
+                let p = self.word_pred(w, ord);
+                let a = self.arr_of(x);
+                self.app(p, &[a])
             }
             P::False => self.k("False", 0),
         })
@@ -886,6 +946,24 @@ impl<'e, 's> Ob<'e, 's> {
                 for p in pre_props.iter().map(|(p, _)| p.clone()).chain(gs) {
                     self.hyp(p)?;
                 }
+                // A law of adjacent elements gives its atom where the kernel
+                // checks the array held the law's word before the pop.
+                for g in given {
+                    let Given::Law {
+                        xs,
+                        t,
+                        held,
+                        strict,
+                    } = *g
+                    else {
+                        continue;
+                    };
+                    let a = self.name_var(&mut pre_v, xs);
+                    let (Some(&b), Some(&t)) = (post_v.get(&xs), post_v.get(&t)) else {
+                        continue;
+                    };
+                    self.adjacent(a, b, t, held, strict);
+                }
                 let mut at = |n: Name, ob: &mut Self| match post_v.get(&n) {
                     Some(x) => *x,
                     None => ob.name_var(&mut pre_v, n),
@@ -908,6 +986,7 @@ impl<'e, 's> Ob<'e, 's> {
                     let mark = (self.lctx.len(), self.binders.len(), self.hyps.len());
                     let (getters, vars) = (self.getters.clone(), self.vars.len());
                     let built = self.built.clone();
+                    let (words, premises) = (self.words.clone(), self.premises.clone());
                     let mut vs = HashMap::new();
                     let ps = self.props(i, &mut vs)?;
                     for (p, _) in ps {
@@ -922,6 +1001,8 @@ impl<'e, 's> Ob<'e, 's> {
                     self.vars.truncate(vars);
                     self.getters = getters;
                     self.built = built;
+                    self.words = words;
+                    self.premises = premises;
                 }
                 Ok(())
             }
@@ -934,11 +1015,11 @@ impl<'e, 's> Ob<'e, 's> {
                 for (p, _) in ps {
                     self.hyp(p)?;
                 }
-                let xs = self.name_var(&mut vs, *n);
-                self.goals(vec![P::Sorted {
-                    strict: want.strict,
+                let x = self.name_var(&mut vs, *n);
+                self.goals(vec![P::Word {
+                    w: want.word,
                     ord: want.order,
-                    xs,
+                    x,
                 }])
             }
         }
@@ -979,11 +1060,11 @@ impl<'e, 's> Ob<'e, 's> {
         };
         for (n, hs) in &st.held {
             for h in hs {
-                let xs = at(*n, self);
-                out.push(P::Sorted {
-                    strict: h.strict,
+                let x = at(*n, self);
+                out.push(P::Word {
+                    w: h.word,
                     ord: h.order,
-                    xs,
+                    x,
                 });
             }
         }
@@ -1064,11 +1145,13 @@ impl<'e, 's> Ob<'e, 's> {
                     b,
                 }]
             }
-            Given::Fact { n, held } => vec![P::Sorted {
-                strict: held.strict,
+            Given::Fact { n, held } => vec![P::Word {
+                w: held.word,
                 ord: held.order,
-                xs: qv(n, self, pre),
+                x: qv(n, self, pre),
             }],
+            // Proved from the state before the pop ([`Ob::adjacent`]).
+            Given::Law { .. } => Vec::new(),
             Given::Branch { c, b } => vec![P::BoolIs { c: pv(c, self), b }],
             Given::Arm { t, bind } => {
                 let t = pv(t, self);
@@ -1147,7 +1230,6 @@ impl<'e, 's> Ob<'e, 's> {
 
     fn prove_by_rule(&mut self, g: &P) -> Option<ExprId> {
         match *g {
-            P::Sorted { strict, ord, xs } => self.sorted(strict, ord, xs),
             P::Nil(x) => self.nil_of(x),
             P::Full(x) => {
                 let mut ctx = Ctx {
@@ -1170,6 +1252,7 @@ impl<'e, 's> Ob<'e, 's> {
                 let (aa, bb, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
                 Some(self.seq("Vyrn.Seq.pop_of_nil", &[self.v, aa, bb, o, hp, hn]))
             }
+            P::Word { w, ord, x } => self.word(w, ord, x),
             P::False => self.absurd(),
             _ => None,
         }
@@ -1288,151 +1371,6 @@ impl<'e, 's> Ob<'e, 's> {
         q: ExprId,
     ) -> ExprId {
         self.seq("Vyrn.Seq.back", &[ty, p, a, b, h, q])
-    }
-
-    fn sorted(&mut self, strict: bool, ord: usize, x: u32) -> Option<ExprId> {
-        let (r, w) = self.order(ord).ok()?;
-        let a = self.arr_of(x);
-        let (small, prefix_pop, snoc) = match strict {
-            true => (
-                "Vyrn.Seq.strict_small",
-                "Vyrn.Seq.pop_strict",
-                "Vyrn.Seq.strict_snoc",
-            ),
-            false => (
-                "Vyrn.Seq.sorted_small",
-                "Vyrn.Seq.pop_sorted",
-                "Vyrn.Seq.sorted_snoc",
-            ),
-        };
-        // Another fact of the same array: strict gives sorted, and an order
-        // gives the orders it refines or that refine it.
-        let held: Vec<(bool, usize, ExprId)> = (self.hyps.iter())
-            .filter_map(|(p, h)| match *p {
-                P::Sorted {
-                    strict: s,
-                    ord: o,
-                    xs,
-                } if xs == x => Some((s, o, *h)),
-                _ => None,
-            })
-            .collect();
-        for (s, o, h) in held {
-            if let Some(pf) = self.from_held(strict, ord, s, o, h, x) {
-                return Some(pf);
-            }
-        }
-        if let Some(hs) = self.small_of(x) {
-            return Some(self.seq(small, &[self.v, r, self.d, a, hs]));
-        }
-        if let Some((xs, v, he)) = self.snoc_of(x) {
-            let hb = self.prove(&P::Sorted { strict, ord, xs })?;
-            let rel = Rel {
-                lo: Tm::Last(xs),
-                hi: Tm::Val(v),
-                strict,
-                ord,
-            };
-            let hv = self.rel_any(rel)?;
-            let (b, y) = (self.arr_of(xs), self.vars[v as usize]);
-            let s = self.seq("Vyrn.Seq.snoc", &[self.v, b, y]);
-            let q = self.seq(snoc, &[self.v, r, self.d, b, y, hb, hv]);
-            let name = if strict {
-                "Vyrn.Seq.Strict"
-            } else {
-                "Vyrn.Seq.Sorted"
-            };
-            let p = self.pred(|ob, l| ob.seq(name, &[ob.v, r, ob.d, l]));
-            let l = self.list_ty();
-            return Some(self.back(l, p, a, s, he, q));
-        }
-        if let Some((a2, t, hp)) = self.pop_left(x) {
-            let h = self.prove(&P::Sorted {
-                strict,
-                ord,
-                xs: a2,
-            })?;
-            let (aa, o) = (self.arr_of(a2), self.opt_of(t));
-            return Some(self.seq(prefix_pop, &[self.v, r, self.d, aa, a, o, hp, h]));
-        }
-        let _ = w;
-        None
-    }
-
-    /// The fact `want` of `x` from a held fact `(s, o)` of it, proved `h`.
-    fn from_held(
-        &mut self,
-        strict: bool,
-        ord: usize,
-        s: bool,
-        o: usize,
-        h: ExprId,
-        x: u32,
-    ) -> Option<ExprId> {
-        let a = self.arr_of(x);
-        let orders = self.orders;
-        let (want, have) = (&orders[ord], &orders[o]);
-        // A strict fact is the sorted one of its own order.
-        let (h, o, s) = match (strict, s, o == ord) {
-            (_, _, true) if s == strict => return Some(h),
-            (false, true, _) => {
-                let (r, w) = self.order(o).ok()?;
-                (
-                    self.seq("Vyrn.Seq.strict_sorted", &[self.v, r, w, self.d, a, h]),
-                    o,
-                    false,
-                )
-            }
-            _ => (h, o, s),
-        };
-        if o == ord && s == strict {
-            return Some(h);
-        }
-        let shapes = self.shapes;
-        let (sw, sh) = (&shapes[ord], &shapes[o]);
-        if sw.flipped != sh.flipped {
-            return None;
-        }
-        let fh = sh.flipped;
-        let rel_ty = self.rel_ty();
-        // Split the finer order's canonical keys at the coarser one's.
-        let (fine, coarse) = match s {
-            false if have.refines(want) => (sh, sw),
-            true if want.refines(have) => (sw, sh),
-            _ => return None,
-        };
-        let n = orders[coarse.canon].keys().len();
-        let (ks, ks2) = self.key_lists(fine, n, rel_ty)?;
-        let name = match (s, fh) {
-            (false, false) => "Vyrn.Seq.sorted_coarse",
-            (false, true) => "Vyrn.Seq.sorted_coarse_flip",
-            (true, false) => "Vyrn.Seq.strict_fine",
-            (true, true) => "Vyrn.Seq.strict_fine_flip",
-        };
-        let pf = self.seq(name, &[self.v, ks, ks2, self.d, a, h]);
-        if strict == s {
-            return Some(pf);
-        }
-        None
-    }
-
-    /// The canonical key relations of `o`, split after `n` keys, as two
-    /// lists.
-    fn key_lists(&mut self, sh: &Shape, n: usize, rel_ty: ExprId) -> Option<(ExprId, ExprId)> {
-        let keys = sh.keys.as_ref()?;
-        let rs: Vec<ExprId> = keys.iter().map(|k| self.key_rel(*k).0).collect();
-        let mk = |ob: &mut Self, xs: &[ExprId]| {
-            let lnil = ob.k("List.nil", 1);
-            let mut l = ob.app(lnil, &[rel_ty]);
-            for r in xs.iter().rev() {
-                let cons = ob.k("List.cons", 1);
-                l = ob.app(cons, &[rel_ty, *r, l]);
-            }
-            l
-        };
-        let a = mk(self, &rs[..n]);
-        let b = mk(self, &rs[n..]);
-        Some((a, b))
     }
 
     /// `False`, from the hypotheses: an arm of `Some` on an `Option` known
@@ -1554,11 +1492,6 @@ impl<'e, 's> Ob<'e, 's> {
             known: known.to_vec(),
         };
         self.chain(r, &mut ctx)
-    }
-
-    /// `r` where its guards may not hold: proves it guarded.
-    fn rel_any(&mut self, r: Rel) -> Option<ExprId> {
-        self.prove(&P::Rel(r))
     }
 }
 
@@ -1687,53 +1620,6 @@ impl<'e, 's> Ob<'e, 's> {
                                 pf,
                             });
                         }
-                    }
-                }
-                P::Pop { a, b, t } => {
-                    // Each fact of `a` puts the new last not after `y`.
-                    let facts: Vec<(bool, usize, ExprId)> = (hyps.iter())
-                        .filter_map(|(q, hq)| match *q {
-                            P::Sorted { strict, ord: o, xs } if xs == a => Some((strict, o, *hq)),
-                            _ => None,
-                        })
-                        .collect();
-                    for (strict, o, hf) in facts {
-                        let r = self.canon(Rel {
-                            lo: Tm::Last(b),
-                            hi: Tm::Taken(t),
-                            strict,
-                            ord: o,
-                        });
-                        if r.ord != ord {
-                            continue;
-                        }
-                        let Ok((rel, _)) = self.order(o) else {
-                            continue;
-                        };
-                        let (aa, bb, oo) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
-                        let name = if strict {
-                            "Vyrn.Seq.pop_strict_lt"
-                        } else {
-                            "Vyrn.Seq.pop_sorted_le"
-                        };
-                        let g = self.seq(name, &[self.v, rel, self.d, aa, bb, oo, *h, hf]);
-                        let Some((y, hy)) = self.taken(t, ctx) else {
-                            continue;
-                        };
-                        let Some((last, Some(hne))) = self.term(Tm::Last(b), ctx) else {
-                            continue;
-                        };
-                        let pf = self.app(g, &[y, hy, hne]);
-                        let (from, to) = match r.lo {
-                            Tm::Last(_) => (last, y),
-                            _ => (y, last),
-                        };
-                        out.push(Edge {
-                            from,
-                            to,
-                            strict,
-                            pf,
-                        });
                     }
                 }
                 _ => {}
@@ -1997,7 +1883,8 @@ impl Certifier {
         let params = f.params.len();
         let mark = self.env.store.mark();
         let mut session = self.env.session();
-        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &[]);
+        let laws = Laws::default();
+        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &laws, &[]);
         let z = ob.env.store().zero();
         let one = ob.env.store().succ(z);
         let ty = ob.env.store().sort(one);
@@ -2044,7 +1931,7 @@ impl Certifier {
                     .find(|(a, _)| *a == member)
                     .map(|(_, d)| *d)
             }
-            Head::Compare(_) => None,
+            Head::Compare(_) | Head::Is { .. } => None,
         };
         let mut parts = Vec::new();
         let bool_ty = ob.bool_ty();
@@ -2160,6 +2047,292 @@ mod tests {
     }
 }
 
+/// The laws: each word at each order a predicate the obligation holds for
+/// every choice of, and each law it reads a premise of that predicate.
+impl<'e, 's> Ob<'e, 's> {
+    /// The first of the orders equal to order `ord`, so equal orders share
+    /// one predicate.
+    fn ord_key(&self, ord: usize) -> usize {
+        let o = &self.ords[ord];
+        self.ords.iter().position(|x| x == o).unwrap_or(ord)
+    }
+
+    /// The index of `o` among the orders, added where it is new.
+    fn ord_of(&mut self, o: &Order) -> usize {
+        match self.ords.iter().position(|x| x == o) {
+            Some(i) => i,
+            None => {
+                self.ords.push(o.clone());
+                self.ords.len() - 1
+            }
+        }
+    }
+
+    /// The local `List V -> Prop` the word `w` at order `ord` stands for.
+    fn word_pred(&mut self, w: usize, ord: usize) -> ExprId {
+        let key = (w, self.ord_key(ord));
+        if let Some(&p) = self.words.get(&key) {
+            return p;
+        }
+        let l = self.list_ty();
+        let z = self.env.store().zero();
+        let prop = self.env.store().sort(z);
+        let ty = self.arrow(l, prop);
+        let p = self.local(ty);
+        self.words.insert(key, p);
+        p
+    }
+
+    /// `p (arr x)` for the word `w` at `ord`, over the local `x`.
+    fn pred_at(&mut self, w: usize, ord: usize, x: ExprId) -> ExprId {
+        let p = self.word_pred(w, ord);
+        let a = self.app(self.arr, &[x]);
+        self.app(p, &[a])
+    }
+
+    /// The local that assumes the law `k`, built once per obligation.
+    fn premise(&mut self, k: Premise) -> Res<ExprId> {
+        if let Some(&h) = self.premises.get(&k) {
+            return Ok(h);
+        }
+        let ty = self.premise_ty(k);
+        let h = self.local(ty?);
+        self.premises.insert(k, h);
+        Ok(h)
+    }
+
+    /// The statement of the law `k`, closed over its variables.
+    fn premise_ty(&mut self, k: Premise) -> Res<ExprId> {
+        let fresh = |ob: &mut Self, n: usize| -> Vec<u32> { (0..n).map(|_| ob.var()).collect() };
+        let pop = |ob: &mut Self, a: u32, b: u32, t: u32| {
+            let (x, y, o) = (ob.arr_of(a), ob.arr_of(b), ob.opt_of(t));
+            ob.seq("Vyrn.Seq.Pop", &[ob.v, x, y, o])
+        };
+        let (vs, body) = match k {
+            Premise::Small { w, ord } => {
+                let vs = fresh(self, 1);
+                let a = self.arr_of(vs[0]);
+                let small = self.seq("Vyrn.Seq.small", &[self.v, a]);
+                let p = self.pred_at(w, ord, self.vars[vs[0] as usize]);
+                (vs, Ok(self.arrow(small, p)))
+            }
+            Premise::Prefix { w, ord } => {
+                let vs = fresh(self, 3);
+                let h = pop(self, vs[0], vs[1], vs[2]);
+                let pa = self.pred_at(w, ord, self.vars[vs[0] as usize]);
+                let pb = self.pred_at(w, ord, self.vars[vs[1] as usize]);
+                let inner = self.arrow(pa, pb);
+                (vs, Ok(self.arrow(h, inner)))
+            }
+            Premise::Extend { w, ord, strict } => {
+                let vs = fresh(self, 2);
+                let (a, y) = (vs[0], vs[1]);
+                let pa = self.pred_at(w, ord, self.vars[a as usize]);
+                let arr = self.arr_of(a);
+                let ne = self.ne_nil(arr);
+                let r = Rel {
+                    lo: Tm::Last(a),
+                    hi: Tm::Val(y),
+                    strict,
+                    ord,
+                };
+                let rel = self.rel_body(r, &HashMap::new());
+                let snoc = self.seq("Vyrn.Seq.snoc", &[self.v, arr, self.vars[y as usize]]);
+                let p = self.word_pred(w, ord);
+                let ps = self.app(p, &[snoc]);
+                let body = rel.map(|rel| {
+                    let r = self.arrow(rel, ps);
+                    let n = self.arrow(ne, r);
+                    self.arrow(pa, n)
+                });
+                (vs, body)
+            }
+            Premise::Adjacent { w, ord, strict } => {
+                let vs = fresh(self, 3);
+                let (a, b, t) = (vs[0], vs[1], vs[2]);
+                let h = pop(self, a, b, t);
+                let pa = self.pred_at(w, ord, self.vars[a as usize]);
+                let r = Rel {
+                    lo: Tm::Last(b),
+                    hi: Tm::Taken(t),
+                    strict,
+                    ord,
+                };
+                let body = self.guarded(r).map(|g| {
+                    let inner = self.arrow(pa, g);
+                    self.arrow(h, inner)
+                });
+                (vs, body)
+            }
+            Premise::Implies { from, to } => {
+                let vs = fresh(self, 1);
+                let x = self.vars[vs[0] as usize];
+                let p = self.pred_at(from.0, from.1, x);
+                let q = self.pred_at(to.0, to.1, x);
+                (vs, Ok(self.arrow(p, q)))
+            }
+        };
+        let locals: Vec<ExprId> = vs.iter().map(|v| self.vars[*v as usize]).collect();
+        self.unbind(&locals);
+        let body = body?;
+        Ok(self.bind(true, &locals, body))
+    }
+
+    /// `arr x` holds the word `w` at order `ord`: a hypothesis states it, a
+    /// law of short arrays, of pushes or of pops gives it, or a chain of
+    /// implications passes it from a word a hypothesis states.
+    fn word(&mut self, w: usize, ord: usize, x: u32) -> Option<ExprId> {
+        let laws = self.laws;
+        let o = self.ords[ord].clone();
+        let xv = self.vars[x as usize];
+        if laws.small(w, &o) {
+            if let Some(hs) = self.small_of(x) {
+                let h = self.premise(Premise::Small { w, ord }).ok()?;
+                return Some(self.app(h, &[xv, hs]));
+            }
+        }
+        if laws.prefix(w, &o) {
+            if let Some((a, t, hp)) = self.pop_left(x) {
+                if let Some(hw) = self.prove(&P::Word { w, ord, x: a }) {
+                    let h = self.premise(Premise::Prefix { w, ord }).ok()?;
+                    let (av, tv) = (self.vars[a as usize], self.vars[t as usize]);
+                    return Some(self.app(h, &[av, xv, tv, hp, hw]));
+                }
+            }
+        }
+        if ord < self.shapes.len() {
+            for strict in laws.extend(w, &o) {
+                if let Some(pf) = self.extended(w, ord, x, strict) {
+                    return Some(pf);
+                }
+            }
+        }
+        // A chain from a word a hypothesis states of the same array.
+        let stated: Vec<(usize, usize, ExprId)> = (self.hyps.iter())
+            .filter_map(|(p, h)| match *p {
+                P::Word {
+                    w: w2,
+                    ord: o2,
+                    x: x2,
+                } if x2 == x => Some((w2, o2, *h)),
+                _ => None,
+            })
+            .collect();
+        for (w2, o2, h2) in stated {
+            let from = self.ords[o2].clone();
+            let Some(path) = laws.path(w2, &from, w, &o, crate::fact_flow::DEPTH) else {
+                continue;
+            };
+            let mut pf = h2;
+            let mut at = (w2, self.ord_key(o2));
+            for (wn, on) in path.into_iter().skip(1) {
+                let to = (wn, self.ord_of(&on));
+                let to = (to.0, self.ord_key(to.1));
+                let h = self.premise(Premise::Implies { from: at, to }).ok()?;
+                pf = self.app(h, &[xv, pf]);
+                at = to;
+            }
+            return Some(pf);
+        }
+        None
+    }
+
+    /// `arr x` holds `w` at `ord` as a push onto an array that held it, of a
+    /// value the order puts after its last.
+    /// Where nothing shows `arr xs` nonempty, the two cases of it: an empty
+    /// one makes the push short, which a law of short arrays reads.
+    fn extended(&mut self, w: usize, ord: usize, x: u32, strict: bool) -> Option<ExprId> {
+        let (xs, v, he) = self.snoc_of(x)?;
+        if let Some(hf) = self.prove(&P::Full(xs)) {
+            return self.extended_full(w, ord, x, strict, (xs, v, he), hf);
+        }
+        if self.find(&P::Nil(xs)).is_some() {
+            return None;
+        }
+        let goal = self.prop(&P::Word { w, ord, x }).ok()?;
+        let a = self.arr_of(xs);
+        let nil = self.is_nil(xs);
+        let hn = self.local(nil);
+        self.hyps.push((P::Nil(xs), hn));
+        let empty = self.prove(&P::Word { w, ord, x });
+        self.hyps.pop();
+        self.unbind(&[hn]);
+        let empty = self.bind(false, &[hn], empty?);
+        let ne = self.ne_nil(a);
+        let hf = self.local(ne);
+        self.hyps.push((P::Full(xs), hf));
+        let full = self.extended_full(w, ord, x, strict, (xs, v, he), hf);
+        self.hyps.pop();
+        self.unbind(&[hf]);
+        let full = self.bind(false, &[hf], full?);
+        Some(self.seq("Vyrn.Seq.nil_cases", &[self.v, goal, a, empty, full]))
+    }
+
+    /// [`Ob::extended`] where `hf` proves `arr xs` nonempty.
+    fn extended_full(
+        &mut self,
+        w: usize,
+        ord: usize,
+        x: u32,
+        strict: bool,
+        (xs, v, he): (u32, u32, ExprId),
+        hf: ExprId,
+    ) -> Option<ExprId> {
+        let hw = self.prove(&P::Word { w, ord, x: xs })?;
+        let r = Rel {
+            lo: Tm::Last(xs),
+            hi: Tm::Val(v),
+            strict,
+            ord,
+        };
+        let hr = self.prove(&P::Rel(r))?;
+        let hr = self.app(hr, &[hf]);
+        let h = self.premise(Premise::Extend { w, ord, strict }).ok()?;
+        let (xsv, vv) = (self.vars[xs as usize], self.vars[v as usize]);
+        let q = self.app(h, &[xsv, vv, hw, hf, hr]);
+        let p = self.word_pred(w, ord);
+        let (l, a, b) = (self.list_ty(), self.arr_of(x), self.arr_of(xs));
+        let s = self.seq("Vyrn.Seq.snoc", &[self.v, b, vv]);
+        Some(self.back(l, p, a, s, he, q))
+    }
+
+    /// Assumes the atom a law of adjacent elements gives of a pop of `arr a`
+    /// into `arr b` binding `opt t`, where the kernel finds `a` held the law's
+    /// word; nothing where it does not, so a fact read from the atom fails.
+    fn adjacent(&mut self, a: u32, b: u32, t: u32, held: Held, strict: bool) {
+        let Some(hp) = (self.hyps.iter()).find_map(|(p, h)| match *p {
+            P::Pop {
+                a: a2,
+                b: b2,
+                t: t2,
+            } if (a2, b2, t2) == (a, b, t) => Some(*h),
+            _ => None,
+        }) else {
+            return;
+        };
+        let (w, ord) = (held.word, held.order);
+        let Some(hw) = self.prove(&P::Word { w, ord, x: a }) else {
+            return;
+        };
+        let Ok(h) = self.premise(Premise::Adjacent { w, ord, strict }) else {
+            return;
+        };
+        let (av, bv, tv) = (
+            self.vars[a as usize],
+            self.vars[b as usize],
+            self.vars[t as usize],
+        );
+        let pf = self.app(h, &[av, bv, tv, hp, hw]);
+        let r = Rel {
+            lo: Tm::Last(b),
+            hi: Tm::Taken(t),
+            strict,
+            ord,
+        };
+        self.hyps.push((P::Rel(r), pf));
+    }
+}
+
 /// A rule the fact judgment keeps an opaque atom by across a call that
 /// writes the atom's argument (`fact_flow`'s `framed` and `same_kept`), each
 /// the statement of a theorem of `Vyrn.Seq`. A rule states nothing of a
@@ -2197,7 +2370,8 @@ impl Certifier {
     fn rule(&mut self, r: KeyRule) -> Result<(), String> {
         let mark = self.env.store.mark();
         let mut session = self.env.session();
-        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &[]);
+        let laws = Laws::default();
+        let mut ob = Ob::new(&mut session, &mut self.cache, &[], &laws, &[]);
         let z = ob.env.store().zero();
         let one = ob.env.store().succ(z);
         let ty = ob.env.store().sort(one);

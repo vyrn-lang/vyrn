@@ -1,0 +1,1 @@
+an_order_combinator_without_a_refinement_law_gives_no_fact.vyrn:28:0: `oldest` needs `ascending<Asc<Person, age>>` of `xs`, and it holds `ascending<Asc<Person, age, name>>`

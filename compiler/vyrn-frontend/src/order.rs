@@ -1,7 +1,8 @@
 //! The orders of `std/order`: `Asc`, `Desc`, `Then`, `Elem`, the `Order`
-//! bound, `before` and the fact words `sorted` and `strict`, which the compiler reads by their `std/order`
+//! bound and `before`, which the compiler reads by their `std/order`
 //! declarations, never by spelling, so a program that does not import them
-//! may declare its own.
+//! may declare its own. An order predicate, such as `std/order`'s `sorted`,
+//! is known by its signature alone ([`Names::pred`]).
 //!
 //! The loader records the linked names of those declarations ([`Names`]).
 //! [`name`] then rewrites every written order into [`Type::Order`], its
@@ -35,27 +36,6 @@ pub enum Known {
     Order,
     /// `before<O>(a, b)`: `a` strictly before `b` under `O`.
     Before,
-    /// `sorted<O>(xs)` and `strict<O>(xs)`, the facts the prover tracks
-    /// ([`crate::core::check::Word`]): `Vyrn.Seq.Sorted` and `Strict` in
-    /// std/logic. The walk (`vyrn_lower::fact_flow`) applies three theorems,
-    /// none about a call, and the kernel checks each step: a prefix of a
-    /// sorted array is sorted (`sorted_prefix`); a sorted array followed by
-    /// one element not before its last is sorted (`sorted_snoc`); each
-    /// element of a sorted array is not after the next (`pop_sorted_le`).
-    Sorted,
-    Strict,
-    /// `std/option`'s `isSome(o)` and `isNone(o)`: a result clause
-    /// `isSome(value) ==> q` states `q` on the arm that binds the variant.
-    IsSome,
-    IsNone,
-    /// `std/option`'s clause-only `payload(o)`, the value `Some` holds,
-    /// `prefix(xs, n)`, the first `n` elements of `xs`, `suffix(xs, n)`, `xs`
-    /// without them, and `update(xs, i, v)`, `xs` with element `i` replaced
-    /// by `v`.
-    Payload,
-    Prefix,
-    Suffix,
-    Update,
 }
 
 impl Known {
@@ -67,35 +47,19 @@ impl Known {
             "Elem" => Known::Elem,
             "Order" => Known::Order,
             "before" => Known::Before,
-            "sorted" => Known::Sorted,
-            "strict" => Known::Strict,
-            "isSome" => Known::IsSome,
-            "isNone" => Known::IsNone,
-            "payload" => Known::Payload,
-            "prefix" => Known::Prefix,
-            "suffix" => Known::Suffix,
-            "update" => Known::Update,
             _ => return None,
         })
     }
-
-    /// Whether only a term of a clause may call it: no body runs it.
-    pub fn clause_only(self) -> bool {
-        matches!(
-            self,
-            Known::Payload | Known::Prefix | Known::Suffix | Known::Update
-        )
-    }
 }
 
-/// The linked names of the compiler-known declarations of `std/order` and
-/// `std/option` in one program. Empty where the program links neither.
+/// The linked names of the compiler-known declarations of `std/order` in
+/// one program. Empty where the program links it not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Names(Vec<(String, Known)>);
+pub struct Names(Vec<(String, Known)>, Vec<String>);
 
 impl Names {
-    /// The declarations of `program` that `std/order` or `std/option` makes,
-    /// where `ours` answers whether a declaration's module is one of them.
+    /// The declarations of `program` that `std/order` makes, where `ours`
+    /// answers whether a declaration's module is it.
     pub fn of(program: &Program, ours: &dyn Fn(&Option<crate::ast::Name>) -> bool) -> Names {
         let known = |linked: &str| Known::of(program.spellings.written(linked));
         let types = (program.type_decls.iter())
@@ -107,30 +71,42 @@ impl Names {
         let fns = (program.functions.iter().chain(program.intrinsics()))
             .filter(|f| ours(&f.module))
             .map(|f| f.name.as_str());
-        Names(
-            types
-                .chain(protocols)
-                .chain(fns)
-                .filter_map(|n| Some((n.to_string(), known(n)?)))
-                .collect(),
-        )
+        let known: Vec<(String, Known)> = types
+            .chain(protocols)
+            .chain(fns)
+            .filter_map(|n| Some((n.to_string(), known(n)?)))
+            .collect();
+        let bound = known
+            .iter()
+            .find(|(_, k)| *k == Known::Order)
+            .map(|(n, _)| n);
+        // An order predicate, by its signature alone: one type parameter
+        // bound by `Order`, one array parameter, a `Bool` answer.
+        let pred = |f: &crate::ast::Function| match (&f.type_params[..], &f.params[..], &f.ret) {
+            ([tp], [p], Type::Bool) if p.ty.array_of().is_some() => {
+                (f.type_bounds.get(&tp.name)).is_some_and(|bs| bs.iter().any(|b| Some(b) == bound))
+            }
+            _ => false,
+        };
+        let preds = (program.functions.iter())
+            .filter(|f| pred(f))
+            .map(|f| f.name.to_string())
+            .collect();
+        Names(known, preds)
     }
 
-    /// The names an unlinked parse reads `std/option`'s declarations by, each
-    /// as the module spells it: the table of the builtins' methods is written so.
-    #[cfg(test)]
-    pub(crate) fn of_option() -> Names {
-        let spelled = ["isSome", "isNone", "payload", "prefix", "suffix", "update"];
-        Names(
-            spelled
-                .iter()
-                .filter_map(|n| Some((n.to_string(), Known::of(n)?)))
-                .collect(),
-        )
+    /// Whether the function linked as `name` is an order predicate: a fact
+    /// clause `name<O>(value)` states it of a sequence.
+    pub fn pred(&self, name: &str) -> bool {
+        self.1.iter().any(|n| n == name)
     }
 
-    /// What the declaration linked as `name` is, if `std/order` or
-    /// `std/option` made it.
+    /// The order predicates' linked names ([`Names::pred`]).
+    pub fn preds(&self) -> &[String] {
+        &self.1
+    }
+
+    /// What the declaration linked as `name` is, if `std/order` made it.
     pub fn known(&self, name: &str) -> Option<Known> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, k)| *k)
     }
@@ -154,14 +130,38 @@ impl Names {
 pub struct Order {
     pub(crate) elem: Type,
     keys: Vec<Key>,
+    /// The type parameters the [`Leaf::Param`] keys index, each a
+    /// [`Type::Param`] bound by `Order` until an instance replaces it: a
+    /// walk of the order's types sees them.
+    pub(crate) params: Vec<Type>,
 }
 
-/// One key of an [`Order`]: a field of the element, or the element itself,
-/// and whether it runs descending.
+/// One key of an [`Order`]: what it compares, and whether it runs
+/// descending.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Key {
-    pub field: Option<String>,
+    pub leaf: Leaf,
     pub desc: bool,
+}
+
+/// What a key compares: the element itself, one of its fields, or the order
+/// the type parameter at that index of [`Order::params`] stands for, whose
+/// keys an instance splices in.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Leaf {
+    Value,
+    Field(String),
+    Param(usize),
+}
+
+impl Key {
+    /// The field the key reads, where it reads one.
+    pub fn field(&self) -> Option<&str> {
+        match &self.leaf {
+            Leaf::Field(f) => Some(f),
+            Leaf::Value | Leaf::Param(_) => None,
+        }
+    }
 }
 
 impl Order {
@@ -171,18 +171,23 @@ impl Order {
     pub fn asc(elem: Type, fields: &[String], decls: &dyn Decls) -> Result<Order, Rule> {
         let keys: Vec<Key> = match fields {
             [] => vec![Key {
-                field: None,
+                leaf: Leaf::Value,
                 desc: false,
             }],
             fs => fs
                 .iter()
                 .map(|f| Key {
-                    field: Some(f.clone()),
+                    leaf: Leaf::Field(f.clone()),
                     desc: false,
                 })
                 .collect(),
         };
-        let o = Order { elem, keys }.normal();
+        let o = Order {
+            elem,
+            keys,
+            params: Vec::new(),
+        }
+        .normal();
         for k in &o.keys {
             o.key_type(k, decls)?;
         }
@@ -195,15 +200,104 @@ impl Order {
         o
     }
 
-    /// `Then<a, b>`: `a`, then `b` among the values `a` ties. Both order one
-    /// type.
-    pub fn then(mut a: Order, b: Order) -> Result<Order, Rule> {
-        if a.elem != b.elem {
-            let (a, b) = (Type::Order(Box::new(a)), Type::Order(Box::new(b)));
-            return Err(rule!(OrderThen, a, b));
+    /// The order the type parameter `p`, bound by `Order`, stands for.
+    pub fn param(p: &str) -> Order {
+        Order {
+            elem: Type::Elem(Box::new(Type::Param(p.into()))),
+            keys: vec![Key {
+                leaf: Leaf::Param(0),
+                desc: false,
+            }],
+            params: vec![Type::Param(p.into())],
         }
-        a.keys.extend(b.keys);
+    }
+
+    /// `Then<a, b>`: `a`, then `b` among the values `a` ties. Both order one
+    /// type; where one's element is a type parameter's, each instance
+    /// answers for it ([`Order::instance`]).
+    pub fn then(mut a: Order, b: Order) -> Result<Order, Rule> {
+        a.elem = match (generic(&a.elem), generic(&b.elem)) {
+            (false, false) if a.elem != b.elem => {
+                let (a, b) = (Type::Order(Box::new(a)), Type::Order(Box::new(b)));
+                return Err(rule!(OrderThen, a, b));
+            }
+            (true, false) => b.elem.clone(),
+            _ => a.elem,
+        };
+        let at = a.params.len();
+        a.keys.extend(b.keys.into_iter().map(|k| match k.leaf {
+            Leaf::Param(i) => Key {
+                leaf: Leaf::Param(at + i),
+                desc: k.desc,
+            },
+            _ => k,
+        }));
+        a.params.extend(b.params);
         Ok(a.normal())
+    }
+
+    /// The type parameters the order's parameter keys stand for.
+    pub fn params(&self) -> &[Type] {
+        &self.params
+    }
+
+    /// Whether a key is a type parameter's order.
+    pub fn is_generic(&self) -> bool {
+        !self.params.is_empty()
+    }
+
+    /// The order an instance makes of `self`: each parameter key the keys of
+    /// the order `bound` gives it, reversed where the key runs descending.
+    /// `None` where a parameter's order compares another type than the
+    /// rest. Answers the parameter itself where the instance is a lone
+    /// parameter's ascending order.
+    pub fn instance(&self, bound: &dyn Fn(&Type) -> Type) -> Option<Type> {
+        let mut elems: Vec<Type> = Vec::new();
+        let mut keys = Vec::new();
+        let mut params = Vec::new();
+        for k in &self.keys {
+            let Leaf::Param(i) = k.leaf else {
+                keys.push(k.clone());
+                continue;
+            };
+            let o = match bound(&self.params[i]) {
+                Type::Order(o) => *o,
+                Type::Param(q) => Order::param(&q),
+                _ => return None,
+            };
+            elems.push(o.elem.clone());
+            let o = if k.desc { Order::desc(o) } else { o };
+            let at = params.len();
+            keys.extend(o.keys.into_iter().map(|k| match k.leaf {
+                Leaf::Param(j) => Key {
+                    leaf: Leaf::Param(at + j),
+                    desc: k.desc,
+                },
+                _ => k,
+            }));
+            params.extend(o.params);
+        }
+        let own = (self.keys.iter()).any(|k| !matches!(k.leaf, Leaf::Param(_)));
+        if own {
+            elems.push(self.elem.clone());
+        }
+        let mut fixed = elems.iter().filter(|e| !generic(e));
+        let elem = match fixed.next() {
+            Some(e) if fixed.all(|x| x == e) => e.clone(),
+            Some(_) => return None,
+            None => elems.first().cloned().unwrap_or_else(|| self.elem.clone()),
+        };
+        let o = Order { elem, keys, params }.normal();
+        Some(match (&o.keys[..], &o.params[..]) {
+            (
+                [Key {
+                    leaf: Leaf::Param(0),
+                    desc: false,
+                }],
+                [p],
+            ) => p.clone(),
+            _ => Type::Order(Box::new(o)),
+        })
     }
 
     /// The type the order compares.
@@ -219,9 +313,10 @@ impl Order {
     /// The type of key `k`'s value: the element's or its field's, resolved.
     pub fn key_type(&self, k: &Key, decls: &dyn Decls) -> Result<Type, Rule> {
         let order = Type::Order(Box::new(self.clone()));
-        let ty = match &k.field {
-            None => crate::types::resolve(&self.elem, decls),
-            Some(f) => {
+        let ty = match &k.leaf {
+            Leaf::Param(_) => return Err(rule!(OrderElem, order, elem = self.elem.clone())),
+            Leaf::Value => crate::types::resolve(&self.elem, decls),
+            Leaf::Field(f) => {
                 let fields = crate::types::record_fields(&self.elem, decls);
                 let found = fields
                     .as_deref()
@@ -233,24 +328,49 @@ impl Order {
                 crate::types::resolve(&x.ty, decls)
             }
         };
-        match (&ty, &k.field) {
+        match (&ty, k.field()) {
             (Type::Int | Type::IntN { .. } | Type::Bool, _) => Ok(ty),
             (t, _) if t.is_string() => Ok(ty),
             (_, None) => Err(rule!(OrderElem, order, elem = self.elem.clone())),
-            (_, Some(f)) => Err(rule!(OrderKey, order, field = f.as_str(), ty)),
+            (_, Some(f)) => Err(rule!(OrderKey, order, field = f, ty)),
         }
     }
 
     /// The order with each key after the first of its field dropped: a later
     /// key of a field an earlier key compares sees only ties.
-    fn normal(mut self) -> Order {
-        let mut seen: Vec<Option<String>> = Vec::new();
-        self.keys.retain(|k| {
-            let fresh = !seen.contains(&k.field);
-            seen.push(k.field.clone());
-            fresh
-        });
-        self
+    fn normal(self) -> Order {
+        #[derive(PartialEq)]
+        enum Seen<'a> {
+            Leaf(&'a Leaf),
+            Param(&'a Type),
+        }
+        let mut seen: Vec<Seen> = Vec::new();
+        let (mut keys, mut params) = (Vec::new(), Vec::new());
+        for k in &self.keys {
+            let s = match &k.leaf {
+                Leaf::Param(i) => Seen::Param(&self.params[*i]),
+                l => Seen::Leaf(l),
+            };
+            if seen.contains(&s) {
+                continue;
+            }
+            seen.push(s);
+            keys.push(match k.leaf {
+                Leaf::Param(i) => {
+                    params.push(self.params[i].clone());
+                    Key {
+                        leaf: Leaf::Param(params.len() - 1),
+                        desc: k.desc,
+                    }
+                }
+                _ => k.clone(),
+            });
+        }
+        Order {
+            elem: self.elem,
+            keys,
+            params,
+        }
     }
 
     /// The order's canonical direction, and whether it is `self` reversed:
@@ -266,7 +386,102 @@ impl Order {
     /// Whether `self`'s keys start with all of `o`'s: a sequence sorted by
     /// `self` is sorted by `o`.
     pub fn refines(&self, o: &Order) -> bool {
-        self.elem == o.elem && self.keys.starts_with(&o.keys)
+        let same = |a: &Key, b: &Key| match (&a.leaf, &b.leaf) {
+            (Leaf::Param(i), Leaf::Param(j)) => a.desc == b.desc && self.params[*i] == o.params[*j],
+            _ => a == b,
+        };
+        self.elem == o.elem
+            && self.keys.len() >= o.keys.len()
+            && self.keys.iter().zip(&o.keys).all(|(a, b)| same(a, b))
+    }
+
+    /// Each way `o` reads as `self`, an order whose parameter keys stand for
+    /// any orders: the order each parameter then stands for, by its type,
+    /// extending `bound`. A parameter key stands for one key of `o` or more,
+    /// reversed where the key runs descending. A theorem of orders of type
+    /// parameters applies to an instance by these bindings, so no order is
+    /// read by its name.
+    pub fn bindings(&self, o: &Order, bound: &[(Type, Order)]) -> Vec<Vec<(Type, Order)>> {
+        fn same(a: &Key, ao: &Order, b: &Key, bo: &Order) -> bool {
+            a.desc == b.desc
+                && match (&a.leaf, &b.leaf) {
+                    (Leaf::Param(i), Leaf::Param(j)) => ao.params[*i] == bo.params[*j],
+                    (x, y) => x == y,
+                }
+        }
+        fn go(
+            p: &Order,
+            i: usize,
+            o: &Order,
+            j: usize,
+            bound: Vec<(Type, Order)>,
+            out: &mut Vec<Vec<(Type, Order)>>,
+        ) {
+            let Some(k) = p.keys.get(i) else {
+                if j == o.keys.len() {
+                    out.push(bound);
+                }
+                return;
+            };
+            let Leaf::Param(n) = k.leaf else {
+                if o.keys.get(j).is_some_and(|x| same(k, p, x, o)) {
+                    go(p, i + 1, o, j + 1, bound, out);
+                }
+                return;
+            };
+            let ty = &p.params[n];
+            let sub = |l: usize| {
+                let keys = o.keys[j..j + l].to_vec();
+                let s = Order {
+                    elem: o.elem.clone(),
+                    keys,
+                    params: o.params.clone(),
+                };
+                if k.desc {
+                    Order::desc(s)
+                } else {
+                    s
+                }
+            };
+            match bound.iter().find(|(t, _)| t == ty) {
+                Some((_, b)) => {
+                    let b = if k.desc {
+                        Order::desc(b.clone())
+                    } else {
+                        b.clone()
+                    };
+                    let l = b.keys.len();
+                    let fits = j + l <= o.keys.len()
+                        && (b.keys.iter().zip(&o.keys[j..j + l])).all(|(x, y)| same(x, &b, y, o));
+                    if fits {
+                        go(p, i + 1, o, j + l, bound, out);
+                    }
+                }
+                None => {
+                    for l in 1..=o.keys.len().saturating_sub(j) {
+                        let mut more = bound.clone();
+                        more.push((ty.clone(), sub(l).normal()));
+                        go(p, i + 1, o, j + l, more, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(self, 0, o, 0, bound.to_vec(), &mut out);
+        out
+    }
+
+    /// The keys of `self` past `o`'s, as an order, where `self` refines `o`
+    /// and has more: `self` is `Then<o, rest>`.
+    pub fn rest(&self, o: &Order) -> Option<Order> {
+        (self.refines(o) && self.keys.len() > o.keys.len()).then(|| {
+            Order {
+                elem: self.elem.clone(),
+                keys: self.keys[o.keys.len()..].to_vec(),
+                params: self.params.clone(),
+            }
+            .normal()
+        })
     }
 
     /// Writes the order as `std/order` spells it: each run of keys of one
@@ -279,7 +494,7 @@ impl Order {
         let mut runs: Vec<(bool, Vec<&Key>)> = Vec::new();
         for k in &self.keys {
             match runs.last_mut() {
-                Some((d, ks)) if *d == k.desc && k.field.is_some() => ks.push(k),
+                Some((d, ks)) if *d == k.desc && k.field().is_some() => ks.push(k),
                 _ => runs.push((k.desc, vec![k])),
             }
         }
@@ -291,11 +506,16 @@ impl Order {
             if *desc {
                 write!(f, "Desc<")?;
             }
-            write!(f, "Asc<{elem}")?;
-            for k in ks.iter().filter_map(|k| k.field.as_ref()) {
-                write!(f, ", {k}")?;
+            match &ks[0].leaf {
+                Leaf::Param(i) => write!(f, "{}", self.params[*i])?,
+                _ => {
+                    write!(f, "Asc<{elem}")?;
+                    for k in ks.iter().filter_map(|k| k.field()) {
+                        write!(f, ", {k}")?;
+                    }
+                    write!(f, ">")?;
+                }
             }
-            write!(f, ">")?;
             if *desc {
                 write!(f, ">")?;
             }
@@ -305,6 +525,11 @@ impl Order {
         }
         (1..n).try_for_each(|_| write!(f, ">"))
     }
+}
+
+/// Whether `t` is the element of a type parameter's order.
+fn generic(t: &Type) -> bool {
+    matches!(t, Type::Elem(_))
 }
 
 /// Rewrites every order and `Elem` that `program` writes, in declarations,
@@ -318,7 +543,10 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     }
     let names = program.orders.clone();
     let decls = crate::types::decl_map(program);
-    let mut aliases: HashMap<String, Type> = HashMap::new();
+    // Each alias's parameters, empty for a plain alias, and the order it
+    // names: a generic alias, `type Lex<A, B> = Then<A, B>`, is an order of
+    // its parameters, which each use instantiates.
+    let mut aliases: HashMap<String, (Vec<String>, Type)> = HashMap::new();
     let mut refused = Vec::new();
     // An alias may name another alias, so each round settles one more level;
     // the decls bound the rounds.
@@ -328,8 +556,13 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
             if names.known(&d.name).is_some() || aliases.contains_key(&d.name) {
                 continue;
             }
-            if let Ok(Some(t)) = convert(&d.base, &names, &aliases, &decls) {
-                aliases.insert(d.name.clone(), t);
+            let ps: Vec<String> = d.type_params.iter().map(|p| p.name.clone()).collect();
+            let param = |p: &str| ps.iter().any(|q| q == p);
+            if let Ok(Some(t)) = convert(&d.base, &names, &aliases, &decls, &param) {
+                if !ps.is_empty() && !matches!(&t, Type::Order(o) if o.is_generic()) {
+                    continue;
+                }
+                aliases.insert(d.name.clone(), (ps, t));
                 more = true;
             }
         }
@@ -337,8 +570,16 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
             break;
         }
     }
-    crate::ctor::each_written_type(program, &mut |t, line| match convert(
-        t, &names, &aliases, &decls,
+    // A generic alias's own declaration writes its parameters as orders.
+    for d in &mut program.type_decls {
+        if let Some((ps, t)) = aliases.get(&d.name) {
+            if !ps.is_empty() {
+                d.base = t.clone();
+            }
+        }
+    }
+    let mut each = |t: &mut Type, line: usize, params: &dyn Fn(&str) -> bool| match convert(
+        t, &names, &aliases, &decls, params,
     ) {
         Ok(Some(o)) => *t = o,
         Ok(None) => {}
@@ -346,7 +587,31 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
             refused.push((line, r));
             *t = Type::Err;
         }
-    });
+    };
+    let bound = names.name(Known::Order).map(str::to_string);
+    let orders = |b: &crate::ast::Bounds, p: &str| {
+        (b.get(p)).is_some_and(|bs| bs.iter().any(|x| Some(x) == bound.as_ref()))
+    };
+    // A function's own `Order` parameters are orders in its signature,
+    // clauses and body.
+    let mut param_orders = HashMap::new();
+    for f in &mut program.functions {
+        let b = f.type_bounds.clone();
+        let mut written: Vec<Order> = Vec::new();
+        crate::ctor::each_type_of(f, &mut |t, line| {
+            each(t, line, &|p| orders(&b, p));
+            if let Type::Order(o) = t {
+                if o.is_generic() && !written.contains(o) {
+                    written.push((**o).clone());
+                }
+            }
+        });
+        if !written.is_empty() {
+            param_orders.insert(f.name.to_string(), written);
+        }
+    }
+    crate::ctor::each_written_type(program, &mut |t, line| each(t, line, &|_| false));
+    program.param_orders = param_orders;
     refused
 }
 
@@ -355,15 +620,17 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
 fn convert(
     t: &Type,
     names: &Names,
-    aliases: &HashMap<String, Type>,
+    aliases: &HashMap<String, (Vec<String>, Type)>,
     decls: &dyn Decls,
+    params: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Type>, Rule> {
     let order = |a: &Arg| -> Result<Order, Rule> {
         let t = match a {
+            Arg::Type(Type::Param(p)) if params(p) => return Ok(Order::param(p)),
             Arg::Type(t) => t,
             a => return Err(rule!(NotAnOrder, ty = a)),
         };
-        match convert(t, names, aliases, decls)? {
+        match convert(t, names, aliases, decls, params)? {
             Some(Type::Order(o)) => Ok(*o),
             _ => Err(rule!(NotAnOrder, ty = t.clone())),
         }
@@ -371,10 +638,30 @@ fn convert(
     let (n, args) = match t {
         Type::Order(_) => return Ok(Some(t.clone())),
         Type::Named(n) => match aliases.get(n.as_str()) {
-            Some(a) => return Ok(Some(a.clone())),
-            None => (n, &[][..]),
+            Some((ps, a)) if ps.is_empty() => return Ok(Some(a.clone())),
+            _ => (n, &[][..]),
         },
-        Type::App(Head::Decl(n), args) => (n, args.as_slice()),
+        Type::App(Head::Decl(n), args) => match aliases.get(n.as_str()) {
+            Some((ps, Type::Order(a))) if !ps.is_empty() => {
+                if ps.len() != args.len() {
+                    let want = "one order for each of its parameters";
+                    return Err(rule!(OrderArity, name = crate::rules::DeclName(n), want));
+                }
+                let given = (args.iter()).map(&order).collect::<Result<Vec<_>, _>>()?;
+                let bound = |t: &Type| match t {
+                    Type::Param(p) => match ps.iter().position(|q| q == p) {
+                        Some(i) => Type::Order(Box::new(given[i].clone())),
+                        None => t.clone(),
+                    },
+                    t => t.clone(),
+                };
+                return match a.instance(&bound) {
+                    Some(o) => Ok(Some(o)),
+                    None => Err(rule!(NotAnOrder, ty = t.clone())),
+                };
+            }
+            _ => (n, args.as_slice()),
+        },
         _ => return Ok(None),
     };
     let Some(k) = names.known(n) else {
@@ -400,9 +687,10 @@ fn convert(
         (Known::Asc, _) => return Err(arity("a type and field names")),
         (Known::Desc | Known::Elem, _) => return Err(arity("one order")),
         (Known::Then, _) => return Err(arity("two orders")),
-        (Known::Order | Known::Before | Known::Sorted | Known::Strict, _) => return Ok(None),
-        (Known::IsSome | Known::IsNone, _) => return Ok(None),
-        (Known::Payload | Known::Prefix | Known::Suffix | Known::Update, _) => return Ok(None),
+        (Known::Order | Known::Before, _) => return Ok(None),
     };
-    Ok(Some(Type::Order(Box::new(o))))
+    Ok(Some(
+        o.instance(&|t| t.clone())
+            .expect("`Order::then` checked the elements"),
+    ))
 }
