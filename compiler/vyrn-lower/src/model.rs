@@ -1649,6 +1649,30 @@ fn implied(
         Some(k) => body.params.get(k - params).map(|p| Val::Name(*p)),
     };
     let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+    // The parameters the body writes, whose value where it ends may differ.
+    let mut written = vec![false; params];
+    for (s, _) in rows(&body.stmts) {
+        let mut mark = |m: &Name| {
+            if let Some(k) = body.params.iter().position(|p| p == m) {
+                written[k] = true;
+            }
+        };
+        s.operands(&mut |v, u| {
+            if let (Val::Name(m), Use::Root | Use::Bind) = (v, u) {
+                mark(m);
+            }
+        });
+        if let St::Let(_, Rhs::Call { args, .. }) | St::Do { rhs: Rhs::Call { args, .. }, .. } = s {
+            for (a, c) in args {
+                if let (Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)), vyrn_frontend::ast::Capability::Modify) = (a, c) {
+                    mark(m);
+                }
+            }
+        }
+    }
+    let mixed = |o: &Opaque| {
+        old(o) && (0..params).any(|k| written[k] && o.reads(Name(1 + k as u32)))
+    };
     let names_result = (body.implied.iter())
         .flat_map(|i| i.when.iter().chain(&i.then))
         .any(|s| s.atom.reads(Name(0)));
@@ -1660,6 +1684,12 @@ fn implied(
         let mut inner = Vec::new();
         let mut value =
             |st: &vyrn_frontend::core::check::Stated, then: bool| -> Result<Held, Unfit> {
+                // An atom read where the body starts sees each parameter as
+                // it was, so one that also reads a parameter as it ends is
+                // outside the model.
+                if mixed(&st.atom) {
+                    return Err("an atom of both `old(..)` and a parameter as it ends");
+                }
                 // Where no return is in view, only the atoms the start reads
                 // are set.
                 let o = match (st.atom.with(&by), result) {
@@ -2065,12 +2095,19 @@ impl Arrays<'_> {
             Some(k) => names.get(k % params.max(1)).cloned(),
         };
         let old = |o: &Opaque| (1 + params..1 + 2 * params).any(|n| o.reads(Name(n as u32)));
+        let stepped = match l.step {
+            vyrn_frontend::core::Step::Push(a, _) | vyrn_frontend::core::Step::Pop(a) => a,
+        };
+        let mixed = |o: &Opaque| old(o) && o.reads(Name(1 + stepped as u32));
         let (mut before, mut after) = (Vec::new(), Vec::new());
         let mut next = self.slots.law;
         let fns = &self.body.implied_fns;
         let mut assumed = Vec::new();
         for i in law_implied(l, solved) {
             let mut held = |st: &Stated, out: &mut Vec<Stmt>| -> Result<Held, Unfit> {
+                if mixed(&st.atom) {
+                    return Err("an atom of both `old(..)` and a parameter as it ends");
+                }
                 let o = st.atom.with(&by).ok_or("a law's atom over its result")?;
                 clause_atom(&o, self.slots, fns, self.ghosts, &mut next, out)
             };
