@@ -321,7 +321,19 @@ pub(crate) fn settled(s: &Step) -> bool {
                     .iter()
                     .any(|g| matches!(g, Given::Copy { to, .. } if *to == n))
             };
-            pre.dead || (!post.dead && within(post, pre, &|n| writes.contains(&n) || copied(n)))
+            // A fact a callee's clause gives is its own hypothesis.
+            let mut post = post.clone();
+            for g in given {
+                if let Given::Fact { n, held } = g {
+                    if let Some(hs) = post.held.get_mut(n) {
+                        hs.remove(held);
+                        if hs.is_empty() {
+                            post.held.remove(n);
+                        }
+                    }
+                }
+            }
+            pre.dead || (!post.dead && within(&post, pre, &|n| writes.contains(&n) || copied(n)))
         }
         Step::Join { ins, out, .. } => {
             out.dead || ins.iter().all(|i| i.dead || within(out, i, &|_| false))
