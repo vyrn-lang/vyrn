@@ -3741,11 +3741,22 @@ fn unslot(i: u32) -> (u64, usize, u32) {
     (u64::from(i >> 20), ((i >> 10) & 0x3FF) as usize, i & 0x3FF)
 }
 
-/// The variants of the enum `ty` resolves to.
+/// The variants of the enum `ty` resolves to. An enum or the name of one is
+/// borrowed: copying a long enum at each row cost each program that matches
+/// on one in time quadratic in its variants.
 fn enum_variants<'t>(
     ty: &'t Type,
     decls: &'t HashMap<String, TypeDecl>,
 ) -> Option<Cow<'t, [vyrn_frontend::ast::EnumVariant]>> {
+    match ty {
+        Type::Enum(vs) => return Some(Cow::Borrowed(vs)),
+        Type::Named(n) => {
+            if let Some(Type::Enum(vs)) = decls.get(n.as_str()).map(|d| &d.base) {
+                return Some(Cow::Borrowed(vs));
+            }
+        }
+        _ => {}
+    }
     match vyrn_frontend::types::resolved(ty, decls) {
         Cow::Borrowed(Type::Enum(vs)) => Some(Cow::Borrowed(vs)),
         Cow::Owned(Type::Enum(vs)) => Some(Cow::Owned(vs)),
@@ -3765,8 +3776,19 @@ fn tag_of(ty: &Type, decls: &HashMap<String, TypeDecl>, c: &str) -> Option<u64> 
 /// integer value at a position, and each integer field of a record value.
 /// Empty for any other type.
 fn payload_fields(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Vec<u32> {
+    variant_fields(ty, decls, None)
+}
+
+/// [`payload_fields`] of the variant with tag `only`, or of each variant.
+fn variant_fields(ty: &Type, decls: &HashMap<String, TypeDecl>, only: Option<u64>) -> Vec<u32> {
     let mut out = Vec::new();
-    for (t, v) in (0..).zip(enum_variants(ty, decls).iter().flat_map(|vs| vs.iter())) {
+    let Some(vs) = enum_variants(ty, decls) else {
+        return out;
+    };
+    let each = (0..)
+        .zip(vs.iter())
+        .filter(|(t, _)| only.is_none_or(|o| o == *t));
+    for (t, v) in each {
         for (p, x) in v.payload.iter().enumerate() {
             if kind_of(x, decls).is_int() {
                 out.push(slot(t, p, WHOLE));
@@ -3850,7 +3872,7 @@ fn arm_binders<'a>(
     let Val::Name(o) = on else { return None };
     let ty = &body.names[o.index()].ty;
     match &a.test {
-        Test::Tag(t) if !a.binds.is_empty() && !payload_fields(ty, decls).is_empty() => {
+        Test::Tag(t) if !a.binds.is_empty() && !variant_fields(ty, decls, Some(*t)).is_empty() => {
             Some((*t, &a.binds[..]))
         }
         _ => None,
@@ -4445,7 +4467,7 @@ impl<'a> Walk<'a> {
                 let (c, i) = payload_of(p)?;
                 let t = tag_of(&self.body.names[n.index()].ty, self.decls, c)?;
                 let at = slot(t, i, WHOLE);
-                (self.payload_fields(*n).contains(&at)).then(|| Lin::of(Term::Field(*n, at)))
+                self.is_slot(*n, at).then(|| Lin::of(Term::Field(*n, at)))
             }
             (Val::Lit(Lit::Str(s)), Some(prelude::BYTE_LENGTH)) => Some(Lin::k(s.len() as i64)),
             (Val::Name(n), Some(p)) if prelude::is_length(p) => {
@@ -4962,13 +4984,20 @@ impl<'a> Walk<'a> {
         payload_fields(&self.body.names[n.index()].ty, self.decls)
     }
 
+    /// Whether `i` is one of [`Walk::payload_fields`] of `n`, reading only
+    /// the variant it names.
+    fn is_slot(&self, n: Name, i: u32) -> bool {
+        let ty = &self.body.names[n.index()].ty;
+        variant_fields(ty, self.decls, Some(unslot(i).0)).contains(&i)
+    }
+
     /// Defines each integer `n = C(v1, .., vn)` holds as the value, or the
     /// integer field, of the argument at its position.
     fn wrapped(&self, st: &mut State, n: Name, rhs: &Rhs) {
         let Some((t, args)) = made(rhs, self.decls) else {
             return;
         };
-        for i in self.payload_fields(n) {
+        for i in variant_fields(&self.body.names[n.index()].ty, self.decls, Some(t)) {
             let (u, p, f) = unslot(i);
             let Some((Arg::Val(v), _)) = args.get(p).filter(|_| u == t) else {
                 continue;
@@ -4992,7 +5021,7 @@ impl<'a> Walk<'a> {
         else {
             return;
         };
-        for i in self.payload_fields(*o) {
+        for i in variant_fields(&self.body.names[o.index()].ty, self.decls, Some(t)) {
             let (u, p, f) = unslot(i);
             let Some(b) = binds
                 .get(p)
@@ -5949,9 +5978,7 @@ impl<'a> Walk<'a> {
             let Some(k) = t.name()?.index().checked_sub(1) else {
                 return match t {
                     Term::Val(_) if self.kind(n).is_int() => Some(Lin::of(Term::Val(n))),
-                    Term::Field(_, i) if self.payload_fields(n).contains(&i) => {
-                        Some(Lin::of(Term::Field(n, i)))
-                    }
+                    Term::Field(_, i) if self.is_slot(n, i) => Some(Lin::of(Term::Field(n, i))),
                     Term::Len(_) if self.kind(n) == Kind::Seq => Some(Lin::of(Term::Len(n))),
                     Term::Col(_, i) if self.kind(n) == Kind::Other => {
                         Some(Lin::of(Term::Col(n, i)))
@@ -6152,7 +6179,7 @@ impl<'a> Walk<'a> {
         }
         let at = |t: Term| -> Option<Lin> {
             match (t.name()?.index().checked_sub(1), t, value?) {
-                (None, Term::Field(_, i), Val::Name(m)) if self.payload_fields(*m).contains(&i) => {
+                (None, Term::Field(_, i), Val::Name(m)) if self.is_slot(*m, i) => {
                     Some(Lin::of(Term::Field(*m, i)))
                 }
                 (None, Term::Val(_), v) => self.lin(v),
