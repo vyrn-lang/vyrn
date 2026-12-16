@@ -2266,7 +2266,10 @@ impl Arrays<'_> {
             };
             let mut next = self.slots.law;
             for st in need {
-                let o = at_solved(st, solved).atom.with(&by).ok_or("a requirement over a part")?;
+                let o = at_solved(st, solved)
+                    .atom
+                    .with(&by)
+                    .ok_or("a requirement over a part")?;
                 let fns = &self.body.implied_fns;
                 let h = clause_atom(&o, self.slots, fns, self.ghosts, &mut next, &mut checks)?;
                 checks.push(Stmt::Check(h.polys, Raises::Clause));
