@@ -2070,16 +2070,16 @@ fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
                 }
             }
         }
-        let mut grew = true;
-        while grew {
-            grew = false;
+        loop {
             let (kept, rest): (Vec<_>, Vec<_>) = products
                 .into_iter()
                 .partition(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)));
+            if kept.is_empty() {
+                break;
+            }
             for (_, p) in &kept {
                 wanted.extend(p.ts.keys().filter(|m| m.len() > 1).cloned());
             }
-            grew = !kept.is_empty();
             ps.extend(kept);
             products = rest;
         }
