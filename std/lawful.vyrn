@@ -61,80 +61,88 @@ impl LawfulEq for Int {
 /// and its `==` is `Int`'s, whose laws give each impl below.
 impl LawfulEq for Int8 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(Int8.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for Int16 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(Int16.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for Int32 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(Int32.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for Int64 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(Int64.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for UInt8 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(UInt8.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for UInt16 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(UInt16.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for UInt32 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(UInt32.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }
 
 impl LawfulEq for UInt64 {
     theorem reflexive {
-        simp(Int.reflexive)
+        simp(UInt64.eq, Int.reflexive)
     }
 
     theorem sound {
+        intro(b)
         apply Int.sound
     }
 }

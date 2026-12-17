@@ -256,6 +256,10 @@ pub type Res<T> = Result<T, KernelError>;
 /// [`LEAN_LINKS`].
 pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
 
+/// The path the logic names each run-time scalar type under: `Int64` is
+/// `std.builtins.Int64`, a definition whose value is its model.
+pub const BUILTINS: &str = "std.builtins";
+
 /// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
 /// equality, so the logic decides equality on that type by `==`.
 pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
