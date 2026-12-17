@@ -187,6 +187,25 @@ fn free(p: &Poly, x: usize) -> bool {
     !p.reads(x)
 }
 
+/// `Side.free`: no comparison of `s` reads local `k`.
+fn side_free(s: &[Vec<Poly>], k: usize) -> bool {
+    s.iter().flatten().all(|p| free(p, k))
+}
+
+/// `F.prem`: `b` under each `0 <= p` of `c`.
+fn prem(c: &[Poly], b: F) -> F {
+    (c.iter().rev()).fold(b, |b, p| imp(F::Atom(p.clone(), Ob::Never), b))
+}
+
+/// `F.under`: `b` under each alternative of `s`, one of which holds.
+fn under(s: &[Vec<Poly>], b: F) -> F {
+    match s {
+        [] => F::Tt,
+        [c] => prem(c, b),
+        [c, r @ ..] => and(prem(c, b.clone()), under(r, b)),
+    }
+}
+
 /// `elemIdx`: the index element atom `c` of array `a` reads.
 fn elem_idx(a: usize, c: usize) -> Option<Poly> {
     match model::atomic(c) {
@@ -420,7 +439,7 @@ impl F {
         })
     }
 
-    fn resolve(&self, x: usize, t: &Poly, f: &Poly) -> Option<F> {
+    fn resolve(&self, x: usize, t: &[Vec<Poly>], f: &[Vec<Poly>]) -> Option<F> {
         Some(match self {
             F::Tt => F::Tt,
             F::Laws(..) => self.clone(),
@@ -429,17 +448,20 @@ impl F {
             F::And(a, b) => and(a.resolve(x, t, f)?, b.resolve(x, t, f)?),
             F::Imp(h, _) if !h.free(x) => return None,
             F::Imp(h, b) => imp((**h).clone(), b.resolve(x, t, f)?),
-            F::Tru(y, a, b) if *y == x => and(
-                imp(F::Atom(t.clone(), Ob::Never), a.resolve(x, t, f)?),
-                imp(F::Atom(f.clone(), Ob::Never), b.resolve(x, t, f)?),
-            ),
+            F::Tru(y, a, b) if *y == x => {
+                and(under(t, a.resolve(x, t, f)?), under(f, b.resolve(x, t, f)?))
+            }
             F::Tru(y, a, b) => F::Tru(
                 *y,
                 Box::new(a.resolve(x, t, f)?),
                 Box::new(b.resolve(x, t, f)?),
             ),
             F::Bind(any, k, lo, hi, b, ob)
-                if *k != x && free(lo, x) && free(hi, x) && free(t, *k) && free(f, *k) =>
+                if *k != x
+                    && free(lo, x)
+                    && free(hi, x)
+                    && side_free(t, *k)
+                    && side_free(f, *k) =>
             {
                 let b = Box::new(b.resolve(x, t, f)?);
                 F::Bind(*any, *k, lo.clone(), hi.clone(), b, *ob)
@@ -1631,7 +1653,8 @@ fn untyped(ss: &[Stmt], t: &Typing) -> Option<Result<usize, usize>> {
 /// its target's bounds drops the target's, until none does.
 fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
     let names: Vec<_> = body.names.iter().map(|n| n.ty.clone()).collect();
-    let mut t = slots.typing(&names);
+    let set = changes(ss);
+    let mut t = slots.typing(&names, |x| set.contains(&x));
     while let Some(w) = untyped(ss, &t) {
         match w {
             Ok(x) => t.v.retain(|(y, _)| *y != x),
@@ -1732,7 +1755,7 @@ fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
         }
         // `cmpF`'s relation: a branch on its value splits on it.
         if let Ex::Rel(_, a, b) = e {
-            let (t, f) = (l.clone().shift(-1), l.scale(-1));
+            let (t, f) = ([vec![l.clone().shift(-1)]], [vec![l.scale(-1)]]);
             if let Some(q) = q.resolve(x, &t, &f) {
                 return Some(and(and(fits(a), fits(b)), q));
             }
@@ -1778,13 +1801,18 @@ fn split(x: usize, q: &F) -> F {
 
 /// `cmpF` on a comparison the logic reads no value of.
 fn cmp_f(x: usize, e: &Ex, q: &F) -> Option<F> {
-    let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a) = e else {
+    let Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le" | "Vyrn.Ex.eq" | "Vyrn.Ex.ne"), a) = e else {
         return None;
     };
     let (la, lb) = (ex_poly(&a[0])?, ex_poly(&a[1])?);
+    let (ab, ba) = (la.plus(&lb, -1), lb.plus(&la, -1));
+    let same = || vec![vec![ba.clone(), ab.clone()]];
+    let apart = || vec![vec![ab.clone().shift(-1)], vec![ba.clone().shift(-1)]];
     let (t, f) = match *op {
-        "Vyrn.Ex.lt" => (lb.plus(&la, -1).shift(-1), la.plus(&lb, -1)),
-        _ => (lb.plus(&la, -1), la.plus(&lb, -1).shift(-1)),
+        "Vyrn.Ex.lt" => (vec![vec![ba.clone().shift(-1)]], vec![vec![ab.clone()]]),
+        "Vyrn.Ex.le" => (vec![vec![ba.clone()]], vec![vec![ab.clone().shift(-1)]]),
+        "Vyrn.Ex.eq" => (same(), apart()),
+        _ => (apart(), same()),
     };
     Some(and(and(fits(&a[0]), fits(&a[1])), q.resolve(x, &t, &f)?))
 }
