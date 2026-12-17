@@ -243,7 +243,6 @@ struct Reader<'e> {
 ///
 /// A line that is not the export format, or an index used before its line.
 pub fn check(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
-
     let zero = env.store.zero();
     let links = (crate::LEAN_LINKS.iter())
         .map(|(from, to)| (env.store.name(from), env.store.name(to)))
@@ -873,15 +872,24 @@ impl Writer<'_> {
         };
         let i = self.next(0);
         let part = quoted(part);
-        self.buf.push_str(&format!("{{\"in\":{i},\"str\":{{\"pre\":{p},\"str\":{part}}}}}\n"));
+        self.buf.push_str(&format!(
+            "{{\"in\":{i},\"str\":{{\"pre\":{p},\"str\":{part}}}}}\n"
+        ));
         self.lean.insert(s.to_owned(), i);
         i
     }
 
-    /// `n`'s index, as the store spells it.
+    /// `n`'s index, as the store spells it. A spelling a linked name
+    /// already wrote keeps its index: an export names each name once.
     fn own(&mut self, n: Name) -> u64 {
         if let Some(i) = self.names[n.0 as usize] {
             return i;
+        }
+        if self.linked(n) {
+            if let Some(&i) = self.lean.get(&self.env.store.show_name(n)) {
+                self.names[n.0 as usize] = Some(i);
+                return i;
+            }
         }
         let line = match self.env.store.name_part(n) {
             NamePart::Anon => unreachable!("the anonymous name is index 0"),
@@ -899,7 +907,21 @@ impl Writer<'_> {
         let i = self.next(0);
         self.buf.push_str(&format!("{{\"in\":{i},{line}}}\n"));
         self.names[n.0 as usize] = Some(i);
+        if self.linked(n) {
+            self.lean.insert(self.env.store.show_name(n), i);
+        }
         i
+    }
+
+    /// Whether `n` is spelled as a Lean name some link writes: the store's
+    /// `Nat` is Lean's `Nat` that `std.logic.Nat` is written as.
+    fn linked(&self, n: Name) -> bool {
+        let last = match self.env.store.name_part(n) {
+            NamePart::Str(_, s) => &**s,
+            _ => return false,
+        };
+        (crate::LEAN_LINKS.iter()).any(|l| l.0.ends_with(last))
+            && (crate::LEAN_LINKS.iter()).any(|l| l.0 == self.env.store.show_name(n))
     }
 
     fn names(&mut self, ns: &[Name]) -> String {
