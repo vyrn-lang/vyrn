@@ -4409,7 +4409,7 @@ impl Logic {
     }
 
     fn nat_ty(&mut self) -> ExprId {
-        self.k("Nat", 0)
+        self.k(vyrn_logic::NAT[0], 0)
     }
 
     fn mono_ty(&mut self) -> ExprId {
@@ -4522,8 +4522,8 @@ impl Logic {
             return i128::try_from(self.env.store.nat_value(i)).ok();
         }
         match self.ctor(v)? {
-            (head, _) if head == "Nat.zero" => Some(0),
-            (head, args) if head == "Nat.succ" => Some(self.nat_value(*args.first()?)? + 1),
+            (head, _) if head == vyrn_logic::NAT[1] => Some(0),
+            (head, args) if head == vyrn_logic::NAT[2] => Some(self.nat_value(*args.first()?)? + 1),
             _ => None,
         }
     }

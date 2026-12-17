@@ -13,7 +13,7 @@ const LOGIC_LEAN_LINES: usize = 5112;
 
 /// The constants of Lean's own library that the exports reach together:
 /// each one not declared by `Logic.lean`.
-const INIT_CONSTANTS: usize = 2759;
+const INIT_CONSTANTS: usize = 2755;
 
 const EXPORTS: [&str; 5] = [
     "logic.ndjson",

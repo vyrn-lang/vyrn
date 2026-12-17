@@ -675,7 +675,7 @@ impl<'e, 's> Ob<'e, 's> {
             KeyKind::Int => self.k("Int", 0),
             KeyKind::Bool => self.bool_ty(),
             KeyKind::Bytes => {
-                let n = self.k("Nat", 0);
+                let n = self.k(vyrn_logic::NAT[0], 0);
                 self.list_of(n)
             }
         };
