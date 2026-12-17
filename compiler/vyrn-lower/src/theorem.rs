@@ -657,13 +657,72 @@ impl<'a> Elab<'a> {
             ast::Tactic::Bounds => {
                 return Err("`bounds` closes the goals of a body's `proof` block".into())
             }
-            ast::Tactic::Induction(x, arms) => T::Induction(x.clone(), self.arms(arms, scope)?),
+            ast::Tactic::Induction(x, arms) => {
+                T::Induction(x.clone(), self.split_arms(x, arms, scope)?)
+            }
             ast::Tactic::Cases(Expr::Var { name, .. }, arms) => T::Cases(
                 vyrn_prove::Term::Name(name.clone()),
-                self.arms(arms, scope)?,
+                self.split_arms(name, arms, scope)?,
             ),
             ast::Tactic::Cases(e, arms) => T::Cases(self.open(e, scope)?, self.arms(arms, scope)?),
         })
+    }
+
+    /// The arms of a split on the local `x`: each arm's tactics read the
+    /// names its constructor binds, at the types of the constructor's fields.
+    /// A split on no local of an inductive type binds none.
+    fn split_arms(
+        &mut self,
+        x: &str,
+        arms: &[ast::TacticArm],
+        scope: &Scope,
+    ) -> Res<Vec<vyrn_prove::Case>> {
+        let Some(&(_, local)) = scope.locals.iter().rev().find(|(n, _)| n == x) else {
+            return self.arms(arms, scope);
+        };
+        let t = self.type_of(local)?;
+        let Some((ind, ls)) = self.env.store.head_const(t) else {
+            return self.arms(arms, scope);
+        };
+        let Some(Kind::Inductive { num_params, .. }) = self.env.get(ind).map(|c| &c.kind) else {
+            return self.arms(arms, scope);
+        };
+        let num_params = *num_params as usize;
+        let (_, targs) = self.env.store.spine(t);
+        // A type no Vyrn source declares, such as `Bool`, binds no names.
+        let Ok(variants) = self.variants(ind) else {
+            return self.arms(arms, scope);
+        };
+        let mut out = Vec::new();
+        for a in arms {
+            let mut inner = scope.clone();
+            if let Some(&(ctor, _)) = variants.iter().find(|(_, v)| *v == a.ctor) {
+                let c = self.env.get(ctor).ok_or("a constructor the logic lost")?;
+                let (own, cty) = (c.params.to_vec(), c.ty);
+                let levels = self.env.store.levels(ls).to_vec();
+                let mut ty = self.env.store.inst_params(cty, &own, &levels);
+                let mut fields = Vec::new();
+                for i in 0.. {
+                    let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(ty) else {
+                        break;
+                    };
+                    let arg = match i < num_params {
+                        true => *targs.get(i).ok_or("a type applied to too few arguments")?,
+                        false => {
+                            let f = self.local(d);
+                            fields.push(f);
+                            f
+                        }
+                    };
+                    ty = self.env.store.instantiate(b, &[arg]);
+                }
+                for (n, f) in a.names.iter().zip(fields) {
+                    inner.locals.push((n.clone(), f));
+                }
+            }
+            out.extend(self.arms(std::slice::from_ref(a), &inner)?);
+        }
+        Ok(out)
     }
 
     fn arms(&mut self, arms: &[ast::TacticArm], scope: &Scope) -> Res<Vec<vyrn_prove::Case>> {
@@ -683,8 +742,8 @@ impl<'a> Elab<'a> {
     }
 
     /// The proposition `e` as a closed function of the theorem's parameters
-    /// it reads, which the prover applies to the hypotheses of their names.
-    /// A name an arm binds has no type here, so `e` reads parameters only.
+    /// and arm-bound fields it reads, which the prover applies to the
+    /// hypotheses of their names. A proof an arm binds has no type here.
     fn open(&mut self, e: &Expr, scope: &Scope) -> Res<vyrn_prove::Term> {
         let mut free = Vec::new();
         walk(e, &mut |e| match e {
@@ -695,7 +754,7 @@ impl<'a> Elab<'a> {
         let known = |n: &String| params.clone().any(|(p, _)| p == n);
         if let Some(n) = free.iter().find(|n| !known(n) && !self.names_logic(n)) {
             return Err(format!(
-                "`cases` reads only the theorem's parameters, and `{n}` is none"
+                "`cases` reads the theorem's parameters and the names a constructor's arm binds, and `{n}` is neither"
             ));
         }
         let p = self.prop(e, scope)?;

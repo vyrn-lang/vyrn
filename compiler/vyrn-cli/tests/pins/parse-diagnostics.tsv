@@ -362,6 +362,7 @@ compiler/vyrn-cli/tests/check/a_snoc_theorem_without_its_last_element_premise_is
 compiler/vyrn-cli/tests/check/a_some_arm_of_a_result_index_option_reads_with_no_check.vyrn	0	cbf29ce484222325	20	16	b730703dc161d70c
 compiler/vyrn-cli/tests/check/a_some_of_an_unshown_value_proves_no_payload_fact.vyrn	0	cbf29ce484222325	20	18	e3d9cce5ad3659e9
 compiler/vyrn-cli/tests/check/a_sorted_array_can_be_searched.vyrn	0	cbf29ce484222325	20	18	3987920ef33c3aa5
+compiler/vyrn-cli/tests/check/a_split_reads_a_field_its_arm_binds.vyrn	0	cbf29ce484222325	20	19	f5e21aacbd1a4518
 compiler/vyrn-cli/tests/check/a_statement_refusal_under_a_failed_type_list_stays.vyrn	9	464f8a1472be3b03	20	20	cc3e0126749a5825
 compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn	0	cbf29ce484222325	20	18	7f8c4b93aa160f13
 compiler/vyrn-cli/tests/check/a_std_name_not_imported_is_named_by_its_specifier_and_kind.vyrn	0	cbf29ce484222325	20	19	817d079b8592b7ee
@@ -1156,7 +1157,7 @@ compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof
 compiler/vyrn-cli/tests/refusals/r228_decide_refuses_a_proposition_the_kernel_evaluates_to_false.vyrn	0	cbf29ce484222325	20	19	78045f66be910ead
 compiler/vyrn-cli/tests/refusals/r229_omega_refuses_an_order_with_no_linear_proof.vyrn	0	cbf29ce484222325	20	19	33b47fbca1d76c02
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	2fa9dd9914a299e6
-compiler/vyrn-cli/tests/refusals/r230_cases_reads_only_the_theorems_parameters.vyrn	0	cbf29ce484222325	20	18	e7da53b62643f30d
+compiler/vyrn-cli/tests/refusals/r230_cases_reads_only_the_theorems_parameters.vyrn	0	cbf29ce484222325	20	17	485368eae2ebf954
 compiler/vyrn-cli/tests/refusals/r231_a_logic_body_reads_only_let_if_and_return.vyrn	0	cbf29ce484222325	20	17	8d2248b11f1241b2
 compiler/vyrn-cli/tests/refusals/r232_a_logic_body_binds_each_name_once.vyrn	0	cbf29ce484222325	20	17	dae2c3fbcfc5e227
 compiler/vyrn-cli/tests/refusals/r233_a_logic_function_recurses_on_a_field_of_its_matched_parameter.vyrn	0	cbf29ce484222325	20	19	8d0db7e8b27c2125
