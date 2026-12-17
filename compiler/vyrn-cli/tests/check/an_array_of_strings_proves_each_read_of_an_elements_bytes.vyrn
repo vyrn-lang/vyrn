@@ -1,0 +1,31 @@
+// An array of strings is the array of their lengths: a loop proves each
+// read of an element's bytes and keeps the lengths of copies it pushes.
+fn total(rows: Array<String>) -> Int64 where value >= 0 {
+    let mut out: Array<String> = []
+    let mut n = 0
+    let mut i = 0
+    while i < rows.length where 0 <= i && i <= rows.length && n >= 0 && out.length <= i {
+        let r = rows[i]
+        if r.byteLength > 1 && n < 1000000 {
+            n = n + Int64(r[1])
+            out.push(r.copy())
+        }
+        if n < 1000000 && rows[i].byteLength < 1000000 {
+            n = n + rows[i].byteLength
+        }
+        i = i + 1
+    }
+    if out.length > 0 {
+        let s = out[0]
+        if s.byteLength > 1 && n < 1000000 {
+            n = n + Int64(s[1])
+        }
+    }
+    return n
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,0 +1,36 @@
+// A payload of a string holds its length, so an arm's binder proves the
+// reads its own test allows, of a parameter's sum and of a built one.
+fn firstWord(s: Option<String>) -> Int64 {
+    let mut out = 0
+    match s {
+        Some(w) => {
+            if w.byteLength > 1 {
+                out = Int64(w[1])
+            }
+        }
+        None => {}
+    }
+    return out
+} proof {
+    case index => omega
+}
+
+fn wrap(t: consume String) -> Int64 {
+    let o = Some(t)
+    let mut out = 0
+    match o {
+        Some(w) => {
+            if w.byteLength > 0 {
+                out = Int64(w[0])
+            }
+        }
+        None => {}
+    }
+    return out
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

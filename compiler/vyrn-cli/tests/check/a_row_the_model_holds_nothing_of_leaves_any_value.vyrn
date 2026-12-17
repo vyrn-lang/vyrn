@@ -1,0 +1,58 @@
+// A row whose values the model does not hold leaves any value: a pushed
+// byte, a switch on an option of a string, a call that modifies its
+// argument, a returned string. What a proof needs past them still holds.
+type Box = { n: Int64, name: String }
+
+fn grow(b: modify Box) {
+    b.n = b.n + 1
+}
+
+fn pushed(xs: Array<Int64>) -> Int64 {
+    let mut out: Array<UInt8> = []
+    out.push('a')
+    out.push('\n')
+    if xs.length > 0 {
+        return xs[Int64(out[1]) - 10]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn switched(o: Option<Box>, xs: Array<Int64>) -> Int64 {
+    let mut k = 0
+    match o {
+        Some(b) => {
+            k = b.n
+        }
+        None => {}
+    }
+    if xs.length > 2 && k > 0 {
+        return xs[2]
+    }
+    return k
+} proof {
+    case index => omega
+}
+
+fn modified(b: Box, xs: Array<Int64>) -> Int64 {
+    let mut c = b.copy()
+    grow(c)
+    if xs.length > 0 {
+        return xs[0]
+    }
+    return c.n
+} proof {
+    case index => omega
+}
+
+fn named(n: Int64) -> String {
+    if n > 0 {
+        return "many"
+    }
+    return "none"
+}
+
+fn main() -> Int64 {
+    return 0
+}

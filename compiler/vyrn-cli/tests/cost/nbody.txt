@@ -12,7 +12,7 @@ fn system() -> Array<Body>
 fn offsetMomentum(bodies: Array<Body>) -> Array<Body>
    97           index check: it needs `bodies` non-empty, and `bodies` is a parameter, so the function cannot know what its callers pass; only a `read` parameter takes a `where` clause that could state it
 summary: allocating rows 4 (1 in loops), growing rows 5 (0 in loops), copies 0 (0 in loops), checks kept 1 (0 in loops), checks proved 50 (45 in loops)
-  fixed9: trap-free: yes; kernel: no, its effect set is alloc
+  fixed9: trap-free: yes, the logic kernel proves its 3 removed checks; kernel: no, its effect set is alloc
   solarMass: trap-free: yes; kernel: no, the value of line 36 is Float64, and WGSL has no 64-bit float
   daysPerYear: trap-free: yes; kernel: no, the result is Float64, and WGSL has no 64-bit float
   system: trap-free: yes; kernel: no, its effect set is alloc

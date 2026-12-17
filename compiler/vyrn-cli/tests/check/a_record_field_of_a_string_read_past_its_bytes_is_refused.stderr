@@ -1,0 +1,1 @@
+a_record_field_of_a_string_read_past_its_bytes_is_refused.vyrn:16:4: the proof of `make` does not hold: `omega` finds no linear proof of `index`, at the goal `s.byteLength >= 3, the value of line 17.length >= 0, -the value of line 17.length >= 0, -s.byteLength + 9223372036854775807 >= 0, s.byteLength >= 0 |- s.byteLength >= 4`

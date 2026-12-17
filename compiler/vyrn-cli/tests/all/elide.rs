@@ -8844,7 +8844,7 @@ fn a_loop_measure_makes_a_kernel() {
     let measured = cost(" where k >= 0 && decreases(k)");
     assert!(
         measured.contains(
-            "  halve: trap-free: yes; kernel: yes, emulated Int64
+            "  halve: trap-free: yes, the logic kernel proves its 6 removed checks; kernel: yes, emulated Int64
 "
         ),
         "{measured}"

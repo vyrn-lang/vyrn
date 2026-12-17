@@ -40,7 +40,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use vyrn_frontend::ast::{BinOp, Capability, Field, FnId, Head, Intrinsic, Type, TypeDecl, UnOp};
+use vyrn_frontend::ast::{
+    BinOp, Capability, Field, FnId, Head, Intrinsic, NodeId, Type, TypeDecl, UnOp,
+};
 use vyrn_frontend::effects::Effect;
 use vyrn_frontend::prelude::{self, ShapeMap, LENGTH};
 use vyrn_frontend::prim::Cmp;
@@ -52,8 +54,8 @@ use vyrn_frontend::core::check::{
     Raises, Side, Site, Verdict, Why,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Lit, Name, NameInfo, Op, Place, Rhs, St,
-    Target, Test, Val,
+    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, HeadTerm, Lit, Name, NameInfo, Op, Place, Rhs,
+    St, Target, Test, Val,
 };
 use vyrn_frontend::par::in_parallel;
 
@@ -187,12 +189,28 @@ fn walk(
     w.proofs = trace.as_ref().map(|_| Vec::new());
     let st = w.entry(pre);
     w.block(st, &mut stmts);
+    let heads = std::mem::take(&mut w.heads);
     let refuted = std::mem::take(&mut w.refuted);
     if let (Some(t), Some(p)) = (trace, w.proofs.take()) {
         *t = p;
     }
+    body.heads = heads;
     body.stmts = stmts;
     refuted
+}
+
+/// Appends the fact `l >= 0` to `out` as [`Body::heads`] holds it, where
+/// each of its terms is a name's value or length.
+fn head_of(l: &Lin, out: &mut Vec<HeadTerm>) {
+    let term = |(t, k): &(Term, i64)| match *t {
+        Term::Val(n) => Some(HeadTerm::Val(*k, n)),
+        Term::Len(n) => Some(HeadTerm::Len(*k, n)),
+        _ => None,
+    };
+    if l.terms.iter().all(|t| term(t).is_some()) {
+        out.extend(l.terms.iter().filter_map(term));
+        out.push(HeadTerm::Ge(l.c));
+    }
 }
 
 /// What every entry and every return of a body state, over its interface:
@@ -3567,6 +3585,9 @@ struct Walk<'a> {
     /// Whether a check row's verdict is written: false in Houdini's rounds,
     /// true in the replay from the settled head.
     record: bool,
+    /// Per loop the replay met, by its site, the facts its settled head
+    /// holds ([`Body::heads`]).
+    heads: Vec<(NodeId, Vec<HeadTerm>)>,
     /// A loop's exit state by its rows' address and its entry state, for the
     /// walks that write no verdict.
     memo: HashMap<(usize, State), State>,
@@ -3966,6 +3987,7 @@ impl<'a> Walk<'a> {
             read: BTreeSet::new(),
             loops: Vec::new(),
             record: true,
+            heads: Vec::new(),
             memo: HashMap::new(),
             open: BTreeSet::new(),
             refuted: Vec::new(),
@@ -5368,8 +5390,10 @@ impl<'a> Walk<'a> {
             }
             St::Block { body, .. } => self.block(st, body),
             St::Loop {
-                body, invariant, ..
-            } => self.looped(st, body, invariant.as_deref()),
+                body,
+                invariant,
+                site,
+            } => self.looped(st, body, invariant.as_deref(), *site),
             St::Switch { on, arms, .. } => {
                 let mut outs = vec![st];
                 let entry = self.open.clone();
@@ -6832,21 +6856,33 @@ impl<'a> Walk<'a> {
         out
     }
 
-    fn looped(&mut self, entry: State, body: &mut [St], inv: Option<&Invariant>) -> State {
+    fn looped(
+        &mut self,
+        entry: State,
+        body: &mut [St],
+        inv: Option<&Invariant>,
+        site: NodeId,
+    ) -> State {
         let key = (body.as_ptr() as usize, entry);
         if !self.record {
             if let Some(exit) = self.memo.get(&key) {
                 return exit.clone();
             }
         }
-        let exit = self.settle(&key.1, body, inv);
+        let exit = self.settle(&key.1, body, inv, site);
         if !self.record {
             self.memo.insert(key, exit.clone());
         }
         exit
     }
 
-    fn settle(&mut self, entry: &State, body: &mut [St], inv: Option<&Invariant>) -> State {
+    fn settle(
+        &mut self,
+        entry: &State,
+        body: &mut [St],
+        inv: Option<&Invariant>,
+        site: NodeId,
+    ) -> State {
         let mut written = BTreeSet::new();
         writes(body, &mut written);
         let mut indexed = Vec::new();
@@ -7013,6 +7049,13 @@ impl<'a> Walk<'a> {
             }
         }
         self.record = record;
+        if record {
+            let mut facts = Vec::new();
+            cands.iter().for_each(|c| head_of(c, &mut facts));
+            if !facts.is_empty() {
+                self.heads.push((site, facts));
+            }
+        }
         let src = self.src(Premise::Invariant);
         cands.iter().for_each(|c| head.assume(c, src));
         held(&mut head, &temps);

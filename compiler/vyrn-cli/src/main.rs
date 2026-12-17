@@ -1687,9 +1687,14 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
     );
     for v in vyrn_lower::verdict::table(&program, &world) {
         let f = &program.functions[v.id.index()];
-        let trap = v
-            .trap
-            .map_or("yes".into(), |c| format!("no, {}", c.text(true)));
+        let proved = |n: usize| match n {
+            1 => "yes, the logic kernel proves its removed check".to_string(),
+            n => format!("yes, the logic kernel proves its {n} removed checks"),
+        };
+        let trap = match v.trap {
+            Some(c) => format!("no, {}", c.text(true)),
+            None => world.whole(v.id).map_or("yes".into(), proved),
+        };
         let kernel = match v.kernel {
             Ok(form) => format!("yes, {}", form.text()),
             Err(u) => format!("no, {}", u.text(true)),

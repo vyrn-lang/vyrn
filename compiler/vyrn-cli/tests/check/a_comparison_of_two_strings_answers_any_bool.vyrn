@@ -1,0 +1,19 @@
+// `a != b` compares the strings' bytes, which no slot of the model holds,
+// so it answers any Bool and the read is refused; were the length slots
+// compared, it would prove where two strings of one length differ.
+fn tail(rows: Array<String>) -> Int64 {
+    if rows.length > 1 {
+        let a = rows[0]
+        let b = rows[1]
+        if a != b && a.byteLength >= b.byteLength {
+            return Int64(a[b.byteLength])
+        }
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

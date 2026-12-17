@@ -1,0 +1,30 @@
+// A value the model holds nothing of, a float or a string a call builds,
+// reads as any value of its type: a proof that needs no more of it holds.
+fn helper(x: Int64) -> Int64 {
+    return x * 2
+}
+
+fn floaty(f: Float64, xs: Array<Int64>) -> Int64 {
+    let g = f
+    if g == f && xs.length > 0 {
+        return xs[0]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn joined(a: String) -> Int64 {
+    let mut s = "ab"
+    s = s + a
+    if s.byteLength > 1 {
+        return Int64(s[1])
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

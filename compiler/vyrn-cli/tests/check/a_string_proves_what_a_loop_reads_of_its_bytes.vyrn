@@ -1,0 +1,21 @@
+// A string is its UTF-8 bytes, so a loop over them proves each read
+// and a count bounded by the byte length.
+fn count(s: String) -> Int64 where value >= 0 && value <= s.byteLength {
+    let mut n = 0
+    let mut i = 0
+    while i < s.byteLength where 0 <= i && i <= s.byteLength && 0 <= n && n <= i {
+        if s[i] == 32 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    let t = "a b"
+    let k = t[2]
+    return count("a b")
+}

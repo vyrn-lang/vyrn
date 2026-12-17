@@ -1,0 +1,28 @@
+// `e.name` holds `s`'s bytes, of which three are known, so the read
+// of the fourth is refused at the goal `index`.
+type Entry = { name: String, tags: Array<Int64>, n: Int32 }
+
+fn firstByte(e: Entry) -> Int64 {
+    if e.name.byteLength > 0 && e.tags.length > 1 {
+        let t = e.tags
+        let k = t[1]
+        return Int64(e.name[0])
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn make(s: consume String) -> Int64 {
+    let e = Entry { name: s, tags: [], n: 3 }
+    if e.name.byteLength > 2 {
+        return Int64(e.name[3])
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

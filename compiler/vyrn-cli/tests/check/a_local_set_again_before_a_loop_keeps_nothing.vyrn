@@ -1,0 +1,24 @@
+// A local the loop writes, or one set again before it, keeps no value the
+// loop reads: `n` that may not be the array's length leaves `xs[i]`
+// unproved.
+fn lastPositive(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut n = xs.length
+    if k > 0 {
+        n = k
+    }
+    let mut i = 0
+    let mut found = -1
+    while i < n {
+        if xs[i] > 0 {
+            found = i
+        }
+        i = i + 1
+    }
+    return found
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return lastPositive([3, -1, 4], 0)
+}

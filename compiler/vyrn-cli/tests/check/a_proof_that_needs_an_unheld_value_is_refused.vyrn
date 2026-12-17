@@ -1,0 +1,34 @@
+// Each read needs what the model does not hold: the equality of two
+// floats, a callee's result, the length of a joined string.
+fn helper(x: Int64) -> Int64 {
+    return x * 2
+}
+
+fn floatyBad(f: Float64, xs: Array<Int64>) -> Int64 {
+    let g = f
+    if g == f {
+        return xs[0]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn called(xs: Array<Int64>) -> Int64 {
+    let k = helper(3)
+    return xs[k]
+} proof {
+    case index => omega
+}
+
+fn joinedBad(a: String) -> Int64 {
+    let mut s = "ab"
+    s = s + a
+    return Int64(s[1])
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

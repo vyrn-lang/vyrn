@@ -1,0 +1,54 @@
+// A store into a place no slot holds changes nothing the model reads:
+// module state, a map's entry, an element of a field's array. A string
+// literal stored into a local is its length.
+type Bag = { xs: Array<Int64>, n: Int64 }
+
+let mut total: Int64 = 0
+
+fn counted(xs: Array<Int64>) -> Int64 {
+    total = xs.length
+    if xs.length > 0 {
+        return xs[0]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn mapped(m: Map<String, Int64>, xs: Array<Int64>) -> Int64 {
+    let mut n = m.copy()
+    n["k"] = 3
+    if xs.length > 1 {
+        return xs[1]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn bagged(b: Bag) -> Int64 {
+    let mut c = b.copy()
+    if c.xs.length > 0 {
+        c.xs[0] = 7
+        return c.n
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn relabeled(k: Int64) -> Int64 {
+    let mut s = "a"
+    if k > 0 {
+        s = "abc"
+    } else {
+        s = "xyz"
+    }
+    return Int64(s[2])
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

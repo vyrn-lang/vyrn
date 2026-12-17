@@ -359,7 +359,11 @@ compile, except `--contract`.
   with no body to judge; a callee that is not trap-free is a cause, so
   following the causes ends at one of those rows. It does not cover
   allocation failure, call-stack exhaustion, a `region` nesting past its
-  limit, or a failure inside a builtin with an I/O effect. `kernel:` says
+  limit, or a failure inside a builtin with an I/O effect. A `yes` reads
+  `yes, the logic kernel proves its N removed checks` where the compiler
+  proves, for the function's whole body, that no check the elision removed
+  can fail while each kept check runs; elsewhere the removed checks rest on
+  the elision's own facts. `kernel:` says
   whether a GPU could run it, by these rules in this order: its effect set
   is empty; it is trap-free; it is in no cycle of the call graph; every
   parameter, local and result is an integer or `Bool`, or a `read` array of

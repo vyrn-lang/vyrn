@@ -1,0 +1,28 @@
+// A record's field of a string or an array holds its length, so a read
+// of its bytes or elements proves against it, also through a borrow.
+type Entry = { name: String, tags: Array<Int64>, n: Int32 }
+
+fn firstByte(e: Entry) -> Int64 {
+    if e.name.byteLength > 0 && e.tags.length > 1 {
+        let t = e.tags
+        let k = t[1]
+        return Int64(e.name[0])
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn make(s: consume String) -> Int64 {
+    let e = Entry { name: s, tags: [], n: 3 }
+    if e.name.byteLength > 2 {
+        return Int64(e.name[2])
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

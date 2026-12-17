@@ -1,0 +1,22 @@
+// An array of records is one array per field, every array of one
+// length, so a loop over its elements proves what it reads of each.
+type P = { x: Int64, y: Int64 }
+
+fn sumx(ps: Array<P>) -> Int64 where value >= 0 {
+    let mut s = 0
+    let mut i = 0
+    while i < ps.length where 0 <= i && i <= ps.length && s >= 0 {
+        let p = ps[i]
+        if p.x > 0 && p.x < 1000 && s < 1000000 {
+            s = s + p.x
+        }
+        i = i + 1
+    }
+    return s
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}
