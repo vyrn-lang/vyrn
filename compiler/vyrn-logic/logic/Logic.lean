@@ -902,40 +902,74 @@ def Ex.fits : Ex -> F
   | .rel _ a b => .and a.fits b.fits
   | _ => F.ff
 
-/-- `q` with each `tru x` resolved by the comparison `0 <= t` (true) or `0 <= f`
-(false), whose disjunction holds. `none` where an atom or a premise reads `x`,
+/-- `b` under each `0 <= p` of `c`. -/
+def F.prem (b : F) : List Poly -> F
+  | [] => b
+  | p :: c => .imp (.atom p) (F.prem b c)
+
+/-- `b` under each alternative of `s`, a list of comparisons: `b` holds
+where one alternative's comparisons all hold. -/
+def F.under (b : F) : List (List Poly) -> F
+  | [] => .tt
+  | [c] => F.prem b c
+  | c :: s => .and (F.prem b c) (F.under b s)
+
+/-- Whether no comparison of side `s` reads local `k`. -/
+def Side.free (k : Nat) (s : List (List Poly)) : Bool :=
+  s.all (fun c => c.all (Poly.free k))
+
+/-- Some alternative of side `s` holds: each of its comparisons. -/
+def Side.holds (rho : Env) (s : List (List Poly)) : Prop :=
+  ∃ c ∈ s, ∀ p ∈ c, 0 <= p.eval rho.vals
+
+/-- `q` with each `tru x` resolved by the comparison's sides: `t` where it
+holds, `f` where it does not. `none` where an atom or a premise reads `x`,
 or a binder binds a local `x`, `t` or `f` reads. -/
-def F.resolve (x : Nat) (t f : Poly) : F -> Option F
+def F.resolve (x : Nat) (t f : List (List Poly)) : F -> Option F
   | .tt => some .tt
   | .atom l => if l.free x then some (.atom l) else none
   | .and a b => do some (.and (<- a.resolve x t f) (<- b.resolve x t f))
   | .imp h b => if h.free x then do some (.imp h (<- b.resolve x t f)) else none
   | .tru y a b =>
-    if y = x then do some (.and (.imp (.atom t) (<- a.resolve x t f)) (.imp (.atom f) (<- b.resolve x t f)))
+    if y = x then do some (.and ((<- a.resolve x t f).under t) ((<- b.resolve x t f).under f))
     else do some (.tru y (<- a.resolve x t f) (<- b.resolve x t f))
   | .all k lo hi b =>
-    if !Nat.beq k x && lo.free x && hi.free x && t.free k && f.free k then
+    if !Nat.beq k x && lo.free x && hi.free x && Side.free k t && Side.free k f then
       do some (.all k lo hi (<- b.resolve x t f))
     else none
   | .any k lo hi b =>
-    if !Nat.beq k x && lo.free x && hi.free x && t.free k && f.free k then
+    if !Nat.beq k x && lo.free x && hi.free x && Side.free k t && Side.free k f then
       do some (.any k lo hi (<- b.resolve x t f))
     else none
   | .laws o t => some (.laws o t)
+
+/-- `la = lb`, as one alternative of two comparisons. -/
+def Side.same (la lb : Poly) : List (List Poly) :=
+  [[lb.add (la.scale (-1)), la.add (lb.scale (-1))]]
+
+/-- `la != lb`: `la > lb` or `la < lb`. -/
+def Side.apart (la lb : Poly) : List (List Poly) :=
+  [[(la.add (lb.scale (-1))).add (Poly.const (-1))], [(lb.add (la.scale (-1))).add (Poly.const (-1))]]
 
 /-- What must hold before `set x c`, for a comparison `c`, for `q` to hold after. -/
 def cmpF (x : Nat) : Ex -> F -> Option F
   | .lt a b, q => do
     let la <- a.poly; let lb <- b.poly
     some (.and (.and a.fits b.fits) (<- q.resolve x
-      ((lb.add (la.scale (-1))).add (Poly.const (-1))) ((la.add (lb.scale (-1))))))
+      [[(lb.add (la.scale (-1))).add (Poly.const (-1))]] [[la.add (lb.scale (-1))]]))
   | .le a b, q => do
     let la <- a.poly; let lb <- b.poly
     some (.and (.and a.fits b.fits) (<- q.resolve x
-      (lb.add (la.scale (-1))) ((la.add (lb.scale (-1))).add (Poly.const (-1)))))
+      [[lb.add (la.scale (-1))]] [[(la.add (lb.scale (-1))).add (Poly.const (-1))]]))
+  | .eq a b, q => do
+    let la <- a.poly; let lb <- b.poly
+    some (.and (.and a.fits b.fits) (<- q.resolve x (Side.same la lb) (Side.apart la lb)))
+  | .ne a b, q => do
+    let la <- a.poly; let lb <- b.poly
+    some (.and (.and a.fits b.fits) (<- q.resolve x (Side.apart la lb) (Side.same la lb)))
   | .rel k a b, q => do
     let l <- (Ex.rel k a b).poly
-    some (.and (.and a.fits b.fits) (<- q.resolve x (l.add (Poly.const (-1))) (l.scale (-1))))
+    some (.and (.and a.fits b.fits) (<- q.resolve x [[l.add (Poly.const (-1))]] [[l.scale (-1)]]))
   | _, _ => none
 
 /-- `q` at each value `x` may take where `d * x` lies within `d - 1` of `l`
@@ -1715,8 +1749,38 @@ theorem F.subst_iff (x : Nat) (e : Poly) : forall (q q' : F), q.subst x e = some
         Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
     . exact absurd h (by simp)
 
-theorem F.resolve_sound (x : Nat) (t f : Poly) (v : Word) : forall (q q' : F), q.resolve x t f = some q' ->
-    forall (rho : Env), ((v.truth = true -> 0 <= t.eval rho.vals) /\ (v.truth = false -> 0 <= f.eval rho.vals)) ->
+theorem F.prem_sound (rho : Env) (b : F) : forall (c : List Poly),
+    (∀ p ∈ c, 0 <= p.eval rho.vals) -> (F.prem b c).holds rho -> b.holds rho
+  | [], _, h => h
+  | p :: c, hc, h => by
+    simp only [F.prem, F.holds] at h
+    exact F.prem_sound rho b c (fun q hq => hc q (List.mem_cons_of_mem p hq))
+      (h (hc p (List.mem_cons_self ..)))
+
+theorem F.under_sound (rho : Env) (b : F) : forall (s : List (List Poly)),
+    Side.holds rho s -> (F.under b s).holds rho -> b.holds rho
+  | [], ⟨_, hc, _⟩, _ => absurd hc (by simp)
+  | [c], ⟨c', hc, hp⟩, h => by
+    simp only [List.mem_singleton] at hc; subst hc
+    exact F.prem_sound rho b c' hp h
+  | c :: d :: s, ⟨c', hc, hp⟩, h => by
+    simp only [F.under, F.holds] at h
+    rcases List.mem_cons.mp hc with hc | hc
+    . subst hc; exact F.prem_sound rho b c' hp h.1
+    . exact F.under_sound rho b (d :: s) ⟨c', hc, hp⟩ h.2
+
+theorem Side.holds_set_free (rho : Env) (k : Nat) (w : Word) (s : List (List Poly))
+    (h : Side.free k s = true) : Side.holds (rho.set k w) s <-> Side.holds rho s := by
+  simp only [Side.free, List.all_eq_true] at h
+  simp only [Side.holds]
+  constructor
+  . rintro ⟨c, hc, hp⟩
+    exact ⟨c, hc, fun p hp' => by rw [<- Poly.eval_set_free rho k w p (h c hc p hp')]; exact hp p hp'⟩
+  . rintro ⟨c, hc, hp⟩
+    exact ⟨c, hc, fun p hp' => by rw [Poly.eval_set_free rho k w p (h c hc p hp')]; exact hp p hp'⟩
+
+theorem F.resolve_sound (x : Nat) (t f : List (List Poly)) (v : Word) : forall (q q' : F), q.resolve x t f = some q' ->
+    forall (rho : Env), ((v.truth = true -> Side.holds rho t) /\ (v.truth = false -> Side.holds rho f)) ->
     q'.holds rho -> q.holds (rho.set x v)
   | .tt, _, _, _, _, _ => trivial
   | .laws o t, q', h, rho, _, hq => by simp only [F.resolve, Option.some.injEq] at h; subst h; exact hq
@@ -1748,8 +1812,8 @@ theorem F.resolve_sound (x : Nat) (t f : Poly) (v : Word) : forall (q q' : F), q
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨a', ha, b', hb, rfl⟩ := h
       simp only [F.holds, set_same] at hq |-
-      exact ⟨fun ht => F.resolve_sound y t f v a a' ha rho hv (hq.1 (hv.1 ht)),
-        fun hf => F.resolve_sound y t f v b b' hb rho hv (hq.2 (hv.2 hf))⟩
+      exact ⟨fun ht => F.resolve_sound y t f v a a' ha rho hv (F.under_sound rho a' t (hv.1 ht) hq.1),
+        fun hf => F.resolve_sound y t f v b b' hb rho hv (F.under_sound rho b' f (hv.2 hf) hq.2)⟩
     . rename_i hy
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨a', ha, b', hb, rfl⟩ := h
@@ -1768,7 +1832,7 @@ theorem F.resolve_sound (x : Nat) (t f : Poly) (v : Word) : forall (q q' : F), q
       intro w h1 h2
       rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
       exact F.resolve_sound x t f v b b' hb (rho.set k w)
-        (by rw [Poly.eval_set_free rho k w t ht, Poly.eval_set_free rho k w f hf]; exact hv) (hq w h1 h2)
+        (by rw [Side.holds_set_free rho k w t ht, Side.holds_set_free rho k w f hf]; exact hv) (hq w h1 h2)
     . exact absurd h (by simp)
   | .any k lo hi b, q', h, rho, hv, hq => by
     simp only [F.resolve] at h
@@ -1783,7 +1847,7 @@ theorem F.resolve_sound (x : Nat) (t f : Poly) (v : Word) : forall (q q' : F), q
       refine ⟨w, h1, h2, ?_⟩
       rw [Env.set_comm rho v w (Ne.symm (ne_of_beq hk))]
       exact F.resolve_sound x t f v b b' hb (rho.set k w)
-        (by rw [Poly.eval_set_free rho k w t ht, Poly.eval_set_free rho k w f hf]; exact hv) h3
+        (by rw [Side.holds_set_free rho k w t ht, Side.holds_set_free rho k w f hf]; exact hv) h3
     . exact absurd h (by simp)
 
 theorem range_val {l : Poly} {rho : Env} (h : (range l).holds rho) :
@@ -1969,6 +2033,21 @@ theorem Word.ofBool_range (b : Bool) : 0 <= (Word.ofBool b).val /\ (Word.ofBool 
 theorem Word.ofBool_val (b : Bool) : (Word.ofBool b).val = cond b 1 0 := by
   cases b <;> simp only [Word.ofBool, cond] <;> rw [Word.wrap_val (by omega) (by omega)]
 
+theorem Side.holds_one (rho : Env) (p : Poly) : Side.holds rho [[p]] <-> 0 <= p.eval rho.vals := by
+  simp [Side.holds]
+
+theorem Side.holds_same (rho : Env) (la lb : Poly) :
+    Side.holds rho (Side.same la lb) <-> la.eval rho.vals = lb.eval rho.vals := by
+  simp only [Side.holds, Side.same, exists_eq_left, List.mem_cons,
+    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, Poly.eval_add, Poly.eval_scale]
+  omega
+
+theorem Side.holds_apart (rho : Env) (la lb : Poly) :
+    Side.holds rho (Side.apart la lb) <-> Ne (la.eval rho.vals) (lb.eval rho.vals) := by
+  simp only [Side.holds, Side.apart, List.mem_cons, List.not_mem_nil, or_false,
+    exists_eq_or_imp, exists_eq_left, forall_eq, Poly.eval_add, Poly.eval_scale, Poly.eval_const]
+  omega
+
 theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho : Env)
     (hq : q'.holds rho) : q.holds (rho.set x (e.eval rho)) := by
   cases e with
@@ -1976,7 +2055,7 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
     simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨la, ha, lb, hb, q'', hr, rfl⟩ := h
     apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
-    simp only [Ex.eval, Word.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not,
+    simp only [Ex.eval, Word.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not, Side.holds_one,
       Poly.eval_add, Poly.eval_scale, Poly.eval_const,
       <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
     omega
@@ -1984,10 +2063,26 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
     simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨la, ha, lb, hb, q'', hr, rfl⟩ := h
     apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
-    simp only [Ex.eval, Word.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not,
+    simp only [Ex.eval, Word.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not, Side.holds_one,
       Poly.eval_add, Poly.eval_scale, Poly.eval_const,
       <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
     omega
+  | eq a b =>
+    simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨la, ha, lb, hb, q'', hr, rfl⟩ := h
+    apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
+    simp only [Ex.eval, Word.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not,
+      Side.holds_same, Side.holds_apart,
+      <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
+    exact ⟨id, id⟩
+  | ne a b =>
+    simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨la, ha, lb, hb, q'', hr, rfl⟩ := h
+    apply F.resolve_sound x _ _ _ q q'' hr rho _ hq.2
+    simp only [Ex.eval, Word.truth_ofBool, decide_eq_true_eq, decide_eq_false_iff_not,
+      Side.holds_same, Side.holds_apart,
+      <- Ex.poly_sound rho a la ha hq.1.1, <- Ex.poly_sound rho b lb hb hq.1.2]
+    exact ⟨id, fun h => Classical.not_not.mp h⟩
   | rel k a b =>
     simp only [cmpF, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨l, hl, q'', hr, rfl⟩ := h
@@ -2001,7 +2096,7 @@ theorem cmpF_sound (x : Nat) (e : Ex) (q q' : F) (h : cmpF x e q = some q') (rho
       simp only [Word.ofBool, cond]; rw [Word.wrap_val (by omega) (by omega)]
     cases bb
     all_goals simp only [Word.truth_ofBool, Poly.eval_add, Poly.eval_scale, Poly.eval_const,
-      v0, v1] at e |-
+      Side.holds_one, v0, v1] at e |-
     all_goals (constructor <;> intro hh <;> (try simp at hh) <;> omega)
   | _ => simp [cmpF] at h
 
