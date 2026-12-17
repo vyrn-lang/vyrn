@@ -37,6 +37,7 @@
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
+- [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
 - [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.

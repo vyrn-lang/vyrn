@@ -174,6 +174,8 @@ pub enum Tactic {
 /// hypotheses, applied to them where the tactic runs.
 pub enum Term {
     Name(String),
+    /// A constant by its kernel name.
+    Const(Name),
     Expr(ExprId),
     Open(ExprId, Vec<String>),
 }
@@ -608,14 +610,23 @@ impl Prover<'_> {
                 return Ok((self.beta(e), Vec::new()));
             }
             Term::Name(n) => n,
+            Term::Const(n) => return self.constant(g, *n),
         };
         if let Some((_, x)) = g.hyps.iter().rev().find(|(n, _)| n == name) {
             return Ok((*x, Vec::new()));
         }
         let n = self.s.store().name(name);
+        self.constant(g, n)
+    }
+
+    /// The constant `n` at fresh universe levels, which a match solves.
+    fn constant(&mut self, g: &Goal, n: Name) -> Res<(ExprId, Vec<Name>)> {
         let params = match self.s.env().get(n) {
             Some(c) => c.params.len(),
-            None => return Err(self.fail(g, &format!("`{name}` names no hypothesis or constant"))),
+            None => {
+                let name = self.s.store().show_name(n);
+                return Err(self.fail(g, &format!("`{name}` names no hypothesis or constant")));
+            }
         };
         let st = self.s.store();
         let root = st.name("_u");
@@ -790,6 +801,23 @@ impl Prover<'_> {
         let Some(found) = self.find(target, l, &mut m) else {
             return Ok(None);
         };
+        // A premise the match leaves unknown is a hypothesis that states
+        // it: `rw(ih)` with `ih: j != k ==> a == b` and `h: j != k`.
+        for &x in &mv {
+            if m.get(x).is_some() {
+                continue;
+            }
+            let want = self.s.infer(x);
+            let want = self.kernel(g, want)?;
+            let want = m.subst(self.s.store(), want);
+            for &(_, h) in &g.hyps {
+                let t = self.s.infer(h);
+                if self.kernel(g, t)? == want {
+                    m.matches(self.s.store(), x, h);
+                    break;
+                }
+            }
+        }
         if !m.solved() {
             return Err(self.fail(g, "`rw` leaves an argument of the equation unknown"));
         }
@@ -939,7 +967,9 @@ impl Prover<'_> {
             let is_ite = matches!(st.head_const(head), Some((n, _)) if n == ite) && args.len() == 5;
             if is_ite {
                 let [alpha, c, d, yes, no] = [args[0], args[1], args[2], args[3], args[4]];
-                let refl = match self.eq_sides(c) {
+                let sides = self.eq_sides(c);
+                let eq = self.s.env().eq();
+                let refl = match sides {
                     Some((_, ty, a, b)) if a == b => {
                         let u = self.sort_of(g, ty)?;
                         let st = self.s.store();
@@ -950,11 +980,29 @@ impl Prover<'_> {
                     _ => None,
                 };
                 let st = self.s.store();
-                let negated = |st: &mut vyrn_logic::Store, p: ExprId| {
+                let negated = |st: &mut vyrn_logic::Store, p: ExprId, c: ExprId| {
                     let (h, xs) = st.spine(p);
                     matches!(st.head_const(h), Some((n, _)) if n == not)
                         && xs.len() == 1
                         && xs[0] == c
+                };
+                // An equation's hypothesis may state it either way round:
+                // `Eq.symm` and `Ne.symm` turn it.
+                // `b == a` for the condition `a == b`, read without
+                // building it.
+                let flipped = |st: &vyrn_logic::Store, p: ExprId| {
+                    let Some((u, ty, a, b)) = sides else {
+                        return false;
+                    };
+                    let (h, xs) = st.spine(p);
+                    matches!(st.head_const(h), Some((n, ls)) if n == eq && st.levels(ls) == [u])
+                        && xs[..] == [ty, b, a]
+                };
+                let turned = |st: &mut vyrn_logic::Store, by: &str, h: ExprId| {
+                    let (u, ty, a, b) = sides?;
+                    let r = st.name(by);
+                    let r = st.cnst(r, &[u]);
+                    Some(st.apps(r, &[ty, b, a, h]))
                 };
                 let by = refl
                     .map(|r| ("if_pos", r, yes))
@@ -965,8 +1013,20 @@ impl Prover<'_> {
                     })
                     .or_else(|| {
                         (hyps.iter())
-                            .find(|(_, ty)| negated(st, *ty))
+                            .find(|(_, ty)| negated(st, *ty, c))
                             .map(|(x, _)| ("if_neg", *x, no))
+                    })
+                    .or_else(|| {
+                        if let Some((x, _)) = hyps.iter().find(|(_, ty)| flipped(st, *ty)) {
+                            return Some(("if_pos", turned(st, "Eq.symm", *x)?, yes));
+                        }
+                        let (x, _) = (hyps.iter()).find(|(_, ty)| {
+                            let (h, xs) = st.spine(*ty);
+                            matches!(st.head_const(h), Some((n, _)) if n == not)
+                                && xs.len() == 1
+                                && flipped(st, xs[0])
+                        })?;
+                        Some(("if_neg", turned(st, "Ne.symm", *x)?, no))
                     });
                 if let Some((rule, why, branch)) = by {
                     let u = self.sort_of(g, alpha)?;

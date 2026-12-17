@@ -531,6 +531,16 @@ impl<'e, 's> Ob<'e, 's> {
         e
     }
 
+    /// The constant `name` with each of its universe parameters at level 0.
+    #[cfg(test)]
+    fn at(&mut self, name: &str) -> ExprId {
+        let n = self.env.store().name(name);
+        let params = self.env.env().get(n).map_or(0, |c| c.params.len());
+        let s = self.env.store();
+        let z = s.zero();
+        s.cnst(n, &vec![z; params])
+    }
+
     fn app(&mut self, f: ExprId, args: &[ExprId]) -> ExprId {
         self.env.store().apps(f, args)
     }
@@ -1826,7 +1836,7 @@ impl<'e, 's> Ob<'e, 's> {
 }
 
 /// A std intrinsic whose clause the logic proves of its model: the clause is
-/// a theorem, no postulate. The model of a `Map` is `Vyrn.Seq.Map`, its
+/// a theorem, no postulate. The model of a `Map` is std/mapmodel's, its
 /// entries in insertion order.
 pub struct Modeled {
     /// The type key of the `impl` the member is declared in, and its name.
@@ -1839,9 +1849,10 @@ pub struct Modeled {
     write: &'static str,
     #[cfg_attr(not(test), allow(dead_code))]
     valued: bool,
-    /// The theorem whose statement is the clause over the model.
+    /// The theorem whose statement is each part of the clause over the
+    /// model, in the clause's order: its atoms, then its frames.
     #[cfg_attr(not(test), allow(dead_code))]
-    theorem: &'static str,
+    theorems: &'static [&'static str],
 }
 
 /// Every std intrinsic whose clause is a theorem of its model.
@@ -1849,23 +1860,23 @@ pub const MODELED: &[Modeled] = &[
     Modeled {
         owner: "Map",
         member: "atSet",
-        write: "Vyrn.Seq.Map.set",
+        write: "std.mapmodel.set",
         valued: true,
-        theorem: "Vyrn.Seq.Map.atSet_clause",
+        theorems: &["std.mapmodel.hasSetSelf", "std.mapmodel.hasSetOther"],
     },
     Modeled {
         owner: "Map",
         member: "remove",
-        write: "Vyrn.Seq.Map.remove",
+        write: "std.mapmodel.remove",
         valued: false,
-        theorem: "Vyrn.Seq.Map.remove_clause",
+        theorems: &["std.mapmodel.hasRemoveSelf", "std.mapmodel.hasRemoveOther"],
     },
 ];
 
 /// The model of each function an atom of a modeled clause calls, by the
 /// member name its builtin row or link spells.
 #[cfg(test)]
-const MODEL_ATOMS: &[(&str, &str)] = &[("has", "Vyrn.Seq.Map.has")];
+const MODEL_ATOMS: &[(&str, &str)] = &[("has", "std.mapmodel.has")];
 
 #[cfg(test)]
 impl Certifier {
@@ -1892,9 +1903,10 @@ impl Certifier {
         let dec = ob.k1("DecidableEq");
         let dec = ob.app(dec, &[key]);
         let inst = ob.local(dec);
-        let pair = ob.k("Prod", 2);
-        let pair = ob.app(pair, &[key, val]);
-        let map = ob.list_of(pair);
+        let entry = ob.at("std.mapmodel.Entry");
+        let entry = ob.app(entry, &[key, val]);
+        let list = ob.at("std.logic.List");
+        let map = ob.app(list, &[entry]);
         let before = ob.local(map);
         let k = ob.local(key);
         let mut binders = vec![key, val, inst, before, k];
@@ -1904,7 +1916,8 @@ impl Certifier {
             binders.push(v);
             write.push(v);
         }
-        let after = ob.seq(m.write, &write);
+        let write_fn = ob.at(m.write);
+        let after = ob.app(write_fn, &write);
         // A name of the clause: `self` after the call, `old(self)` and `k`.
         let name = |e: &Element| match e {
             Element::Side(s) => match s.alone() {
@@ -1944,7 +1957,8 @@ impl Certifier {
                 .ok_or("an argument the model does not name")?;
             let mut all = vec![key, val, inst];
             all.extend(args);
-            let lhs = ob.seq(def, &all);
+            let def = ob.at(def);
+            let lhs = ob.app(def, &all);
             let rhs = ob.boolean(!o.neg);
             parts.push(ob.eq(bool_ty, lhs, rhs));
         }
@@ -1963,7 +1977,8 @@ impl Certifier {
                         }),
                     }
                 }
-                Some(ob.seq(def, &all))
+                let def = ob.at(def);
+                Some(ob.app(def, &all))
             };
             let now = at(after, &mut ob).ok_or("a frame argument the model does not name")?;
             let was = at(before, &mut ob).ok_or("a frame argument the model does not name")?;
@@ -1980,14 +1995,22 @@ impl Certifier {
             parts.push(ob.bind(true, &[j], body));
             ob.unbind(&[j]);
         }
-        let mut conj = parts.pop().ok_or("a clause with no part")?;
-        while let Some(p) = parts.pop() {
-            let and = ob.k("And", 0);
-            conj = ob.app(and, &[p, conj]);
+        if parts.len() != m.theorems.len() {
+            return Err(format!(
+                "a clause of {} parts proved by {} theorems",
+                parts.len(),
+                m.theorems.len()
+            ));
         }
-        let statement = ob.bind(true, &binders, conj);
-        let proof = ob.k(m.theorem, 0);
-        let out = ob.kernel(statement, proof);
+        let mut out = Ok(());
+        for (part, theorem) in parts.into_iter().zip(m.theorems) {
+            let statement = ob.bind(true, &binders, part);
+            let proof = ob.at(theorem);
+            out = out.and_then(|()| {
+                ob.kernel(statement, proof)
+                    .map_err(|e| format!("{theorem}: {e}"))
+            });
+        }
         drop(session);
         self.env.store.release(mark);
         self.cache.consts.clear();
@@ -2017,10 +2040,13 @@ mod tests {
     use super::*;
 
     /// `Map`'s `atSet` and `remove` state their clauses as postulates of a
-    /// builtin; each is the statement of a theorem over `Vyrn.Seq.Map`.
+    /// builtin; each part is the statement of a theorem of std/mapmodel.
     #[test]
     fn each_modeled_clause_is_its_theorem() {
-        let mut c = Certifier::new();
+        let mut c = Certifier {
+            env: map_model(),
+            cache: Cache::default(),
+        };
         for m in MODELED {
             let f = m.decl().expect("the modeled member is declared");
             assert!(f.ret_clause.is_some(), "{} states a clause", m.member);
@@ -2028,6 +2054,24 @@ mod tests {
                 panic!("{}.{}: {why}", m.owner, m.member);
             }
         }
+    }
+
+    /// std/mapmodel's theorems, proved from its Vyrn source.
+    fn map_model() -> vyrn_logic::Env {
+        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let std = std.canonicalize().expect("the std tree");
+        let path = std.join("mapmodel.vyrn");
+        let slash = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+        let src = std::fs::read_to_string(&path).expect("std/mapmodel.vyrn");
+        let opts = vyrn_frontend::loader::LoadOptions {
+            std_root: Some(slash(&std)),
+            expansions: vyrn_frontend::project::Expansions::shared(),
+            ..Default::default()
+        };
+        let resolver = vyrn_frontend::loader::DiskResolver;
+        let program = crate::pipeline::load(&src, &slash(&path), &opts, &resolver, None)
+            .expect("std/mapmodel checks");
+        crate::theorem::library(&program, "std.mapmodel").expect("std/mapmodel's theorems prove")
     }
 
     /// Each rule the walk keeps a key atom by is its theorem's statement.

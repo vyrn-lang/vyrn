@@ -1,0 +1,131 @@
+/// The logic's model of a `Map<K, V>`: its entries in insertion order, each
+/// key once, and the theorems that prove a map's update clauses.
+///
+/// A key's equality is decided (`K: Eq`). The clauses std/builtins and
+/// std/map state of `m[k] = v` and `m.remove(k)` are theorems here.
+
+import { List } from "std/logic"
+
+/// An entry of a map: its key and its value.
+type Entry<K, V> = { key: K, value: V }
+
+/// `m[k]`: the value of `k`'s entry, or `None`.
+fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V> {
+    return match m {
+        Nil => None,
+        Cons(e, t) => if e.key == k { Some(e.value) } else { get(t, k) },
+    }
+}
+
+/// `m.has(k)`.
+fn has<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Bool {
+    return match m {
+        Nil => false,
+        Cons(e, t) => if e.key == k { true } else { has(t, k) },
+    }
+}
+
+/// `m[k] = v`: updates `k`'s entry in place, or appends one.
+fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>> {
+    return match m {
+        Nil => Cons(Entry { key: k, value: v }, Nil),
+        Cons(e, t) => if e.key == k { Cons(Entry { key: e.key, value: v }, t) } else { Cons(e, set(t, k, v)) },
+    }
+}
+
+/// `m.remove(k)`: the entries without `k`'s.
+fn remove<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>> {
+    return match m {
+        Nil => Nil,
+        Cons(e, t) => if e.key == k { remove(t, k) } else { Cons(e, remove(t, k)) },
+    }
+}
+
+/// A read of the key just set is its value.
+theorem getSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where get(set(m, k, v), k) == Some(v) {
+    induction m {
+        Nil => simp(set, get),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(set, get, a),
+            false, a => simp(set, get, a, ih),
+        },
+    }
+}
+
+/// A read of any other key is as before the update.
+theorem getSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where forall j: K, j != k ==> get(set(m, k, v), j) == get(m, j) {
+    induction m {
+        Nil => intro(j, h) simp(set, get, h),
+        Cons(e, t), ih => intro(j, h) cases e.key == k {
+            true, a => simp(set, get, a, h),
+            false, a => simp(set, get, a, ih, h),
+        },
+    }
+}
+
+/// `m[k] = v`'s clause in std/builtins (`IndexStore for Map`'s `atSet`):
+/// the map holds `k` ...
+theorem hasSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where has(set(m, k, v), k) == true {
+    induction m {
+        Nil => simp(set, has),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(set, has, a),
+            false, a => simp(set, has, a, ih),
+        },
+    }
+}
+
+/// ... and every other key exactly where it held it before.
+theorem hasSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where forall j: K, j != k ==> has(set(m, k, v), j) == has(m, j) {
+    induction m {
+        Nil => intro(j, h) simp(set, has, h),
+        Cons(e, t), ih => intro(j, h) cases e.key == k {
+            true, a => simp(set, has, a, h),
+            false, a => simp(set, has, a, ih, h),
+        },
+    }
+}
+
+/// A read of the key just removed is `None`.
+theorem getRemoveSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K) where get(remove(m, k), k) == None {
+    induction m {
+        Nil => simp(remove, get),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(remove, a, ih),
+            false, a => simp(remove, get, a, ih),
+        },
+    }
+}
+
+/// A read of any other key is as before the removal.
+theorem getRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, j != k ==> get(remove(m, k), j) == get(m, j) {
+    induction m {
+        Nil => intro(j, h) simp(remove, get),
+        Cons(e, t), ih => intro(j, h) cases e.key == k {
+            true, a => simp(remove, get, a, ih, h),
+            false, a => simp(remove, get, a, ih, h),
+        },
+    }
+}
+
+/// `m.remove(k)`'s clause in std/map: the map holds no `k` ...
+theorem hasRemoveSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K) where has(remove(m, k), k) == false {
+    induction m {
+        Nil => simp(remove, has),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(remove, a, ih),
+            false, a => simp(remove, has, a, ih),
+        },
+    }
+}
+
+/// ... and every other key exactly where it held it before.
+theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, j != k ==> has(remove(m, k), j) == has(m, j) {
+    induction m {
+        Nil => intro(j, h) simp(remove, has),
+        Cons(e, t), ih => intro(j, h) cases e.key == k {
+            true, a => simp(remove, has, a, ih, h),
+            false, a => simp(remove, has, a, ih, h),
+        },
+    }
+}

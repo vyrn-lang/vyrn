@@ -100,7 +100,7 @@ pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagno
             break;
         }
     }
-    let root = e.env.store.name(t.name.as_str());
+    let root = e.theorem_name(t);
     let st = &e.env.store;
     let (mut named, mut walked) = (HashSet::new(), HashSet::new());
     let mut todo = vec![root];
@@ -158,7 +158,7 @@ pub fn export(
         }
     }
     let roots: Vec<Name> = (program.theorems.iter())
-        .map(|t| e.env.store.name(t.name.as_str()))
+        .map(|t| e.theorem_name(t))
         .collect();
     vyrn_logic::export::write(&e.env, &roots, out).map_err(|e| e.to_string())
 }
@@ -183,6 +183,25 @@ pub fn foundation(program: &Program) -> Result<vyrn_logic::Env, String> {
         match owner {
             Some(d) => e.declare(d).map(drop)?,
             None => return Err(format!("the program declares no `{to}`")),
+        }
+    }
+    Ok(e.env)
+}
+
+/// The logic of `program`'s theorems, with the root read as
+/// the module `path` (`std.mapmodel`): each declaration's kernel name is
+/// `path` and its written name, as where a program imports the root. The
+/// compiler's own uses of a std module's theorems read them from here.
+///
+/// # Errors
+///
+/// The refusal of the first theorem its tactics do not prove.
+pub fn library(program: &Program, path: &str) -> Result<vyrn_logic::Env, String> {
+    let mut e = Elab::new(program);
+    e.root = path.into();
+    for t in &program.theorems {
+        if let Some(refusal) = e.judge(t, false, &mut Vec::new()) {
+            return Err(refusal.message);
         }
     }
     Ok(e.env)
@@ -276,6 +295,10 @@ struct Elab<'a> {
     declared: HashMap<*const ast::TypeDecl, Name>,
     /// Each module's path in kernel names, by its key.
     paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
+    /// The root's module path: `root`, or the module [`library`] reads it as.
+    root: std::rc::Rc<str>,
+    /// `root` interned, once a theorem is named.
+    root_name: Option<Name>,
     /// The type of each local the elaboration made: `FVar(i)` has type
     /// `lctx[i]`, in every session, across the declarations added between.
     lctx: Vec<ExprId>,
@@ -329,6 +352,8 @@ impl<'a> Elab<'a> {
             types: HashMap::new(),
             declared: HashMap::new(),
             paths: Default::default(),
+            root: "root".into(),
+            root_name: None,
             lctx: Vec::new(),
             fresh: 0,
             open: Vec::new(),
@@ -472,7 +497,7 @@ impl<'a> Elab<'a> {
             script.push(self.tactic(&step.tactic, &scope)?);
         }
         let value = vyrn_prove::prove(&mut self.env, ty, &script, trace).map_err(Fail::Open)?;
-        let name = self.env.store.name(t.name.as_str());
+        let name = self.theorem_name(t);
         let decl = Decl::Theorem {
             name,
             params: levels,
@@ -814,7 +839,13 @@ impl<'a> Elab<'a> {
         if let Some(t) = (self.program.theorems.iter())
             .find(|t| self.program.spellings.written(t.name.as_str()) == name)
         {
-            return Ok(vyrn_prove::Term::Name(t.name.as_str().to_string()));
+            // A theorem not proved has no constant: the prover's refusal
+            // names it as written.
+            let n = self.theorem_name(t);
+            return Ok(match self.env.get(n) {
+                Some(_) => vyrn_prove::Term::Const(n),
+                None => vyrn_prove::Term::Name(t.name.as_str().to_string()),
+            });
         }
         match self.function(name) {
             Some(f) => {
@@ -824,7 +855,7 @@ impl<'a> Elab<'a> {
                     .store
                     .head_const(c)
                     .expect("a function is a constant");
-                Ok(vyrn_prove::Term::Name(self.env.store.show_name(n)))
+                Ok(vyrn_prove::Term::Const(n))
             }
             None => Ok(vyrn_prove::Term::Name(name.clone())),
         }
@@ -854,7 +885,7 @@ impl<'a> Elab<'a> {
             .store
             .head_const(c)
             .expect("a function is a constant");
-        Ok(vyrn_prove::Term::Name(self.env.store.show_name(n)))
+        Ok(vyrn_prove::Term::Const(n))
     }
 
     fn function(&self, name: &str) -> Option<&'a Function> {
@@ -999,7 +1030,7 @@ impl<'a> Elab<'a> {
             return p.clone();
         }
         let path: std::rc::Rc<str> = match module {
-            None => "root".into(),
+            None => self.root.clone(),
             Some(key) => {
                 let std = vyrn_frontend::manifest::std_root();
                 let spec =
@@ -1009,6 +1040,19 @@ impl<'a> Elab<'a> {
         };
         self.paths.borrow_mut().insert(module.clone(), path.clone());
         path
+    }
+
+    /// The kernel name of the root's theorem `t`: the root's module path and
+    /// its written name, as every declaration's.
+    fn theorem_name(&mut self, t: &ast::Theorem) -> Name {
+        let pre = match self.root_name {
+            Some(n) => n,
+            None => {
+                let path = self.root.clone();
+                *self.root_name.insert(self.env.store.name(&path))
+            }
+        };
+        self.env.store.name_str(pre, t.name.as_str())
     }
 
     /// The inductive of the program's enum or record `d`, declared from its
