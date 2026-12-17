@@ -25,6 +25,7 @@ compiler/vyrn-cli/tests/check/a_binder_in_an_initializer_shadows_later_state.vyr
 compiler/vyrn-cli/tests/check/a_binding_shadows_a_variant_of_its_name.vyrn	0	cbf29ce484222325	20	18	f55b13e3a35c0d8e
 compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn	0	cbf29ce484222325	20	16	1d271b9f47217e8f
 compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_name.vyrn	0	cbf29ce484222325	20	19	e6557719818a0051
+compiler/vyrn-cli/tests/check/a_body_returns_a_decision_and_a_claim_calls_a_method.vyrn	0	cbf29ce484222325	20	20	1b0e12d0d2cf6ccd
 compiler/vyrn-cli/tests/check/a_body_that_breaks_its_implication_is_refused.vyrn	0	cbf29ce484222325	20	16	a19da44caf1a1048
 compiler/vyrn-cli/tests/check/a_body_that_names_an_unfixed_type_parameter_is_refused.vyrn	0	cbf29ce484222325	20	19	716bc283ff72250d
 compiler/vyrn-cli/tests/check/a_bool_constant_takes_no_integer.vyrn	0	cbf29ce484222325	20	17	c9b70d724cc3ec1e

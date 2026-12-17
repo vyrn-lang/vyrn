@@ -1,4 +1,5 @@
 root	verdict	theorems	declarations	constants
+compiler/vyrn-cli/tests/check/a_body_returns_a_decision_and_a_claim_calls_a_method.vyrn	exported	4	64	83
 compiler/vyrn-cli/tests/check/a_false_theorem_over_a_record_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_generic_key_is_compared_by_its_eq_bound.vyrn	exported	2	59	82
 compiler/vyrn-cli/tests/check/a_programs_own_nat_is_its_own_type_in_the_logic.vyrn	exported	1	4	9

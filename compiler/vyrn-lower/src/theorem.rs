@@ -345,6 +345,20 @@ struct Rec {
 impl<'a> Elab<'a> {
     /// An elaboration of `program`'s theorems over std/logic's export.
     fn new(program: &'a Program) -> Elab<'a> {
+        // A std module checked on its own is named by its std path, as when
+        // a program imports it: std/logic's `Nat` is `std.logic.Nat`.
+        let std = vyrn_frontend::manifest::std_root();
+        let key = std::path::Path::new(&program.spellings.root).canonicalize();
+        let key = key.map_or_else(
+            |_| program.spellings.root.clone(),
+            |k| k.display().to_string(),
+        );
+        let root = match std.as_deref().filter(|r| key.starts_with(r)) {
+            Some(r) => (vyrn_frontend::loader::import_specifier("", &key, Some(r)))
+                .replace('/', ".")
+                .into(),
+            None => "root".into(),
+        };
         Elab {
             program,
             env: image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote"),
@@ -352,7 +366,7 @@ impl<'a> Elab<'a> {
             types: HashMap::new(),
             declared: HashMap::new(),
             paths: Default::default(),
-            root: "root".into(),
+            root,
             root_name: None,
             lctx: Vec::new(),
             fresh: 0,
@@ -397,6 +411,15 @@ impl<'a> Elab<'a> {
     /// After the types, a local deciding the equality of each type whose
     /// bound is `Eq`, as Lean's `DecidableEq`: a body's `a == b` on it reads
     /// that decision ([`vyrn_prove::decision`]), and a caller passes its own.
+    /// Whether the type parameter `tp`'s bounds grant `Eq`, so the logic
+    /// decides its equality.
+    fn decides(&self, bounds: &ast::Bounds, tp: &str) -> bool {
+        let eq = Role::Eq.name();
+        let protocols = &self.program.protocols;
+        (bounds.get(tp))
+            .is_some_and(|bs| (bs.iter()).any(|b| vyrn_frontend::prelude::grants(protocols, b, eq)))
+    }
+
     fn open_types(
         &mut self,
         tps: &[ast::TypeParam],
@@ -416,12 +439,8 @@ impl<'a> Elab<'a> {
             levels.push(u);
             xs.push(x);
         }
-        let eq = Role::Eq.name();
         for (tp, x) in tps.iter().zip(xs.clone()) {
-            if bounds
-                .get(&tp.name)
-                .is_some_and(|bs| bs.iter().any(|b| b == eq))
-            {
+            if self.decides(bounds, &tp.name) {
                 let ty = vyrn_prove::dec_eq_type(&mut self.s(), x)
                     .ok_or("a type parameter whose equality the logic cannot state")?;
                 xs.push(self.local(ty));
@@ -485,9 +504,8 @@ impl<'a> Elab<'a> {
         }
         let claim = self.prop(&t.claim, &scope)?;
         let ty = self.s().bind(true, &xs, claim);
-        let eq = Role::Eq.name();
         let decs = (t.type_params.iter())
-            .filter(|tp| (t.type_bounds.get(&tp.name)).is_some_and(|bs| bs.iter().any(|b| b == eq)))
+            .filter(|tp| self.decides(&t.type_bounds, &tp.name))
             .map(|tp| format!("{}.decEq", tp.name));
         let names = (t.type_params.iter().map(|tp| tp.name.clone()))
             .chain(decs)
@@ -897,6 +915,26 @@ impl<'a> Elab<'a> {
             .head_const(c)
             .expect("a function is a constant");
         Ok(vyrn_prove::Term::Const(n))
+    }
+
+    /// The function `recv.m(..)` calls: the member `m` an impl gives the
+    /// receiver's type.
+    fn method(&mut self, m: &str, recv: &Expr, scope: &Scope) -> Res<String> {
+        let r = self.expr(recv, None, scope)?;
+        let t = self.type_of(r)?;
+        let (tn, _) = (self.env.store.head_const(t)).ok_or("a receiver of no named type")?;
+        let key = self.types.get(&tn).ok_or("a receiver of no logic type")?;
+        let has = |b: &&ast::ImplBlock| {
+            vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(key.as_str())
+                && (b.methods.iter()).any(|f| f.name.ends_with(&format!("${m}")) || f.name == m)
+        };
+        let block = (self.program.impls.iter().find(has))
+            .ok_or_else(|| format!("no impl gives `{key}` a member `{m}`"))?;
+        Ok(vyrn_frontend::types::impl_method_name(
+            &block.protocol,
+            key,
+            m,
+        ))
     }
 
     fn function(&self, name: &str) -> Option<&'a Function> {
@@ -1523,6 +1561,42 @@ impl<'a> Elab<'a> {
 
     /// `e` as a term of type `want` where it is known.
     fn expr(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<ExprId> {
+        let relation = matches!(
+            e,
+            Expr::Binary { .. }
+                | Expr::Unary {
+                    op: ast::UnOp::Not,
+                    ..
+                }
+        );
+        let boolean = self.env.store.name("Bool");
+        match want {
+            Some(w) if relation && self.env.store.head_const(w).map(|h| h.0) == Some(boolean) => {
+                self.decided(e, w, scope)
+            }
+            _ => self.written(e, want, scope),
+        }
+    }
+
+    /// A proposition where a `Bool` is wanted, such as `a == b` a body
+    /// returns: its decision, `decide p`. A `Bool` operation stays one.
+    fn decided(&mut self, e: &Expr, boolean: ExprId, scope: &Scope) -> Res<ExprId> {
+        let v = self.written(e, Some(boolean), scope)?;
+        let t = self.type_of(v)?;
+        if self.env.store.head_const(t).is_some() {
+            return Ok(v);
+        }
+        let inst = vyrn_prove::decision(&mut self.s(), v).ok_or_else(|| {
+            let shown = vyrn_frontend::core::check::spelled(e);
+            format!("`{shown}` has no decision in the logic")
+        })?;
+        let decide = self.env.store.name("Decidable.decide");
+        let decide = self.env.store.cnst(decide, &[]);
+        Ok(self.env.store.apps(decide, &[v, inst]))
+    }
+
+    /// `e` as written, of the type `want` when it names one.
+    fn written(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<ExprId> {
         match e {
             Expr::Int(n, _) => {
                 let t = want.ok_or("a literal needs a type the context gives")?;
@@ -1565,6 +1639,15 @@ impl<'a> Elab<'a> {
                     return Ok(*x);
                 }
                 self.call(name, &[], want, scope)
+            }
+            Expr::Call {
+                name,
+                args,
+                form: ast::CallForm::Method,
+                ..
+            } => {
+                let linked = self.method(name, &args[0], scope)?;
+                self.call(&linked, args, want, scope)
             }
             Expr::Call { name, args, .. } => self.call(name, args, want, scope),
             Expr::Binary { op, lhs, rhs, .. } if connective(*op).is_some() => {
