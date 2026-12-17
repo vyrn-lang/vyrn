@@ -32,7 +32,9 @@ impl Index for String {
     intrinsic fn at(read self, i: Int64) -> read UInt8
 }
 
-/// `for c in s` walks the code points.
+/// `for c in s` walks the UTF-8 bytes in order, each as an `Int64`: a
+/// code point past ASCII comes as its two to four bytes. `s.nth(i)` is the
+/// byte at offset `i`.
 impl Iterate for String {
     intrinsic fn size(self) -> Int64
     intrinsic fn nth(read self, i: Int64) -> read Int64
