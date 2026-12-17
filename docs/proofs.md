@@ -33,8 +33,8 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] B1, logic form: `oddSum(n) == n * n`. #438 (`examples/oddsum.vyrn`, `b1.rs`).
 - [x] B2: `reverse(reverse(xs)) == xs`. #444 (`examples/reverse.vyrn`).
 - [ ] `Nat`, `Int` and `List` in std/logic, written in Vyrn, and the Lean they replace deleted. Open: `Nat` and `List` are in `std/logic.vyrn`; `Int` is not; `Logic.lean` keeps its own `Nat` and `List` (`grep -n '^inductive' compiler/vyrn-logic/logic/Logic.lean`).
-- [ ] The rule of 2026-11-25 lifted and decision 48 rewritten. Open: `docs/decisions.md` still states both (line 48: "Full dependent types would turn the compiler into a proof assistant"; line 308: no `prove` block, no ghost `let`, no clause function).
-- [ ] The decision that std/logic is Lean source "until stage 3 gives Vyrn theorem syntax" retired. Open: `docs/decisions.md` line 632 still states it, and stage 3 has landed. `compiler/vyrn-logic/tests/ratchet.rs` (branch proofs-vyrn-foundation, not on main) holds `Logic.lean` to its line count.
+- [ ] The rule of 2026-11-25 lifted, and the decision that refinements stop short of full dependent types rewritten. Open: `docs/decisions.md` still states both ("Full dependent types would turn the compiler into a proof assistant"; "No `prove(c)`, no `prove` block, no ghost `let` and no clause function").
+- [ ] The decision that std/logic is Lean source "until stage 3 gives Vyrn theorem syntax" retired. Open: `docs/decisions.md` still states it ("std/logic is Lean source"), and stage 3 has landed. `compiler/vyrn-logic/tests/ratchet.rs` (branch proofs-vyrn-foundation, not on main) holds `Logic.lean` to its line count.
 
 ## Stage 4: programs
 
@@ -42,7 +42,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] Tactics `ring` and `bounds`. #458 (`compiler/vyrn-lower/src/theorem.rs`, `Tactic::Ring`, `Tactic::Bounds`).
 - [ ] Tactics `calc` and `auto`. Open: neither name appears in `compiler/` (`git grep -n '"auto"\|calc' compiler`).
 - [x] A product of two values in a clause, where a `proof` block proves it. #458 (rule `ClauseProduct`).
-- [ ] `docs/language.md` drops the "only a literal factor" sentence the refusal no longer says. Open: line 266 still quotes it.
+- [ ] `docs/language.md` drops the "only a literal factor" sentence the refusal no longer says. Open: its Refinement types section still quotes it.
 - [x] Value-type constructors `T(x)` and `T?(x)`. #475 (`docs/language.md`, `Index<xs>?(i)`).
 - [x] `countbad.vyrn` refused. #448 (`compiler/vyrn-cli/tests/proved/core/countbad.vyrn`).
 - [x] B1, loop form. #458 (`examples/sumoddloop.vyrn`).
