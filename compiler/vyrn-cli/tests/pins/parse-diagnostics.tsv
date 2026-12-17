@@ -445,6 +445,7 @@ compiler/vyrn-cli/tests/check/accepts_valid_compile_time_construction.vyrn	0	cbf
 compiler/vyrn-cli/tests/check/allows_a_consume_of_a_value_that_owns_no_heap_inside_a_region.vyrn	0	cbf29ce484222325	20	16	f3198d93f1125053
 compiler/vyrn-cli/tests/check/allows_nonheap_stores_out_of_region.vyrn	0	cbf29ce484222325	20	18	5085881c0f6b1744
 compiler/vyrn-cli/tests/check/allows_region_local_heap_binding.vyrn	0	cbf29ce484222325	20	17	3409be94c67e846e
+compiler/vyrn-cli/tests/check/an_alias_of_an_array_reads_as_the_array.vyrn	0	cbf29ce484222325	20	19	71284c3c97634838
 compiler/vyrn-cli/tests/check/an_annotation_field_is_an_int_a_string_or_a_bool.vyrn	0	cbf29ce484222325	20	19	41e81094aea878f2
 compiler/vyrn-cli/tests/check/an_annotation_generator_takes_a_type_code_and_an_interface_first.vyrn	0	cbf29ce484222325	20	20	04b27838cd9e9893
 compiler/vyrn-cli/tests/check/an_annotation_holds_literals.vyrn	0	cbf29ce484222325	20	19	3e958e9011c4ccb1
@@ -512,6 +513,7 @@ compiler/vyrn-cli/tests/check/an_implication_joins_opaque_atoms.vyrn	0	cbf29ce48
 compiler/vyrn-cli/tests/check/an_implication_moves_its_conclusion_to_the_caller.vyrn	0	cbf29ce484222325	20	19	d519fff1a9336222
 compiler/vyrn-cli/tests/check/an_implication_needs_its_premise_at_the_call.vyrn	0	cbf29ce484222325	20	15	765a45ba1f02bd92
 compiler/vyrn-cli/tests/check/an_imported_type_name_is_not_a_value.vyrn	0	cbf29ce484222325	20	15	1373e5e12998c691
+compiler/vyrn-cli/tests/check/an_index_past_an_aliased_array_is_refused.vyrn	0	cbf29ce484222325	20	17	0182002bb5a4b51f
 compiler/vyrn-cli/tests/check/an_index_store_takes_the_key_type_a_lookup_takes.vyrn	0	cbf29ce484222325	20	17	1a1c7876a607cc94
 compiler/vyrn-cli/tests/check/an_inline_refinement_in_an_enum_variant_is_a_diagnostic_not_a_panic.vyrn	1	6e235062bdc853a0	20	20	146cf9ff8e0f0a49
 compiler/vyrn-cli/tests/check/an_inline_refinement_on_a_merged_record_is_a_diagnostic_not_a_panic.vyrn	1	6e235062bdc853a0	20	20	3e463c3b04c893ac

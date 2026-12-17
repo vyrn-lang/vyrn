@@ -1,0 +1,16 @@
+// An alias of an array holds its length, so an index past it is refused.
+type Nums = Array<Int64>
+
+fn third(ns: Nums) -> Int64 {
+    if ns.length > 1 {
+        return ns[2]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    let ns: Nums = [1, 2, 3]
+    return third(ns)
+}

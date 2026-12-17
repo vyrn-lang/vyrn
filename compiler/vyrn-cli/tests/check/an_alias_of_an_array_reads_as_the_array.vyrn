@@ -1,0 +1,18 @@
+// An alias of an array or a string reads as what it names.
+type Nums = Array<Int64>
+type Name = String
+
+fn first(ns: Nums, s: Name) -> Int64 {
+    if ns.length > 0 && s.byteLength > 1 {
+        let b = s[1]
+        return ns[0]
+    }
+    return 0
+} proof {
+    case index => omega
+}
+
+fn main() -> Int64 {
+    let ns: Nums = [1, 2, 3]
+    return first(ns, "ab")
+}

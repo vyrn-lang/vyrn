@@ -257,6 +257,14 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             return Ok(Kind::Array { elem });
         }
         Type::Named(n) => match types.get(n.as_str()) {
+            // An alias of an array or a string reads as what it names.
+            Some(d)
+                if d.type_params.is_empty()
+                    && d.members.is_empty()
+                    && (d.base.array_of().is_some() || d.base.is_string()) =>
+            {
+                return kind_of(&d.base, types, next);
+            }
             Some(d) if d.type_params.is_empty() => d.base.clone(),
             _ => return Ok(Kind::Opaque),
         },
