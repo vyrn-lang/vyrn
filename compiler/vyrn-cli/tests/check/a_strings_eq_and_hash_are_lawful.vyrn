@@ -1,0 +1,11 @@
+// A `String` is the list of its bytes in the logic, and std/lawful proves
+// its `==` is equality and its hash respects it, through `List`'s laws.
+import { LawfulHash } from "std/lawful"
+
+theorem sameString(a: String, b: String) where a.eq(b) == true ==> a == b {
+    apply String.sound
+}
+
+theorem sameHash(a: String, b: String) where a.eq(b) == true ==> a.hash() == b.hash() {
+    apply String.respects
+}

@@ -480,8 +480,19 @@ pub fn proofs(program: &mut Program) {
                 continue;
             };
             let key = program.spellings.written(&key);
+            // A generic impl's type parameters and bounds are the proof's:
+            // `impl<T: Eq> LawfulEq for List<T>` proves its laws for each `T`.
+            let mut type_bounds = b.type_bounds.clone();
+            for (tp, bs) in &t.type_bounds {
+                type_bounds.extend(tp, bs.iter().cloned());
+            }
             let t = crate::ast::Theorem {
                 name: format!("{key}.{}", proof.name).into(),
+                type_params: (b.type_params.iter())
+                    .chain(&t.type_params)
+                    .cloned()
+                    .collect(),
+                type_bounds,
                 tactics: proof.tactics.clone(),
                 of: Some(b.ty.clone()),
                 module: b.module.clone(),

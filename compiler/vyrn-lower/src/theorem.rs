@@ -507,12 +507,13 @@ impl<'a> Elab<'a> {
 
     fn theorem(&mut self, t: &ast::Theorem, trace: Option<&mut Vec<Seen>>) -> Result<(), Fail> {
         let mut scope = Scope::default();
-        // A theorem an impl proves names the impl's type `Self`.
+        let (levels, mut xs) = self.open_types(&t.type_params, &t.type_bounds, &mut scope)?;
+        // A theorem an impl proves names the impl's type `Self`, over the
+        // impl's type parameters.
         if let Some(of) = &t.of {
             let me = self.ty(of, &scope)?;
             scope.types.push((ast::SELF.to_string(), me));
         }
-        let (levels, mut xs) = self.open_types(&t.type_params, &t.type_bounds, &mut scope)?;
         for p in &t.params {
             let ty = self.ty(&p.ty, &scope)?;
             let x = self.local(ty);
@@ -958,6 +959,27 @@ impl<'a> Elab<'a> {
     /// The function `recv.m(..)` calls: the member `m` an impl gives the
     /// receiver's type.
     fn method(&mut self, m: &str, recv: &Expr, scope: &Scope) -> Res<Sig> {
+        let key = self.receiver_key(recv, scope)?;
+        (self.member_fn(&key, m)?).ok_or_else(|| format!("no impl gives `{key}` a member `{m}`"))
+    }
+
+    /// The program's name of the function the impl for the type keyed
+    /// `key` gives as its member `m`, where a program impl gives one.
+    fn linked_member(&self, key: &str, m: &str) -> Option<String> {
+        let named = |f: &Function| f.name.ends_with(&format!("${m}")) || f.name == m;
+        let block = self.program.impls.iter().find(|b| {
+            vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(key)
+                && b.methods.iter().any(named)
+        })?;
+        Some(vyrn_frontend::types::impl_method_name(
+            &block.protocol,
+            key,
+            m,
+        ))
+    }
+
+    /// The key of the type of the receiver `recv`, by its own type.
+    fn receiver_key(&mut self, recv: &Expr, scope: &Scope) -> Res<String> {
         let r = self.expr(recv, None, scope)?;
         // The receiver's own type names its impl: `Int8`'s, not the `Int`
         // it unfolds to.
@@ -968,12 +990,8 @@ impl<'a> Elab<'a> {
             None => self.type_of(r)?,
         };
         let (tn, _) = (self.env.store.head_const(t)).ok_or("a receiver of no named type")?;
-        let key = self
-            .types
-            .get(&tn)
-            .ok_or("a receiver of no logic type")?
-            .clone();
-        (self.member_fn(&key, m)?).ok_or_else(|| format!("no impl gives `{key}` a member `{m}`"))
+        let key = self.types.get(&tn).ok_or("a receiver of no logic type")?;
+        Ok(key.clone())
     }
 
     /// The member `m` an impl gives the type keyed `key`: the program's
@@ -981,13 +999,7 @@ impl<'a> Elab<'a> {
     /// reads as its model's member of the same protocol and name where the
     /// model has one, and as a function it knows nothing of otherwise.
     fn member_fn(&mut self, key: &str, m: &str) -> Res<Option<Sig>> {
-        let named = |f: &Function| f.name.ends_with(&format!("${m}")) || f.name == m;
-        let has = |b: &&ast::ImplBlock| {
-            vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(key)
-                && b.methods.iter().any(named)
-        };
-        if let Some(block) = self.program.impls.iter().find(has) {
-            let linked = vyrn_frontend::types::impl_method_name(&block.protocol, key, m);
+        if let Some(linked) = self.linked_member(key, m) {
             let f = (self.function(&linked))
                 .ok_or_else(|| format!("`{key}.{m}` has no meaning in the logic"))?;
             return self.func(f).map(Some);
@@ -1018,7 +1030,10 @@ impl<'a> Elab<'a> {
         if let Some(sig) = self.fns.get(&linked) {
             return Ok(*sig);
         }
-        let me = vyrn_frontend::types::numeric_conv_target(key)
+        let me = (vyrn_frontend::types::numeric_conv_target(key))
+            .or_else(|| {
+                Some(Type::string()).filter(|t| vyrn_frontend::types::built_in_key(t) == Some(key))
+            })
             .ok_or_else(|| format!("`{key}` is no built-in type"))?;
         let scope = Scope::default();
         let mut xs = Vec::new();
@@ -1045,11 +1060,7 @@ impl<'a> Elab<'a> {
         let n = st.name(&linked);
         let c = st.cnst(n, &[]);
         if self.env.get(n).is_none() {
-            let model = self.model_of(key)?;
-            let value = match model {
-                Some(k) if k != key => self.member_fn(&k, m)?.map(|s| s.c),
-                _ => None,
-            };
+            let value = self.modeled(key, m, &xs)?;
             let decl = match value {
                 Some(value) => Decl::Def {
                     name: n,
@@ -1125,6 +1136,44 @@ impl<'a> Elab<'a> {
         None
     }
 
+    /// The built-in type `key`'s member `m` over the locals `xs` of its
+    /// signature, as its model's member: `a.eq(b)` on the model's values,
+    /// where the model has an `m`.
+    fn modeled(&mut self, key: &str, m: &str, xs: &[ExprId]) -> Res<Option<ExprId>> {
+        let Some(k) = self.model_of(key)? else {
+            return Ok(None);
+        };
+        if k == key || self.member_fn(&k, m)?.is_none() {
+            return Ok(None);
+        }
+        let n = self
+            .env
+            .store
+            .name(&format!("{}.{key}", vyrn_logic::BUILTINS));
+        let Some(Kind::Def { value: model, .. }) = self.env.get(n).map(|c| &c.kind) else {
+            return Ok(None);
+        };
+        let (model, me) = (*model, self.env.store.cnst(n, &[]));
+        let mut scope = Scope::default();
+        let mut ys = Vec::new();
+        for (i, &x) in xs.iter().enumerate() {
+            let t = self.s().local_type(x);
+            let t = (self.env.store).replace(t, &mut |_, y, _| (y == me).then_some(model));
+            let y = self.local(t);
+            scope.locals.push((format!("{i}"), y));
+            ys.push(y);
+        }
+        let args: Vec<Expr> = (0..xs.len())
+            .map(|i| Expr::var(format!("{i}"), 0))
+            .collect();
+        let mut call = Expr::call(m, args, 0);
+        if let Expr::Call { form, .. } = &mut call {
+            *form = ast::CallForm::Method;
+        }
+        let v = self.expr(&call, None, &scope)?;
+        Ok(Some(self.s().bind(false, &ys, v)))
+    }
+
     /// The program key of the model of the built-in type `key`, the type
     /// its definition in the logic unfolds to.
     fn model_of(&mut self, key: &str) -> Res<Option<String>> {
@@ -1164,18 +1213,16 @@ impl<'a> Elab<'a> {
                 let b = self.env.store.name("Bool");
                 return Ok(self.env.store.cnst(b, &[]));
             }
-            Type::Named(k) | Type::Param(k) => (k, &[]),
-            Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
-            // A run-time integer of any width is its own type, whose
-            // definition is its value, an integer.
-            Type::Int | Type::IntN { .. } => {
-                let key = vyrn_frontend::types::built_in_key(t).ok_or("an integer of no width")?;
+            // A run-time scalar is its own type, whose definition is its
+            // model: an integer of any width an `Int`, a `String` a list.
+            _ if t.is_string() || matches!(t, Type::Int | Type::IntN { .. }) => {
+                let key = vyrn_frontend::types::built_in_key(t).ok_or("a scalar of no name")?;
                 let n = self
                     .env
                     .store
                     .name(&format!("{}.{key}", vyrn_logic::BUILTINS));
                 if self.env.get(n).is_none() {
-                    let int = self.int()?;
+                    let int = self.model(t)?;
                     let st = &mut self.env.store;
                     let one = st.succ(st.zero());
                     let ty = st.sort(one);
@@ -1192,6 +1239,8 @@ impl<'a> Elab<'a> {
                 }
                 return Ok(self.env.store.cnst(n, &[]));
             }
+            Type::Named(k) | Type::Param(k) => (k, &[]),
+            Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
             Type::Fn(params, ret) => {
                 let mut xs = Vec::new();
                 for t in params {
@@ -1249,6 +1298,29 @@ impl<'a> Elab<'a> {
     }
 
     /// std/logic's `Int`, the model of a run-time integer.
+    /// The logic type the run-time scalar type `t` stands for: an integer
+    /// of any width is an `Int`, and a `String` the `List` of its bytes.
+    fn model(&mut self, t: &Type) -> Res<ExprId> {
+        if !t.is_string() {
+            return self.int();
+        }
+        let d = (self.decls())
+            .find(|d| self.kernel_name(d) == vyrn_logic::LIST)
+            .ok_or_else(|| {
+                let logic = vyrn_frontend::loader::LOGIC_SPEC;
+                format!("a `String` is a list of the logic where {logic} is imported")
+            })?;
+        let byte = Type::IntN {
+            bits: 8,
+            signed: false,
+        };
+        let list = Type::App(
+            ast::Head::Decl(d.name.as_str().into()),
+            vec![ast::Arg::Type(byte)],
+        );
+        self.ty(&list, &Scope::default())
+    }
+
     fn int(&mut self) -> Res<ExprId> {
         let int = vyrn_logic::INT[0];
         let d = (self.decls())
@@ -1748,7 +1820,12 @@ impl<'a> Elab<'a> {
         let mut changed = vec![false; names.len()];
         for e in arms.iter().filter_map(|a| a.body.as_expr()) {
             walk(e, &mut |e| match e {
-                Expr::Call { name, args, .. } if name == f.name.as_str() => {
+                Expr::Call {
+                    name, args, form, ..
+                } if name == f.name.as_str()
+                    || (*form == ast::CallForm::Method
+                        && f.name.ends_with(&format!("${name}"))) =>
+                {
                     for (i, (a, p)) in args.iter().zip(&names).enumerate() {
                         changed[i] |= !matches!(a, Expr::Var { name, .. } if name == p);
                     }
@@ -1923,7 +2000,12 @@ impl<'a> Elab<'a> {
     /// `e` as a proposition: a `Bool` value `b` is `b == true`.
     fn prop(&mut self, e: &Expr, scope: &Scope) -> Res<ExprId> {
         let prop = self.env.store.sort(self.env.store.zero());
-        let p = self.expr(e, Some(prop), scope)?;
+        // A call or a local has its own type, a `Bool` one included.
+        let want = match e {
+            Expr::Call { .. } | Expr::Var { .. } => None,
+            _ => Some(prop),
+        };
+        let p = self.expr(e, want, scope)?;
         let t = self.type_of(p)?;
         let boolean = self.env.store.name("Bool");
         if self.env.store.head_const(t).map(|h| h.0) != Some(boolean) {
@@ -2035,14 +2117,24 @@ impl<'a> Elab<'a> {
                 form: ast::CallForm::Method,
                 ..
             } => {
+                // A call of the member being elaborated, on a field of its
+                // matched parameter, is that field's induction hypothesis.
+                if let Some(r) = scope.rec.filter(|r| r.name.ends_with(&format!("${name}"))) {
+                    let key = self.receiver_key(&args[0], scope)?;
+                    if self.linked_member(&key, name).as_deref() == Some(r.name.as_str()) {
+                        let xs = (args.iter())
+                            .map(|a| self.expr(a, None, scope))
+                            .collect::<Res<Vec<_>>>()?;
+                        return self.ih(r, &xs, scope);
+                    }
+                }
                 let sig = self.method(name, &args[0], scope)?;
                 self.instance(name, sig.c, sig.types, args, want, scope)
             }
             Expr::Call { name, args, .. } => self.call(name, args, want, scope),
             Expr::Binary { op, lhs, rhs, .. } if connective(*op).is_some() => {
-                let prop = self.env.store.sort(self.env.store.zero());
-                let l = self.expr(lhs, Some(prop), scope)?;
-                let r = self.expr(rhs, Some(prop), scope)?;
+                let l = self.prop(lhs, scope)?;
+                let r = self.prop(rhs, scope)?;
                 Ok(match connective(*op).expect("a connective") {
                     "" => self.env.store.pi(l, r),
                     c => {
@@ -2380,6 +2472,7 @@ impl<'a> Elab<'a> {
         let mut out = self.env.store.apps(head, &targs);
         for (_, v) in decs {
             let t = m.get(v).ok_or("a bounded type argument not known here")?;
+            self.lawful_decision(t)?;
             let dec = vyrn_prove::dec_eq(&mut self.s(), t).ok_or_else(|| {
                 format!("`{name}` needs a decision of equality on its type argument")
             })?;

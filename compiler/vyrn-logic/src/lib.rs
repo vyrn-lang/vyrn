@@ -264,6 +264,9 @@ pub const BUILTINS: &str = "std.builtins";
 /// equality, so the logic decides equality on that type by `==`.
 pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
 
+/// std/logic's `List`, a run-time `String`'s model: its bytes in order.
+pub const LIST: &str = "std.logic.List";
+
 /// std/logic's `Int` and its two constructors, which Lean's `Int` links to
 /// ([`LEAN_LINKS`]).
 pub const INT: [&str; 3] = [

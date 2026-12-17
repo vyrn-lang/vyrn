@@ -385,6 +385,7 @@ compiler/vyrn-cli/tests/check/a_stream_box_unboxed_twice_is_refused.vyrn	0	cbf29
 compiler/vyrn-cli/tests/check/a_strict_result_needs_the_ties_removed.vyrn	0	cbf29ce484222325	20	18	7141eaa7581cf5f3
 compiler/vyrn-cli/tests/check/a_string_literal_is_its_bytes_and_a_read_past_them_is_refused.vyrn	0	cbf29ce484222325	20	18	5fda71973ff0485b
 compiler/vyrn-cli/tests/check/a_string_proves_what_a_loop_reads_of_its_bytes.vyrn	0	cbf29ce484222325	20	16	4bf4a7092237a39d
+compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	0	cbf29ce484222325	20	17	213c4c4263ccf6c4
 compiler/vyrn-cli/tests/check/a_struct_literal_after_self_names_a_namespace.vyrn	1	d1a6b67dacc0ef58	20	20	f67a9a8d1c35aac4
 compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	876557483765d33b
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	9b61c25026178c52	20	20	00f2e0260c5e82ef
@@ -1935,9 +1936,9 @@ std/json5.vyrn	0	cbf29ce484222325	20	18	ac4decb75dfa71c6
 std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
-std/lawful.vyrn	0	cbf29ce484222325	20	16	641c68a42d7a3b96
+std/lawful.vyrn	0	cbf29ce484222325	20	19	740cdb403272e603
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
-std/logic.vyrn	0	cbf29ce484222325	20	15	bd6be9738802a278
+std/logic.vyrn	0	cbf29ce484222325	20	18	73b81df679f4e7b5
 std/map.vyrn	0	cbf29ce484222325	20	20	a67fe4e7280a2e43
 std/mapmodel.vyrn	0	cbf29ce484222325	20	18	4a3673e500cab65e
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7

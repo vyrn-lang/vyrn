@@ -88,6 +88,23 @@ impl Eq for Int {
 /// A list: empty, or a head before a list.
 export type List<T> = enum { Nil, Cons(T, List<T>) }
 
+/// Equality, element by element, by each element's own equality.
+impl<T: Eq> Eq for List<T> {
+    type Other = List<T>
+    fn eq(self, other: List<T>) -> Bool {
+        return match self {
+            Nil => match other {
+                Nil => true,
+                Cons(y, ys) => false,
+            },
+            Cons(x, xs) => match other {
+                Nil => false,
+                Cons(y, ys) => x == y && xs.eq(ys),
+            },
+        }
+    }
+}
+
 /// The elements of `xs`, then those of `ys`.
 export fn append<T>(xs: List<T>, ys: List<T>) -> List<T> {
     return match xs {

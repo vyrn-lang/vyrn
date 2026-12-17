@@ -4,7 +4,7 @@
 /// The logic decides `a == b` on a type with a `LawfulEq` impl by its `eq`,
 /// and a fact about a map's key reads the laws of both protocols.
 
-import { Int, Nat } from "std/logic"
+import { Int, List, Nat } from "std/logic"
 
 /// An `Eq` whose `==` is equality: a value equals itself, and two values
 /// it calls equal are the same value. A fact about a map's key reads it.
@@ -58,6 +58,32 @@ impl LawfulEq for Int {
             NegSucc(n) => intro(b) cases b {
                 OfNat(m) => simp(Int.eq),
                 NegSucc(m) => simp(Int.eq) intro(h) rw(h),
+            },
+        }
+    }
+}
+
+/// A list's `==` is equality, for elements of any type: the logic decides
+/// an element's `==` as equality itself.
+impl<T: Eq> LawfulEq for List<T> {
+    theorem reflexive {
+        induction a {
+            Nil => simp(List.eq),
+            Cons(h, t), ih => simp(List.eq, ih),
+        }
+    }
+
+    theorem sound {
+        induction a {
+            Nil => intro(b) cases b {
+                Nil => intro(h) rfl,
+                Cons(y, u) => simp(List.eq),
+            },
+            Cons(x, t), ih => intro(b) cases b {
+                Nil => simp(List.eq),
+                Cons(y, u) => simp(List.eq) intro(h) cases h {
+                    intro(l, r) => rw(l, ih)
+                },
             },
         }
     }
@@ -167,5 +193,28 @@ impl LawfulHash for Int64 {
         intro(b)
         intro(h)
         rw(Int64.sound)
+    }
+}
+
+/// A `String` is the list of its bytes, and its `==` the list's.
+impl LawfulEq for String {
+    theorem reflexive {
+        simp(String.eq)
+        apply List.reflexive
+    }
+
+    theorem sound {
+        intro(b)
+        simp(String.eq)
+        apply List.sound
+    }
+}
+
+/// A `String`'s hash respects its `==`.
+impl LawfulHash for String {
+    theorem respects {
+        intro(b)
+        intro(h)
+        rw(String.sound)
     }
 }
