@@ -36,6 +36,24 @@ impl Mul for Nat {
     }
 }
 
+/// Equality, by recursion on both operands. A claim reads `a == b` as the
+/// logic's equality, and a body as its decision.
+impl Eq for Nat {
+    type Other = Nat
+    fn eq(self, other: Nat) -> Bool {
+        return match self {
+            Zero => match other {
+                Zero => true,
+                Succ(b) => false,
+            },
+            Succ(a) => match other {
+                Zero => false,
+                Succ(b) => a == b,
+            },
+        }
+    }
+}
+
 /// An order on `Nat`. A body or a claim reads `a < b` as the logic's
 /// relation `Nat.lt`, never through this member, which a theorem cannot
 /// name.
