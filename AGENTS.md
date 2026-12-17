@@ -95,6 +95,7 @@ Small:
 Safe:
 - A refusal is the kernel's or the checker's, stated once, witnessed in `compiler/vyrn-cli/tests/all/refusals.rs`.
 - A panic in a pass is a defect in the pass; a silent acceptance is worse. The refusal driver panics on an empty slot; keep it so.
+- A temporary exception, or a rule that holds "until X", is written as a check that fails when X lands or the exception grows, never as prose.
 - Never order a placement by a hash map. Order is the source's: line, column, then key. The lowering pin runs each root ten times to catch this.
 
 Fast: before you claim speed or spend lines on it, write down which layer the change touches and its number before and after. A micro-optimization the numbers do not license is deleted; a slower path they do license stays, and the commit body says why.
