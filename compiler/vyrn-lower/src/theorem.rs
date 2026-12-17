@@ -272,6 +272,10 @@ struct Elab<'a> {
     fns: HashMap<String, Sig>,
     /// Each std/logic type elaborated, by its inductive: its linked name.
     types: HashMap<Name, String>,
+    /// Each declaration declared, by its address, and its inductive.
+    declared: HashMap<*const ast::TypeDecl, Name>,
+    /// Each module's path in kernel names, by its key.
+    paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
     /// The type of each local the elaboration made: `FVar(i)` has type
     /// `lctx[i]`, in every session, across the declarations added between.
     lctx: Vec<ExprId>,
@@ -323,6 +327,8 @@ impl<'a> Elab<'a> {
             env: image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote"),
             fns: HashMap::new(),
             types: HashMap::new(),
+            declared: HashMap::new(),
+            paths: Default::default(),
             lctx: Vec::new(),
             fresh: 0,
             open: Vec::new(),
@@ -714,9 +720,7 @@ impl<'a> Elab<'a> {
         self.function(n).is_some()
             || (self.program.theorems.iter())
                 .any(|t| self.program.spellings.written(t.name.as_str()) == n)
-            || self
-                .decls()
-                .any(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == n)))
+            || self.with_variant(n).is_some()
     }
 
     /// A tactic's argument: a hypothesis by its name, or a logic function,
@@ -793,10 +797,7 @@ impl<'a> Elab<'a> {
         if let Some((_, me)) = scope.declaring.iter().find(|(n, _)| n == k) {
             return Ok(*me);
         }
-        let d = self
-            .decls()
-            .find(|d| d.name == k)
-            .ok_or_else(|| format!("`{k}` names no declared type"))?;
+        let d = (self.named(k)).ok_or_else(|| format!("`{k}` names no declared type"))?;
         let n = self.declare(d)?;
         let mut targs = Vec::new();
         let mut levels = Vec::new();
@@ -814,11 +815,32 @@ impl<'a> Elab<'a> {
         Ok(self.env.store.apps(c, &targs))
     }
 
-    /// Every type the program declares, then each ambient sum, `Option`
-    /// and `Result`, whose home's copy the link drops.
+    /// Every type the program declares. An ambient sum, `Option` or
+    /// `Result`, whose home's copy the link drops, is reached only by its
+    /// name ([`Elab::named`]), a variant ([`Elab::with_variant`]) or its
+    /// shape, so a compile parses its home only when a theorem reads it.
     fn decls(&self) -> impl Iterator<Item = &'a ast::TypeDecl> {
-        let sums = vyrn_frontend::sums::all().iter().map(|s| s.decl());
-        self.program.type_decls.iter().chain(sums)
+        self.program.type_decls.iter()
+    }
+
+    /// The declaration named `key`: the program's, else an ambient sum's.
+    fn named(&self, key: &str) -> Option<&'a ast::TypeDecl> {
+        let sums = vyrn_frontend::sums::all().iter();
+        (self.decls().find(|d| d.name == key))
+            .or_else(|| sums.filter(|s| s.name == key).map(|s| s.decl()).next())
+    }
+
+    /// The enum with a variant `name`: the program's, else an ambient sum's.
+    fn with_variant(&self, name: &str) -> Option<&'a ast::TypeDecl> {
+        let sums = vyrn_frontend::sums::all().iter();
+        (self.decls())
+            .filter(|d| d.is_enum)
+            .find(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == name)))
+            .or_else(|| {
+                sums.filter(|s| s.variants.iter().any(|v| v.0 == name))
+                    .map(|s| s.decl())
+                    .next()
+            })
     }
 
     /// The declaration a resolved enum or record `t` instantiates, and its
@@ -826,7 +848,10 @@ impl<'a> Elab<'a> {
     /// shape two declarations instantiate names neither.
     fn declared(&self, t: &Type) -> Res<(&'a ast::TypeDecl, Vec<Type>)> {
         let mut found = Vec::new();
-        for d in self.decls() {
+        let sums = (vyrn_frontend::sums::all().iter())
+            .filter(|s| matches!(t, Type::Enum(vs) if s.is(vs)))
+            .map(|s| s.decl());
+        for d in self.decls().chain(sums) {
             let ps: Vec<&str> = d.type_params.iter().map(|p| p.name.as_str()).collect();
             let mut args = vec![None; ps.len()];
             let shaped = match (&d.base, t) {
@@ -853,9 +878,27 @@ impl<'a> Elab<'a> {
         let home = vyrn_frontend::sums::all().iter().find(|s| s.declares(d));
         let path = match home {
             Some(s) => s.home.replace('/', "."),
-            None => module_path(&d.module),
+            None => self.module_path(&d.module).to_string(),
         };
         format!("{path}.{}", self.program.spellings.written(&d.name))
+    }
+
+    /// The kernel path of the module `module`: `std.logic` for std/logic,
+    /// `root` for the root file, computed once per module.
+    fn module_path(&self, module: &Option<ast::Name>) -> std::rc::Rc<str> {
+        if let Some(p) = self.paths.borrow().get(module) {
+            return p.clone();
+        }
+        let path: std::rc::Rc<str> = match module {
+            None => "root".into(),
+            Some(key) => {
+                let std = vyrn_frontend::manifest::std_root();
+                let spec = vyrn_frontend::loader::import_specifier("", key.as_str(), std.as_deref());
+                spec.trim_start_matches("./").replace('/', ".").into()
+            }
+        };
+        self.paths.borrow_mut().insert(module.clone(), path.clone());
+        path
     }
 
     /// The inductive of the program's enum or record `d`, declared from its
@@ -864,6 +907,15 @@ impl<'a> Elab<'a> {
     /// Where the logic already holds an inductive of its name, each
     /// constructor must have the type the source gives it, in order.
     fn declare(&mut self, d: &ast::TypeDecl) -> Res<Name> {
+        if let Some(&n) = self.declared.get(&std::ptr::from_ref(d)) {
+            return Ok(n);
+        }
+        let n = self.declare_new(d)?;
+        self.declared.insert(std::ptr::from_ref(d), n);
+        Ok(n)
+    }
+
+    fn declare_new(&mut self, d: &ast::TypeDecl) -> Res<Name> {
         let name = self.type_name(d);
         let n = self.env.store.name(&name);
         if self.types.contains_key(&n) {
@@ -938,7 +990,7 @@ impl<'a> Elab<'a> {
     /// The declaration of the logic type `ind`, where the program has one.
     fn declared_of(&self, ind: Name) -> Option<&'a ast::TypeDecl> {
         let key = self.types.get(&ind)?;
-        self.decls().find(|d| d.name == *key)
+        self.named(key)
     }
 
     /// The constructors of the inductive `ind`, each by the name of the
@@ -952,7 +1004,7 @@ impl<'a> Elab<'a> {
             .types
             .get(&ind)
             .ok_or("a type the logic did not declare")?;
-        let d = (self.decls().find(|d| d.name == *key)).ok_or("a type no program declares")?;
+        let d = self.named(key).ok_or("a type no program declares")?;
         let names: Vec<String> = match &d.base {
             Type::Enum(vs) => vs.iter().map(|v| v.name.clone()).collect(),
             _ => vec!["mk".into()],
@@ -1050,7 +1102,7 @@ impl<'a> Elab<'a> {
             _ if !self.program.logic_only(&f.module) => {
                 format!(
                     "{}.{}",
-                    module_path(&f.module),
+                    self.module_path(&f.module),
                     self.program.spellings.written(name)
                 )
             }
@@ -1487,10 +1539,7 @@ impl<'a> Elab<'a> {
                 let t = self.type_of(x)?;
                 let (ind, _) = (self.env.store.head_const(t)).ok_or("a field of no named type")?;
                 let key = self.types.get(&ind).ok_or("a field of no logic type")?;
-                let d = self
-                    .decls()
-                    .find(|d| d.name == *key)
-                    .ok_or_else(|| format!("`{key}` names no declared type"))?;
+                let d = (self.named(key)).ok_or_else(|| format!("`{key}` names no declared type"))?;
                 let Type::Record(fs) = &d.base else {
                     return Err(format!("`{key}` has no field `{field}`"));
                 };
@@ -1692,10 +1741,7 @@ impl<'a> Elab<'a> {
     /// The constructor `name` of a logic-only enum, at its own universe
     /// parameters, and how many parameters of its type it takes first.
     fn ctor(&mut self, name: &str) -> Res<(ExprId, usize)> {
-        let d = self
-            .decls()
-            .filter(|d| d.is_enum)
-            .find(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == name)))
+        let d = (self.with_variant(name))
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
         let ind = self.declare(d)?;
         let n = (self.variants(ind)?.into_iter())
@@ -1722,17 +1768,6 @@ impl<'a> Elab<'a> {
     }
 }
 
-/// Calls `visit` on `e` and on each expression inside it the logic reads.
-/// The kernel path of the module `module`: its import specifier, a std
-/// module's `std/` one, each `/` a `.`; the root's is `root`.
-fn module_path(module: &Option<ast::Name>) -> String {
-    let Some(key) = module else {
-        return "root".into();
-    };
-    let std = vyrn_frontend::manifest::std_root();
-    let spec = vyrn_frontend::loader::import_specifier("", key.as_str(), std.as_deref());
-    spec.trim_start_matches("./").replace('/', ".")
-}
 
 /// Whether `t` is `pattern` with each of `params` replaced by a type,
 /// recording each replacement in `args`.
