@@ -722,6 +722,17 @@ impl<'a> Elab<'a> {
         arms: &[ast::TacticArm],
         scope: &Scope,
     ) -> Res<Vec<vyrn_prove::Case>> {
+        // Only a `cases` proposition reads an arm's names (`Elab::open`).
+        fn splits(ts: &[ast::TacticAt]) -> bool {
+            ts.iter().any(|t| match &t.tactic {
+                ast::Tactic::Cases(..) => true,
+                ast::Tactic::Induction(_, arms) => arms.iter().any(|a| splits(&a.tactics)),
+                _ => false,
+            })
+        }
+        if !arms.iter().any(|a| splits(&a.tactics)) {
+            return self.arms(arms, scope);
+        }
         let Some(&(_, local)) = scope.locals.iter().rev().find(|(n, _)| n == x) else {
             return self.arms(arms, scope);
         };

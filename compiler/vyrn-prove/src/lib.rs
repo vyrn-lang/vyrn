@@ -300,6 +300,21 @@ fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, Expr
     }
 }
 
+/// The `N` arguments of `e` where it is the constant `head` applied to
+/// exactly `N`, read without allocating.
+fn applied<const N: usize>(st: &vyrn_logic::Store, e: ExprId, head: Name) -> Option<[ExprId; N]> {
+    let mut args = [e; N];
+    let mut f = e;
+    for i in (0..N).rev() {
+        let Expr::App(g, a) = st.node(f) else {
+            return None;
+        };
+        args[i] = a;
+        f = g;
+    }
+    matches!(st.node(f), Expr::Const(n, _) if n == head).then_some(args)
+}
+
 /// The constant `name` where the environment has it.
 fn known(s: &mut Session, name: &str) -> Option<ExprId> {
     let n = s.store().name(name);
@@ -394,6 +409,10 @@ struct Prover<'a> {
     fresh: u64,
     /// What the proof saw, where the caller traces it.
     trace: Option<&'a mut Vec<Seen>>,
+    /// The names `ite` and `Not`, interned once.
+    ite_not: Option<(Name, Name)>,
+    /// The stack `decided` walks a target with, kept between calls.
+    walk: Vec<ExprId>,
 }
 
 /// The closed proof of the closed statement `ty` by `script`. Where `trace`
@@ -415,6 +434,8 @@ pub fn prove(
         fills: Vec::new(),
         fresh: 0,
         trace,
+        ite_not: None,
+        walk: Vec::new(),
     };
     let root = p.hole();
     let goal = Goal {
@@ -900,13 +921,21 @@ impl Prover<'_> {
                 None => {
                     // A fact that is no equation decides an `if`: `simp(a)`
                     // with `a: x != k`.
+                    // Read without opening the binders: only the head of the
+                    // conclusion decides.
                     let ty = self.s.infer(te.0);
                     let ty = self.kernel(g, ty)?;
-                    let (_, concl) = self.open_pis(ty, usize::MAX);
-                    match self.eq_sides(concl) {
-                        Some(_) => eqs.push(te),
-                        None if te.1.is_empty() && concl == ty => facts.push((te.0, ty)),
-                        None => eqs.push(te),
+                    let mut concl = ty;
+                    while let Expr::Pi(_, b) = self.s.store().node(concl) {
+                        concl = b;
+                    }
+                    let eq = self.s.env().eq();
+                    let st = self.s.store();
+                    let (h, _) = st.spine(concl);
+                    let is_eq = matches!(st.head_const(h), Some((n, _)) if n == eq);
+                    match is_eq || !te.1.is_empty() || concl != ty {
+                        true => eqs.push(te),
+                        false => facts.push((te.0, ty)),
                     }
                 }
             }
@@ -950,23 +979,43 @@ impl Prover<'_> {
         t: ExprId,
         facts: &[(ExprId, ExprId)],
     ) -> Res<Option<(ExprId, ExprId)>> {
-        let mut hyps = facts.to_vec();
-        for (_, x) in &g.hyps {
-            let ty = self.s.infer(*x);
-            hyps.push((*x, self.kernel(g, ty)?));
-        }
-        let ite = self.s.store().name("ite");
-        let not = self.s.store().name("Not");
-        let mut todo = vec![t];
+        let mut todo = std::mem::take(&mut self.walk);
+        todo.clear();
+        todo.push(t);
+        let found = self.decide_first(g, t, facts, &mut todo);
+        self.walk = todo;
+        found
+    }
+
+    /// [`Prover::decided`] over the stack `todo`, which holds `t`.
+    fn decide_first(
+        &mut self,
+        g: &Goal,
+        t: ExprId,
+        facts: &[(ExprId, ExprId)],
+        todo: &mut Vec<ExprId>,
+    ) -> Res<Option<(ExprId, ExprId)>> {
+        // The hypotheses' types, read once the first `if` is found.
+        let mut hyps: Vec<(ExprId, ExprId)> = Vec::new();
+        let mut read = false;
+        let (ite, not) = *self.ite_not.get_or_insert_with(|| {
+            let st = self.s.store();
+            (st.name("ite"), st.name("Not"))
+        });
         while let Some(e) = todo.pop() {
             let st = self.s.store();
             if st.bvars(e) > 0 {
                 continue;
             }
-            let (head, args) = st.spine(e);
-            let is_ite = matches!(st.head_const(head), Some((n, _)) if n == ite) && args.len() == 5;
-            if is_ite {
-                let [alpha, c, d, yes, no] = [args[0], args[1], args[2], args[3], args[4]];
+            if let Some([alpha, c, d, yes, no]) = applied::<5>(st, e, ite) {
+                if !read {
+                    read = true;
+                    hyps.extend_from_slice(facts);
+                    for (_, x) in &g.hyps {
+                        let ty = self.s.infer(*x);
+                        hyps.push((*x, self.kernel(g, ty)?));
+                    }
+                }
                 let sides = self.eq_sides(c);
                 let eq = self.s.env().eq();
                 let refl = match sides {
