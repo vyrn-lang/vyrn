@@ -55,6 +55,7 @@ mod jsondec;
 mod kernel;
 mod lazyfield;
 mod leanexport;
+mod logicimages;
 mod limits;
 mod lowered;
 mod lowered_dump;

@@ -528,9 +528,13 @@ elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
 `cert.ndjson` (what a certificate check evaluates) and `prove.ndjson` (what
 the tactics name). The test `std_logic_rechecks` re-checks each through the
 logic kernel, so their proofs are trusted only as far as the kernel is. The
-test `each_image_is_the_checked_export` checks `cert.ndjson` and
-`prove.ndjson` and writes what their constants reach as `cert.image` and
-`prove.image` (`vyrn_logic::image`), pins that `VYRN_PIN=write` rewrites and
+test `logicimages::each_image_is_the_checked_export` (vyrn-cli) first
+declares std/logic's linked types from their Vyrn source
+(`vyrn_lower::theorem::foundation`), then checks each export over them and
+writes what its constants reach as `cert.image`, `prove.image`, `toy.image`
+and `seq.image` (`vyrn_logic::image`), so an image holds std/logic's `Nat` as
+Vyrn declares it, never Lean's; `each_link_is_its_vyrn_declaration` is the
+identity test that Lean's linked `Nat` is that declaration. The images are pins that `VYRN_PIN=write` rewrites and
 a stale copy fails. The compiler loads an image without checking it, so
 trust moves to the test, as Lean trusts an `.olean` it checked: `prove.image`
 on the first theorem of a run. `Env::check` still checks every term the
