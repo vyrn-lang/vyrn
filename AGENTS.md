@@ -67,7 +67,7 @@ This file carries every standing rule. A brief carries only the track: its slice
 
 If a decision no doc makes blocks you, stop after the last green commit and put the paragraph you would want, with its count, in the report. Do not widen the surface.
 
-A stage or an item of `docs/proofs.md` closes only when each of its exit criteria is shown met with evidence: a command and its output, or a file. A merged pull request's title is no evidence.
+A stage or an item of `docs/proofs.md` closes only when each of its exit criteria is shown met with evidence: a command and its output, or a file. A merged pull request's title is no evidence. After a stage merges, a fresh agent, one that wrote none of it, audits what merged against the stage's exit criteria in `docs/proofs.md` and reports each gap as a new item there.
 
 The report: the numbers, the commits, the files before and after, the gate table, and what is left with its blocker named exactly.
 
