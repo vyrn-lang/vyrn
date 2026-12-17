@@ -4430,122 +4430,69 @@ end Vyrn
 
 namespace std.logic
 
-/-- Vyrn's `enum Nat { Zero, Succ(Nat) }` of std/logic. Each operation is
-written with the recursor, as the elaborator writes a structural function. -/
-inductive Nat where
-  | Zero
-  | Succ (n : Nat)
-
+/- std/logic's `enum Nat { Zero, Succ(Nat) }` is Lean's `Nat`, which the
+logic kernel links to the Vyrn declaration (`vyrn_logic::LEAN_LINKS`). Each
+operation is written with the recursor, as the elaborator writes a structural
+function. -/
 namespace Nat
 
-noncomputable def add (a b : Nat) : Nat :=
-  @std.logic.Nat.rec (fun _ => Nat) a (fun _ ih => Succ ih) b
-noncomputable def mul (a b : Nat) : Nat :=
-  @std.logic.Nat.rec (fun _ => Nat) Zero (fun _ ih => add ih a) b
-noncomputable def ofNat (n : _root_.Nat) : Nat :=
-  @_root_.Nat.rec (fun _ => Nat) Zero (fun _ ih => Succ ih) n
-noncomputable def toNat (a : Nat) : _root_.Nat :=
-  @std.logic.Nat.rec (fun _ => _root_.Nat) 0 (fun _ ih => _root_.Nat.succ ih) a
+noncomputable def add (a b : _root_.Nat) : _root_.Nat :=
+  @_root_.Nat.rec (fun _ => _root_.Nat) a (fun _ ih => _root_.Nat.succ ih) b
+noncomputable def mul (a b : _root_.Nat) : _root_.Nat :=
+  @_root_.Nat.rec (fun _ => _root_.Nat) _root_.Nat.zero (fun _ ih => add ih a) b
+def ofNat (n : _root_.Nat) : _root_.Nat := n
 
-theorem toNat_add (a b : Nat) : toNat (add a b) = toNat a + toNat b := by
+theorem add_eq (a b : _root_.Nat) : add a b = a + b := by
   induction b with
-  | Zero => rfl
-  | Succ b ih => show _root_.Nat.succ (toNat (add a b)) = _; rw [ih]; rfl
-
-theorem toNat_mul (a b : Nat) : toNat (mul a b) = toNat a * toNat b := by
-  induction b with
-  | Zero => show 0 = toNat a * 0; rw [_root_.Nat.mul_zero]
-  | Succ b ih =>
-    show toNat (add (mul a b) a) = toNat a * _root_.Nat.succ (toNat b)
-    rw [toNat_add, ih, _root_.Nat.mul_succ]
-
-theorem toNat_ofNat (n : _root_.Nat) : toNat (ofNat n) = n := by
-  induction n with
   | zero => rfl
-  | succ n ih => show _root_.Nat.succ (toNat (ofNat n)) = _; rw [ih]
+  | succ b ih => show _root_.Nat.succ (add a b) = _; rw [ih]; rfl
 
-theorem toNat_inj : forall {a b : Nat}, toNat a = toNat b -> a = b
-  | Zero, Zero, _ => rfl
-  | Succ _, Succ _, h => congrArg Succ (toNat_inj (_root_.Nat.succ.inj h))
-  | Zero, Succ _, h => _root_.Nat.noConfusion h
-  | Succ _, Zero, h => _root_.Nat.noConfusion h
+theorem mul_eq (a b : _root_.Nat) : mul a b = a * b := by
+  induction b with
+  | zero => show _root_.Nat.zero = a * 0; rw [_root_.Nat.mul_zero]
+  | succ b ih => show add (mul a b) a = a * _root_.Nat.succ b; rw [add_eq, ih, _root_.Nat.mul_succ]
 
-/-- `a <= b`, in the shape of Lean's `Nat.le`: `b` is `a` after some successors. -/
-inductive le (n : Nat) : Nat -> Prop
-  | refl : le n n
-  | step {m : Nat} : le n m -> le n (Succ m)
+/-- `a <= b`: Lean's `Nat.le`. -/
+def le (n m : _root_.Nat) : Prop := _root_.Nat.le n m
 
 /-- `a < b`, in the shape of Lean's `Nat.lt`. -/
-def lt (n m : Nat) : Prop := le (Succ n) m
-
-theorem toNat_le {a b : Nat} (h : le a b) : toNat a <= toNat b := by
-  induction h with
-  | refl => exact _root_.Nat.le_refl _
-  | step _ ih => exact _root_.Nat.le_succ_of_le ih
-
-theorem le_of_toNat : forall {a b : Nat}, toNat a <= toNat b -> le a b
-  | a, Zero, h => by
-    have : a = Zero := toNat_inj (_root_.Nat.le_zero.mp h)
-    subst this; exact .refl
-  | a, Succ b, h => by
-    rcases _root_.Nat.lt_or_eq_of_le h with h | h
-    . exact .step (le_of_toNat (_root_.Nat.le_of_lt_succ h))
-    . have : a = Succ b := toNat_inj h
-      subst this; exact .refl
+def lt (n m : _root_.Nat) : Prop := le (_root_.Nat.succ n) m
 
 /-- The decision of `a <= b`, which `decide` evaluates and an `if` reads. -/
-noncomputable def le.dec (a b : Nat) : Decidable (le a b) :=
-  decidable_of_iff (toNat a <= toNat b) ⟨le_of_toNat, toNat_le⟩
+def le.dec (a b : _root_.Nat) : Decidable (le a b) := _root_.Nat.decLe a b
 
 /-- The decision of `a < b`. -/
-noncomputable def lt.dec (a b : Nat) : Decidable (lt a b) := le.dec (Succ a) b
+def lt.dec (a b : _root_.Nat) : Decidable (lt a b) := le.dec (_root_.Nat.succ a) b
 
 /-- A refuted order is the other order: `omega` reads `!(a <= b)` as `b < a`. -/
-theorem lt_of_not_le (a b : Nat) (h : Not (le a b)) : lt b a :=
-  le_of_toNat (_root_.Nat.lt_of_not_le (fun h' => h (le_of_toNat h')))
+theorem lt_of_not_le (a b : _root_.Nat) (h : Not (le a b)) : lt b a :=
+  _root_.Nat.lt_of_not_le h
 
-theorem le_of_not_lt (a b : Nat) (h : Not (lt a b)) : le b a :=
-  le_of_toNat (_root_.Nat.le_of_not_lt (fun h' => h (le_of_toNat h')))
+theorem le_of_not_lt (a b : _root_.Nat) (h : Not (lt a b)) : le b a :=
+  _root_.Nat.le_of_not_lt h
 
 open _root_.Nat.Internal
-
-/-- The values of `ctx` read through `toNat`. -/
-def rmap (f : Nat -> _root_.Nat) : Lean.RArray Nat -> Lean.RArray _root_.Nat
-  | .leaf x => .leaf (f x)
-  | .branch p l r => .branch p (rmap f l) (rmap f r)
-
-theorem get_rmap (f : Nat -> _root_.Nat) (v : _root_.Nat) (a : Lean.RArray Nat) :
-    (rmap f a).get v = f (a.get v) := by
-  rw [Lean.RArray.get_eq_getImpl]
-  induction a with
-  | leaf _ => rfl
-  | branch p l r ihl ihr => simp only [rmap, Lean.RArray.getImpl]; split <;> assumption
 
 /-- A ring expression read over `Nat`, the atoms from `ctx`. -/
 noncomputable def denote (ctx : Lean.RArray Nat) : SOM.Expr -> Nat
   | .num n => ofNat n
-  | .var v => Bool.rec (ctx.get v) (Succ Zero) (_root_.Nat.beq v Linear.fixedVar)
+  | .var v => Bool.rec (ctx.get v) (_root_.Nat.succ _root_.Nat.zero) (_root_.Nat.beq v Linear.fixedVar)
   | .add a b => add (denote ctx a) (denote ctx b)
   | .mul a b => mul (denote ctx a) (denote ctx b)
 
-theorem toNat_denote (ctx : Lean.RArray Nat) (e : SOM.Expr) :
-    toNat (denote ctx e) = e.denote (rmap toNat ctx) := by
+theorem denote_eq (ctx : Lean.RArray Nat) (e : SOM.Expr) :
+    denote ctx e = e.denote ctx := by
   induction e with
-  | num n => exact toNat_ofNat n
-  | var v =>
-    show toNat (Bool.rec (ctx.get v) (Succ Zero) (_root_.Nat.beq v Linear.fixedVar)) =
-      Bool.rec ((rmap toNat ctx).get v) 1 (_root_.Nat.beq v Linear.fixedVar)
-    cases _root_.Nat.beq v Linear.fixedVar
-    . exact (get_rmap toNat v ctx).symm
-    . rfl
-  | add a b iha ihb => show toNat (add _ _) = _; rw [toNat_add, iha, ihb]; rfl
-  | mul a b iha ihb => show toNat (mul _ _) = _; rw [toNat_mul, iha, ihb]; rfl
+  | num n => rfl
+  | var v => rfl
+  | add a b iha ihb => show add _ _ = _; rw [add_eq, iha, ihb]; rfl
+  | mul a b iha ihb => show mul _ _ = _; rw [mul_eq, iha, ihb]; rfl
 
 /-- `ring`'s certificate: two expressions with one normal form are equal. The
 kernel evaluates the `==` of the two normal forms. -/
 theorem ring_eq (ctx : Lean.RArray Nat) (a b : SOM.Expr)
     (h : (a.toPoly == b.toPoly) = true) : denote ctx a = denote ctx b :=
-  toNat_inj (by rw [toNat_denote, toNat_denote]; exact SOM.Expr.eq_of_toPoly_eq _ a b h)
+  by rw [denote_eq, denote_eq]; exact SOM.Expr.eq_of_toPoly_eq _ a b h
 
 /-- A linear expression read over `Nat`, the atoms from `ctx`. -/
 noncomputable def ldenote (ctx : Lean.RArray Nat) : Linear.Expr -> Nat
@@ -4556,17 +4503,17 @@ noncomputable def ldenote (ctx : Lean.RArray Nat) : Linear.Expr -> Nat
   | .mulR a k => mul (ldenote ctx a) (ofNat k)
 
 /-- The atoms of `ctx` as integers. -/
-noncomputable def rho (ctx : Lean.RArray Nat) : _root_.Nat -> Int := fun i => ((ctx.get i).toNat : Int)
+noncomputable def rho (ctx : Lean.RArray Nat) : _root_.Nat -> Int := fun i => ((ctx.get i : _root_.Nat) : Int)
 
 theorem toLin_eval (ctx : Lean.RArray Nat) (e : Linear.Expr) :
-    (Vyrn.toLin e).eval (rho ctx) = ((ldenote ctx e).toNat : Int) := by
+    (Vyrn.toLin e).eval (rho ctx) = ((ldenote ctx e : _root_.Nat) : Int) := by
   induction e with
-  | num n => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_const, toNat_ofNat]
+  | num n => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_const, ofNat]
   | var v => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_var, rho]
-  | add a b iha ihb => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_add, iha, ihb, toNat_add, Int.natCast_add]
-  | mulL k a ih => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_scale, ih, toNat_mul, toNat_ofNat, Int.natCast_mul]
+  | add a b iha ihb => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_add, iha, ihb, add_eq, Int.natCast_add]
+  | mulL k a ih => simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_scale, ih, mul_eq, ofNat, Int.natCast_mul]
   | mulR a k ih =>
-    simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_scale, ih, toNat_mul, toNat_ofNat, Int.natCast_mul]
+    simp only [Vyrn.toLin, ldenote, Vyrn.Lin.eval_scale, ih, mul_eq, ofNat, Int.natCast_mul]
     exact Int.mul_comm _ _
 
 /-- Each equation's sides denote one number. -/
@@ -4580,7 +4527,7 @@ def HoldsLe (ctx : Lean.RArray Nat) : _root_.List (Prod Linear.Expr Linear.Expr)
   | (a, b) :: r => le (ldenote ctx a) (ldenote ctx b) /\ HoldsLe ctx r
 
 theorem diff_eval (ctx : Lean.RArray Nat) (a b : Linear.Expr) :
-    (Vyrn.diff a b).eval (rho ctx) = ((ldenote ctx a).toNat : Int) - ((ldenote ctx b).toNat : Int) := by
+    (Vyrn.diff a b).eval (rho ctx) = ((ldenote ctx a : _root_.Nat) : Int) - ((ldenote ctx b : _root_.Nat) : Int) := by
   simp only [Vyrn.diff, Vyrn.Lin.eval_add, Vyrn.Lin.eval_scale, toLin_eval]; omega
 
 theorem hypLins_nonneg (ctx : Lean.RArray Nat) : forall (hs : _root_.List (Prod Linear.Expr Linear.Expr)),
@@ -4599,7 +4546,7 @@ theorem leLins_nonneg (ctx : Lean.RArray Nat) : forall (ls : _root_.List (Prod L
   | [], _, l, h => by simp [Vyrn.leLins] at h
   | (a, b) :: r, h, l, hl => by
     simp only [Vyrn.leLins, _root_.List.mem_cons] at hl
-    have e := toNat_le h.1
+    have e : ldenote ctx a <= ldenote ctx b := h.1
     rcases hl with hl | hl
     . subst hl; rw [diff_eval]; omega
     . exact leLins_nonneg ctx r h.2 l hl
@@ -4644,7 +4591,7 @@ theorem omega_eq (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr 
   have l1 := le_of_cert ctx hs ls mu1 _ c1 h.1 hh hl
   have l2 := le_of_cert ctx hs ls mu2 _ c2 h.2 hh hl
   rw [diff_eval] at l1 l2
-  exact toNat_inj (by omega)
+  omega
 
 /-- `omega`'s certificate for an order: one refutation proves `a <= b`. -/
 theorem omega_le (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr Linear.Expr))
@@ -4653,12 +4600,10 @@ theorem omega_le (ctx : Lean.RArray Nat) (hs ls : _root_.List (Prod Linear.Expr 
     (hh : Holds ctx hs) (hl : HoldsLe ctx ls) : le (ldenote ctx a) (ldenote ctx b) := by
   have l := le_of_cert ctx hs ls mu _ c h hh hl
   rw [diff_eval] at l
-  exact le_of_toNat (by omega)
-
-deriving instance DecidableEq for Nat
+  show ldenote ctx a <= ldenote ctx b; omega
 
 /-- The decision of `a == b`, which `decide` evaluates. -/
-def decEq (a b : Nat) : Decidable (a = b) := inferInstance
+def decEq (a b : _root_.Nat) : Decidable (a = b) := _root_.Nat.decEq a b
 
 end Nat
 

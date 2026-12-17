@@ -522,8 +522,9 @@ and statements, their run in a state-and-failure monad with fuel (`Run`,
 `Cert.check` with `check_sound` over the linear form `Lin`, polynomials
 `Poly` (a constant and one term per sorted monomial) with the certificate
 check `PCert.check`, the toy verifier `Toy.check` over polynomials with
-`toy_sound`, and std/logic's `Nat` (`enum Nat { Zero, Succ(Nat) }`) with
-`add`, `mul` and `ofNat` written with its recursor and `ring_eq`. Lean
+`toy_sound`, and `add`, `mul` and `ofNat` over std/logic's `Nat`
+(`enum Nat { Zero, Succ(Nat) }`, which Lean spells `Nat` and the kernel links
+to the Vyrn declaration) written with its recursor, and `ring_eq`. Lean
 elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
 `cert.ndjson` (what a certificate check evaluates) and `prove.ndjson` (what
 the tactics name). The test `std_logic_rechecks` re-checks each through the
