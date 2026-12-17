@@ -1130,6 +1130,29 @@ fn check_accum_inner(
                 }
             }
         }
+        // Each protocol the implemented one requires has an impl for the same
+        // type: a bound grants what the protocol requires (`prelude::grants`).
+        if let Some(key) = crate::types::type_key(&imp.ty) {
+            let requires = match program.protocols.iter().find(|p| p.name == imp.protocol) {
+                Some(p) => p.requires.iter().map(String::as_str).collect(),
+                None => (crate::prelude::PROTOCOLS.iter())
+                    .find(|p| p.name == imp.protocol)
+                    .map_or(Vec::new(), |p| p.requires.to_vec()),
+            };
+            for required in requires {
+                if program.impls.get(required, &key).is_none() {
+                    out.push(cerr_at!(
+                        imp.line,
+                        imp.head_span(),
+                        ImplLacksRequired,
+                        head = render_impl_head(imp),
+                        protocol = imp.protocol,
+                        required,
+                        ty = imp.ty
+                    ));
+                }
+            }
+        }
         match crate::types::type_key(&imp.ty) {
             Some(key) if dispatches_on(&imp.ty, &types) => {
                 // A second impl for one (protocol, type constructor) key is
@@ -3705,7 +3728,11 @@ impl<'a> Checker<'a> {
     /// grants `bound` ([`crate::prelude::grants`]).
     fn param_has_bound(&self, t: &str, bound: &str) -> bool {
         let frame = self.frame.borrow();
-        (frame.bounds.get(t)).is_some_and(|bs| bs.iter().any(|b| crate::prelude::grants(b, bound)))
+        let declared = self.protocol_methods.declared;
+        (frame.bounds.get(t)).is_some_and(|bs| {
+            bs.iter()
+                .any(|b| crate::prelude::grants(declared, b, bound))
+        })
     }
 
     /// Whether the constructor `c` implements the constructor protocol
@@ -3730,14 +3757,13 @@ impl<'a> Checker<'a> {
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
-            // or, for a built-in type, in std/builtins. A `T: Ord` body may
-            // also compare with `==`, and a `T: Hashable` key that owns heap
-            // or a payload is compared through `Eq`, so such a user type
-            // needs both impls.
+            // or, for a built-in type, in std/builtins. What a protocol
+            // requires its impl already has (`ImplLacksRequired`); a
+            // `T: Hashable` key that owns heap or a payload is compared
+            // through `Eq`, so such a user type needs both impls.
             _ => {
-                let compares = bound == Role::Ord.name()
-                    || (bound == Role::Hashable.name()
-                        && crate::types::key_packs(&base, self) != Some(true));
+                let compares = bound == Role::Hashable.name()
+                    && crate::types::key_packs(&base, self) != Some(true);
                 crate::prelude::built_in(bound, &base)
                     || (self.declares_an_impl(ty, &base, bound)
                         && (!compares || self.declares_an_impl(ty, &base, Role::Eq.name())))

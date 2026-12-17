@@ -257,7 +257,7 @@ LogField = k:'level' ':' LogLevel / k:'sink' ':' Sink / k:Ident ':' ^UnknownLogg
 LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLevel(name=n)@k
 Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
-Protocol = 'protocol' pname:DeclName '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
+Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
 PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
 PItem = doc* ( &'}'
              / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)

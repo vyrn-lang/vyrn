@@ -1213,6 +1213,12 @@ fn census() -> Vec<Row> {
             "the `where` clause of parameter `n` names `n`: a clause writes the value it constrains as `value`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r373_an_impl_of_a_protocol_without_what_it_requires.vyrn",
+            "an impl of a protocol needs an impl of each protocol it requires",
+            "`impl Pretty for Point` needs `impl Show for Point`: protocol `Pretty` requires `Show`, so a `T: Pretty` bound grants its members",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

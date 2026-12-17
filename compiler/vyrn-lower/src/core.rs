@@ -997,7 +997,9 @@ fn unbound(
         match bound {
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
             _ if bound == show => match &*base {
-                Type::Param(p) => !outer.get(p).is_some_and(|bs| bs.iter().any(|b| b == show)),
+                Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
+                    (bs.iter()).any(|b| vyrn_frontend::prelude::grants(&program.protocols, b, show))
+                }),
                 _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
             },
             _ => false,
@@ -8522,7 +8524,9 @@ impl<'a> Builder<'a> {
         };
         if let Some(Type::Param(t)) = node_ty(self.own, recv.id()) {
             let bounds = self.bounds.and_then(|b| b.get(t));
-            return bounds.is_some_and(|bs| bs.iter().any(|b| b == show));
+            let protocols = &self.program.protocols;
+            let grants = |b: &String| vyrn_frontend::prelude::grants(protocols, b, show);
+            return bounds.is_some_and(|bs| bs.iter().any(grants));
         }
         let decls = self.proto.types();
         self.ty_of(recv)

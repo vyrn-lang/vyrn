@@ -136,6 +136,8 @@ pub fn protocols<'a>(declared: &'a [ProtocolDecl]) -> impl Iterator<Item = &'a P
 /// [`PROTOCOLS`] from the prelude's protocol section, in its order.
 pub struct Protocol {
     pub name: &'static str,
+    /// [`ProtocolDecl::requires`].
+    pub requires: &'static [&'static str],
     pub assoc: &'static [&'static str],
     /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
     pub ctor: bool,
@@ -247,6 +249,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             export_to: Vec::new(),
             module: None,
             doc: None,
+            requires: p.requires.iter().map(|r| r.to_string()).collect(),
             assoc: p.assoc.iter().map(|a| a.to_string()).collect(),
             consts: Vec::new(),
             methods,
@@ -407,12 +410,25 @@ pub fn plays_role(name: &str) -> bool {
     UNSPELLED.iter().any(|r| r.name() == name)
 }
 
-/// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
-/// and `Ord` implies `Eq`.
-pub fn grants(held: &str, wanted: &str) -> bool {
-    const CHAIN: [Role; 3] = [Role::Num, Role::Ord, Role::Eq];
-    let at = |n: &str| CHAIN.iter().position(|r| r.name() == n);
-    held == wanted || matches!((at(held), at(wanted)), (Some(h), Some(w)) if h <= w)
+/// Whether a bound `held` grants `wanted`: it is `wanted`, or a protocol it
+/// requires grants it (`protocol Ord: Eq`), read from `declared`, else from
+/// the prelude. A chain longer than every protocol is a cycle and grants
+/// nothing more.
+pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
+    fn go(declared: &[ProtocolDecl], held: &str, wanted: &str, fuel: usize) -> bool {
+        if held == wanted {
+            return true;
+        }
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return false;
+        };
+        match declared.iter().find(|d| d.name == held) {
+            Some(d) => (d.requires.iter()).any(|r| go(declared, r, wanted, fuel)),
+            None => (PROTOCOLS.iter().find(|p| p.name == held))
+                .is_some_and(|p| p.requires.iter().any(|r| go(declared, r, wanted, fuel))),
+        }
+    }
+    go(declared, held, wanted, declared.len() + PROTOCOLS.len())
 }
 
 /// The protocol and the operands' order an operator on a user type calls,
@@ -2782,9 +2798,11 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let mut rows = String::new();
         for p in &parsed {
             let assoc: Vec<String> = p.assoc.iter().map(|a| format!("{a:?}")).collect();
+            let requires: Vec<String> = p.requires.iter().map(|r| format!("{r:?}")).collect();
             rows += &format!(
-                "    Protocol {{ name: {:?}, assoc: &[{}], ctor: {}, line: {}, members: &[\n",
+                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, line: {}, members: &[\n",
                 p.name,
+                requires.join(", "),
                 assoc.join(", "),
                 p.is_ctor(),
                 p.line

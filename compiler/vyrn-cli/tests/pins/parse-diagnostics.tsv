@@ -283,6 +283,7 @@ compiler/vyrn-cli/tests/check/a_proof_past_a_store_no_slot_holds_is_refused.vyrn
 compiler/vyrn-cli/tests/check/a_proof_reads_the_array_a_function_builds.vyrn	0	cbf29ce484222325	20	19	b7170094cf421551
 compiler/vyrn-cli/tests/check/a_proof_that_needs_an_unheld_value_is_refused.vyrn	0	cbf29ce484222325	20	19	664804c1109ab839
 compiler/vyrn-cli/tests/check/a_protocol_and_a_type_two_modules_implement.vyrn	0	cbf29ce484222325	20	17	5bfe7a7696835e72
+compiler/vyrn-cli/tests/check/a_protocol_bound_grants_what_it_requires.vyrn	0	cbf29ce484222325	20	18	9acd8664656f56be
 compiler/vyrn-cli/tests/check/a_protocol_call_with_no_method_names_its_receiver.vyrn	1	4eee8aa39cc51aa9	20	20	b43a84e262f5929b
 compiler/vyrn-cli/tests/check/a_protocol_member_clause_binds_each_impl.vyrn	0	cbf29ce484222325	20	18	71714f8eb62c14df
 compiler/vyrn-cli/tests/check/a_protocol_member_clause_unproved_is_a_check.vyrn	0	cbf29ce484222325	20	18	71714f8eb62c14df
@@ -1201,6 +1202,7 @@ compiler/vyrn-cli/tests/refusals/r36_modify_a_second_name_for_a_read_parameter.v
 compiler/vyrn-cli/tests/refusals/r370_an_instance_that_joins_orders_of_two_types.vyrn	0	cbf29ce484222325	20	19	37682af49173d468
 compiler/vyrn-cli/tests/refusals/r371_a_generic_order_its_caller_does_not_write.vyrn	0	cbf29ce484222325	20	19	9e0514bf7d2807f7
 compiler/vyrn-cli/tests/refusals/r372_a_clause_names_its_own_parameter.vyrn	0	cbf29ce484222325	20	19	7b5216d95986806f
+compiler/vyrn-cli/tests/refusals/r373_an_impl_of_a_protocol_without_what_it_requires.vyrn	0	cbf29ce484222325	20	18	7fbe947a6c2f64ac
 compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	0	cbf29ce484222325	20	18	6252bcec2e1d0f75
 compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	17	a7632a45fa0e4298
 compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	18	d8696020663dc2a7

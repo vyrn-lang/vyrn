@@ -1337,7 +1337,19 @@ impl Recognizer<'_> {
             let p0 = me.save();
             (me.eat(&Tok::Protocol)
                 && ({ let from = me.cur; (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_pname = Capture { from, to: me.cur };
-                (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
+                ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Colon)
+                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && ({ loop { let p = me.cur; if !({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Plus)
+                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    || { me.back(p0); false }
+                }) || me.cur == p { break; } } true }))
+                || { me.back(p0); false }
+            }); true })
+                && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
                 && ((
                 me._alone()?
                 || ({

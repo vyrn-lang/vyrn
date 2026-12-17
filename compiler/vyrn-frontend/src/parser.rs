@@ -1388,6 +1388,13 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
+        let mut requires = Vec::new();
+        if self.eat(&Tok::Colon) {
+            requires.push(self.ident());
+            while self.eat(&Tok::Plus) {
+                requires.push(self.ident());
+            }
+        }
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
@@ -1478,6 +1485,7 @@ impl<'a> Build<'a> {
             module: None,
             name,
             doc: None,
+            requires,
             assoc,
             consts,
             methods,

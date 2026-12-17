@@ -1075,6 +1075,9 @@ pub struct ProtocolDecl {
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
+    /// The protocols an implementer must also implement, as written:
+    /// `protocol Ord: Eq` requires `Eq`, so a bound `T: Ord` grants `Eq`.
+    pub requires: Vec<String>,
     /// Associated types, in declaration order. A method signature names one as
     /// a [`Type::Param`] that the implementing type binds.
     pub assoc: Vec<String>,

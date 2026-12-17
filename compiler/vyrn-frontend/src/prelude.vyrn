@@ -350,12 +350,12 @@ protocol Eq {
     fn eq(self, other: Other) -> Bool
 }
 
-protocol Ord {
+protocol Ord: Eq {
     type Other
     fn less(self, other: Other) -> Bool
 }
 
-protocol Num {}
+protocol Num: Ord {}
 
 protocol Add {
     type Other

@@ -306,6 +306,9 @@ rules! {
     ImplUnknownProtocol { protocol, ty }
         "`impl {protocol} for {ty}`: there is no protocol named `{protocol}`; declare it with \
         `protocol {protocol} {{ .. }}` or import it";
+    ImplLacksRequired { head, protocol, required, ty }
+        "`{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires \
+        `{required}`, so a `T: {protocol}` bound grants its members";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
         dispatches on the type constructor, so `{key}` may have only one \
