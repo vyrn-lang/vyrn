@@ -785,6 +785,9 @@ impl<'a> Elab<'a> {
     /// A tactic's argument: a hypothesis by its name, or a logic function,
     /// which the tactic unfolds or applies by its constant.
     fn term(&mut self, e: &Expr) -> Res<vyrn_prove::Term> {
+        if let Expr::Field { expr, field, .. } = e {
+            return self.member(expr, field);
+        }
         let Expr::Var { name, .. } = e else {
             return Err("a tactic's argument is a name".into());
         };
@@ -805,6 +808,33 @@ impl<'a> Elab<'a> {
             }
             None => Ok(vyrn_prove::Term::Name(name.clone())),
         }
+    }
+
+    /// `T.m`, a tactic's argument: the member `m` an impl gives the type
+    /// `T`, such as `Nat.add`, the definition `+` on `Nat` reads.
+    fn member(&mut self, ty: &Expr, m: &str) -> Res<vyrn_prove::Term> {
+        let Expr::Var { name: tn, .. } = ty else {
+            return Err("a tactic's argument is a name or a type's member".into());
+        };
+        let d = (self.named(tn)).ok_or_else(|| format!("`{tn}` names no type"))?;
+        let has = |b: &&ast::ImplBlock| {
+            vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(d.name.as_str())
+                && b.methods
+                    .iter()
+                    .any(|f| f.name.ends_with(&format!("${m}")) || f.name == m)
+        };
+        let block = (self.program.impls.iter().find(has))
+            .ok_or_else(|| format!("no impl gives `{tn}` a member `{m}`"))?;
+        let linked = vyrn_frontend::types::impl_method_name(&block.protocol, &d.name, m);
+        let f = (self.function(&linked))
+            .ok_or_else(|| format!("`{tn}.{m}` has no meaning in the logic"))?;
+        let c = self.func(f)?.c;
+        let (n, _) = self
+            .env
+            .store
+            .head_const(c)
+            .expect("a function is a constant");
+        Ok(vyrn_prove::Term::Name(self.env.store.show_name(n)))
     }
 
     fn function(&self, name: &str) -> Option<&'a Function> {

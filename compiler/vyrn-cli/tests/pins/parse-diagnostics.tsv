@@ -992,6 +992,7 @@ compiler/vyrn-cli/tests/check/shrink_a_string.vyrn	0	cbf29ce484222325	20	18	b9da
 compiler/vyrn-cli/tests/check/shrink_pop.vyrn	0	cbf29ce484222325	20	18	b2886fbbe04cd78b
 compiler/vyrn-cli/tests/check/shrink_pop_match.vyrn	0	cbf29ce484222325	20	17	d68a793060f03e0c
 compiler/vyrn-cli/tests/check/shrink_swapremove.vyrn	0	cbf29ce484222325	20	13	a87b07daf6af55bb
+compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	0	cbf29ce484222325	20	18	082db17557f4ec45
 compiler/vyrn-cli/tests/check/sized_int_minimums_are_writable_negated.vyrn	0	cbf29ce484222325	20	18	12912203b71ad1ac
 compiler/vyrn-cli/tests/check/smallarray_at_a_contract_boundary_is_a_named_error.vyrn	0	cbf29ce484222325	20	17	7dcf7532901d2d4c
 compiler/vyrn-cli/tests/check/smallarray_of_capacity_zero_is_accepted.vyrn	0	cbf29ce484222325	20	17	60294c01a82bc3c1

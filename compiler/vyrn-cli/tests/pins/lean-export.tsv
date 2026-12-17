@@ -8,6 +8,7 @@ compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_prog
 compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	exported	2	9	14
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r226_an_open_goal_names_its_hypotheses_as_written.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn	refused	-	-	-
