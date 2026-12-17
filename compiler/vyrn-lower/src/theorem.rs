@@ -495,6 +495,11 @@ impl<'a> Elab<'a> {
 
     fn theorem(&mut self, t: &ast::Theorem, trace: Option<&mut Vec<Seen>>) -> Result<(), Fail> {
         let mut scope = Scope::default();
+        // A theorem an impl proves names the impl's type `Self`.
+        if let Some(of) = &t.of {
+            let me = self.ty(of, &scope)?;
+            scope.types.push((ast::SELF.to_string(), me));
+        }
         let (levels, mut xs) = self.open_types(&t.type_params, &t.type_bounds, &mut scope)?;
         for p in &t.params {
             let ty = self.ty(&p.ty, &scope)?;

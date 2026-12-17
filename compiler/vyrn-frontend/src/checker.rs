@@ -1153,6 +1153,35 @@ fn check_accum_inner(
                 }
             }
         }
+        // An impl proves each theorem its protocol states, and only those.
+        let stated = program.protocols.iter().find(|p| p.name == imp.protocol);
+        let stated = stated.map_or(&[][..], |p| &p.theorems[..]);
+        for t in stated {
+            let theorem = program.spellings.written(t.name.as_str());
+            if !imp.proofs.iter().any(|p| p.name == theorem) {
+                out.push(cerr_at!(
+                    imp.line,
+                    imp.head_span(),
+                    ImplLacksTheorem,
+                    head = render_impl_head(imp),
+                    protocol = imp.protocol,
+                    theorem
+                ));
+            }
+        }
+        for p in &imp.proofs {
+            let known =
+                |t: &&crate::ast::Theorem| program.spellings.written(t.name.as_str()) == p.name;
+            if !stated.iter().any(|t| known(&t)) {
+                out.push(cerr_at!(
+                    p.line,
+                    (p.col, p.col + p.name.len()),
+                    ImplProvesUnstated,
+                    protocol = imp.protocol,
+                    theorem = p.name
+                ));
+            }
+        }
         match crate::types::type_key(&imp.ty) {
             Some(key) if dispatches_on(&imp.ty, &types) => {
                 // A second impl for one (protocol, type constructor) key is

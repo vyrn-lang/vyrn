@@ -678,7 +678,20 @@ pub struct Theorem {
     pub params: Vec<Param>,
     pub claim: Expr,
     pub tactics: Vec<TacticAt>,
+    /// The type an impl proves a protocol's theorem of, which `Self`
+    /// names; `None` for a theorem written on its own.
+    pub of: Option<Type>,
     pub doc: Option<String>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// `theorem name { tactics }` in an impl: the proof of the theorem `name`
+/// its protocol states, of the impl's type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplProof {
+    pub name: String,
+    pub tactics: Vec<TacticAt>,
     pub line: usize,
     pub col: usize,
 }
@@ -1085,6 +1098,9 @@ pub struct ProtocolDecl {
     /// impl binds every one.
     pub consts: Vec<(String, Type)>,
     pub methods: Vec<MethodSig>,
+    /// The theorems each impl proves, stated over `Self`; their tactics
+    /// are empty.
+    pub theorems: Vec<Theorem>,
     pub line: usize,
 }
 
@@ -1353,6 +1369,8 @@ pub struct ImplBlock {
     /// The body ends in a [`Stmt::Return`]. The result's capability is not
     /// stored: the parser makes it equal `params[0].capability`.
     pub places: Vec<Function>,
+    /// The proofs of the theorems the protocol states, by name.
+    pub proofs: Vec<ImplProof>,
     /// `None` for the root module.
     pub module: Option<Name>,
     pub line: usize,

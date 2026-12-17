@@ -297,6 +297,7 @@ compiler/vyrn-cli/tests/check/a_protocol_names_its_implementer_self_4.vyrn	0	cbf
 compiler/vyrn-cli/tests/check/a_protocol_projection_is_satisfied_by_a_places_member.vyrn	0	cbf29ce484222325	20	17	584e50a1dce4ab8c
 compiler/vyrn-cli/tests/check/a_protocol_signature_names_types_that_exist_1.vyrn	0	cbf29ce484222325	20	20	c641f37fd19e1052
 compiler/vyrn-cli/tests/check/a_protocol_signature_names_types_that_exist_2.vyrn	0	cbf29ce484222325	20	18	098f2b69cfe71f3c
+compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn	0	cbf29ce484222325	20	19	d5cc79992a8f212b
 compiler/vyrn-cli/tests/check/a_protocol_static_member_is_called_on_its_type_1.vyrn	0	cbf29ce484222325	20	18	64b897ffaa7c75f4
 compiler/vyrn-cli/tests/check/a_push_a_later_pop_takes_back_keeps_a_predicate_invariant.vyrn	0	cbf29ce484222325	20	18	52e918f6dba19823
 compiler/vyrn-cli/tests/check/a_push_keeps_a_field_value_type.vyrn	0	cbf29ce484222325	20	14	a33f0029d8ee063f
@@ -1204,6 +1205,8 @@ compiler/vyrn-cli/tests/refusals/r370_an_instance_that_joins_orders_of_two_types
 compiler/vyrn-cli/tests/refusals/r371_a_generic_order_its_caller_does_not_write.vyrn	0	cbf29ce484222325	20	19	9e0514bf7d2807f7
 compiler/vyrn-cli/tests/refusals/r372_a_clause_names_its_own_parameter.vyrn	0	cbf29ce484222325	20	19	7b5216d95986806f
 compiler/vyrn-cli/tests/refusals/r373_an_impl_of_a_protocol_without_what_it_requires.vyrn	0	cbf29ce484222325	20	18	7fbe947a6c2f64ac
+compiler/vyrn-cli/tests/refusals/r374_an_impl_without_a_theorem_its_protocol_states.vyrn	0	cbf29ce484222325	20	20	ffa3ba333d9663ec
+compiler/vyrn-cli/tests/refusals/r375_an_impl_proves_a_theorem_its_protocol_does_not_state.vyrn	0	cbf29ce484222325	20	18	0123a081cf270846
 compiler/vyrn-cli/tests/refusals/r37_join_of_a_borrow_then_an_owned_if_arm.vyrn	0	cbf29ce484222325	20	18	6252bcec2e1d0f75
 compiler/vyrn-cli/tests/refusals/r38_join_of_an_owned_then_a_borrowed_if_arm.vyrn	0	cbf29ce484222325	20	17	a7632a45fa0e4298
 compiler/vyrn-cli/tests/refusals/r39_join_of_a_borrowed_then_an_owned_match_arm.vyrn	0	cbf29ce484222325	20	18	d8696020663dc2a7
@@ -1927,7 +1930,7 @@ std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
-std/logic.vyrn	0	cbf29ce484222325	20	19	2b9387e8a547ba3d
+std/logic.vyrn	0	cbf29ce484222325	20	15	421274091bcedd10
 std/map.vyrn	0	cbf29ce484222325	20	20	a67fe4e7280a2e43
 std/mapmodel.vyrn	0	cbf29ce484222325	20	18	4a3673e500cab65e
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7

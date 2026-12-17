@@ -309,6 +309,12 @@ rules! {
     ImplLacksRequired { head, protocol, required, ty }
         "`{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires \
         `{required}`, so a `T: {protocol}` bound grants its members";
+    ImplLacksTheorem { head, protocol, theorem }
+        "`{head}` needs `theorem {theorem} {{ .. }}`: protocol `{protocol}` states \
+        `{theorem}`, and each impl proves it of its type";
+    ImplProvesUnstated { protocol, theorem }
+        "protocol `{protocol}` states no theorem `{theorem}`: an impl proves only \
+        the theorems its protocol states";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
         dispatches on the type constructor, so `{key}` may have only one \

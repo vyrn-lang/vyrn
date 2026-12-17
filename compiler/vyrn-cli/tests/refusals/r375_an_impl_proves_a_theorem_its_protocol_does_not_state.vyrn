@@ -1,0 +1,20 @@
+// `Combine` states no `comm`: an impl proves only what its protocol states.
+import { Nat } from "std/logic"
+
+protocol Combine {
+    fn combine(self, other: Self) -> Self
+}
+
+impl Combine for Nat {
+    fn combine(self, other: Nat) -> Nat {
+        return self + other
+    }
+
+    theorem comm {
+        ring
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

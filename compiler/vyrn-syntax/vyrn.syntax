@@ -262,7 +262,10 @@ PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
 PItem = doc* ( &'}'
              / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
              / PLet
+             / PTheorem
              / PMethod )
+// A theorem each impl proves: its statement, with no proof.
+PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nostruct(Expr) ';'?
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
@@ -293,7 +296,9 @@ IProto = Ident
 OwnBody = '{' (Alone / many OItem until '}') '}'
 IBind = IHead '=' Type
 IHead = 'type' Ident
-IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / IMethod )
+IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / ITheorem / IMethod )
+// The proof of a theorem the protocol states, by its name.
+ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' +nostruct(Expr))?)?

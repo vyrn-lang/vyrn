@@ -15,6 +15,15 @@ type Nat = enum { Zero, Succ(Nat) }
 A natural number: zero, or the successor of one. An integer literal
 expected as a `Nat` builds one.
 
+## LawfulEq
+
+```vyrn
+protocol LawfulEq
+```
+
+An `Eq` whose `==` is equality: a value equals itself, and two values
+it calls equal are the same value. A fact about a map's key reads it.
+
 ## Int
 
 ```vyrn

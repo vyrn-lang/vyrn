@@ -1219,6 +1219,18 @@ fn census() -> Vec<Row> {
             "`impl Pretty for Point` needs `impl Show for Point`: protocol `Pretty` requires `Show`, so a `T: Pretty` bound grants its members",
             Kernel::Elsewhere,
         ),
+        row(
+            "r374_an_impl_without_a_theorem_its_protocol_states.vyrn",
+            "an impl proves each theorem its protocol states",
+            "`impl Combine for Nat` needs `theorem assoc { .. }`: protocol `Combine` states `assoc`, and each impl proves it of its type",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r375_an_impl_proves_a_theorem_its_protocol_does_not_state.vyrn",
+            "an impl proves only the theorems its protocol states",
+            "protocol `Combine` states no theorem `comm`: an impl proves only the theorems its protocol states",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

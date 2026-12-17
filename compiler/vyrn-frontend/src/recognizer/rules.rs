@@ -1414,8 +1414,26 @@ impl Recognizer<'_> {
                     || { me.back(p0); false }
                 })
                 || me._p_let()?
+                || me._p_theorem()?
                 || me._p_method()?
             ) || (me.committed(p0) && me.expected("Fn")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _p_theorem(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "theorem") && matches!(me.ahead(1), Tok::Ident(_)))
+                && (me.word("theorem") || (me.committed(p0) && me.expected("\"theorem\"")?))
+                && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = me._type_binder()?; true })
+                && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
+                && (me.eat(&Tok::Where) || (me.committed(p0) && me.expected("Where")?))
+                && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -1865,8 +1883,22 @@ impl Recognizer<'_> {
                     || { me.back(p0); false }
                 })
                 || me._i_let()?
+                || me._i_theorem()?
                 || me._i_method()?
             ) || (me.committed(p0) && me.expected("Fn")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _i_theorem(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "theorem") && matches!(me.ahead(1), Tok::Ident(_)))
+                && (me.word("theorem") || (me.committed(p0) && me.expected("\"theorem\"")?))
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me._tactics()? || (me.committed(p0) && me.expected("LBrace")?)))
             || { me.back(p0); false }
         });
         Ok(hit)

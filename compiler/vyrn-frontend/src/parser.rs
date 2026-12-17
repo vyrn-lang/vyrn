@@ -1399,10 +1399,16 @@ impl<'a> Build<'a> {
         let mut methods = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
+        let mut theorems = Vec::new();
         loop {
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
                 break;
+            }
+            if self.at_word("theorem") {
+                theorems.push(self.theorem(doc));
+                self.eat_semi();
+                continue;
             }
             if self.eat(&Tok::Type) {
                 assoc.push(self.ident());
@@ -1489,6 +1495,7 @@ impl<'a> Build<'a> {
             assoc,
             consts,
             methods,
+            theorems,
             line,
         }
     }
@@ -1677,11 +1684,27 @@ impl<'a> Build<'a> {
         let mut places = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
+        let mut proofs = Vec::new();
         loop {
             let start = (self.line(), self.col());
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
                 break;
+            }
+            if self.at_word("theorem") {
+                let line = self.line();
+                self.at += 1;
+                let col = self.col();
+                let name = self.ident();
+                self.eat(&Tok::LBrace);
+                let tactics = self.proof();
+                proofs.push(crate::ast::ImplProof {
+                    name,
+                    tactics,
+                    line,
+                    col,
+                });
+                continue;
             }
             if self.eat(&Tok::Let) {
                 let n = self.ident();
@@ -1731,6 +1754,7 @@ impl<'a> Build<'a> {
             consts,
             methods,
             places,
+            proofs,
             module: None,
             line,
             col,
@@ -1902,9 +1926,11 @@ impl<'a> Build<'a> {
         let params = self.params(None);
         self.eat(&Tok::Where);
         let claim = self.expr();
-        self.eat(&Tok::LBrace);
-        let tactics = self.tactics(&Tok::RBrace);
-        self.eat(&Tok::RBrace);
+        // A protocol's theorem states no proof.
+        let tactics = match self.eat(&Tok::LBrace) {
+            true => self.proof(),
+            false => Vec::new(),
+        };
         self.consts.close(mark);
         Theorem {
             name,
@@ -1913,10 +1939,18 @@ impl<'a> Build<'a> {
             params,
             claim,
             tactics,
+            of: None,
             doc,
             line,
             col,
         }
+    }
+
+    /// The tactics after a `{`, through its `}`.
+    fn proof(&mut self) -> Vec<TacticAt> {
+        let tactics = self.tactics(&Tok::RBrace);
+        self.eat(&Tok::RBrace);
+        tactics
     }
 
     /// The tactics before `end` or a `,`, with the `;` between them dropped.
