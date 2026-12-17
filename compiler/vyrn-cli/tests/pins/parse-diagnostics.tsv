@@ -180,10 +180,12 @@ compiler/vyrn-cli/tests/check/a_literal_that_settles_nothing_names_the_annotatio
 compiler/vyrn-cli/tests/check/a_literal_that_settles_nothing_names_the_annotation_2.vyrn	0	cbf29ce484222325	20	17	6105b1ed4c4f55d2
 compiler/vyrn-cli/tests/check/a_local_fn_value_shadows_a_consuming_function.vyrn	0	cbf29ce484222325	20	18	d733c49c6deeb634
 compiler/vyrn-cli/tests/check/a_local_hides_a_function_in_call_position.vyrn	0	cbf29ce484222325	20	18	e9be16bca80a0e82
+compiler/vyrn-cli/tests/check/a_local_set_again_before_a_loop_keeps_nothing.vyrn	0	cbf29ce484222325	20	15	87e78278a61b81cd
 compiler/vyrn-cli/tests/check/a_local_spelled_like_an_impl_method_does_not_answer_a_copy.vyrn	0	cbf29ce484222325	20	18	a17b18d6bf87ec55
 compiler/vyrn-cli/tests/check/a_loop_invariant_guards_a_quantifier.vyrn	0	cbf29ce484222325	20	18	8ea4ab99353eec60
 compiler/vyrn-cli/tests/check/a_loop_invariant_names_a_predicate_of_an_array.vyrn	0	cbf29ce484222325	20	18	5d309b991ee41c4a
 compiler/vyrn-cli/tests/check/a_loop_invariant_states_an_opaque_predicate.vyrn	0	cbf29ce484222325	20	18	41b215a53d13683b
+compiler/vyrn-cli/tests/check/a_loop_keeps_what_a_row_before_it_set.vyrn	0	cbf29ce484222325	20	16	fbea859e44c8093a
 compiler/vyrn-cli/tests/check/a_loop_measure_that_may_be_negative_is_refused.vyrn	0	cbf29ce484222325	20	17	05fdfc0973f5c9fd
 compiler/vyrn-cli/tests/check/a_loop_measure_that_may_not_fall_is_refused.vyrn	0	cbf29ce484222325	20	17	424279b669260664
 compiler/vyrn-cli/tests/check/a_loop_states_at_most_one_measure.vyrn	0	cbf29ce484222325	20	16	14804df371fe64c7

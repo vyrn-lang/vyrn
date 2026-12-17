@@ -2816,38 +2816,51 @@ fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
     Some([lins.concat(), lengths.concat(), tags.collect()].concat())
 }
 
-/// Each loop's candidates, in source order: the precondition, and the bound
-/// each literal store before the loop in its list gives a local.
+/// Each loop's candidates, in source order: the precondition, and the
+/// value each store before the loop in its list gives a local, a literal
+/// or an array's length, while neither is written.
 fn candidates(
     ss: &[Stmt],
     pre: &[Poly],
-    before: &mut Vec<(usize, i128)>,
+    before: &mut Vec<(usize, Poly)>,
     cands: &mut Vec<Vec<Poly>>,
 ) {
+    let forget = |before: &mut Vec<(usize, Poly)>, written: &[usize]| {
+        before.retain(|(y, p)| !written.iter().any(|w| w == y || p.reads(*w)));
+    };
     for s in ss {
         match s {
-            Stmt::Set(x, Ex::Lit(c)) => before.push((*x, *c)),
-            Stmt::Set(x, _) => before.retain(|(y, _)| y != x),
+            Stmt::Set(x, e) => {
+                forget(before, &[*x]);
+                let p = match e {
+                    Ex::Lit(c) => Some(Poly::constant(*c)),
+                    Ex::Len(a) => model::len_at(*a).map(|l| Poly::var(l, 1)),
+                    _ => None,
+                };
+                before.extend(p.map(|p| (*x, p)));
+            }
+            Stmt::Push(a, _) | Stmt::Pop(a) => {
+                forget(before, &model::len_at(*a).into_iter().collect::<Vec<_>>());
+            }
             Stmt::Loop { inv, body, .. } => {
                 let mut c: Vec<Poly> = pre.to_vec();
                 for (x, v) in before.iter() {
-                    c.push(Poly::var(*x, 1).shift(-v));
-                    c.push(Poly::var(*x, -1).shift(*v));
+                    c.push(Poly::var(*x, 1).plus(v, -1));
+                    c.push(Poly::var(*x, -1).plus(v, 1));
                 }
                 // An entry the loop already keeps is no candidate: the
                 // invariant would state it twice.
                 c.retain(|l| !inv.contains(l));
                 cands.push(c);
                 candidates(body, pre, &mut Vec::new(), cands);
-                let written = writes(body);
-                before.retain(|(y, _)| !written.contains(y));
+                forget(before, &changes(body));
             }
             Stmt::Ite(_, a, b) => {
                 candidates(a, pre, &mut before.clone(), cands);
                 candidates(b, pre, &mut before.clone(), cands);
-                let mut written = writes(a);
-                written.extend(writes(b));
-                before.retain(|(y, _)| !written.contains(y));
+                let mut written = changes(a);
+                written.extend(changes(b));
+                forget(before, &written);
             }
             Stmt::Block(b) => candidates(b, pre, before, cands),
             _ => {}
@@ -2855,15 +2868,17 @@ fn candidates(
     }
 }
 
-fn writes(ss: &[Stmt]) -> Vec<usize> {
+/// The locals and the lengths `ss` may write.
+fn changes(ss: &[Stmt]) -> Vec<usize> {
     let mut out = Vec::new();
     for s in ss {
         match s {
             Stmt::Set(x, _) => out.push(*x),
-            Stmt::Loop { body, .. } | Stmt::Block(body) => out.extend(writes(body)),
+            Stmt::Push(a, _) | Stmt::Pop(a) => out.extend(model::len_at(*a)),
+            Stmt::Loop { body, .. } | Stmt::Block(body) => out.extend(changes(body)),
             Stmt::Ite(_, a, b) => {
-                out.extend(writes(a));
-                out.extend(writes(b));
+                out.extend(changes(a));
+                out.extend(changes(b));
             }
             _ => {}
         }
