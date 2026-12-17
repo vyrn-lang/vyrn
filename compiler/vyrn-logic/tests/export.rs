@@ -94,7 +94,6 @@ const LOGIC: [(&str, &[&str]); 5] = [
         &[
             "std.logic.Nat.ring_eq",
             "std.logic.Nat.ofNat",
-            "std.logic.List",
             "std.logic.Nat.omega_eq",
             "std.logic.Nat.omega_le",
             "std.logic.Nat.lt.dec",

@@ -4662,13 +4662,6 @@ def decEq (a b : Nat) : Decidable (a = b) := inferInstance
 
 end Nat
 
-universe u
-
-/-- Vyrn's `enum List<T> { Nil, Cons(T, List<T>) }` of std/logic. -/
-inductive List (T : Type u) where
-  | Nil
-  | Cons (head : T) (tail : List T)
-
 /-- The decision of each connective from its operands', which `decide` builds. -/
 def decNot (p : Prop) (dp : Decidable p) : Decidable (Not p) := inferInstance
 def decAnd (p q : Prop) (dp : Decidable p) (dq : Decidable q) : Decidable (p /\ q) := inferInstance

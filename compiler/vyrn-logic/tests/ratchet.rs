@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use vyrn_logic::{export, Env};
 
 /// The lines of `logic/Logic.lean`.
-const LOGIC_LEAN_LINES: usize = 5119;
+const LOGIC_LEAN_LINES: usize = 5112;
 
 /// The constants of Lean's own library that the exports reach together:
 /// each one not declared by `Logic.lean`.
