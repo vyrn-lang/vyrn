@@ -61,7 +61,10 @@ impl T {
             types: vec![IndType {
                 name: self.n("std.logic.Nat"),
                 ty,
-                ctors: vec![(self.n("std.logic.Nat.Zero"), nat), (self.n("std.logic.Nat.Succ"), succ)],
+                ctors: vec![
+                    (self.n("std.logic.Nat.Zero"), nat),
+                    (self.n("std.logic.Nat.Succ"), succ),
+                ],
             }],
         };
         self.env.add(Decl::Inductive(d)).unwrap();

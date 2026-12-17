@@ -952,7 +952,8 @@ impl<'a> Elab<'a> {
             None => "root".into(),
             Some(key) => {
                 let std = vyrn_frontend::manifest::std_root();
-                let spec = vyrn_frontend::loader::import_specifier("", key.as_str(), std.as_deref());
+                let spec =
+                    vyrn_frontend::loader::import_specifier("", key.as_str(), std.as_deref());
                 spec.trim_start_matches("./").replace('/', ".").into()
             }
         };
@@ -1598,7 +1599,8 @@ impl<'a> Elab<'a> {
                 let t = self.type_of(x)?;
                 let (ind, _) = (self.env.store.head_const(t)).ok_or("a field of no named type")?;
                 let key = self.types.get(&ind).ok_or("a field of no logic type")?;
-                let d = (self.named(key)).ok_or_else(|| format!("`{key}` names no declared type"))?;
+                let d =
+                    (self.named(key)).ok_or_else(|| format!("`{key}` names no declared type"))?;
                 let Type::Record(fs) = &d.base else {
                     return Err(format!("`{key}` has no field `{field}`"));
                 };
@@ -1826,7 +1828,6 @@ impl<'a> Elab<'a> {
         s.whnf(t).map_err(|e| format!("{e:?}"))
     }
 }
-
 
 /// Whether `t` is `pattern` with each of `params` replaced by a type,
 /// recording each replacement in `args`.

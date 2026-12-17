@@ -96,7 +96,10 @@ fn each_link_is_its_vyrn_declaration() {
     let count = |env: &Env| env.consts().len();
     for (file, _, _) in IMAGES {
         let env = checked(file);
-        assert!(count(&env) > count(&ground), "{file} adds its own constants");
+        assert!(
+            count(&env) > count(&ground),
+            "{file} adds its own constants"
+        );
         for (lean, to) in vyrn_logic::LEAN_LINKS {
             let held = |e: &Env| {
                 let c = e.consts().iter().find(|c| e.store.show_name(c.name) == to);
@@ -143,6 +146,9 @@ fn each_image_is_the_checked_export() {
             std::fs::write(&path, &made).expect("a writable logic directory");
         }
         let kept = std::fs::read(&path).expect("the committed image");
-        assert!(made == kept, "{image_file} is stale: run with VYRN_PIN=write");
+        assert!(
+            made == kept,
+            "{image_file} is stale: run with VYRN_PIN=write"
+        );
     }
 }

@@ -919,11 +919,17 @@ impl Prover<'_> {
                 let st = self.s.store();
                 let negated = |st: &mut vyrn_logic::Store, p: ExprId| {
                     let (h, xs) = st.spine(p);
-                    matches!(st.head_const(h), Some((n, _)) if n == not) && xs.len() == 1 && xs[0] == c
+                    matches!(st.head_const(h), Some((n, _)) if n == not)
+                        && xs.len() == 1
+                        && xs[0] == c
                 };
                 let by = refl
                     .map(|r| ("if_pos", r, yes))
-                    .or_else(|| hyps.iter().find(|(_, ty)| *ty == c).map(|(x, _)| ("if_pos", *x, yes)))
+                    .or_else(|| {
+                        hyps.iter()
+                            .find(|(_, ty)| *ty == c)
+                            .map(|(x, _)| ("if_pos", *x, yes))
+                    })
                     .or_else(|| {
                         (hyps.iter())
                             .find(|(_, ty)| negated(st, *ty))
