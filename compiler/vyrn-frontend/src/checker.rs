@@ -6744,11 +6744,56 @@ impl<'a> Checker<'a> {
                     line,
                 );
             }
+            // A member the language gives a built-in type is called by name
+            // as its declaration in std/builtins types it; the core lowers
+            // the call as the member's operator or form.
             _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
-                Err(cerr!(line, LanguageMember, recv, proto, name))
+                let base = self.base(&recv);
+                let key = crate::types::built_in_key(&base);
+                let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
+                let (imp, f) = f.ok_or_else(|| cerr!(line, LanguageMember, recv, proto, name))?;
+                self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
             }
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
+    }
+
+    /// Types `recv.f(..)`, `args[0]` the receiver, where `f` is the member
+    /// a built-in impl declares, as `std/builtins` declares it, under the
+    /// receiver's type arguments.
+    fn check_built_in_member(
+        &self,
+        (imp, f): (&crate::ast::ImplBlock, &Function),
+        recv: &Type,
+        args: &[Expr],
+        scope: &Scope,
+        (expected, fn_ret): (Option<&Type>, Option<&Type>),
+        line: usize,
+    ) -> Result<Type, Diagnostic> {
+        let base = self.base(recv);
+        let under =
+            |t: &Type| crate::types::with_self(crate::types::under_head(imp, &base, t), &base);
+        let params: Vec<Type> = f.params.iter().map(|p| under(&p.ty)).collect();
+        let ret = under(&f.ret);
+        let caps: Vec<Capability> = f.params.iter().map(|p| p.capability).collect();
+        self.check_declared_call(
+            &DeclaredCall {
+                key: &f.name,
+                shown: &f.name,
+                params: &params,
+                ret: &ret,
+                type_params: None,
+                caps: Some(&caps),
+                bounds: None,
+                recv: Some(recv),
+                written: &[],
+            },
+            args,
+            scope,
+            expected,
+            fn_ret,
+            line,
+        )
     }
 
     /// Types a call that no binding answers for: a builtin, a constructor, a
@@ -7449,6 +7494,21 @@ impl<'a> Checker<'a> {
             let recv = self.expr(&args[0], scope, None, fn_ret)?;
             if param_head(&self.base(&recv)).is_some() {
                 return Err(cerr!(line, ProjectionOnBound, name));
+            }
+        }
+        // A projection a built-in impl declares, called by name: `xs.nth(i)`.
+        if dot && self.sig(name).is_none() && !args.is_empty() && crate::prelude::projects(name) {
+            let recv = self.expr(&args[0], scope, None, fn_ret)?;
+            let key = crate::types::built_in_key(&self.base(&recv));
+            if let Some((_, imp, f)) = key.and_then(|k| crate::prelude::built_in_place(k, name)) {
+                return self.check_built_in_member(
+                    (imp, f),
+                    &recv,
+                    args,
+                    scope,
+                    (expected, fn_ret),
+                    line,
+                );
             }
         }
         if let Some(t) = gen_host_primitive(name, args.len(), self.host) {

@@ -1142,7 +1142,7 @@ compiler/vyrn-cli/tests/refusals/r151_a_record_field_value_type_not_proved.vyrn	
 compiler/vyrn-cli/tests/refusals/r152_a_field_value_type_names_no_field.vyrn	0	cbf29ce484222325	20	19	c3fdf16a2f476c2b
 compiler/vyrn-cli/tests/refusals/r15_return_module_state.vyrn	0	cbf29ce484222325	20	19	f803c58ad26149df
 compiler/vyrn-cli/tests/refusals/r16_return_a_field_of_a_read_parameter.vyrn	0	cbf29ce484222325	20	19	da839f5d1582545c
-compiler/vyrn-cli/tests/refusals/r171_a_built_in_protocol_member_called_by_name.vyrn	0	cbf29ce484222325	20	19	1205cfed753ab6c8
+compiler/vyrn-cli/tests/refusals/r171_a_built_in_protocol_member_called_by_name.vyrn	0	cbf29ce484222325	20	15	f3467e5bba663388
 compiler/vyrn-cli/tests/refusals/r173_a_run_time_body_holds_a_logic_value.vyrn	0	cbf29ce484222325	20	13	c7829c9641a23b32
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	0	cbf29ce484222325	20	18	95ef6e378444a9a7
 compiler/vyrn-cli/tests/refusals/r17_export_returns_a_borrow.vyrn	0	cbf29ce484222325	20	18	070d2865d70419c7
@@ -1919,7 +1919,7 @@ std/fs.vyrn	0	cbf29ce484222325	20	20	0062c701945b7f8c
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	17	6868116978b2059b
 std/grammar.vyrn	0	cbf29ce484222325	20	17	7ee02ac010682691
 std/graphql.vyrn	0	cbf29ce484222325	20	16	34e92913ac428b58
-std/hash.vyrn	0	cbf29ce484222325	20	17	1fb5069f41c5f7d4
+std/hash.vyrn	0	cbf29ce484222325	20	17	75e91dbe5d110b17
 std/hints.vyrn	0	cbf29ce484222325	20	19	8158d8bf9963fcff
 std/html.vyrn	0	cbf29ce484222325	20	19	b9fac022c7087df9
 std/http.editor.vyrn	0	cbf29ce484222325	20	14	a17c8a55c97c81ae
@@ -1953,7 +1953,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	18	3878f402b0994daa
 std/result.vyrn	0	cbf29ce484222325	20	18	6a532e3da17e4eab
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	a1dfec0fffc74b06
-std/runtime.vyrn	0	cbf29ce484222325	20	16	3993b300466fc40f
+std/runtime.vyrn	0	cbf29ce484222325	20	16	80e8e4d720563eb8
 std/scan.vyrn	0	cbf29ce484222325	20	18	7a0acf68c0acff73
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	f3ce0526a4ca9eb7

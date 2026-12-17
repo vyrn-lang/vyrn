@@ -751,7 +751,7 @@ rules! {
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
     LanguageMember { recv, proto, name }
-        "{recv} implements `{proto}` as an operation of the language, so \
+        "{recv} implements `{proto}` as an operation of the language, and \
         `{name}` is reached through its operator or form, never called by name";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \

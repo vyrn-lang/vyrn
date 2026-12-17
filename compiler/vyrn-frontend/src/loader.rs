@@ -1682,8 +1682,11 @@ pub const STRING_FAULT: &str = "text$stringFault";
 /// declares, which is what a call reads before the link renames it.
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
     let row = crate::prelude::builtin(name).into_iter();
-    let op = (crate::prelude::intrinsic_ops().iter())
-        .filter(move |o| o.name == name || unprefixed(o.name) == name);
+    let op = (crate::prelude::intrinsic_ops().iter()).filter(move |o| {
+        o.name == name
+            || unprefixed(o.name) == name
+            || crate::types::impl_method_member(o.name) == Some(name)
+    });
     (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
         .chain(op.flat_map(|o| o.route(false).into_iter().chain(o.gen_route)))
 }

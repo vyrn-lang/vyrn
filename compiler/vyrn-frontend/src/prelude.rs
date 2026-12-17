@@ -435,6 +435,25 @@ pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
 /// The protocol and the operands' order an operator on a user type calls,
 /// and whether the call's answer is negated: `a > b` is `less(b, a)` and
 /// `a <= b` is `!less(b, a)`. `None` for any other operator.
+/// The operator whose form is `protocol`'s member `member`, as written:
+/// `Add`'s `add` is `+`, `Ord`'s `less` is `<`. The inverse of
+/// [`operator_role`] on the operators that neither swap nor negate.
+pub fn member_operator(protocol: &str, member: &str) -> Option<crate::ast::BinOp> {
+    use crate::ast::BinOp::*;
+    [Add, Mul, Eq, Lt].into_iter().find(|&op| {
+        matches!(operator_role(op), Some((role, false, false))
+            if role.name() == protocol && role.member(0) == member)
+    })
+}
+
+/// Whether `member` is the member of some operator's role ([`operator_role`]).
+pub fn operates(member: &str) -> bool {
+    use crate::ast::BinOp::*;
+    [Add, Mul, Eq, Lt].into_iter().any(
+        |op| matches!(operator_role(op), Some((role, false, false)) if role.member(0) == member),
+    )
+}
+
 pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
@@ -1690,9 +1709,47 @@ fn array_protocols() -> &'static ArrayProtocols {
 /// The member `member` of the impl of `protocol` that std/builtins declares
 /// for the built-in type whose key is `key`.
 pub fn built_in_member(protocol: &str, key: &str, member: &str) -> Option<&'static Function> {
+    built_in_member_of(protocol, key, member).map(|(_, f)| f)
+}
+
+/// [`built_in_member`] with the impl that declares it, whose type
+/// parameters a receiver's type arguments bind ([`crate::types::under_head`]).
+pub fn built_in_member_of(
+    protocol: &str,
+    key: &str,
+    member: &str,
+) -> Option<(&'static crate::ast::ImplBlock, &'static Function)> {
     let imp = (built_in_impls_of(protocol).iter())
         .find(|i| i.protocol == protocol && crate::types::built_in_key(&i.ty) == Some(key))?;
-    (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)
+    let f = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)?;
+    Some((imp, f))
+}
+
+/// The protocol whose built-in impl for the type keyed `key` declares the
+/// projection `member`, and that projection: `nth` of `Array`'s `Iterate`.
+pub fn built_in_place(
+    key: &str,
+    member: &str,
+) -> Option<(
+    &'static str,
+    &'static crate::ast::ImplBlock,
+    &'static Function,
+)> {
+    let places = |p: &str| {
+        (PROTOCOLS.iter()).any(|q| {
+            q.name == p && (q.members.iter()).any(|m| m.name == member && m.result_cap.is_some())
+        })
+    };
+    (BUILT_IN.iter().filter(|&&(p, k)| k == key && places(p))).find_map(|&(p, _)| {
+        let (imp, f) = built_in_member_of(p, key, member)?;
+        Some((p, imp, f))
+    })
+}
+
+/// Whether some prelude protocol declares the projection `member`, which a
+/// built-in impl may give a type: `nth`, `at`.
+pub fn projects(member: &str) -> bool {
+    (PROTOCOLS.iter().flat_map(|p| p.members)).any(|m| m.name == member && m.result_cap.is_some())
 }
 
 /// A case of a builtin method's clause, as the prover reads it: the bounds
@@ -1823,6 +1880,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
                 "runtime$readFileBytesV",
                 Some("runtime$readFileBytesGenV"),
             ),
+            // The built-in `Hashable` impls (`std/builtins`): a call of
+            // `hash` by name runs the body a map's lane mixes the key with.
+            routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
+            routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
             routed("fs$renameFile", "runtime$renameFileV", None),
