@@ -1,0 +1,10 @@
+// A theorem cites std/logic's: `Nat.sound` is the proof `impl LawfulEq for Nat` gives.
+import { Nat } from "std/logic"
+
+theorem eqIsEquality(a: Nat, b: Nat) where a.eq(b) == true ==> a == b {
+    apply Nat.sound
+}
+
+theorem eqSelf(a: Nat) where a.eq(a) == true {
+    simp(Nat.reflexive)
+}

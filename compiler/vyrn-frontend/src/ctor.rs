@@ -460,12 +460,13 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     refused.into_iter().map(refusal).collect()
 }
 
-/// Adds to [`Program::theorems`] each theorem a root impl proves: its
-/// protocol's statement of it, of the impl's type, with the impl's tactics.
-/// It is named `T.name`, as a tactic cites it.
+/// Adds each theorem an impl proves to [`Program::theorems`], or to
+/// [`Program::lemmas`] for an imported module's impl: its protocol's
+/// statement of it, of the impl's type, with the impl's tactics. It is
+/// named `T.name`, as a tactic cites it.
 pub fn proofs(program: &mut Program) {
-    let mut out = Vec::new();
-    for b in program.impls.iter().filter(|b| b.module.is_none()) {
+    let (mut out, mut lemmas) = (Vec::new(), Vec::new());
+    for b in &program.impls {
         let Some(p) = program.protocols.iter().find(|p| p.name == b.protocol) else {
             continue;
         };
@@ -478,17 +479,24 @@ pub fn proofs(program: &mut Program) {
             let Some(t) = p.theorems.iter().find(written) else {
                 continue;
             };
-            out.push(crate::ast::Theorem {
+            let key = program.spellings.written(&key);
+            let t = crate::ast::Theorem {
                 name: format!("{key}.{}", proof.name).into(),
                 tactics: proof.tactics.clone(),
                 of: Some(b.ty.clone()),
+                module: b.module.clone(),
                 line: proof.line,
                 col: proof.col,
                 ..t.clone()
-            });
+            };
+            match b.module {
+                None => out.push(t),
+                Some(_) => lemmas.push(t),
+            }
         }
     }
     program.theorems.extend(out);
+    program.lemmas.extend(lemmas);
 }
 
 /// Sets [`TypeDecl::measure`] on each type whose `impl Length` member states

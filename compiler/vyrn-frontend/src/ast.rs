@@ -571,6 +571,9 @@ pub struct Program {
     /// The root module's theorems, kept out of `functions`: a theorem emits
     /// no code.
     pub theorems: Vec<Theorem>,
+    /// The imported modules' theorems, each with its module: a tactic that
+    /// cites one has it proved then, so no check proves one no proof cites.
+    pub lemmas: Vec<Theorem>,
     /// The module of std/logic where the link holds it, as a declaration's
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
@@ -681,6 +684,8 @@ pub struct Theorem {
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,
+    /// `None` for the root module. Set by the loader.
+    pub module: Option<Name>,
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,

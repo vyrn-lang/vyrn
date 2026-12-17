@@ -2143,6 +2143,7 @@ fn load_modules(
                     tests: Vec::new(),
                     benches: Vec::new(),
                     theorems: Vec::new(),
+                    lemmas: Vec::new(),
                     logic: None,
                     run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
@@ -7902,6 +7903,7 @@ fn link(
     let mut extra_protocols = Vec::new();
     let mut extra_contracts = Vec::new();
     let mut extra_impls = Vec::new();
+    let mut extra_lemmas = Vec::new();
     // Every module's state joins the linked program and initializes before
     // `main` in linker order: dependencies first.
     let mut extra_globals = Vec::new();
@@ -7924,6 +7926,11 @@ fn link(
             extra_protocols.extend(p.protocols);
             extra_contracts.extend(p.contracts);
             extra_impls.extend(p.impls.into_iter().filter(|i| !i.is_built_in()));
+            let key = Name::from(m.key.as_str());
+            extra_lemmas.extend((p.lemmas.into_iter()).map(|mut t| {
+                t.module = Some(key.clone());
+                t
+            }));
             extra_globals.extend(p.globals);
         }
     }
@@ -7964,6 +7971,7 @@ fn link(
     program.contracts.extend(extra_contracts);
     program.impls.retain(|i| !i.is_built_in());
     program.impls.extend(extra_impls);
+    program.lemmas = extra_lemmas;
     // Init order: `modules` pushes each module after its imports and
     // the root last, so `extra_globals` is already post-order over the import
     // graph, and the root's globals go last.

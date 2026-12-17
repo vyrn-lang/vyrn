@@ -856,7 +856,7 @@ impl<'a> Elab<'a> {
     /// Whether `n` names a logic function, a theorem or a constructor.
     fn names_logic(&self, n: &str) -> bool {
         self.function(n).is_some()
-            || (self.program.theorems.iter())
+            || (self.program.theorems.iter().chain(&self.program.lemmas))
                 .any(|t| self.program.spellings.written(t.name.as_str()) == n)
             || self.with_variant(n).is_some()
     }
@@ -870,16 +870,8 @@ impl<'a> Elab<'a> {
         let Expr::Var { name, .. } = e else {
             return Err("a tactic's argument is a name".into());
         };
-        if let Some(t) = (self.program.theorems.iter())
-            .find(|t| self.program.spellings.written(t.name.as_str()) == name)
-        {
-            // A theorem not proved has no constant: the prover's refusal
-            // names it as written.
-            let n = self.theorem_name(t);
-            return Ok(match self.env.get(n) {
-                Some(_) => vyrn_prove::Term::Const(n),
-                None => vyrn_prove::Term::Name(t.name.as_str().to_string()),
-            });
+        if let Some(t) = self.cited(name) {
+            return t;
         }
         match self.function(name) {
             Some(f) => {
@@ -895,12 +887,47 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// `T.m`, a tactic's argument: the member `m` an impl gives the type
-    /// `T`, such as `Nat.add`, the definition `+` on `Nat` reads.
+    /// The theorem a tactic cites by its written name, `None` where none
+    /// has it. The root's are proved in order, so a later one has no
+    /// constant yet, and the prover's refusal names it as written. An
+    /// imported module's is proved where it is first cited.
+    fn cited(&mut self, written: &str) -> Option<Res<vyrn_prove::Term>> {
+        let p = self.program;
+        let same = |t: &&ast::Theorem| p.spellings.written(t.name.as_str()) == written;
+        if let Some(t) = p.theorems.iter().find(same) {
+            let n = self.theorem_name(t);
+            return Some(Ok(match self.env.get(n) {
+                Some(_) => vyrn_prove::Term::Const(n),
+                None => vyrn_prove::Term::Name(t.name.as_str().to_string()),
+            }));
+        }
+        let t = p.lemmas.iter().find(same)?;
+        let n = self.theorem_name(t);
+        if self.env.get(n).is_none() {
+            let why = match self.theorem(t, None) {
+                Ok(()) => None,
+                Err(Fail::Elab(why)) => Some(why),
+                Err(Fail::Open(u)) => Some(self.unsolved(u)),
+            };
+            if let Some(why) = why {
+                return Some(Err(format!(
+                    "the theorem `{written}` it cites is not proved: {why}"
+                )));
+            }
+        }
+        Some(Ok(vyrn_prove::Term::Const(n)))
+    }
+
+    /// `T.m`, a tactic's argument: the theorem `T.m` an impl proves, or the
+    /// member `m` an impl gives the type `T`, such as `Nat.add`, the
+    /// definition `+` on `Nat` reads.
     fn member(&mut self, ty: &Expr, m: &str) -> Res<vyrn_prove::Term> {
         let Expr::Var { name: tn, .. } = ty else {
             return Err("a tactic's argument is a name or a type's member".into());
         };
+        if let Some(t) = self.cited(&format!("{tn}.{m}")) {
+            return t;
+        }
         let d = (self.named(tn)).ok_or_else(|| format!("`{tn}` names no type"))?;
         let has = |b: &&ast::ImplBlock| {
             vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(d.name.as_str())
@@ -1096,12 +1123,16 @@ impl<'a> Elab<'a> {
         path
     }
 
-    /// The kernel name of the root's theorem `t`: the root's module path and
+    /// The kernel name of the theorem `t`: its module's path and
     /// its written name, as every declaration's.
     fn theorem_name(&mut self, t: &ast::Theorem) -> Name {
-        let pre = match self.root_name {
-            Some(n) => n,
-            None => {
+        let pre = match (&t.module, self.root_name) {
+            (Some(_), _) => {
+                let path = self.module_path(&t.module);
+                self.env.store.name(&path)
+            }
+            (None, Some(n)) => n,
+            (None, None) => {
                 let path = self.root.clone();
                 *self.root_name.insert(self.env.store.name(&path))
             }

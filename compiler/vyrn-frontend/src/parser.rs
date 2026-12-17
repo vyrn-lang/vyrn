@@ -766,6 +766,7 @@ fn build(
         tests: Vec::new(),
         benches: Vec::new(),
         theorems: Vec::new(),
+        lemmas: Vec::new(),
         logic: None,
         run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
@@ -1292,8 +1293,9 @@ impl<'a> Build<'a> {
             _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
                 let t = self.theorem(doc);
-                if !imported {
-                    program.theorems.push(t);
+                match imported {
+                    true => program.lemmas.push(t),
+                    false => program.theorems.push(t),
                 }
             }
             _ if self.at_word("test") || self.at_word("bench") => {
@@ -1940,6 +1942,7 @@ impl<'a> Build<'a> {
             claim,
             tactics,
             of: None,
+            module: None,
             doc,
             line,
             col,
