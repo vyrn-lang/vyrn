@@ -213,7 +213,7 @@ Words:
 - No chat residue or placeholder: "Certainly", "Let's", "In summary", "Hope this helps", "[INSERT]", "TODO: fix".
 - No metaphor you have seen in print, no jargon a domain peer would not use, no foreign phrase where an English one exists.
 - No hedge without a named uncertainty: "blocks when the queue is full", not "may sometimes block".
-- Plain ASCII in code and repo docs. No decorative unicode, no emoji. A `.lean` file under `vyrn-logic/logic` is exempt where Lean has no ASCII spelling (anonymous constructors, membership, the bounded quantifier, the cast arrow), until stage 3 writes std/logic in Vyrn.
+- Plain ASCII in code and repo docs. No decorative unicode, no emoji. A `.lean` file under `vyrn-logic/logic` is exempt where Lean has no ASCII spelling (anonymous constructors, membership, the bounded quantifier, the cast arrow). `compiler/vyrn-logic/tests/ratchet.rs` fails if `Logic.lean` grows, so the exempt Lean only shrinks as std/logic moves into Vyrn.
 - Terseness has a floor. Keep the articles and connectives a first reading needs, and vary sentence length. "Returns config. Throws on fail." is a tell of its own.
 - Break any of these rules before you write something barbarous.
 
