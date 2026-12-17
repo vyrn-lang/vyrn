@@ -1,0 +1,140 @@
+/// Lawful equality: the protocol whose impls prove `==` is equality, and
+/// its proofs for the logic's numbers and each run-time integer width.
+///
+/// The logic decides `a == b` on a type with a `LawfulEq` impl by its `eq`,
+/// and a fact about a map's key reads the impl's laws.
+
+import { Int, Nat } from "std/logic"
+
+/// An `Eq` whose `==` is equality: a value equals itself, and two values
+/// it calls equal are the same value. A fact about a map's key reads it.
+export protocol LawfulEq: Eq {
+    theorem reflexive(a: Self) where a.eq(a) == true
+    theorem sound(a: Self) where forall b: Self, a.eq(b) == true ==> a == b
+}
+
+impl LawfulEq for Nat {
+    theorem reflexive {
+        induction a {
+            Zero => simp(Nat.eq),
+            Succ(n), ih => simp(Nat.eq),
+        }
+    }
+
+    theorem sound {
+        cases a {
+            Zero => intro(b) cases b {
+                Zero => intro(h) rfl,
+                Succ(m) => simp(Nat.eq),
+            },
+            Succ(n) => intro(b) cases b {
+                Zero => simp(Nat.eq),
+                Succ(m) => simp(Nat.eq) intro(h) rw(h),
+            },
+        }
+    }
+}
+
+impl LawfulEq for Int {
+    theorem reflexive {
+        cases a {
+            OfNat(n) => simp(Int.eq),
+            NegSucc(n) => simp(Int.eq),
+        }
+    }
+
+    theorem sound {
+        cases a {
+            OfNat(n) => intro(b) cases b {
+                OfNat(m) => simp(Int.eq) intro(h) rw(h),
+                NegSucc(m) => simp(Int.eq),
+            },
+            NegSucc(n) => intro(b) cases b {
+                OfNat(m) => simp(Int.eq),
+                NegSucc(m) => simp(Int.eq) intro(h) rw(h),
+            },
+        }
+    }
+}
+
+/// A run-time integer of any width is its value in the logic, an `Int`,
+/// and its `==` is `Int`'s, whose laws give each impl below.
+impl LawfulEq for Int8 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for Int16 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for Int32 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for Int64 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt8 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt16 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt32 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt64 {
+    theorem reflexive {
+        simp(Int.reflexive)
+    }
+
+    theorem sound {
+        apply Int.sound
+    }
+}

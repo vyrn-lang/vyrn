@@ -615,7 +615,10 @@ impl Prover<'_> {
         let closed = match self.eq_sides(target) {
             Some((_, _, a, b)) if a == b || defeq => self.refl(g, target)?,
             Some(_) => None,
-            None => self.absurd(g, target)?,
+            None => match self.both(g, target)? {
+                Some(p) => Some(p),
+                None => self.absurd(g, target)?,
+            },
         };
         if let Some(p) = closed {
             let p = wrap(&mut self.s, p);
@@ -804,6 +807,24 @@ impl Prover<'_> {
         let r = st.name("Eq.refl");
         let r = st.cnst(r, &[u]);
         Ok(Some(st.apps(r, &[ty, a])))
+    }
+
+    /// A proof of `p && q` where reflexivity closes each side, or each
+    /// side's own conjunction: a value equals itself, field by field.
+    fn both(&mut self, g: &Goal, target: ExprId) -> Res<Option<ExprId>> {
+        let and = self.s.store().name("And");
+        let Some([p, q]) = applied::<2>(self.s.store(), target, and) else {
+            return Ok(None);
+        };
+        let side = |me: &mut Self, t: ExprId| match me.refl(g, t)? {
+            Some(x) => Ok(Some(x)),
+            None => me.both(g, t),
+        };
+        let (Some(hp), Some(hq)) = (side(self, p)?, side(self, q)?) else {
+            return Ok(None);
+        };
+        let intro = self.cnst("And.intro", &[]);
+        Ok(Some(self.s.store().apps(intro, &[p, q, hp, hq])))
     }
 
     /// A proof of `a == b ==> p` where `a` and `b` are values of different
@@ -1108,7 +1129,11 @@ impl Prover<'_> {
                 break;
             }
         }
-        if target == start && self.refl(g, target)?.is_none() && self.absurd(g, target)?.is_none() {
+        if target == start
+            && self.refl(g, target)?.is_none()
+            && self.both(g, target)?.is_none()
+            && self.absurd(g, target)?.is_none()
+        {
             return Err(self.fail(g, "`simp` makes no progress"));
         }
         self.chain(h, g, heads, target, true)

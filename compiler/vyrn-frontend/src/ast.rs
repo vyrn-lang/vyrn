@@ -1407,7 +1407,8 @@ impl ImplBlock {
         let mut members = self.methods.iter().chain(&self.places);
         match members.next() {
             Some(f) => f.is_intrinsic || members.any(|f| f.is_intrinsic),
-            None => crate::types::built_in_key(&self.ty).is_some(),
+            // A marker impl of a built-in type, unless it proves theorems.
+            None => self.proofs.is_empty() && crate::types::built_in_key(&self.ty).is_some(),
         }
     }
 

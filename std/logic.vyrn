@@ -64,38 +64,26 @@ impl Ord for Nat {
     }
 }
 
-/// An `Eq` whose `==` is equality: a value equals itself, and two values
-/// it calls equal are the same value. A fact about a map's key reads it.
-export protocol LawfulEq: Eq {
-    theorem reflexive(a: Self) where a.eq(a) == true
-    theorem sound(a: Self) where forall b: Self, a.eq(b) == true ==> a == b
-}
-
-impl LawfulEq for Nat {
-    theorem reflexive {
-        induction a {
-            Zero => simp(Nat.eq),
-            Succ(n), ih => simp(Nat.eq),
-        }
-    }
-
-    theorem sound {
-        cases a {
-            Zero => intro(b) cases b {
-                Zero => intro(h) rfl,
-                Succ(m) => simp(Nat.eq),
-            },
-            Succ(n) => intro(b) cases b {
-                Zero => simp(Nat.eq),
-                Succ(m) => simp(Nat.eq) intro(h) rw(h),
-            },
-        }
-    }
-}
-
 /// An integer: a natural number, or the negative successor of one, so
 /// `NegSucc(n)` is `-(n + 1)` and every integer has one form.
 export type Int = enum { OfNat(Nat), NegSucc(Nat) }
+
+/// Equality, by constructor and then by the natural number each holds.
+impl Eq for Int {
+    type Other = Int
+    fn eq(self, other: Int) -> Bool {
+        return match self {
+            OfNat(a) => match other {
+                OfNat(b) => a == b,
+                NegSucc(b) => false,
+            },
+            NegSucc(a) => match other {
+                OfNat(b) => false,
+                NegSucc(b) => a == b,
+            },
+        }
+    }
+}
 
 /// A list: empty, or a head before a list.
 export type List<T> = enum { Nil, Cons(T, List<T>) }

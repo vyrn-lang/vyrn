@@ -1231,6 +1231,12 @@ fn census() -> Vec<Row> {
             "protocol `Combine` states no theorem `comm`: an impl proves only the theorems its protocol states",
             Kernel::Elsewhere,
         ),
+        row(
+            "r376_a_float_field_makes_no_eq_lawful.vyrn",
+            "a `Float64` has no meaning in the logic, so no `==` that reads one is proved lawful",
+            "theorem `Meters.reflexive` is not proved: `Float64` has no meaning in the logic",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

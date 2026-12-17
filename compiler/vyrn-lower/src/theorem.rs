@@ -296,6 +296,10 @@ struct Elab<'a> {
     /// Each module's path in kernel names, by its key.
     paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
     /// The root's module path: `root`, or the module [`library`] reads it as.
+    /// The types whose decision of `==` [`Elab::lawful_decision`] is
+    /// declaring: a law it proves states `==` on the type, which then
+    /// takes no decision.
+    deciding: Vec<Name>,
     root: std::rc::Rc<str>,
     /// `root` interned, once a theorem is named.
     root_name: Option<Name>,
@@ -366,6 +370,7 @@ impl<'a> Elab<'a> {
             types: HashMap::new(),
             declared: HashMap::new(),
             paths: Default::default(),
+            deciding: Vec::new(),
             root,
             root_name: None,
             lctx: Vec::new(),
@@ -393,7 +398,14 @@ impl<'a> Elab<'a> {
             Fail::Open(u) => self.unsolved(u),
         };
         let rule = vyrn_frontend::rule!(TheoremUnproved, name = t.name, why);
-        Some(Diagnostic::refusal(t.line, t.col, "check", rule).at(t.col, t.col + t.name.len()))
+        // An impl's proof is written by its own name, `reflexive` of
+        // `Point.reflexive`.
+        let written = match t.of {
+            Some(_) => t.name.rsplit('.').next().unwrap_or_default(),
+            None => t.name.as_str(),
+        };
+        let end = t.col + written.len();
+        Some(Diagnostic::refusal(t.line, t.col, "check", rule).at(t.col, end))
     }
 
     fn s(&mut self) -> Session<'_> {
@@ -995,6 +1007,18 @@ impl<'a> Elab<'a> {
             }
             Type::Named(k) | Type::Param(k) => (k, &[]),
             Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
+            // A run-time integer of any width is its value, an integer.
+            Type::Int | Type::IntN { .. } => {
+                let int = vyrn_logic::INT[0];
+                let d = (self.decls())
+                    .find(|d| self.kernel_name(d) == int)
+                    .ok_or_else(|| {
+                        let logic = vyrn_frontend::loader::LOGIC_SPEC;
+                        format!("`{t}` is an integer of the logic where {logic} is imported")
+                    })?;
+                let n = self.declare(d)?;
+                return Ok(self.env.store.cnst(n, &[]));
+            }
             Type::Fn(params, ret) => {
                 let mut xs = Vec::new();
                 for t in params {
@@ -1042,6 +1066,151 @@ impl<'a> Elab<'a> {
     /// shape, so a compile parses its home only when a theorem reads it.
     fn decls(&self) -> impl Iterator<Item = &'a ast::TypeDecl> {
         self.program.type_decls.iter()
+    }
+
+    /// The kernel name of the program's declaration `d`: its module's path
+    /// and its written name.
+    fn kernel_name(&self, d: &ast::TypeDecl) -> String {
+        let path = self.module_path(&d.module);
+        format!("{path}.{}", self.program.spellings.written(&d.name))
+    }
+
+    /// Declares `T.decEq`, the logic's decision of equality on the type
+    /// `ty`, where an impl proves std/logic's `LawfulEq` of it: `a == b`
+    /// is decided by `a.eq(b)`, the impl's laws (reflexivity, then
+    /// soundness, as the protocol states them) carrying each answer to
+    /// equality. Another type keeps the decision it has, or none.
+    fn lawful_decision(&mut self, ty: ExprId) -> Res<()> {
+        let st = &mut self.env.store;
+        let Some((tn, ls)) = st.head_const(ty) else {
+            return Ok(());
+        };
+        if !st.levels(ls).is_empty() || st.bvars(ty) != 0 {
+            return Ok(());
+        }
+        let dec = st.name_str(tn, "decEq");
+        if self.env.get(dec).is_some() {
+            return Ok(());
+        }
+        let Some(key) = self.types.get(&tn).cloned() else {
+            return Ok(());
+        };
+        if self.deciding.contains(&tn) {
+            return Ok(());
+        }
+        self.deciding.push(tn);
+        let declared = self.declare_decision(ty, tn, dec, &key);
+        self.deciding.retain(|d| *d != tn);
+        declared
+    }
+
+    /// [`Elab::lawful_decision`] for the type `ty` named `tn`, whose
+    /// program declaration is `key`.
+    fn declare_decision(&mut self, ty: ExprId, tn: Name, dec: Name, key: &str) -> Res<()> {
+        let _ = tn;
+        let key = key.to_string();
+        let program = self.program;
+        let lawful = (program.protocols.iter()).find(|p| {
+            let path = self.module_path(&p.module);
+            format!("{path}.{}", program.spellings.written(&p.name)) == vyrn_logic::LAWFUL_EQ
+        });
+        let Some(lawful) = lawful else {
+            return Ok(());
+        };
+        let proves = |b: &ast::ImplBlock| {
+            b.protocol == lawful.name
+                && vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(key.as_str())
+        };
+        let ([refl, sound], true) = (
+            [0, 1].map(|i| {
+                lawful
+                    .theorems
+                    .get(i)
+                    .map(|t| program.spellings.written(t.name.as_str()))
+            }),
+            program.impls.iter().any(proves),
+        ) else {
+            return Ok(());
+        };
+        let (Some(refl), Some(sound)) = (refl, sound) else {
+            return Ok(());
+        };
+        // A law not proved yet, as while the impl proves it, gives no
+        // decision.
+        let law = |e: &mut Self, n: &str| match e.cited(&format!("{key}.{n}")) {
+            Some(Ok(vyrn_prove::Term::Const(n))) => Ok(Some(e.env.store.cnst(n, &[]))),
+            Some(Err(why)) => Err(why),
+            _ => Ok(None),
+        };
+        let (Some(refl), Some(sound)) = (law(self, refl)?, law(self, sound)?) else {
+            return Ok(());
+        };
+        let linked =
+            vyrn_frontend::types::impl_method_name(Role::Eq.name(), &key, Role::Eq.member(0));
+        let f = (self.function(&linked))
+            .ok_or_else(|| format!("`{key}`'s `==` has no meaning in the logic"))?;
+        let eq_fn = self.func(f)?.c;
+        let u = self.sort_level(ty)?;
+        let a = self.local(ty);
+        let b = self.local(ty);
+        let eq = self.env.eq();
+        let st = &mut self.env.store;
+        let (zero, one) = (st.zero(), st.succ(st.zero()));
+        let prop = st.sort(zero);
+        let eq1 = st.cnst(eq, &[one]);
+        let equ = st.cnst(eq, &[u]);
+        let mut c = |n: &str, ls: &[vyrn_logic::LevelId]| {
+            let n = st.name(n);
+            st.cnst(n, ls)
+        };
+        let boolean = c("Bool", &[]);
+        let tt = c("Bool.true", &[]);
+        let (inst, iff, symm, congr, mpr, of_iff) = (
+            c("instDecidableEqBool", &[]),
+            c("Iff.intro", &[]),
+            c("Eq.symm", &[u]),
+            c("congrArg", &[u, one]),
+            c("Eq.mpr", &[zero]),
+            c("decidable_of_decidable_of_iff", &[]),
+        );
+        let is_true = |st: &mut vyrn_logic::Store, x: ExprId, y: ExprId| {
+            let v = st.apps(eq_fn, &[x, y]);
+            (v, st.apps(eq1, &[boolean, v, tt]))
+        };
+        let (ab, p) = is_true(st, a, b);
+        let q = st.apps(equ, &[ty, a, b]);
+        let forward = st.apps(sound, &[a, b]);
+        // Back: `a == b` carries `a.eq(a) == true` to `a.eq(b) == true`.
+        let e = self.local(q);
+        let x = self.local(ty);
+        let st = &mut self.env.store;
+        let (_, at_x) = is_true(st, a, x);
+        let motive = self.s().bind(false, &[x], at_x);
+        let st = &mut self.env.store;
+        let (_, at_a) = is_true(st, a, a);
+        let back_eq = st.apps(symm, &[ty, a, b, e]);
+        let carried = st.apps(congr, &[ty, prop, b, a, motive, back_eq]);
+        let refl_a = st.app(refl, a);
+        let back = st.apps(mpr, &[p, at_a, carried, refl_a]);
+        let back = self.s().bind(false, &[e], back);
+        let st = &mut self.env.store;
+        let both = st.apps(iff, &[p, q, forward, back]);
+        let decided = st.apps(inst, &[ab, tt]);
+        let value = st.apps(of_iff, &[p, q, decided, both]);
+        let value = self.s().bind(false, &[a, b], value);
+        let decidable = self.env.store.name("Decidable");
+        let decidable = self.env.store.cnst(decidable, &[]);
+        let dq = self.env.store.app(decidable, q);
+        let dty = self.s().bind(true, &[a, b], dq);
+        let decl = Decl::Def {
+            name: dec,
+            params: Vec::new(),
+            ty: dty,
+            value,
+            hint: Hint::Regular(0),
+        };
+        (self.env.add(decl))
+            .map_err(|e| format!("the logic kernel refuses `{key}`'s decision of `==`: {e:?}"))
     }
 
     /// The declaration named `key`: the program's, else an ambient sum's.
@@ -1723,6 +1892,7 @@ impl<'a> Elab<'a> {
                 match op {
                     BinOp::Eq | BinOp::NotEq => {
                         let t = self.type_of(l)?;
+                        self.lawful_decision(t)?;
                         let level = self.sort_level(t)?;
                         let eq = self.env.eq();
                         let eq = self.env.store.cnst(eq, &[level]);

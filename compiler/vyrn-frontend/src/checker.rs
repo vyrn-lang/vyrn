@@ -1140,7 +1140,9 @@ fn check_accum_inner(
                     .map_or(Vec::new(), |p| p.requires.to_vec()),
             };
             for required in requires {
-                if program.impls.get(required, &key).is_none() {
+                let held = crate::prelude::built_in(required, &imp.ty)
+                    || program.impls.get(required, &key).is_some();
+                if !held {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1202,6 +1204,9 @@ fn check_accum_inner(
                     ));
                 }
             }
+            // An impl that only proves theorems dispatches nothing, so any
+            // type the logic reads takes one: `impl LawfulEq for UInt8`.
+            _ if imp.methods.is_empty() && imp.places.is_empty() && !imp.proofs.is_empty() => {}
             _ => {
                 let named_scalar = match &imp.ty {
                     Type::Named(n) | Type::App(Head::Decl(n), _) => types

@@ -256,6 +256,10 @@ pub type Res<T> = Result<T, KernelError>;
 /// [`LEAN_LINKS`].
 pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
 
+/// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
+/// equality, so the logic decides equality on that type by `==`.
+pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
+
 /// std/logic's `Int` and its two constructors, which Lean's `Int` links to
 /// ([`LEAN_LINKS`]).
 pub const INT: [&str; 3] = [
