@@ -3038,7 +3038,7 @@ impl Bodies {
             program.impls.sort_by_key(|i| (i.line, i.col));
             return Ok(false);
         }
-        if std_given(opts) && !logic_module(key, opts) {
+        if std_given(opts) && !logic_module(key, &program.imports, opts) {
             for (fi, names) in &self.given {
                 let names = GivenNames::new(self.names.clone(), names.clone());
                 program.functions[*fi].body = Body::Given(names);
@@ -8655,7 +8655,8 @@ fn parse_reached(
             // The emitter calls a runtime module's functions by name.
             let gift = (spelled.clone().filter(|_| giving))
                 .filter(|_| runtime_module(&m.key, opts).is_none());
-            let kept = spelled.filter(|_| std_given(opts) && !logic_module(&m.key, opts));
+            let kept = spelled
+                .filter(|_| std_given(opts) && !logic_module(&m.key, &m.program.imports, opts));
             if let Some(g) = gift.or(kept) {
                 for n in g.iter() {
                     reach(n, &mut waiting, &mut work);
@@ -8773,13 +8774,19 @@ fn parse_reached(
 }
 
 /// The runtime module ([`RT_MODULES`]) `key` is, if it is one.
-/// Whether the module keyed `key` is std/logic, whose bodies only the logic
-/// reads: a load parses each, never gives it. The file name decides before
-/// the specifier allocates.
-fn logic_module(key: &str, opts: &LoadOptions) -> bool {
+/// Whether the module keyed `key`, whose imports are `imports`, holds
+/// bodies only the logic reads: std/logic, or a std module built on it,
+/// such as std/lawful. A load parses each such body, never gives it, so a
+/// program pays for a logic module's bodies only where it imports it. The
+/// file name decides std/logic before the specifier allocates.
+fn logic_module(key: &str, imports: &[ImportDecl], opts: &LoadOptions) -> bool {
     let file = LOGIC_SPEC.rsplit('/').next().unwrap_or(LOGIC_SPEC);
-    key.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file))
-        && import_specifier("", key, opts.std_root.as_deref()) == LOGIC_SPEC
+    let on_logic = |i: &ImportDecl| matches!(&i.source, ImportSource::Path(p) if p == LOGIC_SPEC);
+    let logic = key.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file));
+    match logic {
+        true => import_specifier("", key, opts.std_root.as_deref()) == LOGIC_SPEC,
+        false => imports.iter().any(on_logic) && in_std(key, opts),
+    }
 }
 
 fn runtime_module(key: &str, opts: &LoadOptions) -> Option<&'static RtModule> {

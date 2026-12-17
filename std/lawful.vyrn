@@ -6,6 +6,40 @@
 
 import { Int, List, Nat } from "std/logic"
 
+/// Equality, by constructor and then by the natural number each holds.
+impl Eq for Int {
+    type Other = Int
+    fn eq(self, other: Int) -> Bool {
+        return match self {
+            OfNat(a) => match other {
+                OfNat(b) => a == b,
+                NegSucc(b) => false,
+            },
+            NegSucc(a) => match other {
+                OfNat(b) => false,
+                NegSucc(b) => a == b,
+            },
+        }
+    }
+}
+
+/// Equality, element by element, by each element's own equality.
+impl<T: Eq> Eq for List<T> {
+    type Other = List<T>
+    fn eq(self, other: List<T>) -> Bool {
+        return match self {
+            Nil => match other {
+                Nil => true,
+                Cons(y, ys) => false,
+            },
+            Cons(x, xs) => match other {
+                Nil => false,
+                Cons(y, ys) => x == y && xs.eq(ys),
+            },
+        }
+    }
+}
+
 /// An `Eq` whose `==` is equality: a value equals itself, and two values
 /// it calls equal are the same value. A fact about a map's key reads it.
 export protocol LawfulEq: Eq {
