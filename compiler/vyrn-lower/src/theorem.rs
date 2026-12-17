@@ -959,7 +959,14 @@ impl<'a> Elab<'a> {
     /// receiver's type.
     fn method(&mut self, m: &str, recv: &Expr, scope: &Scope) -> Res<Sig> {
         let r = self.expr(recv, None, scope)?;
-        let t = self.type_of(r)?;
+        // The receiver's own type names its impl: `Int8`'s, not the `Int`
+        // it unfolds to.
+        let t = self.s().infer(r).map_err(|e| format!("{e:?}"))?;
+        let named = (self.env.store.head_const(t)).filter(|(n, _)| self.types.contains_key(n));
+        let t = match named {
+            Some(_) => t,
+            None => self.type_of(r)?,
+        };
         let (tn, _) = (self.env.store.head_const(t)).ok_or("a receiver of no named type")?;
         let key = self
             .types
@@ -1051,11 +1058,19 @@ impl<'a> Elab<'a> {
                     value,
                     hint: Hint::Regular(0),
                 },
-                None => Decl::Axiom {
-                    name: n,
-                    params: Vec::new(),
-                    ty,
-                },
+                // No axiom: an opaque function of a value of its result
+                // type, which no proof sees through.
+                None => {
+                    let w = (self.inhabitant(ret, 4)).ok_or_else(|| {
+                        format!("`{key}.{m}` answers a type with no value in the logic")
+                    })?;
+                    Decl::Opaque {
+                        name: n,
+                        params: Vec::new(),
+                        ty,
+                        value: self.s().bind(false, &xs, w),
+                    }
+                }
             };
             (self.env.add(decl))
                 .map_err(|e| format!("the logic kernel refuses `{key}.{m}`: {e:?}"))?;
@@ -1063,6 +1078,51 @@ impl<'a> Elab<'a> {
         let sig = Sig { c, types: 0 };
         self.fns.insert(linked, sig);
         Ok(sig)
+    }
+
+    /// A value of the logic type `ty`: its first constructor whose fields
+    /// all have one, within `depth` constructors deep.
+    fn inhabitant(&mut self, ty: ExprId, depth: u32) -> Option<ExprId> {
+        let ty = self.s().whnf(ty).ok()?;
+        let (head, args) = self.env.store.spine(ty);
+        let (ind, ls) = self.env.store.head_const(head)?;
+        let Some(Kind::Inductive {
+            num_params, ctors, ..
+        }) = self.env.get(ind).map(|c| &c.kind)
+        else {
+            return None;
+        };
+        let (num_params, ctors) = (*num_params as usize, ctors.to_vec());
+        let ls = self.env.store.levels(ls).to_vec();
+        'ctor: for k in ctors {
+            let c = self.env.get(k)?;
+            let (own, cty) = (c.params.to_vec(), c.ty);
+            let st = &mut self.env.store;
+            let mut t = st.inst_params(cty, &own, &ls);
+            let mut v = st.cnst(k, &ls);
+            for a in args.iter().take(num_params) {
+                let vyrn_logic::Expr::Pi(_, b) = self.env.store.node(t) else {
+                    continue 'ctor;
+                };
+                let st = &mut self.env.store;
+                t = st.instantiate(b, &[*a]);
+                v = st.app(v, *a);
+            }
+            while let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(t) {
+                let field = match depth {
+                    0 => None,
+                    _ => self.inhabitant(d, depth - 1),
+                };
+                let Some(f) = field else {
+                    continue 'ctor;
+                };
+                let st = &mut self.env.store;
+                t = st.instantiate(b, &[f]);
+                v = st.app(v, f);
+            }
+            return Some(v);
+        }
+        None
     }
 
     /// The program key of the model of the built-in type `key`, the type

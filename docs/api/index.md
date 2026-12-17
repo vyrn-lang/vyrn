@@ -35,7 +35,7 @@
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
 - [std/jsonread](std/jsonread.md) — The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
-- [std/lawful](std/lawful.md) — Lawful equality: the protocol whose impls prove `==` is equality, and
+- [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each

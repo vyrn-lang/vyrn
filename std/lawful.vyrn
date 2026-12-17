@@ -1,8 +1,8 @@
-/// Lawful equality: the protocol whose impls prove `==` is equality, and
-/// its proofs for the logic's numbers and each run-time integer width.
+/// Lawful equality and hashing: the protocols whose impls prove `==` is
+/// equality and `hash` respects it, with proofs for each integer width.
 ///
 /// The logic decides `a == b` on a type with a `LawfulEq` impl by its `eq`,
-/// and a fact about a map's key reads the impl's laws.
+/// and a fact about a map's key reads the laws of both protocols.
 
 import { Int, Nat } from "std/logic"
 
@@ -11,6 +11,12 @@ import { Int, Nat } from "std/logic"
 export protocol LawfulEq: Eq {
     theorem reflexive(a: Self) where a.eq(a) == true
     theorem sound(a: Self) where forall b: Self, a.eq(b) == true ==> a == b
+}
+
+/// A `Hashable` whose `hash` gives values `==` calls equal the same hash,
+/// so a map finds a key by any value equal to it.
+export protocol LawfulHash: Hashable + LawfulEq {
+    theorem respects(a: Self) where forall b: Self, a.eq(b) == true ==> a.hash() == b.hash()
 }
 
 impl LawfulEq for Nat {
@@ -66,6 +72,7 @@ impl LawfulEq for Int8 {
 
     theorem sound {
         intro(b)
+        simp(Int8.eq)
         apply Int.sound
     }
 }
@@ -77,6 +84,7 @@ impl LawfulEq for Int16 {
 
     theorem sound {
         intro(b)
+        simp(Int16.eq)
         apply Int.sound
     }
 }
@@ -88,6 +96,7 @@ impl LawfulEq for Int32 {
 
     theorem sound {
         intro(b)
+        simp(Int32.eq)
         apply Int.sound
     }
 }
@@ -99,6 +108,7 @@ impl LawfulEq for Int64 {
 
     theorem sound {
         intro(b)
+        simp(Int64.eq)
         apply Int.sound
     }
 }
@@ -110,6 +120,7 @@ impl LawfulEq for UInt8 {
 
     theorem sound {
         intro(b)
+        simp(UInt8.eq)
         apply Int.sound
     }
 }
@@ -121,6 +132,7 @@ impl LawfulEq for UInt16 {
 
     theorem sound {
         intro(b)
+        simp(UInt16.eq)
         apply Int.sound
     }
 }
@@ -132,6 +144,7 @@ impl LawfulEq for UInt32 {
 
     theorem sound {
         intro(b)
+        simp(UInt32.eq)
         apply Int.sound
     }
 }
@@ -143,6 +156,16 @@ impl LawfulEq for UInt64 {
 
     theorem sound {
         intro(b)
+        simp(UInt64.eq)
         apply Int.sound
+    }
+}
+
+/// `Int64` is the one run-time integer with a `hash`.
+impl LawfulHash for Int64 {
+    theorem respects {
+        intro(b)
+        intro(h)
+        rw(Int64.sound)
     }
 }

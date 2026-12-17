@@ -973,6 +973,33 @@ impl Prover<'_> {
             return Err(self.fail(g, "`rw` needs an equation"));
         };
         let mut m = self.metas(&mv, levels);
+        // An equation whose left side is one of its arguments (`a == b`
+        // from `a.eq(b) == true ==> a == b`) matches anything: its
+        // premises fix the arguments first, each by a hypothesis it states.
+        if mv.contains(&l) {
+            for &x in &mv {
+                let want = self.s.infer(x);
+                let want = self.kernel(g, want)?;
+                let mut dependent = false;
+                self.s.store().replace(want, &mut |_, y, _| {
+                    dependent |= mv.contains(&y);
+                    None
+                });
+                if !dependent {
+                    continue;
+                }
+                for &(_, h) in &g.hyps {
+                    let t = self.s.infer(h);
+                    let t = self.kernel(g, t)?;
+                    let mut tried = m.clone();
+                    if tried.matches(self.s.store(), want, t) && tried.matches(self.s.store(), x, h)
+                    {
+                        m = tried;
+                        break;
+                    }
+                }
+            }
+        }
         let Some(found) = self.find(target, l, &mut m) else {
             return Ok(None);
         };
@@ -1376,7 +1403,10 @@ impl Prover<'_> {
         let stuck = (st.head_const(r)).is_some_and(|(n, _)| {
             matches!(self.s.env().get(n).map(|k| &k.kind), Some(Kind::Rec(_)))
         });
-        Ok((!stuck && r != unfolded && r != c).then_some(r))
+        // A definition that names another function (`Int8.eq := Int.eq`)
+        // unfolds to its call with no reduction to make.
+        let alias = matches!(self.s.store().node(value), Expr::Const(..));
+        Ok((!stuck && (r != unfolded || alias) && r != c).then_some(r))
     }
 
     /// `r`, an unfolding of `head` applied to `args` whose definition is

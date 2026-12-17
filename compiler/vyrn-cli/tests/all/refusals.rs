@@ -1237,6 +1237,12 @@ fn census() -> Vec<Row> {
             "theorem `Meters.reflexive` is not proved: `Float64` has no meaning in the logic",
             Kernel::Elsewhere,
         ),
+        row(
+            "r377_the_logic_reads_nothing_into_a_hash.vyrn",
+            "a built-in member with no model, such as `hash`, is opaque to the logic",
+            "theorem `allSame` is not proved: the two sides differ, at the goal `a: Int64, b: Int64 |- std.builtins.Int64.hash(a) == std.builtins.Int64.hash(b)`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

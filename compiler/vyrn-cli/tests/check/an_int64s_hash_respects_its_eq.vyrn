@@ -1,0 +1,7 @@
+// `Int64.hash` means nothing to the logic beyond its type, yet std/lawful
+// proves it gives values `==` calls equal the same hash.
+import { LawfulHash } from "std/lawful"
+
+theorem sameHash(a: Int64, b: Int64) where a.eq(b) == true ==> a.hash() == b.hash() {
+    apply Int64.respects
+}
