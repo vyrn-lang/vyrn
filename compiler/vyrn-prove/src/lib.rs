@@ -821,6 +821,7 @@ impl Prover<'_> {
     fn simp(&mut self, h: usize, g: &Goal, items: &[Term]) -> Res<Vec<(usize, Goal)>> {
         let mut defs = Vec::new();
         let mut eqs = Vec::new();
+        let mut facts = Vec::new();
         for t in items {
             let te = self.term(g, t)?;
             let e = te.0;
@@ -835,7 +836,18 @@ impl Prover<'_> {
             };
             match def {
                 Some(n) => defs.push(n),
-                None => eqs.push(te),
+                None => {
+                    // A fact that is no equation decides an `if`: `simp(a)`
+                    // with `a: x != k`.
+                    let ty = self.s.infer(te.0);
+                    let ty = self.kernel(g, ty)?;
+                    let (_, concl) = self.open_pis(ty, usize::MAX);
+                    match self.eq_sides(concl) {
+                        Some(_) => eqs.push(te),
+                        None if te.1.is_empty() && concl == ty => facts.push((te.0, ty)),
+                        None => eqs.push(te),
+                    }
+                }
             }
         }
         let mut heads = Vec::new();
@@ -847,6 +859,10 @@ impl Prover<'_> {
                 target = self.unfold(g, target, f)?;
             }
             target = self.project(target);
+            while let Some((next, head)) = self.decided(g, target, &facts)? {
+                heads.push(head);
+                target = next;
+            }
             for e in &eqs {
                 if let Some((next, head)) = self.rewrite(g, target, e)? {
                     heads.push(head);
@@ -861,6 +877,75 @@ impl Prover<'_> {
             return Err(self.fail(g, "`simp` makes no progress"));
         }
         self.chain(h, g, heads, target, true)
+    }
+
+    /// The first `if` in `t` whose condition `simp` decides, replaced by
+    /// its branch: a condition `a == a`, or one a fact of `simp`'s or a
+    /// hypothesis states, is true (`if_pos`), and one whose negation one
+    /// states is false (`if_neg`). The next target and the head that proves `t` from it.
+    fn decided(
+        &mut self,
+        g: &Goal,
+        t: ExprId,
+        facts: &[(ExprId, ExprId)],
+    ) -> Res<Option<(ExprId, ExprId)>> {
+        let mut hyps = facts.to_vec();
+        for (_, x) in &g.hyps {
+            let ty = self.s.infer(*x);
+            hyps.push((*x, self.kernel(g, ty)?));
+        }
+        let ite = self.s.store().name("ite");
+        let not = self.s.store().name("Not");
+        let mut todo = vec![t];
+        while let Some(e) = todo.pop() {
+            let st = self.s.store();
+            if st.bvars(e) > 0 {
+                continue;
+            }
+            let (head, args) = st.spine(e);
+            let is_ite = matches!(st.head_const(head), Some((n, _)) if n == ite) && args.len() == 5;
+            if is_ite {
+                let [alpha, c, d, yes, no] = [args[0], args[1], args[2], args[3], args[4]];
+                let refl = match self.eq_sides(c) {
+                    Some((_, ty, a, b)) if a == b => {
+                        let u = self.sort_of(g, ty)?;
+                        let st = self.s.store();
+                        let r = st.name("Eq.refl");
+                        let r = st.cnst(r, &[u]);
+                        Some(st.apps(r, &[ty, a]))
+                    }
+                    _ => None,
+                };
+                let st = self.s.store();
+                let negated = |st: &mut vyrn_logic::Store, p: ExprId| {
+                    let (h, xs) = st.spine(p);
+                    matches!(st.head_const(h), Some((n, _)) if n == not) && xs.len() == 1 && xs[0] == c
+                };
+                let by = refl
+                    .map(|r| ("if_pos", r, yes))
+                    .or_else(|| hyps.iter().find(|(_, ty)| *ty == c).map(|(x, _)| ("if_pos", *x, yes)))
+                    .or_else(|| {
+                        (hyps.iter())
+                            .find(|(_, ty)| negated(st, *ty))
+                            .map(|(x, _)| ("if_neg", *x, no))
+                    });
+                if let Some((rule, why, branch)) = by {
+                    let u = self.sort_of(g, alpha)?;
+                    let st = self.s.store();
+                    let r = st.name(rule);
+                    let r = st.cnst(r, &[u]);
+                    let proof = st.apps(r, &[c, d, why, alpha, yes, no]);
+                    return self.replace_by(g, t, e, branch, alpha, proof).map(Some);
+                }
+            }
+            let st = self.s.store();
+            match st.node(e) {
+                Expr::App(a, b) => todo.extend([b, a]),
+                Expr::Proj(_, _, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        Ok(None)
     }
 
     /// `t` with each field read of a constructor's value replaced by the
