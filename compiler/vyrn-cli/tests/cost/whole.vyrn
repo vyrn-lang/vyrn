@@ -1,0 +1,62 @@
+// Trap-free functions whose removed checks the logic kernel proves for the
+// whole body, and one it cannot.
+import { print } from "std/io"
+
+/// The sum wraps as the wasm does; the index steps by one below the
+/// length, so its wrapping side is a branch no run takes.
+fn total(xs: Array<Int64>) -> Int64 {
+    let mut t = 0
+    for x in xs {
+        t = t + x
+    }
+    return t
+}
+
+/// The loop keeps the walk's head fact `j <= xs.length - 1`.
+fn lastNegative(xs: Array<Int64>) -> Int64 {
+    let mut j = xs.length - 1
+    while j >= 0 {
+        if xs[j] < 0 {
+            return j
+        }
+        j = j - 1
+    }
+    return -1
+}
+
+/// The loop keeps `n`, a copy of the length it never writes.
+fn lastPositive(xs: Array<Int64>) -> Int64 {
+    let n = xs.length
+    let mut i = 0
+    let mut found = -1
+    while i < n {
+        if xs[i] > 0 {
+            found = i
+        }
+        i = i + 1
+    }
+    return found
+}
+
+/// The walk reads the index's bound from `half`'s inferred summary,
+/// which no whole-body proof reads: it removes the check, and no proof
+/// closes.
+fn middle(xs: Array<Int64>) -> Int64 {
+    if xs.length == 0 {
+        return 0
+    }
+    return xs[half(xs.length - 1)]
+}
+
+fn half(n: Int64 where value >= 0) -> Int64 {
+    return n / 2
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, -1, 4, -1, 5]
+    print(total(xs).toString())
+    print(lastNegative(xs).toString())
+    print(lastPositive(xs).toString())
+    print(middle(xs).toString())
+    return 0
+}

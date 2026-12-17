@@ -1326,6 +1326,18 @@ pub enum Step {
     Hold,
 }
 
+/// A term of a loop head's facts ([`Body::heads`]), in a flat list: each
+/// fact is its terms up to and including a [`HeadTerm::Ge`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HeadTerm {
+    /// The factor times the integer name's value.
+    Val(i64, Name),
+    /// The factor times the array or String name's length.
+    Len(i64, Name),
+    /// The terms since the last `Ge`, plus the constant, are `>= 0`.
+    Ge(i64),
+}
+
 #[derive(Debug, Clone)]
 pub struct Body {
     pub name: String,
@@ -1383,6 +1395,9 @@ pub struct Body {
     pub requires: Vec<(crate::ast::FnId, Vec<check::Stated>)>,
     /// The laws the body calls ([`Law`]).
     pub laws: Vec<Law>,
+    /// Per loop, by its site, the facts the elide walk holds at its head:
+    /// `vyrn_lower::vcgen` tries them as invariants.
+    pub heads: Vec<(NodeId, Vec<HeadTerm>)>,
     pub implied_fns: Vec<(String, crate::ast::FnId, Vec<String>)>,
     /// The name `std/order`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.

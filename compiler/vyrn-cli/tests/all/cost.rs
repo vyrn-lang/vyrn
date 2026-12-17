@@ -1,4 +1,4 @@
-//! `vyrn why --cost` over nine programs, each pinned in `tests/cost/`.
+//! `vyrn why --cost` over ten programs, each pinned in `tests/cost/`.
 //!
 //! The pin is the command's whole standard output, run from the repository
 //! root so the header names a relative path. `VYRN_PIN=write` rewrites it.
@@ -111,6 +111,14 @@ fn a_parameter_clause_checks_at_the_call() {
 #[test]
 fn a_function_that_is_not_trap_free_names_its_first_cause() {
     holds("traps", "compiler/vyrn-cli/tests/cost/traps.vyrn");
+}
+
+/// A trap-free function says when the logic kernel proves its removed checks for the whole
+/// body: a sum that wraps, a loop that needs the walk's head fact, and one that needs a copy of
+/// a length; a check resting on a callee's inferred summary stays the walk's alone.
+#[test]
+fn a_whole_body_proof_of_the_removed_checks_is_named() {
+    holds("whole", "compiler/vyrn-cli/tests/cost/whole.vyrn");
 }
 
 /// Each rule a function fails as a kernel, once and in the order checked, and a kernel of each

@@ -148,6 +148,10 @@ const NODES: usize = 1 << 16;
 /// each goal copies its premises, so a chain of branches multiplies them.
 const PREMISES: usize = 1 << 22;
 
+/// The most goals a body with no proof block may hand the kernel
+/// ([`removed`]).
+const GOALS: usize = 1 << 12;
+
 fn and(a: F, b: F) -> F {
     F::And(Box::new(a), Box::new(b))
 }
@@ -822,6 +826,9 @@ struct Search<'a> {
     /// Whether the search reads its `all` and `any` premises at a value:
     /// a first search that does not stays among few premises.
     deep: bool,
+    /// Whether an atom no certificate closes is tried as premises with no
+    /// model ([`Pf::Void`]); a law or a congruence step tries it always.
+    void: bool,
 }
 
 /// The search steps one goal's proof may take.
@@ -994,9 +1001,11 @@ impl Search<'_> {
             relb(&later, &mut more);
             c = (self.close)(&atoms_of(&more), l, ob);
         }
-        // Laws may leave the premises no model, which proves any goal.
+        // Premises with no model prove any goal: a law may leave none, and
+        // so may a branch no run takes, such as the wrapping side of a step
+        // the loop's bound keeps in range.
         let void = match c {
-            None if !lawed.is_empty() || !congs.is_empty() || !pins.is_empty() => {
+            None if self.void || !lawed.is_empty() || !congs.is_empty() || !pins.is_empty() => {
                 let v = (self.close)(&atoms_of(&more), &Poly::constant(-1), ob);
                 v.filter(|v| v.0 == 1).map(|v| v.1)
             }
@@ -1986,7 +1995,7 @@ impl Goal {
     }
 
     /// A proof of the goal whose atom leaves `close` closes.
-    fn proof(&self, close: Close<'_>, r: usize) -> Option<Pf> {
+    fn proof(&self, close: Close<'_>, r: usize, void: bool) -> Option<Pf> {
         let mut s = Search {
             close,
             next: r + 2 + model::INNER,
@@ -1994,6 +2003,7 @@ impl Goal {
             fuel: STEPS / 10,
             used: Vec::new(),
             deep: false,
+            void,
         };
         if let Some(p) = s.prove(&self.hyps, &self.goal, 8) {
             return Some(p);
@@ -2290,6 +2300,26 @@ pub fn closes(body: &Body, types: &Types) -> bool {
     matches!(with_logic(|lg| prove(lg, body, &slots)), Some(Ok(())))
 }
 
+/// Whether the logic kernel accepts a proof of the rows a pass removed
+/// from `body`, each check a build runs assumed ([`model::removed`]).
+pub fn removed(body: &Body, types: &Types) -> bool {
+    let Ok(slots) = Slots::of(body, types) else {
+        return false;
+    };
+    let _p = vyrn_frontend::prof::phase("vcgen");
+    let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
+    let close = |g: &Goal| g.proof(&linear, slots.r, true).ok_or(());
+    // Most bodies show each operation fits; one that does not tries again
+    // with each wrapping, as the wasm does.
+    [false, true].into_iter().any(|wraps| {
+        let Ok(ss) = model::removed(body, &slots, wraps) else {
+            return false;
+        };
+        let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
+        matches!(out, Some(Ok(())))
+    })
+}
+
 /// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
 /// image of it the kernel checked. Loaded only for a body `vcgen` reads.
 static TOY: &[u8] = include_bytes!("../../vyrn-logic/logic/toy.image");
@@ -2318,20 +2348,21 @@ pub type Proved = Result<(), Goal>;
 pub fn prove(lg: &mut Logic, body: &Body, slots: &Slots) -> Option<Proved> {
     let ss = model::prog(body, slots).ok()?;
     let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
-    let close = |g: &Goal| g.proof(&linear, slots.r).ok_or(());
-    match prove_by(lg, body, slots, ss, &close)? {
+    let close = |g: &Goal| g.proof(&linear, slots.r, false).ok_or(());
+    match prove_by(lg, body, slots, ss, &close, false)? {
         Ok(()) => Some(Ok(())),
         Err((g, ())) => Some(Err(g)),
     }
 }
 
-/// [`prove`] with each goal closed by `close`.
+/// [`prove`] with each goal closed by `close`; `whole` as [`candidates`] reads it.
 fn prove_by<E>(
     lg: &mut Logic,
     body: &Body,
     slots: &Slots,
     ss: Vec<Stmt>,
     close: &dyn Fn(&Goal) -> Result<Pf, E>,
+    whole: bool,
 ) -> Option<Result<(), (Goal, E)>> {
     let pre = precondition(body, slots)?;
     let post = model::post(body, slots).ok()?;
@@ -2341,7 +2372,7 @@ fn prove_by<E>(
     // `keep_going` closes every goal and returns each that fails.
     let attempt = |t: &Typing, only: Only, keep_going: bool| {
         let mut cands: Vec<Vec<Poly>> = Vec::new();
-        candidates(&ss, &pre, &mut Vec::new(), &mut cands);
+        candidates(&ss, &pre, whole, &mut Vec::new(), &mut cands);
         let ((goals, cs), ss) = loop {
             let mut annotated = ss.clone();
             annotate(&mut annotated, &cands, &mut 0);
@@ -2356,9 +2387,10 @@ fn prove_by<E>(
                     n, cand: Some(j), ..
                 } = g.ob
                 {
-                    let closed = g
-                        .atoms()
-                        .and_then(|(hs, l)| certificate(&hs, l, Reach::Ring));
+                    let closed = g.atoms().and_then(|(hs, l)| {
+                        let void = || certificate(&hs, &Poly::constant(-1), Reach::Ring);
+                        certificate(&hs, l, Reach::Ring).or_else(|| whole.then(void).flatten())
+                    });
                     if closed.is_none() && !cands[n][j].ts.is_empty() {
                         cands[n][j] = Poly::constant(0);
                         dropped = true;
@@ -2369,6 +2401,11 @@ fn prove_by<E>(
                 break ((goals, cs), annotated);
             }
         };
+        // The kernel reads the certificates as one list, whose depth its
+        // check recurses through: a body with more goals is left to the walk.
+        if whole && goals.len() > GOALS {
+            return None;
+        }
         let mut pfs = Vec::with_capacity(goals.len());
         let mut failed = Vec::new();
         for g in &goals {
@@ -2620,11 +2657,11 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
         for leaf in &leaves {
             reaches(&leaf.ob.name(&loops))?;
         }
-        if let Some(p) = g.proof(&by_case, r) {
+        if let Some(p) = g.proof(&by_case, r, false) {
             return Ok(p);
         }
         let failed = (leaves.iter())
-            .find(|leaf| leaf.proof(&by_case, r).is_none())
+            .find(|leaf| leaf.proof(&by_case, r, false).is_none())
             .unwrap_or(g);
         let name = failed.ob.name(&loops);
         let tried = reaches(&name)?;
@@ -2637,7 +2674,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
             said(failed, body, &slots)
         ))
     };
-    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close));
+    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, false));
     match out {
         Some(Ok(())) => Ok(()),
         Some(Err((_, why))) => Err(why),
@@ -2867,10 +2904,14 @@ fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
 
 /// Each loop's candidates, in source order: the precondition, and the
 /// value each store before the loop in its list gives a local, a literal
-/// or an array's length, while neither is written.
+/// or an array's length, while neither is written. Where `whole`, also the
+/// facts the walk holds at the head and a copy of another local that the
+/// loop writes neither side of. A proof's invariants state what it needs,
+/// and its verdict must not rest on the walk's inferred facts.
 fn candidates(
     ss: &[Stmt],
     pre: &[Poly],
+    whole: bool,
     before: &mut Vec<(usize, Poly)>,
     cands: &mut Vec<Vec<Poly>>,
 ) {
@@ -2884,6 +2925,7 @@ fn candidates(
                 let p = match e {
                     Ex::Lit(c) => Some(Poly::constant(*c)),
                     Ex::Len(a) => model::len_at(*a).map(|l| Poly::var(l, 1)),
+                    Ex::Var(y) if whole && *y < model::ATOMS && y != x => Some(Poly::var(*y, 1)),
                     _ => None,
                 };
                 before.extend(p.map(|p| (*x, p)));
@@ -2891,9 +2933,21 @@ fn candidates(
             Stmt::Push(a, _) | Stmt::Pop(a) => {
                 forget(before, &model::len_at(*a).into_iter().collect::<Vec<_>>());
             }
-            Stmt::Loop { inv, body, .. } => {
+            Stmt::Loop {
+                inv, body, heads, ..
+            } => {
                 let mut c: Vec<Poly> = pre.to_vec();
-                for (x, v) in before.iter() {
+                if whole {
+                    c.extend(heads.iter().cloned());
+                }
+                // A copy of a local is a candidate only where the loop
+                // writes neither side, so it holds at every turn.
+                let written = changes(body);
+                let kept = |(x, v): &&(usize, Poly)| {
+                    let copy = v.ts.keys().any(|m| m.iter().any(|y| *y < model::ATOMS));
+                    !copy || !written.iter().any(|w| w == x || v.reads(*w))
+                };
+                for (x, v) in before.iter().filter(kept) {
                     c.push(Poly::var(*x, 1).plus(v, -1));
                     c.push(Poly::var(*x, -1).plus(v, 1));
                 }
@@ -2901,17 +2955,17 @@ fn candidates(
                 // invariant would state it twice.
                 c.retain(|l| !inv.contains(l));
                 cands.push(c);
-                candidates(body, pre, &mut Vec::new(), cands);
-                forget(before, &changes(body));
+                candidates(body, pre, whole, &mut Vec::new(), cands);
+                forget(before, &written);
             }
             Stmt::Ite(_, a, b) => {
-                candidates(a, pre, &mut before.clone(), cands);
-                candidates(b, pre, &mut before.clone(), cands);
+                candidates(a, pre, whole, &mut before.clone(), cands);
+                candidates(b, pre, whole, &mut before.clone(), cands);
                 let mut written = changes(a);
                 written.extend(changes(b));
                 forget(before, &written);
             }
-            Stmt::Block(b) => candidates(b, pre, before, cands),
+            Stmt::Block(b) => candidates(b, pre, whole, before, cands),
             _ => {}
         }
     }

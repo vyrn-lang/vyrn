@@ -36,13 +36,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
-use vyrn_frontend::ast::{BinOp, Field, FnId, Type, TypeDecl, UnOp};
+use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
     Arm, Arms, Atom, Bounded, Flow, Guard, Head, Implied, Opaque, Operand, Product, Raises, Side,
     Stated, Term,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
+    rows, Arg, Body, Callee, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
 };
 use vyrn_frontend::prelude::{self, is_length};
 use vyrn_frontend::types::{substitute_bound, Bound};
@@ -1935,6 +1935,9 @@ pub enum Stmt {
         quants: Vec<Quant>,
         body: Vec<Stmt>,
         line: Option<usize>,
+        /// What the elide walk holds at the head ([`Body::heads`]): no
+        /// invariant, but `vcgen` tries each as one.
+        heads: Vec<Poly>,
     },
     Block(Vec<Stmt>),
     Brk,
@@ -1959,25 +1962,51 @@ pub fn stmt(logic: &mut Logic, body: &Body, slots: &Slots) -> Result<ExprId, Unf
 /// The statements of `body` over `slots`, each loop's invariant taken from
 /// its row.
 pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
-    read_whole(body, slots).map(|(ss, _)| ss)
+    read_whole(body, slots, Mode::Shows).map(|(ss, _)| ss)
+}
+
+/// [`prog`] with each check a build runs assumed, not shown: past it, a
+/// run of the program holds what it checks. The goals left are the rows a
+/// pass removed, and the proof rows. Where `wraps`, an `Int64` operation
+/// wraps as the wasm does ([`Arrays::wrapping`]), so no goal asks it fits.
+pub fn removed(body: &Body, slots: &Slots, wraps: bool) -> Result<Vec<Stmt>, Unfit> {
+    let mode = if wraps { Mode::Wraps } else { Mode::Assumes };
+    read_whole(body, slots, mode).map(|(ss, _)| ss)
+}
+
+/// What the model makes of a check a build runs and of an `Int64`
+/// operation's overflow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Every check is a goal, and so is each operation's fit.
+    Shows,
+    /// A check a build runs is assumed.
+    Assumes,
+    /// As `Assumes`, and an operation wraps.
+    Wraps,
 }
 
 /// Whether the model of `body` reads each row, reads no oracle (a call's
 /// value, [`any`]) and assumes nothing: `Vyrn.exec` evaluates it, and each
 /// run from one entry is the program's one run, traps included.
 pub fn exact(body: &Body, slots: &Slots) -> bool {
-    read_whole(body, slots).is_ok_and(|(ss, whole)| whole && evaluates(&ss))
+    read_whole(body, slots, Mode::Shows).is_ok_and(|(ss, whole)| whole && evaluates(&ss))
 }
 
 /// [`prog`], and whether it reads each row: no row left any value
 /// ([`Arrays::unread`]).
-fn read_whole(body: &Body, slots: &Slots) -> Result<(Vec<Stmt>, bool), Unfit> {
+fn read_whole(body: &Body, slots: &Slots, mode: Mode) -> Result<(Vec<Stmt>, bool), Unfit> {
     let whole = std::cell::Cell::new(true);
-    let ss = model_of(body, slots, &whole)?;
+    let ss = model_of(body, slots, &whole, mode)?;
     Ok((ss, whole.get()))
 }
 
-fn model_of(body: &Body, slots: &Slots, whole: &std::cell::Cell<bool>) -> Result<Vec<Stmt>, Unfit> {
+fn model_of(
+    body: &Body,
+    slots: &Slots,
+    whole: &std::cell::Cell<bool>,
+    mode: Mode,
+) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
     }
@@ -2038,6 +2067,8 @@ fn model_of(body: &Body, slots: &Slots, whole: &std::cell::Cell<bool>) -> Result
             once: once.clone(),
             reassigned: reassigned.clone(),
             whole: true,
+            kept: mode != Mode::Shows,
+            wraps: mode == Mode::Wraps,
         };
         let mut ss = m.rows(&body.stmts)?;
         whole.set(m.whole);
@@ -2100,11 +2131,13 @@ fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
                 quants,
                 body,
                 line,
+                heads,
             } => Stmt::Loop {
                 inv,
                 quants,
                 body: each(body),
                 line,
+                heads,
             },
             s => s,
         })
@@ -2460,11 +2493,13 @@ fn reghost(
                 quants,
                 body,
                 line,
+                heads,
             } => Stmt::Loop {
                 inv,
                 quants,
                 body: reghost(body, ghosts, slots, temp)?,
                 line,
+                heads,
             },
             s => s,
         });
@@ -2532,6 +2567,10 @@ struct Arrays<'a> {
     reassigned: Vec<bool>,
     /// Whether each row so far is read, none left any value.
     whole: bool,
+    /// Whether a check a build runs is assumed ([`removed`]).
+    kept: bool,
+    /// Whether an `Int64` operation wraps ([`Arrays::wrapping`]).
+    wraps: bool,
 }
 
 impl Arrays<'_> {
@@ -2896,6 +2935,36 @@ impl Arrays<'_> {
         Ok(Stmt::Block(out))
     }
 
+    /// The set of `Int64` local `x` to operation `e`, as it wraps: a step
+    /// by a literal, a counter's, exact where a test of its operand against
+    /// the room the literal leaves shows it fits, and any value elsewhere;
+    /// any other operation any value. `None` for no such operation.
+    fn wrapping(&self, x: usize, e: &Ex) -> Option<Stmt> {
+        let (lo, hi) = (INT64.0, INT64.0 + INT64.1 as i128 - 1);
+        let wrapped = Stmt::Set(x, any(Some((lo, hi + 1))));
+        let Ex::Op(op, args) = e else { return None };
+        let step = match (*op, &args[..]) {
+            ("Vyrn.Ex.add", [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => Some((a, *c)),
+            ("Vyrn.Ex.sub", [a, Ex::Lit(c)]) => Some((a, -*c)),
+            ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg", _) => None,
+            _ => return None,
+        };
+        let Some((a, c)) = step else {
+            return Some(wrapped);
+        };
+        // `a + c` lies in `Int64` where `a <= hi - c` for `c >= 0`, and
+        // `lo - c <= a` for `c < 0`.
+        let room = match c >= 0 {
+            true => Ex::Op("Vyrn.Ex.le", vec![a.clone(), Ex::Lit(hi - c)]),
+            false => Ex::Op("Vyrn.Ex.le", vec![Ex::Lit(lo - c), a.clone()]),
+        };
+        let test = self.slots.test;
+        Some(Stmt::Block(vec![
+            Stmt::Set(test, room),
+            Stmt::Ite(Ex::Var(test), vec![Stmt::Set(x, e.clone())], vec![wrapped]),
+        ]))
+    }
+
     /// The slot of the array `p` names.
     fn of(&self, p: &Place) -> Result<usize, Unfit> {
         match p {
@@ -2962,6 +3031,38 @@ impl Arrays<'_> {
         }
     }
 
+    /// The facts the walk holds at the head of the loop at `site`
+    /// ([`Body::heads`]), each where the model reads every term.
+    fn heads(&self, site: NodeId) -> Vec<Poly> {
+        let mut out = Vec::new();
+        for (_, terms) in self.body.heads.iter().filter(|(at, _)| *at == site) {
+            let mut fact = Some(Poly::constant(0));
+            for t in terms {
+                // The walk names an array by the name it reads it under,
+                // the model by the array it borrows; a name that holds an
+                // element of an array of arrays holds its length itself.
+                let term = |k: i64, n: Name, len: bool| {
+                    let part = (len && self.view(n).is_none()).then(|| prelude::LENGTH.to_string());
+                    let of = Val::Name(Name(self.root[n.index()] as u32));
+                    operand_poly(k, &Operand { of, part }, self.slots, None)
+                };
+                match *t {
+                    HeadTerm::Val(k, n) => {
+                        fact = fact.zip(term(k, n, false)).map(|(f, p)| f.plus(&p, 1))
+                    }
+                    HeadTerm::Len(k, n) => {
+                        fact = fact.zip(term(k, n, true)).map(|(f, p)| f.plus(&p, 1))
+                    }
+                    HeadTerm::Ge(c) => {
+                        out.extend(fact.map(|f| f.shift(i128::from(c))));
+                        fact = Some(Poly::constant(0));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The length a push or a store of array name `v` puts in an array of
     /// lengths.
     fn length_of(&self, v: Name) -> Result<Ex, Unfit> {
@@ -3013,6 +3114,12 @@ impl Arrays<'_> {
                     Some(self.unread(s).ok_or(why)?)
                 }
             };
+            let row = match (row, s) {
+                (Some(Stmt::Check(ps, _)), St::Check(c)) if self.kept && c.runs() => {
+                    Some(Stmt::Assume(ps, Vec::new()))
+                }
+                (row, _) => row,
+            };
             if let Some(s) = row {
                 self.track(&s);
                 out.push(s);
@@ -3032,6 +3139,12 @@ impl Arrays<'_> {
         match s {
             St::Let(n, rhs) if pure(rhs) => self.havoc(*n, true),
             St::Do { rhs, .. } if pure(rhs) => Some(Stmt::Block(Vec::new())),
+            // A check a build runs, where the model assumes such checks
+            // ([`removed`]), is an assumption it may drop: a run past it goes
+            // on either way. Any other check stays a goal, so one the model
+            // cannot state leaves the body outside: a proof that covered it
+            // would remove a check nothing showed.
+            St::Check(c) if self.kept && c.runs() => Some(Stmt::Block(Vec::new())),
             St::Store { place, .. } => self.store_any(place),
             // A take leaves its place any value too.
             St::Let(n, Rhs::Take(p)) => {
@@ -3590,6 +3703,13 @@ impl Arrays<'_> {
             ) if self.slots.call(*g, solved).is_some() => self.call(n.index(), *g, solved, args)?,
             St::Let(n, rhs) => {
                 let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
+                // Where the model shows the removed rows alone, an `Int64`
+                // operation wraps as the wasm does: no goal asks that it fits.
+                if self.wraps && self.slots.window(n.index()).is_none() {
+                    if let Some(s) = self.wrapping(n.index(), &e) {
+                        return Ok(Some(s));
+                    }
+                }
                 // An operation or a conversion wraps at its result's width.
                 // `Int64`'s operations wrap in the slot already; a
                 // conversion to it wraps a `UInt64` past it.
@@ -3742,8 +3862,11 @@ impl Arrays<'_> {
                 Stmt::Ite(cond, then, self.nested(els, at)?)
             }
             St::Loop {
-                body, invariant, ..
+                body,
+                invariant,
+                site,
             } => {
+                let heads = self.heads(*site);
                 let (inv, quants) = match invariant {
                     None => (Vec::new(), Vec::new()),
                     Some(inv) if self.reads_view(&inv.atoms) => {
@@ -3784,6 +3907,7 @@ impl Arrays<'_> {
                     quants,
                     body: body?,
                     line: invariant.as_ref().map(|i| i.line),
+                    heads,
                 }
             }
             St::Block { body, .. } => Stmt::Block(self.rows(body)?),

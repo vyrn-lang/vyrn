@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
+use vyrn_frontend::core::check::Verdict;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::loader::TASK_PREFIX;
@@ -546,6 +547,24 @@ impl World {
             crate::vcgen::mark(&mut body, self.covered(s));
             body
         }))
+    }
+
+    /// How many check rows the walk removed from row `id`'s body, where the
+    /// logic kernel proves the whole body never traps with each of them
+    /// left out and every kept one run ([`crate::vcgen::removed`]). `None`
+    /// where it removed none, a `proof` block covers the body, or no proof
+    /// closes.
+    pub fn whole(&self, id: FnId) -> Option<usize> {
+        let s = self.bodies.get(&id)?.as_ref()?;
+        if s.cases.is_some() || self.proves(&s.body) {
+            return None;
+        }
+        let body = self.body_at(id)?;
+        let removed = (rows(&body.stmts))
+            .filter(|(st, _)| matches!(st, St::Check(c) if c.verdict == Verdict::Proved))
+            .count();
+        let types = self.ownership.proto.types();
+        (removed > 0 && crate::vcgen::removed(body, types)).then_some(removed)
     }
 
     /// The run-time checks of `s` its proof covers: its `proof` block's
