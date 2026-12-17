@@ -1,5 +1,7 @@
 root	verdict	theorems	declarations	constants
 compiler/vyrn-cli/tests/check/a_false_theorem_over_a_record_is_refused.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/a_programs_own_nat_is_its_own_type_in_the_logic.vyrn	exported	1	4	9
+compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	exported	2	1674	1871
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	exported	2	7	14
 compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-

@@ -79,7 +79,9 @@ impl Metas {
         }
         match (st.node(pat), st.node(t)) {
             _ if pat == t => true,
-            (Expr::App(f, a), Expr::App(g, b)) => self.go(st, f, g) && self.go(st, a, b),
+            (Expr::App(f, a), Expr::App(g, b))
+            | (Expr::Pi(f, a), Expr::Pi(g, b))
+            | (Expr::Lam(f, a), Expr::Lam(g, b)) => self.go(st, f, g) && self.go(st, a, b),
             (Expr::Sort(l), Expr::Sort(m)) => self.level_go(st, l, m),
             (Expr::Const(n, ls), Expr::Const(m, ms)) if n == m => {
                 let (ls, ms) = (st.levels(ls), st.levels(ms));

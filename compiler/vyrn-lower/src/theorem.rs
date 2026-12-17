@@ -720,10 +720,12 @@ impl<'a> Elab<'a> {
     }
 
     fn function(&self, name: &str) -> Option<&'a Function> {
-        self.program
-            .functions
-            .iter()
-            .find(|f| f.name.as_str() == name)
+        let fs = &self.program.functions;
+        // The link renames a root function apart from a std one of its name
+        // (`grow__from0`); a theorem still spells it as written.
+        let written = |f: &&Function| self.program.spellings.written(&f.name) == name;
+        (fs.iter().find(|f| f.name.as_str() == name))
+            .or_else(|| fs.iter().filter(written).find(|f| f.module.is_none()))
     }
 
     /// The kernel name of std/logic's declaration `linked`: `std.logic.`,
@@ -743,6 +745,15 @@ impl<'a> Elab<'a> {
             }
             Type::Named(k) | Type::Param(k) => (k, &[]),
             Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
+            Type::Fn(params, ret) => {
+                let mut xs = Vec::new();
+                for t in params {
+                    let t = self.ty(t, scope)?;
+                    xs.push(self.local(t));
+                }
+                let ret = self.ty(ret, scope)?;
+                return Ok(self.s().bind(true, &xs, ret));
+            }
             Type::Enum(_) | Type::Record(_) => {
                 let (d, args) = self.declared(t)?;
                 let args: Vec<ast::Arg> = args.into_iter().map(ast::Arg::Type).collect();
@@ -811,13 +822,15 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// The kernel name of the program's type `d`: a std/logic type's logic
-    /// name, any other type's linked name.
+    /// The kernel name of the program's type `d`: its module's path, then
+    /// its written name, so a program's own `Nat` is never std/logic's.
     fn type_name(&self, d: &ast::TypeDecl) -> String {
-        match self.program.logic_only(&d.module) {
-            true => self.logic_name(&d.name),
-            false => d.name.clone(),
-        }
+        let home = vyrn_frontend::sums::all().iter().find(|s| s.declares(d));
+        let path = match home {
+            Some(s) => s.home.replace('/', "."),
+            None => module_path(&d.module),
+        };
+        format!("{path}.{}", self.program.spellings.written(&d.name))
     }
 
     /// The inductive of the program's enum or record `d`, declared from its
@@ -1009,7 +1022,13 @@ impl<'a> Elab<'a> {
     fn linked_name(&self, f: &Function) -> String {
         let name = f.name.as_str();
         match (name.split_once('$'), name.rsplit_once('$')) {
-            _ if !self.program.logic_only(&f.module) => name.to_string(),
+            _ if !self.program.logic_only(&f.module) => {
+                format!(
+                    "{}.{}",
+                    module_path(&f.module),
+                    self.program.spellings.written(name)
+                )
+            }
             (Some((_, rest)), Some((_, member))) => {
                 let ty = &rest[..rest.len() - member.len() - 1];
                 format!("{}.{member}", self.logic_name(ty))
@@ -1410,6 +1429,32 @@ impl<'a> Elab<'a> {
                 let head = st.cnst(mk, &ls);
                 self.instance(name, head, d.type_params.len(), &args, want, scope)
             }
+            Expr::Forall { var, ty, body, .. } => {
+                let t = self.ty(ty, scope)?;
+                let x = self.local(t);
+                let mut inner = scope.clone();
+                inner.locals.push((var.clone(), x));
+                let p = self.prop(body, &inner)?;
+                Ok(self.s().bind(true, &[x], p))
+            }
+            Expr::Lambda {
+                params,
+                body: ast::LambdaBody::Expr(body),
+                ..
+            } => {
+                let mut t = want.ok_or("a lambda needs a function type the context gives")?;
+                let mut inner = scope.clone();
+                let mut xs = Vec::new();
+                for p in params {
+                    let (d, b) = self.pi(t, "a lambda")?;
+                    let x = self.local(d);
+                    t = self.env.store.instantiate(b, &[x]);
+                    inner.locals.push((p.name.clone(), x));
+                    xs.push(x);
+                }
+                let v = self.expr(body, Some(t), &inner)?;
+                Ok(self.s().bind(false, &xs, v))
+            }
             // The logic has no ownership: a moved value is the value.
             Expr::Consume { place, .. } => self.expr(place, want, scope),
             Expr::Field { expr, field, .. } => {
@@ -1446,6 +1491,16 @@ impl<'a> Elab<'a> {
                 .map(|a| self.expr(a, None, scope))
                 .collect::<Res<Vec<_>>>()?;
             return self.ih(r, &xs, scope);
+        }
+        // A function a parameter holds, applied to each argument in turn.
+        if let Some(&(_, mut f)) = scope.locals.iter().rev().find(|(n, _)| n == name) {
+            for a in args {
+                let ft = self.type_of(f)?;
+                let (d, _) = self.pi(ft, name)?;
+                let x = self.expr(a, Some(d), scope)?;
+                f = self.env.store.app(f, x);
+            }
+            return Ok(f);
         }
         let (head, types) = match self.function(name) {
             Some(f) => {
@@ -1535,12 +1590,33 @@ impl<'a> Elab<'a> {
             vars.push(x);
             ty = self.env.store.instantiate(b, &[x]);
         }
-        let mut xs = Vec::new();
-        for a in args {
+        // Each argument's domain, a hole standing for each earlier argument:
+        // a lambda is elaborated last, once the others fix its types.
+        let mut holes = Vec::new();
+        let mut doms = Vec::new();
+        for _ in args {
             let (d, b) = self.pi(ty, name)?;
+            let hole = self.local(d);
+            doms.push(d);
+            holes.push(hole);
+            ty = self.env.store.instantiate(b, &[hole]);
+        }
+        let lambda = |a: &Expr| matches!(a, Expr::Lambda { .. });
+        let order = (0..args.len())
+            .filter(|&i| !lambda(&args[i]))
+            .chain((0..args.len()).filter(|&i| lambda(&args[i])));
+        let mut xs: Vec<Option<ExprId>> = vec![None; args.len()];
+        for i in order {
+            let filled: Vec<(ExprId, ExprId)> = (holes.iter().zip(&xs))
+                .filter_map(|(&h, x)| Some((h, (*x)?)))
+                .collect();
+            let d = (self.env.store).replace(doms[i], &mut |_, y, _| {
+                filled.iter().find(|(h, _)| *h == y).map(|p| p.1)
+            });
             let solved = m.solved();
             let known = m.subst(&mut self.env.store, d);
-            let x = self.expr(a, solved.then_some(known), scope)?;
+            let want = (solved || lambda(&args[i])).then_some(known);
+            let x = self.expr(&args[i], want, scope)?;
             let xt = self.type_of(x)?;
             if !m.matches(&self.env.store, d, xt)
                 && !(solved && self.s().is_def_eq(known, xt).map_err(kernel)?)
@@ -1554,9 +1630,13 @@ impl<'a> Elab<'a> {
                     m.matches(&self.env.store, vt, at);
                 }
             }
-            xs.push(x);
-            ty = self.env.store.instantiate(b, &[x]);
+            xs[i] = Some(x);
         }
+        let xs: Vec<ExprId> = xs.into_iter().map(|x| x.expect("each argument")).collect();
+        let filled: Vec<(ExprId, ExprId)> = holes.iter().copied().zip(xs.iter().copied()).collect();
+        ty = (self.env.store).replace(ty, &mut |_, y, _| {
+            filled.iter().find(|(h, _)| *h == y).map(|p| p.1)
+        });
         if let Some(w) = want {
             m.matches(&self.env.store, ty, w);
         }
@@ -1618,6 +1698,17 @@ impl<'a> Elab<'a> {
 }
 
 /// Calls `visit` on `e` and on each expression inside it the logic reads.
+/// The kernel path of the module `module`: its import specifier, a std
+/// module's `std/` one, each `/` a `.`; the root's is `root`.
+fn module_path(module: &Option<ast::Name>) -> String {
+    let Some(key) = module else {
+        return "root".into();
+    };
+    let std = vyrn_frontend::manifest::std_root();
+    let spec = vyrn_frontend::loader::import_specifier("", key.as_str(), std.as_deref());
+    spec.trim_start_matches("./").replace('/', ".")
+}
+
 /// Whether `t` is `pattern` with each of `params` replaced by a type,
 /// recording each replacement in `args`.
 fn unify(pattern: &Type, t: &Type, params: &[&str], args: &mut [Option<Type>]) -> bool {
