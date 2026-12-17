@@ -3132,6 +3132,26 @@ impl Arrays<'_> {
         Ok(out)
     }
 
+    /// The elements of array literal `vs` that array name `x` takes, each a
+    /// name or a literal in `Int64`, whose push the logic shows fits; `None`
+    /// for an array of other elements or a literal past `LITERAL` of them.
+    fn elements(&self, x: usize, vs: &[Val]) -> Option<Vec<Ex>> {
+        let Kind::Array { elem } = self.slots.kind(x) else {
+            return None;
+        };
+        bounds(elem)?;
+        (vs.len() <= LITERAL).then_some(())?;
+        let w = self.slots.elem_window(x);
+        let int64 = -(MAX + 1)..=MAX;
+        vs.iter()
+            .map(|v| match val(v, self.slots, w).ok()? {
+                Ex::Lit(c) if !int64.contains(&c) => None,
+                e @ (Ex::Lit(_) | Ex::Var(_)) => Some(e),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Row `s`, which the model does not read, as what it may write: a
     /// `let` or a `do` of a right-hand side that writes no other name
     /// ([`pure`]) sets its name to any value ([`Arrays::havoc`]), and a
@@ -3676,6 +3696,18 @@ impl Arrays<'_> {
                 }
                 self.sized.push(n.index());
                 Stmt::Assume(polys, Vec::new())
+            }
+            // An array literal of words no loop encloses is its elements,
+            // pushed onto an empty array.
+            St::Let(n, Rhs::Make(Ctor::Array, vs))
+                if self.depth == 0 && self.elements(n.index(), vs).is_some() =>
+            {
+                let len = len_at(n.index()).ok_or("an array past a clause's atoms")?;
+                let empty = Stmt::Assume(vec![Poly::var(len, -1), Poly::var(len, 1)], Vec::new());
+                let elems = self.elements(n.index(), vs).ok_or("matched above")?;
+                let pushes = elems.into_iter().map(|e| Stmt::Push(n.index(), e));
+                self.sized.push(n.index());
+                Stmt::Block(std::iter::once(empty).chain(pushes).collect())
             }
             // A string literal no loop encloses is its bytes, pushed onto
             // an empty array.
