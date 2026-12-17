@@ -3152,6 +3152,34 @@ impl Arrays<'_> {
             .collect()
     }
 
+    /// What the clause of builtin `callee` states of the length of the
+    /// array its call hands `n`, which holds that length
+    /// ([`Arrays::views`]): its receiver's, shifted within the clause's
+    /// bounds ([`prelude::resizes`]). `None` where the clause has a case
+    /// for only some receivers, or the model reads no receiver's length.
+    fn resized(
+        &self,
+        n: Name,
+        callee: &str,
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+    ) -> Option<Stmt> {
+        let [((None, None), (lo, hi))] = prelude::resizes(callee, args)? else {
+            return None;
+        };
+        self.view(n)?;
+        let base = match &args.first()?.0 {
+            Arg::Val(Val::Lit(Lit::Str(text))) => Poly::constant(text.len() as i128),
+            Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)) => {
+                crate::vcgen::ex_poly(&self.length_of(*m).ok()?)?
+            }
+            _ => return None,
+        };
+        let shift = Poly::var(n.index(), 1).plus(&base, -1);
+        let mut polys = vec![shift.clone().shift(-i128::from(*lo))];
+        polys.extend(hi.map(|hi| shift.scale(-1).shift(i128::from(hi))));
+        Some(Stmt::Assume(polys, Vec::new()))
+    }
+
     /// Row `s`, which the model does not read, as what it may write: a
     /// `let` or a `do` of a right-hand side that writes no other name
     /// ([`pure`]) sets its name to any value ([`Arrays::havoc`]), and a
@@ -3161,6 +3189,11 @@ impl Arrays<'_> {
     /// it with nothing shown.
     fn unread(&mut self, s: &St) -> Option<Stmt> {
         match s {
+            St::Let(n, rhs @ Rhs::Call { callee, args, .. }) if pure(rhs) => {
+                let havoc = self.havoc(*n, true)?;
+                let len = self.resized(*n, callee, args);
+                Some(Stmt::Block(std::iter::once(havoc).chain(len).collect()))
+            }
             St::Let(n, rhs) if pure(rhs) => self.havoc(*n, true),
             St::Do { rhs, .. } if pure(rhs) => Some(Stmt::Block(Vec::new())),
             // A check a build runs, where the model assumes such checks
@@ -3176,9 +3209,10 @@ impl Arrays<'_> {
                 Some(Stmt::Block(vec![place, self.havoc(*n, true)?]))
             }
             // A call writes any value into each place it modifies.
-            St::Let(n, Rhs::Call { args, .. }) => {
+            St::Let(n, Rhs::Call { callee, args, .. }) => {
                 let mut out = self.modified_any(args)?;
                 out.push(self.havoc(*n, true)?);
+                out.extend(self.resized(*n, callee, args));
                 Some(Stmt::Block(out))
             }
             St::Do {
