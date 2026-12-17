@@ -16,7 +16,7 @@ Expr::Byte	1	3	0	0	7	0	0	1	12
 Expr::Float	1	4	0	0	6	0	0	1	12
 Expr::Bool	4	2	0	0	5	0	0	1	12
 Expr::Str	0	3	0	0	13	0	0	2	18
-Expr::Var	7	28	1	0	53	0	0	0	89
+Expr::Var	7	28	1	0	54	0	0	0	90
 Expr::Unary	1	3	0	0	7	0	0	1	12
 Expr::Binary	1	2	0	0	12	0	0	0	15
 Expr::Call	15	20	1	0	55	0	0	0	91
@@ -33,7 +33,7 @@ Expr::Forall	1	2	0	0	3	0	0	0	6
 Expr::Bounded	1	2	0	0	3	0	0	0	6
 Expr::Consume	1	2	0	0	12	0	0	0	15
 Pattern::Variant	10	2	0	0	3	0	0	0	15
-Pattern::Success	1	3	0	0	4	0	0	0	8
-Pattern::Failure	1	2	0	0	2	0	0	0	5
+Pattern::Success	1	3	0	0	5	0	0	0	9
+Pattern::Failure	1	2	0	0	3	0	0	0	6
 Pattern::Other	2	3	0	0	2	0	0	0	7
-all	88	151	2	0	328	0	0	9	578
+all	88	151	2	0	331	0	0	9	581

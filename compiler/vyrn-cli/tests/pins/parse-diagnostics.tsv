@@ -1142,7 +1142,6 @@ compiler/vyrn-cli/tests/refusals/r151_a_record_field_value_type_not_proved.vyrn	
 compiler/vyrn-cli/tests/refusals/r152_a_field_value_type_names_no_field.vyrn	0	cbf29ce484222325	20	19	c3fdf16a2f476c2b
 compiler/vyrn-cli/tests/refusals/r15_return_module_state.vyrn	0	cbf29ce484222325	20	19	f803c58ad26149df
 compiler/vyrn-cli/tests/refusals/r16_return_a_field_of_a_read_parameter.vyrn	0	cbf29ce484222325	20	19	da839f5d1582545c
-compiler/vyrn-cli/tests/refusals/r171_a_built_in_protocol_member_called_by_name.vyrn	0	cbf29ce484222325	20	15	f3467e5bba663388
 compiler/vyrn-cli/tests/refusals/r173_a_run_time_body_holds_a_logic_value.vyrn	0	cbf29ce484222325	20	13	c7829c9641a23b32
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	0	cbf29ce484222325	20	18	95ef6e378444a9a7
 compiler/vyrn-cli/tests/refusals/r17_export_returns_a_borrow.vyrn	0	cbf29ce484222325	20	18	070d2865d70419c7
@@ -1901,10 +1900,10 @@ site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
-std/arrays.vyrn	0	cbf29ce484222325	20	17	1cfbab8ba961d8fb
+std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	20	435fa378b2063a6c
+std/builtins.vyrn	0	cbf29ce484222325	20	18	c7c5f61224df98d5
 std/cli.vyrn	0	cbf29ce484222325	20	18	a66a9485652fa284
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	18	999db4734750925b
@@ -1946,11 +1945,11 @@ std/mem.vyrn	0	cbf29ce484222325	20	16	6c3fd0ec065eb744
 std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da
 std/num.vyrn	0	cbf29ce484222325	20	17	4ab6f3c99df9575b
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
-std/option.vyrn	0	cbf29ce484222325	20	19	f827f3182dfcf55a
+std/option.vyrn	0	cbf29ce484222325	20	16	b894b6e08365464b
 std/order.vyrn	0	cbf29ce484222325	20	13	ecff3fe1c1596d5d
 std/random.vyrn	0	cbf29ce484222325	20	13	45da2ebb29b52912
 std/regex.vyrn	0	cbf29ce484222325	20	18	3878f402b0994daa
-std/result.vyrn	0	cbf29ce484222325	20	18	6a532e3da17e4eab
+std/result.vyrn	0	cbf29ce484222325	20	17	5fdad349a8fb4277
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	a1dfec0fffc74b06
 std/runtime.vyrn	0	cbf29ce484222325	20	16	80e8e4d720563eb8

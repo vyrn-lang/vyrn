@@ -353,6 +353,26 @@ impl Mul for Float64 {
     intrinsic fn mul(self, other: Float64) -> Float64
 }
 
+/// `o?` reads the value `Some` holds, or returns `None` from a function whose
+/// result fails with nothing. Called by name, `o.success()` reads a copy of
+/// the value and traps on `None`.
+impl<T> Fallible for Option<T> {
+    intrinsic fn isSuccess(self) -> Bool
+    intrinsic fn success(self) -> T
+    intrinsic fn failure(self) -> Unit
+    intrinsic fn fail(f: consume Unit) -> Option<T>
+}
+
+/// `r?` reads the value `Ok` holds, or returns `Err` with the same error from
+/// a function whose result fails with an `E`. Called by name, `r.success()`
+/// and `r.failure()` read a copy of their half and trap on the other.
+impl<T, E> Fallible for Result<T, E> {
+    intrinsic fn isSuccess(self) -> Bool
+    intrinsic fn success(self) -> T
+    intrinsic fn failure(self) -> E
+    intrinsic fn fail(f: consume E) -> Result<T, E>
+}
+
 /// An integer literal is a number of the type its context expects, within
 /// the type's range.
 impl FromNat for Int8 {
@@ -395,7 +415,7 @@ impl FromNat for Float64 {
     intrinsic fn fromNat(n: Nat) -> Float64
 }
 /// A stream must be consumed, forwarded or released on every path, and its
-/// release closes it: `drop s` is `s.close()`.
+/// release closes it: `drop s` is `s.close()`, and so is `s.release()`.
 impl<T> MustUse for Stream<T> {}
 
 impl<T> Owned for Stream<T> {

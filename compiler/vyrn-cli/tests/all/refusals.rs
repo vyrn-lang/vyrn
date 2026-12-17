@@ -919,12 +919,6 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r171_a_built_in_protocol_member_called_by_name.vyrn",
-            "a member a built-in type implements as a language operation has no call",
-            "Option<Int64> implements `Fallible` as an operation of the language, and `isSuccess` is reached through its operator or form, never called by name",
-            Kernel::Elsewhere,
-        ),
-        row(
             "r173_a_run_time_body_holds_a_logic_value.vyrn",
             "a value of a std/logic type exists only in proofs",
             "a `Nat` exists only in proofs, and a run-time body cannot hold one",
@@ -3647,10 +3641,10 @@ fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/option.vyrn:38:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+        "std/option.vyrn:29:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
          it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
          this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
-         std/option.vyrn:40:24: `Some` payload is B but Option<Int64> was expected\n"
+         std/option.vyrn:31:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 

@@ -5810,6 +5810,162 @@ impl<'a> Builder<'a> {
         prelude::built_in(role.name(), &t).then_some(recv)
     }
 
+    /// The receiver of a call of `Owned`'s `release` on `args`, where the
+    /// language gives the receiver's built-in type its `Owned`.
+    fn released(&self, name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+        let owned = Role::Owned;
+        let [recv] = args else { return None };
+        if name != owned.member(0) {
+            return None;
+        }
+        let t = self.ty_of(recv).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(owned.name(), &t).then_some(recv)
+    }
+
+    /// The index among `Fallible`'s members of a call of `name` on `args`
+    /// whose receiver's built-in type the language gives its `Fallible`:
+    /// 0 `isSuccess`, 1 `success`, 2 `failure`.
+    fn fallible(&self, name: &str, args: &[Expr]) -> Option<u32> {
+        let fallible = Role::Fallible;
+        let m = (0..3).find(|&i| fallible.member(i) == name)?;
+        let [recv] = args else { return None };
+        let t = self.ty_of(recv).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(fallible.name(), &t).then_some(m as u32)
+    }
+
+    /// The `Fallible` member `m` ([`Builder::fallible`]) of `recv`, called at
+    /// `d`: a switch on the tag, as `?`'s. `isSuccess` answers which arm ran;
+    /// `success` and `failure` read their arm's payload, a copy where it owns
+    /// heap, because the receiver is only read, and trap in the other arm.
+    fn fallible_member(
+        &mut self,
+        m: u32,
+        recv: &'a Expr,
+        d: &'a Expr,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Rhs, Gap> {
+        let fallible = Role::Fallible;
+        let ity = self.ty_of(recv)?.into_owned();
+        let ret = self.ty_of(d)?.into_owned();
+        let decls = self.proto.types();
+        let r = vyrn_frontend::types::resolve(&ity, &decls);
+        let tid = d.id();
+        let res = self.temp(ret.clone(), line);
+        let (sv, consuming) = self.scrutinee(recv, tid, None, out)?;
+        let owns = self.owns_boxes(recv, consuming);
+        let mut arms = Vec::new();
+        for tag in [0u32, 1] {
+            let mut body = Vec::new();
+            let mark = self.frame.scope.len();
+            // The arm whose payload the member reads: tag 1 holds the
+            // success, tag 0 the failure.
+            let reads = match m {
+                0 => None,
+                1 => Some(tag == 1),
+                _ => Some(tag == 0),
+            };
+            let mut binds = Vec::new();
+            let value = match reads {
+                None => Val::Lit(Lit::Bool(tag == 1)),
+                Some(true) => {
+                    let binder = Binder {
+                        id: Id::of(recv.id()),
+                        ..Binder::synthetic("@part")
+                    };
+                    let pattern = match tag {
+                        1 => Pattern::Success(binder),
+                        _ => Pattern::Failure(binder),
+                    };
+                    let from = borrow_root(&sv, owns);
+                    binds =
+                        self.bind_pattern(&pattern, &ity, &r, consuming, line, from, &mut body)?;
+                    match binds.first() {
+                        Some(&b) if self.owns(&ret) => {
+                            let copy = self.copy_rhs(Val::Name(b), d)?;
+                            let c = self.temp(ret.clone(), line);
+                            body.push(St::Let(c, copy));
+                            Val::Name(c)
+                        }
+                        Some(&b) => Val::Name(b),
+                        None => Val::Lit(Lit::Opaque(Opaque::Unbound)),
+                    }
+                }
+                Some(false) => {
+                    let (asked, held) = match m {
+                        1 => (fallible.member(1), "failure"),
+                        _ => (fallible.member(2), "success"),
+                    };
+                    let said = format!("`{asked}()` called on a {held}");
+                    let mut args = vec![(Arg::Val(Val::Lit(Lit::Str(said))), Capability::Read)];
+                    if let Some(file) = &self.body.file {
+                        let at = format!("{file}:{line}");
+                        args.push((Arg::Val(Val::Lit(Lit::Str(at))), Capability::Read));
+                    }
+                    body.push(St::Do {
+                        rhs: Rhs::Call {
+                            callee: vyrn_frontend::ast::PANIC_AT.into(),
+                            args,
+                            write_back: false,
+                            kind: Callee::Builtin,
+                            ret: Some(Type::Never),
+                            solved: Vec::new(),
+                            targets: Vec::new(),
+                            awaits: None,
+                        },
+                        line,
+                        col: 0,
+                        end: (0, 0),
+                        site: NodeId::NONE,
+                    });
+                    body.push(St::Trap);
+                    self.frame.scope.truncate(mark);
+                    arms.push(Arm {
+                        frees: Some(Vec::new()),
+                        binds,
+                        body,
+                        test: Test::Tag(tag.into()),
+                        site: tid,
+                        index: tag,
+                    });
+                    continue;
+                }
+            };
+            body.push(St::Store {
+                place: Place::Name(res),
+                value,
+                old: Old::Nothing,
+                line,
+                col: 0,
+                site: Site::None,
+                releases: false,
+                holes: Vec::new(),
+            });
+            let frees = self.arm_frees(tid, tag, &binds, &mut body);
+            self.frame.scope.truncate(mark);
+            arms.push(Arm {
+                frees: Some(frees),
+                binds,
+                body,
+                test: Test::Tag(tag.into()),
+                site: tid,
+                index: tag,
+            });
+        }
+        out.push(St::Switch {
+            on: sv,
+            arms,
+            consuming,
+            carries: false,
+            owns,
+            site: tid,
+            line,
+        });
+        Ok(Rhs::Val(Val::Name(res)))
+    }
+
     /// The receiver and index of a call of `Iterate`'s `nth` on `args`,
     /// where the language gives the receiver's built-in type its `Iterate`.
     fn stepped(&self, name: &str, args: &'a [Expr]) -> Option<&'a [Expr; 2]> {
@@ -8340,6 +8496,27 @@ impl<'a> Builder<'a> {
             // form does: `s.byteLength()` is `s.byteLength`.
             let place = self.place(recv, out)?;
             return Ok(Rhs::Read(Place::Field(Box::new(place), name.to_string())));
+        } else if let (Some(recv), Some(d)) = (self.released(name, args), dest) {
+            // `s.release()` on a built-in `Owned` is `drop s`: the receiver,
+            // taken by the call, is released here.
+            let n = match recv {
+                Expr::Var { name, .. } if self.lookup(name).is_some() => self.lookup(name).unwrap(),
+                _ => {
+                    let ty = self.ty_of(recv)?.into_owned();
+                    let v = self.val(recv, out)?;
+                    let t = self.temp(ty, line);
+                    out.push(St::Let(t, Rhs::Val(v)));
+                    t
+                }
+            };
+            let ty = &self.body.names[n.index()].ty;
+            let row = self.proto.declares_release(ty).map(|_| Vec::new());
+            out.push(St::Drop(n, Site::Node(d.id()), line, row));
+            return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Unbound))));
+        } else if let (Some(m), Some(d)) = (self.fallible(name, args), dest) {
+            // `o.isSuccess()`, `o.success()` and `o.failure()` on a built-in
+            // `Fallible` are the switch `?` makes, the other arm trapping.
+            return self.fallible_member(m, &args[0], d, line, out);
         } else if let Some([recv, i]) = self.stepped(name, args) {
             // `nth` called by name reads the element a `for` over the
             // receiver binds at `i`.

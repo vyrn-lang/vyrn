@@ -6751,7 +6751,7 @@ impl<'a> Checker<'a> {
                 let base = self.base(&recv);
                 let key = crate::types::built_in_key(&base);
                 let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
-                let (imp, f) = f.ok_or_else(|| cerr!(line, LanguageMember, recv, proto, name))?;
+                let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
             }
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),

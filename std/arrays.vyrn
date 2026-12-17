@@ -320,3 +320,15 @@ impl<T, N: UInt32> SmallArray<T, N> {
     /// Copies the elements out to a growable `Array`.
     intrinsic fn toArray(self) -> Array<T>
 }
+
+test "an Option and a Result answer their Fallible members by name" {
+    let xs = [4, 5]
+    let some: Option<Int64> = Some(xs[1])
+    let none: Option<Int64> = None
+    assertEq(some.isSuccess(), true)
+    assertEq(none.isSuccess(), false)
+    assertEq(some.success(), 5)
+    let bad: Result<Int64, String> = Err("no")
+    assertEq(bad.isSuccess(), false)
+    assertEq(bad.failure(), "no")
+}

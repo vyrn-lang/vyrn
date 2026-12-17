@@ -1,6 +1,0 @@
-// `?` reads an `Option`'s `Fallible` impl; its members are not called by name.
-fn main() -> Int64 {
-    let o: Option<Int64> = Some(1)
-    let b = o.isSuccess()
-    return 0
-}
