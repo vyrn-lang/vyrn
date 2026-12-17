@@ -1,0 +1,1 @@
+a_false_theorem_over_a_record_is_refused.vyrn:13:9: theorem `firstOfSome` is not proved: no tactic closes the goal, at the goal `A: Type, a: A, b: A |- Some(a) == Some(b)`

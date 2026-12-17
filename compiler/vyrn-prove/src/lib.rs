@@ -105,6 +105,9 @@ impl Metas {
                 true
             }
             (None, Level::Succ(a), Level::Succ(b)) => self.level_go(st, a, b),
+            (None, Level::Max(a, b), Level::Max(c, d)) => {
+                self.level_go(st, a, c) && self.level_go(st, b, d)
+            }
             _ => l == m,
         }
     }
@@ -841,6 +844,7 @@ impl Prover<'_> {
             for &f in &defs {
                 target = self.unfold(g, target, f)?;
             }
+            target = self.project(target);
             for e in &eqs {
                 if let Some((next, head)) = self.rewrite(g, target, e)? {
                     heads.push(head);
@@ -855,6 +859,45 @@ impl Prover<'_> {
             return Err(self.fail(g, "`simp` makes no progress"));
         }
         self.chain(h, g, heads, target, true)
+    }
+
+    /// `t` with each field read of a constructor's value replaced by the
+    /// field: `(Pair.mk a b).0` is `a`, by the kernel's projection rule.
+    fn project(&mut self, t: ExprId) -> ExprId {
+        let env = self.s.env();
+        let fields: Vec<(ExprId, ExprId)> = {
+            let st = &env.store;
+            let mut found = Vec::new();
+            let mut todo = vec![t];
+            while let Some(e) = todo.pop() {
+                match st.node(e) {
+                    Expr::Proj(_, i, x) => {
+                        let (head, args) = st.spine(x);
+                        let ctor = (st.head_const(head)).and_then(|(n, _)| match env.get(n) {
+                            Some(c) => match c.kind {
+                                Kind::Ctor { num_params, .. } => Some(num_params as usize),
+                                _ => None,
+                            },
+                            None => None,
+                        });
+                        match ctor.and_then(|p| args.get(p + i as usize)) {
+                            Some(&field) if st.bvars(e) == 0 => found.push((e, field)),
+                            _ => todo.push(x),
+                        }
+                    }
+                    Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => todo.extend([a, b]),
+                    Expr::Let(a, b, c) => todo.extend([a, b, c]),
+                    _ => {}
+                }
+            }
+            found
+        };
+        if fields.is_empty() {
+            return t;
+        }
+        (self.s.store()).replace(t, &mut |_, y, _| {
+            fields.iter().find(|(p, _)| *p == y).map(|(_, f)| *f)
+        })
     }
 
     /// `t` with each application of the definition `f` replaced by its

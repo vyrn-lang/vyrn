@@ -272,6 +272,9 @@ struct Scope<'s> {
     locals: Vec<(String, ExprId)>,
     /// Each type parameter and its local, of type `Type u`.
     types: Vec<(String, ExprId)>,
+    /// The type being declared, by its Vyrn name, as its inductive applied
+    /// to its parameters: a field of that type is a recursive one.
+    declaring: Vec<(String, ExprId)>,
     rec: Option<&'s Rec>,
 }
 
@@ -466,6 +469,16 @@ impl<'a> Elab<'a> {
         match st.node(e) {
             vyrn_logic::Expr::Nat(i) => return Expr::var(st.nat_value(i).to_string(), 0),
             vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
+            vyrn_logic::Expr::Proj(ind, i, x) => {
+                if let Some(Type::Record(fs)) = self.declared_of(ind).map(|d| &d.base) {
+                    return Expr::Field {
+                        expr: Box::new(self.unelab(x, names)),
+                        field: fs[i as usize].name.clone(),
+                        line: 0,
+                        id: ast::Id::NEW,
+                    };
+                }
+            }
             _ => {}
         }
         let binary = |op, l, r| Expr::Binary {
@@ -541,38 +554,54 @@ impl<'a> Elab<'a> {
                 false => Expr::var(format!("{}<{}>", written(ty), args.join(", ")), 0),
             };
         }
-        let spelled =
-            if let (Some(_), true, [x]) = (self.types.get(&prefix), last == "ofNat", &args[..]) {
-                if let vyrn_logic::Expr::Nat(i) = st.node(*x) {
-                    return Expr::var(st.nat_value(i).to_string(), 0);
+        let spelled = if let (Some(_), true, [x]) =
+            (self.types.get(&prefix), last == "ofNat", &args[..])
+        {
+            if let vyrn_logic::Expr::Nat(i) = st.node(*x) {
+                return Expr::var(st.nat_value(i).to_string(), 0);
+            }
+            None
+        } else if let (true, Some(&Kind::Ctor { num_params, .. })) = (
+            self.types.contains_key(&prefix),
+            self.env.get(n).map(|c| &c.kind),
+        ) {
+            let variant = (self.variants(prefix).ok())
+                .and_then(|vs| vs.into_iter().find(|v| v.0 == n))
+                .map_or(last, |v| v.1);
+            let d = self.declared_of(prefix);
+            if let (Some(d), Type::Record(fs)) = (d, d.map(|d| &d.base).unwrap_or(&Type::Unit)) {
+                let vals = shown(&args[(num_params as usize).min(args.len())..]);
+                if vals.len() == fs.len() {
+                    return Expr::StructLit {
+                        name: written(&d.name),
+                        fields: fs.iter().map(|f| f.name.clone()).zip(vals).collect(),
+                        line: 0,
+                        id: ast::Id::NEW,
+                    };
                 }
-                None
-            } else if let (true, Some(Kind::Ctor { num_params, .. })) = (
-                self.types.contains_key(&prefix),
-                self.env.get(n).map(|c| &c.kind),
-            ) {
-                Some((last, *num_params as usize))
-            } else {
-                let linked = (self.fns.iter())
-                    .find(|(_, sig)| st.head_const(sig.c).map(|h| h.0) == Some(n))
-                    .map(|(l, sig)| (l.clone(), sig.types));
-                match linked {
-                    Some((l, types)) => {
-                        let op = OPS.into_iter().find(|op| {
-                            let (role, member) = op_member(*op).expect("an operator of the table");
-                            (self.types.values()).any(|key| {
-                                l == vyrn_frontend::types::impl_method_name(role, key, &member)
-                            })
-                        });
-                        if let (Some(op), [a, b]) = (op, &args[..]) {
-                            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
-                            return binary(op, a, b);
-                        }
-                        Some((written(&l), types))
+            }
+            Some((variant, num_params as usize))
+        } else {
+            let linked = (self.fns.iter())
+                .find(|(_, sig)| st.head_const(sig.c).map(|h| h.0) == Some(n))
+                .map(|(l, sig)| (l.clone(), sig.types));
+            match linked {
+                Some((l, types)) => {
+                    let op = OPS.into_iter().find(|op| {
+                        let (role, member) = op_member(*op).expect("an operator of the table");
+                        (self.types.values()).any(|key| {
+                            l == vyrn_frontend::types::impl_method_name(role, key, &member)
+                        })
+                    });
+                    if let (Some(op), [a, b]) = (op, &args[..]) {
+                        let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
+                        return binary(op, a, b);
                     }
-                    None => None,
+                    Some((written(&l), types))
                 }
-            };
+                None => None,
+            }
+        };
         let Some((name, types)) = spelled.filter(|(_, types)| *types <= args.len()) else {
             return Expr::var(format!("({})", kernel(e)), 0);
         };
@@ -660,7 +689,8 @@ impl<'a> Elab<'a> {
         self.function(n).is_some()
             || (self.program.theorems.iter())
                 .any(|t| self.program.spellings.written(t.name.as_str()) == n)
-            || (self.program.type_decls.iter())
+            || self
+                .decls()
                 .any(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == n)))
     }
 
@@ -713,26 +743,25 @@ impl<'a> Elab<'a> {
             }
             Type::Named(k) | Type::Param(k) => (k, &[]),
             Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
+            Type::Enum(_) | Type::Record(_) => {
+                let (d, args) = self.declared(t)?;
+                let args: Vec<ast::Arg> = args.into_iter().map(ast::Arg::Type).collect();
+                let named = Type::App(ast::Head::Decl(d.name.as_str().into()), args);
+                return self.ty(&named, scope);
+            }
             _ => return Err(format!("`{t}` has no meaning in the logic")),
         };
         if let Some((_, x)) = scope.types.iter().find(|(n, _)| n == k) {
             return Ok(*x);
         }
-        let d = (self.program.type_decls.iter())
+        if let Some((_, me)) = scope.declaring.iter().find(|(n, _)| n == k) {
+            return Ok(*me);
+        }
+        let d = self
+            .decls()
             .find(|d| d.name == k)
             .ok_or_else(|| format!("`{k}` names no declared type"))?;
-        if !d.is_enum || !self.program.logic_only(&d.module) {
-            return Err(format!("`{k}` is no type of the logic"));
-        }
-        let name = self.logic_name(&d.name);
-        let n = self.env.store.name(&name);
-        if !matches!(
-            self.env.get(n).map(|c| &c.kind),
-            Some(Kind::Inductive { .. })
-        ) {
-            return Err(format!("the logic's export has no inductive `{name}`"));
-        }
-        self.types.insert(n, d.name.clone());
+        let n = self.declare(d)?;
         let mut targs = Vec::new();
         let mut levels = Vec::new();
         for a in args {
@@ -747,6 +776,150 @@ impl<'a> Elab<'a> {
         }
         let c = self.env.store.cnst(n, &levels);
         Ok(self.env.store.apps(c, &targs))
+    }
+
+    /// Every type the program declares, then each ambient sum, `Option`
+    /// and `Result`, whose home's copy the link drops.
+    fn decls(&self) -> impl Iterator<Item = &'a ast::TypeDecl> {
+        let sums = vyrn_frontend::sums::all().iter().map(|s| s.decl());
+        self.program.type_decls.iter().chain(sums)
+    }
+
+    /// The declaration a resolved enum or record `t` instantiates, and its
+    /// type arguments: the checker writes `Option<Nat>` as its variants. A
+    /// shape two declarations instantiate names neither.
+    fn declared(&self, t: &Type) -> Res<(&'a ast::TypeDecl, Vec<Type>)> {
+        let mut found = Vec::new();
+        for d in self.decls() {
+            let ps: Vec<&str> = d.type_params.iter().map(|p| p.name.as_str()).collect();
+            let mut args = vec![None; ps.len()];
+            let shaped = match (&d.base, t) {
+                (Type::Enum(_), Type::Enum(_)) => d.is_enum,
+                (Type::Record(_), Type::Record(_)) => true,
+                _ => false,
+            };
+            if shaped && d.predicate.is_none() && unify(&d.base, t, &ps, &mut args) {
+                if let Some(args) = args.into_iter().collect::<Option<Vec<Type>>>() {
+                    found.push((d, args));
+                }
+            }
+        }
+        match found.len() {
+            1 => Ok(found.pop().expect("one")),
+            0 => Err(format!("`{t}` has no meaning in the logic")),
+            _ => Err(format!("`{t}` is the shape of more than one declared type")),
+        }
+    }
+
+    /// The kernel name of the program's type `d`: a std/logic type's logic
+    /// name, any other type's linked name.
+    fn type_name(&self, d: &ast::TypeDecl) -> String {
+        match self.program.logic_only(&d.module) {
+            true => self.logic_name(&d.name),
+            false => d.name.clone(),
+        }
+    }
+
+    /// The inductive of the program's enum or record `d`, declared from its
+    /// Vyrn source: a universe parameter per type parameter, and a
+    /// constructor per variant, or one taking a record's fields in order.
+    /// Where the logic already holds an inductive of its name, each
+    /// constructor must have the type the source gives it, in order.
+    fn declare(&mut self, d: &ast::TypeDecl) -> Res<Name> {
+        let name = self.type_name(d);
+        let n = self.env.store.name(&name);
+        if self.types.contains_key(&n) {
+            return Ok(n);
+        }
+        let variants: Vec<(&str, Vec<&Type>)> = match &d.base {
+            Type::Enum(vs) if d.is_enum && d.predicate.is_none() => (vs.iter())
+                .map(|v| (v.name.as_str(), v.payload.iter().collect()))
+                .collect(),
+            Type::Record(fs) if d.predicate.is_none() => {
+                vec![("mk", fs.iter().map(|f| &f.ty).collect())]
+            }
+            _ => return Err(format!("`{}` is no type of the logic", d.name)),
+        };
+        let mut scope = Scope::default();
+        let (levels, ps) = self.open_types(&d.type_params, &mut scope);
+        let st = &mut self.env.store;
+        let ls: Vec<LevelId> = levels.iter().map(|u| st.param(*u)).collect();
+        let top = (ls.iter().copied())
+            .reduce(|m, l| st.level(Level::Max(m, l)))
+            .unwrap_or(st.zero());
+        let top = st.succ(top);
+        let sort = st.sort(top);
+        let me = st.cnst(n, &ls);
+        let me = st.apps(me, &ps);
+        scope.declaring.push((d.name.clone(), me));
+        let mut ctors = Vec::new();
+        for (ctor, fields) in variants {
+            let mut xs = Vec::new();
+            for t in fields {
+                let t = self.ty(t, &scope)?;
+                xs.push(self.local(t));
+            }
+            let mut s = self.s();
+            let ty = s.bind(true, &xs, me);
+            let ty = s.bind(true, &ps, ty);
+            ctors.push((self.env.store.name_str(n, ctor), ty));
+        }
+        let held = match self.env.get(n).map(|c| &c.kind) {
+            Some(Kind::Inductive { ctors, .. }) => Some(ctors.to_vec()),
+            Some(_) => return Err(format!("the logic's `{name}` is no inductive")),
+            None => None,
+        };
+        match held {
+            Some(held) => {
+                let same = held.len() == ctors.len()
+                    && held.iter().zip(&ctors).all(|(&k, &(_, ty))| {
+                        let c = self.env.get(k).expect("a constructor of the logic");
+                        let (own, known) = (c.params.to_vec(), c.ty);
+                        let known = self.env.store.inst_params(known, &own, &ls);
+                        own.len() == ls.len() && self.s().is_def_eq(known, ty).unwrap_or(false)
+                    });
+                if !same {
+                    return Err(format!("`{}` is not the logic's `{name}`", d.name));
+                }
+            }
+            None => {
+                let ty = self.s().bind(true, &ps, sort);
+                let decl = Decl::Inductive(vyrn_logic::Inductive {
+                    params: levels,
+                    num_params: ps.len() as u32,
+                    types: vec![vyrn_logic::IndType { name: n, ty, ctors }],
+                });
+                (self.env.add(decl))
+                    .map_err(|e| format!("the logic kernel refuses `{}`: {e:?}", d.name))?;
+            }
+        }
+        self.types.insert(n, d.name.clone());
+        Ok(n)
+    }
+
+    /// The declaration of the logic type `ind`, where the program has one.
+    fn declared_of(&self, ind: Name) -> Option<&'a ast::TypeDecl> {
+        let key = self.types.get(&ind)?;
+        self.decls().find(|d| d.name == *key)
+    }
+
+    /// The constructors of the inductive `ind`, each by the name of the
+    /// variant it is, in order: a record's one constructor is `mk`.
+    fn variants(&self, ind: Name) -> Res<Vec<(Name, String)>> {
+        let Some(Kind::Inductive { ctors, .. }) = self.env.get(ind).map(|c| &c.kind) else {
+            return Err("a type of the logic that is no inductive".into());
+        };
+        let ctors = ctors.to_vec();
+        let key = self
+            .types
+            .get(&ind)
+            .ok_or("a type the logic did not declare")?;
+        let d = (self.decls().find(|d| d.name == *key)).ok_or("a type no program declares")?;
+        let names: Vec<String> = match &d.base {
+            Type::Enum(vs) => vs.iter().map(|v| v.name.clone()).collect(),
+            _ => vec!["mk".into()],
+        };
+        Ok(ctors.iter().copied().zip(names).collect())
     }
 
     /// The level `u` of the type `ty : Type u`.
@@ -906,10 +1079,10 @@ impl<'a> Elab<'a> {
         let (head, params) = self.env.store.spine(ind_ty);
         let (ind, ils) =
             (self.env.store.head_const(head)).expect("a parameter's type is a constant");
-        let Some(Kind::Inductive { ctors, .. }) = self.env.get(ind).map(|c| &c.kind) else {
+        let Some(Kind::Inductive { .. }) = self.env.get(ind).map(|c| &c.kind) else {
             return Err(format!("`{x}`'s type is no inductive"));
         };
-        let ctors = ctors.to_vec();
+        let ctors = self.variants(ind)?;
         let ils = self.env.store.levels(ils).to_vec();
         let target = self.s().bind(true, &gen, ret);
         let level = self.sort_level(target)?;
@@ -917,8 +1090,7 @@ impl<'a> Elab<'a> {
         let rec = self.env.store.cnst(rec, &[&[level][..], &ils].concat());
         let motive = self.env.store.lam(ind_ty, target);
         let mut minors = Vec::new();
-        for k in ctors {
-            let short = self.short(k);
+        for (k, short) in ctors {
             let arm = (arms.iter())
                 .find(|a| matches!(&a.pattern, ast::Pattern::Variant(v, ..) if *v == short))
                 .ok_or_else(|| format!("no arm matches `{short}`"))?;
@@ -1077,11 +1249,6 @@ impl<'a> Elab<'a> {
         Ok(self.env.store.apps(eq, &[t, p, tt]))
     }
 
-    fn short(&self, n: Name) -> String {
-        let shown = self.env.store.show_name(n);
-        shown.rsplit('.').next().unwrap_or(&shown).to_string()
-    }
-
     /// The level `u` of `Sort u`, the type of `ty`.
     fn sort_level(&mut self, ty: ExprId) -> Res<vyrn_logic::LevelId> {
         let mut s = self.s();
@@ -1215,6 +1382,51 @@ impl<'a> Elab<'a> {
                         "the operator {op:?} has no meaning in the logic yet"
                     )),
                 }
+            }
+            Expr::StructLit { name, fields, .. } => {
+                let d = self
+                    .decls()
+                    .find(|d| d.name == *name)
+                    .ok_or_else(|| format!("`{name}` names no declared type"))?;
+                let Type::Record(fs) = &d.base else {
+                    return Err(format!("`{name}` is no record"));
+                };
+                let args = (fs.iter())
+                    .map(|f| {
+                        let v = fields.iter().find(|(n, _)| *n == f.name);
+                        v.map(|(_, e)| e.clone())
+                            .ok_or_else(|| format!("`{name}` needs its field `{}`", f.name))
+                    })
+                    .collect::<Res<Vec<_>>>()?;
+                let ind = self.declare(d)?;
+                let mk = self.variants(ind)?[0].0;
+                let ls = self
+                    .env
+                    .get(mk)
+                    .map(|c| c.params.to_vec())
+                    .unwrap_or_default();
+                let st = &mut self.env.store;
+                let ls: Vec<LevelId> = ls.iter().map(|u| st.param(*u)).collect();
+                let head = st.cnst(mk, &ls);
+                self.instance(name, head, d.type_params.len(), &args, want, scope)
+            }
+            // The logic has no ownership: a moved value is the value.
+            Expr::Consume { place, .. } => self.expr(place, want, scope),
+            Expr::Field { expr, field, .. } => {
+                let x = self.expr(expr, None, scope)?;
+                let t = self.type_of(x)?;
+                let (ind, _) = (self.env.store.head_const(t)).ok_or("a field of no named type")?;
+                let key = self.types.get(&ind).ok_or("a field of no logic type")?;
+                let d = self
+                    .decls()
+                    .find(|d| d.name == *key)
+                    .ok_or_else(|| format!("`{key}` names no declared type"))?;
+                let Type::Record(fs) = &d.base else {
+                    return Err(format!("`{key}` has no field `{field}`"));
+                };
+                let i = (fs.iter().position(|f| f.name == *field))
+                    .ok_or_else(|| format!("`{key}` has no field `{field}`"))?;
+                Ok(self.env.store.mk(vyrn_logic::Expr::Proj(ind, i as u32, x)))
             }
             _ => Err("this expression has no meaning in the logic yet".into()),
         }
@@ -1375,12 +1587,17 @@ impl<'a> Elab<'a> {
     /// The constructor `name` of a logic-only enum, at its own universe
     /// parameters, and how many parameters of its type it takes first.
     fn ctor(&mut self, name: &str) -> Res<(ExprId, usize)> {
-        let d = (self.program.type_decls.iter())
-            .filter(|d| d.is_enum && self.program.logic_only(&d.module))
+        let d = self
+            .decls()
+            .filter(|d| d.is_enum)
             .find(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == name)))
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
-        let k = format!("{}.{name}", self.logic_name(&d.name));
-        let n = self.env.store.name(&k);
+        let ind = self.declare(d)?;
+        let n = (self.variants(ind)?.into_iter())
+            .find(|(_, v)| v == name)
+            .map(|p| p.0)
+            .ok_or_else(|| format!("`{name}` is no variant of `{}`", d.name))?;
+        let k = self.env.store.show_name(n);
         let (params, kind) = match self.env.get(n) {
             Some(c) => (c.params.to_vec(), &c.kind),
             None => return Err(format!("the logic's export has no constructor `{k}`")),
@@ -1401,6 +1618,49 @@ impl<'a> Elab<'a> {
 }
 
 /// Calls `visit` on `e` and on each expression inside it the logic reads.
+/// Whether `t` is `pattern` with each of `params` replaced by a type,
+/// recording each replacement in `args`.
+fn unify(pattern: &Type, t: &Type, params: &[&str], args: &mut [Option<Type>]) -> bool {
+    match (pattern, t) {
+        (Type::Param(p) | Type::Named(p), _) if params.contains(&p.as_str()) => {
+            let i = params
+                .iter()
+                .position(|q| *q == p.as_str())
+                .expect("a parameter");
+            match &args[i] {
+                Some(a) => a == t,
+                None => {
+                    args[i] = Some(t.clone());
+                    true
+                }
+            }
+        }
+        (Type::Enum(xs), Type::Enum(ys)) => {
+            xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(x, y)| {
+                    x.name == y.name
+                        && x.payload.len() == y.payload.len()
+                        && (x.payload.iter().zip(&y.payload))
+                            .all(|(a, b)| unify(a, b, params, args))
+                })
+        }
+        (Type::Record(xs), Type::Record(ys)) => {
+            xs.len() == ys.len()
+                && (xs.iter().zip(ys))
+                    .all(|(x, y)| x.name == y.name && unify(&x.ty, &y.ty, params, args))
+        }
+        (Type::App(h, xs), Type::App(g, ys)) => {
+            h == g
+                && xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(x, y)| match (x, y) {
+                    (ast::Arg::Type(a), ast::Arg::Type(b)) => unify(a, b, params, args),
+                    _ => x == y,
+                })
+        }
+        _ => pattern == t,
+    }
+}
+
 fn walk<'e>(e: &'e Expr, visit: &mut impl FnMut(&'e Expr)) {
     visit(e);
     match e {
