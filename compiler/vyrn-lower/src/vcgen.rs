@@ -1631,7 +1631,8 @@ fn untyped(ss: &[Stmt], t: &Typing) -> Option<Result<usize, usize>> {
 /// its target's bounds drops the target's, until none does.
 fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
     let names: Vec<_> = body.names.iter().map(|n| n.ty.clone()).collect();
-    let mut t = slots.typing(&names);
+    let set = changes(ss);
+    let mut t = slots.typing(&names, |x| set.contains(&x));
     while let Some(w) = untyped(ss, &t) {
         match w {
             Ok(x) => t.v.retain(|(y, _)| *y != x),

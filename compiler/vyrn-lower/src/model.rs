@@ -980,28 +980,32 @@ impl Slots {
     }
 
     /// The typing of the body's types: each name's, field's, payload's and
-    /// tag's bounds, and each array's elements'.
-    pub fn typing(&self, names: &[Type]) -> Typing {
+    /// tag's bounds, and each array's elements'. `set` says which slots the
+    /// program writes.
+    pub fn typing(&self, names: &[Type], set: impl Fn(usize) -> bool) -> Typing {
         let mut t = Typing {
             o: self.orders.clone(),
             t: self.thens.clone(),
             ..Typing::default()
         };
-        let nested = (0..names.len()).any(|x| self.nested(x).is_some());
         for (x, ty) in names.iter().enumerate() {
+            // A list name's own slot, where the program writes it, holds a
+            // length: of an inner array it took ([`Arrays::views`]), or of
+            // the list a havoc made it.
+            let length = set(x).then_some((x, (0, MAX + 1)));
             match self.kind(x) {
                 Kind::Scalar => t.v.extend(bounds(ty).map(|b| (x, b))),
                 Kind::Array { elem } => {
                     t.a.extend(bounds(elem).map(|b| (x, b)));
-                    // Where a body holds an array of arrays, an array name's
-                    // own slot holds the length of an element it took.
-                    if nested {
-                        t.v.push((x, (0, MAX + 1)));
-                    }
+                    t.v.extend(length);
                 }
-                Kind::Nested { .. } => t.a.push((x, (0, MAX + 1))),
+                Kind::Nested { .. } => {
+                    t.a.push((x, (0, MAX + 1)));
+                    t.v.extend(length);
+                }
                 Kind::Opaque => {}
                 Kind::Records { first, fields } => {
+                    t.v.extend(length);
                     let lists = std::iter::once(x).chain(*first..).zip(fields);
                     t.a.extend(lists.filter_map(|(a, f)| Some((a, bounds(&f.ty)?))));
                 }
