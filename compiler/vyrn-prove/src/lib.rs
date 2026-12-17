@@ -1708,10 +1708,10 @@ impl Prover<'_> {
     /// `Vyrn.Cert.sum uses`, each use a multiplier and a premise of type
     /// `Vyrn.Lin`. Every multiplier is positive, as [`omega::refute`] answers.
     fn cert(&mut self, uses: &[(i128, ExprId)]) -> ExprId {
-        let int = self.cnst("Int", &[]);
+        let int = self.cnst(vyrn_logic::INT[0], &[]);
         let lin = self.cnst("Vyrn.Lin", &[]);
         let pair = self.pair_ty(int, lin);
-        let of = self.cnst("Int.ofNat", &[]);
+        let of = self.cnst(vyrn_logic::INT[1], &[]);
         let items: Vec<ExprId> = (uses.iter())
             .map(|&(k, t)| {
                 let n = self.s.store().nat_lit(k.unsigned_abs().into());

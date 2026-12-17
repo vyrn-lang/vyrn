@@ -682,7 +682,7 @@ impl<'e, 's> Ob<'e, 's> {
             return *e;
         }
         let to = match kind {
-            KeyKind::Int => self.k("Int", 0),
+            KeyKind::Int => self.k(vyrn_logic::INT[0], 0),
             KeyKind::Bool => self.bool_ty(),
             KeyKind::Bytes => {
                 let n = self.k(vyrn_logic::NAT[0], 0);

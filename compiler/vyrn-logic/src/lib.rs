@@ -256,14 +256,26 @@ pub type Res<T> = Result<T, KernelError>;
 /// [`LEAN_LINKS`].
 pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
 
+/// std/logic's `Int` and its two constructors, which Lean's `Int` links to
+/// ([`LEAN_LINKS`]).
+pub const INT: [&str; 3] = [
+    "std.logic.Int",
+    "std.logic.Int.OfNat",
+    "std.logic.Int.NegSucc",
+];
+
 /// Each Lean name an export of `Logic.lean` spells and the std/logic
 /// declaration it stands for, which must be structurally the same: the
 /// identity test checks each pair against the declaration from Vyrn source.
-pub const LEAN_LINKS: [(&str, &str); 4] = [
+pub const LEAN_LINKS: [(&str, &str); 8] = [
     ("Nat", NAT[0]),
     ("Nat.zero", NAT[1]),
     ("Nat.succ", NAT[2]),
     ("Nat.rec", "std.logic.Nat.rec"),
+    ("Int", INT[0]),
+    ("Int.ofNat", INT[1]),
+    ("Int.negSucc", INT[2]),
+    ("Int.rec", "std.logic.Int.rec"),
 ];
 
 /// The names the kernel's rules refer to.

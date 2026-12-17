@@ -64,6 +64,10 @@ impl Ord for Nat {
     }
 }
 
+/// An integer: a natural number, or the negative successor of one, so
+/// `NegSucc(n)` is `-(n + 1)` and every integer has one form.
+export type Int = enum { OfNat(Nat), NegSucc(Nat) }
+
 /// A list: empty, or a head before a list.
 export type List<T> = enum { Nil, Cons(T, List<T>) }
 
