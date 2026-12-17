@@ -106,6 +106,48 @@ enum F {
     Laws(Vec<usize>, Vec<(usize, (usize, usize))>),
 }
 
+impl F {
+    /// The formula's nodes, counted up to `cap`.
+    fn size(&self, cap: usize) -> usize {
+        // Walks each right spine in a loop and recurses into the left side,
+        // whose depth past `DEPTH` counts as the cap: no allocation, and a
+        // stack no formula can exhaust.
+        const DEPTH: usize = 1 << 10;
+        fn go(mut f: &F, n: &mut usize, cap: usize, depth: usize) {
+            loop {
+                *n += 1;
+                if *n >= cap {
+                    return;
+                }
+                f = match f {
+                    F::And(a, b) | F::Imp(a, b) | F::Tru(_, a, b) => {
+                        if depth >= DEPTH {
+                            *n = cap;
+                            return;
+                        }
+                        go(a, n, cap, depth + 1);
+                        b
+                    }
+                    F::Bind(.., b, _) => b,
+                    F::Tt | F::Atom(..) | F::Laws(..) => return,
+                };
+            }
+        }
+        let mut n = 0;
+        go(self, &mut n, cap, 0);
+        n.min(cap)
+    }
+}
+
+/// The most nodes a body's formula may hold. Each branch copies what
+/// follows it, so a chain of them doubles the formula at each; a body past
+/// this is left to the walk, at a cost no input can raise.
+const NODES: usize = 1 << 16;
+
+/// The most premises and goals the goals of one body may hold together:
+/// each goal copies its premises, so a chain of branches multiplies them.
+const PREMISES: usize = 1 << 22;
+
 fn and(a: F, b: F) -> F {
     F::And(Box::new(a), Box::new(b))
 }
@@ -404,7 +446,7 @@ impl F {
 
     /// `F.goals`: each atom or binder under the premises of the
     /// implications above it, the latest premise first.
-    fn goals(&self, hs: &[F], out: &mut Vec<Goal>) -> Option<()> {
+    fn goals(&self, hs: &[F], out: &mut Vec<Goal>, left: &mut usize) -> Option<()> {
         match self {
             F::Tt => {}
             // An `all` whose local no premise binds takes the local as it
@@ -420,25 +462,28 @@ impl F {
                 let kept: Vec<F> = hs.iter().filter(|h| h.keeps(*k)).cloned().collect();
                 let hs = add_hyp(&at(Poly::var(*k, 1).plus(lo, -1)), &kept);
                 let hs = add_hyp(&at(hi.plus(&Poly::var(*k, 1), -1).shift(-1)), &hs);
-                b.goals(&hs, out)?;
+                b.goals(&hs, out, left)?;
             }
-            F::Atom(_, ob) | F::Bind(.., ob) => out.push(Goal {
-                hyps: hs.to_vec(),
-                goal: self.clone(),
-                ob: *ob,
-            }),
+            F::Atom(_, ob) | F::Bind(.., ob) => {
+                *left = left.checked_sub(hs.len() + 1)?;
+                out.push(Goal {
+                    hyps: hs.to_vec(),
+                    goal: self.clone(),
+                    ob: *ob,
+                })
+            }
             F::And(a, b) => {
-                a.goals(hs, out)?;
-                b.goals(hs, out)?;
+                a.goals(hs, out, left)?;
+                b.goals(hs, out, left)?;
             }
-            F::Imp(h, b) => b.goals(&add_hyp(h, hs), out)?,
+            F::Imp(h, b) => b.goals(&add_hyp(h, hs), out, left)?,
             // A Bool local is nonzero (`x >= 1` or `-x >= 1`) or zero.
             F::Tru(x, a, b) if *x < model::ATOMS => {
                 let at = |p: Poly| F::Atom(p, Ob::Never);
-                a.goals(&add_hyp(&at(Poly::var(*x, 1).shift(-1)), hs), out)?;
-                a.goals(&add_hyp(&at(Poly::var(*x, -1).shift(-1)), hs), out)?;
+                a.goals(&add_hyp(&at(Poly::var(*x, 1).shift(-1)), hs), out, left)?;
+                a.goals(&add_hyp(&at(Poly::var(*x, -1).shift(-1)), hs), out, left)?;
                 let hs = add_hyp(&at(Poly::var(*x, 1)), hs);
-                b.goals(&add_hyp(&at(Poly::var(*x, -1)), &hs), out)?;
+                b.goals(&add_hyp(&at(Poly::var(*x, -1)), &hs), out, left)?;
             }
             F::Tru(..) | F::Laws(..) => return None,
         }
@@ -1687,7 +1732,7 @@ fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     }
     if let Ex::Div(a, d) = e {
         let la = ex_poly(a)?;
-        let ok = x < model::ATOMS && free(&la, x) && *d >= 1;
+        let ok = x < model::ATOMS && free(&la, x) && *d >= 1 && 2 * q.size(NODES) < NODES;
         return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), win(a), q)));
     }
     if let Some(q) = cmp_f(x, e, q) {
@@ -1779,6 +1824,9 @@ impl Vc {
             Stmt::Ite(Ex::Var(x), a, b) => {
                 let (qa, mut oa) = self.wp_list(a, base, q)?;
                 let (qb, ob) = self.wp_list(b, base + count(a), q)?;
+                if qa.size(NODES) + qb.size(NODES) >= NODES {
+                    return None;
+                }
                 oa.extend(ob);
                 (F::Tru(*x, Box::new(qa), Box::new(qb)), oa)
             }
@@ -2778,8 +2826,9 @@ fn goals(
     let laws = F::Laws(t.o.clone(), t.t.clone());
     let typed = and(laws, conj(&facts(t, &cs), &[], |_| Ob::Typed));
     let mut out = Vec::new();
+    let mut left = PREMISES;
     for f in fs {
-        imp(typed.clone(), f).goals(&[], &mut out)?;
+        imp(typed.clone(), f).goals(&[], &mut out, &mut left)?;
     }
     Some((out, cs))
 }
