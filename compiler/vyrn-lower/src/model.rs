@@ -1049,11 +1049,11 @@ impl Slots {
         )
     }
 
-    /// The type of the elements of `ty`, a string or an array of words.
+    /// The type of the elements of `ty`, a string or an array.
     fn list_elem<'t>(&self, ty: &'t Type) -> Option<&'t Type> {
         match ty {
             t if t.is_string() => Some(&BYTE),
-            t => t.array_of().filter(|e| bounds(e).is_some()),
+            t => t.array_of(),
         }
     }
 
@@ -3015,8 +3015,8 @@ impl Arrays<'_> {
         }
     }
 
-    /// The slot of field `f` of the record `p` names, a string or an array
-    /// of words, which holds its length, and the type of its elements.
+    /// The slot of field `f` of the record `p` names, a string or an array,
+    /// which holds its length, and the type of its elements.
     fn field_list(&self, p: &Place, f: &str) -> Option<(usize, &Type)> {
         let (r, prefix) = path(p)?;
         let name = format!("{prefix}{f}");
@@ -3454,13 +3454,18 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), self.inner_len(p).ok_or("matched above")?)
             }
             St::Let(n, Rhs::Read(Place::Elem(p, _))) if self.inner_elem(p).is_some() => {
-                let (lo, hi) = (self.inner_elem(p).and_then(bounds))
-                    .ok_or("an inner element of a type other than a word")?;
-                let m = (hi - lo) as u128;
-                Stmt::Set(
-                    n.index(),
-                    Ex::Fit(lo, m, Box::new(Ex::Call(OPAQUE, Vec::new(), Vec::new()))),
-                )
+                let any = Ex::Call(OPAQUE, Vec::new(), Vec::new());
+                match self.inner_elem(p).and_then(bounds) {
+                    Some((lo, hi)) => {
+                        Stmt::Set(n.index(), Ex::Fit(lo, (hi - lo) as u128, Box::new(any)))
+                    }
+                    // An element no word holds: any value, which the model
+                    // reads nowhere.
+                    None if matches!(self.slots.kind(n.index()), Kind::Opaque) => {
+                        Stmt::Set(n.index(), any)
+                    }
+                    None => return Err("an inner element of a type other than a word"),
+                }
             }
             St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m))) if self.whole(*n) => {
                 self.copy(n.index(), *m)
