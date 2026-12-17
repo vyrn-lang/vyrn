@@ -43,6 +43,7 @@ compiler/vyrn-cli/tests/check/a_call_of_a_law_outside_its_premise_is_not_proved.
 compiler/vyrn-cli/tests/check/a_call_without_the_impl_is_refused_by_the_bound.vyrn	0	cbf29ce484222325	20	19	d87622cc63cfd507
 compiler/vyrn-cli/tests/check/a_call_writes_no_associated_constant.vyrn	0	cbf29ce484222325	20	15	722d45203bbcf348
 compiler/vyrn-cli/tests/check/a_caller_without_the_bound_cannot_pass_it_on.vyrn	0	cbf29ce484222325	20	17	c1edfb1d23991395
+compiler/vyrn-cli/tests/check/a_check_the_model_cannot_state_is_no_proof_of_it.vyrn	0	cbf29ce484222325	20	16	8afd9a0b2cde2c66
 compiler/vyrn-cli/tests/check/a_clause_calls_only_a_bool_function.vyrn	0	cbf29ce484222325	20	17	19b19a018a58869f
 compiler/vyrn-cli/tests/check/a_clause_may_call_before.vyrn	0	cbf29ce484222325	20	18	fbc3ffbcfa4ec7e8
 compiler/vyrn-cli/tests/check/a_clause_names_a_fields_length_but_no_deeper_part.vyrn	0	cbf29ce484222325	20	17	bcbb14e3a422151c

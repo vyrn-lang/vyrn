@@ -1,0 +1,19 @@
+// A check the model cannot state stays a goal it cannot show: a proof
+// that proves the body's other goals does not remove it.
+type Bag = { xs: Array<Int64>, names: Map<String, Int64> }
+
+fn at(bs: Array<Bag>, i: Int64) -> Int64 where value >= 0 {
+    if bs.length > 0 {
+        let k = bs[0].xs[i]
+    }
+    return 0
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    let b = Bag { xs: [1, 2, 3], names: [:] }
+    let mut bs: Array<Bag> = []
+    bs.push(b)
+    return at(bs, 7)
+}

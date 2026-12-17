@@ -3017,17 +3017,13 @@ impl Arrays<'_> {
     /// `let` or a `do` of a right-hand side that writes no other name
     /// ([`pure`]) sets its name to any value ([`Arrays::havoc`]), and a
     /// store into a value no slot holds sets nothing. `None` for any other
-    /// row, which leaves the body outside the model.
+    /// row, which leaves the body outside the model: a check above all,
+    /// since a proof that covered one the model cannot state would remove
+    /// it with nothing shown.
     fn unread(&mut self, s: &St) -> Option<Stmt> {
         match s {
             St::Let(n, rhs) if pure(rhs) => self.havoc(*n, true),
             St::Do { rhs, .. } if pure(rhs) => Some(Stmt::Block(Vec::new())),
-            // A trap the model cannot state is no goal: a run past it goes on
-            // either way, a run of the program only where it holds. A clause
-            // the program states stays one, so the body stays outside.
-            St::Check(c) if matches!(c.rule, Raises::Row(_) | Raises::Where) => {
-                Some(Stmt::Block(Vec::new()))
-            }
             St::Store { place, .. } => self.store_any(place),
             // A take leaves its place any value too.
             St::Let(n, Rhs::Take(p)) => {
