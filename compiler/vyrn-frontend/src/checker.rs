@@ -7287,7 +7287,22 @@ impl<'a> Checker<'a> {
             }
             let mut subst: HashMap<String, Bound> = HashMap::new();
             for (arg, pty) in args.iter().zip(&payload) {
-                let aty = self.expr(arg, scope, Some(pty), fn_ret)?;
+                // Each payload type with what the earlier arguments solved is
+                // the expectation, as a call's parameter is: `Cons(x, Nil)`
+                // types `Nil` at `x`'s type, never at the bare `List<T>`.
+                let solved;
+                let want = match subst.is_empty() {
+                    true => pty,
+                    false => {
+                        solved = crate::types::substitute(pty, &subst);
+                        &solved
+                    }
+                };
+                let want = match want {
+                    Type::Param(_) | Type::App(Head::Param(_), _) => None,
+                    w => Some(w),
+                };
+                let aty = self.expr(arg, scope, want, fn_ret)?;
                 self.unify(pty, &aty, &mut subst, line)?;
             }
             let tps = self.enum_type_params(&info.enum_name);

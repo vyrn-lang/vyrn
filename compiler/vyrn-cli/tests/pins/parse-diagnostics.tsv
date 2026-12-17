@@ -54,6 +54,7 @@ compiler/vyrn-cli/tests/check/a_constant_argument_builds_a_checked_instance.vyrn
 compiler/vyrn-cli/tests/check/a_constant_argument_to_a_type_parameter_is_refused.vyrn	0	cbf29ce484222325	20	13	a20039951bea37bd
 compiler/vyrn-cli/tests/check/a_constant_only_a_generic_body_builds_is_checked.vyrn	0	cbf29ce484222325	20	19	82ceb981de4f4981
 compiler/vyrn-cli/tests/check/a_constant_outside_every_member_of_a_union_is_refused.vyrn	0	cbf29ce484222325	20	20	fb0a5a3d60a8a7d8
+compiler/vyrn-cli/tests/check/a_constructor_types_a_bare_variant_from_its_earlier_arguments.vyrn	0	cbf29ce484222325	20	18	5f4513d98446e1eb
 compiler/vyrn-cli/tests/check/a_consume_decays_a_value_type_to_its_base.vyrn	0	cbf29ce484222325	20	16	9922aa6fabaa0b90
 compiler/vyrn-cli/tests/check/a_consume_of_an_element_names_its_container_at_depth_1.vyrn	0	cbf29ce484222325	20	16	16ed95c2dfc1f1cc
 compiler/vyrn-cli/tests/check/a_consume_of_an_element_names_its_container_at_depth_2.vyrn	0	cbf29ce484222325	20	16	4270c0d6313a21f7
