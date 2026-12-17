@@ -369,11 +369,15 @@ impl<'a> Elab<'a> {
 
     /// A universe parameter and a local of type `Type u` for each of
     /// `tps`, into `scope`.
+    /// After the types, a local deciding the equality of each type whose
+    /// bound is `Eq`, as Lean's `DecidableEq`: a body's `a == b` on it reads
+    /// that decision ([`vyrn_prove::decision`]), and a caller passes its own.
     fn open_types(
         &mut self,
         tps: &[ast::TypeParam],
+        bounds: &ast::Bounds,
         scope: &mut Scope,
-    ) -> (Vec<Name>, Vec<ExprId>) {
+    ) -> Res<(Vec<Name>, Vec<ExprId>)> {
         let mut levels = Vec::new();
         let mut xs = Vec::new();
         for tp in tps {
@@ -387,7 +391,18 @@ impl<'a> Elab<'a> {
             levels.push(u);
             xs.push(x);
         }
-        (levels, xs)
+        let eq = Role::Eq.name();
+        for (tp, x) in tps.iter().zip(xs.clone()) {
+            if bounds
+                .get(&tp.name)
+                .is_some_and(|bs| bs.iter().any(|b| b == eq))
+            {
+                let ty = vyrn_prove::dec_eq_type(&mut self.s(), x)
+                    .ok_or("a type parameter whose equality the logic cannot state")?;
+                xs.push(self.local(ty));
+            }
+        }
+        Ok((levels, xs))
     }
 
     /// What `seen` saw of `t`, placed at its steps and printed.
@@ -436,7 +451,7 @@ impl<'a> Elab<'a> {
 
     fn theorem(&mut self, t: &ast::Theorem, trace: Option<&mut Vec<Seen>>) -> Result<(), Fail> {
         let mut scope = Scope::default();
-        let (levels, mut xs) = self.open_types(&t.type_params, &mut scope);
+        let (levels, mut xs) = self.open_types(&t.type_params, &t.type_bounds, &mut scope)?;
         for p in &t.params {
             let ty = self.ty(&p.ty, &scope)?;
             let x = self.local(ty);
@@ -445,7 +460,12 @@ impl<'a> Elab<'a> {
         }
         let claim = self.prop(&t.claim, &scope)?;
         let ty = self.s().bind(true, &xs, claim);
+        let eq = Role::Eq.name();
+        let decs = (t.type_params.iter())
+            .filter(|tp| (t.type_bounds.get(&tp.name)).is_some_and(|bs| bs.iter().any(|b| b == eq)))
+            .map(|tp| format!("{}.decEq", tp.name));
         let names = (t.type_params.iter().map(|tp| tp.name.clone()))
+            .chain(decs)
             .chain(t.params.iter().map(|p| p.name.as_str().to_string()));
         let mut script = vec![vyrn_prove::Tactic::Intro(names.collect())];
         for step in &t.tactics {
@@ -1021,7 +1041,7 @@ impl<'a> Elab<'a> {
             _ => return Err(format!("`{}` is no type of the logic", d.name)),
         };
         let mut scope = Scope::default();
-        let (levels, ps) = self.open_types(&d.type_params, &mut scope);
+        let (levels, ps) = self.open_types(&d.type_params, &ast::Bounds::default(), &mut scope)?;
         let st = &mut self.env.store;
         let ls: Vec<LevelId> = levels.iter().map(|u| st.param(*u)).collect();
         let top = (ls.iter().copied())
@@ -1124,7 +1144,7 @@ impl<'a> Elab<'a> {
         }
         let stmts = f.body.written().map(|b| &b.stmts[..]).unwrap_or_default();
         let mut scope = Scope::default();
-        let (levels, mut xs) = self.open_types(&f.type_params, &mut scope);
+        let (levels, mut xs) = self.open_types(&f.type_params, &f.type_bounds, &mut scope)?;
         for p in &f.params {
             let ty = self.ty(&p.ty, &scope)?;
             let x = self.local(ty);
@@ -1755,6 +1775,25 @@ impl<'a> Elab<'a> {
             vars.push(x);
             ty = self.env.store.instantiate(b, &[x]);
         }
+        // The decision of each `Eq`-bounded type's equality, filled once the
+        // type is known ([`Elab::open_types`]).
+        let mut decs = Vec::new();
+        while !vars.is_empty() {
+            let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(ty) else {
+                break;
+            };
+            if !matches!(self.env.store.node(d), vyrn_logic::Expr::Pi(..)) {
+                break;
+            }
+            let of = vars
+                .iter()
+                .copied()
+                .find(|&v| vyrn_prove::dec_eq_type(&mut self.s(), v) == Some(d));
+            let Some(v) = of else { break };
+            let x = self.local(d);
+            decs.push((x, v));
+            ty = self.env.store.instantiate(b, &[x]);
+        }
         // Each argument's domain, a hole standing for each earlier argument:
         // a lambda is elaborated last, once the others fix its types.
         let mut holes = Vec::new();
@@ -1810,7 +1849,14 @@ impl<'a> Elab<'a> {
         }
         let head = m.subst(&mut self.env.store, head);
         let targs: Vec<ExprId> = vars.iter().filter_map(|v| m.get(*v)).collect();
-        let out = self.env.store.apps(head, &targs);
+        let mut out = self.env.store.apps(head, &targs);
+        for (_, v) in decs {
+            let t = m.get(v).ok_or("a bounded type argument not known here")?;
+            let dec = vyrn_prove::dec_eq(&mut self.s(), t).ok_or_else(|| {
+                format!("`{name}` needs a decision of equality on its type argument")
+            })?;
+            out = self.env.store.app(out, dec);
+        }
         Ok(self.env.store.apps(out, &xs))
     }
 

@@ -673,6 +673,8 @@ pub struct NamedBlock {
 pub struct Theorem {
     pub name: Name,
     pub type_params: Vec<TypeParam>,
+    /// The protocols each type parameter implements: `theorem t<K: Eq>`.
+    pub type_bounds: Bounds,
     pub params: Vec<Param>,
     pub claim: Expr,
     pub tactics: Vec<TacticAt>,

@@ -310,9 +310,7 @@ fn known(s: &mut Session, name: &str) -> Option<ExprId> {
 /// the elaborator's `if` reads it.
 pub fn decision(s: &mut Session, p: ExprId) -> Option<ExprId> {
     if let Some((_, ty, a, b)) = eq_sides(s, p) {
-        let (tn, _) = s.store().head_const(ty)?;
-        let tn = s.store().show_name(tn);
-        let dec = known(s, &format!("{tn}.decEq"))?;
+        let dec = dec_eq(s, ty)?;
         return Some(s.store().apps(dec, &[a, b]));
     }
     let st = s.store();
@@ -331,6 +329,41 @@ pub fn decision(s: &mut Session, p: ExprId) -> Option<ExprId> {
         }
     };
     connective(s, dec, &args)
+}
+
+/// The decision of `ty`'s equality: `T.decEq` for a type `T`, and for a
+/// type parameter the local its `Eq` bound gives ([`dec_eq_type`]).
+pub fn dec_eq(s: &mut Session, ty: ExprId) -> Option<ExprId> {
+    match s.store().head_const(ty) {
+        Some((tn, _)) => {
+            let tn = s.store().show_name(tn);
+            known(s, &format!("{tn}.decEq"))
+        }
+        None => {
+            let want = dec_eq_type(s, ty)?;
+            s.local_of_type(want)
+        }
+    }
+}
+
+/// `(a b : ty) -> Decidable (a == b)`: the decision of `ty`'s equality,
+/// which a type parameter's `Eq` bound gives a logic function or theorem.
+pub fn dec_eq_type(s: &mut Session, ty: ExprId) -> Option<ExprId> {
+    let sort = s.infer(ty).ok()?;
+    let sort = s.whnf(sort).ok()?;
+    let Expr::Sort(l) = s.store().node(sort) else {
+        return None;
+    };
+    let st = s.store();
+    let eq = st.name("Eq");
+    let eq = st.cnst(eq, &[l]);
+    let (a, b) = (st.bvar(1), st.bvar(0));
+    let eq = st.apps(eq, &[ty, a, b]);
+    let decidable = st.name("Decidable");
+    let decidable = st.cnst(decidable, &[]);
+    let body = st.app(decidable, eq);
+    let inner = st.pi(ty, body);
+    Some(st.pi(ty, inner))
 }
 
 /// `dec` applied to each operand and then to each operand's decision.

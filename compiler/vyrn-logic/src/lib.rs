@@ -551,6 +551,11 @@ impl Session<'_> {
     pub fn local_type(&self, f: ExprId) -> ExprId {
         self.0.local_type(f)
     }
+    /// The latest local of type `ty`, where the session has one.
+    pub fn local_of_type(&mut self, ty: ExprId) -> Option<ExprId> {
+        let i = (self.0.lctx.iter()).rposition(|t| *t == ty)?;
+        Some(self.0.env.store.mk(Expr::FVar(i as u32)))
+    }
     /// `forall fvars, body`, or `fun` where `pi` is false.
     pub fn bind(&mut self, pi: bool, fvars: &[ExprId], body: ExprId) -> ExprId {
         self.0.bind(pi, fvars, body)

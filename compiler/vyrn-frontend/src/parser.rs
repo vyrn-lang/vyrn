@@ -1889,7 +1889,7 @@ impl<'a> Build<'a> {
         self.at += 1;
         let col = self.col();
         let name = self.name();
-        let (type_params, _) = self.type_param_binder(false);
+        let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(None);
         self.eat(&Tok::Where);
@@ -1901,6 +1901,7 @@ impl<'a> Build<'a> {
         Theorem {
             name,
             type_params,
+            type_bounds,
             params,
             claim,
             tactics,
