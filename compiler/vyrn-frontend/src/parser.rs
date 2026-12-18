@@ -2936,6 +2936,7 @@ impl<'a> Build<'a> {
             "F64x2" => Type::F64X2,
             "Mask64x2" => Type::MASK64X2,
             "Bool" => Type::Bool,
+            "Prop" => Type::PROP,
             "String" => Type::string(),
             "Unit" => Type::Unit,
             "Logger" => Type::Logger,

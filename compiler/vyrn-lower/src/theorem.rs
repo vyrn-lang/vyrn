@@ -1239,6 +1239,8 @@ impl<'a> Elab<'a> {
     /// type's inductive applied to its arguments.
     fn ty(&mut self, t: &Type, scope: &Scope) -> Res<ExprId> {
         let (k, args): (&str, &[ast::Arg]) = match t {
+            // A claim's type: the logic's sort of propositions.
+            _ if *t == Type::PROP => return Ok(self.env.store.sort(self.env.store.zero())),
             Type::Bool => {
                 let b = self.env.store.name("Bool");
                 return Ok(self.env.store.cnst(b, &[]));
@@ -1836,8 +1838,15 @@ impl<'a> Elab<'a> {
             Expr::Match {
                 scrutinee, arms, ..
             } => self.matched(f, scrutinee, arms, ret, scope, false),
+            // A `Prop` function's value is a claim, a `Bool` one included.
+            _ if self.is_prop(ret) => self.prop(e, scope),
             _ => self.expr(e, Some(ret), scope),
         }
+    }
+
+    /// Whether `ty` is `Prop`, the sort of claims.
+    fn is_prop(&self, ty: ExprId) -> bool {
+        matches!(self.env.store.node(ty), vyrn_logic::Expr::Sort(l) if l == self.env.store.zero())
     }
 
     /// `match x { arms }` of type `ret`, `x` a local: the recursor of its

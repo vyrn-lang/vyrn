@@ -1979,6 +1979,10 @@ pub enum Intrinsic {
     /// characterized by lane count and width, and Vyrn has no const generics for
     /// a `Mask<N>`.
     Mask64x2,
+    /// `Prop`: the type of a claim, the logic's sort of propositions. A
+    /// function returning one is a logic function, whose body is a claim;
+    /// no run-time value has it, as no run-time value has a std/logic type.
+    Prop,
 }
 
 /// An argument of a [`Type::App`]: a type, an integer constant such as the
@@ -2330,6 +2334,7 @@ impl Intrinsic {
             Intrinsic::F64x2 => "F64x2",
             Intrinsic::Mask32x4 => "Mask32x4",
             Intrinsic::Mask64x2 => "Mask64x2",
+            Intrinsic::Prop => "Prop",
         }
     }
 
@@ -2359,7 +2364,8 @@ impl Intrinsic {
             | Intrinsic::SmallArray
             | Intrinsic::Map
             | Intrinsic::Stream
-            | Intrinsic::Task => return None,
+            | Intrinsic::Task
+            | Intrinsic::Prop => return None,
         })
     }
 }
@@ -2378,6 +2384,7 @@ impl Type {
     pub const F64X2: Type = Type::App(Head::Intrinsic(Intrinsic::F64x2), Vec::new());
     pub const MASK32X4: Type = Type::App(Head::Intrinsic(Intrinsic::Mask32x4), Vec::new());
     pub const MASK64X2: Type = Type::App(Head::Intrinsic(Intrinsic::Mask64x2), Vec::new());
+    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Vec::new());
 }
 
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
@@ -3658,9 +3665,14 @@ impl Program {
     /// The name of the std/logic type `ty` holds, if any: a value of it exists
     /// only in proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
-        self.logic.as_ref()?;
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
+            if found.is_none() && *t == Type::PROP {
+                found = Some(Intrinsic::Prop.name().to_string());
+            }
+            if self.logic.is_none() {
+                return;
+            }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
                 let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
                 if self.type_decls.iter().any(logic) {
@@ -3674,11 +3686,10 @@ impl Program {
     /// Whether `f` is a logic function: std/logic's, or one whose signature
     /// holds a type of it. Only the logic reads its body.
     pub fn is_logic(&self, f: &Function) -> bool {
-        self.logic.is_some()
-            && (self.logic_only(&f.module)
-                || std::iter::once(&f.ret)
-                    .chain(f.params.iter().map(|p| &p.ty))
-                    .any(|t| self.logic_type(t).is_some()))
+        (self.logic.is_some() && self.logic_only(&f.module))
+            || std::iter::once(&f.ret)
+                .chain(f.params.iter().map(|p| &p.ty))
+                .any(|t| self.logic_type(t).is_some())
     }
 
     /// The `intrinsic fn` declarations a call resolves to: the ones the link

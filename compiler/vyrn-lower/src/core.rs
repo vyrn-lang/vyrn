@@ -10081,9 +10081,7 @@ fn typed(
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
-    if program.logic.is_some() {
-        found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
-    }
+    found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
     // their groups.

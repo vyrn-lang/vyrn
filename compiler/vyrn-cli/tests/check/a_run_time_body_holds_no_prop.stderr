@@ -1,0 +1,3 @@
+a_run_time_body_holds_no_prop.vyrn:8:9: a `Prop` exists only in proofs, and a run-time body cannot hold one
+a_run_time_body_holds_no_prop.vyrn:13:0: a `Prop` exists only in proofs, and a run-time body cannot hold one
+a_run_time_body_holds_no_prop.vyrn:13:8: `if` condition must be Bool, found Prop

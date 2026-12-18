@@ -2763,6 +2763,80 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Types a claim, where a `Prop` is expected: a quantifier, an
+    /// implication, a connective of claims, or an equality of any two values
+    /// of one type, which is the logic's and needs no `Eq` impl. `None` for
+    /// any other form, which is typed as a value, a `Bool` one a claim.
+    fn claim(
+        &self,
+        expr: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let prop = Some(&Type::PROP);
+        match expr {
+            Expr::Forall {
+                var,
+                ty,
+                body,
+                line,
+                ..
+            } => {
+                self.ensure_type_exists(ty, *line)?;
+                let mut inner = Scope {
+                    frames: scope.frames.clone(),
+                    globals: scope.globals,
+                };
+                inner.push(HashMap::new());
+                self.bind(&mut inner, var, ty.clone(), false, (*line, 0));
+                self.expr(body, &inner, prop, fn_ret)?;
+            }
+            Expr::Bounded {
+                var,
+                lo,
+                hi,
+                body,
+                line,
+                ..
+            } => {
+                self.expr(lo, scope, Some(&Type::Int), fn_ret)?;
+                self.expr(hi, scope, Some(&Type::Int), fn_ret)?;
+                let mut inner = Scope {
+                    frames: scope.frames.clone(),
+                    globals: scope.globals,
+                };
+                inner.push(HashMap::new());
+                self.bind(&mut inner, var, Type::Int, false, (*line, 0));
+                self.expr(body, &inner, prop, fn_ret)?;
+            }
+            Expr::Binary {
+                op, lhs, rhs, line, ..
+            } => match op {
+                BinOp::Implies | BinOp::And | BinOp::Or => {
+                    self.expr(lhs, scope, prop, fn_ret)?;
+                    self.expr(rhs, scope, prop, fn_ret)?;
+                }
+                BinOp::Eq | BinOp::NotEq => {
+                    let lt = self.expr(lhs, scope, None, fn_ret)?;
+                    let rt = self.expr(rhs, scope, Some(&lt), fn_ret)?;
+                    if !self.assignable(&rt, &lt) && !self.assignable(&lt, &rt) {
+                        return Err(cerr!(*line, EqualityOperands, l = lt, r = rt));
+                    }
+                }
+                _ => return Ok(None),
+            },
+            Expr::Unary {
+                op: UnOp::Not,
+                expr: operand,
+                ..
+            } => {
+                self.expr(operand, scope, prop, fn_ret)?;
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(Type::PROP))
+    }
+
     fn assignable(&self, from: &Type, to: &Type) -> bool {
         crate::types::assignable(from, to, self)
     }
@@ -5059,6 +5133,11 @@ impl<'a> Checker<'a> {
                     }
                     _ => {}
                 }
+            }
+        }
+        if expected == Some(&Type::PROP) {
+            if let Some(t) = self.claim(expr, scope, fn_ret)? {
+                return Ok(t);
             }
         }
         match expr {

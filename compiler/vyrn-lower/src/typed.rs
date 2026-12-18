@@ -495,8 +495,9 @@ pub fn loops(body: &Body, seen: &mut std::collections::HashSet<NodeId>) -> Vec<S
 /// of std/logic exists only in proofs. `logic` names the logic-only type a
 /// type holds.
 pub fn logic_values(body: &Body, logic: &dyn Fn(&Type) -> Option<String>) -> Vec<Said> {
-    let mut out: Vec<Said> = Vec::new();
-    for f in body.frames() {
+    // Each frame is read in place, as every body of every program is
+    // read here: a list of the frames would allocate for each.
+    fn frame(f: &Body, logic: &dyn Fn(&Type) -> Option<String>, out: &mut Vec<Said>) {
         for n in &f.names {
             let Some(ty) = logic(&n.ty) else { continue };
             let (line, col) =
@@ -505,7 +506,12 @@ pub fn logic_values(body: &Body, logic: &dyn Fn(&Type) -> Option<String>) -> Vec
                 out.push(Said::at(line, col, rule!(LogicValue, ty).render()));
             }
         }
+        for l in &f.lambdas {
+            frame(l, logic, out);
+        }
     }
+    let mut out: Vec<Said> = Vec::new();
+    frame(body, logic, &mut out);
     out
 }
 

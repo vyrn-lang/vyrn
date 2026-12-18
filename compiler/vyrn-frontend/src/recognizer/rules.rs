@@ -2448,7 +2448,7 @@ impl Recognizer<'_> {
 
     fn _primitive(&mut self) -> R {
         let me = self;
-        let hit = me.word_if(matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Int64" | "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float64" | "Float32" | "F32x4" | "I32x4" | "Mask32x4" | "F64x2" | "Mask64x2" | "Bool" | "String" | "Unit" | "Logger")));
+        let hit = me.word_if(matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Int64" | "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float64" | "Float32" | "F32x4" | "I32x4" | "Mask32x4" | "F64x2" | "Mask64x2" | "Prop" | "Bool" | "String" | "Unit" | "Logger")));
         Ok(hit)
     }
 
