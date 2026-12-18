@@ -34,6 +34,7 @@ fn main() -> Int64
 summary: allocating rows 17 (7 in loops), growing rows 6 (5 in loops), copies 0 (0 in loops), checks kept 1 (1 in loops), checks proved 20 (15 in loops)
   namedFragments: trap-free: yes; kernel: no, its effect set is alloc
   code: trap-free: yes; kernel: yes, emulated Int64
+    ensures result >= 0 (inferred); each return shows it
   modulusOf: trap-free: yes; kernel: yes, emulated Int64
   thirdSequence: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc, read-input
   countKmers: trap-free: no, it calls `panic` at line 48; kernel: no, its effect set is alloc, module-state, trap

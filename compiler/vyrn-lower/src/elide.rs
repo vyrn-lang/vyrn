@@ -493,6 +493,74 @@ fn record_node(ty: &Type) -> std::borrow::Cow<'_, str> {
 }
 
 impl Summaries {
+    /// The facts each body's callers prove before every call of it
+    /// ([`Summary::pre`]) that name only its parameters' values and
+    /// lengths, by the body, where it has any.
+    pub fn entries(&self) -> HashMap<FnId, Vec<Lin>> {
+        let own = |f: &&Lin| {
+            (f.terms.iter())
+                .all(|(t, _)| matches!(t, Term::Val(n) | Term::Len(n) if n.index() >= 1))
+        };
+        (self.at.iter())
+            .map(|(f, i)| {
+                (
+                    *f,
+                    self.values[*i]
+                        .pre
+                        .iter()
+                        .filter(own)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .filter(|(_, fs)| !fs.is_empty())
+            .collect()
+    }
+
+    /// The facts every return of each body proves ([`Summary::post`]) and
+    /// those every return of a value at least zero proves
+    /// ([`Summary::when`]), each naming only the result's and its
+    /// parameters' values and lengths, by the body, where it has any.
+    pub fn posts(&self) -> HashMap<FnId, (Vec<Lin>, Vec<Lin>)> {
+        let own =
+            |f: &&Lin| (f.terms.iter()).all(|(t, _)| matches!(t, Term::Val(_) | Term::Len(_)));
+        (self.at.iter())
+            .map(|(f, i)| {
+                let v = &self.values[*i];
+                let post = v.post.iter().filter(own).cloned().collect::<Vec<_>>();
+                let when = v.when.iter().filter(own).cloned().collect::<Vec<_>>();
+                (*f, (post, when))
+            })
+            .filter(|(_, (p, w))| !p.is_empty() || !w.is_empty())
+            .collect()
+    }
+
+    /// The record facts the walk keeps of each declaration, but the facts
+    /// over each element of a field, and the [`Summaries::entries`], as
+    /// the model's [`crate::model::Contracts`].
+    pub fn contracts(&self) -> crate::model::Contracts {
+        use crate::model::Part as P;
+        let of = |f: &RecordFact| {
+            (f.iter())
+                .map(|(p, k)| match p {
+                    Part::Val(x) => Some((P::Val(x.clone()), *k)),
+                    Part::Len(x) => Some((P::Len(x.clone()), *k)),
+                    Part::One => Some((P::One, *k)),
+                    Part::Elem(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let by_decl = (self.facts.by_decl.iter())
+            .map(|(d, fs)| (d.clone(), fs.iter().filter_map(of).collect::<Vec<_>>()))
+            .filter(|(_, fs)| !fs.is_empty());
+        crate::model::Contracts {
+            of: by_decl.collect(),
+            pre: self.entries(),
+            post: self.posts(),
+            ..Default::default()
+        }
+    }
+
     /// The summaries a demanded walk reads ([`demanded`]): each callee's
     /// declared result clause, by the row a direct call names, and nothing
     /// inferred. A call to a generic function reads none.
@@ -2857,6 +2925,31 @@ fn entered<'a>(
 }
 
 /// The function or lambda a target names.
+/// `l >= 0` as a comparison with the smaller side first, each term as
+/// `atom` spells it: `i < xs.length`, `n >= 1`.
+pub(crate) fn compare_text(l: &Lin, atom: impl Fn(Term) -> String) -> String {
+    // The constant in `i128`, so negating `i64::MIN` cannot overflow.
+    let sum = |ts: &[&(Term, i64)], c: i128| -> String {
+        let mut out: Vec<String> = (ts.iter())
+            .map(|(t, k)| match k.unsigned_abs() {
+                1 => atom(*t),
+                k => format!("{k} * {}", atom(*t)),
+            })
+            .collect();
+        if c != 0 || out.is_empty() {
+            out.push(c.to_string());
+        }
+        out.join(" + ")
+    };
+    let (pos, neg) = (l.terms.iter()).partition::<Vec<&(Term, i64)>, _>(|(_, k)| *k > 0);
+    match (pos.is_empty(), neg.is_empty(), i128::from(l.c)) {
+        (_, true, c) => format!("{} >= {}", sum(&pos, 0), -c),
+        (true, false, c) => format!("{} <= {c}", sum(&neg, 0)),
+        (false, false, c) if c < 0 => format!("{} < {}", sum(&neg, -c - 1), sum(&pos, 0)),
+        (false, false, c) => format!("{} <= {}", sum(&neg, 0), sum(&pos, c)),
+    }
+}
+
 fn spelling(t: &Target) -> Option<&str> {
     match t {
         Target::Fn(n) | Target::Value(n) | Target::Lambda(n, ..) => Some(n),
@@ -7589,26 +7682,7 @@ impl<'a> Walk<'a> {
                 Term::Ghost(..) => "a bound".into(),
             }
         };
-        // The constant in `i128`, so negating `i64::MIN` cannot overflow.
-        let sum = |ts: &[&(Term, i64)], c: i128| -> String {
-            let mut out: Vec<String> = (ts.iter())
-                .map(|(t, k)| match k.unsigned_abs() {
-                    1 => atom(*t),
-                    k => format!("{k} * {}", atom(*t)),
-                })
-                .collect();
-            if c != 0 || out.is_empty() {
-                out.push(c.to_string());
-            }
-            out.join(" + ")
-        };
-        let (pos, neg) = (l.terms.iter()).partition::<Vec<&(Term, i64)>, _>(|(_, k)| *k > 0);
-        match (pos.is_empty(), neg.is_empty(), i128::from(l.c)) {
-            (_, true, c) => format!("{} >= {}", sum(&pos, 0), -c),
-            (true, false, c) => format!("{} <= {c}", sum(&neg, 0)),
-            (false, false, c) if c < 0 => format!("{} < {}", sum(&neg, -c - 1), sum(&pos, 0)),
-            (false, false, c) => format!("{} <= {}", sum(&neg, 0), sum(&pos, c)),
-        }
+        compare_text(l, atom)
     }
 }
 

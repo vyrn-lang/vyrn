@@ -12,7 +12,7 @@ use lsp_types::{
     InlayHint, InlayHintLabel, InlayHintTooltip, MarkupContent, MarkupKind, Position, Range,
 };
 use vyrn_frontend::core::Span;
-use vyrn_frontend::{Analysis, CostItem, CostLine, FnCost};
+use vyrn_frontend::{Analysis, CostItem, CostLine, FnCost, SymbolKind};
 use vyrn_lower::lastrun::{self, Found, Sites};
 
 use crate::{char_col_to_utf16, line_of_text};
@@ -470,11 +470,33 @@ pub fn resolve(mut hint: InlayHint, line: usize, proofs: &[(usize, String)]) -> 
     hint
 }
 
-/// The lenses of the last profile. A fresh one puts `last run: N blocks` above each function
+/// The lenses of the last profile, then one per inferred contract. A fresh profile puts `last run: N blocks` above each function
 /// with a row that makes blocks; a stale one puts one lens saying so above the first function with a
 /// row. With no profile, no lens: the line hints say what each line costs. Each lens is
 /// `{ line, title }`, `line` 0-based.
 pub fn lenses(analysis: &Analysis, path: Option<&str>, src: &str) -> Vec<serde_json::Value> {
+    let mut out = run_lenses(analysis, path, src);
+    out.extend(contract_lenses(analysis));
+    out
+}
+
+/// One lens per inferred contract a whole-body proof reads, above its function or type, as
+/// `vyrn why --cost` states it: the facts, and what shows them or the body that does not.
+fn contract_lenses(analysis: &Analysis) -> Vec<serde_json::Value> {
+    (analysis.contracts.iter())
+        .filter_map(|c| {
+            let line = c.line.or_else(|| {
+                (analysis.symbols.iter())
+                    .find(|s| s.file.is_none() && s.name == c.name && s.kind == SymbolKind::Type)
+                    .map(|s| s.line)
+            })?;
+            Some(serde_json::json!({ "line": line.saturating_sub(1), "title": c.text }))
+        })
+        .collect()
+}
+
+/// The lenses of the last profile ([`lenses`]).
+fn run_lenses(analysis: &Analysis, path: Option<&str>, src: &str) -> Vec<serde_json::Value> {
     let lens = |f: &FnCost, title: String| serde_json::json!({ "line": f.line.saturating_sub(1), "title": title });
     match last_run(path, src, analysis) {
         Found::Fresh(sites) => (analysis.cost.iter())

@@ -1,0 +1,32 @@
+// A record's invariant, shown where each body hands a record on, lets a
+// whole-body proof read a field's bound in another body.
+import { print } from "std/io"
+
+type Cursor = { text: String, at: Int64 }
+
+fn cursor(text: String) -> Cursor {
+    return Cursor { text: text.copy(), at: 0 }
+}
+
+/// Moves on one byte while one is left.
+fn step(c: modify Cursor) -> Unit {
+    if c.at < c.text.byteLength {
+        c.at = c.at + 1
+    }
+}
+
+/// The byte before the cursor: `at` is at most the length.
+fn behind(c: Cursor) -> Int64 {
+    if c.at == 0 {
+        return -1
+    }
+    return Int64(c.text[c.at - 1])
+}
+
+fn main() -> Int64 {
+    let mut c = cursor("abc")
+    step(c)
+    step(c)
+    print(behind(c).toString())
+    return 0
+}
