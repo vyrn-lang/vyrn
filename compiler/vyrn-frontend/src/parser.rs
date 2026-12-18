@@ -1816,6 +1816,7 @@ impl<'a> Build<'a> {
             methods,
             places,
             proofs,
+            derived: false,
             module: None,
             line,
             col,

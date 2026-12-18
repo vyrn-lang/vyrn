@@ -127,6 +127,9 @@ pub struct Analysis {
     /// names in `vyrnStylesheet*` returns, so hover on a class token shows its
     /// rule or reports it safelisted. Empty when no theme is linked.
     pub class_css: String,
+    /// Each impl of the open document whose members a protocol's derivation
+    /// wrote: its line, and those members spelled as Vyrn source, for hover.
+    pub derived: Vec<(usize, String)>,
     /// Each `import * as ns` binding and the exported symbols it reaches,
     /// so `ns.` completes and `ns.member` hovers and jumps. Filled
     /// only by [`analyze_linked`].
@@ -843,7 +846,19 @@ fn analyze_inner(
         cost.clear();
     }
 
+    let derived = (checked
+        .iter()
+        .flat_map(|p| p.impls.iter().map(move |i| (p, i))))
+    .filter(|(_, i)| i.derived && i.module.is_none())
+    .map(|(p, i)| {
+        let members: Vec<String> = (i.methods.iter())
+            .map(|m| crate::unparse::function(m, &p.spellings))
+            .collect();
+        (i.line, members.join("\n\n"))
+    })
+    .collect();
     Analysis {
+        derived,
         diagnostics: diags,
         memory,
         cost,
@@ -947,6 +962,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         sequence_string_types: Vec::new(),
         class_call: String::new(),
         class_css: String::new(),
+        derived: Vec::new(),
         namespaces: Vec::new(),
         homes: Vec::new(),
         origins: crate::origin::OriginMaps::default(),

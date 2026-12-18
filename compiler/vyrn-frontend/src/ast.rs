@@ -1427,6 +1427,9 @@ pub struct ImplBlock {
     pub places: Vec<Function>,
     /// The proofs of the theorems the protocol states, by name.
     pub proofs: Vec<ImplProof>,
+    /// Whether the protocol's derivation wrote `methods`: the source wrote
+    /// none ([`crate::ctor`]).
+    pub derived: bool,
     /// `None` for the root module.
     pub module: Option<Name>,
     pub line: usize,

@@ -474,7 +474,11 @@ fn derive_members(program: &mut Program) {
         if !imp.methods.is_empty() || !imp.places.is_empty() || imp.is_built_in() {
             continue;
         }
-        let own = program.protocols.iter().rev().find(|p| p.name == imp.protocol);
+        let own = program
+            .protocols
+            .iter()
+            .rev()
+            .find(|p| p.name == imp.protocol);
         let decl = match own {
             Some(p) => p,
             None => match crate::prelude::protocol_named(&[], &imp.protocol) {
@@ -513,14 +517,19 @@ fn derive_members(program: &mut Program) {
     let mut next = at;
     for (i, names) in made {
         let imp = &mut program.impls[i];
-        let decl_assoc = (program.protocols.iter().rev().find(|p| p.name == imp.protocol))
-            .map(|p| p.assoc.clone())
-            .or_else(|| {
-                crate::prelude::protocol_named(&[], &imp.protocol)
-                    .map(|i| crate::prelude::protocol(i).assoc.clone())
-            })
-            .unwrap_or_default();
+        let decl_assoc = (program
+            .protocols
+            .iter()
+            .rev()
+            .find(|p| p.name == imp.protocol))
+        .map(|p| p.assoc.clone())
+        .or_else(|| {
+            crate::prelude::protocol_named(&[], &imp.protocol)
+                .map(|i| crate::prelude::protocol(i).assoc.clone())
+        })
+        .unwrap_or_default();
         imp.assoc = decl_assoc;
+        imp.derived = true;
         for n in names {
             let mut f = program.functions[next].clone();
             f.name = n.into();
@@ -559,10 +568,17 @@ fn derived_member(
         clause: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
-        let name = sig.names.get(j).cloned().unwrap_or_else(|| format!("other{j}"));
+        let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
+            1 => "other".into(),
+            _ => format!("other{j}"),
+        });
         params.push(Param {
             name: name.into(),
-            capability: sig.param_caps.get(j).copied().unwrap_or(crate::ast::Capability::Read),
+            capability: sig
+                .param_caps
+                .get(j)
+                .copied()
+                .unwrap_or(crate::ast::Capability::Read),
             ty: own(t),
             line,
             col: 0,
@@ -644,7 +660,9 @@ fn derived_member(
             (fields.iter())
                 .map(|f| {
                     let a = Expr::field(this(), &f.name, line);
-                    let b = other.as_deref().map(|o| Expr::field(that(o), &f.name, line));
+                    let b = other
+                        .as_deref()
+                        .map(|o| Expr::field(that(o), &f.name, line));
                     (a, b, f.name.clone())
                 })
                 .collect(),
@@ -655,8 +673,9 @@ fn derived_member(
                     .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
                     .collect()
             };
-            let pattern =
-                |v: &crate::ast::EnumVariant, xs| crate::ast::Pattern::Variant(v.name.clone(), xs, Id::NEW);
+            let pattern = |v: &crate::ast::EnumVariant, xs| {
+                crate::ast::Pattern::Variant(v.name.clone(), xs, Id::NEW)
+            };
             let arm = |pattern, body| crate::ast::MatchArm {
                 pattern,
                 body: crate::ast::ArmBody::Block(block(body)),
@@ -711,7 +730,10 @@ fn derived_member(
                             if let Some(c) = apart {
                                 let tags = [Expr::int(t as i64), Expr::var(that_tag, line)];
                                 let give = at(&c.body, &c.binders, &tags);
-                                inner.push(arm(crate::ast::Pattern::Other, vec![Stmt::ret(give, line)]));
+                                inner.push(arm(
+                                    crate::ast::Pattern::Other,
+                                    vec![Stmt::ret(give, line)],
+                                ));
                             }
                             vec![Stmt::expr(matching(that(o), inner, true))]
                         }
