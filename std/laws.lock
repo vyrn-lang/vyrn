@@ -423,6 +423,13 @@ scan	quotedString
 scan	until
 scan	untilStr
 scan	balanced
+seqmodel	lengthOf
+seqmodel	elementAt
+seqmodel	snoc
+seqmodel	takeN
+seqmodel	dropN
+seqmodel	replaceAt
+seqmodel	below
 simd	F32x4.lane
 simd	F32x4.replaceLane
 simd	I32x4.lane

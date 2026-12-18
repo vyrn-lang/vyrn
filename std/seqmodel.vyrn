@@ -1,0 +1,145 @@
+/// The logic's model of an array: a list of its elements, and the
+/// theorems the fact judgment's certificates read about a push, a store,
+/// a prefix and a suffix of one.
+
+import { Nat, List, append } from "std/logic"
+
+/// The number of elements of `xs`.
+export fn lengthOf<V>(xs: List<V>) -> Nat {
+    return match xs {
+        Nil => 0,
+        Cons(h, t) => Succ(lengthOf(t)),
+    }
+}
+
+/// Element `i` of `xs`, or `d` where `i` is past its end.
+export fn elementAt<V>(xs: List<V>, i: Nat, d: V) -> V {
+    return match xs {
+        Nil => d,
+        Cons(h, t) => match i {
+            Zero => h,
+            Succ(j) => elementAt(t, j, d),
+        },
+    }
+}
+
+/// `xs` followed by `v`: a push.
+export fn snoc<V>(xs: List<V>, v: V) -> List<V> {
+    return match xs {
+        Nil => Cons(v, Nil),
+        Cons(h, t) => Cons(h, snoc(t, v)),
+    }
+}
+
+/// The first `n` elements of `xs`, or all of them where it has fewer.
+export fn takeN<V>(xs: List<V>, n: Nat) -> List<V> {
+    return match n {
+        Zero => Nil,
+        Succ(k) => match xs {
+            Nil => Nil,
+            Cons(h, t) => Cons(h, takeN(t, k)),
+        },
+    }
+}
+
+/// `xs` without its first `n` elements.
+export fn dropN<V>(xs: List<V>, n: Nat) -> List<V> {
+    return match n {
+        Zero => xs,
+        Succ(k) => match xs {
+            Nil => Nil,
+            Cons(h, t) => dropN(t, k),
+        },
+    }
+}
+
+/// `xs` with element `i` replaced by `v`; `xs` itself where `i` is past its end.
+export fn replaceAt<V>(xs: List<V>, i: Nat, v: V) -> List<V> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => match i {
+            Zero => Cons(v, t),
+            Succ(j) => Cons(h, replaceAt(t, j, v)),
+        },
+    }
+}
+
+/// A push adds one element.
+theorem lengthSnoc<V>(xs: List<V>, v: V) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs)) {
+    induction xs {
+        Nil => simp(snoc, lengthOf),
+        Cons(h, t), ih => simp(snoc, lengthOf, ih),
+    }
+}
+
+/// A push appends a one-element list.
+theorem snocAppend<V>(xs: List<V>, v: V) where snoc(xs, v) == append(xs, Cons(v, Nil)) {
+    induction xs {
+        Nil => simp(snoc, append),
+        Cons(h, t), ih => simp(snoc, append, ih),
+    }
+}
+
+/// The element at the old lengthOf after a push is the pushed value.
+theorem elementSnoc<V>(xs: List<V>, v: V, d: V) where elementAt(snoc(xs, v), lengthOf(xs), d) == v {
+    induction xs {
+        Nil => simp(snoc, lengthOf, elementAt),
+        Cons(h, t), ih => simp(snoc, lengthOf, elementAt, ih),
+    }
+}
+
+/// Whether `i < n`, decided by recursion on both.
+export fn below(i: Nat, n: Nat) -> Bool {
+    return match n {
+        Zero => false,
+        Succ(m) => match i {
+            Zero => true,
+            Succ(j) => below(j, m),
+        },
+    }
+}
+
+/// A read of the index just stored is the stored value, where it is in range.
+theorem elementReplaceAt<V>(xs: List<V>, v: V, d: V) where forall i: Nat, elementAt(replaceAt(xs, i, v), i, d) == (if below(i, lengthOf(xs)) { v } else { d }) {
+    induction xs {
+        Nil => intro(i) simp(replaceAt, elementAt, lengthOf, below),
+        Cons(h, t), ih => intro(i) cases i {
+            Zero => simp(replaceAt, elementAt, lengthOf, below),
+            Succ(j) => simp(replaceAt, elementAt, lengthOf, below, ih),
+        },
+    }
+}
+
+/// A takeN and the matching dropN make up the whole list.
+theorem takeDrop<V>(xs: List<V>) where forall n: Nat, append(takeN(xs, n), dropN(xs, n)) == xs {
+    induction xs {
+        Nil => intro(n) cases n {
+            Zero => simp(takeN, dropN, append),
+            Succ(k) => simp(takeN, dropN, append),
+        },
+        Cons(h, t), ih => intro(n) cases n {
+            Zero => simp(takeN, dropN, append),
+            Succ(k) => simp(takeN, dropN, append, ih),
+        },
+    }
+}
+
+/// Appending adds the lengths.
+theorem lengthAppend<V>(xs: List<V>, ys: List<V>) where lengthOf(append(xs, ys)) == lengthOf(xs) + lengthOf(ys) {
+    induction xs {
+        Nil => simp(append, lengthOf) omega,
+        Cons(h, t), ih => simp(append, lengthOf, ih) omega,
+    }
+}
+
+/// The element at the old lengthOf after a push is the pushed value.
+/// A push keeps every element below the old lengthOf.
+theorem elementSnocBelow<V>(xs: List<V>, v: V, d: V) where forall i: Nat, below(i, lengthOf(xs)) == true ==> elementAt(snoc(xs, v), i, d) == elementAt(xs, i, d) {
+    induction xs {
+        Nil => intro(i) simp(lengthOf, below),
+        Cons(h, t), ih => intro(i) cases i {
+            Zero => simp(snoc, elementAt),
+            Succ(j) => simp(snoc, elementAt, lengthOf, below) intro(lt) apply ih exact lt,
+        },
+    }
+}
