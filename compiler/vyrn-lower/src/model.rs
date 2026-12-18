@@ -1990,11 +1990,11 @@ pub fn removed(
 pub fn obligations(
     body: &Body,
     slots: &Slots,
-    invariants: &Invariants,
+    contracts: &Contracts,
     types: &Types,
 ) -> Result<Option<Vec<Stmt>>, Unfit> {
     let contract = Contract {
-        invariants,
+        contracts,
         types,
         oblige: true,
     };
@@ -2126,8 +2126,14 @@ fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
                 Stmt::Ite(c, a, b) => {
                     let mut w = BTreeSet::new();
                     a.iter().chain(b).for_each(|s| writes(s, &mut w));
-                    // A branch that leaves the rows decides what runs after.
-                    if w.iter().any(|u| need.contains(u)) || leaves(a) || leaves(b) {
+                    // A branch that leaves the rows decides what runs after,
+                    // and one that shows a goal shows it where it runs.
+                    if w.iter().any(|u| need.contains(u))
+                        || leaves(a)
+                        || leaves(b)
+                        || any_obligation(a)
+                        || any_obligation(b)
+                    {
                         ex_units(c, need);
                     }
                     grow(a, need);
@@ -2224,24 +2230,32 @@ pub enum Part {
 /// `sum(k * part) >= 0` over the fields of one record value.
 pub type Invariant = Vec<(Part, i64)>;
 
-/// The invariants each record declaration of no type parameter keeps, by
-/// its name: every value of it a run meets holds each, but a record a body
-/// writes field by field, between its writes.
+/// What whole-body proofs assume of a program and every body shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Invariants {
+pub struct Contracts {
+    /// The invariants each record declaration of no type parameter keeps,
+    /// by its name: every value of it a run meets holds each, but a record
+    /// a body writes field by field, between its writes.
     pub of: BTreeMap<String, Vec<Invariant>>,
+    /// The facts each body assumes where it starts, over its parameters'
+    /// values and lengths, a parameter `k` named `Name(k + 1)`: every call
+    /// of it shows them of its arguments.
+    pub pre: HashMap<FnId, Vec<crate::facts::Lin>>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
+    /// Each body whose entry facts a caller failed to show, by that caller.
+    pub broken_pre: HashMap<FnId, FnId>,
 }
 
-impl Invariants {
+impl Contracts {
+    /// Whether no record declaration keeps an invariant.
     pub fn is_empty(&self) -> bool {
         self.of.values().all(Vec::is_empty)
     }
 }
 
-/// What a model takes of the record [`Invariants`]: it assumes each where a
+/// What a model takes of the record [`Contracts`]: it assumes each where a
 /// record comes from elsewhere (a parameter, a call's result, an element),
 /// and where `oblige`, it shows each where a record a body holds goes
 /// elsewhere (an argument, a stored, pushed or returned value, a parameter
@@ -2249,7 +2263,7 @@ impl Invariants {
 /// reads.
 #[derive(Clone, Copy)]
 pub struct Contract<'a> {
-    pub invariants: &'a Invariants,
+    pub contracts: &'a Contracts,
     pub types: &'a Types,
     pub oblige: bool,
 }
@@ -2328,6 +2342,28 @@ fn dirty(body: &Body) -> Vec<bool> {
         out[n.index()] = true;
     }
     out
+}
+
+/// The facts of `given` over `body`'s parameters the model states: each
+/// whose every term is a word parameter's value or a list parameter's
+/// length, a term of parameter `k` naming it as `Name(k + 1)`.
+fn entry(body: &Body, slots: &Slots, given: &[crate::facts::Lin]) -> Vec<Poly> {
+    use crate::facts::Term;
+    let poly = |f: &crate::facts::Lin| {
+        let mut out = Poly::constant(i128::from(f.c));
+        for (t, k) in &f.terms {
+            let p = *body.params.get(t.name()?.index().checked_sub(1)?)?;
+            let x = p.index();
+            let at = match t {
+                Term::Val(_) if !slots.whole(x) && !slots.list(x) => x,
+                Term::Len(_) if slots.list(x) => len_at(x)?,
+                _ => return None,
+            };
+            out = out.plus(&Poly::var(at, i128::from(*k)), 1);
+        }
+        Some(out)
+    };
+    given.iter().filter_map(poly).collect()
 }
 
 /// What the model makes of a check a build runs and of an `Int64`
@@ -2449,6 +2485,14 @@ fn model_of(
         }
         if !held.is_empty() {
             ss.insert(0, Stmt::Assume(held, Vec::new()));
+        }
+        // The body's entry facts, which every call shows.
+        let given = (contract.zip(body.id))
+            .and_then(|(c, f)| c.contracts.pre.get(&f))
+            .map(|fs| entry(body, slots, fs))
+            .unwrap_or_default();
+        if !given.is_empty() {
+            ss.insert(0, Stmt::Assume(given, Vec::new()));
         }
         whole.set(m.whole);
         // The arrays of a parameter's records start of one length.
@@ -3510,7 +3554,7 @@ impl Arrays<'_> {
         let Some(c) = self.contract else {
             return Vec::new();
         };
-        if c.invariants.is_empty() || !matches!(self.slots.kind(x), Kind::Record { .. }) {
+        if c.contracts.is_empty() || !matches!(self.slots.kind(x), Kind::Record { .. }) {
             return Vec::new();
         }
         let Some(info) = self.body.names.get(x) else {
@@ -3520,7 +3564,7 @@ impl Arrays<'_> {
         record_decls(&info.ty, c.types, "", &mut decls);
         let mut out = Vec::new();
         for (prefix, d) in decls {
-            for inv in c.invariants.of.get(&d).into_iter().flatten() {
+            for inv in c.contracts.of.get(&d).into_iter().flatten() {
                 let poly = inv.iter().try_fold(Poly::constant(0), |p, (part, k)| {
                     let at = match part {
                         Part::One => return Some(p.shift(i128::from(*k))),
@@ -3603,9 +3647,9 @@ impl Arrays<'_> {
         let mut place = |p: &Place, writes: bool| {
             if writes && Self::held_elsewhere(p) && matches!(p, Place::Field(..)) {
                 broken |= match self.written_decl(p) {
-                    Some(Some(d)) => c.invariants.of.get(&d).is_some_and(|v| !v.is_empty()),
+                    Some(Some(d)) => c.contracts.of.get(&d).is_some_and(|v| !v.is_empty()),
                     Some(None) => false,
-                    None => !c.invariants.is_empty(),
+                    None => !c.contracts.is_empty(),
                 };
             }
         };
@@ -3649,7 +3693,60 @@ impl Arrays<'_> {
         if broken {
             out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
         }
+        out.extend(self.entry_shown(s));
         out
+    }
+
+    /// What a call of a body with entry facts shows of its arguments: each
+    /// fact over the argument values and lengths, or a goal no proof closes
+    /// where an argument is one the model cannot state.
+    fn entry_shown(&self, s: &St) -> Option<Stmt> {
+        use crate::facts::Term;
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            return None;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            args,
+            ..
+        } = rhs
+        else {
+            return None;
+        };
+        let facts = self.contract?.contracts.pre.get(g)?;
+        let arg = |t: &Term| -> Option<Poly> {
+            let k = t.name()?.index().checked_sub(1)?;
+            let a = match &args.get(k)?.0 {
+                Arg::Val(v) => v.clone(),
+                Arg::Place(Place::Name(m)) => Val::Name(*m),
+                Arg::Place(_) => return None,
+            };
+            match (t, a) {
+                (Term::Val(_), Val::Lit(Lit::Int(c))) => Some(Poly::constant(i128::from(c))),
+                (Term::Val(_), Val::Name(m))
+                    if !self.slots.whole(m.index())
+                        && !self.slots.list(m.index())
+                        && self.view(m).is_none() =>
+                {
+                    Some(Poly::var(m.index(), 1))
+                }
+                (Term::Len(_), Val::Lit(Lit::Str(text))) => {
+                    Some(Poly::constant(text.len() as i128))
+                }
+                (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(m).ok()?),
+                _ => None,
+            }
+        };
+        let polys = facts.iter().map(|f| {
+            (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
+                Some(p.plus(&arg(t)?.scale(i128::from(*k)), 1))
+            })
+        });
+        let polys: Option<Vec<Poly>> = polys.collect();
+        Some(Stmt::Check(
+            polys.unwrap_or_else(|| vec![Poly::constant(-1)]),
+            Raises::Where,
+        ))
     }
 
     /// What a return shows: each record parameter it may have changed.

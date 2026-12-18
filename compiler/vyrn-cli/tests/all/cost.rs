@@ -129,6 +129,13 @@ fn a_whole_body_proof_reads_a_record_invariant_every_body_shows() {
     holds("invariants", "compiler/vyrn-cli/tests/cost/invariants.vyrn");
 }
 
+/// A private function's entry fact, which each caller shows at its call,
+/// lets a whole-body proof read an index bound the callers keep.
+#[test]
+fn a_whole_body_proof_reads_an_entry_fact_every_caller_shows() {
+    holds("entries", "compiler/vyrn-cli/tests/cost/entries.vyrn");
+}
+
 /// Each rule a function fails as a kernel, once and in the order checked, and a kernel of each
 /// form: native with 32-bit integers alone and with a counter loop and a `read` array, packed,
 /// emulated, and emulated by a callee's form.

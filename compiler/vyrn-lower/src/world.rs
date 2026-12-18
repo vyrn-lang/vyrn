@@ -2,9 +2,9 @@
 //! the pipeline's judgments and every emitter read it by reference. It holds
 //! no `Rc` and no cell, so it is `Send + Sync`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::model::Invariants;
+use crate::model::Contracts;
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
 
@@ -69,8 +69,8 @@ pub struct World {
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
     summaries: OnceLock<crate::elide::Summaries>,
-    /// The record invariants every body shows ([`World::invariants`]).
-    invariants: OnceLock<Invariants>,
+    /// The contracts every body shows ([`World::contracts`]).
+    contracts: OnceLock<Contracts>,
     /// The declared result clause of each body that has one, which a body of
     /// a `proved` module reads in place of `summaries` ([`World::body_at`]).
     declared: OnceLock<crate::elide::Summaries>,
@@ -568,104 +568,135 @@ impl World {
             .filter(|(st, _)| matches!(st, St::Check(c) if c.verdict == Verdict::Proved))
             .count();
         let types = self.ownership.proto.types();
-        (removed > 0 && crate::vcgen::removed(body, types, self.invariants())).then_some(removed)
+        (removed > 0 && crate::vcgen::removed(body, types, self.contracts())).then_some(removed)
     }
 
-    /// The record invariants of [`crate::elide::Summaries::invariants`]
-    /// that every body shows where a record it holds leaves it, under the
-    /// invariants it assumes where one arrives ([`crate::vcgen::obliged`]):
-    /// the greatest such set, each round dropping every declaration a body
-    /// fails to show, or one a body the model cannot read mentions. Sound
-    /// by induction on a run's steps: a record a step reads was handed on by
-    /// an earlier step that showed it. Empty where a body that runs may be
-    /// missing.
-    pub fn invariants(&self) -> &Invariants {
-        self.invariants.get_or_init(|| {
-            let _p = vyrn_frontend::prof::phase("vcgen: invariants");
-            let mut kept = self.summaries().invariants();
-            let mut broken = BTreeMap::new();
-            let types = self.ownership.proto.types();
-            if kept.is_empty() || self.bodies.values().any(Option::is_none) {
-                return Invariants::default();
+    /// The [`crate::elide::Summaries::contracts`] every body shows: each
+    /// record invariant where a record the body wrote leaves it, and each
+    /// callee's entry facts at its calls, under what the body assumes (the
+    /// invariants where a record arrives, its own entry facts where it
+    /// starts) ([`crate::vcgen::obliged`]). The greatest such set: a body
+    /// that fails drops each contract it fails alone, or every one it
+    /// shows where none fails alone, and one the model cannot read drops
+    /// every one it shows. Sound by induction on a run's steps: a record a
+    /// step reads was handed on by an earlier step that showed it, and a
+    /// body's entry facts were shown by the call that entered it. Empty
+    /// where a body that runs may be missing.
+    pub fn contracts(&self) -> &Contracts {
+        self.contracts.get_or_init(|| {
+            let _p = vyrn_frontend::prof::phase("vcgen: contracts");
+            let mut kept = self.summaries().contracts();
+            if (kept.is_empty() && kept.pre.is_empty()) || self.bodies.values().any(Option::is_none)
+            {
+                return Contracts::default();
             }
+            let types = self.ownership.proto.types();
             let mut ids: Vec<FnId> = (self.bodies.keys())
                 .filter(|f| !self.unreached.contains(f))
                 .copied()
                 .collect();
             ids.sort_by_key(|f| f.index());
-            // Each body's mentioned declarations with invariants, and whether
-            // its last proof stands: a proof stands until a declaration it
-            // mentions drops, since it assumed only those.
+            // What each body assumes and what it shows, by contract.
+            let parts = |id: FnId, kept: &Contracts| -> (Vec<Item>, Vec<Item>) {
+                let Some(Some(s)) = self.bodies.get(&id) else {
+                    return (Vec::new(), Vec::new());
+                };
+                // A lambda's rows count as its function's, which the model
+                // cannot read.
+                let mut frames = vec![&s.body];
+                let mut at = 0;
+                while let Some(b) = frames.get(at) {
+                    let b: &Body = b;
+                    frames.extend(&b.lambdas);
+                    at += 1;
+                }
+                let mut mentioned = BTreeSet::new();
+                for n in frames.iter().flat_map(|b| &b.names) {
+                    mentions(&n.ty, types, &mut mentioned);
+                }
+                let decls = (mentioned.into_iter())
+                    .filter(|d| kept.of.contains_key(d))
+                    .map(Item::Invariant);
+                let mut shows: Vec<Item> = decls.collect();
+                let mut assumes = shows.clone();
+                if kept.pre.contains_key(&id) {
+                    assumes.push(Item::Entry(id));
+                }
+                for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
+                    if let St::Let(
+                        _,
+                        Rhs::Call {
+                            kind: Callee::Fn(g),
+                            ..
+                        },
+                    )
+                    | St::Do {
+                        rhs:
+                            Rhs::Call {
+                                kind: Callee::Fn(g),
+                                ..
+                            },
+                        ..
+                    } = st
+                    {
+                        if kept.pre.contains_key(g) && !shows.contains(&Item::Entry(*g)) {
+                            shows.push(Item::Entry(*g));
+                        }
+                    }
+                }
+                (assumes, shows)
+            };
+            // Whether each body's last proof stands: it does until a
+            // contract it assumed drops.
             let mut stands: HashMap<FnId, bool> = HashMap::new();
             loop {
                 let mut changed = false;
                 for &id in &ids {
-                    let Some(Some(s)) = self.bodies.get(&id) else {
-                        continue;
-                    };
                     if stands.get(&id) == Some(&true) {
                         continue;
                     }
-                    let body = &s.body;
-                    let mut mentioned = BTreeSet::new();
-                    for n in &body.names {
-                        mentions(&n.ty, types, &mut mentioned);
-                    }
-                    mentioned.retain(|d| kept.of.contains_key(d));
-                    if mentioned.is_empty() {
-                        stands.insert(id, true);
+                    stands.insert(id, true);
+                    let (_, shows) = parts(id, &kept);
+                    if shows.is_empty() {
                         continue;
                     }
-                    let fails = |only: &Invariants| {
-                        !crate::vcgen::obliged(body, types, only).unwrap_or(false)
+                    let Some(Some(s)) = self.bodies.get(&id) else {
+                        continue;
+                    };
+                    let fails = |only: &Contracts| {
+                        !crate::vcgen::obliged(&s.body, types, only).unwrap_or(false)
                     };
                     if !fails(&kept) {
-                        stands.insert(id, true);
                         continue;
                     }
-                    // A body that fails drops each declaration it fails
-                    // alone, or every one it mentions where none fails alone.
-                    let mut alone: Vec<String> = match mentioned.len() {
+                    let mut alone: Vec<Item> = match shows.len() {
                         1 => Vec::new(),
-                        _ => (mentioned.iter())
-                            .filter(|d| {
-                                let mut only = kept.clone();
-                                only.of.retain(|e, _| e == *d);
-                                fails(&only)
-                            })
+                        _ => (shows.iter())
+                            .filter(|item| fails(&item.only(&kept)))
                             .cloned()
                             .collect(),
                     };
                     if alone.is_empty() {
-                        alone = mentioned.iter().cloned().collect();
+                        alone = shows;
                     }
                     // A drop takes effect at once: every later proof
-                    // assumes less, and each proof it may have served is
-                    // read again.
-                    kept.of.retain(|d, _| !alone.contains(d));
-                    for (other, ok) in stands.iter_mut() {
-                        let Some(Some(o)) = self.bodies.get(other) else {
-                            continue;
-                        };
-                        let mut m = BTreeSet::new();
-                        for n in &o.body.names {
-                            mentions(&n.ty, types, &mut m);
-                        }
-                        if alone.iter().any(|d| m.contains(d)) {
-                            *ok = false;
+                    // assumes less, and each proof that assumed it is read
+                    // again.
+                    for item in &alone {
+                        item.drop(&mut kept, id);
+                    }
+                    for &other in &ids {
+                        let (assumes, _) = parts(other, &kept_with(&kept, &alone));
+                        if assumes.iter().any(|a| alone.contains(a)) {
+                            stands.insert(other, false);
                         }
                     }
-                    for d in alone {
-                        broken.entry(d).or_insert(id);
-                    }
-                    stands.insert(id, true);
                     changed = true;
                 }
-                if !changed || kept.is_empty() {
+                if !changed {
                     break;
                 }
             }
-            kept.broken = broken;
             kept
         })
     }
@@ -1063,4 +1094,54 @@ fn mentions(
             }
         }
     });
+}
+
+/// A contract of [`World::contracts`].
+#[derive(Clone, PartialEq, Eq)]
+enum Item {
+    Invariant(String),
+    Entry(FnId),
+}
+
+impl Item {
+    /// `kept` with this contract alone.
+    fn only(&self, kept: &Contracts) -> Contracts {
+        let mut only = kept.clone();
+        only.of
+            .retain(|d, _| matches!(self, Item::Invariant(e) if e == d));
+        only.pre
+            .retain(|f, _| matches!(self, Item::Entry(g) if g == f));
+        only
+    }
+
+    /// Drops this contract from `kept`, which body `by` failed to show.
+    fn drop(&self, kept: &mut Contracts, by: FnId) {
+        match self {
+            Item::Invariant(d) => {
+                kept.of.remove(d);
+                kept.broken.entry(d.clone()).or_insert(by);
+            }
+            Item::Entry(f) => {
+                kept.pre.remove(f);
+                kept.broken_pre.entry(*f).or_insert(by);
+            }
+        }
+    }
+}
+
+/// `kept` with the dropped contracts `gone` back: what a body assumed
+/// before they dropped.
+fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
+    let mut out = kept.clone();
+    for item in gone {
+        match item {
+            Item::Invariant(d) => {
+                out.of.insert(d.clone(), Vec::new());
+            }
+            Item::Entry(f) => {
+                out.pre.insert(*f, Vec::new());
+            }
+        }
+    }
+    out
 }

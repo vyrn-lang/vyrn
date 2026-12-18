@@ -14,7 +14,7 @@
 //! `0 <= p`, as `Vyrn.F.goals` lists them. Its [`Ob`] is the obligation it
 //! comes from, whose [`Ob::name`] a `proof` block's `case` spells.
 //!
-//! # Invariants
+//! # Contracts
 //!
 //! A loop's model carries the invariant its clause states, and the tactic
 //! adds candidates to it: each premise of the body's precondition and each
@@ -2330,7 +2330,7 @@ pub fn closes(body: &Body, types: &Types) -> bool {
 
 /// Whether the logic kernel accepts a proof of the rows a pass removed
 /// from `body`, each check a build runs assumed ([`model::removed`]).
-pub fn removed(body: &Body, types: &Types, invariants: &model::Invariants) -> bool {
+pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool {
     let Ok(slots) = Slots::of(body, types) else {
         return false;
     };
@@ -2341,7 +2341,7 @@ pub fn removed(body: &Body, types: &Types, invariants: &model::Invariants) -> bo
     // with each wrapping, as the wasm does.
     [false, true].into_iter().any(|wraps| {
         let contract = model::Contract {
-            invariants,
+            contracts,
             types,
             oblige: false,
         };
@@ -2357,9 +2357,9 @@ pub fn removed(body: &Body, types: &Types, invariants: &model::Invariants) -> bo
 /// must ([`model::obligations`]), each assumed where a record arrives:
 /// `Some(true)` where it proves them or there are none, `None` where the
 /// model cannot read the body.
-pub fn obliged(body: &Body, types: &Types, invariants: &model::Invariants) -> Option<bool> {
+pub fn obliged(body: &Body, types: &Types, contracts: &model::Contracts) -> Option<bool> {
     let slots = Slots::of(body, types).ok()?;
-    let ss = model::obligations(body, &slots, invariants, types).ok()?;
+    let ss = model::obligations(body, &slots, contracts, types).ok()?;
     let Some(ss) = ss else {
         return Some(true);
     };

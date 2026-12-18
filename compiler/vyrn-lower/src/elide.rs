@@ -493,9 +493,34 @@ fn record_node(ty: &Type) -> std::borrow::Cow<'_, str> {
 }
 
 impl Summaries {
+    /// The facts each body's callers prove before every call of it
+    /// ([`Summary::pre`]) that name only its parameters' values and
+    /// lengths, by the body, where it has any.
+    pub fn entries(&self) -> HashMap<FnId, Vec<Lin>> {
+        let own = |f: &&Lin| {
+            (f.terms.iter())
+                .all(|(t, _)| matches!(t, Term::Val(n) | Term::Len(n) if n.index() >= 1))
+        };
+        (self.at.iter())
+            .map(|(f, i)| {
+                (
+                    *f,
+                    self.values[*i]
+                        .pre
+                        .iter()
+                        .filter(own)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .filter(|(_, fs)| !fs.is_empty())
+            .collect()
+    }
+
     /// The record facts the walk keeps of each declaration, but the facts
-    /// over each element of a field, as the model's [`crate::model::Invariants`].
-    pub fn invariants(&self) -> crate::model::Invariants {
+    /// over each element of a field, and the [`Summaries::entries`], as
+    /// the model's [`crate::model::Contracts`].
+    pub fn contracts(&self) -> crate::model::Contracts {
         use crate::model::Part as P;
         let of = |f: &RecordFact| {
             (f.iter())
@@ -510,9 +535,10 @@ impl Summaries {
         let by_decl = (self.facts.by_decl.iter())
             .map(|(d, fs)| (d.clone(), fs.iter().filter_map(of).collect::<Vec<_>>()))
             .filter(|(_, fs)| !fs.is_empty());
-        crate::model::Invariants {
+        crate::model::Contracts {
             of: by_decl.collect(),
-            broken: BTreeMap::new(),
+            pre: self.entries(),
+            ..Default::default()
         }
     }
 
