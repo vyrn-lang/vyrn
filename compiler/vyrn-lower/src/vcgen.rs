@@ -2976,9 +2976,15 @@ fn candidates(
     let forget = |before: &mut Vec<(usize, Poly)>, written: &[usize]| {
         before.retain(|(y, p)| !written.iter().any(|w| w == y || p.reads(*w)));
     };
+    // Each test's comparison where it holds and where it fails.
+    let mut tests: Vec<(usize, [Poly; 2])> = Vec::new();
     for s in ss {
         match s {
             Stmt::Set(x, e) => {
+                tests.retain(|(t, f)| t != x && !f.iter().any(|p| p.reads(*x)));
+                if let Some(f) = comparison(e) {
+                    tests.push((*x, f));
+                }
                 forget(before, &[*x]);
                 known.retain(|l| !l.reads(*x));
                 let p = match e {
@@ -3061,12 +3067,63 @@ fn candidates(
                 );
                 let mut written = changes(a);
                 written.extend(changes(b));
+                // Past a test one side of which never falls through, the
+                // other side's comparison holds, spelled over what the
+                // locals it reads were given.
+                let past = match (s, whole) {
+                    (Stmt::Ite(Ex::Var(u), a, b), true) => (tests.iter())
+                        .find(|(t, _)| t == u)
+                        .and_then(|(_, [yes, no])| match (diverges(a), diverges(b)) {
+                            (true, false) => Some(no.clone()),
+                            (false, true) => Some(yes.clone()),
+                            _ => None,
+                        }),
+                    _ => None,
+                };
+                if let Some(mut p) = past {
+                    for (x, v) in before.iter().rev() {
+                        if p.reads(*x) {
+                            p = match p.subst(*x, v) {
+                                Some(q) => q,
+                                None => break,
+                            };
+                        }
+                    }
+                    if !written.iter().any(|w| p.reads(*w)) && !known.contains(&p) {
+                        known.push(p);
+                    }
+                }
                 forget(before, &written);
                 known.retain(|l| !written.iter().any(|w| l.reads(*w)));
             }
             Stmt::Block(b) => candidates(b, pre, whole, before, known, cands),
             _ => {}
         }
+    }
+}
+
+/// The facts comparison `e` gives where it holds and where it fails.
+fn comparison(e: &Ex) -> Option<[Poly; 2]> {
+    let Ex::Op(op, a) = e else {
+        return None;
+    };
+    let (la, lb) = (ex_poly(a.first()?)?, ex_poly(a.get(1)?)?);
+    let lt = |x: &Poly, y: &Poly| y.plus(x, -1).shift(-1);
+    let le = |x: &Poly, y: &Poly| y.plus(x, -1);
+    match *op {
+        "Vyrn.Ex.lt" => Some([lt(&la, &lb), le(&lb, &la)]),
+        "Vyrn.Ex.le" => Some([le(&la, &lb), lt(&lb, &la)]),
+        _ => None,
+    }
+}
+
+/// Whether `ss` never falls through: it ends in a return, a jump or a trap.
+fn diverges(ss: &[Stmt]) -> bool {
+    match ss.last() {
+        Some(Stmt::Ret(_) | Stmt::Brk | Stmt::Cont | Stmt::Trap) => true,
+        Some(Stmt::Block(b)) => diverges(b),
+        Some(Stmt::Ite(_, a, b)) => diverges(a) && diverges(b),
+        _ => false,
     }
 }
 
