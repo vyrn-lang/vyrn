@@ -805,8 +805,9 @@ impl World {
     /// fact the solve proves of the rest. A module-state
     /// initializer, a `where` predicate, a projection and a generic
     /// function's instances count under a row with no body here. No body may
-    /// when the judgment memo served a body, whose rows are unknown, or when
-    /// two frames share a row, whose caller cannot be told.
+    /// when two frames share a row, whose caller cannot be told, nor, where
+    /// the judgment memo served bodies, whose rows are unknown, one outside
+    /// the root file, whose bodies alone are built.
     pub fn summaries(&self) -> &crate::elide::Summaries {
         self.summaries.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("elide: summaries");
@@ -824,9 +825,18 @@ impl World {
             let shared = (self.bodies.iter())
                 .any(|(f, s)| s.is_none() && self.fns.rows[f.index()].generic.is_none());
             let known = self.facts.is_some() && !shared;
+            // An analysis that armed the judgment memo builds the root file's
+            // bodies alone, and only they may call a private function of it.
+            let rooted = |f: &FnId| {
+                self.facts.is_none()
+                    && !shared
+                    && matches!(self.bodies.get(f), Some(Some(s)) if s.body.file.is_none())
+            };
             let closed: HashSet<FnId> = (self.private.iter())
                 .filter(|f| {
-                    known && walked(f) && self.callers(**f).iter().filter(|c| runs(c)).all(walked)
+                    (known || rooted(f))
+                        && walked(f)
+                        && self.callers(**f).iter().filter(|c| runs(c)).all(walked)
                 })
                 .copied()
                 .collect();
