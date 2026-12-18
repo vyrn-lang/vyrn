@@ -7,7 +7,7 @@
 import { List } from "std/logic"
 
 /// An entry of a map: its key and its value.
-type Entry<K, V> = { key: K, value: V }
+export type Entry<K, V> = { key: K, value: V }
 
 /// `m[k]`: the value of `k`'s entry, or `None`.
 fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V> {
