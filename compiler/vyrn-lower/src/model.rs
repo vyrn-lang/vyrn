@@ -2128,7 +2128,9 @@ fn leaves(ss: &[Stmt]) -> bool {
 /// each unit a write into a needed unit reads, and the condition of a
 /// branch that writes one. A write into any other unit goes, and a branch
 /// on any other condition branches on any value: both hold of every run
-/// of `ss`, so a goal shown of the cut rows holds of `ss`.
+/// of `ss`, so a goal shown of the cut rows holds of `ss`. The test slot an
+/// oracle's value passes through stays a unit like any other, so two
+/// oracles never read one value.
 fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
     use std::collections::BTreeSet;
     fn grow(ss: &[Stmt], need: &mut BTreeSet<usize>) {
@@ -2223,7 +2225,6 @@ fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
             break;
         }
     }
-    need.remove(&test);
     cut(ss, &need, test)
 }
 
