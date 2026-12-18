@@ -363,11 +363,11 @@ impl<'a> Elab<'a> {
             |_| program.spellings.root.clone(),
             |k| k.display().to_string(),
         );
-        let root = match std.as_deref().filter(|r| key.starts_with(r)) {
-            Some(r) => (vyrn_frontend::loader::import_specifier("", &key, Some(r)))
-                .replace('/', ".")
-                .into(),
-            None => "root".into(),
+        // Under the std root, the specifier is the module's std one.
+        let spec = vyrn_frontend::loader::import_specifier("", &key, std.as_deref());
+        let root = match spec != vyrn_frontend::loader::import_specifier("", &key, None) {
+            true => spec.replace('/', ".").into(),
+            false => "root".into(),
         };
         Elab {
             program,

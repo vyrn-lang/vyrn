@@ -736,7 +736,17 @@ cargo build --manifest-path compiler/vyrn-lsp/Cargo.toml
 cargo test --manifest-path compiler/vyrn-lsp/Cargo.toml
 ```
 
-`VYRN_LSP_LOG` names a file for the server's log.
+`VYRN_LSP_LOG` names a file for the server's log. In VS Code,
+`"vyrn-lsp.trace.server": "verbose"` traces the protocol; `vyrn-lsp` is the
+client's id. The extension needs `vscode-languageclient` 11: version 9 sent
+relative watch patterns raw, and VS Code dropped them.
+
+Measure the server on its own path. `vyrn check` is no proxy for a
+keystroke, whose cost the judgment memo of pure functions decides; hashing
+the whole text on each keystroke cost more than the parse it guarded. Paths
+reach the server differently from the CLI and differ per platform, so a test
+that passes through the CLI or on Windows says nothing of the server on
+Linux: the server's tests pin a Unix absolute path.
 
 ### The VS Code extension
 
@@ -806,6 +816,12 @@ a dependency.
 - `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/rpc` and page data.
 
 `web/build.ps1` builds the demo modules.
+
+A unit test of generator output never runs this JavaScript. Show a behaviour
+the browser observes in a browser before it merges; in a runtime that swaps
+HTML, a script parsed by `DOMParser` is inert (`vyrn-nav.js`). Read the
+renderer's contract before porting a lint rule: `std/html` escapes text except
+`TrustedMarkup`, so a rule about entities in text finds nothing.
 
 ## The playground
 
