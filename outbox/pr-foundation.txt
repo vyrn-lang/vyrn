@@ -1,0 +1,36 @@
+kind: pr
+head: std-logic-foundation
+base: main
+title: std/logic as Vyrn's own foundation: Nat, Int, List, Map's model, lawful protocols and derivation
+
+std/logic declares Nat, Int, List and Map's model in Vyrn source, protocols require protocols and theorems, and derived impls get their laws, with the Lean copies deleted.
+
+## What changed
+
+- Kernel names: std/logic's Nat, Int and List come from Vyrn source; Lean's constants link to them, and Logic.lean's copies of Nat, its bridges and Map's model are deleted (Logic.lean 4,959 lines, from 5,119).
+- `compiler/vyrn-logic/tests/ratchet.rs`: CI fails if Logic.lean or the Init export grows.
+- Theorems read the program's records, enums, function parameters, lambdas and forall, and cite an imported module's theorem; `cases` reads the fields a constructor's arm binds; `simp` decides an if and unfolds an operator by its member.
+- Protocols require other protocols in source (`protocol Ord: Eq`, `protocol Num: Ord`); a bound grants what it requires, for any protocol. The hardcoded CHAIN in prelude.rs is deleted.
+- Protocols state theorems, each impl proves them, and a protocol's theorem may carry the proof every impl is given. New std/lawful.vyrn: LawfulEq and LawfulHash; the run-time integers and String are lawful, Float64 is not.
+- One derivation mechanism: a protocol declares how its members derive over fields; derived Eq and Hashable get their laws from one field-wise lemma; user protocols derive the same way (examples/derived.vyrn).
+- The refusal on calling a built-in type's member by name is deleted, for every member (r171 goes).
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines (excluding pins and generated docs) | | +5,679 / -714 |
+| Logic.lean lines | 5,119 | 4,959 |
+| refusals lost / gained | | r171 lost; r373 to r377 gained |
+| corpus roots moved | | 4, each named in a Corpus-Moves trailer |
+| allocations, worst stated budget | | 1.5% (9defe3b); 4.9% at a91462e, later commits bring it down |
+
+The 4 moved roots, read line by line in corpus-diff: `a_prelude_protocol_impl_provides_every_method` (the Hashable impl now derives, so the test checks Show), `an_insertion_sort_with_its_comparison_swapped_is_not_sorted` (module-path names, `root.sorted`), `literal_a_sized_sibling` (column after the test's edit), `r230_cases_reads_only_the_theorems_parameters` (cases now reads arm fields; the test uses a name that is neither).
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`
+- [x] corpus diff against main, explained above (dispatch run 50229809771 green)
