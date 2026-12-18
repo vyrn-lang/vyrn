@@ -15,12 +15,7 @@ const LOGIC_LEAN_LINES: usize = 4616;
 /// each one not declared by `Logic.lean`.
 const INIT_CONSTANTS: usize = 2603;
 
-const EXPORTS: [&str; 4] = [
-    "logic.ndjson",
-    "cert.ndjson",
-    "prove.ndjson",
-    "toy.ndjson",
-];
+const EXPORTS: [&str; 4] = ["logic.ndjson", "cert.ndjson", "prove.ndjson", "toy.ndjson"];
 
 fn logic_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("logic")

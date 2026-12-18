@@ -149,7 +149,9 @@ fn kind(k: &Kind) -> &'static str {
 /// rewrites the image; otherwise a stale image fails.
 #[test]
 fn each_image_is_the_checked_export() {
-    let images = IMAGES.into_iter().map(|(file, image, keep)| (Some(file), image, keep));
+    let images = IMAGES
+        .into_iter()
+        .map(|(file, image, keep)| (Some(file), image, keep));
     let seq = (None, "seq.image", Keep::Prefix("std.seqmodel."));
     for (file, image_file, keep) in images.chain([seq]) {
         let mut env = match file {

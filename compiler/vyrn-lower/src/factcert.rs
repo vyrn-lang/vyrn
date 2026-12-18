@@ -559,8 +559,7 @@ impl<'e, 's> Ob<'e, 's> {
     /// The std/seqmodel constant `name`, each type parameter's universe at
     /// level 0, applied to `args`.
     fn seq(&mut self, name: &'static str, args: &[ExprId]) -> ExprId {
-        let n = *(self.cache.names.entry(name))
-            .or_insert_with(|| self.env.store().name(name));
+        let n = *(self.cache.names.entry(name)).or_insert_with(|| self.env.store().name(name));
         let levels = self.env.env().get(n).map_or(0, |c| c.params.len());
         let f = self.k(name, levels);
         self.app(f, args)
@@ -935,7 +934,10 @@ impl<'e, 's> Ob<'e, 's> {
             }
             P::Truncates { a, b, t } => {
                 let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
-                let e = self.seq("std.seqmodel.truncatedPopped", &[self.v, self.d, x, y, o, h]);
+                let e = self.seq(
+                    "std.seqmodel.truncatedPopped",
+                    &[self.v, self.d, x, y, o, h],
+                );
                 self.hyps.push((P::Pop { a, b, t }, e));
             }
             _ => {}
@@ -1730,9 +1732,10 @@ impl<'e, 's> Ob<'e, 's> {
             i += 1;
             if e == rhi && (strict || !r.strict) {
                 let pf = match (pf, strict, r.strict) {
-                    (Some(p), true, false) => {
-                        self.seq("std.seqmodel.notAfterOfPrecedes", &[self.v, rel, rlo, rhi, w, p])
-                    }
+                    (Some(p), true, false) => self.seq(
+                        "std.seqmodel.notAfterOfPrecedes",
+                        &[self.v, rel, rlo, rhi, w, p],
+                    ),
                     (Some(p), _, _) => p,
                     (None, _, _) => continue,
                 };
