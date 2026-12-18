@@ -125,8 +125,64 @@ struct Clauses {
     requires: Vec<Requirement>,
     guarantees: Vec<Guarantee>,
     opaque: Vec<(Option<usize>, Stated)>,
+    /// `opaque` as its own body shows it: a result atom that calls a
+    /// predicate of the same module, whose body returns one clause, is that
+    /// clause ([`unfolded`]). A caller in another module reads `opaque`.
+    own: Vec<(Option<usize>, Stated)>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
+}
+
+/// `opaque`, the atoms `f`'s clauses state, with each result atom that calls
+/// a function of `f`'s module, whose body is `return e`, replaced by the
+/// atoms `e` states of its arguments. Inside a module a predicate's body is
+/// visible, so a member shows `holds(self, k)` by what `holds` reads.
+fn unfolded(
+    f: &Function,
+    opaque: &[(Option<usize>, Stated)],
+    program: &Program,
+    decls: &dyn Decls,
+    orders: &vyrn_frontend::order::Names,
+) -> Vec<(Option<usize>, Stated)> {
+    let body = |g: &Function| match &g.body {
+        vyrn_frontend::ast::Body::Written(b) => match &b.stmts[..] {
+            [vyrn_frontend::ast::Stmt::Return { value: Some(e), .. }] => Some(e.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let unfold = |s: &Stated| -> Option<Vec<Stated>> {
+        let Head::Call(h, _) = &s.atom.head else {
+            return None;
+        };
+        let g = (program.functions.iter()).find(|g| g.name.as_str() == h.as_str())?;
+        if s.atom.neg || g.module != f.module || g.ret != Type::Bool {
+            return None;
+        }
+        let params = (g.params.iter())
+            .map(|p| vyrn_frontend::ast::Param { clause: None, ..p.clone() })
+            .collect();
+        let synth = Function { params, ret_clause: Some(body(g)?), ..g.clone() };
+        let atoms = opaques(&synth, decls, orders).ok()?;
+        let arg = |j: usize| match s.atom.args.get(j.checked_sub(1)?)? {
+            Element::Side(side) => side.alone().cloned(),
+            _ => None,
+        };
+        (atoms.into_iter())
+            .map(|(k, a)| match k {
+                None => Some(Stated { atom: a.atom.at(&arg)?, says: s.says.clone() }),
+                Some(_) => None,
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (k, s) in opaque {
+        match (k, k.is_none().then(|| unfold(s)).flatten()) {
+            (None, Some(atoms)) if !atoms.is_empty() => out.extend(atoms.into_iter().map(|a| (None, a))),
+            _ => out.push((*k, s.clone())),
+        }
+    }
+    out
 }
 
 /// The summaries a judgment memo kept, by function and type arguments.
@@ -159,22 +215,24 @@ impl<'a> Facts<'a> {
         let orders = &program.orders;
         let stated = |f: &Function| {
             let mut each = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
-            let opaque = each.any(|e| vyrn_frontend::core::check::opaque_in(e, orders));
-            if orders.is_empty() && !opaque {
+            let says = each.any(|e| vyrn_frontend::core::check::opaque_in(e, orders));
+            if orders.is_empty() && !says {
                 return None;
             }
             if f.params.iter().all(|p| p.clause.is_none()) && f.ret_clause.is_none() {
                 return None;
             }
             // A clause the checker refused states nothing.
+            let opaque = match says {
+                true => opaques(f, decls, orders).unwrap_or_default(),
+                false => Vec::new(),
+            };
             let c = Clauses {
                 requires: requirements(f, decls, orders).unwrap_or_default(),
                 guarantees: guarantees(f, decls, orders).unwrap_or_default(),
-                opaque: match opaque {
-                    true => opaques(f, decls, orders).unwrap_or_default(),
-                    false => Vec::new(),
-                },
-                implied: match opaque {
+                own: unfolded(f, &opaque, program, decls, orders),
+                opaque,
+                implied: match says {
                     true => implications(f, decls, orders).unwrap_or_default(),
                     false => Vec::new(),
                 },
@@ -490,7 +548,7 @@ impl<'a> Facts<'a> {
         for (k, body) in top.frames().into_iter().enumerate() {
             // A lambda's parameters and result are no declaration's.
             let (own, said) = match k {
-                0 => (&c.guarantees[..], &c.opaque[..]),
+                0 => (&c.guarantees[..], &c.own[..]),
                 _ => (&[][..], &[][..]),
             };
             let mut j = Judge::new(self, b, body, own, said, &subst, &self.summaries);

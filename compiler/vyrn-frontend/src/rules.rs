@@ -321,6 +321,10 @@ rules! {
     ClauseBoundUnknown { name, b }
         "`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no \
         protocol, so no type meets it";
+    ClausePrivateField { name, field, ty }
+        "`{name}` is public, and its clause names `{ty}`'s private field \
+        `{field}`, which its callers cannot read: state the clause with a public \
+        predicate of `{ty}`'s module, and prove there the theorems callers need";
     FieldPrivate { field, ty, verb }
         "`{ty}`'s field `{field}` is private to the module that declares \
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \

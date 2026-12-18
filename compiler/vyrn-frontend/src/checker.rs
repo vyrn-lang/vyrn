@@ -3246,6 +3246,55 @@ impl<'a> Checker<'a> {
     /// says which argument of a value's constructor is the hole.
     /// Refuses a clause's bound that no call can meet: one on a name that is
     /// no type parameter, or naming no protocol.
+    /// A public function's clauses name only what its callers may read: a
+    /// private field of a parameter, or of the result, is refused. An impl's
+    /// member is public wherever its type reaches.
+    fn check_clause_fields(&self, f: &Function) -> Result<(), Diagnostic> {
+        let public = f.exported || !f.export_to.is_empty() || crate::ast::owner_of(&f.name).is_some();
+        if !public {
+            return Ok(());
+        }
+        let ty_of = |n: &str, value: &Type| match n {
+            "value" => Some(value.clone()),
+            _ => f.params.iter().find(|p| p.name.as_str() == n).map(|p| p.ty.clone()),
+        };
+        let clauses = (f.params.iter())
+            .filter_map(|p| p.clause.as_ref().map(|c| (c, &p.ty)))
+            .chain(f.ret_clause.as_ref().map(|c| (c, &f.ret)));
+        for (clause, value) in clauses {
+            let mut found = None;
+            crate::ast::each_expr_in(clause, &mut |e| {
+                if let Expr::Field { expr, field, .. } = e {
+                    if let Expr::Var { name, .. } = &**expr {
+                        let ty = ty_of(name, value).map(|t| self.base_named(&t));
+                        if let Some(Some(d)) = ty.map(|t| t.and_then(|n| self.decl(&n))) {
+                            // A root's declaration is read by no other module.
+                            let private = d.module.is_some() && d.private_fields.iter().any(|x| x == field);
+                            if found.is_none() && private {
+                                found = Some((field.clone(), d.name.clone()));
+                            }
+                        }
+                    }
+                }
+                true
+            });
+            if let Some((field, ty)) = found {
+                let name = self.spellings.written(f.name.as_str());
+                let ty = ty.rsplit_once('$').map_or(ty.as_str(), |(_, t)| t).to_string();
+                return Err(cerr_at!(f.line, f.name_span(self.spellings), ClausePrivateField, name, field, ty));
+            }
+        }
+        Ok(())
+    }
+
+    /// The declaration `t` names, if it names one.
+    fn base_named(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
     fn check_clause_bounds(&self, f: &Function) -> Result<(), Diagnostic> {
         let name = self.spellings.written(f.name.as_str());
         for (tp, bs) in f.clause_bounds.iter() {
@@ -4012,6 +4061,7 @@ impl<'a> Checker<'a> {
             self.check_type_params(&f.name, &f.type_params, f.line)?;
             self.check_ctor_bounds(&f.type_params, &f.type_bounds, f.line)?;
             self.check_clause_bounds(f)?;
+            self.check_clause_fields(f)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
