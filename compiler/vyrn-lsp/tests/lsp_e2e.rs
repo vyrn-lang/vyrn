@@ -909,6 +909,44 @@ fn main() -> Int64 {
     assert!(hover.contains("if !acc1 {"), "{hover}");
 }
 
+/// A hover on a store whose clause holds only under a bound the key does not
+/// meet names the missing impl.
+#[test]
+fn hover_on_a_store_names_the_impl_its_clause_lacks() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let uri = "file:///hover/unstated.vyrn";
+    let src = "\
+type Name = { text: String }
+impl Eq for Name {
+    fn eq(self, other: Name) -> Bool { return true }
+}
+impl Hashable for Name {
+    fn hash(self) -> UInt64 { return 0 }
+}
+fn main() -> Int64 {
+    let mut ages: Map<Name, Int64> = [:]
+    ages[Name { text: \"Ada\" }] = 36
+    return 0
+}\n";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let _ = client.read_notification("textDocument/publishDiagnostics");
+    let hover = hover_value(&mut client, uri, 9, 6).expect("a hover on the store");
+    assert!(
+        hover.contains("`Map.atSet(..)` states no clause: it holds only where `Name: LawfulHash`"),
+        "{hover}"
+    );
+}
+
 /// The hover's `modify` is the only place that says `t.record(..)` mutates `t`.
 #[test]
 fn member_completion_and_hover_show_a_modify_self_receiver() {

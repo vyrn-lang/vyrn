@@ -1439,10 +1439,11 @@ fn seeded<'a>(
             // one whose bound the instance's types do not meet. Only a
             // function with a clause spells its name, which costs an
             // allocation.
-            let stated = f.ret_clause.is_some()
-                && (f.clause_bounds.is_empty()
-                    || vyrn_frontend::proved::unmet(program, f, &|tp| inst.subst.get(tp))
-                        .is_none());
+            b.body.unmet = match f.clause_bounds.is_empty() {
+                true => None,
+                false => vyrn_frontend::proved::unmet(program, f, &|tp| inst.subst.get(tp)),
+            };
+            let stated = f.ret_clause.is_some() && b.body.unmet.is_none();
             if stated {
                 let func = b.body.spelled(&f.name).to_string();
                 b.body.ensures = vyrn_frontend::core::check::Ensures::of(
@@ -1891,6 +1892,7 @@ impl<'a> Builder<'a> {
                 assumes: Vec::new(),
                 released: None,
                 ensures: None,
+                unmet: None,
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
@@ -6706,6 +6708,7 @@ impl<'a> Builder<'a> {
                 assumes: Vec::new(),
                 released: None,
                 ensures: None,
+                unmet: None,
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,

@@ -4751,10 +4751,12 @@ impl<'a> Walk<'a> {
             } => {
                 let from = match args.first() {
                     // `x.f.copy()`: the copy holds the field's elements.
-                    Some((Arg::Place(Place::Field(r, f)), _)) if callee == crate::core::COPY => match **r {
-                        Place::Name(r) => Some((r, f.clone())),
-                        _ => None,
-                    },
+                    Some((Arg::Place(Place::Field(r, f)), _)) if callee == crate::core::COPY => {
+                        match **r {
+                            Place::Name(r) => Some((r, f.clone())),
+                            _ => None,
+                        }
+                    }
                     a => (a.and_then(|(a, _)| root(a)))
                         .and_then(|t| self.pushed.get(&t))
                         .cloned(),

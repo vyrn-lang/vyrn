@@ -591,14 +591,7 @@ impl<'a> Facts<'a> {
         let key = vyrn_frontend::types::built_in_key(ty)?;
         let (name, _) = self.intrinsic.get_key_value(store_name(key).as_str())?;
         let f = prelude::built_in_member(STORE.name(), key, STORE.member(0))?;
-        // The impl's type parameters, which the receiver's type arguments bind.
-        let solved = match ty {
-            Type::App(_, args) => (f.type_params.iter().zip(args))
-                .filter_map(|(p, a)| Some((p.name.clone(), Bound::Type(a.ty()?.clone()))))
-                .collect(),
-            _ => Vec::new(),
-        };
-        Some((Decl { f, name, at: None }, solved))
+        Some((Decl { f, name, at: None }, receiver_bound(f, ty)))
     }
 
     /// [`vyrn_frontend::proved::unmet`] over the program.
@@ -2712,6 +2705,33 @@ const STORE: prelude::Role = prelude::Role::IndexStore;
 /// built-in type `key` by.
 fn store_name(key: &str) -> String {
     vyrn_frontend::types::impl_method_name(STORE.name(), key, STORE.member(0))
+}
+
+/// The type parameters of the impl member `f` that the receiver type `ty`'s
+/// type arguments bind.
+fn receiver_bound(f: &Function, ty: &Type) -> Vec<(String, Bound)> {
+    match ty {
+        Type::App(_, args) => (f.type_params.iter().zip(args))
+            .filter_map(|(p, a)| Some((p.name.clone(), Bound::Type(a.ty()?.clone()))))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Where a store `m[k] = v` into a value of type `ty` calls an `atSet`
+/// whose clause holds only under a bound the type's arguments do not meet:
+/// the callee as spelled (`Map.atSet`), the type and the protocol no impl
+/// gives it.
+pub(crate) fn store_unmet(program: &Program, ty: &Type) -> Option<(String, Type, String)> {
+    let key = vyrn_frontend::types::built_in_key(ty)?;
+    let f = prelude::built_in_member(STORE.name(), key, STORE.member(0))?;
+    if f.clause_bounds.is_empty() {
+        return None;
+    }
+    let solved = receiver_bound(f, ty);
+    let arg_of = |tp: &str| solved.iter().find(|(p, _)| p == tp).map(|(_, b)| b);
+    let (t, b) = vyrn_frontend::proved::unmet(program, f, &arg_of)?;
+    Some((format!("{key}.{}", STORE.member(0)), t, b))
 }
 
 /// The value an argument passes, where it is a name or a literal.

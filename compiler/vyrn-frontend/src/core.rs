@@ -1372,6 +1372,11 @@ pub struct Body {
     /// row before each return states it, and a direct caller assumes it
     /// over its arguments.
     pub ensures: Option<check::Ensures>,
+    /// Where the result clause holds only under a bound
+    /// (`where K: LawfulHash => ..`) that the instance's types do not meet:
+    /// the type and the protocol no impl gives it. The clause then states
+    /// nothing, and the editor and `vyrn why --cost` name the missing impl.
+    pub unmet: Option<(crate::ast::Type, String)>,
     /// The bounded quantifiers of the result's `where` clause, numbered as
     /// [`check::Ensures`] numbers its comparisons. Nothing checks them at run
     /// time; only `vyrn_lower::vcgen` reads them.
