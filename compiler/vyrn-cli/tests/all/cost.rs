@@ -129,6 +129,14 @@ fn a_whole_body_proof_reads_a_record_invariant_every_body_shows() {
     holds("invariants", "compiler/vyrn-cli/tests/cost/invariants.vyrn");
 }
 
+/// A record literal over an array of records holds that array's length, and a body that hands
+/// an error on with `?` still shows the record's invariant: `line` indexes a field array no body
+/// moves past.
+#[test]
+fn a_whole_body_proof_reads_a_field_array_bound_past_a_try() {
+    holds("tries", "compiler/vyrn-cli/tests/cost/tries.vyrn");
+}
+
 /// A private function's entry fact, which each caller shows at its call,
 /// lets a whole-body proof read an index bound the callers keep.
 #[test]

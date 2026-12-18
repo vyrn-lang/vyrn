@@ -3585,7 +3585,7 @@ impl Arrays<'_> {
     fn length_of(&self, v: Name) -> Result<Ex, Unfit> {
         match self.view(v) {
             Some(_) => Ok(Ex::Var(v.index())),
-            None if self.array(v) => Ok(Ex::Len(self.root[v.index()])),
+            None if self.slots.list(v.index()) => Ok(Ex::Len(self.root[v.index()])),
             None => Err("an element of an array of arrays other than an array"),
         }
     }
@@ -4618,8 +4618,9 @@ impl Arrays<'_> {
                     let at = (fs.iter().position(|g| *g == f.name))
                         .ok_or("a record literal that fills no field")?;
                     let v = match (&vs[at], bounds(&f.ty), inner_elem(&f.ty)) {
-                        // A field the model holds nothing of takes nothing.
-                        (_, None, None) => continue,
+                        // A field the model holds nothing of takes nothing;
+                        // an array field of any element holds its length.
+                        (_, None, None) if f.ty.array_of().is_none() => continue,
                         (Val::Name(m), None, _) => self.length_of(*m)?,
                         (Val::Lit(Lit::Str(text)), None, _) => Ex::Lit(text.len() as i128),
                         (v, _, _) => self.val_at(v, x)?,

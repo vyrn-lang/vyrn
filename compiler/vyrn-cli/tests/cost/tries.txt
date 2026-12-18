@@ -1,0 +1,21 @@
+compiler/vyrn-cli/tests/cost/tries.vyrn
+fn toks(all: Array<Tok>) -> Toks
+   12           allocates `Toks`
+fn next(t: Toks) -> Result<Int64, String>
+   18           allocates `Result<Int64, String>`
+   21           allocates `Result<Int64, String>`
+fn skipTwo(t: Toks) -> Result<Int64, String>
+   26           allocates `Result<Int64, String>`
+   27           allocates `Result<Int64, String>`
+   28           allocates `Result<Int64, String>`
+fn main() -> Int64
+   40           allocates `Array<Tok>`
+   42           allocates `String`: rendering a value as text
+   45           allocates `String`: rendering a value as text
+summary: allocating rows 9 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
+  toks: trap-free: yes; kernel: no, its effect set is alloc
+  next: trap-free: yes; kernel: no, its effect set is alloc
+  skipTwo: trap-free: yes; kernel: no, its effect set is alloc
+  line: trap-free: yes, the logic kernel proves its removed check; kernel: no, `t` is Toks, not an integer, Bool or a read array of one
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output
+  type Toks: invariant i <= toks.length and i >= 0 and n <= toks.length and n >= 0 (inferred); every body that writes one shows it

@@ -1044,6 +1044,7 @@ compiler/vyrn-cli/tests/cost/kernels.vyrn	0	cbf29ce484222325	20	16	3007bf45b2750
 compiler/vyrn-cli/tests/cost/posts.vyrn	0	cbf29ce484222325	20	19	a575dcd50bf555b7
 compiler/vyrn-cli/tests/cost/reasons.vyrn	0	cbf29ce484222325	20	16	a090ed56af2e44ff
 compiler/vyrn-cli/tests/cost/traps.vyrn	0	cbf29ce484222325	20	17	62c291152954d296
+compiler/vyrn-cli/tests/cost/tries.vyrn	0	cbf29ce484222325	20	16	e8cb018fedaecf38
 compiler/vyrn-cli/tests/cost/whole.vyrn	0	cbf29ce484222325	20	16	e72e987a5a6eb934
 compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	20	592954c98c6cfdee
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3

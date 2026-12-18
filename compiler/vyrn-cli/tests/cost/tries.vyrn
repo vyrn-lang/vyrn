@@ -1,0 +1,47 @@
+// A record built over an array of records holds that array's length, and
+// a body that hands an error on with `?` still shows the record's
+// invariant, so a whole-body proof reads an index bound of a field array.
+import { print } from "std/io"
+
+type Tok = { line: Int64, col: Int64 }
+
+type Toks = { toks: Array<Tok>, n: Int64, i: Int64 }
+
+fn toks(all: consume Array<Tok>) -> Toks {
+    let count = all.length
+    return Toks { toks: all, n: count, i: 0 }
+}
+
+/// Moves on one token while one is left.
+fn next(t: modify Toks) -> Result<Int64, String> {
+    if t.i >= t.n {
+        return Err("past the end")
+    }
+    t.i = t.i + 1
+    return Ok(t.i)
+}
+
+/// Moves on two tokens, or hands on the first error.
+fn skipTwo(t: modify Toks) -> Result<Int64, String> {
+    let a = next(t)?
+    let b = next(t)?
+    return Ok(a + b)
+}
+
+/// The current token's line: `n` is at most the array's length.
+fn line(t: Toks) -> Int64 {
+    if t.i >= t.n {
+        return 0
+    }
+    return t.toks[t.i].line
+}
+
+fn main() -> Int64 {
+    let mut t = toks([Tok { line: 1, col: 1 }, Tok { line: 2, col: 4 }, Tok { line: 3, col: 2 }])
+    match skipTwo(t) {
+        Ok(v) => print(v.toString()),
+        Err(e) => print(e),
+    }
+    print(line(t).toString())
+    return 0
+}
