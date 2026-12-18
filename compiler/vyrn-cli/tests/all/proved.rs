@@ -72,3 +72,77 @@ fn std_proved_record_is_what_checking_std_gives() {
         "std/proved.lock is not what checking std gives; rewrite it with VYRN_PIN=write"
     );
 }
+
+/// A project's proved module records the impls it proves in the project's
+/// `vyrn.lock` when a check proves it. A program that does not load the
+/// module meets a clause's bound by the record, and without the row it does
+/// not, so the promise that needs the clause is refused, naming the impl.
+#[test]
+fn a_projects_proved_impls_meet_a_bound_without_loading_their_module() {
+    let dir = common::scratch("proved-impls");
+    let write = |rel: &str, text: &str| {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "vyrn.json",
+        r#"{ "name": "keys", "main": "src/main.vyrn", "proved": ["src/keys/*.vyrn"] }"#,
+    );
+    write(
+        "src/point.vyrn",
+        "export type Point = { x: Int64 }\nimpl Eq for Point {}\nimpl Hashable for Point {}\n",
+    );
+    write(
+        "src/keys/lawful.vyrn",
+        "import { Point } from \"../point\"\n\
+         import { LawfulEq, LawfulHash } from \"std/lawful\"\n\n\
+         impl LawfulEq for Point {}\n\
+         impl LawfulHash for Point {}\n",
+    );
+    write(
+        "src/main.vyrn",
+        "import { Point } from \"./point\"\n\n\
+         fn found(m: Map<Point, Int64>, k: Point where m.has(value)) -> Int64 {\n    \
+             return m.length\n}\n\n\
+         fn main() -> Int64 {\n    \
+             let mut m: Map<Point, Int64> = [:]\n    \
+             let p = Point { x: 1 }\n    \
+             m[p.copy()] = 2\n    \
+             return found(m, p) - 1\n}\n",
+    );
+    let check = |file: &str| {
+        let out = common::vyrn()
+            .current_dir(&dir)
+            .env("VYRN_STD", std_dir())
+            .args(["check", file])
+            .output()
+            .expect("run vyrn");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (ok, err) = check("src/main.vyrn");
+    assert!(!ok && err.contains("no impl gives `Point` that"), "{err}");
+    let (ok, err) = check("src/keys/lawful.vyrn");
+    assert!(ok, "{err}");
+    let lock = std::fs::read_to_string(dir.join("vyrn.lock")).expect("the lock");
+    assert_eq!(
+        lock,
+        "proved:src/keys/lawful\tLawfulEq\tsrc/point:Point\treflexive sound\n\
+         proved:src/keys/lawful\tLawfulHash\tsrc/point:Point\trespects\n"
+    );
+    let (ok, err) = check("src/main.vyrn");
+    assert!(ok, "{err}");
+    let kept: String = (lock.lines())
+        .filter(|l| !l.contains("LawfulHash"))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    std::fs::write(dir.join("vyrn.lock"), kept).unwrap();
+    let (ok, err) = check("src/main.vyrn");
+    assert!(
+        !ok && err.contains("only where `Point: LawfulHash`, and no impl gives `Point` that"),
+        "{err}"
+    );
+}

@@ -610,6 +610,11 @@ pub struct Program {
     /// The modules the manifest's `proved` key names, by module key (`None`
     /// for the root). Every check of a body in one must be proved.
     pub proved: std::collections::BTreeSet<Option<Name>>,
+    /// The impls the project's `vyrn.lock` records its proved modules
+    /// proved ([`crate::proved::ROW`]), as the protocol and the linked type
+    /// key, for the types this program declares: a module the program does
+    /// not load still meets a clause's bound by them.
+    pub proved_impls: std::collections::BTreeSet<(String, String)>,
     /// The session of the host that analyses this program. The loader stamps
     /// the load's; a parsed program has none.
     pub session: crate::session::SessionRef,

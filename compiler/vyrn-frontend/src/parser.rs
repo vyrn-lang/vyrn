@@ -781,6 +781,7 @@ fn build(
         orders: Default::default(),
         param_orders: Default::default(),
         proved: Default::default(),
+        proved_impls: Default::default(),
         given: Default::default(),
         session: Default::default(),
         lazy: None,
