@@ -1135,6 +1135,16 @@ decided and the rest stays syntax (`Step`).
   storage with an operand. A row whose typing needs a receiver's kind or a
   name keeps one arm in the checker. Its body is in `std/runtime` when it can
   be Vyrn, otherwise a lowering in `direct.rs`.
+  A seeded row's body is the builtin's meaning: where it disagrees with the
+  lowering, one of them is wrong for every program.
+- A change to std: `vyrn check std/<module>.vyrn` and the corpus gates judge
+  it. A program that imports the module reads only its interface and stored
+  rows, so check the std file before calling a std run-time oddity a
+  miscompile: the check may refuse the line.
+- A walk keyed by a name: a match arm's binder shadows a parameter of the
+  same spelling, so key by the binding. Name-keyed lookups were the most
+  common cause of false proofs in the prover. A record fact that some literal
+  breaks is no type invariant: it follows the value.
 - A new trap wording: `vyrn_frontend::trap`, and nowhere else.
 - A new effect: the builtin row's `effect`, or `effects::RUNTIME_ATOMS` for a
   runtime function, then the floor's table.
