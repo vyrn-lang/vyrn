@@ -59,3 +59,42 @@ fn below(i: Nat, n: Nat) -> Bool
 ```
 
 Whether `i < n`, decided by recursion on both.
+
+## popped
+
+```vyrn
+fn popped<V>(a: List<V>, b: List<V>, o: Option<V>) -> Prop
+```
+
+What a pop states: `o` is `None` and `b` is empty, or `o` holds the last
+element of `a` and `b` is the rest.
+
+## extended
+
+```vyrn
+fn extended<V>(d: V, t: List<V>, xs: List<V>, v: V) -> Prop
+```
+
+What an extension's clauses state of its result `t`: one element
+longer than `xs`, `xs` its first elements, and `v` the element after
+them.
+
+## truncated
+
+```vyrn
+fn truncated<V>(d: V, old: List<V>, xs: List<V>, o: Option<V>) -> Prop
+```
+
+What a truncation's clauses state of `xs`, cut from `old`: where it took
+`y`, that `old` extends `xs` by `y`; where it took nothing, that `xs` is
+empty.
+
+## weak
+
+```vyrn
+fn weak<V>(r: fn(V, V) -> Bool) -> Prop
+```
+
+`r` is a strict weak order, as a `before` relation: nothing is before
+itself, before is transitive, and anything falls before or after a
+pair in order.

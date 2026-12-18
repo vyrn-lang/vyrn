@@ -434,6 +434,10 @@ seqmodel	takeN
 seqmodel	dropN
 seqmodel	replaceAt
 seqmodel	below
+seqmodel	popped
+seqmodel	extended
+seqmodel	truncated
+seqmodel	weak
 simd	F32x4.lane
 simd	F32x4.replaceLane
 simd	I32x4.lane

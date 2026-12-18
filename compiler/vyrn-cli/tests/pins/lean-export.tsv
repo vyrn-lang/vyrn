@@ -3,6 +3,7 @@ compiler/vyrn-cli/tests/check/a_body_returns_a_decision_and_a_claim_calls_a_meth
 compiler/vyrn-cli/tests/check/a_false_theorem_over_a_record_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_generic_key_is_compared_by_its_eq_bound.vyrn	exported	2	59	82
 compiler/vyrn-cli/tests/check/a_programs_own_nat_is_its_own_type_in_the_logic.vyrn	exported	1	4	9
+compiler/vyrn-cli/tests/check/a_prop_reaches_run_time_through_a_decision.vyrn	exported	2	79	101
 compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn	exported	1	450	533
 compiler/vyrn-cli/tests/check/a_record_key_proves_its_eq_lawful.vyrn	exported	2	88	114
 compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn	exported	1	63	85
@@ -42,4 +43,4 @@ examples/reverse.vyrn	exported	4	12	17
 examples/structural.vyrn	exported	2	1665	1856
 std/lawful.vyrn	exported	27	138	165
 std/mapmodel.vyrn	exported	8	42	58
-std/seqmodel.vyrn	exported	7	1676	1867
+std/seqmodel.vyrn	exported	13	1687	1881

@@ -290,6 +290,7 @@ compiler/vyrn-cli/tests/check/a_proof_past_a_row_of_any_value_is_refused.vyrn	0	
 compiler/vyrn-cli/tests/check/a_proof_past_a_store_no_slot_holds_is_refused.vyrn	0	cbf29ce484222325	20	19	e27b858e829ceab2
 compiler/vyrn-cli/tests/check/a_proof_reads_the_array_a_function_builds.vyrn	0	cbf29ce484222325	20	19	b7170094cf421551
 compiler/vyrn-cli/tests/check/a_proof_that_needs_an_unheld_value_is_refused.vyrn	0	cbf29ce484222325	20	19	664804c1109ab839
+compiler/vyrn-cli/tests/check/a_prop_reaches_run_time_through_a_decision.vyrn	0	cbf29ce484222325	20	17	5ee28a2f93f88958
 compiler/vyrn-cli/tests/check/a_protocol_and_a_type_two_modules_implement.vyrn	0	cbf29ce484222325	20	20	20693026496fdf9d
 compiler/vyrn-cli/tests/check/a_protocol_bound_grants_what_it_requires.vyrn	0	cbf29ce484222325	20	18	9acd8664656f56be
 compiler/vyrn-cli/tests/check/a_protocol_call_with_no_method_names_its_receiver.vyrn	1	4eee8aa39cc51aa9	20	20	b43a84e262f5929b
@@ -359,6 +360,7 @@ compiler/vyrn-cli/tests/check/a_result_fact_the_body_does_not_establish_is_refus
 compiler/vyrn-cli/tests/check/a_return_proves_the_prefix_a_push_states.vyrn	0	cbf29ce484222325	20	17	6a6e7ba85ee3a2f0
 compiler/vyrn-cli/tests/check/a_rigid_parameter_still_answers_for_the_fields.vyrn	0	cbf29ce484222325	20	19	fbb8bad93c02a299
 compiler/vyrn-cli/tests/check/a_row_the_model_holds_nothing_of_leaves_any_value.vyrn	0	cbf29ce484222325	20	17	197ead44c07fc4e9
+compiler/vyrn-cli/tests/check/a_run_time_body_holds_no_prop.vyrn	0	cbf29ce484222325	20	19	46cbb653823e2bed
 compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn	0	cbf29ce484222325	20	20	ec7d89411e76d8c2
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_an_impl.vyrn	0	cbf29ce484222325	20	19	2858ad8b070d8f84
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn	0	cbf29ce484222325	20	19	70367b5b544db843
@@ -1959,7 +1961,7 @@ std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
 std/lawful.vyrn	0	cbf29ce484222325	20	18	75f43ed7699a932c
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
-std/logic.vyrn	0	cbf29ce484222325	20	19	2b9387e8a547ba3d
+std/logic.vyrn	0	cbf29ce484222325	20	17	3ca6b07c7c6d37bf
 std/map.vyrn	0	cbf29ce484222325	20	20	1b48140c6cb728c1
 std/mapmodel.vyrn	0	cbf29ce484222325	20	19	b4e8fea610a16e41
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
@@ -1976,7 +1978,7 @@ std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	a1dfec0fffc74b06
 std/runtime.vyrn	0	cbf29ce484222325	20	16	80e8e4d720563eb8
 std/scan.vyrn	0	cbf29ce484222325	20	17	224927c93be62a10
-std/seqmodel.vyrn	0	cbf29ce484222325	20	18	29a0c96298ee59ed
+std/seqmodel.vyrn	0	cbf29ce484222325	20	18	b19c4bf2ef9af33a
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	a1bf56e3931c05b1
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab

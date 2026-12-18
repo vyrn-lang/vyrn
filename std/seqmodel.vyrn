@@ -3,6 +3,7 @@
 /// a prefix and a suffix of one.
 
 import { Nat, List, append } from "std/logic"
+import { Option } from "std/option"
 
 /// The number of elements of `xs`.
 export fn lengthOf<V>(xs: List<V>) -> Nat {
@@ -132,7 +133,6 @@ theorem lengthAppend<V>(xs: List<V>, ys: List<V>) where lengthOf(append(xs, ys))
     }
 }
 
-/// The element at the old lengthOf after a push is the pushed value.
 /// A push keeps every element below the old lengthOf.
 theorem elementSnocBelow<V>(xs: List<V>, v: V, d: V) where forall i: Nat, below(i, lengthOf(xs)) == true ==> elementAt(snoc(xs, v), i, d) == elementAt(xs, i, d) {
     induction xs {
@@ -141,5 +141,101 @@ theorem elementSnocBelow<V>(xs: List<V>, v: V, d: V) where forall i: Nat, below(
             Zero => simp(snoc, elementAt),
             Succ(j) => simp(snoc, elementAt, lengthOf, below) intro(lt) apply ih exact lt,
         },
+    }
+}
+
+/// What a pop states: `o` is `None` and `b` is empty, or `o` holds the last
+/// element of `a` and `b` is the rest.
+export fn popped<V>(a: List<V>, b: List<V>, o: Option<V>) -> Prop {
+    return match o {
+        None => b == Nil,
+        Some(y) => a == snoc(b, y),
+    }
+}
+
+/// A pop that took nothing leaves an empty list.
+theorem poppedNone<V>(a: List<V>, b: List<V>) where popped(a, b, None) ==> b == Nil {
+    simp(popped)
+}
+
+/// A pop that took something was of a nonempty list.
+theorem poppedSome<V>(a: List<V>, b: List<V>, y: V) where popped(a, b, Some(y)) ==> a != Nil {
+    cases b {
+        Nil => simp(popped) intro(h) rw(h),
+        Cons(x, t) => simp(popped) intro(h) rw(h),
+    }
+}
+
+/// What an extension's clauses state of its result `t`: one element
+/// longer than `xs`, `xs` its first elements, and `v` the element after
+/// them.
+export fn extended<V>(d: V, t: List<V>, xs: List<V>, v: V) -> Prop {
+    return lengthOf(t) == Succ(lengthOf(xs)) && takeN(t, lengthOf(xs)) == xs && elementAt(t, lengthOf(xs), d) == v
+}
+
+/// What a truncation's clauses state of `xs`, cut from `old`: where it took
+/// `y`, that `old` extends `xs` by `y`; where it took nothing, that `xs` is
+/// empty.
+export fn truncated<V>(d: V, old: List<V>, xs: List<V>, o: Option<V>) -> Prop {
+    return match o {
+        None => lengthOf(xs) == 0,
+        Some(y) => extended(d, old, xs, y),
+    }
+}
+
+/// `r` is a strict weak order, as a `before` relation: nothing is before
+/// itself, before is transitive, and anything falls before or after a
+/// pair in order.
+export fn weak<V>(r: fn(V, V) -> Bool) -> Prop {
+    return (forall a: V, r(a, a) == false)
+    && (forall a: V, forall b: V, forall c: V, r(a, b) == true ==> r(b, c) == true ==> r(a, c) == true)
+    && (forall a: V, forall b: V, forall c: V, r(a, c) == true ==> r(a, b) == true || r(b, c) == true)
+}
+
+/// A strict weak order puts nothing before itself.
+theorem weakIrreflexive<V>(r: fn(V, V) -> Bool, a: V) where weak(r) ==> r(a, a) == false {
+    simp(weak) intro(w) cases w {
+        intro(orders, split) => cases orders {
+            intro(irrefl, trans) => apply irrefl,
+        },
+    }
+}
+
+/// Only the empty list has no elements.
+theorem lengthZero<V>(xs: List<V>) where lengthOf(xs) == 0 ==> xs == Nil {
+    cases xs {
+        Nil => simp(lengthOf),
+        Cons(h, t) => simp(lengthOf),
+    }
+}
+
+/// An extension's clauses make its result a push.
+theorem extendedSnoc<V>(d: V, t: List<V>, v: V) where forall xs: List<V>, extended(d, t, xs, v) ==> t == snoc(xs, v) {
+    induction t {
+        Nil => intro(xs) simp(extended, lengthOf) intro(all) cases all {
+            intro(lt, ev) => cases lt {
+                intro(l, tk) => simp(),
+            },
+        },
+        Cons(h, r), ih => intro(xs) cases xs {
+            Nil => simp(extended, lengthOf, takeN, elementAt, snoc) intro(all) cases all {
+                intro(lt, ev) => cases lt {
+                    intro(l, tk) => simp(ev) apply lengthZero simp(l),
+                },
+            },
+            Cons(x, s) => simp(extended, lengthOf, takeN, elementAt, snoc) intro(all) cases all {
+                intro(lt, ev) => cases lt {
+                    intro(l, tk) => simp(tk) apply ih simp(extended, l, tk, ev),
+                },
+            },
+        },
+    }
+}
+
+/// A truncation's clauses make it a pop.
+theorem truncatedPopped<V>(d: V, old: List<V>, xs: List<V>, o: Option<V>) where truncated(d, old, xs, o) ==> popped(old, xs, o) {
+    cases o {
+        None => simp(truncated, popped) intro(l) apply lengthZero exact l,
+        Some(y) => simp(truncated, popped) intro(h) apply extendedSnoc exact h,
     }
 }
