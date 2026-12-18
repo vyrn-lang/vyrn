@@ -493,6 +493,29 @@ fn record_node(ty: &Type) -> std::borrow::Cow<'_, str> {
 }
 
 impl Summaries {
+    /// The record facts the walk keeps of each declaration, but the facts
+    /// over each element of a field, as the model's [`crate::model::Invariants`].
+    pub fn invariants(&self) -> crate::model::Invariants {
+        use crate::model::Part as P;
+        let of = |f: &RecordFact| {
+            (f.iter())
+                .map(|(p, k)| match p {
+                    Part::Val(x) => Some((P::Val(x.clone()), *k)),
+                    Part::Len(x) => Some((P::Len(x.clone()), *k)),
+                    Part::One => Some((P::One, *k)),
+                    Part::Elem(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let by_decl = (self.facts.by_decl.iter())
+            .map(|(d, fs)| (d.clone(), fs.iter().filter_map(of).collect::<Vec<_>>()))
+            .filter(|(_, fs)| !fs.is_empty());
+        crate::model::Invariants {
+            of: by_decl.collect(),
+            broken: BTreeMap::new(),
+        }
+    }
+
     /// The summaries a demanded walk reads ([`demanded`]): each callee's
     /// declared result clause, by the row a direct call names, and nothing
     /// inferred. A call to a generic function reads none.

@@ -1719,7 +1719,7 @@ fn side_ranges(s: &Side, slots: &Slots) -> Option<Vec<Poly>> {
 
 /// A bounded quantifier of `Vyrn.F`: `body`, a conjunction, holds for each
 /// value of local `k` in `lo..hi`, or for one where `any`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Quant {
     pub any: bool,
     pub k: usize,
@@ -1930,7 +1930,7 @@ pub enum Ex {
 /// A statement of std/logic's `Vyrn.Stmt`, as [`term`] writes it. A list of
 /// statements is their `seq`, ending in `skip`. A check carries the rule it
 /// raises and a loop its clause's line, which only the tactics read.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
     Set(usize, Ex),
     Ite(Ex, Vec<Stmt>, Vec<Stmt>),
@@ -1973,9 +1973,361 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
 /// run of the program holds what it checks. The goals left are the rows a
 /// pass removed, and the proof rows. Where `wraps`, an `Int64` operation
 /// wraps as the wasm does ([`Arrays::wrapping`]), so no goal asks it fits.
-pub fn removed(body: &Body, slots: &Slots, wraps: bool) -> Result<Vec<Stmt>, Unfit> {
+pub fn removed(
+    body: &Body,
+    slots: &Slots,
+    wraps: bool,
+    contract: Option<Contract>,
+) -> Result<Vec<Stmt>, Unfit> {
     let mode = if wraps { Mode::Wraps } else { Mode::Assumes };
-    read_whole(body, slots, mode).map(|(ss, _)| ss)
+    let contract = contract.map(|c| Contract { oblige: false, ..c });
+    model_of(body, slots, &std::cell::Cell::new(true), mode, contract)
+}
+
+/// The model of `body` whose goals are the record invariants it must show
+/// ([`Contract`]), each operation wrapping and every other check assumed;
+/// `None` where it shows none.
+pub fn obligations(
+    body: &Body,
+    slots: &Slots,
+    invariants: &Invariants,
+    types: &Types,
+) -> Result<Option<Vec<Stmt>>, Unfit> {
+    let contract = Contract {
+        invariants,
+        types,
+        oblige: true,
+    };
+    let ss = model_of(
+        body,
+        slots,
+        &std::cell::Cell::new(true),
+        Mode::Wraps,
+        Some(contract),
+    )?;
+    let ss = only_obligations(ss);
+    Ok(any_obligation(&ss).then(|| sliced(ss, slots.test)))
+}
+
+/// `ss` with each check but an invariant's assumed, each trap a run's end,
+/// and no loop's own invariant: what is left shows the invariants alone.
+fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
+    (ss.into_iter())
+        .map(|s| match s {
+            Stmt::Check(ps, Raises::Where) => Stmt::Check(ps, Raises::Where),
+            Stmt::Check(ps, _) => Stmt::Assume(ps, Vec::new()),
+            Stmt::Trap => Stmt::Assume(vec![Poly::constant(-1)], Vec::new()),
+            // A wrapping write is any value of its window: no goal asks
+            // that what it wraps lies in `Int64`.
+            Stmt::Set(x, Ex::Fit(lo, m, e)) if !matches!(*e, Ex::Call(OPAQUE, ..)) => Stmt::Set(
+                x,
+                Ex::Fit(lo, m, Box::new(Ex::Call(OPAQUE, Vec::new(), Vec::new()))),
+            ),
+            Stmt::Block(b) => Stmt::Block(only_obligations(b)),
+            Stmt::Ite(c, a, b) => Stmt::Ite(c, only_obligations(a), only_obligations(b)),
+            Stmt::Loop {
+                body, line, heads, ..
+            } => Stmt::Loop {
+                inv: Vec::new(),
+                quants: Vec::new(),
+                body: only_obligations(body),
+                line,
+                heads,
+            },
+            s => s,
+        })
+        .collect()
+}
+
+/// The units a variable of a [`Poly`] reads: a local, or an array atom's
+/// array and the local that may be its index.
+fn var_units(v: usize, out: &mut std::collections::BTreeSet<usize>) {
+    if v < ATOMS {
+        out.insert(v);
+        return;
+    }
+    let (q, r) = ((v - ATOMS) / 3, (v - ATOMS) % 3);
+    out.insert(q / WIDE);
+    // An element atom reads its index, a local; a length reads none.
+    if r != 0 || q % WIDE != 0 {
+        out.insert(q % WIDE);
+    }
+}
+
+fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<usize>) {
+    for m in p.ts.keys() {
+        for v in m {
+            var_units(*v, out);
+        }
+    }
+}
+
+fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<usize>) {
+    match e {
+        Ex::Var(x) | Ex::Len(x) => {
+            out.insert(*x);
+        }
+        Ex::Lit(_) => {}
+        Ex::Get(a, i) => {
+            out.insert(*a);
+            ex_units(i, out);
+        }
+        Ex::Div(a, _) | Ex::Fit(_, _, a) => ex_units(a, out),
+        Ex::Rel(_, a, b) => {
+            ex_units(a, out);
+            ex_units(b, out);
+        }
+        Ex::Call(_, arrays, words) => out.extend(arrays.iter().chain(words)),
+        Ex::Op(_, xs) => xs.iter().for_each(|x| ex_units(x, out)),
+    }
+}
+
+/// The unit each write of `s` changes.
+fn writes(s: &Stmt, out: &mut std::collections::BTreeSet<usize>) {
+    match s {
+        Stmt::Set(x, _) | Stmt::Store(x, ..) | Stmt::Push(x, _) | Stmt::Pop(x) => {
+            out.insert(*x);
+        }
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => b.iter().for_each(|s| writes(s, out)),
+        Stmt::Ite(_, a, b) => a.iter().chain(b).for_each(|s| writes(s, out)),
+        _ => {}
+    }
+}
+
+/// Whether a run of `ss` may leave it other than at its end: a return, a
+/// break or a continue, or an assumption no run passes.
+fn leaves(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Ret(_) | Stmt::Brk | Stmt::Cont | Stmt::Trap => true,
+        Stmt::Assume(ps, _) => ps.iter().any(|p| p.ts.is_empty() && p.c < 0),
+        Stmt::Block(b) => leaves(b),
+        Stmt::Ite(_, a, b) => leaves(a) || leaves(b),
+        _ => false,
+    })
+}
+
+/// `ss` cut to what its invariant goals read: the units the goals read, and
+/// each unit a write into a needed unit reads, and the condition of a
+/// branch that writes one. A write into any other unit goes, and a branch
+/// on any other condition branches on any value: both hold of every run
+/// of `ss`, so a goal shown of the cut rows holds of `ss`.
+fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
+    use std::collections::BTreeSet;
+    fn grow(ss: &[Stmt], need: &mut BTreeSet<usize>) {
+        for s in ss {
+            match s {
+                Stmt::Check(ps, Raises::Where) => ps.iter().for_each(|p| poly_units(p, need)),
+                Stmt::Set(x, e) if need.contains(x) => ex_units(e, need),
+                Stmt::Store(a, i, v) if need.contains(a) => {
+                    ex_units(i, need);
+                    ex_units(v, need);
+                }
+                Stmt::Push(a, v) if need.contains(a) => ex_units(v, need),
+                Stmt::Ite(c, a, b) => {
+                    let mut w = BTreeSet::new();
+                    a.iter().chain(b).for_each(|s| writes(s, &mut w));
+                    // A branch that leaves the rows decides what runs after.
+                    if w.iter().any(|u| need.contains(u)) || leaves(a) || leaves(b) {
+                        ex_units(c, need);
+                    }
+                    grow(a, need);
+                    grow(b, need);
+                }
+                Stmt::Block(b) | Stmt::Loop { body: b, .. } => grow(b, need),
+                _ => {}
+            }
+        }
+    }
+    fn cut(ss: Vec<Stmt>, need: &BTreeSet<usize>, test: usize) -> Vec<Stmt> {
+        let keep = |p: &Poly| {
+            let mut u = BTreeSet::new();
+            poly_units(p, &mut u);
+            u.iter().all(|x| need.contains(x))
+        };
+        let mut out = Vec::with_capacity(ss.len());
+        for s in ss {
+            match s {
+                Stmt::Set(x, _) | Stmt::Store(x, ..) | Stmt::Push(x, _) | Stmt::Pop(x)
+                    if !need.contains(&x) => {}
+                Stmt::Assume(ps, _) => {
+                    let ps: Vec<Poly> = ps.into_iter().filter(keep).collect();
+                    if !ps.is_empty() {
+                        out.push(Stmt::Assume(ps, Vec::new()));
+                    }
+                }
+                Stmt::Ite(c, a, b) => {
+                    let (a, b) = (cut(a, need, test), cut(b, need, test));
+                    // Two branches that run the same rows are those rows.
+                    if a == b {
+                        out.extend(a);
+                        continue;
+                    }
+                    let mut u = BTreeSet::new();
+                    ex_units(&c, &mut u);
+                    match u.iter().all(|x| need.contains(x)) {
+                        true => out.push(Stmt::Ite(c, a, b)),
+                        false => out.push(Stmt::Block(vec![
+                            Stmt::Set(test, any(Some((0, 2)))),
+                            Stmt::Ite(Ex::Var(test), a, b),
+                        ])),
+                    }
+                }
+                Stmt::Block(b) => out.extend(cut(b, need, test)),
+                Stmt::Loop {
+                    inv,
+                    quants,
+                    body,
+                    line,
+                    heads,
+                } => out.push(Stmt::Loop {
+                    inv,
+                    quants,
+                    body: cut(body, need, test),
+                    line,
+                    heads: heads.into_iter().filter(keep).collect(),
+                }),
+                s => out.push(s),
+            }
+        }
+        out
+    }
+    let mut need = BTreeSet::new();
+    loop {
+        let before = need.len();
+        grow(&ss, &mut need);
+        if need.len() == before {
+            break;
+        }
+    }
+    need.remove(&test);
+    cut(ss, &need, test)
+}
+
+fn any_obligation(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Check(_, Raises::Where) => true,
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => any_obligation(b),
+        Stmt::Ite(_, a, b) => any_obligation(a) || any_obligation(b),
+        _ => false,
+    })
+}
+
+/// A part of an [`Invariant`]: a field's value or its length, by the
+/// field's name, or the constant one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Part {
+    Val(String),
+    Len(String),
+    One,
+}
+
+/// `sum(k * part) >= 0` over the fields of one record value.
+pub type Invariant = Vec<(Part, i64)>;
+
+/// The invariants each record declaration of no type parameter keeps, by
+/// its name: every value of it a run meets holds each, but a record a body
+/// writes field by field, between its writes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Invariants {
+    pub of: BTreeMap<String, Vec<Invariant>>,
+    /// Each declaration whose invariants a body failed to show, by the
+    /// first such body: what `vyrn why` names.
+    pub broken: BTreeMap<String, FnId>,
+}
+
+impl Invariants {
+    pub fn is_empty(&self) -> bool {
+        self.of.values().all(Vec::is_empty)
+    }
+}
+
+/// What a model takes of the record [`Invariants`]: it assumes each where a
+/// record comes from elsewhere (a parameter, a call's result, an element),
+/// and where `oblige`, it shows each where a record a body holds goes
+/// elsewhere (an argument, a stored, pushed or returned value, a parameter
+/// at a return), with every other check assumed: what [`obligations`]
+/// reads.
+#[derive(Clone, Copy)]
+pub struct Contract<'a> {
+    pub invariants: &'a Invariants,
+    pub types: &'a Types,
+    pub oblige: bool,
+}
+
+/// The record declarations of a name of type `ty`, each with the prefix its
+/// fields' flat names take ([`flat`]): the record's own, and each record
+/// field's, by the field's name and a dot.
+fn record_decls(ty: &Type, types: &Types, prefix: &str, out: &mut Vec<(String, String)>) {
+    let Type::Named(d) = ty else {
+        return;
+    };
+    let Some(decl) = types.get(d.as_str()) else {
+        return;
+    };
+    let Type::Record(fs) = &decl.base else {
+        return;
+    };
+    if !decl.type_params.is_empty() || out.len() > WIDE {
+        return;
+    }
+    out.push((prefix.to_string(), d.to_string()));
+    for f in fs {
+        record_decls(&f.ty, types, &format!("{prefix}{}.", f.name), out);
+    }
+}
+
+/// Whether a row of `body` may leave each name's record other than as it
+/// arrived, where [`Arrays::assumed`] gave it its invariants: a row writes
+/// into it, takes a part of it, or passes a part of it to a call that
+/// modifies it, or a row binds it other than to a call's result or a
+/// record no name holds. A name no row leaves so holds its invariants from
+/// where it arrives on, so it shows them nowhere.
+fn dirty(body: &Body) -> Vec<bool> {
+    let mut out = vec![false; body.names.len()];
+    let mut mark = |p: &Place| {
+        if let Some(n) = p.root() {
+            out[n.index()] = true;
+        }
+    };
+    let mut bound = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        match s {
+            St::Store { place, .. } => mark(place),
+            St::Let(n, rhs) => match rhs {
+                Rhs::Take(p) => mark(p),
+                Rhs::Call { .. } => {}
+                Rhs::Read(p) if Arrays::held_elsewhere(p) => {}
+                _ => bound.push(*n),
+            },
+            St::Switch { arms, .. } => {
+                bound.extend(arms.iter().flat_map(|a| a.binds.iter().copied()))
+            }
+            _ => {}
+        }
+        if let St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } = s
+        {
+            for (a, cap) in args {
+                if let (
+                    Arg::Place(p),
+                    vyrn_frontend::ast::Capability::Modify
+                    | vyrn_frontend::ast::Capability::Consume,
+                ) = (a, cap)
+                {
+                    if !matches!(p, Place::Name(_)) {
+                        mark(p);
+                    }
+                }
+            }
+        }
+    }
+    for n in bound {
+        out[n.index()] = true;
+    }
+    out
 }
 
 /// What the model makes of a check a build runs and of an `Int64`
@@ -2001,7 +2353,7 @@ pub fn exact(body: &Body, slots: &Slots) -> bool {
 /// ([`Arrays::unread`]).
 fn read_whole(body: &Body, slots: &Slots, mode: Mode) -> Result<(Vec<Stmt>, bool), Unfit> {
     let whole = std::cell::Cell::new(true);
-    let ss = model_of(body, slots, &whole, mode)?;
+    let ss = model_of(body, slots, &whole, mode, None)?;
     Ok((ss, whole.get()))
 }
 
@@ -2010,6 +2362,7 @@ fn model_of(
     slots: &Slots,
     whole: &std::cell::Cell<bool>,
     mode: Mode,
+    contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
     if !body.lambdas.is_empty() {
         return Err("a lambda");
@@ -2042,6 +2395,10 @@ fn model_of(
         }
     }
     let once: Vec<bool> = lets.iter().map(|k| *k == 1).collect();
+    let dirty = match contract {
+        Some(_) => dirty(body),
+        None => Vec::new(),
+    };
     let reassigned = reassigned(body, slots);
     let unread: Vec<usize> = (read.iter().enumerate())
         .filter(|(_, r)| !**r)
@@ -2073,8 +2430,26 @@ fn model_of(
             whole: true,
             kept: mode != Mode::Shows,
             wraps: mode == Mode::Wraps,
+            contract,
+            dirty: dirty.clone(),
+            shown: vec![false; dirty.len()],
         };
         let mut ss = m.rows(&body.stmts)?;
+        // A record parameter holds its invariants where the body starts, and
+        // must hold them again at each return: a write may have changed it.
+        // An exported body's arguments come from the host, which shows
+        // nothing.
+        let held: Vec<Poly> = (body.params.iter())
+            .filter(|_| !body.export)
+            .flat_map(|p| m.invariant(p.index()))
+            .collect();
+        // A run that falls off the end returns there.
+        if contract.is_some_and(|c| c.oblige) && !crate::core::returns(&body.stmts) {
+            ss.extend(m.at_return());
+        }
+        if !held.is_empty() {
+            ss.insert(0, Stmt::Assume(held, Vec::new()));
+        }
         whole.set(m.whole);
         // The arrays of a parameter's records start of one length.
         for p in body.params.iter().filter(|p| slots.records(p.index())) {
@@ -2575,6 +2950,15 @@ struct Arrays<'a> {
     kept: bool,
     /// Whether an `Int64` operation wraps ([`Arrays::wrapping`]).
     wraps: bool,
+    /// The record invariants the rows assume and, where it obliges, show.
+    contract: Option<Contract<'a>>,
+    /// Whether a row may leave each name's record other than as it arrived
+    /// ([`dirty`]): only such a name shows its invariants.
+    dirty: Vec<bool>,
+    /// Whether each name holds its invariants as the rows so far left it,
+    /// shown or assumed with no write since, in straight-line rows: a name
+    /// that does shows them again nowhere.
+    shown: Vec<bool>,
 }
 
 impl Arrays<'_> {
@@ -2962,7 +3346,14 @@ impl Arrays<'_> {
             true => Ex::Op("Vyrn.Ex.le", vec![a.clone(), Ex::Lit(hi - c)]),
             false => Ex::Op("Vyrn.Ex.le", vec![Ex::Lit(lo - c), a.clone()]),
         };
-        let test = self.slots.test;
+        // A slot no oracle's value passes through holds whether the step has
+        // room, so `cmpF` resolves each branch on it: the last temporary a
+        // ghost may take ([`reghost`]), where the body has no ghost; the
+        // test slot, through which a value may pass, where it has.
+        let test = match self.ghosts.known.is_empty() {
+            true => self.slots.ghost + GHOSTS + REGHOSTS - 1,
+            false => self.slots.test,
+        };
         Some(Stmt::Block(vec![
             Stmt::Set(test, room),
             Stmt::Ite(Ex::Var(test), vec![Stmt::Set(x, e.clone())], vec![wrapped]),
@@ -3108,9 +3499,256 @@ impl Arrays<'_> {
             .collect()
     }
 
+    fn obliges(&self) -> bool {
+        self.contract.is_some_and(|c| c.oblige)
+    }
+
+    /// The record invariants of name `x` over its slots: of its type's
+    /// declaration and of each record field's. Empty for any other name, and
+    /// for an invariant naming a field the model does not hold.
+    fn invariant(&self, x: usize) -> Vec<Poly> {
+        let Some(c) = self.contract else {
+            return Vec::new();
+        };
+        if c.invariants.is_empty() || !matches!(self.slots.kind(x), Kind::Record { .. }) {
+            return Vec::new();
+        }
+        let Some(info) = self.body.names.get(x) else {
+            return Vec::new();
+        };
+        let mut decls = Vec::new();
+        record_decls(&info.ty, c.types, "", &mut decls);
+        let mut out = Vec::new();
+        for (prefix, d) in decls {
+            for inv in c.invariants.of.get(&d).into_iter().flatten() {
+                let poly = inv.iter().try_fold(Poly::constant(0), |p, (part, k)| {
+                    let at = match part {
+                        Part::One => return Some(p.shift(i128::from(*k))),
+                        Part::Val(f) => {
+                            let y = self.slots.field(x, &format!("{prefix}{f}"))?;
+                            (!self.slots.list(y)).then_some(y)?
+                        }
+                        Part::Len(f) => {
+                            let y = self.slots.field(x, &format!("{prefix}{f}"))?;
+                            match self.slots.list(y) {
+                                true => len_at(y)?,
+                                // A field of a string or an array of words
+                                // holds its length.
+                                false => y,
+                            }
+                        }
+                    };
+                    Some(p.plus(&Poly::var(at, i128::from(*k)), 1))
+                });
+                out.extend(poly);
+            }
+        }
+        out
+    }
+
+    /// Whether a record value at place `p` is held by no name: an element,
+    /// a key's value or module state, or a field of one.
+    fn held_elsewhere(p: &Place) -> bool {
+        match p {
+            Place::Name(_) => false,
+            Place::Field(b, _) => Self::held_elsewhere(b),
+            Place::Elem(..) | Place::Key(..) | Place::Global(_) => true,
+        }
+    }
+
+    /// The declaration of the record whose field place `p` writes, where
+    /// the model can name it; `None` for a place of module state or a key.
+    fn written_decl(&self, p: &Place) -> Option<Option<String>> {
+        fn ty_of(a: &Arrays, p: &Place) -> Option<Type> {
+            let types = a.contract?.types;
+            let resolve = |t: Type| match t {
+                Type::Named(d) => match types.get(d.as_str()) {
+                    Some(decl) if decl.base.array_of().is_some() && decl.type_params.is_empty() => {
+                        decl.base.clone()
+                    }
+                    _ => Type::Named(d),
+                },
+                t => t,
+            };
+            Some(resolve(match p {
+                Place::Name(n) => a.body.names[n.index()].ty.clone(),
+                Place::Elem(b, _) => ty_of(a, b)?.array_of()?.clone(),
+                Place::Field(b, f) => {
+                    let fs = record_fields(&ty_of(a, b)?, types)?;
+                    fs.into_iter().find(|x| &x.name == f)?.ty
+                }
+                Place::Key(..) | Place::Global(_) => return None,
+            }))
+        }
+        let Place::Field(b, _) = p else {
+            return Some(None);
+        };
+        match ty_of(self, b) {
+            Some(Type::Named(d)) => Some(Some(d.to_string())),
+            Some(_) => Some(None),
+            None => None,
+        }
+    }
+
+    /// What row `s` must show of the record invariants before it runs: each
+    /// record name it hands on or passes to a call holds its type's, and a
+    /// write into a field of a record no name holds shows nothing of it, so
+    /// it obliges what no proof closes where that record's type has any.
+    fn obliged(&mut self, s: &St) -> Vec<Stmt> {
+        let Some(c) = self.contract else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        let mut broken = false;
+        let mut place = |p: &Place, writes: bool| {
+            if writes && Self::held_elsewhere(p) && matches!(p, Place::Field(..)) {
+                broken |= match self.written_decl(p) {
+                    Some(Some(d)) => c.invariants.of.get(&d).is_some_and(|v| !v.is_empty()),
+                    Some(None) => false,
+                    None => !c.invariants.is_empty(),
+                };
+            }
+        };
+        match s {
+            // A record parameter must hold its invariants again where the
+            // body returns: a write may have changed it.
+            St::Return { .. } => names.extend(&self.body.params),
+            St::Store { place: p, .. } => place(p, true),
+            St::Let(_, Rhs::Call { args, .. })
+            | St::Do {
+                rhs: Rhs::Call { args, .. },
+                ..
+            } => {
+                for (a, cap) in args {
+                    match a {
+                        Arg::Val(Val::Name(n)) => names.push(*n),
+                        Arg::Place(p) if !Self::held_elsewhere(p) => names.extend(p.root()),
+                        Arg::Place(p) => place(p, *cap == vyrn_frontend::ast::Capability::Modify),
+                        Arg::Val(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        s.operands(&mut |v, u| {
+            if let (Val::Name(n), Use::Hand) = (v, u) {
+                names.push(*n);
+            }
+        });
+        names.sort();
+        names.dedup();
+        names.retain(|n| self.dirty[n.index()] && !self.shown[n.index()]);
+        for n in &names {
+            self.shown[n.index()] = true;
+        }
+        let mut out: Vec<Stmt> = (names.into_iter())
+            .map(|n| self.invariant(n.index()))
+            .filter(|ps| !ps.is_empty())
+            .map(|ps| Stmt::Check(ps, Raises::Where))
+            .collect();
+        if broken {
+            out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
+        }
+        out
+    }
+
+    /// What a return shows: each record parameter it may have changed.
+    fn at_return(&mut self) -> Vec<Stmt> {
+        let params: Vec<Name> = (self.body.params.iter())
+            .filter(|p| self.dirty[p.index()] && !self.shown[p.index()])
+            .copied()
+            .collect();
+        (params.into_iter())
+            .map(|p| self.invariant(p.index()))
+            .filter(|ps| !ps.is_empty())
+            .map(|ps| Stmt::Check(ps, Raises::Where))
+            .collect()
+    }
+
+    /// What row `s` lets the model assume of the record invariants after it
+    /// runs: a record a call answers, or one read from an element, a key or
+    /// module state, holds its type's, and so does a record name a call
+    /// modifies, which the callee shows at its return.
+    fn assumed(&mut self, s: &St) -> Vec<Stmt> {
+        if self.contract.is_none() {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        match s {
+            St::Let(n, Rhs::Call { .. }) => names.push(*n),
+            St::Let(n, Rhs::Read(p) | Rhs::Take(p)) if Self::held_elsewhere(p) => names.push(*n),
+            _ => {}
+        }
+        if let St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } = s
+        {
+            for (a, cap) in args {
+                if let (
+                    Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)),
+                    vyrn_frontend::ast::Capability::Modify,
+                ) = (a, cap)
+                {
+                    names.push(*m);
+                }
+            }
+        }
+        for n in &names {
+            self.shown[n.index()] = true;
+        }
+        (names.into_iter())
+            .map(|n| self.invariant(n.index()))
+            .filter(|ps| !ps.is_empty())
+            .map(|ps| Stmt::Assume(ps, Vec::new()))
+            .collect()
+    }
+
+    /// [`Arrays::shown`] after row `s`: a write into a name, a take or a
+    /// modifying call of a part of it, or a new binding of it leaves it
+    /// unshown, and so does every row that holds rows, for each name.
+    fn unshow(&mut self, s: &St) {
+        if self.contract.is_none() {
+            return;
+        }
+        match s {
+            St::If { .. } | St::Loop { .. } | St::Switch { .. } | St::Block { .. } => {
+                self.shown.fill(false);
+            }
+            St::Store { place, .. } | St::Let(_, Rhs::Take(place)) => {
+                if let Some(n) = place.root() {
+                    self.shown[n.index()] = false;
+                }
+            }
+            _ => {}
+        }
+        if let St::Let(n, _) = s {
+            self.shown[n.index()] = false;
+        }
+        if let St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } = s
+        {
+            for (a, _) in args {
+                if let Arg::Place(p) = a {
+                    if let Some(n) = p.root() {
+                        self.shown[n.index()] = false;
+                    }
+                }
+            }
+        }
+    }
+
     fn rows(&mut self, ss: &[St]) -> Result<Vec<Stmt>, Unfit> {
         let mut out = Vec::with_capacity(ss.len());
         for s in ss {
+            // A loop's head meets writes its turns make.
+            if let (St::Loop { .. }, Some(_)) = (s, self.contract) {
+                self.shown.fill(false);
+            }
             let row = match self.row(s) {
                 Ok(row) => row,
                 Err(why) => {
@@ -3119,15 +3757,43 @@ impl Arrays<'_> {
                 }
             };
             let row = match (row, s) {
-                (Some(Stmt::Check(ps, _)), St::Check(c)) if self.kept && c.runs() => {
+                (Some(Stmt::Check(ps, _)), St::Check(c))
+                    if self.kept && c.runs() || self.obliges() =>
+                {
                     Some(Stmt::Assume(ps, Vec::new()))
                 }
                 (row, _) => row,
+            };
+            if self.obliges() {
+                let checks = self.obliged(s);
+                out.extend(checks);
+            }
+            // A loop tries each record name's invariants as its own.
+            let row = match row {
+                Some(Stmt::Loop {
+                    inv,
+                    quants,
+                    body,
+                    line,
+                    mut heads,
+                }) if self.contract.is_some() => {
+                    heads.extend((0..self.body.names.len()).flat_map(|x| self.invariant(x)));
+                    Some(Stmt::Loop {
+                        inv,
+                        quants,
+                        body,
+                        line,
+                        heads,
+                    })
+                }
+                row => row,
             };
             if let Some(s) = row {
                 self.track(&s);
                 out.push(s);
             }
+            self.unshow(s);
+            out.extend(self.assumed(s));
         }
         Ok(out)
     }
@@ -3163,8 +3829,12 @@ impl Arrays<'_> {
         callee: &str,
         args: &[(Arg, vyrn_frontend::ast::Capability)],
     ) -> Option<Stmt> {
-        let [((None, None), (lo, hi))] = prelude::resizes(callee, args)? else {
-            return None;
+        let (lo, hi) = match copies(callee) {
+            true => (&0, &Some(0)),
+            false => match prelude::resizes(callee, args)? {
+                [((None, None), (lo, hi))] => (lo, hi),
+                _ => return None,
+            },
         };
         self.view(n)?;
         let base = match &args.first()?.0 {
@@ -3449,6 +4119,13 @@ impl Arrays<'_> {
                     Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => self.length_of(*m)?,
                     Rhs::Make(Ctor::Array, vs) => Ex::Lit(vs.len() as i128),
                     Rhs::Val(Val::Lit(Lit::Str(text))) => Ex::Lit(text.len() as i128),
+                    // A copy is as long as what it copies.
+                    Rhs::Call { callee, args, .. } if copies(callee) => match args.first() {
+                        Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => {
+                            self.length_of(*m)?
+                        }
+                        _ => return Err("a copy of a place other than a name"),
+                    },
                     rhs if pure(rhs) => {
                         let call = Ex::Call(OPAQUE, Vec::new(), Vec::new());
                         Ex::Fit(0, MAX as u128 + 1, Box::new(call))
@@ -3575,9 +4252,12 @@ impl Arrays<'_> {
                     }
                     let at = (fs.iter().position(|g| *g == f.name))
                         .ok_or("a record literal that fills no field")?;
-                    let v = match (&vs[at], bounds(&f.ty)) {
-                        (Val::Name(m), None) => self.length_of(*m)?,
-                        (v, _) => self.val_at(v, x)?,
+                    let v = match (&vs[at], bounds(&f.ty), inner_elem(&f.ty)) {
+                        // A field the model holds nothing of takes nothing.
+                        (_, None, None) => continue,
+                        (Val::Name(m), None, _) => self.length_of(*m)?,
+                        (Val::Lit(Lit::Str(text)), None, _) => Ex::Lit(text.len() as i128),
+                        (v, _, _) => self.val_at(v, x)?,
                     };
                     sets.push(Stmt::Set(x, v));
                 }

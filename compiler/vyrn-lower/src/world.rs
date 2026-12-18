@@ -2,7 +2,9 @@
 //! the pipeline's judgments and every emitter read it by reference. It holds
 //! no `Rc` and no cell, so it is `Send + Sync`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use crate::model::Invariants;
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
 
@@ -67,6 +69,8 @@ pub struct World {
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
     summaries: OnceLock<crate::elide::Summaries>,
+    /// The record invariants every body shows ([`World::invariants`]).
+    invariants: OnceLock<Invariants>,
     /// The declared result clause of each body that has one, which a body of
     /// a `proved` module reads in place of `summaries` ([`World::body_at`]).
     declared: OnceLock<crate::elide::Summaries>,
@@ -564,7 +568,106 @@ impl World {
             .filter(|(st, _)| matches!(st, St::Check(c) if c.verdict == Verdict::Proved))
             .count();
         let types = self.ownership.proto.types();
-        (removed > 0 && crate::vcgen::removed(body, types)).then_some(removed)
+        (removed > 0 && crate::vcgen::removed(body, types, self.invariants())).then_some(removed)
+    }
+
+    /// The record invariants of [`crate::elide::Summaries::invariants`]
+    /// that every body shows where a record it holds leaves it, under the
+    /// invariants it assumes where one arrives ([`crate::vcgen::obliged`]):
+    /// the greatest such set, each round dropping every declaration a body
+    /// fails to show, or one a body the model cannot read mentions. Sound
+    /// by induction on a run's steps: a record a step reads was handed on by
+    /// an earlier step that showed it. Empty where a body that runs may be
+    /// missing.
+    pub fn invariants(&self) -> &Invariants {
+        self.invariants.get_or_init(|| {
+            let _p = vyrn_frontend::prof::phase("vcgen: invariants");
+            let mut kept = self.summaries().invariants();
+            let mut broken = BTreeMap::new();
+            let types = self.ownership.proto.types();
+            if kept.is_empty() || self.bodies.values().any(Option::is_none) {
+                return Invariants::default();
+            }
+            let mut ids: Vec<FnId> = (self.bodies.keys())
+                .filter(|f| !self.unreached.contains(f))
+                .copied()
+                .collect();
+            ids.sort_by_key(|f| f.index());
+            // Each body's mentioned declarations with invariants, and whether
+            // its last proof stands: a proof stands until a declaration it
+            // mentions drops, since it assumed only those.
+            let mut stands: HashMap<FnId, bool> = HashMap::new();
+            loop {
+                let mut changed = false;
+                for &id in &ids {
+                    let Some(Some(s)) = self.bodies.get(&id) else {
+                        continue;
+                    };
+                    if stands.get(&id) == Some(&true) {
+                        continue;
+                    }
+                    let body = &s.body;
+                    let mut mentioned = BTreeSet::new();
+                    for n in &body.names {
+                        mentions(&n.ty, types, &mut mentioned);
+                    }
+                    mentioned.retain(|d| kept.of.contains_key(d));
+                    if mentioned.is_empty() {
+                        stands.insert(id, true);
+                        continue;
+                    }
+                    let fails = |only: &Invariants| {
+                        !crate::vcgen::obliged(body, types, only).unwrap_or(false)
+                    };
+                    if !fails(&kept) {
+                        stands.insert(id, true);
+                        continue;
+                    }
+                    // A body that fails drops each declaration it fails
+                    // alone, or every one it mentions where none fails alone.
+                    let mut alone: Vec<String> = match mentioned.len() {
+                        1 => Vec::new(),
+                        _ => (mentioned.iter())
+                            .filter(|d| {
+                                let mut only = kept.clone();
+                                only.of.retain(|e, _| e == *d);
+                                fails(&only)
+                            })
+                            .cloned()
+                            .collect(),
+                    };
+                    if alone.is_empty() {
+                        alone = mentioned.iter().cloned().collect();
+                    }
+                    // A drop takes effect at once: every later proof
+                    // assumes less, and each proof it may have served is
+                    // read again.
+                    kept.of.retain(|d, _| !alone.contains(d));
+                    for (other, ok) in stands.iter_mut() {
+                        let Some(Some(o)) = self.bodies.get(other) else {
+                            continue;
+                        };
+                        let mut m = BTreeSet::new();
+                        for n in &o.body.names {
+                            mentions(&n.ty, types, &mut m);
+                        }
+                        if alone.iter().any(|d| m.contains(d)) {
+                            *ok = false;
+                        }
+                    }
+                    for d in alone {
+                        broken.entry(d).or_insert(id);
+                    }
+                    stands.insert(id, true);
+                    changed = true;
+                }
+                if !changed || kept.is_empty() {
+                    break;
+                }
+            }
+            kept.broken = broken;
+            kept
+        })
     }
 
     /// The run-time checks of `s` its proof covers: its `proof` block's
@@ -940,4 +1043,24 @@ mod tests {
         assert_eq!(rel.rows_of(&id(3)), [id(0)]);
         assert!(rel.rows_of(&id(9)).is_empty());
     }
+}
+
+/// Each record declaration `ty` reaches: its own, and each its fields,
+/// payloads and arguments reach.
+fn mentions(
+    ty: &Type,
+    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    out: &mut BTreeSet<String>,
+) {
+    vyrn_frontend::types::walk_type(ty, &mut |t| {
+        let d = match t {
+            Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _) => d,
+            _ => return,
+        };
+        if out.insert(d.to_string()) {
+            if let Some(decl) = types.get(d.as_str()) {
+                mentions(&decl.base, types, out);
+            }
+        }
+    });
 }

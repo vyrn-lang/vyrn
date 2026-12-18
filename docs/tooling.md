@@ -363,7 +363,11 @@ compile, except `--contract`.
   `yes, the logic kernel proves its N removed checks` where the compiler
   proves, for the function's whole body, that no check the elision removed
   can fail while each kept check runs; elsewhere the removed checks rest on
-  the elision's own facts. `kernel:` says
+  the elision's own facts. Such a proof may read a record's invariant, a
+  fact the elision infers of every value of its type (`at <= text.length`),
+  where the record comes from a parameter, a call or an element: the
+  compiler proves it holds wherever any body hands such a record on, and
+  drops the type's invariants if one body does not. `kernel:` says
   whether a GPU could run it, by these rules in this order: its effect set
   is empty; it is trap-free; it is in no cycle of the call graph; every
   parameter, local and result is an integer or `Bool`, or a `read` array of

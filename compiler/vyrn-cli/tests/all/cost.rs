@@ -121,6 +121,14 @@ fn a_whole_body_proof_of_the_removed_checks_is_named() {
     holds("whole", "compiler/vyrn-cli/tests/cost/whole.vyrn");
 }
 
+/// A whole-body proof reads a record's invariant where the record arrives, which every body
+/// that hands such a record on shows: `behind` indexes one before a cursor no body moves past
+/// its text.
+#[test]
+fn a_whole_body_proof_reads_a_record_invariant_every_body_shows() {
+    holds("invariants", "compiler/vyrn-cli/tests/cost/invariants.vyrn");
+}
+
 /// Each rule a function fails as a kernel, once and in the order checked, and a kernel of each
 /// form: native with 32-bit integers alone and with a counter loop and a `read` array, packed,
 /// emulated, and emulated by a callee's form.

@@ -2330,7 +2330,7 @@ pub fn closes(body: &Body, types: &Types) -> bool {
 
 /// Whether the logic kernel accepts a proof of the rows a pass removed
 /// from `body`, each check a build runs assumed ([`model::removed`]).
-pub fn removed(body: &Body, types: &Types) -> bool {
+pub fn removed(body: &Body, types: &Types, invariants: &model::Invariants) -> bool {
     let Ok(slots) = Slots::of(body, types) else {
         return false;
     };
@@ -2340,12 +2340,34 @@ pub fn removed(body: &Body, types: &Types) -> bool {
     // Most bodies show each operation fits; one that does not tries again
     // with each wrapping, as the wasm does.
     [false, true].into_iter().any(|wraps| {
-        let Ok(ss) = model::removed(body, &slots, wraps) else {
+        let contract = model::Contract {
+            invariants,
+            types,
+            oblige: false,
+        };
+        let Ok(ss) = model::removed(body, &slots, wraps, Some(contract)) else {
             return false;
         };
         let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
         matches!(out, Some(Ok(())))
     })
+}
+
+/// Whether the logic kernel proves `body` shows the record `invariants` it
+/// must ([`model::obligations`]), each assumed where a record arrives:
+/// `Some(true)` where it proves them or there are none, `None` where the
+/// model cannot read the body.
+pub fn obliged(body: &Body, types: &Types, invariants: &model::Invariants) -> Option<bool> {
+    let slots = Slots::of(body, types).ok()?;
+    let ss = model::obligations(body, &slots, invariants, types).ok()?;
+    let Some(ss) = ss else {
+        return Some(true);
+    };
+    let _p = vyrn_frontend::prof::phase("vcgen");
+    let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
+    let close = |g: &Goal| g.proof(&linear, slots.r, true).ok_or(());
+    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
+    Some(matches!(out, Some(Ok(()))))
 }
 
 /// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
