@@ -282,6 +282,12 @@ impl ModuleResolver for RecordingResolver<'_> {
 /// collapses duplicate separators.
 pub(crate) fn normalize(path: &str) -> String {
     let slashed = path.replace('\\', "/");
+    // A verbatim path (`\\?\D:\..`, which `canonicalize` gives on Windows)
+    // names the same file as the path after its prefix.
+    let slashed = match slashed.strip_prefix("//?/") {
+        Some(rest) => rest.to_string(),
+        None => slashed,
+    };
     let mut out: Vec<&str> = Vec::new();
     for seg in slashed.split('/') {
         match seg {
@@ -298,7 +304,7 @@ pub(crate) fn normalize(path: &str) -> String {
     }
     let joined = out.join("/");
     // Preserve absolute paths / drive letters ("N:/..", "/..").
-    if path.starts_with('/') && !joined.starts_with('/') {
+    if slashed.starts_with('/') && !joined.starts_with('/') {
         format!("/{joined}")
     } else {
         joined
@@ -1682,8 +1688,11 @@ pub const STRING_FAULT: &str = "text$stringFault";
 /// declares, which is what a call reads before the link renames it.
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
     let row = crate::prelude::builtin(name).into_iter();
-    let op = (crate::prelude::intrinsic_ops().iter())
-        .filter(move |o| o.name == name || unprefixed(o.name) == name);
+    let op = (crate::prelude::intrinsic_ops().iter()).filter(move |o| {
+        o.name == name
+            || unprefixed(o.name) == name
+            || crate::types::impl_method_member(o.name) == Some(name)
+    });
     (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
         .chain(op.flat_map(|o| o.route(false).into_iter().chain(o.gen_route)))
 }
@@ -2143,6 +2152,7 @@ fn load_modules(
                     tests: Vec::new(),
                     benches: Vec::new(),
                     theorems: Vec::new(),
+                    lemmas: Vec::new(),
                     logic: None,
                     run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
@@ -3037,7 +3047,7 @@ impl Bodies {
             program.impls.sort_by_key(|i| (i.line, i.col));
             return Ok(false);
         }
-        if std_given(opts) && !logic_module(key, opts) {
+        if std_given(opts) && !logic_module(key, &program.imports, opts) {
             for (fi, names) in &self.given {
                 let names = GivenNames::new(self.names.clone(), names.clone());
                 program.functions[*fi].body = Body::Given(names);
@@ -7902,6 +7912,7 @@ fn link(
     let mut extra_protocols = Vec::new();
     let mut extra_contracts = Vec::new();
     let mut extra_impls = Vec::new();
+    let mut extra_lemmas = Vec::new();
     // Every module's state joins the linked program and initializes before
     // `main` in linker order: dependencies first.
     let mut extra_globals = Vec::new();
@@ -7924,6 +7935,11 @@ fn link(
             extra_protocols.extend(p.protocols);
             extra_contracts.extend(p.contracts);
             extra_impls.extend(p.impls.into_iter().filter(|i| !i.is_built_in()));
+            let key = Name::from(m.key.as_str());
+            extra_lemmas.extend((p.lemmas.into_iter()).map(|mut t| {
+                t.module = Some(key.clone());
+                t
+            }));
             extra_globals.extend(p.globals);
         }
     }
@@ -7964,6 +7980,7 @@ fn link(
     program.contracts.extend(extra_contracts);
     program.impls.retain(|i| !i.is_built_in());
     program.impls.extend(extra_impls);
+    program.lemmas = extra_lemmas;
     // Init order: `modules` pushes each module after its imports and
     // the root last, so `extra_globals` is already post-order over the import
     // graph, and the root's globals go last.
@@ -8589,6 +8606,9 @@ fn parse_reached(
         for d in contracts.filter_map(|m| m.default()) {
             crate::ast::expr_spelled(d, &mut names);
         }
+        for d in m.program.derivations() {
+            d.spelled(&mut names);
+        }
         let imports = m.program.imports.iter().flat_map(|imp| &imp.names);
         let imported = imports.map(|n| n.original.as_str());
         names.extend(imported.filter(|n| !generators.contains(*n)));
@@ -8647,7 +8667,8 @@ fn parse_reached(
             // The emitter calls a runtime module's functions by name.
             let gift = (spelled.clone().filter(|_| giving))
                 .filter(|_| runtime_module(&m.key, opts).is_none());
-            let kept = spelled.filter(|_| std_given(opts) && !logic_module(&m.key, opts));
+            let kept = spelled
+                .filter(|_| std_given(opts) && !logic_module(&m.key, &m.program.imports, opts));
             if let Some(g) = gift.or(kept) {
                 for n in g.iter() {
                     reach(n, &mut waiting, &mut work);
@@ -8765,13 +8786,19 @@ fn parse_reached(
 }
 
 /// The runtime module ([`RT_MODULES`]) `key` is, if it is one.
-/// Whether the module keyed `key` is std/logic, whose bodies only the logic
-/// reads: a load parses each, never gives it. The file name decides before
-/// the specifier allocates.
-fn logic_module(key: &str, opts: &LoadOptions) -> bool {
+/// Whether the module keyed `key`, whose imports are `imports`, holds
+/// bodies only the logic reads: std/logic, or a std module built on it,
+/// such as std/lawful. A load parses each such body, never gives it, so a
+/// program pays for a logic module's bodies only where it imports it. The
+/// file name decides std/logic before the specifier allocates.
+fn logic_module(key: &str, imports: &[ImportDecl], opts: &LoadOptions) -> bool {
     let file = LOGIC_SPEC.rsplit('/').next().unwrap_or(LOGIC_SPEC);
-    key.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file))
-        && import_specifier("", key, opts.std_root.as_deref()) == LOGIC_SPEC
+    let on_logic = |i: &ImportDecl| matches!(&i.source, ImportSource::Path(p) if p == LOGIC_SPEC);
+    let logic = key.strip_suffix(".vyrn").is_some_and(|k| k.ends_with(file));
+    match logic {
+        true => import_specifier("", key, opts.std_root.as_deref()) == LOGIC_SPEC,
+        false => imports.iter().any(on_logic) && in_std(key, opts),
+    }
 }
 
 fn runtime_module(key: &str, opts: &LoadOptions) -> Option<&'static RtModule> {
@@ -9008,6 +9035,9 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
     let defaults = (program.contracts.iter().flat_map(|c| &c.members)).filter_map(|m| m.default());
     for d in defaults {
         crate::ast::expr_spelled(d, &mut work);
+    }
+    for d in program.derivations() {
+        d.spelled(&mut work);
     }
     for m in (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places)) {
         if let Some(b) = m.body.written() {
@@ -9833,6 +9863,24 @@ mod tests {
     // Tests of this module's internals only. A test that runs a linked program
     // needs the driver's engine, and a dev-dependency on `vyrn-cli` would build a
     // second copy of this crate, so those tests live in `tests/loader_run.rs`.
+
+    /// A verbatim path, as `canonicalize` spells one on Windows, keys the
+    /// same module as its plain spelling, so a std module under it keeps its
+    /// `std/` specifier.
+    #[test]
+    fn a_verbatim_path_keys_its_plain_module() {
+        let key = r"\\?\D:\a\vyrn\std\logic.vyrn";
+        assert_eq!(normalize(key), "D:/a/vyrn/std/logic.vyrn");
+        assert_eq!(
+            import_specifier("", key, Some("D:/a/vyrn/std")),
+            "std/logic"
+        );
+        let root = r"\\?\D:\a\vyrn\std";
+        assert_eq!(
+            import_specifier("", "D:/a/vyrn/std/lawful.vyrn", Some(root)),
+            "std/lawful"
+        );
+    }
 
     /// A torn key would tag entries no other process trusts, for this process's life.
     #[test]

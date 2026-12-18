@@ -50,6 +50,7 @@ pub mod symbols;
 pub mod toolpin;
 pub mod trap;
 pub mod types;
+pub mod unparse;
 pub mod validate;
 
 pub use symbols::{

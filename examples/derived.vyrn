@@ -1,0 +1,105 @@
+/// Derived impls: a memberless impl asks the protocol to derive its members
+/// over the type's fields, as each protocol's fold declares.
+///
+/// `Eq` compares field by field and stops at the first that differs (for an
+/// enum, the variant, then the payload), and `Hashable` folds each field's
+/// hash with FNV-1a's mix. A user protocol declares its own fold the same
+/// way: `Pretty` writes the type's or variant's name and each field's name,
+/// and `Before` orders lexicographically, stopping at the first field that
+/// differs, and orders two variants by their declaration.
+import { print } from "std/io"
+
+protocol Pretty {
+    fn pretty(self) -> String
+    derive pretty {
+        start(name) => name + "("
+        field(text, x, name, at) => text + (if at > 0 { ", " } else { "" }) + name + ": " + x.pretty()
+        finish(text) => text + ")"
+    }
+}
+
+protocol Before {
+    fn before(self, other: Self) -> Bool
+    derive before {
+        start => false
+        field(_, x, y) => x.before(y)
+        stop if x.before(y) || y.before(x)
+        apart(a, b) => a < b
+    }
+}
+
+impl Pretty for Int64 {
+    fn pretty(self) -> String {
+        return self.toString()
+    }
+}
+
+impl Pretty for String {
+    fn pretty(self) -> String {
+        return "'" + self + "'"
+    }
+}
+
+impl Before for Int64 {
+    fn before(self, other: Int64) -> Bool {
+        return self < other
+    }
+}
+
+impl Before for String {
+    fn before(self, other: String) -> Bool {
+        return self < other
+    }
+}
+
+type Point = { x: Int64, name: String }
+
+impl Eq for Point {}
+
+impl Hashable for Point {}
+
+impl Pretty for Point {}
+
+impl Before for Point {}
+
+type Shape = enum { Dot, Circle(Int64), Pair(Int64, String) }
+
+impl Eq for Shape {}
+
+impl Hashable for Shape {}
+
+impl Pretty for Shape {}
+
+impl Before for Shape {}
+
+fn main() -> Int64 {
+    let a = Point { x: 1, name: "a" }
+    let b = Point { x: 1, name: "a" }
+    let c = Point { x: 2, name: "a" }
+    print(a == b)
+    print(a == c)
+    print(a.hash() == b.hash())
+    print(a.hash() == c.hash())
+    print(Circle(3) == Circle(3))
+    print(Circle(3) == Dot)
+    print(Pair(1, "x") == Pair(1, "y"))
+    print(Dot.hash() == Circle(0).hash())
+    print(Point { x: 1, name: "b" }.before(Point { x: 2, name: "a" }))
+    print(Point { x: 2, name: "a" }.before(Point { x: 1, name: "b" }))
+    print(Point { x: 1, name: "a" }.before(Point { x: 1, name: "b" }))
+    print(Point { x: 1, name: "a" }.before(Point { x: 1, name: "a" }))
+    print(Dot.before(Circle(0)))
+    print(Pair(1, "a").before(Circle(9)))
+    print(Pair(1, "a").before(Pair(1, "b")))
+    print(c.pretty())
+    print(Pair(4, "q").pretty())
+    print(Dot.pretty())
+    let mut seen: Map<Point, Int64> = [:]
+    seen[a] = 5
+    print(seen[b] ?? 0)
+    print(seen[c] ?? 0)
+    let mut kinds: Map<Shape, String> = [:]
+    kinds[Pair(1, "x")] = "pair"
+    print(kinds[Pair(1, "x")] ?? "none")
+    return 0
+}

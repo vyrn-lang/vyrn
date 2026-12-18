@@ -56,6 +56,7 @@ mod kernel;
 mod lazyfield;
 mod leanexport;
 mod limits;
+mod logicimages;
 mod lowered;
 mod lowered_dump;
 mod memory;

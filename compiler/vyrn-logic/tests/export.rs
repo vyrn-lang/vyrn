@@ -94,7 +94,6 @@ const LOGIC: [(&str, &[&str]); 5] = [
         &[
             "std.logic.Nat.ring_eq",
             "std.logic.Nat.ofNat",
-            "std.logic.List",
             "std.logic.Nat.omega_eq",
             "std.logic.Nat.omega_le",
             "std.logic.Nat.lt.dec",
@@ -157,21 +156,10 @@ const LOGIC: [(&str, &[&str]); 5] = [
             "Vyrn.Seq.pop_last_eq",
             "Vyrn.Seq.extends_snoc",
             "Vyrn.Seq.truncates_pop",
-            "Vyrn.Seq.Map.get_set",
-            "Vyrn.Seq.Map.has_set_self",
-            "Vyrn.Seq.Map.has_set_other",
-            "Vyrn.Seq.Map.get_remove",
-            "Vyrn.Seq.Map.has_remove_self",
-            "Vyrn.Seq.Map.has_remove_other",
-            "Vyrn.Seq.Map.same_keys_set",
-            "Vyrn.Seq.Map.get_of_has",
-            "Vyrn.Seq.Map.has_same_keys",
             "Vyrn.Seq.frame_keep",
             "Vyrn.Seq.every_keep",
             "Vyrn.Seq.frame_same",
             "Vyrn.Seq.same_trans",
-            "Vyrn.Seq.Map.atSet_clause",
-            "Vyrn.Seq.Map.remove_clause",
         ],
     ),
 ];
@@ -191,74 +179,14 @@ fn std_logic_rechecks() {
     }
 }
 
-/// What an image keeps of its export.
-enum Keep {
-    /// Every constant, with its proofs.
-    All,
-    /// The constants these names reach, each theorem by its statement alone
-    /// ([`image::statements`]): a check the compiler runs needs no proof's
-    /// value.
-    Names(&'static [&'static str]),
-    /// As `Names`, from every constant whose name starts with the prefix.
-    Prefix(&'static str),
-}
-
-/// Each export the compiler embeds, the image of it checked that it embeds
-/// instead, and what the image keeps.
-const IMAGES: [(&str, &str, Keep); 4] = [
-    (
-        "cert.ndjson",
-        "cert.image",
-        Keep::Names(&["Vyrn.check_sound"]),
-    ),
-    ("prove.ndjson", "prove.image", Keep::All),
-    (
-        "toy.ndjson",
-        "toy.image",
-        Keep::Names(&["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"]),
-    ),
-    ("seq.ndjson", "seq.image", Keep::Prefix("Vyrn.Seq.")),
-];
-
-/// Each image is its export, checked. With `VYRN_PIN=write` it rewrites the
-/// image; otherwise a stale image fails.
-#[test]
-fn each_image_is_the_checked_export() {
-    for (file, image_file, keep) in IMAGES {
-        let mut env = Env::default();
-        let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
-        let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
-        assert!(report.refused.is_empty(), "{file} checks");
-        let made = match keep {
-            Keep::All => image::write(&env),
-            Keep::Names(rs) => {
-                let rs: Vec<_> = rs.iter().map(|r| env.store.name(r)).collect();
-                image::statements(&env, &rs)
-            }
-            Keep::Prefix(ns) => {
-                let rs: Vec<_> = (env.consts().iter())
-                    .filter(|c| env.store.show_name(c.name).starts_with(ns))
-                    .map(|c| c.name)
-                    .collect();
-                image::statements(&env, &rs)
-            }
-        };
-        let path = logic_dir().join(image_file);
-        if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
-            std::fs::write(&path, &made).expect("a writable logic directory");
-        }
-        let kept = std::fs::read(&path).expect("the committed image");
-        assert!(
-            made == kept,
-            "{image_file} is stale: run with VYRN_PIN=write"
-        );
-    }
-}
+/// The images the compiler embeds, which `vyrn-cli`'s `logicimages` test
+/// writes from the exports over std/logic's types declared from Vyrn source.
+const IMAGES: [&str; 4] = ["cert.image", "prove.image", "toy.image", "seq.image"];
 
 /// Loading an image and writing it again gives the same bytes.
 #[test]
 fn an_image_loads_to_itself() {
-    for (_, image_file, _) in IMAGES {
+    for image_file in IMAGES {
         let kept = std::fs::read(logic_dir().join(image_file)).expect("the committed image");
         let env = image::load(&kept).expect("the committed image loads");
         assert!(image::write(&env) == kept, "{image_file}");

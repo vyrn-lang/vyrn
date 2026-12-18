@@ -1,0 +1,27 @@
+// A logic function may take a function, a call passes a lambda, and a claim
+// may quantify with `forall`, which `intro` opens.
+
+import { List, Nat } from "std/logic"
+
+fn map<A, B>(f: fn(A) -> B, xs: consume List<A>) -> List<B> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => Cons(f(h), map(f, t)),
+    }
+}
+
+theorem mapId<A>(xs: List<A>) where map(x -> x, xs) == xs {
+    induction xs {
+        Nil => simp(map),
+        Cons(h, t), ih => simp(map, ih),
+    }
+}
+
+theorem addSwaps(n: Nat) where forall m: Nat, m + n == n + m {
+    intro(m)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

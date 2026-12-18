@@ -878,6 +878,37 @@ import { print } from \"std/io\"\n";
     assert!(hover.contains("fn print"), "{hover}");
 }
 
+/// A memberless impl shows the members its protocol's derivation wrote.
+#[test]
+fn hover_on_a_derived_impl_shows_its_members() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let uri = "file:///hover/derived.vyrn";
+    let src = "\
+type Point = { x: Int64, y: Int64 }
+impl Eq for Point {}
+fn main() -> Int64 {
+    return 0
+}\n";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let _ = client.read_notification("textDocument/publishDiagnostics");
+    let hover = hover_value(&mut client, uri, 1, 2).expect("a hover on a derived impl");
+    assert!(
+        hover.contains("let acc1: Bool = self.x == other.x"),
+        "{hover}"
+    );
+    assert!(hover.contains("if !acc1 {"), "{hover}");
+}
+
 /// The hover's `modify` is the only place that says `t.record(..)` mutates `t`.
 #[test]
 fn member_completion_and_hover_show_a_modify_self_receiver() {
@@ -6375,12 +6406,16 @@ fn a_kept_check_hint_says_why_it_stays() {
     );
 }
 
-/// Without a profile, no function has a lens: the line hints say what each line costs.
+/// Without a profile, no function has a run's lens: the line hints say what each line costs,
+/// and a lens states only an inferred contract.
 #[test]
-fn without_a_profile_no_function_has_a_lens() {
+fn without_a_profile_no_function_has_a_runs_lens() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_for_cost(&path, &text);
-    assert_eq!(cost_lenses(&mut client, &uri), Vec::<String>::new());
+    assert_eq!(
+        cost_lenses(&mut client, &uri),
+        ["17 ensures result >= 0 (inferred); each return shows it"]
+    );
 }
 
 /// `word` renders a number into a String and concatenates: 3 blocks, 40 bytes per call.
@@ -6431,6 +6466,57 @@ fn word_file(tag: &str) -> std::path::PathBuf {
     let path = dir.join("word.vyrn");
     std::fs::write(&path, WORD).unwrap();
     plain(&path)
+}
+
+/// Each inferred contract a whole-body proof reads has a lens above its function: its entry
+/// facts, with the callers that show them, and its result facts, which its returns show.
+#[test]
+fn each_inferred_contract_has_a_lens_on_its_item() {
+    let dir = std::env::temp_dir().join(format!("vyrn-lsp-contracts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "import { print } from \"std/io\"
+
+fn third(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+/// The last index of `xs` at most `i`, or -1 where `xs` is empty.
+fn below(xs: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 {
+        return -1
+    }
+    if i < xs.length {
+        return i
+    }
+    return xs.length - 1
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = []
+    xs.push(3)
+    xs.push(1)
+    xs.push(4)
+    if xs.length == 3 {
+        print(third(xs, 2).toString())
+    }
+    let k = below(xs, 7)
+    if k >= 0 {
+        print(xs[k].toString())
+    }
+    return 0
+}
+";
+    std::fs::write(dir.join("contracts.vyrn"), text).unwrap();
+    let path = plain(&dir.join("contracts.vyrn"));
+    let (mut client, uri) = open_for_cost(&path, text);
+    assert_eq!(
+        cost_lenses(&mut client, &uri),
+        [
+            "3 requires i < xs.length and i >= 1 and xs.length >= 1 (inferred); every caller \
+             shows it: `main`",
+            "8 ensures result < xs.length and result >= -1 (inferred); each return shows it",
+        ]
+    );
 }
 
 /// When the source matches the saved profile, the line and the function show the run's blocks.

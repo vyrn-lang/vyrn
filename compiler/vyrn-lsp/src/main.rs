@@ -1063,13 +1063,13 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
     let (line, col) = to_frontend(&text, &p.text_document_position_params.position);
     // The contract note and the derived wire facts stand without an ordinary
     // hover: in an input's embedded code the forward map has nothing for a declaration.
-    let note = match (
+    let notes = [
         contract_hover_note(server, uri, line, col),
         derived_hover_note(server, uri, line, col),
-    ) {
-        (Some(c), Some(d)) => Some(format!("{c}\n\n{d}")),
-        (c, d) => c.or(d),
-    };
+        derived_members_note(server, uri, line),
+    ];
+    let notes: Vec<String> = notes.into_iter().flatten().collect();
+    let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
     // A resolved name, else a class token, whose hover is not fenced.
     let ordinary = if is_vyrn_uri(uri) {
         lookup(server, uri).and_then(|(analysis, _)| match resolve(&analysis, line, col) {
@@ -3385,6 +3385,17 @@ fn route_facts(server: &Server, uri: &Url) -> Rc<Vec<MappedSymbol>> {
 
 /// The derived wire facts (`POST /_/pastes/create`) appended to a hover on a
 /// procedure declaration's own name; a use of the name gets none.
+/// The members a protocol's derivation wrote for the memberless impl on
+/// `line`, fenced as Vyrn source: the source shows only `impl Eq for P {}`.
+fn derived_members_note(server: &Server, uri: &Url, line: usize) -> Option<String> {
+    if !is_vyrn_uri(uri) {
+        return None;
+    }
+    let (analysis, _) = lookup(server, uri)?;
+    let (_, members) = analysis.derived.iter().find(|(l, _)| *l == line)?;
+    Some(format!("Derived members:\n\n```vyrn\n{members}\n```"))
+}
+
 fn derived_hover_note(server: &Server, uri: &Url, line: usize, col: usize) -> Option<String> {
     if !is_vyrn_uri(uri) {
         return None;

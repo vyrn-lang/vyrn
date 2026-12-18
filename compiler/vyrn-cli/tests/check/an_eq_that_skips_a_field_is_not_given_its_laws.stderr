@@ -1,0 +1,1 @@
+an_eq_that_skips_a_field_is_not_given_its_laws.vyrn:13:1: theorem `Tagged.sound` is not proved: no tactic closes the goal, at the goal `_: Int64, _: Int64, _: Int64, _: Int64 |- _ == _ ==> (.. == ..)`

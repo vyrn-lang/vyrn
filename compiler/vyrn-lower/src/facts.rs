@@ -531,7 +531,7 @@ fn kernel_accepts(divisors: &[i64], uses: &[(i64, Lin)], goal: &Lin) -> bool {
             .collect();
         let goal = lin(&key[key.len() - width - 1..]);
         let accepted = lg.scoped(|lg| {
-            let int = lg.k("Int", 0);
+            let int = lg.k(vyrn_logic::INT[0], 0);
             let lin = lg.k("Vyrn.Lin", 0);
             let pair = lg.app("Prod", 2, &[int, lin]);
             let uses: Vec<_> = (used.iter())

@@ -1,0 +1,27 @@
+// A record or an enum the program declares is a type of the logic, declared
+// from its Vyrn source; so is `Option`, which every program names.
+
+type Pair<A, B> = { first: A, second: B }
+
+fn swap<A, B>(p: consume Pair<A, B>) -> Pair<B, A> {
+    return Pair { first: consume p.second, second: consume p.first }
+}
+
+fn firstOf<A, B>(o: consume Option<Pair<A, B>>) -> Option<A> {
+    return match o {
+        None => None,
+        Some(p) => Some(consume p.first),
+    }
+}
+
+theorem swapTwice<A, B>(a: A, b: B) where swap(swap(Pair { first: a, second: b })) == (Pair { first: a, second: b }) {
+    simp(swap)
+}
+
+theorem firstOfSome<A, B>(a: A, b: B) where firstOf(Some(Pair { first: a, second: b })) == Some(a) {
+    simp(firstOf)
+}
+
+fn main() -> Int64 {
+    return 0
+}

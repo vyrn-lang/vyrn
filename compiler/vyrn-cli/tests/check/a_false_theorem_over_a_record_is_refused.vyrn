@@ -1,0 +1,19 @@
+// A theorem over a record of the program that does not hold is refused at
+// the goal its tactics leave open.
+
+type Pair<A, B> = { first: A, second: B }
+
+fn firstOf<A>(o: consume Option<Pair<A, A>>) -> Option<A> {
+    return match o {
+        None => None,
+        Some(p) => Some(consume p.first),
+    }
+}
+
+theorem firstOfSome<A>(a: A, b: A) where firstOf(Some(Pair { first: a, second: b })) == Some(b) {
+    simp(firstOf)
+}
+
+fn main() -> Int64 {
+    return 0
+}

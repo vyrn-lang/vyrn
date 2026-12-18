@@ -24,6 +24,7 @@ fn fromOutside(a: Array<Int64>) -> Int64
    71           index check: it needs `a` non-empty, and `a` is a parameter, so the function cannot know what its callers pass; add `where value.length >= 1` to `a`, and each call checks it where the caller cannot show it
 summary: allocating rows 4 (0 in loops), growing rows 1 (0 in loops), copies 0 (0 in loops), checks kept 8 (2 in loops), checks proved 0 (0 in loops)
   make: trap-free: yes; kernel: no, its effect set is alloc
+    ensures result >= 0 (inferred), unproved: a return does not show it
   drain: trap-free: yes; kernel: no, its effect set is alloc
   fromInput: trap-free: no, it keeps an index check at line 15; kernel: no, its effect set is alloc, read-input
   fromCall: trap-free: no, it keeps an index check at line 23; kernel: no, its effect set is alloc

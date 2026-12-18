@@ -251,6 +251,44 @@ impl fmt::Display for KernelError {
 
 pub type Res<T> = Result<T, KernelError>;
 
+/// std/logic's `Nat`, `Nat.Zero` and `Nat.Succ`: the type of the kernel's
+/// literals, declared from its Vyrn source, which an export reads through
+/// [`LEAN_LINKS`].
+pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
+
+/// The path the logic names each run-time scalar type under: `Int64` is
+/// `std.builtins.Int64`, a definition whose value is its model.
+pub const BUILTINS: &str = "std.builtins";
+
+/// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
+/// equality, so the logic decides equality on that type by `==`.
+pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
+
+/// std/logic's `List`, a run-time `String`'s model: its bytes in order.
+pub const LIST: &str = "std.logic.List";
+
+/// std/logic's `Int` and its two constructors, which Lean's `Int` links to
+/// ([`LEAN_LINKS`]).
+pub const INT: [&str; 3] = [
+    "std.logic.Int",
+    "std.logic.Int.OfNat",
+    "std.logic.Int.NegSucc",
+];
+
+/// Each Lean name an export of `Logic.lean` spells and the std/logic
+/// declaration it stands for, which must be structurally the same: the
+/// identity test checks each pair against the declaration from Vyrn source.
+pub const LEAN_LINKS: [(&str, &str); 8] = [
+    ("Nat", NAT[0]),
+    ("Nat.zero", NAT[1]),
+    ("Nat.succ", NAT[2]),
+    ("Nat.rec", "std.logic.Nat.rec"),
+    ("Int", INT[0]),
+    ("Int.ofNat", INT[1]),
+    ("Int.negSucc", INT[2]),
+    ("Int.rec", "std.logic.Int.rec"),
+];
+
 /// The names the kernel's rules refer to.
 pub(crate) struct Known {
     pub nat: Name,
@@ -306,9 +344,9 @@ impl Default for Env {
             "pow",
         ];
         let k = Known {
-            nat: s.name("Nat"),
-            nat_zero: s.name("Nat.zero"),
-            nat_succ: s.name("Nat.succ"),
+            nat: s.name(NAT[0]),
+            nat_zero: s.name(NAT[1]),
+            nat_succ: s.name(NAT[2]),
             nat_ops: ops.map(|o| s.name(&format!("Nat.{o}"))),
             nat_log2: s.name("Nat.log2"),
             bool_true: s.name("Bool.true"),
@@ -535,6 +573,11 @@ impl Session<'_> {
     /// If `f` is no local of this session.
     pub fn local_type(&self, f: ExprId) -> ExprId {
         self.0.local_type(f)
+    }
+    /// The latest local of type `ty`, where the session has one.
+    pub fn local_of_type(&mut self, ty: ExprId) -> Option<ExprId> {
+        let i = (self.0.lctx.iter()).rposition(|t| *t == ty)?;
+        Some(self.0.env.store.mk(Expr::FVar(i as u32)))
     }
     /// `forall fvars, body`, or `fun` where `pi` is false.
     pub fn bind(&mut self, pi: bool, fvars: &[ExprId], body: ExprId) -> ExprId {

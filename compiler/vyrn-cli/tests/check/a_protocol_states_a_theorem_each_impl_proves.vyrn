@@ -1,0 +1,19 @@
+// A protocol states a theorem, and each impl proves it of its type.
+import { Nat } from "std/logic"
+
+/// A type whose `combine` is associative.
+protocol Combine {
+    fn combine(self, other: Self) -> Self
+    theorem assoc(a: Self, b: Self, c: Self) where a.combine(b).combine(c) == a.combine(b.combine(c))
+}
+
+impl Combine for Nat {
+    fn combine(self, other: Nat) -> Nat {
+        return self + other
+    }
+
+    theorem assoc {
+        simp(Nat.combine)
+        ring
+    }
+}

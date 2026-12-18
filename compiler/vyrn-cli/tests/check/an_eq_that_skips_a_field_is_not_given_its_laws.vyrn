@@ -1,0 +1,17 @@
+// An `==` that ignores a field is no equality: the proof `LawfulEq` gives
+// an impl that writes none does not hold for it, so the impl is refused.
+import { LawfulEq } from "std/lawful"
+
+type Tagged = { x: Int64, note: Int64 }
+
+impl Eq for Tagged {
+    fn eq(self, other: Tagged) -> Bool {
+        return self.x == other.x
+    }
+}
+
+impl LawfulEq for Tagged {}
+
+fn main() -> Int64 {
+    return 0
+}

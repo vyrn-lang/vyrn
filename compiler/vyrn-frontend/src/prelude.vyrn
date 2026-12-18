@@ -307,6 +307,12 @@ protocol Show {
 
 protocol Hashable {
     fn hash(self) -> UInt64
+    // FNV-1a's offset mixed with the variant's index, and its step over
+    // each field's hash.
+    derive hash {
+        start(name, tag) => (tag.hash() ^ 14695981039346656037) * 1099511628211
+        field(h, x) => (h ^ x.hash()) * 1099511628211
+    }
 }
 
 protocol Fallible {
@@ -348,14 +354,21 @@ protocol Length {
 protocol Eq {
     type Other
     fn eq(self, other: Other) -> Bool
+    // Field by field, stopping at the first that differs.
+    derive eq {
+        start => true
+        field(same, x, y) => x == y
+        stop if !same
+        apart => false
+    }
 }
 
-protocol Ord {
+protocol Ord: Eq {
     type Other
     fn less(self, other: Other) -> Bool
 }
 
-protocol Num {}
+protocol Num: Ord {}
 
 protocol Add {
     type Other

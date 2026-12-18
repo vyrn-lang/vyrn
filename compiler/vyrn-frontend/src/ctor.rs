@@ -455,8 +455,397 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     let refused = erase_values(program);
     name_unions(program);
     measures(program);
+    derive_members(program);
+    proofs(program);
     let refusal = |(line, r)| crate::diagnostics::Diagnostic::refusal(line, 0, "check", r);
     refused.into_iter().map(refusal).collect()
+}
+
+/// Writes the members of each impl that writes none, `impl Eq for P {}`,
+/// from its protocol's derivations ([`crate::ast::Derive`]) over `P`'s
+/// fields or variants, where the protocol derives every member and `P` is a
+/// record or an enum. Each associated type the protocol declares is `P`.
+/// The members join the impl and, flattened, the program, as the parser's
+/// do; an impl no derivation answers is left for the checker to refuse.
+fn derive_members(program: &mut Program) {
+    let at = program.functions.len();
+    let mut made: Vec<(usize, Vec<String>)> = Vec::new();
+    for (i, imp) in program.impls.iter().enumerate() {
+        if !imp.methods.is_empty() || !imp.places.is_empty() || imp.is_built_in() {
+            continue;
+        }
+        let own = program
+            .protocols
+            .iter()
+            .rev()
+            .find(|p| p.name == imp.protocol);
+        let decl = match own {
+            Some(p) => p,
+            None => match crate::prelude::protocol_named(&[], &imp.protocol) {
+                Some(i) => crate::prelude::protocol(i),
+                None => continue,
+            },
+        };
+        let derives = match own {
+            Some(p) => &p.derives[..],
+            None => crate::prelude::derives(&imp.protocol),
+        };
+        if derives.is_empty() || decl.methods.is_empty() {
+            continue;
+        }
+        let Some(key) = crate::types::type_key(&imp.ty) else {
+            continue;
+        };
+        let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
+            continue;
+        };
+        let members: Option<Vec<Function>> = (decl.methods.iter())
+            .map(|sig| {
+                let d = derives.iter().find(|d| d.member == sig.name)?;
+                derived_member(imp, &decl.assoc, sig, d, td)
+            })
+            .collect();
+        let Some(members) = members else { continue };
+        let names = members.iter().map(|f| f.name.to_string()).collect();
+        for mut f in members {
+            f.name = crate::types::impl_method_name(&imp.protocol, &key, &f.name).into();
+            program.functions.push(f);
+        }
+        made.push((i, names));
+    }
+    program.number_appended(at);
+    let mut next = at;
+    for (i, names) in made {
+        let imp = &mut program.impls[i];
+        let decl_assoc = (program
+            .protocols
+            .iter()
+            .rev()
+            .find(|p| p.name == imp.protocol))
+        .map(|p| p.assoc.clone())
+        .or_else(|| {
+            crate::prelude::protocol_named(&[], &imp.protocol)
+                .map(|i| crate::prelude::protocol(i).assoc.clone())
+        })
+        .unwrap_or_default();
+        imp.assoc = decl_assoc;
+        imp.derived = true;
+        for n in names {
+            let mut f = program.functions[next].clone();
+            f.name = n.into();
+            imp.methods.push(f);
+            next += 1;
+        }
+    }
+}
+
+/// The member `sig` of `imp` that `d` derives over the type `td` declares.
+fn derived_member(
+    imp: &ImplBlock,
+    assoc: &[String],
+    sig: &crate::ast::MethodSig,
+    d: &crate::ast::Derive,
+    td: &TypeDecl,
+) -> Option<Function> {
+    let recv = sig.recv.as_ref()?;
+    let line = imp.line;
+    let own = |t: &Type| {
+        let mut t = crate::types::with_self(t.clone(), &imp.ty);
+        crate::types::walk_type_mut(&mut t, &mut |x| {
+            if matches!(x, Type::Param(a) if assoc.iter().any(|n| n == a.as_str())) {
+                *x = imp.ty.clone();
+            }
+        });
+        t
+    };
+    let mut params = vec![Param {
+        name: "self".into(),
+        capability: recv.cap,
+        ty: imp.ty.clone(),
+        line,
+        col: 0,
+        id: Id::NEW,
+        clause: None,
+    }];
+    for (j, t) in sig.params.iter().enumerate() {
+        let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
+            1 => "other".into(),
+            _ => format!("other{j}"),
+        });
+        params.push(Param {
+            name: name.into(),
+            capability: sig
+                .param_caps
+                .get(j)
+                .copied()
+                .unwrap_or(crate::ast::Capability::Read),
+            ty: own(t),
+            line,
+            col: 0,
+            id: Id::NEW,
+            clause: None,
+        });
+    }
+    // A member of two values pairs the other operand's fields with the
+    // receiver's.
+    let other = match &params[1..] {
+        [p] if p.ty == imp.ty => Some(p.name.to_string()),
+        [] => None,
+        _ => return None,
+    };
+    let ret = own(&sig.ret);
+    let (acc, that_tag) = ("@acc", "@that");
+    // A derivation's expressions are the protocol's text; spelled out here,
+    // each reports at the impl that asked for it, its binders replaced by
+    // what they stand for.
+    let at = |c: &Expr, binders: &[String], values: &[Expr]| {
+        let mut e = c.clone();
+        crate::project::walk_bare(&mut e, &mut |x| x.move_to(line));
+        crate::project::walk_bare(&mut e, &mut |x| {
+            if let Expr::Var { name, .. } = x {
+                if let Some(k) = binders.iter().position(|b| b == name.as_str()) {
+                    if let Some(v) = values.get(k) {
+                        *x = v.clone();
+                    }
+                }
+            }
+        });
+        e
+    };
+    let block = |stmts| Block { id: Id::NEW, stmts };
+    // The statements of one record or variant: start, each field's step and
+    // its stop, then the finish. Each value so far is a name of its own,
+    // `@acc0` to `@accN`, as the logic binds each name once.
+    let accs = |k: usize| format!("{acc}{k}");
+    let typed = |name: String, value, ty: &Type| {
+        let mut s = Stmt::let_(name, value, line);
+        if let Stmt::Let { ty: t, .. } = &mut s {
+            *t = Some(ty.clone());
+        }
+        s
+    };
+    let bind = |k: usize, value| typed(accs(k), value, &ret);
+    // A variant's index and a field's position are Int64 names, so a clause
+    // may call a member on one: `tag.hash()`.
+    let index = |n: String, k: usize| typed(n, Expr::int(k as i64), &Type::Int);
+    // Each is bound only where its clause names it.
+    let named_tag = d.start.binders.len() > 1;
+    let named_at = d.field.binders.len() > 3 + usize::from(other.is_some());
+    let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
+        let mut stmts = Vec::new();
+        if named_tag {
+            stmts.push(index("@tag".into(), tag));
+        }
+        let tag = Expr::var("@tag", line);
+        let start = at(&d.start.body, &d.start.binders, &[Expr::str(name), tag]);
+        stmts.push(bind(0, start));
+        let n = parts.len();
+        for (k, (a, b, field)) in parts.into_iter().enumerate() {
+            let mut with = vec![Expr::var(accs(k), line), a];
+            with.extend(b);
+            if named_at {
+                stmts.push(index(format!("@at{k}"), k));
+            }
+            let position = Expr::var(format!("@at{k}"), line);
+            with.extend([Expr::str(field), position, Expr::str(name)]);
+            stmts.push(bind(k + 1, at(&d.field.body, &d.field.binders, &with)));
+            // After the last field, a stop returns what the fold returns,
+            // unless a finish shapes that.
+            let last = k + 1 == n && d.finish.is_none();
+            if let Some(c) = d.stop.as_ref().filter(|_| !last) {
+                with[0] = Expr::var(accs(k + 1), line);
+                stmts.push(Stmt::If {
+                    cond: at(c, &d.field.binders, &with),
+                    then_block: block(vec![Stmt::ret(Expr::var(accs(k + 1), line), line)]),
+                    else_block: None,
+                    line,
+                    id: Id::NEW,
+                });
+            }
+        }
+        let done = Expr::var(accs(n), line);
+        let done = match &d.finish {
+            Some(f) => at(&f.body, &f.binders, &[done]),
+            None => done,
+        };
+        stmts.push(Stmt::ret(done, line));
+        stmts
+    };
+    let this = || Expr::var("self", line);
+    let that = |o: &str| Expr::var(o, line);
+    let body = match &td.base {
+        Type::Record(fields) => fold(
+            &td.name,
+            0,
+            (fields.iter())
+                .map(|f| {
+                    let a = Expr::field(this(), &f.name, line);
+                    let b = other
+                        .as_deref()
+                        .map(|o| Expr::field(that(o), &f.name, line));
+                    (a, b, f.name.clone())
+                })
+                .collect(),
+        ),
+        Type::Enum(variants) => {
+            let binders = |tag: &str, v: &crate::ast::EnumVariant| -> Vec<crate::ast::Binder> {
+                (0..v.payload.len())
+                    .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
+                    .collect()
+            };
+            let pattern = |v: &crate::ast::EnumVariant, xs| {
+                crate::ast::Pattern::Variant(v.name.clone(), xs, Id::NEW)
+            };
+            let arm = |pattern, body| crate::ast::MatchArm {
+                pattern,
+                body: crate::ast::ArmBody::Block(block(body)),
+            };
+            let matching = |scrutinee: Expr, arms, stmt_pos| Expr::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+                stmt_pos,
+                line,
+                id: Id::NEW,
+            };
+            let payload = |xs: &[crate::ast::Binder], ys: Option<&[crate::ast::Binder]>| {
+                (xs.iter().enumerate())
+                    .map(|(k, x)| {
+                        let y = ys.map(|ys| Expr::var(&ys[k].name, line));
+                        (Expr::var(&x.name, line), y, k.to_string())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // What two different variants give reads the other's index only
+            // where its clause binds it.
+            let apart = (other.as_deref())
+                .filter(|_| variants.len() > 1)
+                .map(|_| d.apart.as_ref().ok_or(()))
+                .transpose()
+                .ok()?;
+            let mut stmts = Vec::new();
+            if let (Some(o), Some(c)) = (other.as_deref(), apart) {
+                if c.binders.len() > 1 {
+                    let arms = (variants.iter().enumerate())
+                        .map(|(t, v)| crate::ast::MatchArm {
+                            pattern: pattern(v, binders("z", v)),
+                            body: crate::ast::ArmBody::Expr(Expr::int(t as i64)),
+                        })
+                        .collect();
+                    let mut tag = Stmt::let_(that_tag, matching(that(o), arms, false), line);
+                    if let Stmt::Let { ty, .. } = &mut tag {
+                        *ty = Some(Type::Int);
+                    }
+                    stmts.push(tag);
+                }
+            }
+            let arms = (variants.iter().enumerate())
+                .map(|(t, v)| {
+                    let xs = binders("x", v);
+                    let body = match (other.as_deref(), apart) {
+                        (None, _) => fold(&v.name, t, payload(&xs, None)),
+                        (Some(o), apart) => {
+                            let ys = binders("y", v);
+                            let same = fold(&v.name, t, payload(&xs, Some(&ys)));
+                            let mut inner = vec![arm(pattern(v, ys), same)];
+                            if let Some(c) = apart {
+                                let tags = [Expr::int(t as i64), Expr::var(that_tag, line)];
+                                let give = at(&c.body, &c.binders, &tags);
+                                inner.push(arm(
+                                    crate::ast::Pattern::Other,
+                                    vec![Stmt::ret(give, line)],
+                                ));
+                            }
+                            vec![Stmt::expr(matching(that(o), inner, true))]
+                        }
+                    };
+                    arm(pattern(v, xs), body)
+                })
+                .collect();
+            stmts.push(Stmt::expr(matching(this(), arms, true)));
+            stmts
+        }
+        _ => return None,
+    };
+    Some(Function {
+        type_params: imp.type_params.clone(),
+        type_bounds: imp.type_bounds.clone(),
+        line,
+        ..Function::synth(sig.name.clone(), params, ret, body)
+    })
+}
+
+/// Gives each impl the proof its protocol states for a theorem the impl
+/// does not prove: `impl LawfulEq for Point {}` proves `reflexive` by
+/// `LawfulEq`'s script, over `Point`.
+fn given_proofs(program: &mut Program) {
+    for b in &mut program.impls {
+        let Some(p) = program.protocols.iter().find(|p| p.name == b.protocol) else {
+            continue;
+        };
+        for t in p.theorems.iter().filter(|t| !t.tactics.is_empty()) {
+            let name = program.spellings.written(t.name.as_str());
+            if b.proofs.iter().any(|q| q.name == name) {
+                continue;
+            }
+            b.proofs.push(crate::ast::ImplProof {
+                name: name.to_string(),
+                tactics: t.tactics.clone(),
+                line: b.line,
+                col: b.col,
+            });
+        }
+    }
+}
+
+/// Adds each theorem an impl proves to [`Program::theorems`], or to
+/// [`Program::lemmas`] for an imported module's impl: its protocol's
+/// statement of it, of the impl's type, with the impl's tactics. It is
+/// named `T.name`, as a tactic cites it.
+pub fn proofs(program: &mut Program) {
+    given_proofs(program);
+    let (mut out, mut lemmas) = (Vec::new(), Vec::new());
+    for b in &program.impls {
+        let Some(p) = program.protocols.iter().find(|p| p.name == b.protocol) else {
+            continue;
+        };
+        let Some(key) = crate::types::owner_key(&b.ty) else {
+            continue;
+        };
+        for proof in &b.proofs {
+            let written =
+                |t: &&crate::ast::Theorem| program.spellings.written(t.name.as_str()) == proof.name;
+            let Some(t) = p.theorems.iter().find(written) else {
+                continue;
+            };
+            let key = program.spellings.written(&key);
+            // A generic impl's type parameters and bounds are the proof's:
+            // `impl<T: Eq> LawfulEq for List<T>` proves its laws for each `T`.
+            let mut type_bounds = b.type_bounds.clone();
+            for (tp, bs) in &t.type_bounds {
+                type_bounds.extend(tp, bs.iter().cloned());
+            }
+            let t = crate::ast::Theorem {
+                name: format!("{key}.{}", proof.name).into(),
+                type_params: (b.type_params.iter())
+                    .chain(&t.type_params)
+                    .cloned()
+                    .collect(),
+                type_bounds,
+                tactics: proof.tactics.clone(),
+                of: Some(b.ty.clone()),
+                module: b.module.clone(),
+                line: proof.line,
+                col: proof.col,
+                ..t.clone()
+            };
+            match b.module {
+                None => out.push(t),
+                Some(_) => lemmas.push(t),
+            }
+        }
+    }
+    program.theorems.extend(out);
+    program.lemmas.extend(lemmas);
 }
 
 /// Sets [`TypeDecl::measure`] on each type whose `impl Length` member states

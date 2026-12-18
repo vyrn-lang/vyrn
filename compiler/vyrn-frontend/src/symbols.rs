@@ -127,6 +127,9 @@ pub struct Analysis {
     /// names in `vyrnStylesheet*` returns, so hover on a class token shows its
     /// rule or reports it safelisted. Empty when no theme is linked.
     pub class_css: String,
+    /// Each impl of the open document whose members a protocol's derivation
+    /// wrote: its line, and those members spelled as Vyrn source, for hover.
+    pub derived: Vec<(usize, String)>,
     /// Each `import * as ns` binding and the exported symbols it reaches,
     /// so `ns.` completes and `ns.member` hovers and jumps. Filled
     /// only by [`analyze_linked`].
@@ -157,6 +160,9 @@ pub struct Analysis {
     /// `vyrn why --cost`, read from [`Judged::cost`]. Empty when the checks did not run, found an
     /// error or no [`Judge`] was given.
     pub cost: Vec<FnCost>,
+    /// The inferred contracts of this document's functions and record types,
+    /// read from [`Judged::contracts`]: empty when [`Self::cost`] is.
+    pub contracts: Vec<ContractNote>,
     /// The proof of each check removed in this document, by line, read from
     /// [`Judged::proofs`]: empty unless the [`Judge`] traces proofs.
     pub proofs: Vec<(usize, String)>,
@@ -243,6 +249,18 @@ pub struct FnCost {
     /// 1-based line of the declaration.
     pub line: usize,
     pub lines: Vec<CostLine>,
+}
+
+/// One inferred contract a whole-body proof reads, as `vyrn why --cost` states it: a
+/// function's entry or result facts, or a record type's invariant, with what shows it.
+#[derive(Debug, Clone)]
+pub struct ContractNote {
+    /// The function or type it is a contract of.
+    pub name: String,
+    /// 1-based line of a function's declaration; `None` for a type, whose
+    /// symbol holds its line.
+    pub line: Option<usize>,
+    pub text: String,
 }
 
 /// What one verb does on one line of a function, in the words `vyrn why --cost` prints.
@@ -419,6 +437,9 @@ pub struct Judged {
     pub memory: HashMap<crate::ast::FnId, Vec<crate::own::MemoryRow>>,
     /// The cost of each function of the root file; empty for a program the kernel did not judge.
     pub cost: Vec<FnCost>,
+    /// The inferred contracts of the root file's functions and record types,
+    /// as `vyrn why --cost` states them; filled with [`Self::cost`].
+    pub contracts: Vec<ContractNote>,
     /// The proof of each check removed in the root file, by line; empty unless the judge
     /// traces proofs.
     pub proofs: Vec<(usize, String)>,
@@ -591,6 +612,7 @@ fn analyze_inner(
     // module, typed, so an unannotated `let x = 5` hovers as `let x: Int64`.
     let mut memory = HashMap::new();
     let mut cost = Vec::new();
+    let mut contracts = Vec::new();
     let mut waits = Vec::new();
     let mut islands = Vec::new();
     let mut proofs = Vec::new();
@@ -607,6 +629,7 @@ fn analyze_inner(
                     let judged = (judge.check)(prog, engine, pending, linker);
                     memory = judged.memory;
                     cost = judged.cost;
+                    contracts = judged.contracts;
                     proofs = judged.proofs;
                     goals = judged.goals;
                     waits = judged.waits;
@@ -841,12 +864,26 @@ fn analyze_inner(
         .unwrap_or_default();
     if !clean {
         cost.clear();
+        contracts.clear();
     }
 
+    let derived = (checked
+        .iter()
+        .flat_map(|p| p.impls.iter().map(move |i| (p, i))))
+    .filter(|(_, i)| i.derived && i.module.is_none())
+    .map(|(p, i)| {
+        let members: Vec<String> = (i.methods.iter())
+            .map(|m| crate::unparse::function(m, &p.spellings))
+            .collect();
+        (i.line, members.join("\n\n"))
+    })
+    .collect();
     Analysis {
+        derived,
         diagnostics: diags,
         memory,
         cost,
+        contracts,
         proofs,
         goals,
         waits,
@@ -947,6 +984,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         sequence_string_types: Vec::new(),
         class_call: String::new(),
         class_css: String::new(),
+        derived: Vec::new(),
         namespaces: Vec::new(),
         homes: Vec::new(),
         origins: crate::origin::OriginMaps::default(),
@@ -954,6 +992,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         symbol_maps: Vec::new(),
         memory: Vec::new(),
         cost: Vec::new(),
+        contracts: Vec::new(),
         proofs: Vec::new(),
         goals: Vec::new(),
         waits: Vec::new(),

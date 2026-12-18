@@ -115,10 +115,32 @@ fn a_function_that_is_not_trap_free_names_its_first_cause() {
 
 /// A trap-free function says when the logic kernel proves its removed checks for the whole
 /// body: a sum that wraps, a loop that needs the walk's head fact, and one that needs a copy of
-/// a length; a check resting on a callee's inferred summary stays the walk's alone.
+/// a length, and one that reads a callee's result fact its returns show.
 #[test]
 fn a_whole_body_proof_of_the_removed_checks_is_named() {
     holds("whole", "compiler/vyrn-cli/tests/cost/whole.vyrn");
+}
+
+/// A whole-body proof reads a record's invariant where the record arrives, which every body
+/// that hands such a record on shows: `behind` indexes one before a cursor no body moves past
+/// its text.
+#[test]
+fn a_whole_body_proof_reads_a_record_invariant_every_body_shows() {
+    holds("invariants", "compiler/vyrn-cli/tests/cost/invariants.vyrn");
+}
+
+/// A private function's entry fact, which each caller shows at its call,
+/// lets a whole-body proof read an index bound the callers keep.
+#[test]
+fn a_whole_body_proof_reads_an_entry_fact_every_caller_shows() {
+    holds("entries", "compiler/vyrn-cli/tests/cost/entries.vyrn");
+}
+
+/// A callee's result fact, which each of its returns shows, lets a
+/// caller's whole-body proof read the bound of an index it computes.
+#[test]
+fn a_whole_body_proof_reads_a_result_fact_every_return_shows() {
+    holds("posts", "compiler/vyrn-cli/tests/cost/posts.vyrn");
 }
 
 /// Each rule a function fails as a kernel, once and in the order checked, and a kernel of each

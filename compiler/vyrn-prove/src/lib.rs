@@ -79,7 +79,9 @@ impl Metas {
         }
         match (st.node(pat), st.node(t)) {
             _ if pat == t => true,
-            (Expr::App(f, a), Expr::App(g, b)) => self.go(st, f, g) && self.go(st, a, b),
+            (Expr::App(f, a), Expr::App(g, b))
+            | (Expr::Pi(f, a), Expr::Pi(g, b))
+            | (Expr::Lam(f, a), Expr::Lam(g, b)) => self.go(st, f, g) && self.go(st, a, b),
             (Expr::Sort(l), Expr::Sort(m)) => self.level_go(st, l, m),
             (Expr::Const(n, ls), Expr::Const(m, ms)) if n == m => {
                 let (ls, ms) = (st.levels(ls), st.levels(ms));
@@ -105,6 +107,9 @@ impl Metas {
                 true
             }
             (None, Level::Succ(a), Level::Succ(b)) => self.level_go(st, a, b),
+            (None, Level::Max(a, b), Level::Max(c, d)) => {
+                self.level_go(st, a, c) && self.level_go(st, b, d)
+            }
             _ => l == m,
         }
     }
@@ -167,8 +172,11 @@ pub enum Tactic {
 /// A term a tactic names: a hypothesis or a constant by name, a term the
 /// caller built in the session's store, or a closed function of the named
 /// hypotheses, applied to them where the tactic runs.
+#[derive(Clone)]
 pub enum Term {
     Name(String),
+    /// A constant by its kernel name.
+    Const(Name),
     Expr(ExprId),
     Open(ExprId, Vec<String>),
 }
@@ -282,7 +290,7 @@ impl Sum {
 type Res<T> = Result<T, Unsolved>;
 
 /// `@Eq.{u} ty a b` as `(u, ty, a, b)`.
-fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, ExprId)> {
+pub fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, ExprId)> {
     let eq = s.env().eq();
     let st = s.store();
     let (head, args) = st.spine(e);
@@ -291,6 +299,36 @@ fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, Expr
         (&[ty, a, b], &[u]) if n == eq => Some((u, ty, a, b)),
         _ => None,
     }
+}
+
+/// Whether `e` holds the constant `n` anywhere, read without allocating.
+fn holds_const(st: &vyrn_logic::Store, e: ExprId, n: Name) -> bool {
+    match st.node(e) {
+        Expr::Const(m, _) => m == n,
+        Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => {
+            holds_const(st, a, n) || holds_const(st, b, n)
+        }
+        Expr::Let(a, b, c) => {
+            holds_const(st, a, n) || holds_const(st, b, n) || holds_const(st, c, n)
+        }
+        Expr::Proj(_, _, a) => holds_const(st, a, n),
+        _ => false,
+    }
+}
+
+/// The `N` arguments of `e` where it is the constant `head` applied to
+/// exactly `N`, read without allocating.
+fn applied<const N: usize>(st: &vyrn_logic::Store, e: ExprId, head: Name) -> Option<[ExprId; N]> {
+    let mut args = [e; N];
+    let mut f = e;
+    for i in (0..N).rev() {
+        let Expr::App(g, a) = st.node(f) else {
+            return None;
+        };
+        args[i] = a;
+        f = g;
+    }
+    matches!(st.node(f), Expr::Const(n, _) if n == head).then_some(args)
 }
 
 /// The constant `name` where the environment has it.
@@ -305,9 +343,7 @@ fn known(s: &mut Session, name: &str) -> Option<ExprId> {
 /// the elaborator's `if` reads it.
 pub fn decision(s: &mut Session, p: ExprId) -> Option<ExprId> {
     if let Some((_, ty, a, b)) = eq_sides(s, p) {
-        let (tn, _) = s.store().head_const(ty)?;
-        let tn = s.store().show_name(tn);
-        let dec = known(s, &format!("{tn}.decEq"))?;
+        let dec = dec_eq(s, ty)?;
         return Some(s.store().apps(dec, &[a, b]));
     }
     let st = s.store();
@@ -326,6 +362,41 @@ pub fn decision(s: &mut Session, p: ExprId) -> Option<ExprId> {
         }
     };
     connective(s, dec, &args)
+}
+
+/// The decision of `ty`'s equality: `T.decEq` for a type `T`, and for a
+/// type parameter the local its `Eq` bound gives ([`dec_eq_type`]).
+pub fn dec_eq(s: &mut Session, ty: ExprId) -> Option<ExprId> {
+    match s.store().head_const(ty) {
+        Some((tn, _)) => {
+            let tn = s.store().show_name(tn);
+            known(s, &format!("{tn}.decEq"))
+        }
+        None => {
+            let want = dec_eq_type(s, ty)?;
+            s.local_of_type(want)
+        }
+    }
+}
+
+/// `(a b : ty) -> Decidable (a == b)`: the decision of `ty`'s equality,
+/// which a type parameter's `Eq` bound gives a logic function or theorem.
+pub fn dec_eq_type(s: &mut Session, ty: ExprId) -> Option<ExprId> {
+    let sort = s.infer(ty).ok()?;
+    let sort = s.whnf(sort).ok()?;
+    let Expr::Sort(l) = s.store().node(sort) else {
+        return None;
+    };
+    let st = s.store();
+    let eq = st.name("Eq");
+    let eq = st.cnst(eq, &[l]);
+    let (a, b) = (st.bvar(1), st.bvar(0));
+    let eq = st.apps(eq, &[ty, a, b]);
+    let decidable = st.name("Decidable");
+    let decidable = st.cnst(decidable, &[]);
+    let body = st.app(decidable, eq);
+    let inner = st.pi(ty, body);
+    Some(st.pi(ty, inner))
 }
 
 /// `dec` applied to each operand and then to each operand's decision.
@@ -354,6 +425,10 @@ struct Prover<'a> {
     fresh: u64,
     /// What the proof saw, where the caller traces it.
     trace: Option<&'a mut Vec<Seen>>,
+    /// The names `ite` and `Not`, interned once.
+    ite_not: Option<(Name, Name)>,
+    /// The stack `decided` walks a target with, kept between calls.
+    walk: Vec<ExprId>,
 }
 
 /// The closed proof of the closed statement `ty` by `script`. Where `trace`
@@ -375,6 +450,8 @@ pub fn prove(
         fills: Vec::new(),
         fresh: 0,
         trace,
+        ite_not: None,
+        walk: Vec::new(),
     };
     let root = p.hole();
     let goal = Goal {
@@ -402,7 +479,7 @@ impl Prover<'_> {
     /// Runs `script`, whose first tactic is the `at`th of the whole script's
     /// preorder, on `goals`.
     fn run(&mut self, mut goals: Vec<(usize, Goal)>, script: &[Tactic], mut at: usize) -> Res<()> {
-        for t in script {
+        for (i, t) in script.iter().enumerate() {
             if goals.is_empty() {
                 return Err(Unsolved {
                     goal: None,
@@ -422,7 +499,15 @@ impl Prover<'_> {
                 trace.len() - 1
             });
             let (h, g) = goals.remove(0);
-            let opened = self.step(h, &g, t, at)?;
+            // A script's last `simp` may close what it leaves by assuming
+            // the premise ([`Prover::contextual`]).
+            let opened = match t {
+                Tactic::Simp(items) if i + 1 == script.len() => {
+                    let open = self.simp(h, &g, items)?;
+                    self.contextual(open, items)?
+                }
+                _ => self.step(h, &g, t, at)?,
+            };
             goals.splice(0..0, opened);
             if let (Some(i), Some(now)) = (traced, self.seen(&goals)) {
                 if let Some(Seen::Step { after, .. }) = self.trace.as_mut().map(|t| &mut t[i]) {
@@ -514,6 +599,40 @@ impl Prover<'_> {
         }
     }
 
+    /// The goals a script's last `simp` left, `open`, unless the one it left
+    /// is `p ==> q` that `simp` closes once it assumes `p`: then none. A conjunction `p`
+    /// gives each of its equations, so `x == u && y == v ==> mk(x, y) ==
+    /// mk(u, v)` closes.
+    fn contextual(&mut self, open: Vec<(usize, Goal)>, items: &[Term]) -> Res<Vec<(usize, Goal)>> {
+        let [(h, g)] = &open[..] else {
+            return Ok(open);
+        };
+        let arrow = match self.s.store().node(g.target) {
+            Expr::Pi(_, body) => self.s.store().bvars(body) == 0,
+            _ => false,
+        };
+        if !arrow {
+            return Ok(open);
+        }
+        let (h, g, len) = (*h, g.clone(), self.fills.len());
+        let assumed = "@simp".to_string();
+        let mut closes = || -> Res<bool> {
+            let [(h2, g2)] = &self.intro(h, &g, std::slice::from_ref(&assumed))?[..] else {
+                return Ok(false);
+            };
+            let (h2, g2) = (*h2, g2.clone());
+            let mut with: Vec<Term> = items.to_vec();
+            with.push(Term::Name(assumed.clone()));
+            Ok(self.simp(h2, &g2, &with)?.is_empty())
+        };
+        if closes().unwrap_or(false) {
+            return Ok(Vec::new());
+        }
+        self.fills.truncate(len);
+        self.fills[h] = None;
+        Ok(open)
+    }
+
     fn close(&mut self, h: usize, e: ExprId) -> Res<Vec<(usize, Goal)>> {
         self.fills[h] = Some((Vec::new(), Box::new(move |_, _| e)));
         Ok(Vec::new())
@@ -538,7 +657,11 @@ impl Prover<'_> {
         };
         let closed = match self.eq_sides(target) {
             Some((_, _, a, b)) if a == b || defeq => self.refl(g, target)?,
-            _ => None,
+            Some(_) => None,
+            None => match self.both(g, target)? {
+                Some(p) => Some(p),
+                None => self.absurd(g, target)?,
+            },
         };
         if let Some(p) = closed {
             let p = wrap(&mut self.s, p);
@@ -570,14 +693,23 @@ impl Prover<'_> {
                 return Ok((self.beta(e), Vec::new()));
             }
             Term::Name(n) => n,
+            Term::Const(n) => return self.constant(g, *n),
         };
         if let Some((_, x)) = g.hyps.iter().rev().find(|(n, _)| n == name) {
             return Ok((*x, Vec::new()));
         }
         let n = self.s.store().name(name);
+        self.constant(g, n)
+    }
+
+    /// The constant `n` at fresh universe levels, which a match solves.
+    fn constant(&mut self, g: &Goal, n: Name) -> Res<(ExprId, Vec<Name>)> {
         let params = match self.s.env().get(n) {
             Some(c) => c.params.len(),
-            None => return Err(self.fail(g, &format!("`{name}` names no hypothesis or constant"))),
+            None => {
+                let name = self.s.store().show_name(n);
+                return Err(self.fail(g, &format!("`{name}` names no hypothesis or constant")));
+            }
         };
         let st = self.s.store();
         let root = st.name("_u");
@@ -720,6 +852,141 @@ impl Prover<'_> {
         Ok(Some(st.apps(r, &[ty, a])))
     }
 
+    /// A proof of `p && q` where reflexivity closes each side, or each
+    /// side's own conjunction: a value equals itself, field by field.
+    fn both(&mut self, g: &Goal, target: ExprId) -> Res<Option<ExprId>> {
+        let and = self.s.store().name("And");
+        let Some([p, q]) = applied::<2>(self.s.store(), target, and) else {
+            return Ok(None);
+        };
+        let side = |me: &mut Self, t: ExprId| match me.refl(g, t)? {
+            Some(x) => Ok(Some(x)),
+            None => me.both(g, t),
+        };
+        let (Some(hp), Some(hq)) = (side(self, p)?, side(self, q)?) else {
+            return Ok(None);
+        };
+        let intro = self.cnst("And.intro", &[]);
+        Ok(Some(self.s.store().apps(intro, &[p, q, hp, hq])))
+    }
+
+    /// A proof of `a == b ==> p` where `a` and `b` are values of different
+    /// constructors: no value is both, so the premise refutes itself. The
+    /// proof carries `True` along the premise through the function that is
+    /// `True` at `a`'s constructor and `p` at every other.
+    fn absurd(&mut self, g: &Goal, target: ExprId) -> Res<Option<ExprId>> {
+        let Expr::Pi(dom, body) = self.s.store().node(target) else {
+            return Ok(None);
+        };
+        let Some((u, ty, a, b)) = self.eq_sides(dom) else {
+            return Ok(None);
+        };
+        let h = self.s.local(dom);
+        let p = self.s.store().instantiate(body, &[h]);
+        if self.mentions(p, h) {
+            return Ok(None);
+        }
+        let (Some(ca), Some(cb)) = (self.ctor_of(g, a)?, self.ctor_of(g, b)?) else {
+            return Ok(None);
+        };
+        if ca == cb {
+            return Ok(None);
+        }
+        let ty = self.s.whnf(ty);
+        let ty = self.kernel(g, ty)?;
+        let st = self.s.store();
+        let (ihead, iargs) = st.spine(ty);
+        let Some((ind, ils)) = st.head_const(ihead) else {
+            return Ok(None);
+        };
+        let mut levels = st.levels(ils).to_vec();
+        let rec_name = st.name_str(ind, "rec");
+        let (np, nm) = match self
+            .s
+            .env()
+            .get(rec_name)
+            .map(|c| (c.params.len(), &c.kind))
+        {
+            Some((n, Kind::Rec(r)))
+                if r.num_motives == 1 && r.num_indices == 0 && n > levels.len() =>
+            {
+                (r.num_params as usize, r.num_minors as usize)
+            }
+            _ => return Ok(None),
+        };
+        let ctors: Vec<Name> = match self.s.env().get(ind).map(|c| &c.kind) {
+            Some(Kind::Inductive { ctors, .. }) => ctors.to_vec(),
+            _ => return Ok(None),
+        };
+        let st = self.s.store();
+        let (zero, one) = (st.zero(), st.succ(st.zero()));
+        let prop = st.sort(zero);
+        levels.insert(0, one);
+        let rec = st.cnst(rec_name, &levels);
+        let truth = self.cnst("True", &[]);
+        let x = self.s.local(ty);
+        let motive = self.s.bind(false, &[x], prop);
+        let rty = self.s.infer(rec);
+        let mut rty = self.kernel(g, rty)?;
+        let mut args: Vec<ExprId> = iargs[..np].to_vec();
+        args.push(motive);
+        for &arg in &args {
+            let Expr::Pi(_, b) = self.s.store().node(rty) else {
+                return Ok(None);
+            };
+            rty = self.s.store().instantiate(b, &[arg]);
+        }
+        for &k in ctors.iter().take(nm) {
+            let Expr::Pi(minor, b) = self.s.store().node(rty) else {
+                return Ok(None);
+            };
+            let dummy = self.s.local(minor);
+            rty = self.s.store().instantiate(b, &[dummy]);
+            let (xs, _) = self.open_pis(minor, usize::MAX);
+            let value = if k == ca { truth } else { p };
+            args.push(self.s.bind(false, &xs, value));
+        }
+        args.push(x);
+        let at = self.s.store().apps(rec, &args);
+        let d = self.s.bind(false, &[x], at);
+        let st = self.s.store();
+        let (da, db) = (st.app(d, a), st.app(d, b));
+        let symm = st.name("Eq.symm");
+        let symm = st.cnst(symm, &[u]);
+        let back = st.apps(symm, &[ty, a, b, h]);
+        let congr = st.name("congrArg");
+        let congr = st.cnst(congr, &[u, one]);
+        let congr = st.apps(congr, &[ty, prop, b, a, d, back]);
+        let intro = st.name("True.intro");
+        let intro = st.cnst(intro, &[]);
+        let mpr = st.name("Eq.mpr");
+        let mpr = st.cnst(mpr, &[zero]);
+        let proof = st.apps(mpr, &[db, da, congr, intro]);
+        Ok(Some(self.s.bind(false, &[h], proof)))
+    }
+
+    /// The constructor `e` is a value of, read after reducing it.
+    fn ctor_of(&mut self, g: &Goal, e: ExprId) -> Res<Option<Name>> {
+        let e = self.s.whnf(e);
+        let e = self.kernel(g, e)?;
+        let st = self.s.store();
+        // A literal is `Zero` or the successor of one.
+        if let Expr::Nat(i) = st.node(e) {
+            let zero = st.nat_value(i).bits() == 0;
+            let [_, z, s] = vyrn_logic::NAT;
+            return Ok(Some(st.name(if zero { z } else { s })));
+        }
+        let (head, _) = st.spine(e);
+        let Some((n, _)) = st.head_const(head) else {
+            return Ok(None);
+        };
+        Ok(matches!(
+            self.s.env().get(n).map(|c| &c.kind),
+            Some(Kind::Ctor { .. })
+        )
+        .then_some(n))
+    }
+
     /// The universe of the type `ty`.
     fn sort_of(&mut self, g: &Goal, ty: ExprId) -> Res<LevelId> {
         let s = self.s.infer(ty);
@@ -749,9 +1016,69 @@ impl Prover<'_> {
             return Err(self.fail(g, "`rw` needs an equation"));
         };
         let mut m = self.metas(&mv, levels);
+        // An equation whose left side is one of its arguments (`a == b`
+        // from `a.eq(b) == true ==> a == b`) matches anything: its
+        // premises fix the arguments first, each by a hypothesis it states.
+        if mv.contains(&l) {
+            for &x in &mv {
+                let want = self.s.infer(x);
+                let want = self.kernel(g, want)?;
+                let mut dependent = false;
+                self.s.store().replace(want, &mut |_, y, _| {
+                    dependent |= mv.contains(&y);
+                    None
+                });
+                if !dependent {
+                    continue;
+                }
+                for &(_, h) in &g.hyps {
+                    let t = self.s.infer(h);
+                    let t = self.kernel(g, t)?;
+                    let mut tried = m.clone();
+                    if tried.matches(self.s.store(), want, t) && tried.matches(self.s.store(), x, h)
+                    {
+                        m = tried;
+                        break;
+                    }
+                }
+            }
+        }
         let Some(found) = self.find(target, l, &mut m) else {
             return Ok(None);
         };
+        // A premise the match leaves unknown is a hypothesis that states
+        // it: `rw(ih)` with `ih: j != k ==> a == b` and `h: j != k`.
+        // A premise that still names an unknown argument fixes it by the
+        // hypothesis it matches: `rw(ih)` with `ih: forall ys, t.eq(ys) ==
+        // true ==> t == ys` and `r: t.eq(u) == true`.
+        for open in [true, false] {
+            for &x in &mv {
+                if m.get(x).is_some() {
+                    continue;
+                }
+                let want = self.s.infer(x);
+                let want = self.kernel(g, want)?;
+                let want = m.subst(self.s.store(), want);
+                let mut unknown = false;
+                self.s.store().replace(want, &mut |_, y, _| {
+                    unknown |= mv.contains(&y);
+                    None
+                });
+                if unknown != open {
+                    continue;
+                }
+                for &(_, h) in &g.hyps {
+                    let t = self.s.infer(h);
+                    let t = self.kernel(g, t)?;
+                    let mut tried = m.clone();
+                    if tried.matches(self.s.store(), want, t) && tried.matches(self.s.store(), x, h)
+                    {
+                        m = tried;
+                        break;
+                    }
+                }
+            }
+        }
         if !m.solved() {
             return Err(self.fail(g, "`rw` leaves an argument of the equation unknown"));
         }
@@ -816,6 +1143,7 @@ impl Prover<'_> {
     fn simp(&mut self, h: usize, g: &Goal, items: &[Term]) -> Res<Vec<(usize, Goal)>> {
         let mut defs = Vec::new();
         let mut eqs = Vec::new();
+        let mut facts = Vec::new();
         for t in items {
             let te = self.term(g, t)?;
             let e = te.0;
@@ -830,8 +1158,53 @@ impl Prover<'_> {
             };
             match def {
                 Some(n) => defs.push(n),
-                None => eqs.push(te),
+                None => {
+                    // A fact that is no equation decides an `if`: `simp(a)`
+                    // with `a: x != k`.
+                    // Read without opening the binders: only the head of the
+                    // conclusion decides.
+                    let ty = self.s.infer(te.0);
+                    let ty = self.kernel(g, ty)?;
+                    // A conjunction gives each of its sides, `h: a == b &&
+                    // c == d` the two equations.
+                    let mut parts = vec![(te, ty)];
+                    let and = self.s.store().name("And");
+                    while let Some((te, ty)) = parts.pop() {
+                        let sides = applied::<2>(self.s.store(), ty, and);
+                        if let (Some([p, q]), true) = (sides, te.1.is_empty()) {
+                            let st = self.s.store();
+                            let l = st.mk(Expr::Proj(and, 0, te.0));
+                            let r = st.mk(Expr::Proj(and, 1, te.0));
+                            parts.extend([((r, Vec::new()), q), ((l, Vec::new()), p)]);
+                            continue;
+                        }
+                        let mut concl = ty;
+                        while let Expr::Pi(_, b) = self.s.store().node(concl) {
+                            concl = b;
+                        }
+                        let eq = self.s.env().eq();
+                        let st = self.s.store();
+                        let (h, _) = st.spine(concl);
+                        let is_eq = matches!(st.head_const(h), Some((n, _)) if n == eq);
+                        match is_eq || !te.1.is_empty() || concl != ty {
+                            true => eqs.push(te),
+                            false => facts.push((te.0, ty)),
+                        }
+                    }
+                }
             }
+        }
+        // A definition's `Bool` result may decide a proposition, and
+        // `decide p == true` is `p`.
+        let decide = self.s.store().name("Decidable.decide");
+        let env = self.s.env();
+        let decides = |f: &Name| match env.get(*f).map(|c| &c.kind) {
+            Some(Kind::Def { value, .. }) => holds_const(&env.store, *value, decide),
+            _ => false,
+        };
+        if defs.iter().any(decides) {
+            let n = self.s.store().name("decide_eq_true_eq");
+            eqs.push(self.constant(g, n)?);
         }
         let mut heads = Vec::new();
         let mut target = g.target;
@@ -840,6 +1213,11 @@ impl Prover<'_> {
             let before = target;
             for &f in &defs {
                 target = self.unfold(g, target, f)?;
+            }
+            target = self.project(target);
+            while let Some((next, head)) = self.decided(g, target, &facts)? {
+                heads.push(head);
+                target = next;
             }
             for e in &eqs {
                 if let Some((next, head)) = self.rewrite(g, target, e)? {
@@ -851,10 +1229,180 @@ impl Prover<'_> {
                 break;
             }
         }
-        if target == start && self.refl(g, target)?.is_none() {
+        if target == start
+            && self.refl(g, target)?.is_none()
+            && self.both(g, target)?.is_none()
+            && self.absurd(g, target)?.is_none()
+        {
             return Err(self.fail(g, "`simp` makes no progress"));
         }
         self.chain(h, g, heads, target, true)
+    }
+
+    /// The first `if` in `t` whose condition `simp` decides, replaced by
+    /// its branch: a condition `a == a`, or one a fact of `simp`'s or a
+    /// hypothesis states, is true (`if_pos`), and one whose negation one
+    /// states is false (`if_neg`). The next target and the head that proves `t` from it.
+    fn decided(
+        &mut self,
+        g: &Goal,
+        t: ExprId,
+        facts: &[(ExprId, ExprId)],
+    ) -> Res<Option<(ExprId, ExprId)>> {
+        let mut todo = std::mem::take(&mut self.walk);
+        todo.clear();
+        todo.push(t);
+        let found = self.decide_first(g, t, facts, &mut todo);
+        self.walk = todo;
+        found
+    }
+
+    /// [`Prover::decided`] over the stack `todo`, which holds `t`.
+    fn decide_first(
+        &mut self,
+        g: &Goal,
+        t: ExprId,
+        facts: &[(ExprId, ExprId)],
+        todo: &mut Vec<ExprId>,
+    ) -> Res<Option<(ExprId, ExprId)>> {
+        // The hypotheses' types, read once the first `if` is found.
+        let mut hyps: Vec<(ExprId, ExprId)> = Vec::new();
+        let mut read = false;
+        let (ite, not) = *self.ite_not.get_or_insert_with(|| {
+            let st = self.s.store();
+            (st.name("ite"), st.name("Not"))
+        });
+        while let Some(e) = todo.pop() {
+            let st = self.s.store();
+            if st.bvars(e) > 0 {
+                continue;
+            }
+            if let Some([alpha, c, d, yes, no]) = applied::<5>(st, e, ite) {
+                if !read {
+                    read = true;
+                    hyps.extend_from_slice(facts);
+                    for (_, x) in &g.hyps {
+                        let ty = self.s.infer(*x);
+                        hyps.push((*x, self.kernel(g, ty)?));
+                    }
+                }
+                let sides = self.eq_sides(c);
+                let eq = self.s.env().eq();
+                let refl = match sides {
+                    Some((_, ty, a, b)) if a == b => {
+                        let u = self.sort_of(g, ty)?;
+                        let st = self.s.store();
+                        let r = st.name("Eq.refl");
+                        let r = st.cnst(r, &[u]);
+                        Some(st.apps(r, &[ty, a]))
+                    }
+                    _ => None,
+                };
+                let st = self.s.store();
+                let negated = |st: &mut vyrn_logic::Store, p: ExprId, c: ExprId| {
+                    let (h, xs) = st.spine(p);
+                    matches!(st.head_const(h), Some((n, _)) if n == not)
+                        && xs.len() == 1
+                        && xs[0] == c
+                };
+                // An equation's hypothesis may state it either way round:
+                // `Eq.symm` and `Ne.symm` turn it.
+                // `b == a` for the condition `a == b`, read without
+                // building it.
+                let flipped = |st: &vyrn_logic::Store, p: ExprId| {
+                    let Some((u, ty, a, b)) = sides else {
+                        return false;
+                    };
+                    let (h, xs) = st.spine(p);
+                    matches!(st.head_const(h), Some((n, ls)) if n == eq && st.levels(ls) == [u])
+                        && xs[..] == [ty, b, a]
+                };
+                let turned = |st: &mut vyrn_logic::Store, by: &str, h: ExprId| {
+                    let (u, ty, a, b) = sides?;
+                    let r = st.name(by);
+                    let r = st.cnst(r, &[u]);
+                    Some(st.apps(r, &[ty, b, a, h]))
+                };
+                let by = refl
+                    .map(|r| ("if_pos", r, yes))
+                    .or_else(|| {
+                        hyps.iter()
+                            .find(|(_, ty)| *ty == c)
+                            .map(|(x, _)| ("if_pos", *x, yes))
+                    })
+                    .or_else(|| {
+                        (hyps.iter())
+                            .find(|(_, ty)| negated(st, *ty, c))
+                            .map(|(x, _)| ("if_neg", *x, no))
+                    })
+                    .or_else(|| {
+                        if let Some((x, _)) = hyps.iter().find(|(_, ty)| flipped(st, *ty)) {
+                            return Some(("if_pos", turned(st, "Eq.symm", *x)?, yes));
+                        }
+                        let (x, _) = (hyps.iter()).find(|(_, ty)| {
+                            let (h, xs) = st.spine(*ty);
+                            matches!(st.head_const(h), Some((n, _)) if n == not)
+                                && xs.len() == 1
+                                && flipped(st, xs[0])
+                        })?;
+                        Some(("if_neg", turned(st, "Ne.symm", *x)?, no))
+                    });
+                if let Some((rule, why, branch)) = by {
+                    let u = self.sort_of(g, alpha)?;
+                    let st = self.s.store();
+                    let r = st.name(rule);
+                    let r = st.cnst(r, &[u]);
+                    let proof = st.apps(r, &[c, d, why, alpha, yes, no]);
+                    return self.replace_by(g, t, e, branch, alpha, proof).map(Some);
+                }
+            }
+            let st = self.s.store();
+            match st.node(e) {
+                Expr::App(a, b) => todo.extend([b, a]),
+                Expr::Proj(_, _, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// `t` with each field read of a constructor's value replaced by the
+    /// field: `(Pair.mk a b).0` is `a`, by the kernel's projection rule.
+    fn project(&mut self, t: ExprId) -> ExprId {
+        let env = self.s.env();
+        let fields: Vec<(ExprId, ExprId)> = {
+            let st = &env.store;
+            let mut found = Vec::new();
+            let mut todo = vec![t];
+            while let Some(e) = todo.pop() {
+                match st.node(e) {
+                    Expr::Proj(_, i, x) => {
+                        let (head, args) = st.spine(x);
+                        let ctor = (st.head_const(head)).and_then(|(n, _)| match env.get(n) {
+                            Some(c) => match c.kind {
+                                Kind::Ctor { num_params, .. } => Some(num_params as usize),
+                                _ => None,
+                            },
+                            None => None,
+                        });
+                        match ctor.and_then(|p| args.get(p + i as usize)) {
+                            Some(&field) if st.bvars(e) == 0 => found.push((e, field)),
+                            _ => todo.push(x),
+                        }
+                    }
+                    Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => todo.extend([a, b]),
+                    Expr::Let(a, b, c) => todo.extend([a, b, c]),
+                    _ => {}
+                }
+            }
+            found
+        };
+        if fields.is_empty() {
+            return t;
+        }
+        (self.s.store()).replace(t, &mut |_, y, _| {
+            fields.iter().find(|(p, _)| *p == y).map(|(_, f)| *f)
+        })
     }
 
     /// `t` with each application of the definition `f` replaced by its
@@ -1430,10 +1978,10 @@ impl Prover<'_> {
     /// `Vyrn.Cert.sum uses`, each use a multiplier and a premise of type
     /// `Vyrn.Lin`. Every multiplier is positive, as [`omega::refute`] answers.
     fn cert(&mut self, uses: &[(i128, ExprId)]) -> ExprId {
-        let int = self.cnst("Int", &[]);
+        let int = self.cnst(vyrn_logic::INT[0], &[]);
         let lin = self.cnst("Vyrn.Lin", &[]);
         let pair = self.pair_ty(int, lin);
-        let of = self.cnst("Int.ofNat", &[]);
+        let of = self.cnst(vyrn_logic::INT[1], &[]);
         let items: Vec<ExprId> = (uses.iter())
             .map(|&(k, t)| {
                 let n = self.s.store().nat_lit(k.unsigned_abs().into());
@@ -1682,7 +2230,9 @@ impl Prover<'_> {
             let dummy = self.s.local(minor);
             rty = self.s.store().instantiate(b, &[dummy]);
             let short = self.short(ctors[i]);
-            let Some(arm) = cases.iter().position(|c| c.ctor == short) else {
+            // A constructor's own case, else the case `_` of every other.
+            let own = cases.iter().position(|c| c.ctor == short);
+            let Some(arm) = own.or_else(|| cases.iter().position(|c| c.ctor == "_")) else {
                 return Err(self.fail(g, &format!("no case for `{short}`")));
             };
             let case = &cases[arm];
@@ -1713,7 +2263,7 @@ impl Prover<'_> {
             binders.push(xs);
         }
         let shorts: Vec<String> = ctors.iter().map(|k| self.short(*k)).collect();
-        if let Some(c) = cases.iter().find(|c| !shorts.contains(&c.ctor)) {
+        if let Some(c) = (cases.iter()).find(|c| c.ctor != "_" && !shorts.contains(&c.ctor)) {
             return Err(self.fail(
                 g,
                 &format!("`{}` is no constructor of `{x}`'s type", c.ctor),

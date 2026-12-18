@@ -1,0 +1,18 @@
+// A constructor's payload types its bare nullary variants from what its
+// earlier arguments solved, as a call's parameters do: `Cons(v, Nil)` types
+// `Nil` at `v`'s type, whatever that type is.
+import { List } from "std/logic"
+
+type Box<V> = { value: V }
+
+fn one(v: Int64) -> List<Int64> {
+    return Cons(v, Nil)
+}
+
+fn boxed<V>(v: V) -> List<Box<V>> {
+    return Cons(Box { value: v }, Nil)
+}
+
+fn main() -> Int64 {
+    return 0
+}

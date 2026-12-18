@@ -43,7 +43,6 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 - `std/term` colour and environment options. Blocked by an environment-variable builtin and a decision on ambient authority.
 - `std/cli` raw mode and a TUI. Blocked by a trap hook, because Vyrn does not unwind.
 - A character-position API for columns and padding in `std/scan`, `std/strings` and `std/vyx`, which count bytes. Not designed.
-- `std/regex` anchors, lazy repeats, `{m,n}` and captures. Each is blocked by a program that needs it.
 - GraphQL: select before encoding so `lazy` fields pay off. Designed, not built. Introspection and variables are not designed.
 - `std/openapi` should send read-only procedures as GET. Blocked by a wire design for the query string.
 - Bidirectional WebSocket. Blocked by a per-message handler design.
