@@ -383,6 +383,8 @@ pub const CONTEXTUAL: &[&str] = &[
     "derive",
     "start",
     "field",
+    "stop",
+    "finish",
     "apart",
     "min",
     "max",

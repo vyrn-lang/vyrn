@@ -1544,7 +1544,7 @@ examples/ctorprotocols.vyrn	0	cbf29ce484222325	20	20	85d888ba70c849e4
 examples/ctorstatic.vyrn	0	cbf29ce484222325	20	17	b6fb45b51d9309ba
 examples/ctorstd.vyrn	0	cbf29ce484222325	20	19	546d685308b58c8c
 examples/derive.vyrn	0	cbf29ce484222325	20	19	44e554ccbf6481ca
-examples/derived.vyrn	0	cbf29ce484222325	20	19	21ddec8eda1e769c
+examples/derived.vyrn	0	cbf29ce484222325	20	18	5a9bb691288cadec
 examples/domdemo.vyrn	0	cbf29ce484222325	20	19	c7fb490a7c642c02
 examples/dot_call_through_a_local_fn_value.vyrn	0	cbf29ce484222325	20	19	81ef8a41a329db35
 examples/dotsize.vyrn	0	cbf29ce484222325	20	17	4dd4cf40ac763386

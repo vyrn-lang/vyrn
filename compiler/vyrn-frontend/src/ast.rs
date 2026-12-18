@@ -1112,29 +1112,49 @@ pub struct ProtocolDecl {
     pub line: usize,
 }
 
-/// `derive m { start s  field(acc, a, b, name) => step  apart d }` in a
-/// protocol: the member `m` of a record folds `step` over its fields from
-/// `s`, `acc` the value so far, `a` the receiver's field, `b` the other
-/// operand's for a member that takes one of `Self`'s type, and `name` the
-/// field's name as a String; the binders after `acc` are optional from the
-/// end. An enum's member matches the variant, folds its tag in as the first
-/// field of a member that takes no other operand, then its payload; two
-/// different variants give `d`.
+/// `derive m { .. }` in a protocol: how the member `m` folds over a record's
+/// fields, or a variant's payload, for an impl that writes no members.
+///
+/// * `start(name, tag) => s`: the value the fold starts from; `name` is the
+///   type's or the variant's name as a String, `tag` the variant's index (0 for
+///   a record).
+/// * `field(acc, a, b, name, at, of) => step`: the value after each field;
+///   `acc` is the value so far, `a` the receiver's field, `b` the other
+///   operand's for a member that takes one of `Self`'s type, `name` the
+///   field's name (a payload's is its position), `at` its position, and `of`
+///   the type's or variant's name.
+/// * `stop if c`: read after each step, over the step's binders; when it
+///   holds, the member returns the value so far.
+/// * `finish(acc) => f`: what the member returns after the last field.
+/// * `apart(a, b) => d`: for a member of two values, what it returns when
+///   their variants differ, `a` and `b` their indexes.
+///
+/// Every binder list is optional from its end.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derive {
     pub member: String,
-    pub start: Expr,
-    pub binders: Vec<String>,
-    pub step: Expr,
-    pub apart: Option<Expr>,
+    pub start: Clause,
+    pub field: Clause,
+    pub stop: Option<Expr>,
+    pub finish: Option<Clause>,
+    pub apart: Option<Clause>,
     pub line: usize,
+}
+
+/// One clause of a [`Derive`]: `(binders) => body`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clause {
+    pub binders: Vec<String>,
+    pub body: Expr,
 }
 
 impl Derive {
     /// Adds every name the derivation's expressions spell to `out`: a derived
     /// member calls them, though no module spells its body.
     pub fn spelled<'a>(&'a self, out: &mut Vec<&'a str>) {
-        for e in [&self.start, &self.step].into_iter().chain(&self.apart) {
+        let clauses = [&self.start, &self.field].into_iter();
+        let clauses = clauses.chain(&self.finish).chain(&self.apart);
+        for e in clauses.map(|c| &c.body).chain(&self.stop) {
             expr_spelled(e, out);
         }
     }

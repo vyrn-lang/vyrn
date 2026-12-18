@@ -268,10 +268,14 @@ PItem = doc* ( &'}'
 // A theorem each impl proves: its statement, with no proof.
 PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nostruct(Expr) ';'?
 // How a member derives over a record's fields or an enum's payload, for an
-// impl that writes no members: the value it starts from, the step each field
-// folds in, and, for a member that compares two values, the value two
-// different variants give.
-PDerive = &('derive' ident) 'derive' Ident '{' 'start' Expr 'field' '(' Ident (',' Ident)* ')' '=>' Expr ('apart' Expr)? '}' ';'?
+// impl that writes no members: the value it starts from, given the type's or
+// variant's name and index; the step each field folds in, given the value so
+// far, the field (and the other operand's), its name and position; when the
+// fold stops early with the value so far; what it finishes with; and, for a
+// member that compares two values, what two different variants give, from
+// their indexes.
+PDerive = &('derive' ident) 'derive' Ident '{' 'start' DBinders? '=>' Expr 'field' DBinders '=>' Expr ('stop' 'if' Expr)? ('finish' DBinders? '=>' Expr)? ('apart' DBinders? '=>' Expr)? '}' ';'?
+DBinders = '(' Ident (',' Ident)* ')'
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?

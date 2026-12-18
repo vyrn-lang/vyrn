@@ -1517,28 +1517,47 @@ impl<'a> Build<'a> {
         let member = self.ident();
         self.eat(&Tok::LBrace);
         self.at += 1; // `start`
-        let start = self.expr();
+        let start = self.clause();
         self.at += 1; // `field`
-        self.eat(&Tok::LParen);
-        let mut binders = vec![self.ident()];
-        while self.eat(&Tok::Comma) {
-            binders.push(self.ident());
-        }
-        self.eat(&Tok::RParen);
-        self.eat(&Tok::FatArrow);
-        let step = self.expr();
-        let apart = self.at_word("apart").then(|| {
-            self.at += 1;
+        let field = self.clause();
+        let stop = self.at_word("stop").then(|| {
+            self.at += 2; // `stop if`
             self.expr()
         });
+        let word = |p: &mut Self, w: &str| {
+            p.at_word(w).then(|| {
+                p.at += 1;
+                p.clause()
+            })
+        };
+        let finish = word(self, "finish");
+        let apart = word(self, "apart");
         self.eat(&Tok::RBrace);
         crate::ast::Derive {
             member,
             start,
-            binders,
-            step,
+            field,
+            stop,
+            finish,
             apart,
             line,
+        }
+    }
+
+    /// `(a, b) => body`, the binders optional: one clause of a derivation.
+    fn clause(&mut self) -> crate::ast::Clause {
+        let mut binders = Vec::new();
+        if self.eat(&Tok::LParen) {
+            binders.push(self.ident());
+            while self.eat(&Tok::Comma) {
+                binders.push(self.ident());
+            }
+            self.eat(&Tok::RParen);
+        }
+        self.eat(&Tok::FatArrow);
+        crate::ast::Clause {
+            binders,
+            body: self.expr(),
         }
     }
 

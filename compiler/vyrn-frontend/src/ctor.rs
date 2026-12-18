@@ -577,40 +577,70 @@ fn derived_member(
         [] => None,
         _ => return None,
     };
-    // The start is bound once, typed as the member returns: a literal such
-    // as FNV's offset takes the member's type, not Int64's.
-    let start = "@start";
+    let ret = own(&sig.ret);
+    let (acc, that_tag) = ("@acc", "@tag");
     // A derivation's expressions are the protocol's text; spelled out here,
-    // each reports at the impl that asked for it.
-    let here = |e: &Expr| {
-        let mut e = e.clone();
+    // each reports at the impl that asked for it, its binders replaced by
+    // what they stand for.
+    let at = |c: &Expr, binders: &[String], values: &[Expr]| {
+        let mut e = c.clone();
         crate::project::walk_bare(&mut e, &mut |x| x.move_to(line));
-        e
-    };
-    let fold = |parts: Vec<(Expr, Option<Expr>, String)>| -> Expr {
-        let mut acc = Expr::var(start, line);
-        for (a, b, name) in parts {
-            let mut with: Vec<Expr> = vec![acc, a];
-            with.extend(b);
-            with.push(Expr::str(name));
-            let mut step = here(&d.step);
-            crate::project::walk_bare(&mut step, &mut |e| {
-                if let Expr::Var { name, .. } = e {
-                    if let Some(k) = d.binders.iter().position(|b| b == name.as_str()) {
-                        if let Some(v) = with.get(k) {
-                            *e = v.clone();
-                        }
+        crate::project::walk_bare(&mut e, &mut |x| {
+            if let Expr::Var { name, .. } = x {
+                if let Some(k) = binders.iter().position(|b| b == name.as_str()) {
+                    if let Some(v) = values.get(k) {
+                        *x = v.clone();
                     }
                 }
-            });
-            acc = step;
+            }
+        });
+        e
+    };
+    let block = |stmts| Block { id: Id::NEW, stmts };
+    // The statements of one record or variant: start, each field's step and
+    // its stop, then the finish.
+    let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
+        let tag = Expr::int(tag as i64);
+        let start = at(&d.start.body, &d.start.binders, &[Expr::str(name), tag]);
+        let mut first = Stmt::let_(acc, start, line);
+        if let Stmt::Let { ty, mutable, .. } = &mut first {
+            (*ty, *mutable) = (Some(ret.clone()), !parts.is_empty());
         }
-        acc
+        let mut stmts = vec![first];
+        for (k, (a, b, field)) in parts.into_iter().enumerate() {
+            let mut with = vec![Expr::var(acc, line), a];
+            with.extend(b);
+            with.extend([Expr::str(field), Expr::int(k as i64), Expr::str(name)]);
+            stmts.push(Stmt::Assign {
+                name: acc.into(),
+                value: at(&d.field.body, &d.field.binders, &with),
+                line,
+                id: Id::NEW,
+            });
+            if let Some(c) = &d.stop {
+                stmts.push(Stmt::If {
+                    cond: at(c, &d.field.binders, &with),
+                    then_block: block(vec![Stmt::ret(Expr::var(acc, line), line)]),
+                    else_block: None,
+                    line,
+                    id: Id::NEW,
+                });
+            }
+        }
+        let done = Expr::var(acc, line);
+        let done = match &d.finish {
+            Some(f) => at(&f.body, &f.binders, &[done]),
+            None => done,
+        };
+        stmts.push(Stmt::ret(done, line));
+        stmts
     };
     let this = || Expr::var("self", line);
     let that = |o: &str| Expr::var(o, line);
     let body = match &td.base {
         Type::Record(fields) => fold(
+            &td.name,
+            0,
             (fields.iter())
                 .map(|f| {
                     let a = Expr::field(this(), &f.name, line);
@@ -625,63 +655,80 @@ fn derived_member(
                     .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
                     .collect()
             };
+            let pattern =
+                |v: &crate::ast::EnumVariant, xs| crate::ast::Pattern::Variant(v.name.clone(), xs, Id::NEW);
             let arm = |pattern, body| crate::ast::MatchArm {
                 pattern,
-                body: crate::ast::ArmBody::Expr(body),
+                body: crate::ast::ArmBody::Block(block(body)),
             };
-            let matching = |scrutinee: Expr, arms| Expr::Match {
+            let matching = |scrutinee: Expr, arms, stmt_pos| Expr::Match {
                 scrutinee: Box::new(scrutinee),
                 arms,
-                stmt_pos: false,
+                stmt_pos,
                 line,
                 id: Id::NEW,
             };
+            let payload = |xs: &[crate::ast::Binder], ys: Option<&[crate::ast::Binder]>| {
+                (xs.iter().enumerate())
+                    .map(|(k, x)| {
+                        let y = ys.map(|ys| Expr::var(&ys[k].name, line));
+                        (Expr::var(&x.name, line), y, k.to_string())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // What two different variants give reads the other's index only
+            // where its clause binds it.
+            let apart = (other.as_deref())
+                .filter(|_| variants.len() > 1)
+                .map(|_| d.apart.as_ref().ok_or(()))
+                .transpose()
+                .ok()?;
+            let mut stmts = Vec::new();
+            if let (Some(o), Some(c)) = (other.as_deref(), apart) {
+                if c.binders.len() > 1 {
+                    let arms = (variants.iter().enumerate())
+                        .map(|(t, v)| crate::ast::MatchArm {
+                            pattern: pattern(v, binders("z", v)),
+                            body: crate::ast::ArmBody::Expr(Expr::int(t as i64)),
+                        })
+                        .collect();
+                    let mut tag = Stmt::let_(that_tag, matching(that(o), arms, false), line);
+                    if let Stmt::Let { ty, .. } = &mut tag {
+                        *ty = Some(Type::Int);
+                    }
+                    stmts.push(tag);
+                }
+            }
             let arms = (variants.iter().enumerate())
                 .map(|(t, v)| {
                     let xs = binders("x", v);
-                    let pattern = crate::ast::Pattern::Variant(v.name.clone(), xs.clone(), Id::NEW);
-                    let body = match other.as_deref() {
-                        None => {
-                            let tag = (Expr::int(t as i64), None, v.name.clone());
-                            let payload = (xs.iter())
-                                .map(|x| (Expr::var(&x.name, line), None, v.name.clone()));
-                            fold(std::iter::once(tag).chain(payload).collect())
-                        }
-                        Some(o) => {
+                    let body = match (other.as_deref(), apart) {
+                        (None, _) => fold(&v.name, t, payload(&xs, None)),
+                        (Some(o), apart) => {
                             let ys = binders("y", v);
-                            let same = (xs.iter().zip(&ys))
-                                .map(|(x, y)| {
-                                    let b = Some(Expr::var(&y.name, line));
-                                    (Expr::var(&x.name, line), b, v.name.clone())
-                                })
-                                .collect();
-                            let pat = crate::ast::Pattern::Variant(v.name.clone(), ys, Id::NEW);
-                            let mut inner = vec![arm(pat, fold(same))];
-                            if variants.len() > 1 {
-                                let apart = (d.apart.as_ref())
-                                    .map_or_else(|| Expr::var(start, line), here);
-                                inner.push(arm(crate::ast::Pattern::Other, apart));
+                            let same = fold(&v.name, t, payload(&xs, Some(&ys)));
+                            let mut inner = vec![arm(pattern(v, ys), same)];
+                            if let Some(c) = apart {
+                                let tags = [Expr::int(t as i64), Expr::var(that_tag, line)];
+                                let give = at(&c.body, &c.binders, &tags);
+                                inner.push(arm(crate::ast::Pattern::Other, vec![Stmt::ret(give, line)]));
                             }
-                            matching(that(o), inner)
+                            vec![Stmt::expr(matching(that(o), inner, true))]
                         }
                     };
-                    arm(pattern, body)
+                    arm(pattern(v, xs), body)
                 })
                 .collect();
-            matching(this(), arms)
+            stmts.push(Stmt::expr(matching(this(), arms, true)));
+            stmts
         }
         _ => return None,
     };
-    let ret = own(&sig.ret);
-    let mut first = Stmt::let_(start, here(&d.start), line);
-    if let Stmt::Let { ty, .. } = &mut first {
-        *ty = Some(ret.clone());
-    }
     Some(Function {
         type_params: imp.type_params.clone(),
         type_bounds: imp.type_bounds.clone(),
         line,
-        ..Function::synth(sig.name.clone(), params, ret, vec![first, Stmt::ret(body, line)])
+        ..Function::synth(sig.name.clone(), params, ret, body)
     })
 }
 

@@ -1449,9 +1449,48 @@ impl Recognizer<'_> {
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
                 && (me.word("start") || (me.committed(p0) && me.expected("\"start\"")?))
+                && ({ let _ = me._d_binders()?; true })
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
                 && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                 && (me.word("field") || (me.committed(p0) && me.expected("\"field\"")?))
-                && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
+                && (me._d_binders()? || (me.committed(p0) && me.expected("LParen")?))
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.word("stop")
+                    && (me.eat(&Tok::If) || (me.committed(p0) && me.expected("If")?))
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.word("finish")
+                    && ({ let _ = me._d_binders()?; true })
+                    && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.word("apart")
+                    && ({ let _ = me._d_binders()?; true })
+                    && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
+                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?))
+                && ({ let _ = me.eat(&Tok::Semi); true }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _d_binders(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::LParen)
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ loop { let p = me.cur; if !({
                 let p0 = me.save();
@@ -1459,17 +1498,7 @@ impl Recognizer<'_> {
                     && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }) || me.cur == p { break; } } true })
-                && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
-                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.word("apart")
-                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
-                || { me.back(p0); false }
-            }); true })
-                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?))
-                && ({ let _ = me.eat(&Tok::Semi); true }))
+                && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
             || { me.back(p0); false }
         });
         Ok(hit)
