@@ -1,5 +1,5 @@
 // Trap-free functions whose removed checks the logic kernel proves for the
-// whole body, and one it cannot.
+// whole body.
 import { print } from "std/io"
 
 /// The sum wraps as the wasm does; the index steps by one below the
@@ -38,9 +38,9 @@ fn lastPositive(xs: Array<Int64>) -> Int64 {
     return found
 }
 
-/// The walk reads the index's bound from `half`'s inferred summary,
-/// which no whole-body proof reads: it removes the check, and no proof
-/// closes.
+/// The walk reads the index's bound from `half`'s inferred result fact,
+/// which each of `half`'s returns shows, so the whole-body proof reads it
+/// too.
 fn middle(xs: Array<Int64>) -> Int64 {
     if xs.length == 0 {
         return 0

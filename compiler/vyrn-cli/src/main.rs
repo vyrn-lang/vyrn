@@ -1714,6 +1714,14 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
         let name = (rule_of(&program, &f.name))
             .unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
+        for note in world.contract_notes(v.id) {
+            println!("    {note}");
+        }
+    }
+    for d in program.type_decls.iter().filter(|d| d.module.is_none()) {
+        for note in world.invariant_notes(&d.name) {
+            println!("  type {}: {note}", d.name);
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

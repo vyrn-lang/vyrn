@@ -16,7 +16,7 @@ use vyrn_frontend::core::{
     St, Val,
 };
 
-use vyrn_frontend::symbols::{CostItem, CostLine, FnCost};
+use vyrn_frontend::symbols::{ContractNote, CostItem, CostLine, FnCost};
 
 use crate::elide::Proof;
 use crate::facts::{Premise, Src};
@@ -766,6 +766,29 @@ pub fn fn_costs(program: &Program, world: &World) -> Vec<FnCost> {
             }
         })
         .collect()
+}
+
+/// The inferred contracts of the root file's functions and record types
+/// ([`World::contract_notes`], [`World::invariant_notes`]), each as one note.
+pub fn contract_notes(program: &Program, world: &World) -> Vec<ContractNote> {
+    let fns = (crate::verdict::table(program, world).into_iter()).flat_map(|v| {
+        let f = &program.functions[v.id.index()];
+        (world.contract_notes(v.id).into_iter()).map(move |text| ContractNote {
+            name: f.name.to_string(),
+            line: Some(f.line),
+            text,
+        })
+    });
+    let types = (program.type_decls.iter())
+        .filter(|d| d.module.is_none())
+        .flat_map(|d| {
+            (world.invariant_notes(&d.name).into_iter()).map(|text| ContractNote {
+                name: d.name.clone(),
+                line: None,
+                text,
+            })
+        });
+    fns.chain(types).collect()
 }
 
 /// What the row costs, if anything. A copy, a growing builtin and a call

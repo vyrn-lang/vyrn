@@ -125,6 +125,7 @@ fn check(
                     binders: Default::default(),
                     memory: Default::default(),
                     cost: Vec::new(),
+                    contracts: Vec::new(),
                     proofs: Vec::new(),
                     goals: Vec::new(),
                     waits: Vec::new(),
@@ -197,6 +198,7 @@ fn check(
         binders,
         memory,
         cost: Vec::new(),
+        contracts: Vec::new(),
         proofs: Vec::new(),
         goals: seen,
         waits: Vec::new(),
@@ -301,6 +303,7 @@ fn for_editor(
             .collect();
         if shows >= Shows::Cost {
             judged.cost = crate::insight::fn_costs(program, &world);
+            judged.contracts = crate::insight::contract_notes(program, &world);
         }
         if shows >= Shows::Proofs {
             judged.proofs = crate::insight::root_proofs(program, &world);

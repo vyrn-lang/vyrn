@@ -7,10 +7,10 @@
 import { List } from "std/logic"
 
 /// An entry of a map: its key and its value.
-type Entry<K, V> = { key: K, value: V }
+export type Entry<K, V> = { key: K, value: V }
 
 /// `m[k]`: the value of `k`'s entry, or `None`.
-fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V> {
+export fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V> {
     return match m {
         Nil => None,
         Cons(e, t) => if e.key == k { Some(e.value) } else { get(t, k) },
@@ -18,7 +18,7 @@ fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V> {
 }
 
 /// `m.has(k)`.
-fn has<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Bool {
+export fn has<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Bool {
     return match m {
         Nil => false,
         Cons(e, t) => if e.key == k { true } else { has(t, k) },
@@ -26,7 +26,7 @@ fn has<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Bool {
 }
 
 /// `m[k] = v`: updates `k`'s entry in place, or appends one.
-fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>> {
+export fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>> {
     return match m {
         Nil => Cons(Entry { key: k, value: v }, Nil),
         Cons(e, t) => if e.key == k { Cons(Entry { key: e.key, value: v }, t) } else { Cons(e, set(t, k, v)) },
@@ -34,7 +34,7 @@ fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>> {
 }
 
 /// `m.remove(k)`: the entries without `k`'s.
-fn remove<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>> {
+export fn remove<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>> {
     return match m {
         Nil => Nil,
         Cons(e, t) => if e.key == k { remove(t, k) } else { Cons(e, remove(t, k)) },

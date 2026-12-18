@@ -14,7 +14,7 @@
 //! `0 <= p`, as `Vyrn.F.goals` lists them. Its [`Ob`] is the obligation it
 //! comes from, whose [`Ob::name`] a `proof` block's `case` spells.
 //!
-//! # Invariants
+//! # Contracts
 //!
 //! A loop's model carries the invariant its clause states, and the tactic
 //! adds candidates to it: each premise of the body's precondition and each
@@ -2330,7 +2330,7 @@ pub fn closes(body: &Body, types: &Types) -> bool {
 
 /// Whether the logic kernel accepts a proof of the rows a pass removed
 /// from `body`, each check a build runs assumed ([`model::removed`]).
-pub fn removed(body: &Body, types: &Types) -> bool {
+pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool {
     let Ok(slots) = Slots::of(body, types) else {
         return false;
     };
@@ -2340,12 +2340,34 @@ pub fn removed(body: &Body, types: &Types) -> bool {
     // Most bodies show each operation fits; one that does not tries again
     // with each wrapping, as the wasm does.
     [false, true].into_iter().any(|wraps| {
-        let Ok(ss) = model::removed(body, &slots, wraps) else {
+        let contract = model::Contract {
+            contracts,
+            types,
+            oblige: false,
+        };
+        let Ok(ss) = model::removed(body, &slots, wraps, Some(contract)) else {
             return false;
         };
         let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
         matches!(out, Some(Ok(())))
     })
+}
+
+/// Whether the logic kernel proves `body` shows the record `invariants` it
+/// must ([`model::obligations`]), each assumed where a record arrives:
+/// `Some(true)` where it proves them or there are none, `None` where the
+/// model cannot read the body.
+pub fn obliged(body: &Body, types: &Types, contracts: &model::Contracts) -> Option<bool> {
+    let slots = Slots::of(body, types).ok()?;
+    let ss = model::obligations(body, &slots, contracts, types).ok()?;
+    let Some(ss) = ss else {
+        return Some(true);
+    };
+    let _p = vyrn_frontend::prof::phase("vcgen");
+    let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
+    let close = |g: &Goal| g.proof(&linear, slots.r, true).ok_or(());
+    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
+    Some(matches!(out, Some(Ok(()))))
 }
 
 /// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
@@ -2400,7 +2422,14 @@ fn prove_by<E>(
     // `keep_going` closes every goal and returns each that fails.
     let attempt = |t: &Typing, only: Only, keep_going: bool| {
         let mut cands: Vec<Vec<Poly>> = Vec::new();
-        candidates(&ss, &pre, whole, &mut Vec::new(), &mut cands);
+        candidates(
+            &ss,
+            &pre,
+            whole,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut cands,
+        );
         let ((goals, cs), ss) = loop {
             let mut annotated = ss.clone();
             annotate(&mut annotated, &cands, &mut 0);
@@ -2941,6 +2970,7 @@ fn candidates(
     pre: &[Poly],
     whole: bool,
     before: &mut Vec<(usize, Poly)>,
+    known: &mut Vec<Poly>,
     cands: &mut Vec<Vec<Poly>>,
 ) {
     let forget = |before: &mut Vec<(usize, Poly)>, written: &[usize]| {
@@ -2950,6 +2980,7 @@ fn candidates(
         match s {
             Stmt::Set(x, e) => {
                 forget(before, &[*x]);
+                known.retain(|l| !l.reads(*x));
                 let p = match e {
                     Ex::Lit(c) => Some(Poly::constant(*c)),
                     Ex::Len(a) => model::len_at(*a).map(|l| Poly::var(l, 1)),
@@ -2959,18 +2990,24 @@ fn candidates(
                 before.extend(p.map(|p| (*x, p)));
             }
             Stmt::Push(a, _) | Stmt::Pop(a) => {
-                forget(before, &model::len_at(*a).into_iter().collect::<Vec<_>>());
+                let len: Vec<usize> = model::len_at(*a).into_iter().collect();
+                forget(before, &len);
+                known.retain(|l| !len.iter().any(|w| l.reads(*w)));
             }
             Stmt::Loop {
                 inv, body, heads, ..
             } => {
+                let written = changes(body);
+                let stays = |l: &Poly| !written.iter().any(|w| l.reads(*w));
                 let mut c: Vec<Poly> = pre.to_vec();
                 if whole {
                     c.extend(heads.iter().cloned());
+                    // A fact an earlier loop left over what this loop never
+                    // writes holds at every turn of it.
+                    c.extend(known.iter().filter(|l| stays(l)).cloned());
                 }
                 // A copy of a local is a candidate only where the loop
                 // writes neither side, so it holds at every turn.
-                let written = changes(body);
                 let kept = |(x, v): &&(usize, Poly)| {
                     let copy = v.ts.keys().any(|m| m.iter().any(|y| *y < model::ATOMS));
                     !copy || !written.iter().any(|w| w == x || v.reads(*w))
@@ -2982,20 +3019,73 @@ fn candidates(
                 // An entry the loop already keeps is no candidate: the
                 // invariant would state it twice.
                 c.retain(|l| !inv.contains(l));
+                let mut seen = Vec::with_capacity(c.len());
+                c.retain(|l| match seen.contains(l) {
+                    true => false,
+                    false => {
+                        seen.push(l.clone());
+                        true
+                    }
+                });
+                // What the loop leaves: the walk's facts at its head and the
+                // test that ends it, which the next loop's turns keep where
+                // it writes none of them.
+                if whole {
+                    known.retain(|l| stays(l));
+                    for l in heads.iter().cloned().chain(exit(body)) {
+                        if !known.contains(&l) {
+                            known.push(l);
+                        }
+                    }
+                }
                 cands.push(c);
-                candidates(body, pre, whole, &mut Vec::new(), cands);
+                candidates(body, pre, whole, &mut Vec::new(), &mut Vec::new(), cands);
                 forget(before, &written);
             }
             Stmt::Ite(_, a, b) => {
-                candidates(a, pre, whole, &mut before.clone(), cands);
-                candidates(b, pre, whole, &mut before.clone(), cands);
+                candidates(
+                    a,
+                    pre,
+                    whole,
+                    &mut before.clone(),
+                    &mut known.clone(),
+                    cands,
+                );
+                candidates(
+                    b,
+                    pre,
+                    whole,
+                    &mut before.clone(),
+                    &mut known.clone(),
+                    cands,
+                );
                 let mut written = changes(a);
                 written.extend(changes(b));
                 forget(before, &written);
+                known.retain(|l| !written.iter().any(|w| l.reads(*w)));
             }
-            Stmt::Block(b) => candidates(b, pre, whole, before, cands),
+            Stmt::Block(b) => candidates(b, pre, whole, before, known, cands),
             _ => {}
         }
+    }
+}
+
+/// Where loop body `body` opens with a test that breaks out where it fails,
+/// the comparison that holds once it does.
+fn exit(body: &[Stmt]) -> Option<Poly> {
+    let [Stmt::Set(t, Ex::Op(op @ ("Vyrn.Ex.lt" | "Vyrn.Ex.le"), a)), Stmt::Ite(Ex::Var(u), yes, no), ..] =
+        body
+    else {
+        return None;
+    };
+    if t != u || !yes.is_empty() || !matches!(no[..], [Stmt::Brk]) {
+        return None;
+    }
+    let (la, lb) = (ex_poly(&a[0])?, ex_poly(&a[1])?);
+    match *op {
+        "Vyrn.Ex.lt" => Some(la.plus(&lb, -1)),
+        "Vyrn.Ex.le" => Some(la.plus(&lb, -1).shift(-1)),
+        _ => None,
     }
 }
 

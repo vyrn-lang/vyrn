@@ -230,6 +230,10 @@ map	Map.remove	-> !self.has(k)	-> ..
 map	Map.keys
 map	Map.tally
 map	Map.tallyBytes
+mapmodel	get
+mapmodel	has
+mapmodel	set
+mapmodel	remove
 math	min
 math	max
 math	abs

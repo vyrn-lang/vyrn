@@ -1,0 +1,10 @@
+compiler/vyrn-cli/tests/cost/posts.vyrn
+fn main() -> Int64
+   18           `push(..)` may allocate when it outgrows its capacity
+   19           `push(..)` may allocate when it outgrows its capacity
+   20           `push(..)` may allocate when it outgrows its capacity
+   23           allocates `String`: rendering a value as text
+summary: allocating rows 1 (0 in loops), growing rows 3 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
+  below: trap-free: yes; kernel: yes, emulated Int64
+    ensures result < xs.length and result >= -1 (inferred); each return shows it
+  main: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc, write-output
