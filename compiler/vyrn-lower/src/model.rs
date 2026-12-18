@@ -2061,20 +2061,34 @@ fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
 
 /// The units a variable of a [`Poly`] reads: a local, or an array atom's
 /// array and the local that may be its index.
-fn var_units(v: usize, out: &mut std::collections::BTreeSet<usize>) {
+fn var_units(v: usize, out: &mut std::collections::BTreeSet<Unit>) {
     if v < ATOMS {
-        out.insert(v);
+        out.insert(Unit::Name(v));
         return;
     }
     let (q, r) = ((v - ATOMS) / 3, (v - ATOMS) % 3);
-    out.insert(q / WIDE);
-    // An element atom reads its index, a local; a length reads none.
-    if r != 0 || q % WIDE != 0 {
-        out.insert(q % WIDE);
+    // An element atom reads its array's elements and its index, a local; a
+    // length reads only the length.
+    match r != 0 || q % WIDE != 0 {
+        true => {
+            out.insert(Unit::Elems(q / WIDE));
+            out.insert(Unit::Name(q % WIDE));
+        }
+        false => {
+            out.insert(Unit::Name(q / WIDE));
+        }
     }
 }
 
-fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<usize>) {
+/// What a slice ([`sliced`]) needs or cuts: a local or an array's length,
+/// by its slot, or the elements of an array, apart from its length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Unit {
+    Name(usize),
+    Elems(usize),
+}
+
+fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<Unit>) {
     for m in p.ts.keys() {
         for v in m {
             var_units(*v, out);
@@ -2082,14 +2096,14 @@ fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<usize>) {
     }
 }
 
-fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<usize>) {
+fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<Unit>) {
     match e {
         Ex::Var(x) | Ex::Len(x) => {
-            out.insert(*x);
+            out.insert(Unit::Name(*x));
         }
         Ex::Lit(_) => {}
         Ex::Get(a, i) => {
-            out.insert(*a);
+            out.insert(Unit::Elems(*a));
             ex_units(i, out);
         }
         Ex::Div(a, _) | Ex::Fit(_, _, a) => ex_units(a, out),
@@ -2097,21 +2111,42 @@ fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<usize>) {
             ex_units(a, out);
             ex_units(b, out);
         }
-        Ex::Call(_, arrays, words) => out.extend(arrays.iter().chain(words)),
+        Ex::Call(_, arrays, words) => out.extend(
+            arrays
+                .iter()
+                .flat_map(|a| [Unit::Name(*a), Unit::Elems(*a)])
+                .chain(words.iter().map(|w| Unit::Name(*w))),
+        ),
         Ex::Op(_, xs) => xs.iter().for_each(|x| ex_units(x, out)),
     }
 }
 
 /// The unit each write of `s` changes.
-fn writes(s: &Stmt, out: &mut std::collections::BTreeSet<usize>) {
+fn writes(s: &Stmt, out: &mut std::collections::BTreeSet<Unit>) {
     match s {
-        Stmt::Set(x, _) | Stmt::Store(x, ..) | Stmt::Push(x, _) | Stmt::Pop(x) => {
-            out.insert(*x);
+        Stmt::Set(x, _) => {
+            out.insert(Unit::Name(*x));
         }
+        Stmt::Store(a, ..) => {
+            out.insert(Unit::Elems(*a));
+        }
+        Stmt::Push(a, _) | Stmt::Pop(a) => out.extend([Unit::Name(*a), Unit::Elems(*a)]),
         Stmt::Block(b) | Stmt::Loop { body: b, .. } => b.iter().for_each(|s| writes(s, out)),
         Stmt::Ite(_, a, b) => a.iter().chain(b).for_each(|s| writes(s, out)),
         _ => {}
     }
+}
+
+/// Whether `ss` shows a goal of [`sliced`]'s: an invariant's, or where
+/// `all`, any check or return.
+fn shows(ss: &[Stmt], all: bool) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Check(_, Raises::Where) => true,
+        Stmt::Check(..) | Stmt::Ret(_) => all,
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => shows(b, all),
+        Stmt::Ite(_, a, b) => shows(a, all) || shows(b, all),
+        _ => false,
+    })
 }
 
 /// Whether a run of `ss` may leave it other than at its end: a return, a
@@ -2137,7 +2172,29 @@ fn leaves(ss: &[Stmt]) -> bool {
 /// read one value.
 fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     use std::collections::BTreeSet;
-    fn grow(ss: &[Stmt], need: &mut BTreeSet<usize>, all: bool) {
+    type Defs = std::collections::HashMap<Unit, BTreeSet<Unit>>;
+    // What each name is set from, over every row that sets it: the value's
+    // units and those of each test the row runs under.
+    fn defs(ss: &[Stmt], under: &BTreeSet<Unit>, out: &mut Defs) {
+        for s in ss {
+            match s {
+                Stmt::Set(x, e) => {
+                    let to = out.entry(Unit::Name(*x)).or_default();
+                    ex_units(e, to);
+                    to.extend(under);
+                }
+                Stmt::Ite(c, a, b) => {
+                    let mut under = under.clone();
+                    ex_units(c, &mut under);
+                    defs(a, &under, out);
+                    defs(b, &under, out);
+                }
+                Stmt::Loop { body: b, .. } | Stmt::Block(b) => defs(b, under, out),
+                _ => {}
+            }
+        }
+    }
+    fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, all: bool, defs: &Defs) {
         for s in ss {
             match s {
                 Stmt::Check(ps, Raises::Where) => ps.iter().for_each(|p| poly_units(p, need)),
@@ -2153,40 +2210,52 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                         }
                     }
                 }
-                Stmt::Set(x, e) if need.contains(x) => ex_units(e, need),
-                Stmt::Store(a, i, v) if need.contains(a) => {
+                Stmt::Set(x, e) if need.contains(&Unit::Name(*x)) => ex_units(e, need),
+                Stmt::Store(a, i, v) if need.contains(&Unit::Elems(*a)) => {
                     ex_units(i, need);
                     ex_units(v, need);
                 }
-                Stmt::Push(a, v) if need.contains(a) => ex_units(v, need),
+                Stmt::Push(a, v) if need.contains(&Unit::Elems(*a)) => ex_units(v, need),
                 Stmt::Ite(c, a, b) => {
+                    // A branch that leaves the rows decides what runs after.
+                    // Otherwise the test matters only where a branch writes a
+                    // needed unit or shows a goal, and the test reads, through
+                    // what sets it, a unit a goal needs: one that reads none
+                    // may pick either branch, which every run of the rows
+                    // still is.
+                    let mut read = BTreeSet::new();
+                    ex_units(c, &mut read);
+                    let mut todo: Vec<Unit> = read.iter().copied().collect();
+                    while let Some(x) = todo.pop() {
+                        for y in defs.get(&x).into_iter().flatten() {
+                            if read.insert(*y) {
+                                todo.push(*y);
+                            }
+                        }
+                    }
                     let mut w = BTreeSet::new();
                     a.iter().chain(b).for_each(|s| writes(s, &mut w));
-                    // A branch that leaves the rows decides what runs after,
-                    // and one that shows a goal shows it where it runs.
-                    if w.iter().any(|u| need.contains(u))
-                        || leaves(a)
-                        || leaves(b)
-                        || any_goal(a, all)
-                        || any_goal(b, all)
+                    let matters =
+                        w.iter().any(|u| need.contains(u)) || shows(a, all) || shows(b, all);
+                    if leaves(a) || leaves(b) || (matters && read.iter().any(|u| need.contains(u)))
                     {
                         ex_units(c, need);
                     }
-                    grow(a, need, all);
-                    grow(b, need, all);
+                    grow(a, need, all, defs);
+                    grow(b, need, all, defs);
                 }
                 Stmt::Loop { inv, body, .. } => {
                     if all {
                         inv.iter().for_each(|p| poly_units(p, need));
                     }
-                    grow(body, need, all);
+                    grow(body, need, all, defs);
                 }
-                Stmt::Block(b) => grow(b, need, all),
+                Stmt::Block(b) => grow(b, need, all, defs),
                 _ => {}
             }
         }
     }
-    fn cut(ss: Vec<Stmt>, need: &BTreeSet<usize>, test: usize) -> Vec<Stmt> {
+    fn cut(ss: Vec<Stmt>, need: &BTreeSet<Unit>, test: usize) -> Vec<Stmt> {
         let keep = |p: &Poly| {
             let mut u = BTreeSet::new();
             poly_units(p, &mut u);
@@ -2195,8 +2264,10 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
         let mut out = Vec::with_capacity(ss.len());
         for s in ss {
             match s {
-                Stmt::Set(x, _) | Stmt::Store(x, ..) | Stmt::Push(x, _) | Stmt::Pop(x)
-                    if !need.contains(&x) => {}
+                Stmt::Set(x, _) if !need.contains(&Unit::Name(x)) => {}
+                Stmt::Store(a, ..) if !need.contains(&Unit::Elems(a)) => {}
+                Stmt::Push(a, _) | Stmt::Pop(a)
+                    if !need.contains(&Unit::Name(a)) && !need.contains(&Unit::Elems(a)) => {}
                 Stmt::Assume(ps, _) => {
                     let ps: Vec<Poly> = ps.into_iter().filter(keep).collect();
                     if !ps.is_empty() {
@@ -2243,27 +2314,17 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     if all && any_quant(&ss) {
         return ss;
     }
+    let mut sets = Defs::new();
+    defs(&ss, &BTreeSet::new(), &mut sets);
     let mut need = BTreeSet::new();
     loop {
         let before = need.len();
-        grow(&ss, &mut need, all);
+        grow(&ss, &mut need, all, &sets);
         if need.len() == before {
             break;
         }
     }
     cut(ss, &need, test)
-}
-
-/// Whether `ss` shows a goal of [`sliced`]'s: an invariant's, or where
-/// `all`, any check or return.
-fn any_goal(ss: &[Stmt], all: bool) -> bool {
-    ss.iter().any(|s| match s {
-        Stmt::Check(_, Raises::Where) => true,
-        Stmt::Check(..) | Stmt::Ret(_) => all,
-        Stmt::Block(b) | Stmt::Loop { body: b, .. } => any_goal(b, all),
-        Stmt::Ite(_, a, b) => any_goal(a, all) || any_goal(b, all),
-        _ => false,
-    })
 }
 
 /// Whether a loop of `ss` keeps a quantified invariant.
@@ -5784,5 +5845,29 @@ mod tests {
             Raises::Where,
         ));
         assert_eq!(sliced(ss.clone(), test, false), ss);
+    }
+
+    #[test]
+    fn a_slice_lets_a_test_that_reads_no_needed_unit_pick_either_branch() {
+        let (test, byte, out, picked) = (9, 2, 3, 1);
+        let len = Poly::var(len_at(out).expect("an array's length"), 1);
+        let ss = vec![
+            Stmt::Set(
+                picked,
+                Ex::Op("Vyrn.Ex.eq", vec![Ex::Var(byte), Ex::Lit(46)]),
+            ),
+            Stmt::Ite(
+                Ex::Var(picked),
+                vec![Stmt::Push(out, Ex::Lit(92)), Stmt::Push(out, Ex::Var(byte))],
+                vec![Stmt::Push(out, Ex::Var(byte))],
+            ),
+            Stmt::Check(vec![len], Raises::Where),
+        ];
+        let [Stmt::Block(b), Stmt::Check(..)] = &sliced(ss, test, false)[..] else {
+            panic!("the test's own row stays");
+        };
+        assert!(
+            matches!(&b[..], [Stmt::Set(t, _), Stmt::Ite(Ex::Var(u), ..)] if *t == test && *u == test)
+        );
     }
 }
