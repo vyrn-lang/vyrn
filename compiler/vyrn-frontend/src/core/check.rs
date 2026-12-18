@@ -341,13 +341,26 @@ impl Side {
 
     /// The side with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Side> {
-        self.map(&|o| {
-            let of = match &o.of {
-                Val::Name(k) => by(k.index())?,
-                lit => lit.clone(),
-            };
-            let part = o.part.clone();
-            Some(Operand { of, part })
+        self.at(&|k| Some(Operand::of(by(k)?)))
+    }
+
+    /// The side with each name replaced by `by`'s operand: a field of a
+    /// name replaced by a name stays that field, and a name replaced by a
+    /// field becomes it. A field of a field is none ([`Operand::part`]).
+    pub fn at(&self, by: &dyn Fn(usize) -> Option<Operand>) -> Option<Side> {
+        self.map(&|o| match &o.of {
+            Val::Name(k) => {
+                let a = by(k.index())?;
+                match (a.part, &o.part) {
+                    (p, None) => Some(Operand { of: a.of, part: p }),
+                    (None, p) => Some(Operand {
+                        of: a.of,
+                        part: p.clone(),
+                    }),
+                    (Some(_), Some(_)) => None,
+                }
+            }
+            _ => Some(o.clone()),
         })
     }
 
@@ -625,6 +638,13 @@ pub struct Operand {
     pub part: Option<String>,
 }
 
+impl Operand {
+    /// The value `v` itself, no part of it.
+    pub fn of(v: Val) -> Operand {
+        Operand { of: v, part: None }
+    }
+}
+
 /// An atom of a clause the integer prover does not decide: a call of a
 /// declared function that answers `Bool`, or a comparison a side of which
 /// reads an element `xs[i]`; negated where `neg`. Nothing checks one at run
@@ -675,16 +695,16 @@ pub enum Term {
 }
 
 impl Term {
-    /// The term with each name replaced as [`Atom::with`] replaces it.
-    fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Term> {
-        let name = |o: &Operand| Some(Side::one(o.clone()).with(by)?.first.1);
+    /// The term with each name replaced as [`Side::at`] replaces it.
+    fn at(&self, by: &dyn Fn(usize) -> Option<Operand>) -> Option<Term> {
+        let name = |o: &Operand| Some(Side::one(o.clone()).at(by)?.first.1);
         let opt = |s: &Option<Side>| match s {
-            Some(s) => s.with(by).map(Some),
+            Some(s) => s.at(by).map(Some),
             None => Some(None),
         };
         Some(match self {
-            Term::Side(s) => Term::Side(s.with(by)?),
-            Term::At(o, i) => Term::At(name(o)?, i.with(by)?),
+            Term::Side(s) => Term::Side(s.at(by)?),
+            Term::At(o, i) => Term::At(name(o)?, i.at(by)?),
             Term::Payload(o, i) => Term::Payload(name(o)?, *i),
             Term::Window {
                 arr,
@@ -694,7 +714,7 @@ impl Term {
             } => Term::Window {
                 arr: name(arr)?,
                 from: opt(from)?,
-                len: len.with(by)?,
+                len: len.at(by)?,
                 skip: opt(skip)?,
             },
         })
@@ -930,7 +950,12 @@ pub struct Stated {
 impl Opaque {
     /// The atom with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Opaque> {
-        let args = (self.args.iter().map(|t| t.with(by))).collect::<Option<_>>()?;
+        self.at(&|k| Some(Operand::of(by(k)?)))
+    }
+
+    /// The atom with each name replaced as [`Side::at`] replaces it.
+    pub fn at(&self, by: &dyn Fn(usize) -> Option<Operand>) -> Option<Opaque> {
+        let args = (self.args.iter().map(|t| t.at(by))).collect::<Option<_>>()?;
         Some(Opaque {
             args,
             ..self.clone()
@@ -3136,10 +3161,30 @@ fn term(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Term, crate::rules::Rule>
         Expr::Call { name, .. } if name == OLD => Ok(Term::Side(Side::one(named(e)?.0))),
         _ => {
             let (mut s, mut t) = (None, None);
-            side(of, e, 1, decls, &mut s, &mut t)?;
-            Ok(Term::Side(s.ok_or_else(|| of.form())?))
+            match side(of, e, 1, decls, &mut s, &mut t) {
+                Ok(()) => Ok(Term::Side(s.ok_or_else(|| of.form())?)),
+                // A field of a name, of any type: `self.items`.
+                Err(r) => field_term(of, e, decls).ok_or(r),
+            }
         }
     }
+}
+
+/// `p.f`, a field of a name of the clause `of` of any type, as a term.
+fn field_term(of: Of, e: &Expr, decls: &dyn Decls) -> Option<Term> {
+    let Expr::Field { expr, field, .. } = e else {
+        return None;
+    };
+    let Expr::Var { name, .. } = &**expr else {
+        return None;
+    };
+    let (j, ty) = sibling(of, name, false).ok()?;
+    let base = crate::types::resolve(ty, decls);
+    let fields = crate::types::record_fields(&base, decls)?;
+    fields.iter().find(|x| x.name == *field)?;
+    let of = Val::Name(Name(j as u32));
+    let part = Some(field.clone());
+    Some(Term::Side(Side::one(Operand { of, part })))
 }
 
 /// The comparison that holds exactly where `op` fails.

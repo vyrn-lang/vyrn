@@ -1,0 +1,2 @@
+a_user_container_states_a_clause_under_a_bound.vyrn:37:0: this call drops `s.items.has(value)`, which the call to `label` on line 38 needs
+a_user_container_states_a_clause_under_a_bound.vyrn:41:0: the call to `label` needs `s.items.has(value)`, and nothing shows it holds here: `Shelf.put` on line 40 states its clause only where `Loose: LawfulEq`, and no impl gives `Loose` that

@@ -1468,19 +1468,33 @@ impl<'a> Judge<'a> {
                     }
                     p => {
                         if let Some(r) = p.root() {
+                            // A store into a map, or into a map a field of a
+                            // name holds, calls the map's `atSet`.
                             let stored = match p {
                                 Place::Key(m, k) => match &**m {
-                                    Place::Name(m) => self
+                                    Place::Name(x) => self
                                         .facts
-                                        .store(&self.body.names[m.index()].ty)
-                                        .map(|(d, solved)| (d, solved, *m, k)),
+                                        .store(&self.body.names[x.index()].ty)
+                                        .map(|(d, solved)| (d, solved, Arg::Val(Val::Name(*x)), k)),
+                                    Place::Field(r, f) => match &**r {
+                                        Place::Name(x) => {
+                                            let ty = &self.body.names[x.index()].ty;
+                                            let ty = self.field_ty(ty, f);
+                                            (ty.and_then(|t| self.facts.store(&t))).map(
+                                                |(d, solved)| {
+                                                    (d, solved, Arg::Place((**m).clone()), k)
+                                                },
+                                            )
+                                        }
+                                        _ => None,
+                                    },
                                     _ => None,
                                 },
                                 _ => None,
                             };
                             if let Some((d, solved, m, k)) = stored {
                                 let args = [
-                                    (Arg::Val(Val::Name(m)), Capability::Modify),
+                                    (m, Capability::Modify),
                                     (Arg::Val(k.clone()), Capability::Read),
                                 ];
                                 self.call(&mut st, d, &args, &solved, None, *line);
@@ -2106,8 +2120,20 @@ impl<'a> Judge<'a> {
             },
             (a, _) => arg_val(a),
         };
+        // An argument that is a field of a name, `self.items`, is that part
+        // of the name: what the clause says of it it says of the field.
+        let operand = |j: usize| match args.get(j)? {
+            (Arg::Place(Place::Field(r, f)), _) => match &**r {
+                Place::Name(m) => Some(Operand {
+                    of: Val::Name(*m),
+                    part: Some(f.clone()),
+                }),
+                _ => None,
+            },
+            _ => Some(Operand::of(arg(j)?)),
+        };
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_some()) {
-            let o = (s.atom.with(&arg)).map(|o| self.typed(&o, solved));
+            let o = (s.atom.at(&operand)).map(|o| self.typed(&o, solved));
             if !o.as_ref().is_some_and(|o| st.shows(o)) {
                 self.unshown(st, o.as_ref(), line, &s.says, callee.clone());
             }
@@ -2143,8 +2169,12 @@ impl<'a> Judge<'a> {
                 st.same.push(s);
             }
         }
+        let result_at = |j: usize| match j {
+            0 => n.map(|n| Operand::of(Val::Name(n))),
+            j => operand(j - 1),
+        };
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_none()) {
-            if let Some(o) = s.atom.with(&result) {
+            if let Some(o) = s.atom.at(&result_at) {
                 let o = self.typed(&o, solved);
                 if let Some((n, x)) = n.and_then(|n| Some((n, same_as(&o, n)?))) {
                     st.copy(x, n);
@@ -2538,6 +2568,15 @@ impl<'a> Judge<'a> {
     /// The type arguments of a call of `f`: `solved`, and where it binds no
     /// parameter of the impl a member comes from, the receiver's type
     /// arguments, which bind the impl's parameters, the last of `f`'s.
+    /// The type of the field `f` of a value of type `ty`, where `ty` is a
+    /// record that has one.
+    fn field_ty(&self, ty: &Type, f: &str) -> Option<Type> {
+        let decls = vyrn_frontend::types::decl_map(self.facts.program);
+        let fields = vyrn_frontend::types::record_fields(ty, &decls)?;
+        let t = &fields.iter().find(|x| x.name == f)?.ty;
+        Some(vyrn_frontend::types::resolve(t, &decls))
+    }
+
     fn receiver_args(
         &self,
         f: &Function,
