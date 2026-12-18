@@ -639,6 +639,7 @@ impl Slots {
         let returned = rows(&body.stmts).find_map(|(s, _)| match s {
             St::Return {
                 value: Some(Val::Name(n)),
+                is_try: false,
                 ..
             } => Some(&body.names[n.index()].ty),
             _ => None,
@@ -5127,6 +5128,13 @@ impl Arrays<'_> {
                 }
                 _ => return Err("a check other than a clause or an index"),
             },
+            // A `?` hands back the error it met, which the model holds
+            // nothing of: any value, where no clause of the result needs it.
+            St::Return { is_try: true, .. }
+                if self.body.post.is_empty() && self.returned.is_none() =>
+            {
+                self.through_test(None, Stmt::Ret)
+            }
             St::Return { is_try: true, .. } => return Err("a return of a `?`"),
             St::Do { .. } => return Err("a call for its effect on its arguments"),
             St::Store {
