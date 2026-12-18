@@ -1,0 +1,23 @@
+// A program's own `Nat` is its own type in the logic: its kernel name is its
+// module's path, then its written name, so it never meets std/logic's `Nat`
+// or the logic's built-in one, whatever its variants.
+
+type Nat = enum { Few, Many }
+
+fn grow(n: Nat) -> Nat {
+    return match n {
+        Few => Many,
+        Many => Many,
+    }
+}
+
+theorem growTwice(n: Nat) where grow(grow(n)) == grow(n) {
+    cases n {
+        Few => simp(grow),
+        Many => simp(grow),
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

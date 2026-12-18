@@ -5446,18 +5446,18 @@ impl Logic {
         match v >= 0 {
             true => {
                 let n = self.env.store.nat_lit(BigUint::from(v as u128));
-                self.app("Int.ofNat", 0, &[n])
+                self.app(vyrn_logic::INT[1], 0, &[n])
             }
             false => {
                 let n = self.env.store.nat_lit(BigUint::from((-1 - v) as u128));
-                self.app("Int.negSucc", 0, &[n])
+                self.app(vyrn_logic::INT[2], 0, &[n])
             }
         }
     }
 
     /// The `Vyrn.Typing` of `t`.
     pub fn typing(&mut self, t: &Typing) -> ExprId {
-        let (nat, int) = (self.nat_ty(), self.k("Int", 0));
+        let (nat, int) = (self.nat_ty(), self.k(vyrn_logic::INT[0], 0));
         let ii = self.app("Prod", 2, &[int, int]);
         let row = self.app("Prod", 2, &[nat, ii]);
         let list = |lg: &mut Logic, l: &[(usize, (i128, i128))]| {
@@ -5496,7 +5496,7 @@ impl Logic {
 
     /// The `List (Prod Nat Int)` of `args`, which `Vyrn.Env.ofArgs` sets.
     pub fn args(&mut self, args: &[(usize, i64)]) -> ExprId {
-        let (nat, int) = (self.nat_ty(), self.k("Int", 0));
+        let (nat, int) = (self.nat_ty(), self.k(vyrn_logic::INT[0], 0));
         let row = self.app("Prod", 2, &[nat, int]);
         let rows: Vec<ExprId> = (args.iter())
             .map(|(x, v)| {
@@ -5518,7 +5518,7 @@ impl Logic {
     }
 
     pub fn lin(&mut self, l: &Lin) -> ExprId {
-        let int = self.k("Int", 0);
+        let int = self.k(vyrn_logic::INT[0], 0);
         let c = self.int(l.c);
         let ts: Vec<ExprId> = l.ts.iter().map(|t| self.int(*t)).collect();
         let ts = self.list(int, &ts);
@@ -5533,7 +5533,7 @@ impl Logic {
     }
 
     fn nat_ty(&mut self) -> ExprId {
-        self.k("Nat", 0)
+        self.k(vyrn_logic::NAT[0], 0)
     }
 
     fn mono_ty(&mut self) -> ExprId {
@@ -5541,7 +5541,7 @@ impl Logic {
     }
 
     pub fn poly(&mut self, p: &Poly) -> ExprId {
-        let (int, mono) = (self.k("Int", 0), self.mono_ty());
+        let (int, mono) = (self.k(vyrn_logic::INT[0], 0), self.mono_ty());
         let pair = self.app("Prod", 2, &[mono, int]);
         let c = self.int(p.c);
         let ts: Vec<ExprId> = (p.ts.iter())
@@ -5602,7 +5602,7 @@ impl Logic {
     /// The `Vyrn.PCert` of `uses`: each a multiplier and the premises, by
     /// number, whose product it scales.
     pub fn pcert(&mut self, uses: &[(i128, Vec<usize>)]) -> ExprId {
-        let (int, mono) = (self.k("Int", 0), self.mono_ty());
+        let (int, mono) = (self.k(vyrn_logic::INT[0], 0), self.mono_ty());
         let pair = self.app("Prod", 2, &[int, mono]);
         let uses: Vec<ExprId> = (uses.iter())
             .map(|(k, is)| {
@@ -5634,8 +5634,8 @@ impl Logic {
         let (head, args) = self.ctor(e)?;
         let n = self.nat_value(*args.first()?)?;
         match &*head {
-            "Int.ofNat" => Some(n),
-            "Int.negSucc" => Some(-1 - n),
+            h if h == vyrn_logic::INT[1] => Some(n),
+            h if h == vyrn_logic::INT[2] => Some(-1 - n),
             _ => None,
         }
     }
@@ -5646,8 +5646,8 @@ impl Logic {
             return i128::try_from(self.env.store.nat_value(i)).ok();
         }
         match self.ctor(v)? {
-            (head, _) if head == "Nat.zero" => Some(0),
-            (head, args) if head == "Nat.succ" => Some(self.nat_value(*args.first()?)? + 1),
+            (head, _) if head == vyrn_logic::NAT[1] => Some(0),
+            (head, args) if head == vyrn_logic::NAT[2] => Some(self.nat_value(*args.first()?)? + 1),
             _ => None,
         }
     }
@@ -5762,5 +5762,27 @@ impl Logic {
             "Vyrn.Outcome.out" => Err("out of fuel".into()),
             other => Err(format!("`{other}` is no outcome")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two oracles' values stay two: a slice keeps each write of the test slot
+    /// that a needed name reads, so `x == y` of two values the model takes as
+    /// any is no goal the cut rows show. Cutting those writes left every read
+    /// of the slot one value, fixed for the run, and closed the goal.
+    #[test]
+    fn a_slice_keeps_each_oracle_write_a_needed_name_reads() {
+        let test = 9;
+        let read = |x| [Stmt::Set(test, any(None)), Stmt::Set(x, Ex::Var(test))];
+        let mut ss: Vec<Stmt> = read(1).into_iter().chain(read(2)).collect();
+        let equal = Poly::var(1, 1).plus(&Poly::var(2, 1), -1);
+        ss.push(Stmt::Check(
+            vec![equal.clone(), equal.scale(-1)],
+            Raises::Where,
+        ));
+        assert_eq!(sliced(ss.clone(), test), ss);
     }
 }

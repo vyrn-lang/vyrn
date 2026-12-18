@@ -1,0 +1,34 @@
+// Inside an arm of a split on a local, `cases` reads the names the
+// constructor binds, each at its field's type: a model of a map's update
+// splits on whether the head entry's key is the one set.
+import { Nat, List } from "std/logic"
+
+type Entry<V> = { key: Nat, value: V }
+
+fn get<V>(m: List<Entry<V>>, k: Nat) -> Option<V> {
+    return match m {
+        Nil => None,
+        Cons(e, t) => if e.key == k { Some(e.value) } else { get(t, k) },
+    }
+}
+
+fn set<V>(m: List<Entry<V>>, k: Nat, v: V) -> List<Entry<V>> {
+    return match m {
+        Nil => Cons(Entry { key: k, value: v }, Nil),
+        Cons(e, t) => if e.key == k { Cons(Entry { key: e.key, value: v }, t) } else { Cons(e, set(t, k, v)) },
+    }
+}
+
+theorem getSetSelf<V>(m: List<Entry<V>>, k: Nat, v: V) where get(set(m, k, v), k) == Some(v) {
+    induction m {
+        Nil => simp(set, get),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(set, get, a),
+            false, a => simp(set, get, a, ih),
+        },
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

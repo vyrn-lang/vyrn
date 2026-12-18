@@ -578,6 +578,8 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
         ("tests", program.tests.len()),
         ("benches", program.benches.len()),
         ("theorems", program.theorems.len()),
+        // A module's theorems are an importer's lemmas, written alike.
+        ("lemmas", program.theorems.len()),
     ];
     for (field, n) in written {
         if n > 0 {

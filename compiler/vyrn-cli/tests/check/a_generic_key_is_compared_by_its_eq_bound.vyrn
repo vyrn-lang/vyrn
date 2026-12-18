@@ -1,0 +1,45 @@
+// A type parameter bounded by `Eq` gives the logic a decision of its
+// equality, as Lean's DecidableEq does: a map model over any key type
+// compares keys with `==` and proves a read after an update.
+import { Nat, List } from "std/logic"
+
+type Entry<K, V> = { key: K, value: V }
+
+fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V> {
+    return match m {
+        Nil => None,
+        Cons(e, t) => if e.key == k { Some(e.value) } else { get(t, k) },
+    }
+}
+
+fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>> {
+    return match m {
+        Nil => Cons(Entry { key: k, value: v }, Nil),
+        Cons(e, t) => if e.key == k { Cons(Entry { key: e.key, value: v }, t) } else { Cons(e, set(t, k, v)) },
+    }
+}
+
+theorem getSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where get(set(m, k, v), k) == Some(v) {
+    induction m {
+        Nil => simp(set, get),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(set, get, a),
+            false, a => simp(set, get, a, ih),
+        },
+    }
+}
+
+// At a concrete key the decision is the key type's own.
+theorem getSetNat<V>(m: List<Entry<Nat, V>>, k: Nat, v: V) where get(set(m, k, v), k) == Some(v) {
+    induction m {
+        Nil => simp(set, get),
+        Cons(e, t), ih => cases e.key == k {
+            true, a => simp(set, get, a),
+            false, a => simp(set, get, a, ih),
+        },
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

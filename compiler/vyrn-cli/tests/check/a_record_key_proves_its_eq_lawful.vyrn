@@ -1,0 +1,30 @@
+// A record key whose `==` compares each field proves it lawful.
+import { LawfulEq } from "std/lawful"
+
+type Point = { x: Int64, y: Int64 }
+
+impl Eq for Point {
+    fn eq(self, other: Point) -> Bool {
+        return self.x == other.x && self.y == other.y
+    }
+}
+
+impl LawfulEq for Point {
+    theorem reflexive {
+        simp(Point.eq)
+    }
+
+    theorem sound {
+        cases a {
+            mk(x, y) => intro(b) cases b {
+                mk(u, v) => simp(Point.eq) intro(h) cases h {
+                    intro(l, r) => rw(l, r),
+                },
+            },
+        }
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

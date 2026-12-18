@@ -1198,6 +1198,7 @@ dependencies = [
  "vyrn-codegen",
  "vyrn-frontend",
  "vyrn-genwasm",
+ "vyrn-logic",
  "vyrn-lower",
  "vyrn-syntax",
  "wasmtime",

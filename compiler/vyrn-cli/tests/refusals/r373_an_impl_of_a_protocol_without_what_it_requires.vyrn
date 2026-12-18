@@ -1,0 +1,17 @@
+// `Pretty` requires `Show`, so a `T: Pretty` bound may call `toString`;
+// an `impl Pretty` for a type without `impl Show` would break that.
+protocol Pretty: Show {
+    fn pretty(self) -> String
+}
+
+type Point = { x: Int64, y: Int64 }
+
+impl Pretty for Point {
+    fn pretty(self) -> String {
+        return "point"
+    }
+}
+
+fn main() -> Int64 {
+    return Point { x: 1, y: 2 }.x
+}

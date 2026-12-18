@@ -919,12 +919,6 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r171_a_built_in_protocol_member_called_by_name.vyrn",
-            "a member a built-in type implements as a language operation has no call",
-            "String implements `Add` as an operation of the language, so `add` is reached through its operator or form, never called by name",
-            Kernel::Elsewhere,
-        ),
-        row(
             "r173_a_run_time_body_holds_a_logic_value.vyrn",
             "a value of a std/logic type exists only in proofs",
             "a `Nat` exists only in proofs, and a run-time body cannot hold one",
@@ -958,8 +952,8 @@ fn census() -> Vec<Row> {
         ),
         row(
             "r230_cases_reads_only_the_theorems_parameters.vyrn",
-            "a proposition cases splits on reads only the theorem's parameters",
-            "theorem `wrong` is not proved: `cases` reads only the theorem's parameters, and `k` is none",
+            "a proposition cases splits on reads the theorem's parameters and the fields a constructor's arm binds, never a proof an arm binds",
+            "theorem `wrong` is not proved: `cases` reads the theorem's parameters and the names a constructor's arm binds, and `h` is neither",
             Kernel::Elsewhere,
         ),
         row(
@@ -1211,6 +1205,36 @@ fn census() -> Vec<Row> {
             "r372_a_clause_names_its_own_parameter.vyrn",
             "a parameter's clause writes its own value as `value`",
             "the `where` clause of parameter `n` names `n`: a clause writes the value it constrains as `value`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r373_an_impl_of_a_protocol_without_what_it_requires.vyrn",
+            "an impl of a protocol needs an impl of each protocol it requires",
+            "`impl Pretty for Point` needs `impl Show for Point`: protocol `Pretty` requires `Show`, so a `T: Pretty` bound grants its members",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r374_an_impl_without_a_theorem_its_protocol_states.vyrn",
+            "an impl proves each theorem its protocol states",
+            "`impl Combine for Nat` needs `theorem assoc { .. }`: protocol `Combine` states `assoc`, and each impl proves it of its type",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r375_an_impl_proves_a_theorem_its_protocol_does_not_state.vyrn",
+            "an impl proves only the theorems its protocol states",
+            "protocol `Combine` states no theorem `comm`: an impl proves only the theorems its protocol states",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r376_a_float_field_makes_no_eq_lawful.vyrn",
+            "a `Float64` has no meaning in the logic, so no `==` that reads one is proved lawful",
+            "theorem `Meters.reflexive` is not proved: `Float64` has no meaning in the logic",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r377_the_logic_reads_nothing_into_a_hash.vyrn",
+            "a built-in member with no model, such as `hash`, is opaque to the logic",
+            "theorem `allSame` is not proved: the two sides differ, at the goal `a: Int64, b: Int64 |- std.builtins.Int64.hash(a) == std.builtins.Int64.hash(b)`",
             Kernel::Elsewhere,
         ),
     ]
@@ -3617,10 +3641,10 @@ fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/option.vyrn:38:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+        "std/option.vyrn:29:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
          it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
          this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
-         std/option.vyrn:40:24: `Some` payload is B but Option<Int64> was expected\n"
+         std/option.vyrn:31:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 
@@ -4250,18 +4274,6 @@ fn a_program_impl_of_from_nat_is_refused() {
     assert_eq!(
         refused_src("impl-from-nat", src),
         "main.vyrn:3:1: `impl FromNat for N` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, so only std implements it\n"
-    );
-}
-
-/// std/builtins states a built-in key's hash, which the map runs itself, so
-/// no program calls it.
-#[test]
-fn a_built_in_key_has_no_hash_member() {
-    let src = "import { fnv1aStr } from \"std/hash\"\n\n\
-               fn main() -> Int64 {\n    let s = \"a\"\n    let h = s.hash()\n    return 0\n}\n";
-    assert_eq!(
-        refused_src("built-in-hash-member", src),
-        "main.vyrn:5:15: String implements `Hashable` as an operation of the language, so `hash` is reached through its operator or form, never called by name\n"
     );
 }
 

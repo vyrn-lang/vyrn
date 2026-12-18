@@ -1130,6 +1130,60 @@ fn check_accum_inner(
                 }
             }
         }
+        // Each protocol the implemented one requires has an impl for the same
+        // type: a bound grants what the protocol requires (`prelude::grants`).
+        if let Some(key) = crate::types::type_key(&imp.ty) {
+            let requires = match program.protocols.iter().find(|p| p.name == imp.protocol) {
+                Some(p) => p.requires.iter().map(String::as_str).collect(),
+                None => (crate::prelude::PROTOCOLS.iter())
+                    .find(|p| p.name == imp.protocol)
+                    .map_or(Vec::new(), |p| p.requires.to_vec()),
+            };
+            for required in requires {
+                let held = crate::prelude::built_in(required, &imp.ty)
+                    || program.impls.get(required, &key).is_some();
+                if !held {
+                    out.push(cerr_at!(
+                        imp.line,
+                        imp.head_span(),
+                        ImplLacksRequired,
+                        head = render_impl_head(imp),
+                        protocol = imp.protocol,
+                        required,
+                        ty = imp.ty
+                    ));
+                }
+            }
+        }
+        // An impl proves each theorem its protocol states, and only those.
+        let stated = program.protocols.iter().find(|p| p.name == imp.protocol);
+        let stated = stated.map_or(&[][..], |p| &p.theorems[..]);
+        for t in stated {
+            let theorem = program.spellings.written(t.name.as_str());
+            if !imp.proofs.iter().any(|p| p.name == theorem) {
+                out.push(cerr_at!(
+                    imp.line,
+                    imp.head_span(),
+                    ImplLacksTheorem,
+                    head = render_impl_head(imp),
+                    protocol = imp.protocol,
+                    theorem
+                ));
+            }
+        }
+        for p in &imp.proofs {
+            let known =
+                |t: &&crate::ast::Theorem| program.spellings.written(t.name.as_str()) == p.name;
+            if !stated.iter().any(|t| known(&t)) {
+                out.push(cerr_at!(
+                    p.line,
+                    (p.col, p.col + p.name.len()),
+                    ImplProvesUnstated,
+                    protocol = imp.protocol,
+                    theorem = p.name
+                ));
+            }
+        }
         match crate::types::type_key(&imp.ty) {
             Some(key) if dispatches_on(&imp.ty, &types) => {
                 // A second impl for one (protocol, type constructor) key is
@@ -1150,6 +1204,9 @@ fn check_accum_inner(
                     ));
                 }
             }
+            // An impl that only proves theorems dispatches nothing, so any
+            // type the logic reads takes one: `impl LawfulEq for UInt8`.
+            _ if imp.methods.is_empty() && imp.places.is_empty() && !imp.proofs.is_empty() => {}
             _ => {
                 let named_scalar = match &imp.ty {
                     Type::Named(n) | Type::App(Head::Decl(n), _) => types
@@ -3705,7 +3762,11 @@ impl<'a> Checker<'a> {
     /// grants `bound` ([`crate::prelude::grants`]).
     fn param_has_bound(&self, t: &str, bound: &str) -> bool {
         let frame = self.frame.borrow();
-        (frame.bounds.get(t)).is_some_and(|bs| bs.iter().any(|b| crate::prelude::grants(b, bound)))
+        let declared = self.protocol_methods.declared;
+        (frame.bounds.get(t)).is_some_and(|bs| {
+            bs.iter()
+                .any(|b| crate::prelude::grants(declared, b, bound))
+        })
     }
 
     /// Whether the constructor `c` implements the constructor protocol
@@ -3730,14 +3791,13 @@ impl<'a> Checker<'a> {
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
-            // or, for a built-in type, in std/builtins. A `T: Ord` body may
-            // also compare with `==`, and a `T: Hashable` key that owns heap
-            // or a payload is compared through `Eq`, so such a user type
-            // needs both impls.
+            // or, for a built-in type, in std/builtins. What a protocol
+            // requires its impl already has (`ImplLacksRequired`); a
+            // `T: Hashable` key that owns heap or a payload is compared
+            // through `Eq`, so such a user type needs both impls.
             _ => {
-                let compares = bound == Role::Ord.name()
-                    || (bound == Role::Hashable.name()
-                        && crate::types::key_packs(&base, self) != Some(true));
+                let compares = bound == Role::Hashable.name()
+                    && crate::types::key_packs(&base, self) != Some(true);
                 crate::prelude::built_in(bound, &base)
                     || (self.declares_an_impl(ty, &base, bound)
                         && (!compares || self.declares_an_impl(ty, &base, Role::Eq.name())))
@@ -5066,14 +5126,20 @@ impl<'a> Checker<'a> {
                 if *op == BinOp::Implies {
                     return Err(cerr!(*line, ImpliesOutside));
                 }
-                let mut lt = self.expr(lhs, scope, None, fn_ret)?;
-                let mut rt = self.expr(rhs, scope, None, fn_ret)?;
-                // A literal operand builds the other operand's `FromNat` type.
-                if matches!(**lhs, Expr::Int(..)) && self.from_nat(&rt) {
-                    lt = self.expr(lhs, scope, Some(&rt), fn_ret)?;
-                } else if matches!(**rhs, Expr::Int(..)) && self.from_nat(&lt) {
-                    rt = self.expr(rhs, scope, Some(&lt), fn_ret)?;
-                }
+                // A literal operand takes the other operand's sized or
+                // `FromNat` type, so the other is read first: `h ^
+                // 14695981039346656037` is a `UInt64` where `h` is one.
+                let (lt, rt) = match (&**lhs, &**rhs) {
+                    (Expr::Int(..), r) if !matches!(r, Expr::Int(..)) => {
+                        let rt = self.expr(rhs, scope, None, fn_ret)?;
+                        (self.literal(lhs, &rt, scope, fn_ret)?, rt)
+                    }
+                    _ => {
+                        let lt = self.expr(lhs, scope, None, fn_ret)?;
+                        let rt = self.literal(rhs, &lt, scope, fn_ret)?;
+                        (lt, rt)
+                    }
+                };
                 // An operator on a user type calls its `Eq`, `Ord`, `Add` or
                 // `Mul` member; `add` and `mul` answer the operands' type.
                 if let Some((role, ..)) = crate::prelude::operator_role(*op) {
@@ -5807,6 +5873,20 @@ impl<'a> Checker<'a> {
     /// against its declared rule, and a union declares none.
     fn union(&self, a: &Type, b: &Type) -> Option<Type> {
         crate::types::canonical_union(&[a.clone(), b.clone()], self).ok()
+    }
+
+    /// The type of the operand `e` beside one of type `other`: a literal
+    /// takes `other` where it is sized or has a `FromNat` impl.
+    fn literal(
+        &self,
+        e: &Expr,
+        other: &Type,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let sized = || matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other);
+        let expected = (matches!(e, Expr::Int(..)) && sized()).then_some(other);
+        self.expr(e, scope, expected, fn_ret)
     }
 
     fn binop_type(&self, op: BinOp, l: Type, r: Type, line: usize) -> Result<Type, Diagnostic> {
@@ -6684,11 +6764,56 @@ impl<'a> Checker<'a> {
                     line,
                 );
             }
+            // A member the language gives a built-in type is called by name
+            // as its declaration in std/builtins types it; the core lowers
+            // the call as the member's operator or form.
             _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
-                Err(cerr!(line, LanguageMember, recv, proto, name))
+                let base = self.base(&recv);
+                let key = crate::types::built_in_key(&base);
+                let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
+                let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
+                self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
             }
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
+    }
+
+    /// Types `recv.f(..)`, `args[0]` the receiver, where `f` is the member
+    /// a built-in impl declares, as `std/builtins` declares it, under the
+    /// receiver's type arguments.
+    fn check_built_in_member(
+        &self,
+        (imp, f): (&crate::ast::ImplBlock, &Function),
+        recv: &Type,
+        args: &[Expr],
+        scope: &Scope,
+        (expected, fn_ret): (Option<&Type>, Option<&Type>),
+        line: usize,
+    ) -> Result<Type, Diagnostic> {
+        let base = self.base(recv);
+        let under =
+            |t: &Type| crate::types::with_self(crate::types::under_head(imp, &base, t), &base);
+        let params: Vec<Type> = f.params.iter().map(|p| under(&p.ty)).collect();
+        let ret = under(&f.ret);
+        let caps: Vec<Capability> = f.params.iter().map(|p| p.capability).collect();
+        self.check_declared_call(
+            &DeclaredCall {
+                key: &f.name,
+                shown: &f.name,
+                params: &params,
+                ret: &ret,
+                type_params: None,
+                caps: Some(&caps),
+                bounds: None,
+                recv: Some(recv),
+                written: &[],
+            },
+            args,
+            scope,
+            expected,
+            fn_ret,
+            line,
+        )
     }
 
     /// Types a call that no binding answers for: a builtin, a constructor, a
@@ -7287,7 +7412,22 @@ impl<'a> Checker<'a> {
             }
             let mut subst: HashMap<String, Bound> = HashMap::new();
             for (arg, pty) in args.iter().zip(&payload) {
-                let aty = self.expr(arg, scope, Some(pty), fn_ret)?;
+                // Each payload type with what the earlier arguments solved is
+                // the expectation, as a call's parameter is: `Cons(x, Nil)`
+                // types `Nil` at `x`'s type, never at the bare `List<T>`.
+                let solved;
+                let want = match subst.is_empty() {
+                    true => pty,
+                    false => {
+                        solved = crate::types::substitute(pty, &subst);
+                        &solved
+                    }
+                };
+                let want = match want {
+                    Type::Param(_) | Type::App(Head::Param(_), _) => None,
+                    w => Some(w),
+                };
+                let aty = self.expr(arg, scope, want, fn_ret)?;
                 self.unify(pty, &aty, &mut subst, line)?;
             }
             let tps = self.enum_type_params(&info.enum_name);
@@ -7374,6 +7514,21 @@ impl<'a> Checker<'a> {
             let recv = self.expr(&args[0], scope, None, fn_ret)?;
             if param_head(&self.base(&recv)).is_some() {
                 return Err(cerr!(line, ProjectionOnBound, name));
+            }
+        }
+        // A projection a built-in impl declares, called by name: `xs.nth(i)`.
+        if dot && self.sig(name).is_none() && !args.is_empty() && crate::prelude::projects(name) {
+            let recv = self.expr(&args[0], scope, None, fn_ret)?;
+            let key = crate::types::built_in_key(&self.base(&recv));
+            if let Some((_, imp, f)) = key.and_then(|k| crate::prelude::built_in_place(k, name)) {
+                return self.check_built_in_member(
+                    (imp, f),
+                    &recv,
+                    args,
+                    scope,
+                    (expected, fn_ret),
+                    line,
+                );
             }
         }
         if let Some(t) = gen_host_primitive(name, args.len(), self.host) {

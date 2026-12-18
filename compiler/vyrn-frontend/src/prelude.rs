@@ -136,6 +136,8 @@ pub fn protocols<'a>(declared: &'a [ProtocolDecl]) -> impl Iterator<Item = &'a P
 /// [`PROTOCOLS`] from the prelude's protocol section, in its order.
 pub struct Protocol {
     pub name: &'static str,
+    /// [`ProtocolDecl::requires`].
+    pub requires: &'static [&'static str],
     pub assoc: &'static [&'static str],
     /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
     pub ctor: bool,
@@ -203,6 +205,18 @@ impl Ty {
 /// The prelude's protocols; `tests::the_protocol_table_is_fresh` writes it.
 pub use protocols::PROTOCOLS;
 
+/// The derivations the prelude protocol `name` states ([`crate::ast::Derive`]),
+/// from a parse of the prelude on the first ask: only a program with an impl
+/// that writes no members asks.
+pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
+    static PARSED: OnceLock<Vec<ProtocolDecl>> = OnceLock::new();
+    let parsed = PARSED.get_or_init(|| {
+        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+        crate::parser::parse_bare(tokens).0.protocols
+    });
+    (parsed.iter().find(|p| p.name == name)).map_or(&[], |p| &p.derives[..])
+}
+
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
 /// ask, so a compile builds only the protocols its program names and parses
 /// none.
@@ -247,9 +261,12 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             export_to: Vec::new(),
             module: None,
             doc: None,
+            requires: p.requires.iter().map(|r| r.to_string()).collect(),
             assoc: p.assoc.iter().map(|a| a.to_string()).collect(),
             consts: Vec::new(),
             methods,
+            theorems: Vec::new(),
+            derives: Vec::new(),
             line: p.line,
         }
     })
@@ -407,17 +424,49 @@ pub fn plays_role(name: &str) -> bool {
     UNSPELLED.iter().any(|r| r.name() == name)
 }
 
-/// Whether a parameter's bound `held` grants `wanted`: `Num` implies `Ord`,
-/// and `Ord` implies `Eq`.
-pub fn grants(held: &str, wanted: &str) -> bool {
-    const CHAIN: [Role; 3] = [Role::Num, Role::Ord, Role::Eq];
-    let at = |n: &str| CHAIN.iter().position(|r| r.name() == n);
-    held == wanted || matches!((at(held), at(wanted)), (Some(h), Some(w)) if h <= w)
+/// Whether a bound `held` grants `wanted`: it is `wanted`, or a protocol it
+/// requires grants it (`protocol Ord: Eq`), read from `declared`, else from
+/// the prelude. A chain longer than every protocol is a cycle and grants
+/// nothing more.
+pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
+    fn go(declared: &[ProtocolDecl], held: &str, wanted: &str, fuel: usize) -> bool {
+        if held == wanted {
+            return true;
+        }
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return false;
+        };
+        match declared.iter().find(|d| d.name == held) {
+            Some(d) => (d.requires.iter()).any(|r| go(declared, r, wanted, fuel)),
+            None => (PROTOCOLS.iter().find(|p| p.name == held))
+                .is_some_and(|p| p.requires.iter().any(|r| go(declared, r, wanted, fuel))),
+        }
+    }
+    go(declared, held, wanted, declared.len() + PROTOCOLS.len())
 }
 
 /// The protocol and the operands' order an operator on a user type calls,
 /// and whether the call's answer is negated: `a > b` is `less(b, a)` and
 /// `a <= b` is `!less(b, a)`. `None` for any other operator.
+/// The operator whose form is `protocol`'s member `member`, as written:
+/// `Add`'s `add` is `+`, `Ord`'s `less` is `<`. The inverse of
+/// [`operator_role`] on the operators that neither swap nor negate.
+pub fn member_operator(protocol: &str, member: &str) -> Option<crate::ast::BinOp> {
+    use crate::ast::BinOp::*;
+    [Add, Mul, Eq, Lt].into_iter().find(|&op| {
+        matches!(operator_role(op), Some((role, false, false))
+            if role.name() == protocol && role.member(0) == member)
+    })
+}
+
+/// Whether `member` is the member of some operator's role ([`operator_role`]).
+pub fn operates(member: &str) -> bool {
+    use crate::ast::BinOp::*;
+    [Add, Mul, Eq, Lt].into_iter().any(
+        |op| matches!(operator_role(op), Some((role, false, false)) if role.member(0) == member),
+    )
+}
+
 pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
@@ -1673,9 +1722,47 @@ fn array_protocols() -> &'static ArrayProtocols {
 /// The member `member` of the impl of `protocol` that std/builtins declares
 /// for the built-in type whose key is `key`.
 pub fn built_in_member(protocol: &str, key: &str, member: &str) -> Option<&'static Function> {
+    built_in_member_of(protocol, key, member).map(|(_, f)| f)
+}
+
+/// [`built_in_member`] with the impl that declares it, whose type
+/// parameters a receiver's type arguments bind ([`crate::types::under_head`]).
+pub fn built_in_member_of(
+    protocol: &str,
+    key: &str,
+    member: &str,
+) -> Option<(&'static crate::ast::ImplBlock, &'static Function)> {
     let imp = (built_in_impls_of(protocol).iter())
         .find(|i| i.protocol == protocol && crate::types::built_in_key(&i.ty) == Some(key))?;
-    (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)
+    let f = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == member)?;
+    Some((imp, f))
+}
+
+/// The protocol whose built-in impl for the type keyed `key` declares the
+/// projection `member`, and that projection: `nth` of `Array`'s `Iterate`.
+pub fn built_in_place(
+    key: &str,
+    member: &str,
+) -> Option<(
+    &'static str,
+    &'static crate::ast::ImplBlock,
+    &'static Function,
+)> {
+    let places = |p: &str| {
+        (PROTOCOLS.iter()).any(|q| {
+            q.name == p && (q.members.iter()).any(|m| m.name == member && m.result_cap.is_some())
+        })
+    };
+    (BUILT_IN.iter().filter(|&&(p, k)| k == key && places(p))).find_map(|&(p, _)| {
+        let (imp, f) = built_in_member_of(p, key, member)?;
+        Some((p, imp, f))
+    })
+}
+
+/// Whether some prelude protocol declares the projection `member`, which a
+/// built-in impl may give a type: `nth`, `at`.
+pub fn projects(member: &str) -> bool {
+    (PROTOCOLS.iter().flat_map(|p| p.members)).any(|m| m.name == member && m.result_cap.is_some())
 }
 
 /// A case of a builtin method's clause, as the prover reads it: the bounds
@@ -1806,6 +1893,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
                 "runtime$readFileBytesV",
                 Some("runtime$readFileBytesGenV"),
             ),
+            // The built-in `Hashable` impls (`std/builtins`): a call of
+            // `hash` by name runs the body a map's lane mixes the key with.
+            routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
+            routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
             routed("fs$renameFile", "runtime$renameFileV", None),
@@ -2782,9 +2873,11 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let mut rows = String::new();
         for p in &parsed {
             let assoc: Vec<String> = p.assoc.iter().map(|a| format!("{a:?}")).collect();
+            let requires: Vec<String> = p.requires.iter().map(|r| format!("{r:?}")).collect();
             rows += &format!(
-                "    Protocol {{ name: {:?}, assoc: &[{}], ctor: {}, line: {}, members: &[\n",
+                "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, line: {}, members: &[\n",
                 p.name,
+                requires.join(", "),
                 assoc.join(", "),
                 p.is_ctor(),
                 p.line
@@ -2836,6 +2929,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             p.methods
                 .iter_mut()
                 .for_each(|m| (m.clause, m.names) = (None, Vec::new()));
+            // Nor a derivation: [`derives`] parses those when a type asks.
+            p.derives.clear();
             assert_eq!(protocol(i), &p);
         }
         use Role::*;

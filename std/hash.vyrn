@@ -160,3 +160,11 @@ test "sha1Hex matches the published vectors" {
     assertEq(sha1Hex(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
 }
 import { stringFromBytes } from "std/text"
+
+test "a built-in key's hash, called by name, is the mix its map uses" {
+    // `String`'s is FNV-1a over the UTF-8 bytes, `Int64`'s SplitMix64's
+    // finalizer (Steele, Lea and Flood 2014).
+    assertEq("ab".hash(), fnv1aStr("ab"))
+    let k: Int64 = 1
+    assertEq(k.hash(), 6238072747940578789)
+}

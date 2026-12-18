@@ -1,0 +1,26 @@
+// `NaN == NaN` is false, so the logic gives `Float64` no meaning, and no
+// proof makes an `==` that reads one lawful.
+import { LawfulEq } from "std/lawful"
+
+type Meters = { v: Float64 }
+
+impl Eq for Meters {
+    fn eq(self, other: Meters) -> Bool {
+        return self.v == other.v
+    }
+}
+
+impl LawfulEq for Meters {
+    theorem reflexive {
+        simp(Meters.eq)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(Meters.eq)
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

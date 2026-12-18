@@ -644,6 +644,30 @@ fn mapHash(p: Int32, n: Int32) -> UInt64 {
     return h
 }
 
+/// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapSlotI64` probes a
+/// map keyed by `Int64` with.
+export fn hashInt64V(k: Int64) -> UInt64 {
+    let m1: UInt64 = 13787848793156543929 // 0xBF58476D1CE4E5B9
+    let m2: UInt64 = 10723151780598845931 // 0x94D049BB133111EB
+    let mut h: UInt64 = UInt64(k)
+    h = (h ^ (h >> 30)) * m1
+    h = (h ^ (h >> 27)) * m2
+    return h ^ (h >> 31)
+}
+
+/// `String`'s `hash`: FNV-1a over the UTF-8 bytes, as `mapHash` hashes a
+/// map's `String` key.
+export fn hashStringV(s: String) -> UInt64 {
+    let prime: UInt64 = 1099511628211 // 0x100000001B3
+    let mut h: UInt64 = 14695981039346656037 // 0xCBF29CE484222325
+    let mut i = 0
+    while i < s.byteLength {
+        h = (h ^ UInt64(s[i])) * prime
+        i = i + 1
+    }
+    return h
+}
+
 /// The bytes one key column entry takes.
 fn mapKeyStride(kind: Int32, klen: Int32) -> Int32 {
     if kind == 1 {

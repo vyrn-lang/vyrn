@@ -1,0 +1,30 @@
+// A protocol requires another: a `T: Pretty` bound grants `Show`'s
+// members too, for a user protocol as for `Ord: Eq`.
+import { print } from "std/io"
+
+protocol Pretty: Show {
+    fn pretty(self) -> String
+}
+
+type Point = { x: Int64, y: Int64 }
+
+impl Show for Point {
+    fn toString(self) -> String {
+        return "point"
+    }
+}
+
+impl Pretty for Point {
+    fn pretty(self) -> String {
+        return "<" + self.toString() + ">"
+    }
+}
+
+fn both<T: Pretty>(v: T) -> String {
+    return v.pretty() + " " + v.toString()
+}
+
+fn main() -> Int64 {
+    print(both(Point { x: 1, y: 2 }))
+    return 0
+}

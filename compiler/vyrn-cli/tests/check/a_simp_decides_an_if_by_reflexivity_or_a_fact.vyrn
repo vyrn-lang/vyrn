@@ -1,0 +1,24 @@
+// `simp` takes an `if` whose condition is `a == a`, or one a hypothesis or
+// a fact it is given states, to its first branch, and one whose negation
+// such a fact states to its second.
+import { Nat, List } from "std/logic"
+
+fn holds(xs: List<Nat>, k: Nat) -> Bool {
+    return match xs {
+        Nil => false,
+        Cons(x, t) => if x == k { true } else { holds(t, k) },
+    }
+}
+
+theorem holdsHead(k: Nat, t: List<Nat>) where holds(Cons(k, t), k) == true {
+    simp(holds)
+}
+
+theorem holdsPast(x: Nat, k: Nat, t: List<Nat>) where x != k ==> holds(Cons(x, t), k) == holds(t, k) {
+    intro(a)
+    simp(holds, a)
+}
+
+fn main() -> Int64 {
+    return 0
+}

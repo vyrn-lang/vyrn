@@ -766,6 +766,7 @@ fn build(
         tests: Vec::new(),
         benches: Vec::new(),
         theorems: Vec::new(),
+        lemmas: Vec::new(),
         logic: None,
         run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
@@ -1292,8 +1293,9 @@ impl<'a> Build<'a> {
             _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
                 let t = self.theorem(doc);
-                if !imported {
-                    program.theorems.push(t);
+                match imported {
+                    true => program.lemmas.push(t),
+                    false => program.theorems.push(t),
                 }
             }
             _ if self.at_word("test") || self.at_word("bench") => {
@@ -1388,14 +1390,33 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
+        let mut requires = Vec::new();
+        if self.eat(&Tok::Colon) {
+            requires.push(self.ident());
+            while self.eat(&Tok::Plus) {
+                requires.push(self.ident());
+            }
+        }
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
+        let mut theorems = Vec::new();
+        let mut derives = Vec::new();
         loop {
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
                 break;
+            }
+            if self.at_word("theorem") {
+                theorems.push(self.theorem(doc));
+                self.eat_semi();
+                continue;
+            }
+            if self.at_word("derive") {
+                derives.push(self.derive());
+                self.eat_semi();
+                continue;
             }
             if self.eat(&Tok::Type) {
                 assoc.push(self.ident());
@@ -1478,10 +1499,65 @@ impl<'a> Build<'a> {
             module: None,
             name,
             doc: None,
+            requires,
             assoc,
             consts,
             methods,
+            theorems,
+            derives,
             line,
+        }
+    }
+
+    /// `derive m { start s  field(acc, a, b) => step  apart d }` in a
+    /// protocol body ([`crate::ast::Derive`]).
+    fn derive(&mut self) -> crate::ast::Derive {
+        let line = self.line();
+        self.at += 1;
+        let member = self.ident();
+        self.eat(&Tok::LBrace);
+        self.at += 1; // `start`
+        let start = self.clause();
+        self.at += 1; // `field`
+        let field = self.clause();
+        let stop = self.at_word("stop").then(|| {
+            self.at += 2; // `stop if`
+            self.expr()
+        });
+        let word = |p: &mut Self, w: &str| {
+            p.at_word(w).then(|| {
+                p.at += 1;
+                p.clause()
+            })
+        };
+        let finish = word(self, "finish");
+        let apart = word(self, "apart");
+        self.eat(&Tok::RBrace);
+        crate::ast::Derive {
+            member,
+            start,
+            field,
+            stop,
+            finish,
+            apart,
+            line,
+        }
+    }
+
+    /// `(a, b) => body`, the binders optional: one clause of a derivation.
+    fn clause(&mut self) -> crate::ast::Clause {
+        let mut binders = Vec::new();
+        if self.eat(&Tok::LParen) {
+            binders.push(self.ident());
+            while self.eat(&Tok::Comma) {
+                binders.push(self.ident());
+            }
+            self.eat(&Tok::RParen);
+        }
+        self.eat(&Tok::FatArrow);
+        crate::ast::Clause {
+            binders,
+            body: self.expr(),
         }
     }
 
@@ -1669,11 +1745,27 @@ impl<'a> Build<'a> {
         let mut places = Vec::new();
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
+        let mut proofs = Vec::new();
         loop {
             let start = (self.line(), self.col());
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
                 break;
+            }
+            if self.at_word("theorem") {
+                let line = self.line();
+                self.at += 1;
+                let col = self.col();
+                let name = self.ident();
+                self.eat(&Tok::LBrace);
+                let tactics = self.proof();
+                proofs.push(crate::ast::ImplProof {
+                    name,
+                    tactics,
+                    line,
+                    col,
+                });
+                continue;
             }
             if self.eat(&Tok::Let) {
                 let n = self.ident();
@@ -1723,6 +1815,8 @@ impl<'a> Build<'a> {
             consts,
             methods,
             places,
+            proofs,
+            derived: false,
             module: None,
             line,
             col,
@@ -1889,25 +1983,38 @@ impl<'a> Build<'a> {
         self.at += 1;
         let col = self.col();
         let name = self.name();
-        let (type_params, _) = self.type_param_binder(false);
+        let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(None);
         self.eat(&Tok::Where);
         let claim = self.expr();
-        self.eat(&Tok::LBrace);
-        let tactics = self.tactics(&Tok::RBrace);
-        self.eat(&Tok::RBrace);
+        // A protocol's theorem may state the proof of an impl that writes
+        // none.
+        let tactics = match self.eat(&Tok::LBrace) {
+            true => self.proof(),
+            false => Vec::new(),
+        };
         self.consts.close(mark);
         Theorem {
             name,
             type_params,
+            type_bounds,
             params,
             claim,
             tactics,
+            of: None,
+            module: None,
             doc,
             line,
             col,
         }
+    }
+
+    /// The tactics after a `{`, through its `}`.
+    fn proof(&mut self) -> Vec<TacticAt> {
+        let tactics = self.tactics(&Tok::RBrace);
+        self.eat(&Tok::RBrace);
+        tactics
     }
 
     /// The tactics before `end` or a `,`, with the `;` between them dropped.

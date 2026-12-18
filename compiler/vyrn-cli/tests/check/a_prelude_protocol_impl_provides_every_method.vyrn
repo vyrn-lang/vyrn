@@ -1,3 +1,4 @@
+// A protocol that declares no derivation takes no memberless impl.
 type R = { x: Int64 }
-impl Hashable for R {}
+impl Show for R {}
 fn main() -> Int64 { return 0 }

@@ -1,0 +1,12 @@
+// A theorem cites an imported impl's proof: `Nat.sound` is the one std/lawful's
+// `impl LawfulEq for Nat` gives.
+import { LawfulEq } from "std/lawful"
+import { Nat } from "std/logic"
+
+theorem eqIsEquality(a: Nat, b: Nat) where a.eq(b) == true ==> a == b {
+    apply Nat.sound
+}
+
+theorem eqSelf(a: Nat) where a.eq(a) == true {
+    simp(Nat.reflexive)
+}

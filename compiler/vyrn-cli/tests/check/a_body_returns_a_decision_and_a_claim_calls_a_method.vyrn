@@ -1,0 +1,26 @@
+// A body that returns `a == b` returns its decision, a claim calls an impl's
+// member as a method, and a premise equating two constructors refutes itself.
+import { Nat } from "std/logic"
+
+fn same(a: Nat, b: Nat) -> Bool {
+    return a == b
+}
+
+theorem sameSelf(a: Nat) where same(a, a) == true {
+    simp(same)
+}
+
+theorem eqSelf(a: Nat) where a.eq(a) == true {
+    induction a {
+        Zero => simp(Nat.eq),
+        Succ(n), ih => simp(Nat.eq),
+    }
+}
+
+theorem noZeroSucc(n: Nat) where same(0, n + 1) == true ==> n == 7 {
+    simp(same)
+}
+
+theorem zeroIsNoSuccessor(n: Nat) where Zero == Succ(n) ==> n == 7 {
+    simp
+}

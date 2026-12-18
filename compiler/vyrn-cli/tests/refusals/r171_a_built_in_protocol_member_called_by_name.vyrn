@@ -1,5 +1,0 @@
-// `+` concatenates strings; `Add`'s member is not called by name.
-fn main() -> Int64 {
-    let s = add("a", "b")
-    return 0
-}

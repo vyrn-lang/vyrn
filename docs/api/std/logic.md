@@ -15,6 +15,15 @@ type Nat = enum { Zero, Succ(Nat) }
 A natural number: zero, or the successor of one. An integer literal
 expected as a `Nat` builds one.
 
+## Int
+
+```vyrn
+type Int = enum { OfNat(Nat), NegSucc(Nat) }
+```
+
+An integer: a natural number, or the negative successor of one, so
+`NegSucc(n)` is `-(n + 1)` and every integer has one form.
+
 ## List
 
 ```vyrn

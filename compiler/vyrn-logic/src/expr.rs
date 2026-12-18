@@ -153,6 +153,9 @@ pub struct Store {
     pub(crate) strs: Interner<Box<str>>,
     /// Cleared caches for [`Store::replace`], which a nested replace pops.
     caches: Vec<Cache>,
+    /// Each dotted name [`Store::name`] interned, so a second lookup
+    /// allocates nothing. Names are never released, so no entry goes stale.
+    dotted: FxMap<Box<str>, Name>,
 }
 
 impl Default for Store {
@@ -167,6 +170,7 @@ impl Default for Store {
             nats: Interner::new(),
             strs: Interner::new(),
             caches: Vec::new(),
+            dotted: FxMap::default(),
         };
         s.names.intern(NamePart::Anon);
         s.level(Level::Zero);
@@ -187,9 +191,14 @@ impl Store {
     }
     /// Interns a dotted name, each component a string.
     pub fn name(&mut self, dotted: &str) -> Name {
-        dotted
+        if let Some(&n) = self.dotted.get(dotted) {
+            return n;
+        }
+        let n = dotted
             .split('.')
-            .fold(Name::ANON, |n, c| self.name_str(n, c))
+            .fold(Name::ANON, |n, c| self.name_str(n, c));
+        self.dotted.insert(dotted.into(), n);
+        n
     }
     pub fn name_part(&self, n: Name) -> &NamePart {
         &self.names.items[n.0 as usize]

@@ -878,6 +878,37 @@ import { print } from \"std/io\"\n";
     assert!(hover.contains("fn print"), "{hover}");
 }
 
+/// A memberless impl shows the members its protocol's derivation wrote.
+#[test]
+fn hover_on_a_derived_impl_shows_its_members() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let uri = "file:///hover/derived.vyrn";
+    let src = "\
+type Point = { x: Int64, y: Int64 }
+impl Eq for Point {}
+fn main() -> Int64 {
+    return 0
+}\n";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let _ = client.read_notification("textDocument/publishDiagnostics");
+    let hover = hover_value(&mut client, uri, 1, 2).expect("a hover on a derived impl");
+    assert!(
+        hover.contains("let acc1: Bool = self.x == other.x"),
+        "{hover}"
+    );
+    assert!(hover.contains("if !acc1 {"), "{hover}");
+}
+
 /// The hover's `modify` is the only place that says `t.record(..)` mutates `t`.
 #[test]
 fn member_completion_and_hover_show_a_modify_self_receiver() {

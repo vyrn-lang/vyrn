@@ -1,0 +1,9 @@
+// A memberless impl derives its members over the type's fields, so each
+// field's type must answer the member: a Float64 field has no hash.
+type Reading = { at: Int64, value: Float64 }
+
+impl Hashable for Reading {}
+
+fn main() -> Int64 {
+    return 0
+}
