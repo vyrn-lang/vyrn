@@ -33,7 +33,7 @@
 //! std/logic. Every term a query builds is released when the query ends
 //! ([`Logic::scoped`]), so a held [`ExprId`] never outlives its query.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
@@ -2259,11 +2259,21 @@ pub struct Contracts {
     /// values and lengths, a parameter `k` named `Name(k + 1)`: every call
     /// of it shows them of its arguments.
     pub pre: HashMap<FnId, Vec<crate::facts::Lin>>,
+    /// What each body shows where it returns, over its result's and its
+    /// parameters' values and lengths, the result named `Name(0)`: the
+    /// facts of every return, and those of every return of a value at
+    /// least zero. A call outside the body's recursion assumes them.
+    pub post: HashMap<FnId, (Vec<crate::facts::Lin>, Vec<crate::facts::Lin>)>,
+    /// Each body's recursion: bodies of one group reach each other by calls.
+    /// A call within a group assumes no `post`, so none is read circularly.
+    pub group: HashMap<FnId, usize>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
     /// Each body whose entry facts a caller failed to show, by that caller.
     pub broken_pre: HashMap<FnId, FnId>,
+    /// Each body whose `post` its own returns failed to show.
+    pub broken_post: HashSet<FnId>,
 }
 
 impl Contracts {
@@ -2500,6 +2510,7 @@ fn model_of(
         // A run that falls off the end returns there.
         if contract.is_some_and(|c| c.oblige) && !crate::core::returns(&body.stmts) {
             ss.extend(m.at_return());
+            ss.extend(m.post_shown(None));
         }
         if !held.is_empty() {
             ss.insert(0, Stmt::Assume(held, Vec::new()));
@@ -3414,13 +3425,8 @@ impl Arrays<'_> {
             false => Ex::Op("Vyrn.Ex.le", vec![Ex::Lit(lo - c), a.clone()]),
         };
         // A slot no oracle's value passes through holds whether the step has
-        // room, so `cmpF` resolves each branch on it: the last temporary a
-        // ghost may take ([`reghost`]), where the body has no ghost; the
-        // test slot, through which a value may pass, where it has.
-        let test = match self.ghosts.known.is_empty() {
-            true => self.slots.ghost + GHOSTS + REGHOSTS - 1,
-            false => self.slots.test,
-        };
+        // room, so `cmpF` resolves each branch on it.
+        let test = self.spare();
         Some(Stmt::Block(vec![
             Stmt::Set(test, room),
             Stmt::Ite(Ex::Var(test), vec![Stmt::Set(x, e.clone())], vec![wrapped]),
@@ -3717,6 +3723,9 @@ impl Arrays<'_> {
             out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
         }
         out.extend(self.entry_shown(s));
+        if let St::Return { value, is_try, .. } = s {
+            out.extend(self.post_shown(value.as_ref().filter(|_| !is_try)));
+        }
         out
     }
 
@@ -3744,21 +3753,7 @@ impl Arrays<'_> {
                 Arg::Place(Place::Name(m)) => Val::Name(*m),
                 Arg::Place(_) => return None,
             };
-            match (t, a) {
-                (Term::Val(_), Val::Lit(Lit::Int(c))) => Some(Poly::constant(i128::from(c))),
-                (Term::Val(_), Val::Name(m))
-                    if !self.slots.whole(m.index())
-                        && !self.slots.list(m.index())
-                        && self.view(m).is_none() =>
-                {
-                    Some(Poly::var(m.index(), 1))
-                }
-                (Term::Len(_), Val::Lit(Lit::Str(text))) => {
-                    Some(Poly::constant(text.len() as i128))
-                }
-                (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(m).ok()?),
-                _ => None,
-            }
+            self.term_poly(t, &a)
         };
         let polys = facts.iter().map(|f| {
             (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
@@ -3770,6 +3765,205 @@ impl Arrays<'_> {
             polys.unwrap_or_else(|| vec![Poly::constant(-1)]),
             Raises::Where,
         ))
+    }
+
+    /// What a fact's term `t` reads of value `v`: its value, or its length.
+    fn term_poly(&self, t: &crate::facts::Term, v: &Val) -> Option<Poly> {
+        use crate::facts::Term;
+        match (t, v) {
+            (Term::Val(_), Val::Lit(Lit::Int(c))) => Some(Poly::constant(i128::from(*c))),
+            (Term::Val(_), Val::Name(m))
+                if !self.slots.whole(m.index())
+                    && !self.slots.list(m.index())
+                    && self.view(*m).is_none() =>
+            {
+                Some(Poly::var(m.index(), 1))
+            }
+            (Term::Len(_), Val::Lit(Lit::Str(text))) => Some(Poly::constant(text.len() as i128)),
+            (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(*m).ok()?),
+            _ => None,
+        }
+    }
+
+    /// Facts `fs` over the values `at` gives each named term, or `None`
+    /// where it gives a term none.
+    fn facts_poly(
+        fs: &[crate::facts::Lin],
+        at: impl Fn(&crate::facts::Term) -> Option<Poly>,
+    ) -> Option<Vec<Poly>> {
+        (fs.iter())
+            .map(|f| {
+                (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
+                    Some(p.plus(&at(t)?.scale(i128::from(*k)), 1))
+                })
+            })
+            .collect()
+    }
+
+    /// Whether a call of `g` from this body lies in the body's recursion,
+    /// where it assumes no `post` of `g`.
+    fn recursive(&self, c: &Contracts, g: FnId) -> bool {
+        match (self.body.id, c.group.get(&g)) {
+            (Some(f), Some(k)) => c.group.get(&f) == Some(k),
+            _ => true,
+        }
+    }
+
+    /// A slot no oracle's value passes through, which holds a condition
+    /// between its set and the branch on it: the last temporary a ghost
+    /// may take ([`reghost`]), where the body has no ghost; the test slot,
+    /// where it has.
+    fn spare(&self) -> usize {
+        match self.ghosts.known.is_empty() {
+            true => self.slots.ghost + GHOSTS + REGHOSTS - 1,
+            false => self.slots.test,
+        }
+    }
+
+    /// `then` where result name `n` is at least zero.
+    fn where_natural(&self, n: Name, then: Vec<Stmt>) -> Stmt {
+        let spare = self.spare();
+        let ge = Ex::Op("Vyrn.Ex.le", vec![Ex::Lit(0), Ex::Var(n.index())]);
+        Stmt::Block(vec![
+            Stmt::Set(spare, ge),
+            Stmt::Ite(Ex::Var(spare), then, Vec::new()),
+        ])
+    }
+
+    /// What a return of `ret` shows of this body's `post`: its facts,
+    /// where a Bool result returns `true`, and its `when` facts, where an
+    /// integer result is at least zero.
+    fn post_shown(&self, ret: Option<&Val>) -> Vec<Stmt> {
+        use crate::facts::{Lin, Term};
+        let Some((post, when)) = (self.contract)
+            .filter(|c| c.oblige)
+            .zip(self.body.id)
+            .and_then(|(c, f)| c.contracts.post.get(&f))
+        else {
+            return Vec::new();
+        };
+        let at = |t: &Term| -> Option<Poly> {
+            match t.name()?.index().checked_sub(1) {
+                None => self.term_poly(t, ret?),
+                Some(k) => self.term_poly(t, &Val::Name(*self.body.params.get(k)?)),
+            }
+        };
+        let show = |fs: &[Lin]| {
+            let ps = Self::facts_poly(fs, at).unwrap_or_else(|| vec![Poly::constant(-1)]);
+            Stmt::Check(ps, Raises::Where)
+        };
+        let never = || show(&[Lin::k(-1)]);
+        let boolean = match ret {
+            Some(Val::Lit(Lit::Bool(_))) => true,
+            Some(Val::Name(n)) => self.body.names[n.index()].ty == Type::Bool,
+            _ => false,
+        };
+        let mut out = Vec::new();
+        if !post.is_empty() {
+            out.extend(match (boolean, ret) {
+                (false, _) => Some(show(post)),
+                (true, Some(Val::Lit(Lit::Bool(b)))) => b.then(|| show(post)),
+                (true, Some(Val::Name(n))) => {
+                    Some(Stmt::Ite(Ex::Var(n.index()), vec![show(post)], Vec::new()))
+                }
+                (true, _) => Some(never()),
+            });
+        }
+        if !when.is_empty() {
+            out.extend(match ret {
+                Some(Val::Lit(Lit::Int(c))) => (*c >= 0).then(|| show(when)),
+                Some(Val::Name(n)) if !boolean && !self.slots.list(n.index()) => {
+                    Some(self.where_natural(*n, vec![show(when)]))
+                }
+                _ => Some(never()),
+            });
+        }
+        out
+    }
+
+    /// What call row `s` lets the model assume of its callee's `post`,
+    /// after the call: each fact over the result and over arguments the
+    /// call only reads, where the call lies outside this body's recursion.
+    fn post_assumed(&self, s: &St) -> Vec<Stmt> {
+        use crate::facts::Term;
+        use vyrn_frontend::ast::Capability;
+        let (n, g, args) = match s {
+            St::Let(
+                n,
+                Rhs::Call {
+                    kind: Callee::Fn(g),
+                    args,
+                    ..
+                },
+            ) => (Some(*n), *g, args),
+            St::Do {
+                rhs:
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        args,
+                        ..
+                    },
+                ..
+            } => (None, *g, args),
+            _ => return Vec::new(),
+        };
+        let Some(c) = self.contract else {
+            return Vec::new();
+        };
+        let Some((post, when)) = c.contracts.post.get(&g) else {
+            return Vec::new();
+        };
+        if self.recursive(c.contracts, g) {
+            return Vec::new();
+        }
+        // A name the call may write holds another value after it, and so
+        // does every name of its array.
+        let written: Vec<usize> = (args.iter())
+            .filter(|(_, cap)| *cap != Capability::Read)
+            .filter_map(|(a, _)| match a {
+                Arg::Place(p) => p.root(),
+                Arg::Val(Val::Name(m)) => Some(*m),
+                Arg::Val(_) => None,
+            })
+            .map(|m| self.root[m.index()])
+            .collect();
+        let at = |t: &Term| -> Option<Poly> {
+            let v = match t.name()?.index().checked_sub(1) {
+                None => Val::Name(n?),
+                Some(k) => match args.get(k)? {
+                    (_, cap) if *cap != Capability::Read => return None,
+                    (Arg::Val(v), _) => v.clone(),
+                    (Arg::Place(Place::Name(m)), _) => Val::Name(*m),
+                    (Arg::Place(_), _) => return None,
+                },
+            };
+            match v {
+                Val::Name(m) if Some(m) != n && written.contains(&self.root[m.index()]) => None,
+                v => self.term_poly(t, &v),
+            }
+        };
+        let each = |fs: &[crate::facts::Lin]| -> Vec<Poly> {
+            (fs.iter())
+                .filter_map(|f| Self::facts_poly(std::slice::from_ref(f), at))
+                .flatten()
+                .collect()
+        };
+        let (ps, ws) = (each(post), each(when));
+        let boolean = n.is_some_and(|n| self.body.names[n.index()].ty == Type::Bool);
+        let mut out = Vec::new();
+        if !ps.is_empty() {
+            let a = Stmt::Assume(ps, Vec::new());
+            out.push(match (boolean, n) {
+                (true, Some(n)) => Stmt::Ite(Ex::Var(n.index()), vec![a], Vec::new()),
+                _ => a,
+            });
+        }
+        if let (false, Some(n)) = (ws.is_empty(), n) {
+            if !boolean && !self.slots.list(n.index()) && !self.slots.whole(n.index()) {
+                out.push(self.where_natural(n, vec![Stmt::Assume(ws, Vec::new())]));
+            }
+        }
+        out
     }
 
     /// What a return shows: each record parameter it may have changed.
@@ -3818,11 +4012,13 @@ impl Arrays<'_> {
         for n in &names {
             self.shown[n.index()] = true;
         }
-        (names.into_iter())
+        let mut out: Vec<Stmt> = (names.into_iter())
             .map(|n| self.invariant(n.index()))
             .filter(|ps| !ps.is_empty())
             .map(|ps| Stmt::Assume(ps, Vec::new()))
-            .collect()
+            .collect();
+        out.extend(self.post_assumed(s));
+        out
     }
 
     /// [`Arrays::shown`] after row `s`: a write into a name, a take or a

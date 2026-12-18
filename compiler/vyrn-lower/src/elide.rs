@@ -517,6 +517,24 @@ impl Summaries {
             .collect()
     }
 
+    /// The facts every return of each body proves ([`Summary::post`]) and
+    /// those every return of a value at least zero proves
+    /// ([`Summary::when`]), each naming only the result's and its
+    /// parameters' values and lengths, by the body, where it has any.
+    pub fn posts(&self) -> HashMap<FnId, (Vec<Lin>, Vec<Lin>)> {
+        let own =
+            |f: &&Lin| (f.terms.iter()).all(|(t, _)| matches!(t, Term::Val(_) | Term::Len(_)));
+        (self.at.iter())
+            .map(|(f, i)| {
+                let v = &self.values[*i];
+                let post = v.post.iter().filter(own).cloned().collect::<Vec<_>>();
+                let when = v.when.iter().filter(own).cloned().collect::<Vec<_>>();
+                (*f, (post, when))
+            })
+            .filter(|(_, (p, w))| !p.is_empty() || !w.is_empty())
+            .collect()
+    }
+
     /// The record facts the walk keeps of each declaration, but the facts
     /// over each element of a field, and the [`Summaries::entries`], as
     /// the model's [`crate::model::Contracts`].
@@ -538,6 +556,7 @@ impl Summaries {
         crate::model::Contracts {
             of: by_decl.collect(),
             pre: self.entries(),
+            post: self.posts(),
             ..Default::default()
         }
     }

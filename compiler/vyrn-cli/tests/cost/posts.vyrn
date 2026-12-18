@@ -1,0 +1,26 @@
+// A callee's result fact, shown at each of its returns, lets a caller's
+// whole-body proof read the bound of an index it computes.
+import { print } from "std/io"
+
+/// The last index of `xs` at most `i`, or -1 where `xs` is empty.
+fn below(xs: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 {
+        return -1
+    }
+    if i < xs.length {
+        return i
+    }
+    return xs.length - 1
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = []
+    xs.push(3)
+    xs.push(1)
+    xs.push(4)
+    let k = below(xs, 7)
+    if k >= 0 {
+        print(xs[k].toString())
+    }
+    return 0
+}

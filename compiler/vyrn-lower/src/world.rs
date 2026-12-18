@@ -586,7 +586,15 @@ impl World {
         self.contracts.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("vcgen: contracts");
             let mut kept = self.summaries().contracts();
-            if (kept.is_empty() && kept.pre.is_empty()) || self.bodies.values().any(Option::is_none)
+            // A generic function's row and its instances' rows run one
+            // body under several types: none states a `post` here.
+            let generic: HashSet<FnId> = (self.fns.rows.iter())
+                .filter_map(|r| Some(r.generic.as_ref()?.0))
+                .collect();
+            kept.post
+                .retain(|f, _| !generic.contains(f) && self.fns.rows[f.index()].generic.is_none());
+            if (kept.is_empty() && kept.pre.is_empty() && kept.post.is_empty())
+                || self.bodies.values().any(Option::is_none)
             {
                 return Contracts::default();
             }
@@ -596,6 +604,7 @@ impl World {
                 .copied()
                 .collect();
             ids.sort_by_key(|f| f.index());
+            kept.group = self.groups(&ids);
             // What each body assumes and what it shows, by contract.
             let parts = |id: FnId, kept: &Contracts| -> (Vec<Item>, Vec<Item>) {
                 let Some(Some(s)) = self.bodies.get(&id) else {
@@ -603,13 +612,7 @@ impl World {
                 };
                 // A lambda's rows count as its function's, which the model
                 // cannot read.
-                let mut frames = vec![&s.body];
-                let mut at = 0;
-                while let Some(b) = frames.get(at) {
-                    let b: &Body = b;
-                    frames.extend(&b.lambdas);
-                    at += 1;
-                }
+                let frames = frames(&s.body);
                 let mut mentioned = BTreeSet::new();
                 for n in frames.iter().flat_map(|b| &b.names) {
                     mentions(&n.ty, types, &mut mentioned);
@@ -621,6 +624,9 @@ impl World {
                 let mut assumes = shows.clone();
                 if kept.pre.contains_key(&id) {
                     assumes.push(Item::Entry(id));
+                }
+                if kept.post.contains_key(&id) {
+                    shows.push(Item::Post(id));
                 }
                 for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
                     if let St::Let(
@@ -641,6 +647,16 @@ impl World {
                     {
                         if kept.pre.contains_key(g) && !shows.contains(&Item::Entry(*g)) {
                             shows.push(Item::Entry(*g));
+                        }
+                        let within = kept
+                            .group
+                            .get(g)
+                            .is_some_and(|k| kept.group.get(&id) == Some(k));
+                        if kept.post.contains_key(g)
+                            && !within
+                            && !assumes.contains(&Item::Post(*g))
+                        {
+                            assumes.push(Item::Post(*g));
                         }
                     }
                 }
@@ -699,6 +715,39 @@ impl World {
             }
             kept
         })
+    }
+
+    /// The recursion group of each of `ids`: two bodies share one where
+    /// each reaches the other by calls, and a body that calls itself
+    /// shares its own with itself.
+    fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
+        let calls: HashMap<FnId, Vec<FnId>> = (ids.iter())
+            .filter_map(|f| Some((*f, callees(&self.bodies.get(f)?.as_ref()?.body))))
+            .collect();
+        let reach = |f: FnId| -> HashSet<FnId> {
+            let mut seen = HashSet::new();
+            let mut todo = vec![f];
+            while let Some(g) = todo.pop() {
+                for h in calls.get(&g).into_iter().flatten() {
+                    if seen.insert(*h) {
+                        todo.push(*h);
+                    }
+                }
+            }
+            seen
+        };
+        let reaches: HashMap<FnId, HashSet<FnId>> = ids.iter().map(|f| (*f, reach(*f))).collect();
+        (ids.iter())
+            .map(|f| {
+                let mine = (reaches[f].iter())
+                    .filter(|g| reaches.get(g).is_some_and(|r| r.contains(f)))
+                    .map(|g| g.index())
+                    .chain([f.index()])
+                    .min()
+                    .unwrap_or(f.index());
+                (*f, mine)
+            })
+            .collect()
     }
 
     /// The run-time checks of `s` its proof covers: its `proof` block's
@@ -1096,11 +1145,52 @@ fn mentions(
     });
 }
 
+/// The bodies of `body`'s frame and of each lambda it holds.
+fn frames(body: &Body) -> Vec<&Body> {
+    let mut frames = vec![body];
+    let mut at = 0;
+    while let Some(b) = frames.get(at) {
+        let b: &Body = b;
+        frames.extend(&b.lambdas);
+        at += 1;
+    }
+    frames
+}
+
+/// The functions `body`'s rows call by name, its lambdas' included.
+fn callees(body: &Body) -> Vec<FnId> {
+    let mut out: Vec<FnId> = (frames(body).into_iter())
+        .flat_map(|b| rows(&b.stmts))
+        .filter_map(|(st, _)| match st {
+            St::Let(
+                _,
+                Rhs::Call {
+                    kind: Callee::Fn(g),
+                    ..
+                },
+            )
+            | St::Do {
+                rhs:
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        ..
+                    },
+                ..
+            } => Some(*g),
+            _ => None,
+        })
+        .collect();
+    out.sort_by_key(|f| f.index());
+    out.dedup();
+    out
+}
+
 /// A contract of [`World::contracts`].
 #[derive(Clone, PartialEq, Eq)]
 enum Item {
     Invariant(String),
     Entry(FnId),
+    Post(FnId),
 }
 
 impl Item {
@@ -1111,6 +1201,8 @@ impl Item {
             .retain(|d, _| matches!(self, Item::Invariant(e) if e == d));
         only.pre
             .retain(|f, _| matches!(self, Item::Entry(g) if g == f));
+        only.post
+            .retain(|f, _| matches!(self, Item::Post(g) if g == f));
         only
     }
 
@@ -1124,6 +1216,10 @@ impl Item {
             Item::Entry(f) => {
                 kept.pre.remove(f);
                 kept.broken_pre.entry(*f).or_insert(by);
+            }
+            Item::Post(f) => {
+                kept.post.remove(f);
+                kept.broken_post.insert(*f);
             }
         }
     }
@@ -1140,6 +1236,9 @@ fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
             }
             Item::Entry(f) => {
                 out.pre.insert(*f, Vec::new());
+            }
+            Item::Post(f) => {
+                out.post.insert(*f, Default::default());
             }
         }
     }
