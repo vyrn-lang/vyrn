@@ -9871,9 +9871,15 @@ mod tests {
     fn a_verbatim_path_keys_its_plain_module() {
         let key = r"\\?\D:\a\vyrn\std\logic.vyrn";
         assert_eq!(normalize(key), "D:/a/vyrn/std/logic.vyrn");
-        assert_eq!(import_specifier("", key, Some("D:/a/vyrn/std")), "std/logic");
+        assert_eq!(
+            import_specifier("", key, Some("D:/a/vyrn/std")),
+            "std/logic"
+        );
         let root = r"\\?\D:\a\vyrn\std";
-        assert_eq!(import_specifier("", "D:/a/vyrn/std/lawful.vyrn", Some(root)), "std/lawful");
+        assert_eq!(
+            import_specifier("", "D:/a/vyrn/std/lawful.vyrn", Some(root)),
+            "std/lawful"
+        );
     }
 
     /// A torn key would tag entries no other process trusts, for this process's life.
