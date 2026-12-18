@@ -315,6 +315,12 @@ rules! {
     ImplProvesUnstated { protocol, theorem }
         "protocol `{protocol}` states no theorem `{theorem}`: an impl proves only \
         the theorems its protocol states";
+    ClauseBoundNotParam { name, tp }
+        "`{name}`'s clause names a bound on `{tp}`, which is no type parameter of \
+        `{name}`: a clause's bound is met or not at each call, by the type there";
+    ClauseBoundUnknown { name, b }
+        "`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no \
+        protocol, so no type meets it";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
         dispatches on the type constructor, so `{key}` may have only one \

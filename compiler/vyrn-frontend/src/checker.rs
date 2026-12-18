@@ -3244,6 +3244,21 @@ impl<'a> Checker<'a> {
 
     /// Refuses a constructor parameter with no bound: the bound's impl
     /// says which argument of a value's constructor is the hole.
+    /// Refuses a clause's bound that no call can meet: one on a name that is
+    /// no type parameter, or naming no protocol.
+    fn check_clause_bounds(&self, f: &Function) -> Result<(), Diagnostic> {
+        let name = self.spellings.written(f.name.as_str());
+        for (tp, bs) in f.clause_bounds.iter() {
+            if !f.type_params.iter().any(|p| p.name == *tp) {
+                return Err(cerr_at!(f.line, f.name_span(self.spellings), ClauseBoundNotParam, name, tp));
+            }
+            if let Some(b) = bs.iter().find(|b| !self.is_protocol(b)) {
+                return Err(cerr_at!(f.line, f.name_span(self.spellings), ClauseBoundUnknown, name, b));
+            }
+        }
+        Ok(())
+    }
+
     fn check_ctor_bounds(
         &self,
         tps: &[TypeParam],
@@ -3983,6 +3998,7 @@ impl<'a> Checker<'a> {
         let r = (|| -> Result<(), Diagnostic> {
             self.check_type_params(&f.name, &f.type_params, f.line)?;
             self.check_ctor_bounds(&f.type_params, &f.type_bounds, f.line)?;
+            self.check_clause_bounds(f)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.

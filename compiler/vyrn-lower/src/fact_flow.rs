@@ -120,7 +120,7 @@ pub(crate) struct Facts<'a> {
 
 /// What a function's clauses state that the judgment reads: the parameters'
 /// facts, the result's, and the opaque atoms ([`opaques`]).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Clauses {
     requires: Vec<Requirement>,
     guarantees: Vec<Guarantee>,
@@ -587,11 +587,41 @@ impl<'a> Facts<'a> {
 
     /// The `atSet` a store `m[k] = v` into a value of type `ty` calls, where
     /// its declaration states a clause.
-    fn store(&self, ty: &Type) -> Option<Decl<'_>> {
+    fn store(&self, ty: &Type) -> Option<(Decl<'_>, Vec<(String, Bound)>)> {
         let key = vyrn_frontend::types::built_in_key(ty)?;
         let (name, _) = self.intrinsic.get_key_value(store_name(key).as_str())?;
         let f = prelude::built_in_member(STORE.name(), key, STORE.member(0))?;
-        Some(Decl { f, name, at: None })
+        // The impl's type parameters, which the receiver's type arguments bind.
+        let solved = match ty {
+            Type::App(_, args) => (f.type_params.iter().zip(args))
+                .filter_map(|(p, a)| Some((p.name.clone(), Bound::Type(a.ty()?.clone()))))
+                .collect(),
+            _ => Vec::new(),
+        };
+        Some((Decl { f, name, at: None }, solved))
+    }
+
+    /// The first bound of `f`'s clause its type arguments `solved` do not
+    /// meet, as the type and the protocol; `None` where each is met. A type
+    /// meets a protocol where the program has an impl for it of a protocol
+    /// that grants it.
+    fn unmet(&self, f: &Function, solved: &[(String, Bound)]) -> Option<(Type, String)> {
+        for (tp, bs) in f.clause_bounds.iter() {
+            let ty = (solved.iter().find(|(p, _)| p == tp)).and_then(|(_, b)| b.ty());
+            let ty = ty.cloned().unwrap_or_else(|| Type::Param(tp.as_str().into()));
+            let key = vyrn_frontend::types::type_key(&ty);
+            for b in bs {
+                let met = key.is_some()
+                    && (self.program.impls.iter()).any(|i| {
+                        vyrn_frontend::types::owner_key(&i.ty).as_deref() == key.as_deref()
+                            && prelude::grants(&self.program.protocols, &i.protocol, b)
+                    });
+                if !met {
+                    return Some((ty, b.clone()));
+                }
+            }
+        }
+        None
     }
 
     /// The clauses of `d`; `None` where it states none.
@@ -1453,17 +1483,17 @@ impl<'a> Judge<'a> {
                                     Place::Name(m) => self
                                         .facts
                                         .store(&self.body.names[m.index()].ty)
-                                        .map(|d| (d, *m, k)),
+                                        .map(|(d, solved)| (d, solved, *m, k)),
                                     _ => None,
                                 },
                                 _ => None,
                             };
-                            if let Some((d, m, k)) = stored {
+                            if let Some((d, solved, m, k)) = stored {
                                 let args = [
                                     (Arg::Val(Val::Name(m)), Capability::Modify),
                                     (Arg::Val(k.clone()), Capability::Read),
                                 ];
-                                self.call(&mut st, d, &args, &[], None, *line);
+                                self.call(&mut st, d, &args, &solved, None, *line);
                                 return st;
                             }
                             st.lose(r, Write::Store, *line);
@@ -2038,6 +2068,23 @@ impl<'a> Judge<'a> {
         }
         let none = Clauses::default();
         let c = self.facts.stated(d).unwrap_or(&none);
+        // A clause whose bound the call's types do not meet states nothing
+        // of the result: the call keeps only what the parameters need.
+        let gated;
+        let c = match f.clause_bounds.is_empty() {
+            true => c,
+            false => match self.facts.unmet(f, solved) {
+                None => c,
+                Some(_) => {
+                    gated = Clauses {
+                        requires: c.requires.clone(),
+                        opaque: (c.opaque.iter()).filter(|(k, _)| k.is_some()).cloned().collect(),
+                        ..Clauses::default()
+                    };
+                    &gated
+                }
+            },
+        };
         let (reqs, guars) = (&c.requires[..], &c.guarantees[..]);
         let spelled = match d.at {
             Some(_) => self.body.spelled(d.name),
