@@ -257,12 +257,26 @@ LogField = k:'level' ':' LogLevel / k:'sink' ':' Sink / k:Ident ':' ^UnknownLogg
 LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLevel(name=n)@k
 Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
-Protocol = 'protocol' pname:DeclName '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
+Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
 PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
 PItem = doc* ( &'}'
              / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
              / PLet
+             / PTheorem
+             / PDerive
              / PMethod )
+// A theorem each impl proves: its statement, and the proof an impl that
+// writes none is given.
+PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nostruct(Expr) Tactics? ';'?
+// How a member derives over a record's fields or an enum's payload, for an
+// impl that writes no members: the value it starts from, given the type's or
+// variant's name and index; the step each field folds in, given the value so
+// far, the field (and the other operand's), its name and position; when the
+// fold stops early with the value so far; what it finishes with; and, for a
+// member that compares two values, what two different variants give, from
+// their indexes.
+PDerive = &('derive' ident) 'derive' Ident '{' 'start' DBinders? '=>' Expr 'field' DBinders '=>' Expr ('stop' 'if' Expr)? ('finish' DBinders? '=>' Expr)? ('apart' DBinders? '=>' Expr)? '}' ';'?
+DBinders = '(' Ident (',' Ident)* ')'
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
@@ -293,7 +307,9 @@ IProto = Ident
 OwnBody = '{' (Alone / many OItem until '}') '}'
 IBind = IHead '=' Type
 IHead = 'type' Ident
-IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / IMethod )
+IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / ITheorem / IMethod )
+// The proof of a theorem the protocol states, by its name.
+ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' +nostruct(Expr))?)?

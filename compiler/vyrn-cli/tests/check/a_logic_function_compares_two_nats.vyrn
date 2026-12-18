@@ -1,0 +1,14 @@
+// std/logic's `Nat` has `impl Eq`, so a logic function may compare two of
+// them; a body reads `a == b` as the decision of the logic's equality.
+import { Nat, List } from "std/logic"
+
+fn holds(xs: List<Nat>, k: Nat) -> Bool {
+    return match xs {
+        Nil => false,
+        Cons(x, t) => if x == k { true } else { holds(t, k) },
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

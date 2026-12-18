@@ -1,0 +1,23 @@
+// A user protocol states a theorem and the proof each impl that writes
+// none is given, as `LawfulEq` does: `Twice` proves `again` for any type.
+import { Int } from "std/logic"
+protocol Twice: Eq {
+    fn same(self) -> Self
+    theorem again(a: Self) where a.same().same() == a.same() {
+        simp(Self.same)
+    }
+}
+
+type Pair = { x: Int64, y: Int64 }
+
+impl Eq for Pair {}
+
+impl Twice for Pair {
+    fn same(self) -> Pair {
+        return self
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

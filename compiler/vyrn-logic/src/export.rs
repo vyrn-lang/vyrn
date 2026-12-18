@@ -229,6 +229,10 @@ struct Reader<'e> {
     exprs: Vec<ExprId>,
     report: Report,
     quot_added: bool,
+    /// Each name as the export spells it, index for index with `names`.
+    spelled: Vec<Name>,
+    /// Each export name `check_linked` reads as a name `env` declares.
+    links: std::collections::HashMap<Name, Name>,
 }
 
 /// Reads an export from `input` and adds every declaration it holds to `env`.
@@ -240,6 +244,9 @@ struct Reader<'e> {
 /// A line that is not the export format, or an index used before its line.
 pub fn check(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
     let zero = env.store.zero();
+    let links = (crate::LEAN_LINKS.iter())
+        .map(|(from, to)| (env.store.name(from), env.store.name(to)))
+        .collect();
     let mut r = Reader {
         env,
         names: vec![Name::ANON],
@@ -247,6 +254,8 @@ pub fn check(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
         exprs: Vec::new(),
         report: Report::default(),
         quot_added: false,
+        spelled: vec![Name::ANON],
+        links,
     };
     let mut input = input;
     let mut line = String::new();
@@ -318,23 +327,16 @@ impl Reader<'_> {
 
     fn line(&mut self, j: &J) -> Result<(), String> {
         if let Some(idx) = j.get("in") {
+            let o = j.get("str").map_or_else(|| j.at("num"), Ok)?;
+            let at = o.at("pre")?.num()? as usize;
+            let pre = (self.spelled.get(at).copied()).ok_or("a name before its prefix")?;
             let s = &mut self.env.store;
-            let n = if let Some(o) = j.get("str") {
-                let pre = self
-                    .names
-                    .get(o.at("pre")?.num()? as usize)
-                    .copied()
-                    .ok_or("a name before its prefix")?;
-                s.name_str(pre, o.at("str")?.str()?)
-            } else {
-                let o = j.at("num")?;
-                let pre = self
-                    .names
-                    .get(o.at("pre")?.num()? as usize)
-                    .copied()
-                    .ok_or("a name before its prefix")?;
-                s.name_num(pre, o.at("i")?.num()?)
+            let spelled = match j.get("str") {
+                Some(_) => s.name_str(pre, o.at("str")?.str()?),
+                None => s.name_num(pre, o.at("i")?.num()?),
             };
+            let n = self.links.get(&spelled).copied().unwrap_or(spelled);
+            Self::push(&mut self.spelled, idx, spelled)?;
             return Self::push(&mut self.names, idx, n);
         }
         if let Some(idx) = j.get("il") {
@@ -526,10 +528,56 @@ impl Reader<'_> {
         }
         let name = d.types[0].name;
         let count = types.len() + ctors.len() + o.at("recs")?.arr()?.len();
-        let r = self.env.add(Decl::Inductive(d));
+        let r = match self.env.get(name) {
+            Some(_) => self.same(&d),
+            None => self.env.add(Decl::Inductive(d)),
+        };
         let r = r.and_then(|()| self.compare(o));
         self.result(name, count, r);
         Ok(())
+    }
+
+    /// Whether the block `d` is the one `env` declares under its names:
+    /// each type and constructor, in order, with its type, up to the names
+    /// of the universe parameters.
+    fn same(&mut self, d: &Inductive) -> Result<(), KernelError> {
+        let differs = |env: &Env, n: Name| KernelError::Inductive {
+            name: env.store.show_name(n),
+            reason: "the export's type differs from the one declared",
+        };
+        for t in &d.types {
+            let held = match self.env.get(t.name).map(|c| &c.kind) {
+                Some(Kind::Inductive {
+                    num_params, ctors, ..
+                }) if *num_params == d.num_params => ctors.to_vec(),
+                _ => return Err(differs(self.env, t.name)),
+            };
+            let names: Vec<Name> = t.ctors.iter().map(|c| c.0).collect();
+            if held != names
+                || !self.declared_as(t.name, &d.params, t.ty)
+                || !(t.ctors.iter()).all(|&(c, ty)| self.declared_as(c, &d.params, ty))
+            {
+                return Err(differs(self.env, t.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `env` declares `n` with the type `ty` once its universe
+    /// parameters are renamed to `params`.
+    fn declared_as(&mut self, n: Name, params: &[Name], ty: ExprId) -> bool {
+        let Some(c) = self.env.get(n) else {
+            return false;
+        };
+        let (own, held) = (c.params.to_vec(), c.ty);
+        own.len() == params.len() && self.renamed(held, &own, params) == ty
+    }
+
+    /// `e` with each universe parameter `own[i]` renamed `params[i]`.
+    fn renamed(&mut self, e: ExprId, own: &[Name], params: &[Name]) -> ExprId {
+        let st = &mut self.env.store;
+        let ls: Vec<LevelId> = params.iter().map(|p| st.param(*p)).collect();
+        st.inst_params(e, own, &ls)
     }
 
     /// Compares the export's derived facts with the kernel's.
@@ -602,22 +650,32 @@ impl Reader<'_> {
                 .map(|f| r.at(f).and_then(J::num))
                 .collect::<Result<_, _>>()
                 .map_err(malformed)?;
-            let same = match self.env.get(n) {
+            let held = match self.env.get(n) {
                 Some(c) => match &c.kind {
-                    Kind::Rec(x) => {
-                        c.ty == ty
-                            && c.params[..] == params[..]
-                            && x.k == k
-                            && counts
-                                == [x.num_params, x.num_indices, x.num_motives, x.num_minors]
-                                    .map(u64::from)
-                            && x.rules.len() == rules.len()
-                            && x.rules.iter().zip(&rules).all(|(a, b)| {
-                                a.ctor == b.0 && u64::from(a.num_fields) == b.1 && a.rhs == b.2
-                            })
-                    }
-                    _ => false,
+                    Kind::Rec(x) => Some((
+                        c.params.to_vec(),
+                        c.ty,
+                        x.k,
+                        [x.num_params, x.num_indices, x.num_motives, x.num_minors].map(u64::from),
+                        (x.rules.iter())
+                            .map(|r| (r.ctor, u64::from(r.num_fields), r.rhs))
+                            .collect::<Vec<_>>(),
+                    )),
+                    _ => None,
                 },
+                None => None,
+            };
+            let same = match held {
+                Some((own, held_ty, held_k, held_counts, held_rules)) => {
+                    own.len() == params.len()
+                        && self.renamed(held_ty, &own, &params) == ty
+                        && held_k == k
+                        && counts == held_counts
+                        && held_rules.len() == rules.len()
+                        && held_rules.iter().zip(&rules).all(|(a, b)| {
+                            a.0 == b.0 && a.1 == b.1 && self.renamed(a.2, &own, &params) == b.2
+                        })
+                }
                 None => false,
             };
             if !same {
@@ -659,6 +717,7 @@ pub fn write(env: &Env, roots: &[Name], out: &mut impl std::io::Write) -> std::i
         exprs: vec![None; env.store.exprs.items.len()],
         counts: [1, 0, 0],
         buf: String::new(),
+        lean: std::collections::HashMap::new(),
     };
     w.names.resize(env.store.names.items.len(), None);
     w.levels[0] = Some(0);
@@ -760,6 +819,8 @@ struct Writer<'e> {
     /// The next index of names, levels and expressions.
     counts: [u64; 3],
     buf: String,
+    /// Each Lean name written, by its spelling.
+    lean: std::collections::HashMap<String, u64>,
 }
 
 /// `s` as a JSON string.
@@ -784,27 +845,83 @@ impl Writer<'_> {
         self.counts[k] - 1
     }
 
+    /// `n`'s index, a linked std/logic name spelled as Lean spells it.
     fn name(&mut self, n: Name) -> u64 {
+        let last = match self.env.store.name_part(n) {
+            NamePart::Str(_, s) => &**s,
+            _ => "",
+        };
+        let maybe = !last.is_empty() && crate::LEAN_LINKS.iter().any(|l| l.1.ends_with(last));
+        let linked = maybe
+            .then(|| self.env.store.show_name(n))
+            .and_then(|shown| crate::LEAN_LINKS.iter().find(|l| l.1 == shown));
+        match linked {
+            Some(&(lean, _)) => self.spelled(lean),
+            None => self.own(n),
+        }
+    }
+
+    /// The index of the dotted name `s`.
+    fn spelled(&mut self, s: &str) -> u64 {
+        if let Some(&i) = self.lean.get(s) {
+            return i;
+        }
+        let (p, part) = match s.rsplit_once('.') {
+            Some((pre, part)) => (self.spelled(pre), part),
+            None => (0, s),
+        };
+        let i = self.next(0);
+        let part = quoted(part);
+        self.buf.push_str(&format!(
+            "{{\"in\":{i},\"str\":{{\"pre\":{p},\"str\":{part}}}}}\n"
+        ));
+        self.lean.insert(s.to_owned(), i);
+        i
+    }
+
+    /// `n`'s index, as the store spells it. A spelling a linked name
+    /// already wrote keeps its index: an export names each name once.
+    fn own(&mut self, n: Name) -> u64 {
         if let Some(i) = self.names[n.0 as usize] {
             return i;
+        }
+        if self.linked(n) {
+            if let Some(&i) = self.lean.get(&self.env.store.show_name(n)) {
+                self.names[n.0 as usize] = Some(i);
+                return i;
+            }
         }
         let line = match self.env.store.name_part(n) {
             NamePart::Anon => unreachable!("the anonymous name is index 0"),
             NamePart::Str(pre, s) => {
                 let (pre, s) = (*pre, quoted(s));
-                let p = self.name(pre);
+                let p = self.own(pre);
                 format!(r#""str":{{"pre":{p},"str":{s}}}"#)
             }
             NamePart::Num(pre, i) => {
                 let (pre, i) = (*pre, *i);
-                let p = self.name(pre);
+                let p = self.own(pre);
                 format!(r#""num":{{"i":{i},"pre":{p}}}"#)
             }
         };
         let i = self.next(0);
         self.buf.push_str(&format!("{{\"in\":{i},{line}}}\n"));
         self.names[n.0 as usize] = Some(i);
+        if self.linked(n) {
+            self.lean.insert(self.env.store.show_name(n), i);
+        }
         i
+    }
+
+    /// Whether `n` is spelled as a Lean name some link writes: the store's
+    /// `Nat` is Lean's `Nat` that `std.logic.Nat` is written as.
+    fn linked(&self, n: Name) -> bool {
+        let last = match self.env.store.name_part(n) {
+            NamePart::Str(_, s) => &**s,
+            _ => return false,
+        };
+        (crate::LEAN_LINKS.iter()).any(|l| l.0.ends_with(last))
+            && (crate::LEAN_LINKS.iter()).any(|l| l.0 == self.env.store.show_name(n))
     }
 
     fn names(&mut self, ns: &[Name]) -> String {

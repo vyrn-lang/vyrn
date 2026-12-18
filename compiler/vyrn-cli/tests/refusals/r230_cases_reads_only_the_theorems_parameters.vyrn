@@ -1,14 +1,15 @@
-// `k` is bound by the induction's arm, which the elaborator has not seen
-// when it builds the proposition `cases` splits on.
+// `h` is bound by an arm of a split on a proposition: a proof, whose type
+// the elaborator has not seen when it builds the proposition `cases`
+// splits on. A name a constructor's arm binds is read at its field's type.
 import { Nat } from "std/logic"
 
 theorem wrong(n: Nat) where n + 0 == n {
-    induction n {
-        Zero => rfl,
-        Succ(k), ih => cases k <= 2 {
-            true, h => rfl,
-            false, h => rfl,
+    cases n <= 2 {
+        true, h => cases h == h {
+            true, a => rfl,
+            false, a => rfl,
         },
+        false, h => rfl,
     }
 }
 

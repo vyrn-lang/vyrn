@@ -1,0 +1,7 @@
+// `Int64.hash` is a function the logic knows only by its type: no proof
+// sees a value through it, so two hashes are equal only by a law.
+import { Int } from "std/logic"
+
+theorem allSame(a: Int64, b: Int64) where a.hash() == b.hash() {
+    rfl
+}

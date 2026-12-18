@@ -1,0 +1,7 @@
+// A run-time integer is its value in the logic, and std/lawful proves each
+// width's `==` lawful through `Int`'s.
+import { LawfulEq } from "std/lawful"
+
+theorem eqIsEquality(a: UInt8, b: UInt8) where a.eq(b) == true ==> a == b {
+    apply UInt8.sound
+}

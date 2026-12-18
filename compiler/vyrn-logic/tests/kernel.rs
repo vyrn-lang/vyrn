@@ -53,15 +53,18 @@ impl T {
     /// `Nat` with `zero` and `succ`, and `Eq.{u} {a : Sort u} (x : a) : a -> Prop` with `refl`.
     fn nat_eq(&mut self) {
         let ty = self.sort(1);
-        let nat = self.c("Nat", &[]);
+        let nat = self.c("std.logic.Nat", &[]);
         let succ = self.pi(nat, nat);
         let d = Inductive {
             params: vec![],
             num_params: 0,
             types: vec![IndType {
-                name: self.n("Nat"),
+                name: self.n("std.logic.Nat"),
                 ty,
-                ctors: vec![(self.n("Nat.zero"), nat), (self.n("Nat.succ"), succ)],
+                ctors: vec![
+                    (self.n("std.logic.Nat.Zero"), nat),
+                    (self.n("std.logic.Nat.Succ"), succ),
+                ],
             }],
         };
         self.env.add(Decl::Inductive(d)).unwrap();
@@ -96,10 +99,10 @@ impl T {
 
     /// `add m n` by recursion on `n`, through `Nat.rec`.
     fn add(&mut self) {
-        let nat = self.c("Nat", &[]);
+        let nat = self.c("std.logic.Nat", &[]);
         let one = self.env.store.succ(self.env.store.zero());
-        let rec = self.c("Nat.rec", &[one]);
-        let succ = self.c("Nat.succ", &[]);
+        let rec = self.c("std.logic.Nat.rec", &[one]);
+        let succ = self.c("std.logic.Nat.Succ", &[]);
         let motive = self.lam(nat, nat);
         let step = {
             let ih = self.b(0);
@@ -132,8 +135,8 @@ impl T {
     }
 
     fn num(&mut self, k: u32) -> ExprId {
-        let mut e = self.c("Nat.zero", &[]);
-        let succ = self.c("Nat.succ", &[]);
+        let mut e = self.c("std.logic.Nat.Zero", &[]);
+        let succ = self.c("std.logic.Nat.Succ", &[]);
         for _ in 0..k {
             e = self.app(succ, &[e]);
         }
@@ -143,7 +146,7 @@ impl T {
     /// `theorem name : Eq Nat lhs rhs := Eq.refl Nat rhs`.
     fn by_rfl(&mut self, name: &str, lhs: ExprId, rhs: ExprId) -> Result<(), KernelError> {
         let one = self.env.store.succ(self.env.store.zero());
-        let nat = self.c("Nat", &[]);
+        let nat = self.c("std.logic.Nat", &[]);
         let eq = self.c("Eq", &[one]);
         let refl = self.c("Eq.refl", &[one]);
         let ty = self.app(eq, &[nat, lhs, rhs]);
@@ -163,9 +166,9 @@ fn nat_rec_has_lean_type() {
     let mut t = T::new();
     t.nat_eq();
     let (_, lu) = t.u();
-    let nat = t.c("Nat", &[]);
-    let zero = t.c("Nat.zero", &[]);
-    let succ = t.c("Nat.succ", &[]);
+    let nat = t.c("std.logic.Nat", &[]);
+    let zero = t.c("std.logic.Nat.Zero", &[]);
+    let succ = t.c("std.logic.Nat.Succ", &[]);
     let sort_u = t.env.store.sort(lu);
     let motive_ty = t.pi(nat, sort_u);
     let m_zero = t.app(t.b(0), &[zero]);
@@ -186,7 +189,7 @@ fn nat_rec_has_lean_type() {
         let r = t.pi(m_zero, r);
         t.pi(motive_ty, r)
     };
-    let rec = t.n("Nat.rec");
+    let rec = t.n("std.logic.Nat.rec");
     assert_eq!(t.env.get(rec).unwrap().ty, expected);
 }
 
@@ -220,7 +223,7 @@ fn a_negative_occurrence_is_refused() {
     let mut t = T::new();
     t.nat_eq();
     let bad = t.c("Bad", &[]);
-    let nat = t.c("Nat", &[]);
+    let nat = t.c("std.logic.Nat", &[]);
     let arrow = t.pi(bad, nat);
     let mk = t.pi(arrow, bad);
     let ty = t.sort(1);
@@ -340,8 +343,8 @@ fn proofs_of_one_proposition_are_equal() {
 fn a_theorem_states_a_proposition() {
     let mut t = T::new();
     t.nat_eq();
-    let nat = t.c("Nat", &[]);
-    let zero = t.c("Nat.zero", &[]);
+    let nat = t.c("std.logic.Nat", &[]);
+    let zero = t.c("std.logic.Nat.Zero", &[]);
     let name = t.n("notProp");
     let r = t.env.add(Decl::Theorem {
         name,
@@ -473,13 +476,13 @@ fn a_projection_reduces_before_the_other_side_unfolds() {
     std::thread::spawn(move || {
         let mut t = T::new();
         t.nat_eq();
-        let nat = t.c("Nat", &[]);
+        let nat = t.c("std.logic.Nat", &[]);
         let nat2 = {
             let inner = t.pi(nat, nat);
             t.pi(nat, inner)
         };
         let one = t.env.store.succ(t.env.store.zero());
-        let rec = t.c("Nat.rec", &[one]);
+        let rec = t.c("std.logic.Nat.rec", &[one]);
         let motive = t.lam(nat, nat);
         let step = {
             let ih = t.b(0);
@@ -522,7 +525,7 @@ fn a_projection_reduces_before_the_other_side_unfolds() {
         let inst_value = t.app(mk, &[slow]);
         def(&mut t, "inst", s, inst_value).unwrap();
         let big = t.env.store.nat_lit(1u64.wrapping_shl(40).into());
-        let zero = t.c("Nat.zero", &[]);
+        let zero = t.c("std.logic.Nat.Zero", &[]);
         let lhs = t.app(slow, &[big, zero]);
         let inst = t.c("inst", &[]);
         let s_name = t.n("S");

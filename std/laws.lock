@@ -230,6 +230,10 @@ map	Map.remove	-> !self.has(k)	-> ..
 map	Map.keys
 map	Map.tally
 map	Map.tallyBytes
+mapmodel	get
+mapmodel	has
+mapmodel	set
+mapmodel	remove
 math	min
 math	max
 math	abs
@@ -364,6 +368,8 @@ runtime	strNew
 runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
+runtime	hashInt64V
+runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
 runtime	mapPut

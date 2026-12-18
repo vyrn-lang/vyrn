@@ -56,6 +56,7 @@ webpki-root-certs = "1"
 
 # The grammar reader, which `tests/all/syntaxgate.rs` calls directly.
 [dev-dependencies]
+vyrn-logic = { path = "../vyrn-logic" }
 vyrn-syntax = { path = "../vyrn-syntax" }
 
 # `allocs` wraps the allocator in a per-phase counter (`VYRN_BUILD_PROFILE=allocs`).

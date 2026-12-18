@@ -571,6 +571,9 @@ pub struct Program {
     /// The root module's theorems, kept out of `functions`: a theorem emits
     /// no code.
     pub theorems: Vec<Theorem>,
+    /// The imported modules' theorems, each with its module: a tactic that
+    /// cites one has it proved then, so no check proves one no proof cites.
+    pub lemmas: Vec<Theorem>,
     /// The module of std/logic where the link holds it, as a declaration's
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
@@ -673,10 +676,27 @@ pub struct NamedBlock {
 pub struct Theorem {
     pub name: Name,
     pub type_params: Vec<TypeParam>,
+    /// The protocols each type parameter implements: `theorem t<K: Eq>`.
+    pub type_bounds: Bounds,
     pub params: Vec<Param>,
     pub claim: Expr,
     pub tactics: Vec<TacticAt>,
+    /// The type an impl proves a protocol's theorem of, which `Self`
+    /// names; `None` for a theorem written on its own.
+    pub of: Option<Type>,
+    /// `None` for the root module. Set by the loader.
+    pub module: Option<Name>,
     pub doc: Option<String>,
+    pub line: usize,
+    pub col: usize,
+}
+
+/// `theorem name { tactics }` in an impl: the proof of the theorem `name`
+/// its protocol states, of the impl's type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplProof {
+    pub name: String,
+    pub tactics: Vec<TacticAt>,
     pub line: usize,
     pub col: usize,
 }
@@ -1073,6 +1093,9 @@ pub struct ProtocolDecl {
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
+    /// The protocols an implementer must also implement, as written:
+    /// `protocol Ord: Eq` requires `Eq`, so a bound `T: Ord` grants `Eq`.
+    pub requires: Vec<String>,
     /// Associated types, in declaration order. A method signature names one as
     /// a [`Type::Param`] that the implementing type binds.
     pub assoc: Vec<String>,
@@ -1080,7 +1103,61 @@ pub struct ProtocolDecl {
     /// impl binds every one.
     pub consts: Vec<(String, Type)>,
     pub methods: Vec<MethodSig>,
+    /// The theorems each impl proves, stated over `Self`; their tactics
+    /// are empty.
+    pub theorems: Vec<Theorem>,
+    /// How members derive over a type's fields, for an impl that writes
+    /// none: `impl Eq for P {}`.
+    pub derives: Vec<Derive>,
     pub line: usize,
+}
+
+/// `derive m { .. }` in a protocol: how the member `m` folds over a record's
+/// fields, or a variant's payload, for an impl that writes no members.
+///
+/// * `start(name, tag) => s`: the value the fold starts from; `name` is the
+///   type's or the variant's name as a String, `tag` the variant's index (0 for
+///   a record).
+/// * `field(acc, a, b, name, at, of) => step`: the value after each field;
+///   `acc` is the value so far, `a` the receiver's field, `b` the other
+///   operand's for a member that takes one of `Self`'s type, `name` the
+///   field's name (a payload's is its position), `at` its position, and `of`
+///   the type's or variant's name.
+/// * `stop if c`: read after each step, over the step's binders; when it
+///   holds, the member returns the value so far.
+/// * `finish(acc) => f`: what the member returns after the last field.
+/// * `apart(a, b) => d`: for a member of two values, what it returns when
+///   their variants differ, `a` and `b` their indexes.
+///
+/// Every binder list is optional from its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Derive {
+    pub member: String,
+    pub start: Clause,
+    pub field: Clause,
+    pub stop: Option<Expr>,
+    pub finish: Option<Clause>,
+    pub apart: Option<Clause>,
+    pub line: usize,
+}
+
+/// One clause of a [`Derive`]: `(binders) => body`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clause {
+    pub binders: Vec<String>,
+    pub body: Expr,
+}
+
+impl Derive {
+    /// Adds every name the derivation's expressions spell to `out`: a derived
+    /// member calls them, though no module spells its body.
+    pub fn spelled<'a>(&'a self, out: &mut Vec<&'a str>) {
+        let clauses = [&self.start, &self.field].into_iter();
+        let clauses = clauses.chain(&self.finish).chain(&self.apart);
+        for e in clauses.map(|c| &c.body).chain(&self.stop) {
+            expr_spelled(e, out);
+        }
+    }
 }
 
 /// One method signature in a [`ProtocolDecl`]. `params` exclude the `self`
@@ -1348,6 +1425,11 @@ pub struct ImplBlock {
     /// The body ends in a [`Stmt::Return`]. The result's capability is not
     /// stored: the parser makes it equal `params[0].capability`.
     pub places: Vec<Function>,
+    /// The proofs of the theorems the protocol states, by name.
+    pub proofs: Vec<ImplProof>,
+    /// Whether the protocol's derivation wrote `methods`: the source wrote
+    /// none ([`crate::ctor`]).
+    pub derived: bool,
     /// `None` for the root module.
     pub module: Option<Name>,
     pub line: usize,
@@ -1379,7 +1461,14 @@ impl ImplBlock {
         let mut members = self.methods.iter().chain(&self.places);
         match members.next() {
             Some(f) => f.is_intrinsic || members.any(|f| f.is_intrinsic),
-            None => crate::types::built_in_key(&self.ty).is_some(),
+            // A marker impl of a built-in type, of a protocol the machine
+            // knows. A source protocol's impl stays: its theorems are proved,
+            // by the impl or by the protocol's own proofs.
+            None => {
+                self.proofs.is_empty()
+                    && crate::types::built_in_key(&self.ty).is_some()
+                    && crate::prelude::protocol_named(&[], &self.protocol).is_some()
+            }
         }
     }
 
@@ -3455,6 +3544,18 @@ impl Binder {
 }
 
 impl Program {
+    /// Each derivation a member of this program may be spelled from: its own
+    /// protocols' (an importer's memberless impl may ask for one), and a
+    /// prelude protocol's where a memberless impl here asks for it.
+    pub fn derivations(&self) -> impl Iterator<Item = &Derive> {
+        let own = self.protocols.iter().flat_map(|p| &p.derives);
+        let asked = (self.impls.iter())
+            .filter(|i| i.methods.is_empty() && i.places.is_empty())
+            .filter(|i| !self.protocols.iter().any(|p| p.name == i.protocol))
+            .flat_map(|i| crate::prelude::derives(&i.protocol));
+        own.chain(asked)
+    }
+
     /// The protocol `id` names: the program's own below `protocols.len()`,
     /// and past it the prelude's at that offset in `prelude::PROTOCOLS`.
     pub fn protocol_of(&self, id: MethodId) -> &ProtocolDecl {
@@ -3864,6 +3965,42 @@ impl Expr {
             | Expr::Forall { line, .. }
             | Expr::Bounded { line, .. }
             | Expr::Lambda { line, .. } => *line,
+        }
+    }
+
+    /// Moves the expression, not its parts, to `line`, with no column or
+    /// node id: text written elsewhere, such as a protocol's derivation, then
+    /// reports where it is spelled out.
+    pub fn move_to(&mut self, to: usize) {
+        *slot!(self, &mut) = Id::NEW;
+        if let Some(l) = self.line_mut() {
+            *l = to;
+        }
+    }
+
+    fn line_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Expr::Int(_, _)
+            | Expr::Byte(_, _)
+            | Expr::Float(_, _)
+            | Expr::Bool(_, _)
+            | Expr::Str(_, _) => None,
+            Expr::Var { line, .. }
+            | Expr::Unary { line, .. }
+            | Expr::Binary { line, .. }
+            | Expr::Call { line, .. }
+            | Expr::Match { line, .. }
+            | Expr::IfExpr { line, .. }
+            | Expr::Try { line, .. }
+            | Expr::StructLit { line, .. }
+            | Expr::Field { line, .. }
+            | Expr::TryConstruct { line, .. }
+            | Expr::ArrayLit { line, .. }
+            | Expr::MapLit { line, .. }
+            | Expr::Consume { line, .. }
+            | Expr::Forall { line, .. }
+            | Expr::Bounded { line, .. }
+            | Expr::Lambda { line, .. } => Some(line),
         }
     }
 }

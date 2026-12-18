@@ -1,0 +1,273 @@
+/// Lawful equality and hashing: the protocols whose impls prove `==` is
+/// equality and `hash` respects it, with proofs for each integer width.
+///
+/// The logic decides `a == b` on a type with a `LawfulEq` impl by its `eq`,
+/// and a fact about a map's key reads the laws of both protocols.
+
+import { Int, List, Nat } from "std/logic"
+
+/// Equality, by constructor and then by the natural number each holds.
+impl Eq for Int {
+    type Other = Int
+    fn eq(self, other: Int) -> Bool {
+        return match self {
+            OfNat(a) => match other {
+                OfNat(b) => a == b,
+                NegSucc(b) => false,
+            },
+            NegSucc(a) => match other {
+                OfNat(b) => false,
+                NegSucc(b) => a == b,
+            },
+        }
+    }
+}
+
+/// Equality, element by element, by each element's own equality.
+impl<T: Eq> Eq for List<T> {
+    type Other = List<T>
+    fn eq(self, other: List<T>) -> Bool {
+        return match self {
+            Nil => match other {
+                Nil => true,
+                Cons(y, ys) => false,
+            },
+            Cons(x, xs) => match other {
+                Nil => false,
+                Cons(y, ys) => x == y && xs.eq(ys),
+            },
+        }
+    }
+}
+
+/// The law of a fold that stops at the first `false`, as a derived `Eq`
+/// does: stopping at `p` or going on to `rest` is `p && rest`.
+theorem foldStop(p: Bool, rest: Bool) where (if !p { p } else { rest }) == (p && rest) {
+    cases p {
+        true => simp,
+        false => simp,
+    }
+}
+
+/// An `Eq` whose `==` is equality: a value equals itself, and two values
+/// it calls equal are the same value. A fact about a map's key reads it.
+///
+/// An impl that writes no proof is given these: they hold for an `==` that
+/// `Eq`'s derivation wrote over fields whose own `==` is lawful, by
+/// `foldStop`.
+export protocol LawfulEq: Eq {
+    theorem reflexive(a: Self) where a.eq(a) == true {
+        cases a {
+            _ => simp(Self.eq, foldStop),
+        }
+    }
+
+    theorem sound(a: Self) where forall b: Self, a.eq(b) == true ==> a == b {
+        cases a {
+            _ => intro(b) cases b {
+                _ => simp(Self.eq, foldStop),
+            },
+        }
+    }
+}
+
+/// A `Hashable` whose `hash` gives values `==` calls equal the same hash,
+/// so a map finds a key by any value equal to it.
+///
+/// An impl that writes no proof is given one: `==` is equality by
+/// `LawfulEq`, so equal values are one value, with one hash.
+export protocol LawfulHash: Hashable + LawfulEq {
+    theorem respects(a: Self) where forall b: Self, a.eq(b) == true ==> a.hash() == b.hash() {
+        intro(b)
+        intro(h)
+        rw(Self.sound)
+    }
+}
+
+impl LawfulEq for Nat {
+    theorem reflexive {
+        induction a {
+            Zero => simp(Nat.eq),
+            Succ(n), ih => simp(Nat.eq),
+        }
+    }
+
+    theorem sound {
+        cases a {
+            Zero => intro(b) cases b {
+                Zero => intro(h) rfl,
+                Succ(m) => simp(Nat.eq),
+            },
+            Succ(n) => intro(b) cases b {
+                Zero => simp(Nat.eq),
+                Succ(m) => simp(Nat.eq) intro(h) rw(h),
+            },
+        }
+    }
+}
+
+impl LawfulEq for Int {
+    theorem reflexive {
+        cases a {
+            OfNat(n) => simp(Int.eq),
+            NegSucc(n) => simp(Int.eq),
+        }
+    }
+
+    theorem sound {
+        cases a {
+            OfNat(n) => intro(b) cases b {
+                OfNat(m) => simp(Int.eq) intro(h) rw(h),
+                NegSucc(m) => simp(Int.eq),
+            },
+            NegSucc(n) => intro(b) cases b {
+                OfNat(m) => simp(Int.eq),
+                NegSucc(m) => simp(Int.eq) intro(h) rw(h),
+            },
+        }
+    }
+}
+
+/// A list's `==` is equality, for elements of any type: the logic decides
+/// an element's `==` as equality itself.
+impl<T: Eq> LawfulEq for List<T> {
+    theorem reflexive {
+        induction a {
+            Nil => simp(List.eq),
+            Cons(h, t), ih => simp(List.eq, ih),
+        }
+    }
+
+    theorem sound {
+        induction a {
+            Nil => intro(b) cases b {
+                Nil => intro(h) rfl,
+                Cons(y, u) => simp(List.eq),
+            },
+            Cons(x, t), ih => intro(b) cases b {
+                Nil => simp(List.eq),
+                Cons(y, u) => simp(List.eq) intro(h) cases h {
+                    intro(l, r) => rw(l, ih)
+                },
+            },
+        }
+    }
+}
+
+/// A run-time integer of any width is its value in the logic, an `Int`,
+/// and its `==` is `Int`'s, whose laws give each impl below.
+impl LawfulEq for Int8 {
+    theorem reflexive {
+        simp(Int8.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(Int8.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for Int16 {
+    theorem reflexive {
+        simp(Int16.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(Int16.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for Int32 {
+    theorem reflexive {
+        simp(Int32.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(Int32.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for Int64 {
+    theorem reflexive {
+        simp(Int64.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(Int64.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt8 {
+    theorem reflexive {
+        simp(UInt8.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(UInt8.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt16 {
+    theorem reflexive {
+        simp(UInt16.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(UInt16.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt32 {
+    theorem reflexive {
+        simp(UInt32.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(UInt32.eq)
+        apply Int.sound
+    }
+}
+
+impl LawfulEq for UInt64 {
+    theorem reflexive {
+        simp(UInt64.eq, Int.reflexive)
+    }
+
+    theorem sound {
+        intro(b)
+        simp(UInt64.eq)
+        apply Int.sound
+    }
+}
+
+/// `Int64` is the one run-time integer with a `hash`.
+impl LawfulHash for Int64 {}
+
+/// A `String` is the list of its bytes, and its `==` the list's.
+impl LawfulEq for String {
+    theorem reflexive {
+        simp(String.eq)
+        apply List.reflexive
+    }
+
+    theorem sound {
+        intro(b)
+        simp(String.eq)
+        apply List.sound
+    }
+}
+
+/// A `String`'s hash respects its `==`.
+impl LawfulHash for String {}

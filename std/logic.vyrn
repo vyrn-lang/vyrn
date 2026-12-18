@@ -36,6 +36,24 @@ impl Mul for Nat {
     }
 }
 
+/// Equality, by recursion on both operands. A claim reads `a == b` as the
+/// logic's equality, and a body as its decision.
+impl Eq for Nat {
+    type Other = Nat
+    fn eq(self, other: Nat) -> Bool {
+        return match self {
+            Zero => match other {
+                Zero => true,
+                Succ(b) => false,
+            },
+            Succ(a) => match other {
+                Zero => false,
+                Succ(b) => a == b,
+            },
+        }
+    }
+}
+
 /// An order on `Nat`. A body or a claim reads `a < b` as the logic's
 /// relation `Nat.lt`, never through this member, which a theorem cannot
 /// name.
@@ -45,6 +63,10 @@ impl Ord for Nat {
         return self < other
     }
 }
+
+/// An integer: a natural number, or the negative successor of one, so
+/// `NegSucc(n)` is `-(n + 1)` and every integer has one form.
+export type Int = enum { OfNat(Nat), NegSucc(Nat) }
 
 /// A list: empty, or a head before a list.
 export type List<T> = enum { Nil, Cons(T, List<T>) }

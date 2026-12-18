@@ -1,0 +1,28 @@
+// A record and an enum whose `==` and `hash` are derived are given
+// `LawfulEq` and `LawfulHash` by the protocols' own proofs: neither impl
+// writes one.
+import { LawfulEq, LawfulHash } from "std/lawful"
+
+type Point = { x: Int64, name: String }
+
+impl Eq for Point {}
+
+impl Hashable for Point {}
+
+impl LawfulEq for Point {}
+
+impl LawfulHash for Point {}
+
+type Shape = enum { Dot, Circle(Int64), Pair(Int64, String) }
+
+impl Eq for Shape {}
+
+impl Hashable for Shape {}
+
+impl LawfulEq for Shape {}
+
+impl LawfulHash for Shape {}
+
+fn main() -> Int64 {
+    return 0
+}

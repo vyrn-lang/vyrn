@@ -306,6 +306,15 @@ rules! {
     ImplUnknownProtocol { protocol, ty }
         "`impl {protocol} for {ty}`: there is no protocol named `{protocol}`; declare it with \
         `protocol {protocol} {{ .. }}` or import it";
+    ImplLacksRequired { head, protocol, required, ty }
+        "`{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires \
+        `{required}`, so a `T: {protocol}` bound grants its members";
+    ImplLacksTheorem { head, protocol, theorem }
+        "`{head}` needs `theorem {theorem} {{ .. }}`: protocol `{protocol}` states \
+        `{theorem}`, and each impl proves it of its type";
+    ImplProvesUnstated { protocol, theorem }
+        "protocol `{protocol}` states no theorem `{theorem}`: an impl proves only \
+        the theorems its protocol states";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
         dispatches on the type constructor, so `{key}` may have only one \
@@ -741,9 +750,6 @@ rules! {
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
-    LanguageMember { recv, proto, name }
-        "{recv} implements `{proto}` as an operation of the language, so \
-        `{name}` is reached through its operator or form, never called by name";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \

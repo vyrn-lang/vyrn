@@ -434,6 +434,10 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
     })
 }
 
+/// The callee an operator's operands are arguments of: a String `+` is
+/// `@concat`, and every other operator reads its operands the same way.
+const OPERANDS: &str = "@concat";
+
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
@@ -997,7 +1001,9 @@ fn unbound(
         match bound {
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
             _ if bound == show => match &*base {
-                Type::Param(p) => !outer.get(p).is_some_and(|bs| bs.iter().any(|b| b == show)),
+                Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
+                    (bs.iter()).any(|b| vyrn_frontend::prelude::grants(&program.protocols, b, show))
+                }),
                 _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
             },
             _ => false,
@@ -2067,10 +2073,39 @@ impl<'a> Builder<'a> {
     /// The `@borrow` a read of a place binds, carrying the path the reader
     /// wrote ([`NameInfo::path`]).
     fn borrow_name(&mut self, e: &'a Expr, ty: Type, line: usize) -> Name {
-        let n = self.name("@borrow", ty, false, line);
+        let n = self.borrow_temp(ty, line);
         self.body.names[n.index()].path = self.reader_path(e);
         self.spell_take(e, n);
         n
+    }
+
+    /// A name for a borrow of a part somebody else owns.
+    fn borrow_temp(&mut self, ty: Type, line: usize) -> Name {
+        self.name("@borrow", ty, false, line)
+    }
+
+    /// The snapshot of the keys of the map `m` whose key and value types are
+    /// `(k, v)`, the array `m.keys()` hands back, bound to a temporary.
+    fn keys_of(&mut self, m: Val, (k, v): (Type, Type), line: usize, out: &mut Vec<St>) -> Name {
+        let ity = Type::array(k.clone());
+        let snapshot = self.temp(ity.clone(), line);
+        out.push(St::Let(
+            snapshot,
+            Rhs::Call {
+                callee: "@keys".into(),
+                args: vec![(Arg::Val(m), Capability::Read)],
+                write_back: false,
+                kind: Callee::Builtin,
+                ret: Some(ity),
+                solved: vec![
+                    ("K".to_string(), Bound::Type(k)),
+                    ("V".to_string(), Bound::Type(v)),
+                ],
+                targets: Vec::new(),
+                awaits: None,
+            },
+        ));
+        snapshot
     }
 
     /// Records where `e`, taken as `n`, ends in the reader's text
@@ -4190,23 +4225,7 @@ impl<'a> Builder<'a> {
                 let it = match keys {
                     Some((k, v)) => {
                         ity = Type::array(k.clone());
-                        let snapshot = self.temp(ity.clone(), *line);
-                        out.push(St::Let(
-                            snapshot,
-                            Rhs::Call {
-                                callee: "@keys".into(),
-                                args: vec![(Arg::Val(Val::Name(it)), Capability::Read)],
-                                write_back: false,
-                                kind: Callee::Builtin,
-                                ret: Some(ity.clone()),
-                                solved: vec![
-                                    ("K".to_string(), Bound::Type(k)),
-                                    ("V".to_string(), Bound::Type(v)),
-                                ],
-                                targets: Vec::new(),
-                                awaits: None,
-                            },
-                        ));
+                        let snapshot = self.keys_of(Val::Name(it), (k, v), *line, out);
                         self.keyed(snapshot, sid);
                         snapshot
                     }
@@ -4514,13 +4533,13 @@ impl<'a> Builder<'a> {
                 _ => p,
             };
             args.push((
-                Arg::Val(self.read_arg(p, out, "@concat", 0)?),
+                Arg::Val(self.read_arg(p, out, OPERANDS, 0)?),
                 Capability::Read,
             ));
         }
         self.frame.drain -= 1;
         Ok(Rhs::Call {
-            callee: "@concat".into(),
+            callee: OPERANDS.into(),
             args,
             write_back: false,
             kind: Callee::Builtin,
@@ -4547,7 +4566,7 @@ impl<'a> Builder<'a> {
         let mut args = vec![(Arg::Val(Val::Name(s)), Capability::Read)];
         let read = parts.iter().try_for_each(|p| {
             args.push((
-                Arg::Val(self.read_arg(p, out, "@concat", 1)?),
+                Arg::Val(self.read_arg(p, out, OPERANDS, 1)?),
                 Capability::Read,
             ));
             Ok(())
@@ -5766,6 +5785,232 @@ impl<'a> Builder<'a> {
     /// A read in an argument position, with the position it fills. An
     /// operator is a call (`a + b` is `@concat(a, b)`), so its operands come
     /// through here too.
+    /// The operator a call of `name` on `args` is, where its receiver is a
+    /// built-in type the language gives the member `name` of a protocol
+    /// whose form is an operator.
+    fn member_operator(&self, name: &str, args: &[Expr]) -> Option<BinOp> {
+        if !prelude::operates(name) {
+            return None;
+        }
+        let t = self.ty_of(args.first()?).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        let key = vyrn_frontend::types::built_in_key(&t)?;
+        (prelude::BUILT_IN.iter())
+            .filter(|&&(_, k)| k == key)
+            .find_map(|&(p, _)| prelude::member_operator(p, name))
+    }
+
+    /// The receiver of a call of the length member `name` on `args`, where
+    /// the language gives the receiver's built-in type that member.
+    fn measured(&self, name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+        let role = prelude::measured_by(name)?;
+        let [recv] = args else { return None };
+        let t = self.ty_of(recv).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(role.name(), &t).then_some(recv)
+    }
+
+    /// The receiver of a call of `Owned`'s `release` on `args`, where the
+    /// language gives the receiver's built-in type its `Owned`.
+    fn released(&self, name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+        let owned = Role::Owned;
+        let [recv] = args else { return None };
+        if name != owned.member(0) {
+            return None;
+        }
+        let t = self.ty_of(recv).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(owned.name(), &t).then_some(recv)
+    }
+
+    /// The index among `Fallible`'s members of a call of `name` on `args`
+    /// whose receiver's built-in type the language gives its `Fallible`:
+    /// 0 `isSuccess`, 1 `success`, 2 `failure`.
+    fn fallible(&self, name: &str, args: &[Expr]) -> Option<u32> {
+        let fallible = Role::Fallible;
+        let m = (0..3).find(|&i| fallible.member(i) == name)?;
+        let [recv] = args else { return None };
+        let t = self.ty_of(recv).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(fallible.name(), &t).then_some(m as u32)
+    }
+
+    /// The `Fallible` member `m` ([`Builder::fallible`]) of `recv`, called at
+    /// `d`: a switch on the tag, as `?`'s. `isSuccess` answers which arm ran;
+    /// `success` and `failure` read their arm's payload, a copy where it owns
+    /// heap, because the receiver is only read, and trap in the other arm.
+    fn fallible_member(
+        &mut self,
+        m: u32,
+        recv: &'a Expr,
+        d: &'a Expr,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Rhs, Gap> {
+        let fallible = Role::Fallible;
+        let ity = self.ty_of(recv)?.into_owned();
+        let ret = self.ty_of(d)?.into_owned();
+        let decls = self.proto.types();
+        let r = vyrn_frontend::types::resolve(&ity, &decls);
+        let tid = d.id();
+        let res = self.temp(ret.clone(), line);
+        let (sv, consuming) = self.scrutinee(recv, tid, None, out)?;
+        let owns = self.owns_boxes(recv, consuming);
+        let mut arms = Vec::new();
+        for tag in [0u32, 1] {
+            let mut body = Vec::new();
+            let mark = self.frame.scope.len();
+            // The arm whose payload the member reads: tag 1 holds the
+            // success, tag 0 the failure.
+            let reads = match m {
+                0 => None,
+                1 => Some(tag == 1),
+                _ => Some(tag == 0),
+            };
+            let mut binds = Vec::new();
+            let value = match reads {
+                None => Val::Lit(Lit::Bool(tag == 1)),
+                Some(true) => {
+                    let binder = Binder {
+                        id: Id::of(recv.id()),
+                        ..Binder::synthetic("@part")
+                    };
+                    let pattern = match tag {
+                        1 => Pattern::Success(binder),
+                        _ => Pattern::Failure(binder),
+                    };
+                    let from = borrow_root(&sv, owns);
+                    binds =
+                        self.bind_pattern(&pattern, &ity, &r, consuming, line, from, &mut body)?;
+                    match binds.first() {
+                        Some(&b) if self.owns(&ret) => {
+                            let copy = self.copy_rhs(Val::Name(b), d)?;
+                            let c = self.temp(ret.clone(), line);
+                            body.push(St::Let(c, copy));
+                            Val::Name(c)
+                        }
+                        Some(&b) => Val::Name(b),
+                        None => Val::Lit(Lit::Opaque(Opaque::Unbound)),
+                    }
+                }
+                Some(false) => {
+                    let (asked, held) = match m {
+                        1 => (fallible.member(1), "failure"),
+                        _ => (fallible.member(2), "success"),
+                    };
+                    let said = format!("`{asked}()` called on a {held}");
+                    let mut args = vec![(Arg::Val(Val::Lit(Lit::Str(said))), Capability::Read)];
+                    if let Some(file) = &self.body.file {
+                        let at = format!("{file}:{line}");
+                        args.push((Arg::Val(Val::Lit(Lit::Str(at))), Capability::Read));
+                    }
+                    body.push(St::Do {
+                        rhs: Rhs::Call {
+                            callee: vyrn_frontend::ast::PANIC_AT.into(),
+                            args,
+                            write_back: false,
+                            kind: Callee::Builtin,
+                            ret: Some(Type::Never),
+                            solved: Vec::new(),
+                            targets: Vec::new(),
+                            awaits: None,
+                        },
+                        line,
+                        col: 0,
+                        end: (0, 0),
+                        site: NodeId::NONE,
+                    });
+                    body.push(St::Trap);
+                    self.frame.scope.truncate(mark);
+                    arms.push(Arm {
+                        frees: Some(Vec::new()),
+                        binds,
+                        body,
+                        test: Test::Tag(tag.into()),
+                        site: tid,
+                        index: tag,
+                    });
+                    continue;
+                }
+            };
+            body.push(St::Store {
+                place: Place::Name(res),
+                value,
+                old: Old::Nothing,
+                line,
+                col: 0,
+                site: Site::None,
+                releases: false,
+                holes: Vec::new(),
+            });
+            let frees = self.arm_frees(tid, tag, &binds, &mut body);
+            self.frame.scope.truncate(mark);
+            arms.push(Arm {
+                frees: Some(frees),
+                binds,
+                body,
+                test: Test::Tag(tag.into()),
+                site: tid,
+                index: tag,
+            });
+        }
+        out.push(St::Switch {
+            on: sv,
+            arms,
+            consuming,
+            carries: false,
+            owns,
+            site: tid,
+            line,
+        });
+        Ok(Rhs::Val(Val::Name(res)))
+    }
+
+    /// The receiver and index of a call of `Iterate`'s `nth` on `args`,
+    /// where the language gives the receiver's built-in type its `Iterate`.
+    fn stepped(&self, name: &str, args: &'a [Expr]) -> Option<&'a [Expr; 2]> {
+        let iterate = Role::Iterate;
+        let two: &[Expr; 2] = args.try_into().ok()?;
+        if name != iterate.member(1) {
+            return None;
+        }
+        let t = self.ty_of(&two[0]).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(iterate.name(), &t).then_some(two)
+    }
+
+    /// The receiver of a call of `Iterate`'s `size` on `args`, where the
+    /// language gives the receiver's built-in type its `Iterate`.
+    fn walked(&self, name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+        let [recv] = args else { return None };
+        let iterate = Role::Iterate;
+        if name != iterate.member(0) {
+            return None;
+        }
+        let t = self.ty_of(recv).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        prelude::built_in(iterate.name(), &t).then_some(recv)
+    }
+
+    /// The function a call of `name` on `args` runs where the receiver's
+    /// built-in impl routes that member to a body (`prelude::intrinsic_ops`).
+    fn routed_member(&self, name: &str, args: &[Expr]) -> Option<&'static str> {
+        let member = |o: &&prelude::IntrinsicOp| {
+            vyrn_frontend::types::impl_method_member(o.name) == Some(name)
+        };
+        let mut ops = prelude::intrinsic_ops().iter().filter(member).peekable();
+        ops.peek()?;
+        let t = self.ty_of(args.first()?).ok()?;
+        let t = vyrn_frontend::types::resolved(&t, self.proto.types());
+        let key = vyrn_frontend::types::built_in_key(&t)?;
+        let of = |o: &prelude::IntrinsicOp| {
+            let (p, rest) = o.name.split_once('$')?;
+            let k = rest.split_once('$')?.0;
+            (k == key && prelude::BUILT_IN.contains(&(p, key))).then_some(())
+        };
+        ops.find(|o| of(o).is_some()).and_then(|o| o.route(false))
+    }
+
     fn read_arg(
         &mut self,
         e: &'a Expr,
@@ -7143,12 +7388,12 @@ impl<'a> Builder<'a> {
                 let by = self.operator_impl(*op, lhs);
                 let compares = op.compare().is_some() || by.is_some();
                 let a = if concat || compares || matches!(op, BinOp::Match) {
-                    self.read_arg(lhs, out, "@concat", 0)?
+                    self.read_arg(lhs, out, OPERANDS, 0)?
                 } else {
                     self.read_val(lhs, out)?
                 };
                 let b = if concat || compares {
-                    self.read_arg(rhs, out, "@concat", 1)?
+                    self.read_arg(rhs, out, OPERANDS, 1)?
                 } else {
                     self.read_val(rhs, out)?
                 };
@@ -7220,7 +7465,7 @@ impl<'a> Builder<'a> {
                 out.push(St::Trap);
                 Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Trapped))))
             }
-            Expr::Call { name, args, .. } if name == "@concat" => self.join(e, args, out),
+            Expr::Call { name, args, .. } if name == OPERANDS => self.join(e, args, out),
             // `xs[i]` of a heapless element, a String's byte and a map entry
             // are reads, not calls.
             Expr::Call {
@@ -8169,6 +8414,10 @@ impl<'a> Builder<'a> {
         } else if let Some(p) = self.placed(name, args.first()) {
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
+        } else if let Some(f) = self.routed_member(name, args) {
+            // A built-in impl's member whose body `std/runtime` writes:
+            // `x.hash()` on an `Int64` calls that body.
+            return self.call(f, args, line, ret, dest, out);
         } else if let Some((id, sig)) = match stat {
             Some(f) => self.bounded_member(name, f, None),
             None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
@@ -8231,6 +8480,89 @@ impl<'a> Builder<'a> {
             out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
             kind = Callee::Value(n);
             vec![Capability::Read; args.len()]
+        } else if let Some(op) = self.member_operator(name, args) {
+            // A member the language gives a built-in type, called by name,
+            // is its operator: `x.add(y)` on an `Int64` is `x + y`.
+            let [l, r] = args else {
+                return gap("an operator member with no two operands", line);
+            };
+            self.frame.drain += 1;
+            let a = self.read_arg(l, out, OPERANDS, 0)?;
+            let b = self.read_arg(r, out, OPERANDS, 1)?;
+            self.frame.drain -= 1;
+            return Ok(Rhs::Prim(Op::Bin(op), vec![a, b], ret));
+        } else if let Some(recv) = self.measured(name, args) {
+            // A length member called by name reads the length, as its field
+            // form does: `s.byteLength()` is `s.byteLength`.
+            let place = self.place(recv, out)?;
+            return Ok(Rhs::Read(Place::Field(Box::new(place), name.to_string())));
+        } else if let (Some(recv), Some(d)) = (self.released(name, args), dest) {
+            // `s.release()` on a built-in `Owned` is `drop s`: the receiver,
+            // taken by the call, is released here.
+            let n = match recv {
+                Expr::Var { name, .. } if self.lookup(name).is_some() => self.lookup(name).unwrap(),
+                _ => {
+                    let ty = self.ty_of(recv)?.into_owned();
+                    let v = self.val(recv, out)?;
+                    let t = self.temp(ty, line);
+                    out.push(St::Let(t, Rhs::Val(v)));
+                    t
+                }
+            };
+            let ty = &self.body.names[n.index()].ty;
+            let row = self.proto.declares_release(ty).map(|_| Vec::new());
+            out.push(St::Drop(n, Site::Node(d.id()), line, row));
+            return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Unbound))));
+        } else if let (Some(m), Some(d)) = (self.fallible(name, args), dest) {
+            // `o.isSuccess()`, `o.success()` and `o.failure()` on a built-in
+            // `Fallible` are the switch `?` makes, the other arm trapping.
+            return self.fallible_member(m, &args[0], d, line, out);
+        } else if let Some([recv, i]) = self.stepped(name, args) {
+            // `nth` called by name reads the element a `for` over the
+            // receiver binds at `i`.
+            let rty = self.ty_of(recv)?.into_owned();
+            let decls = self.proto.types();
+            let keyed = vyrn_frontend::types::resolved(&rty, &decls)
+                .map_of()
+                .map(|(k, v)| (k.clone(), v.clone()));
+            let place = match keyed.clone() {
+                // A map's walk is over the snapshot of its keys, as a `for`'s.
+                Some(kv) => {
+                    let m = self.val(recv, out)?;
+                    let snapshot = self.keys_of(m, kv, line, out);
+                    if let Some(d) = dest {
+                        self.keyed(snapshot, d.id());
+                    }
+                    Place::Name(snapshot)
+                }
+                None => self.place(recv, out)?,
+            };
+            let i = self.val(i, out)?;
+            let read = Rhs::Read(Place::Elem(Box::new(place), i));
+            // A map's snapshot is released after the call, so a key that owns
+            // heap is handed back as a copy, as `m.keys()[i]` is.
+            let (Some(d), Some(k)) = (dest, keyed.as_ref().map(|(k, _)| k)) else {
+                return Ok(read);
+            };
+            if !self.owns(k) {
+                return Ok(read);
+            }
+            let t = self.borrow_temp(k.clone(), line);
+            out.push(St::Let(t, read));
+            return self.copy_rhs(Val::Name(t), d);
+        } else if let Some(recv) = self.walked(name, args) {
+            // `size` called by name is the length a `for` over the receiver
+            // walks to.
+            let ty = self.ty_of(recv)?.into_owned();
+            let it = match self.val(recv, out)? {
+                Val::Name(t) => t,
+                v => {
+                    let t = self.temp(ty.clone(), line);
+                    out.push(St::Let(t, Rhs::Val(v)));
+                    t
+                }
+            };
+            return self.length_of(it, &ty, line);
         } else if name == Role::Show.member(0) && self.renders(args) {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.
@@ -8522,7 +8854,9 @@ impl<'a> Builder<'a> {
         };
         if let Some(Type::Param(t)) = node_ty(self.own, recv.id()) {
             let bounds = self.bounds.and_then(|b| b.get(t));
-            return bounds.is_some_and(|bs| bs.iter().any(|b| b == show));
+            let protocols = &self.program.protocols;
+            let grants = |b: &String| vyrn_frontend::prelude::grants(protocols, b, show);
+            return bounds.is_some_and(|bs| bs.iter().any(grants));
         }
         let decls = self.proto.types();
         self.ty_of(recv)
