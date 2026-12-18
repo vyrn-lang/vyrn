@@ -1981,7 +1981,8 @@ pub fn removed(
 ) -> Result<Vec<Stmt>, Unfit> {
     let mode = if wraps { Mode::Wraps } else { Mode::Assumes };
     let contract = contract.map(|c| Contract { oblige: false, ..c });
-    model_of(body, slots, &std::cell::Cell::new(true), mode, contract)
+    let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
+    Ok(sliced(ss, slots.test, true))
 }
 
 /// The model of `body` whose goals are the record invariants it must show
@@ -2006,7 +2007,7 @@ pub fn obligations(
         Some(contract),
     )?;
     let ss = only_obligations(ss);
-    Ok(any_obligation(&ss).then(|| sliced(ss, slots.test)))
+    Ok(any_obligation(&ss).then(|| sliced(ss, slots.test, false)))
 }
 
 /// The value of `e`, where it reads only literals, as arithmetic on them
@@ -2124,19 +2125,33 @@ fn leaves(ss: &[Stmt]) -> bool {
     })
 }
 
-/// `ss` cut to what its invariant goals read: the units the goals read, and
-/// each unit a write into a needed unit reads, and the condition of a
-/// branch that writes one. A write into any other unit goes, and a branch
-/// on any other condition branches on any value: both hold of every run
-/// of `ss`, so a goal shown of the cut rows holds of `ss`. The test slot an
-/// oracle's value passes through stays a unit like any other, so two
-/// oracles never read one value.
-fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
+/// `ss` cut to what its goals read: the units the goals read, and each unit
+/// a write into a needed unit reads, and the condition of a branch that
+/// writes one, leaves the rows or shows a goal. A goal is an invariant's
+/// where `all` is false, and every check, return and loop invariant where
+/// it is true. A write into any other unit goes, and a branch on any other
+/// condition branches on any value: both hold of every run of `ss`, so a
+/// goal shown of the cut rows holds of `ss`. The test slot an oracle's
+/// value passes through stays a unit like any other, so two oracles never
+/// read one value.
+fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     use std::collections::BTreeSet;
-    fn grow(ss: &[Stmt], need: &mut BTreeSet<usize>) {
+    fn grow(ss: &[Stmt], need: &mut BTreeSet<usize>, all: bool) {
         for s in ss {
             match s {
                 Stmt::Check(ps, Raises::Where) => ps.iter().for_each(|p| poly_units(p, need)),
+                Stmt::Check(ps, _) if all => ps.iter().for_each(|p| poly_units(p, need)),
+                Stmt::Ret(e) if all => ex_units(e, need),
+                // An assumption that ties a needed unit to others needs them.
+                Stmt::Assume(ps, _) => {
+                    for p in ps {
+                        let mut u = BTreeSet::new();
+                        poly_units(p, &mut u);
+                        if u.iter().any(|x| need.contains(x)) {
+                            need.extend(u);
+                        }
+                    }
+                }
                 Stmt::Set(x, e) if need.contains(x) => ex_units(e, need),
                 Stmt::Store(a, i, v) if need.contains(a) => {
                     ex_units(i, need);
@@ -2151,15 +2166,21 @@ fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
                     if w.iter().any(|u| need.contains(u))
                         || leaves(a)
                         || leaves(b)
-                        || any_obligation(a)
-                        || any_obligation(b)
+                        || any_goal(a, all)
+                        || any_goal(b, all)
                     {
                         ex_units(c, need);
                     }
-                    grow(a, need);
-                    grow(b, need);
+                    grow(a, need, all);
+                    grow(b, need, all);
                 }
-                Stmt::Block(b) | Stmt::Loop { body: b, .. } => grow(b, need),
+                Stmt::Loop { inv, body, .. } => {
+                    if all {
+                        inv.iter().for_each(|p| poly_units(p, need));
+                    }
+                    grow(body, need, all);
+                }
+                Stmt::Block(b) => grow(b, need, all),
                 _ => {}
             }
         }
@@ -2217,15 +2238,41 @@ fn sliced(ss: Vec<Stmt>, test: usize) -> Vec<Stmt> {
         }
         out
     }
+    // A quantified invariant reads more than its polynomials say.
+    if all && any_quant(&ss) {
+        return ss;
+    }
     let mut need = BTreeSet::new();
     loop {
         let before = need.len();
-        grow(&ss, &mut need);
+        grow(&ss, &mut need, all);
         if need.len() == before {
             break;
         }
     }
     cut(ss, &need, test)
+}
+
+/// Whether `ss` shows a goal of [`sliced`]'s: an invariant's, or where
+/// `all`, any check or return.
+fn any_goal(ss: &[Stmt], all: bool) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Check(_, Raises::Where) => true,
+        Stmt::Check(..) | Stmt::Ret(_) => all,
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => any_goal(b, all),
+        Stmt::Ite(_, a, b) => any_goal(a, all) || any_goal(b, all),
+        _ => false,
+    })
+}
+
+/// Whether a loop of `ss` keeps a quantified invariant.
+fn any_quant(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Loop { quants, body, .. } => !quants.is_empty() || any_quant(body),
+        Stmt::Block(b) => any_quant(b),
+        Stmt::Ite(_, a, b) => any_quant(a) || any_quant(b),
+        _ => false,
+    })
 }
 
 fn any_obligation(ss: &[Stmt]) -> bool {
