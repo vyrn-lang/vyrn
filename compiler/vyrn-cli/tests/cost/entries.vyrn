@@ -1,0 +1,21 @@
+// A private function's entry fact, shown at each of its callers' calls, lets
+// its whole-body proof read an index bound its callers keep.
+import { print } from "std/io"
+
+fn third(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = []
+    let mut n = 0
+    while n < 5 {
+        xs.push(n * n)
+        n = n + 1
+    }
+    if xs.length == 5 {
+        print(third(xs, 2).toString())
+        print(third(xs, 4).toString())
+    }
+    return 0
+}

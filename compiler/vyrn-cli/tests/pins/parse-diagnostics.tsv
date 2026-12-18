@@ -1038,7 +1038,10 @@ compiler/vyrn-cli/tests/check/where_rule_modify_parameter.vyrn	0	cbf29ce48422232
 compiler/vyrn-cli/tests/check/where_rule_through_atset.vyrn	0	cbf29ce484222325	20	20	e838d34ed58ea315
 compiler/vyrn-cli/tests/checker-rules.vyrn	0	cbf29ce484222325	20	18	57bea8fe532d9113
 compiler/vyrn-cli/tests/cost/clauses.vyrn	0	cbf29ce484222325	20	16	19a78e474aa16fe9
+compiler/vyrn-cli/tests/cost/entries.vyrn	0	cbf29ce484222325	20	17	119a926ae76e11de
+compiler/vyrn-cli/tests/cost/invariants.vyrn	0	cbf29ce484222325	20	20	f00c3efb7f58fea3
 compiler/vyrn-cli/tests/cost/kernels.vyrn	0	cbf29ce484222325	20	16	3007bf45b27505ef
+compiler/vyrn-cli/tests/cost/posts.vyrn	0	cbf29ce484222325	20	19	a575dcd50bf555b7
 compiler/vyrn-cli/tests/cost/reasons.vyrn	0	cbf29ce484222325	20	16	a090ed56af2e44ff
 compiler/vyrn-cli/tests/cost/traps.vyrn	0	cbf29ce484222325	20	17	62c291152954d296
 compiler/vyrn-cli/tests/cost/whole.vyrn	0	cbf29ce484222325	20	16	e72e987a5a6eb934

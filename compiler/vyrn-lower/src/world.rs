@@ -2,7 +2,9 @@
 //! the pipeline's judgments and every emitter read it by reference. It holds
 //! no `Rc` and no cell, so it is `Send + Sync`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::model::Contracts;
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
 
@@ -67,6 +69,8 @@ pub struct World {
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
     summaries: OnceLock<crate::elide::Summaries>,
+    /// The contracts every body shows ([`World::contracts`]).
+    contracts: OnceLock<Contracts>,
     /// The declared result clause of each body that has one, which a body of
     /// a `proved` module reads in place of `summaries` ([`World::body_at`]).
     declared: OnceLock<crate::elide::Summaries>,
@@ -564,7 +568,342 @@ impl World {
             .filter(|(st, _)| matches!(st, St::Check(c) if c.verdict == Verdict::Proved))
             .count();
         let types = self.ownership.proto.types();
-        (removed > 0 && crate::vcgen::removed(body, types)).then_some(removed)
+        (removed > 0 && crate::vcgen::removed(body, types, self.contracts())).then_some(removed)
+    }
+
+    /// The [`crate::elide::Summaries::contracts`] every body shows: each
+    /// record invariant where a record the body wrote leaves it, and each
+    /// callee's entry facts at its calls, under what the body assumes (the
+    /// invariants where a record arrives, its own entry facts where it
+    /// starts) ([`crate::vcgen::obliged`]). The greatest such set: a body
+    /// that fails drops each contract it fails alone, or every one it
+    /// shows where none fails alone, and one the model cannot read drops
+    /// every one it shows. Sound by induction on a run's steps: a record a
+    /// step reads was handed on by an earlier step that showed it, and a
+    /// body's entry facts were shown by the call that entered it. Empty
+    /// where a body that runs may be missing.
+    pub fn contracts(&self) -> &Contracts {
+        self.contracts.get_or_init(|| {
+            let _p = vyrn_frontend::prof::phase("vcgen: contracts");
+            let mut kept = self.summaries().contracts();
+            // A generic function's row and its instances' rows run one
+            // body under several types: none states a `post` here.
+            let generic: HashSet<FnId> = (self.fns.rows.iter())
+                .filter_map(|r| Some(r.generic.as_ref()?.0))
+                .collect();
+            kept.post
+                .retain(|f, _| !generic.contains(f) && self.fns.rows[f.index()].generic.is_none());
+            if (kept.is_empty() && kept.pre.is_empty() && kept.post.is_empty())
+                || self.bodies.values().any(Option::is_none)
+            {
+                return Contracts::default();
+            }
+            let types = self.ownership.proto.types();
+            let mut ids: Vec<FnId> = (self.bodies.keys())
+                .filter(|f| !self.unreached.contains(f))
+                .copied()
+                .collect();
+            ids.sort_by_key(|f| f.index());
+            kept.group = self.groups(&ids);
+            // What each body assumes and what it shows, by contract.
+            let parts = |id: FnId, kept: &Contracts| -> (Vec<Item>, Vec<Item>) {
+                let Some(Some(s)) = self.bodies.get(&id) else {
+                    return (Vec::new(), Vec::new());
+                };
+                // A lambda's rows count as its function's, which the model
+                // cannot read.
+                let frames = frames(&s.body);
+                let mut mentioned = BTreeSet::new();
+                for n in frames.iter().flat_map(|b| &b.names) {
+                    mentions(&n.ty, types, &mut mentioned);
+                }
+                let decls = (mentioned.into_iter())
+                    .filter(|d| kept.of.contains_key(d))
+                    .map(Item::Invariant);
+                let mut shows: Vec<Item> = decls.collect();
+                let mut assumes = shows.clone();
+                if kept.pre.contains_key(&id) {
+                    assumes.push(Item::Entry(id));
+                }
+                if kept.post.contains_key(&id) {
+                    shows.push(Item::Post(id));
+                }
+                for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
+                    if let St::Let(
+                        _,
+                        Rhs::Call {
+                            kind: Callee::Fn(g),
+                            ..
+                        },
+                    )
+                    | St::Do {
+                        rhs:
+                            Rhs::Call {
+                                kind: Callee::Fn(g),
+                                ..
+                            },
+                        ..
+                    } = st
+                    {
+                        if kept.pre.contains_key(g) && !shows.contains(&Item::Entry(*g)) {
+                            shows.push(Item::Entry(*g));
+                        }
+                        let within = kept
+                            .group
+                            .get(g)
+                            .is_some_and(|k| kept.group.get(&id) == Some(k));
+                        if kept.post.contains_key(g)
+                            && !within
+                            && !assumes.contains(&Item::Post(*g))
+                        {
+                            assumes.push(Item::Post(*g));
+                        }
+                    }
+                }
+                (assumes, shows)
+            };
+            // Whether each body's last proof stands: it does until a
+            // contract it assumed drops.
+            let mut stands: HashMap<FnId, bool> = HashMap::new();
+            loop {
+                let mut changed = false;
+                for &id in &ids {
+                    if stands.get(&id) == Some(&true) {
+                        continue;
+                    }
+                    stands.insert(id, true);
+                    let (_, shows) = parts(id, &kept);
+                    if shows.is_empty() {
+                        continue;
+                    }
+                    let Some(Some(s)) = self.bodies.get(&id) else {
+                        continue;
+                    };
+                    let fails = |only: &Contracts| {
+                        !crate::vcgen::obliged(&s.body, types, only).unwrap_or(false)
+                    };
+                    if !fails(&kept) {
+                        continue;
+                    }
+                    let mut alone: Vec<Item> = match shows.len() {
+                        1 => Vec::new(),
+                        _ => (shows.iter())
+                            .filter(|item| fails(&item.only(&kept)))
+                            .cloned()
+                            .collect(),
+                    };
+                    if alone.is_empty() {
+                        alone = shows;
+                    }
+                    // A drop takes effect at once: every later proof
+                    // assumes less, and each proof that assumed it is read
+                    // again.
+                    for item in &alone {
+                        item.drop(&mut kept, id);
+                    }
+                    for &other in &ids {
+                        let (assumes, _) = parts(other, &kept_with(&kept, &alone));
+                        if assumes.iter().any(|a| alone.contains(a)) {
+                            stands.insert(other, false);
+                        }
+                    }
+                    changed = true;
+                }
+                if !changed {
+                    break;
+                }
+            }
+            kept
+        })
+    }
+
+    /// What `vyrn why` and the editor state of the [`World::contracts`] of
+    /// function `id`: each inferred entry and result fact, with the bodies
+    /// that show it, or the body that does not. Empty where whole-body
+    /// proofs read no contract.
+    pub fn contract_notes(&self, id: FnId) -> Vec<String> {
+        use crate::facts::{Lin, Term};
+        let kept = self.contracts();
+        let Some(Some(s)) = self.bodies.get(&id) else {
+            return Vec::new();
+        };
+        if *kept == Contracts::default() {
+            return Vec::new();
+        }
+        let first = self.summaries().contracts();
+        let body = &s.body;
+        let atom = |t: Term| -> String {
+            let Some(n) = t.name() else {
+                return "a bound".into();
+            };
+            let (name, ty) = match n.index().checked_sub(1) {
+                None => ("result".to_string(), None),
+                Some(k) => match body.params.get(k) {
+                    Some(p) => (
+                        body.spoken(*p).into_owned(),
+                        Some(&body.names[p.index()].ty),
+                    ),
+                    None => return "a bound".into(),
+                },
+            };
+            match t {
+                Term::Len(_) => format!("{name}.{}", length_word(ty)),
+                _ => name,
+            }
+        };
+        let text = |fs: &[Lin]| {
+            (strongest(fs).into_iter())
+                .map(|l| crate::elide::compare_text(l, atom))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        let name = |f: FnId| format!("`{}`", self.spoken(f));
+        let mut out = Vec::new();
+        if let Some(pre) = first.pre.get(&id) {
+            let mut callers: Vec<FnId> = (self.bodies.iter())
+                .filter_map(|(f, b)| Some((*f, b.as_ref()?)))
+                .filter(|(f, b)| !self.unreached.contains(f) && callees(&b.body).contains(&id))
+                .map(|(f, _)| f)
+                .collect();
+            callers.sort_by_key(|f| f.index());
+            let callers: Vec<String> = callers.into_iter().map(name).collect();
+            out.push(
+                match (kept.pre.contains_key(&id), kept.broken_pre.get(&id)) {
+                    (true, _) => format!(
+                        "requires {} (inferred); every caller shows it: {}",
+                        text(pre),
+                        callers.join(", ")
+                    ),
+                    (false, Some(c)) => format!(
+                        "requires {} (inferred), unproved: caller {} does not show it",
+                        text(pre),
+                        name(*c)
+                    ),
+                    (false, None) => format!("requires {} (inferred), unproved", text(pre)),
+                },
+            );
+        }
+        if let Some((post, when)) = first.post.get(&id) {
+            let shown = kept.post.contains_key(&id);
+            let say = |what: String| match shown {
+                true => format!("{what} (inferred); each return shows it"),
+                false => format!("{what} (inferred), unproved: a return does not show it"),
+            };
+            if !post.is_empty() {
+                out.push(say(format!("ensures {}", text(post))));
+            }
+            if !when.is_empty() {
+                out.push(say(format!(
+                    "ensures {} where the result is at least 0",
+                    text(when)
+                )));
+            }
+        }
+        out
+    }
+
+    /// What `vyrn why` and the editor state of the record invariants of
+    /// declaration `decl`: each inferred invariant, with the body that
+    /// does not show it where one does not.
+    pub fn invariant_notes(&self, decl: &str) -> Vec<String> {
+        use crate::model::Part;
+        let kept = self.contracts();
+        if *kept == Contracts::default() {
+            return Vec::new();
+        }
+        let first = self.summaries().contracts();
+        let types = self.ownership.proto.types();
+        let Some(invs) = first.of.get(decl) else {
+            return Vec::new();
+        };
+        let text = |inv: &crate::model::Invariant| {
+            // Each part a term of its own name, spelled by its field.
+            let parts: Vec<&Part> = inv
+                .iter()
+                .map(|(p, _)| p)
+                .filter(|p| **p != Part::One)
+                .collect();
+            let l = crate::facts::Lin {
+                terms: (inv.iter())
+                    .filter(|(p, _)| *p != Part::One)
+                    .enumerate()
+                    .map(|(i, (_, k))| {
+                        (
+                            crate::facts::Term::Val(vyrn_frontend::core::Name(i as u32)),
+                            *k,
+                        )
+                    })
+                    .collect(),
+                c: (inv.iter())
+                    .filter(|(p, _)| *p == Part::One)
+                    .map(|(_, k)| *k)
+                    .sum(),
+            };
+            crate::elide::compare_text(&l, |t| match t.name().and_then(|n| parts.get(n.index())) {
+                Some(Part::Val(f)) => f.clone(),
+                Some(Part::Len(f)) => {
+                    format!("{f}.{}", length_word(field_type(decl, f, types).as_ref()))
+                }
+                _ => "a bound".into(),
+            })
+        };
+        let all = invs.iter().map(text).collect::<Vec<_>>().join(" and ");
+        let name = |f: &FnId| format!("`{}`", self.spoken(*f));
+        vec![match (kept.of.contains_key(decl), kept.broken.get(decl)) {
+            (true, _) => format!("invariant {all} (inferred); every body that writes one shows it"),
+            (false, Some(f)) => format!(
+                "invariant {all} (inferred), unproved: {} does not show it",
+                name(f)
+            ),
+            (false, None) => format!("invariant {all} (inferred), unproved"),
+        }]
+    }
+
+    /// The name function `id` was written under, without its module's.
+    fn spoken(&self, id: FnId) -> String {
+        match self.bodies.get(&id) {
+            Some(Some(s)) => s
+                .body
+                .name
+                .rsplit('$')
+                .next()
+                .unwrap_or(&s.body.name)
+                .to_string(),
+            _ => "a body".into(),
+        }
+    }
+
+    /// The recursion group of each of `ids`: two bodies share one where
+    /// each reaches the other by calls, and a body that calls itself
+    /// shares its own with itself.
+    fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
+        let calls: HashMap<FnId, Vec<FnId>> = (ids.iter())
+            .filter_map(|f| Some((*f, callees(&self.bodies.get(f)?.as_ref()?.body))))
+            .collect();
+        let reach = |f: FnId| -> HashSet<FnId> {
+            let mut seen = HashSet::new();
+            let mut todo = vec![f];
+            while let Some(g) = todo.pop() {
+                for h in calls.get(&g).into_iter().flatten() {
+                    if seen.insert(*h) {
+                        todo.push(*h);
+                    }
+                }
+            }
+            seen
+        };
+        let reaches: HashMap<FnId, HashSet<FnId>> = ids.iter().map(|f| (*f, reach(*f))).collect();
+        (ids.iter())
+            .map(|f| {
+                let mine = (reaches[f].iter())
+                    .filter(|g| reaches.get(g).is_some_and(|r| r.contains(f)))
+                    .map(|g| g.index())
+                    .chain([f.index()])
+                    .min()
+                    .unwrap_or(f.index());
+                (*f, mine)
+            })
+            .collect()
     }
 
     /// The run-time checks of `s` its proof covers: its `proof` block's
@@ -622,8 +961,9 @@ impl World {
     /// fact the solve proves of the rest. A module-state
     /// initializer, a `where` predicate, a projection and a generic
     /// function's instances count under a row with no body here. No body may
-    /// when the judgment memo served a body, whose rows are unknown, or when
-    /// two frames share a row, whose caller cannot be told.
+    /// when two frames share a row, whose caller cannot be told, nor, where
+    /// the judgment memo served bodies, whose rows are unknown, one outside
+    /// the root file, whose bodies alone are built.
     pub fn summaries(&self) -> &crate::elide::Summaries {
         self.summaries.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("elide: summaries");
@@ -641,9 +981,18 @@ impl World {
             let shared = (self.bodies.iter())
                 .any(|(f, s)| s.is_none() && self.fns.rows[f.index()].generic.is_none());
             let known = self.facts.is_some() && !shared;
+            // An analysis that armed the judgment memo builds the root file's
+            // bodies alone, and only they may call a private function of it.
+            let rooted = |f: &FnId| {
+                self.facts.is_none()
+                    && !shared
+                    && matches!(self.bodies.get(f), Some(Some(s)) if s.body.file.is_none())
+            };
             let closed: HashSet<FnId> = (self.private.iter())
                 .filter(|f| {
-                    known && walked(f) && self.callers(**f).iter().filter(|c| runs(c)).all(walked)
+                    (known || rooted(f))
+                        && walked(f)
+                        && self.callers(**f).iter().filter(|c| runs(c)).all(walked)
                 })
                 .copied()
                 .collect();
@@ -940,4 +1289,159 @@ mod tests {
         assert_eq!(rel.rows_of(&id(3)), [id(0)]);
         assert!(rel.rows_of(&id(9)).is_empty());
     }
+}
+
+/// Each record declaration `ty` reaches: its own, and each its fields,
+/// payloads and arguments reach.
+fn mentions(
+    ty: &Type,
+    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    out: &mut BTreeSet<String>,
+) {
+    vyrn_frontend::types::walk_type(ty, &mut |t| {
+        let d = match t {
+            Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _) => d,
+            _ => return,
+        };
+        if out.insert(d.to_string()) {
+            if let Some(decl) = types.get(d.as_str()) {
+                mentions(&decl.base, types, out);
+            }
+        }
+    });
+}
+
+/// The bodies of `body`'s frame and of each lambda it holds.
+fn frames(body: &Body) -> Vec<&Body> {
+    let mut frames = vec![body];
+    let mut at = 0;
+    while let Some(b) = frames.get(at) {
+        let b: &Body = b;
+        frames.extend(&b.lambdas);
+        at += 1;
+    }
+    frames
+}
+
+/// The functions `body`'s rows call by name, its lambdas' included.
+fn callees(body: &Body) -> Vec<FnId> {
+    let mut out: Vec<FnId> = (frames(body).into_iter())
+        .flat_map(|b| rows(&b.stmts))
+        .filter_map(|(st, _)| match st {
+            St::Let(
+                _,
+                Rhs::Call {
+                    kind: Callee::Fn(g),
+                    ..
+                },
+            )
+            | St::Do {
+                rhs:
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        ..
+                    },
+                ..
+            } => Some(*g),
+            _ => None,
+        })
+        .collect();
+    out.sort_by_key(|f| f.index());
+    out.dedup();
+    out
+}
+
+/// Of the facts `fs`, each no other of the same terms implies: `x >= 1`
+/// leaves `x >= 0` out.
+fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
+    (fs.iter())
+        .filter(|l| !fs.iter().any(|m| m.terms == l.terms && m.c < l.c))
+        .collect()
+}
+
+/// The type of the field a flat name `path` (`a.b`) names in record
+/// declaration `decl`.
+fn field_type(decl: &str, path: &str, types: &crate::model::Types) -> Option<Type> {
+    let mut ty = Type::Named(decl.into());
+    for f in path.split('.') {
+        let Type::Named(d) = &ty else { return None };
+        let Type::Record(fs) = &types.get(d.as_str())?.base else {
+            return None;
+        };
+        ty = fs.iter().find(|x| x.name == f)?.ty.clone();
+    }
+    Some(ty)
+}
+
+/// The member a value of type `ty` states its length by: `byteLength` for
+/// bytes, `length` for any other.
+fn length_word(ty: Option<&Type>) -> &'static str {
+    match ty {
+        Some(ty)
+            if vyrn_frontend::prelude::built_in(vyrn_frontend::prelude::Role::Bytes.name(), ty) =>
+        {
+            vyrn_frontend::prelude::BYTE_LENGTH
+        }
+        _ => vyrn_frontend::prelude::LENGTH,
+    }
+}
+
+/// A contract of [`World::contracts`].
+#[derive(Clone, PartialEq, Eq)]
+enum Item {
+    Invariant(String),
+    Entry(FnId),
+    Post(FnId),
+}
+
+impl Item {
+    /// `kept` with this contract alone.
+    fn only(&self, kept: &Contracts) -> Contracts {
+        let mut only = kept.clone();
+        only.of
+            .retain(|d, _| matches!(self, Item::Invariant(e) if e == d));
+        only.pre
+            .retain(|f, _| matches!(self, Item::Entry(g) if g == f));
+        only.post
+            .retain(|f, _| matches!(self, Item::Post(g) if g == f));
+        only
+    }
+
+    /// Drops this contract from `kept`, which body `by` failed to show.
+    fn drop(&self, kept: &mut Contracts, by: FnId) {
+        match self {
+            Item::Invariant(d) => {
+                kept.of.remove(d);
+                kept.broken.entry(d.clone()).or_insert(by);
+            }
+            Item::Entry(f) => {
+                kept.pre.remove(f);
+                kept.broken_pre.entry(*f).or_insert(by);
+            }
+            Item::Post(f) => {
+                kept.post.remove(f);
+                kept.broken_post.insert(*f);
+            }
+        }
+    }
+}
+
+/// `kept` with the dropped contracts `gone` back: what a body assumed
+/// before they dropped.
+fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
+    let mut out = kept.clone();
+    for item in gone {
+        match item {
+            Item::Invariant(d) => {
+                out.of.insert(d.clone(), Vec::new());
+            }
+            Item::Entry(f) => {
+                out.pre.insert(*f, Vec::new());
+            }
+            Item::Post(f) => {
+                out.post.insert(*f, Default::default());
+            }
+        }
+    }
+    out
 }
