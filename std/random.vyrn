@@ -12,7 +12,7 @@ import { assert, assertEq } from "std/assert"
 export type Rng = { state: UInt64 }
 
 /// One draw: the value and the advanced generator.
-export type Draw = { value: Int64, rng: Rng }
+export type Draw = { export value: Int64, export rng: Rng }
 
 /// The host CSPRNG; honours `VYRN_FIXED_SEED` under the parity harness.
 intrinsic fn hostRandomSeed() -> Int64 effects random

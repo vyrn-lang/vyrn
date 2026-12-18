@@ -375,6 +375,7 @@ pub fn synthesize(
             predicate,
             members: Vec::new(),
             annotations: Vec::new(),
+            private_fields: Vec::new(),
             measure: None,
             line: 1, // line 0 means "parser-injected" and is deduplicated away
         });
@@ -656,6 +657,7 @@ fn convert(
                     predicate: pred,
                     members: Vec::new(),
                     annotations: Vec::new(),
+                    private_fields: Vec::new(),
                     measure: None,
                     line: 1,
                 });
@@ -693,6 +695,7 @@ fn convert(
                         predicate: pred,
                         members: Vec::new(),
                         annotations: Vec::new(),
+                        private_fields: Vec::new(),
                         measure: None,
                         line: 1,
                     });
@@ -764,6 +767,7 @@ fn convert(
                         predicate: fpred,
                         members: Vec::new(),
                         annotations: Vec::new(),
+                        private_fields: Vec::new(),
                         measure: None,
                         line: 1,
                     });
@@ -905,6 +909,7 @@ fn convert_payload_type(
             predicate: ppred,
             members: Vec::new(),
             annotations: Vec::new(),
+            private_fields: Vec::new(),
             measure: None,
             line: 1,
         });

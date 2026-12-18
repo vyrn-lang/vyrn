@@ -3,4 +3,4 @@
 /// app's `./vyxcomp/models` import resolve to the same module; it is not scanned
 /// (only `.vyx` files are) and not a top-level example (so the parity harness
 /// never runs it directly).
-export type Item = { id: Int64, name: String, qty: Int64, tag: String }
+export type Item = { export id: Int64, export name: String, export qty: Int64, export tag: String }

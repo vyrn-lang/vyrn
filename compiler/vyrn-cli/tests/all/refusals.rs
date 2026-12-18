@@ -1249,6 +1249,12 @@ fn census() -> Vec<Row> {
             "`count`'s clause holds where a type meets `Sortable`, and `Sortable` is no protocol, so no type meets it",
             Kernel::Elsewhere,
         ),
+        row(
+            "r380_a_private_field_read_from_another_module.vyrn",
+            "a field not marked `export` is read only by the module that declares its type",
+            "`Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot read it: mark the field `export`, or call a function `Tally`'s module exports",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -3731,7 +3737,7 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
 /// that reaches its member only through `+` runs.
 #[test]
 fn a_std_add_impl_reached_by_plus_runs() {
-    let lib = "export type Money = { cents: Int64 }\n\nimpl Add for Money {\n    fn add(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
+    let lib = "export type Money = { export cents: Int64 }\n\nimpl Add for Money {\n    fn add(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
     let root = "import { Money } from \"std/money\"\n\nfn main() -> Int64 {\n    return (Money { cents: 1 } + Money { cents: 2 }).cents\n}\n";
     assert_eq!(
         std_module_run("std-add-reach", "money", lib, root),
@@ -3742,7 +3748,7 @@ fn a_std_add_impl_reached_by_plus_runs() {
 /// A std `FromString` impl a root reaches only through a literal runs.
 #[test]
 fn a_std_fromstring_impl_reached_by_a_literal_runs() {
-    let lib = "export type Tag = { text: String }\n\nimpl FromString for Tag {\n    fn fromString(s: String) -> Tag {\n        return Tag { text: s + \"!\" }\n    }\n}\n";
+    let lib = "export type Tag = { export text: String }\n\nimpl FromString for Tag {\n    fn fromString(s: String) -> Tag {\n        return Tag { text: s + \"!\" }\n    }\n}\n";
     let root = "import { Tag } from \"std/tag\"\n\nfn main() -> Int64 {\n    let t: Tag = \"hi\"\n    return t.text.byteLength\n}\n";
     assert_eq!(
         std_module_run("std-fromstring-reach", "tag", lib, root),

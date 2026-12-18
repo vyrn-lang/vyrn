@@ -825,7 +825,7 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
 
     #[test]
     fn namespace_record_construction() {
-        let api = "export type Req = { id: Int64 } \
+        let api = "export type Req = { export id: Int64 } \
                    export fn take(r: Req) -> Int64 { return r.id }";
         let root = "import * as api from \"./api\" \
                     fn main() -> Int64 { return api.take(api.Req { id: 41 }) + 1 }";
@@ -856,7 +856,7 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     fn local_binding_shadows_a_namespace() {
         // A local `api` shadows the namespace; `api.field` is then field access on
         // the local record, not a qualified reference.
-        let api = "export type T = { field: Int64 } export fn mk() -> T { return T { field: 9 } }";
+        let api = "export type T = { export field: Int64 } export fn mk() -> T { return T { field: 9 } }";
         let root = "import * as api from \"./api\" \
                     fn main() -> Int64 { \
                         let rec = api.mk() \
@@ -1329,7 +1329,7 @@ mod gen_tests {
         // sees all three.
         let wire = "export type Id = Int64 where value >= 1 \
                     export type Book = { id: Id } \
-                    export type Req = { book: Book }";
+                    export type Req = { export book: Book }";
         let contract = "import { Req } from \"./wire\" \
                         export fn make(r: Req) -> Req { return r }";
         let gen = "export gen fn cnt(path: String) -> Code { \
@@ -1361,7 +1361,7 @@ mod gen_tests {
         // is never a generator ARGUMENT (the arg is `./contract`), yet editing it
         // must miss the cache. It joins the recorded inputs through the reflection
         // read, so the content hash changes on edit; an unrelated file does not.
-        let wire = "export type T = { a: Int64 } export fn seed(t: T) -> T { return t }";
+        let wire = "export type T = { export a: Int64 } export fn seed(t: T) -> T { return t }";
         let contract = "import { T } from \"./wire\" export fn f(x: T) -> T { return x }";
         // The generator's output embeds the closure's field spelling, so a real
         // edit to `wire.vyrn` produces FRESH output, not just a re-run.
@@ -1402,7 +1402,7 @@ mod gen_tests {
         // Editing the foreign closure type's file misses: re-run and fresh output.
         r.files.insert(
             "wire.vyrn".to_string(),
-            "export type T = { a: Int64, b: Int64 } export fn seed(t: T) -> T { return t }"
+            "export type T = { export a: Int64, export b: Int64 } export fn seed(t: T) -> T { return t }"
                 .to_string(),
         );
         run_with(root, &r).unwrap();
@@ -1525,8 +1525,8 @@ fn main() -> Int64 { return shape().byteLength }"#;
     fn closure_name_collision_is_a_load_diagnostic_naming_both_modules() {
         // A closure holding two distinct `T` decls fails reflection with a load
         // diagnostic naming both modules; a wire format with two `T`s has no JSON spelling.
-        let wire_a = "export type T = { a: Int64 } export type A = { t: T }";
-        let wire_b = "export type T = { b: Int64 } export type B = { t: T }";
+        let wire_a = "export type T = { export a: Int64 } export type A = { t: T }";
+        let wire_b = "export type T = { export b: Int64 } export type B = { t: T }";
         let contract = "import { A } from \"./wireA\" \
                         import { B } from \"./wireB\" \
                         export fn f(a: A, b: B) -> Int64 { return 0 }";

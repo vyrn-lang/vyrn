@@ -1005,6 +1005,10 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    /// The fields of its outermost record that are not marked `export`: only
+    /// its own module reads, writes or builds them. A declaration the
+    /// compiler writes (a schema's, a codec's) has none.
+    pub private_fields: Vec<String>,
     /// The part of a value that `x.length` reads in a clause: the one its
     /// `impl Length` member's result clause states the length equals, so
     /// `where value == self.data.length` gives `data.length`. `None` without

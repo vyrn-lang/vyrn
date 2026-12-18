@@ -5,7 +5,7 @@ import { readFile } from "std/fs"
 
 type Block = { id: String, src: String, names: Array<String>, playable: Bool }
 
-export type Imports = { uses: Array<String>, names: Array<String>, standalone: Bool }
+export type Imports = { export uses: Array<String>, names: Array<String>, standalone: Bool }
 
 fn mainTail() -> String {
     return "\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(demo())\n    return 0\n}\n"

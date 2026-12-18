@@ -143,7 +143,7 @@ type Program = {
 }
 
 /// One match: a half-open byte range of the haystack.
-export type Match = { at: Int64, end: Int64 }
+export type Match = { export at: Int64, export end: Int64 }
 
 fn noBytes() -> ByteSet {
     return ByteSet { w0: 0, w1: 0, w2: 0, w3: 0 }

@@ -22,7 +22,7 @@ import { panic, assert } from "std/assert"
 
 /// A handle into a `Slots<T>`. `T` only brands it, so the compiler refuses a
 /// `Handle<Order>` where a `Handle<Person>` belongs.
-export type Handle<T> = { slot: Int64, gen: Int64, owner: Int64 }
+export type Handle<T> = { export slot: Int64, export gen: Int64, export owner: Int64 }
 
 /// A generational slab.
 ///
@@ -32,12 +32,12 @@ export type Handle<T> = { slot: Int64, gen: Int64, owner: Int64 }
 /// at their positions, so `remove` is O(1) and moves a payload out, and
 /// iteration reads `vals` in order.
 export type Slots<T> = {
-    vals: Array<T>,
+    export vals: Array<T>,
     gens: Array<Int64>,
     dense: Array<Int64>,
-    denseAt: Array<Int64>,
+    export denseAt: Array<Int64>,
     free: Int64,
-    owner: Int64,
+    export owner: Int64,
 }
 
 /// The last identity issued. Module state, so no two containers share one.

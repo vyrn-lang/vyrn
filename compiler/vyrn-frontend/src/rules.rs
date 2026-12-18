@@ -321,6 +321,10 @@ rules! {
     ClauseBoundUnknown { name, b }
         "`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no \
         protocol, so no type meets it";
+    FieldPrivate { field, ty, verb }
+        "`{ty}`'s field `{field}` is private to the module that declares \
+        `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
+        call a function `{ty}`'s module exports";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
         dispatches on the type constructor, so `{key}` may have only one \

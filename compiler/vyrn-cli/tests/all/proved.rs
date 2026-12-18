@@ -91,7 +91,7 @@ fn a_projects_proved_impls_meet_a_bound_without_loading_their_module() {
     );
     write(
         "src/point.vyrn",
-        "export type Point = { x: Int64 }\nimpl Eq for Point {}\nimpl Hashable for Point {}\n",
+        "export type Point = { export x: Int64 }\nimpl Eq for Point {}\nimpl Hashable for Point {}\n",
     );
     write(
         "src/keys/lawful.vyrn",

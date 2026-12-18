@@ -23,16 +23,16 @@ export type Url = String where value =~ "https?://.+"
 export type Tag = String where value.byteLength >= 1 && value.byteLength <= 20
 
 /// A stored book. Every field is validated on every decode boundary.
-export type Book = { id: BookId, title: Title, url: Url, tags: Array<Tag>, rating: Stars }
+export type Book = { export id: BookId, export title: Title, export url: Url, export tags: Array<Tag>, export rating: Stars }
 
 // ---- request / response shapes --------------------------------------------
 
-export type IdReq = { id: BookId }
-export type AddBookReq = { title: Title, url: Url, tags: Array<Tag> }
-export type RateReq = { id: BookId, rating: Rating }
+export type IdReq = { export id: BookId }
+export type AddBookReq = { export title: Title, export url: Url, export tags: Array<Tag> }
+export type RateReq = { export id: BookId, export rating: Rating }
 
 /// A list wrapper, so the wire stays an object.
-export type BookList = { books: Array<Book> }
+export type BookList = { export books: Array<Book> }
 
 /// Application outcome: an Err is a 200 carrying {"Err":..}, distinct from a 422
 /// request-validation failure.

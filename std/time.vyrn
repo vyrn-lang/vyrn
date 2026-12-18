@@ -10,7 +10,7 @@
 export type Instant = Int64 where value >= 0
 
 /// A UTC calendar date, the pure breakdown of an `Instant`'s day component.
-export type Civil = { year: Int64, month: Int64, day: Int64 }
+export type Civil = { export year: Int64, export month: Int64, export day: Int64 }
 
 /// The host clock, implemented by the runtime shim; honours `VYRN_FIXED_TIME`.
 intrinsic fn hostNowMillis() -> Int64 effects clock

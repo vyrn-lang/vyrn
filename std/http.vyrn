@@ -305,7 +305,7 @@ export type Live = {
     retry: Int64,
     // Whether `Last-Event-ID` seeds the producer (`resumable`).
     resume: Bool,
-    derived: String,
+    export derived: String,
 }
 
 /// Mounts `feed` as an event stream at `pattern`. The pattern is an argument: a
@@ -403,7 +403,7 @@ export type Socket = {
     // The largest payload per frame; longer ones fragment (`maxFrame`). `0`
     // never fragments.
     fragment: Int64,
-    derived: String,
+    export derived: String,
 }
 
 /// Mounts `feed` as a WebSocket at `pattern`. The element is the message payload,

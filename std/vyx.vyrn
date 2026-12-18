@@ -317,7 +317,7 @@ export to "./vyx-hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxS
 }
 
 /// Text of a `.vyx` file and the 1-based line and column it starts at there.
-export type VyxSpan = { text: String, line: Int64, col: Int64 }
+export type VyxSpan = { export text: String, export line: Int64, export col: Int64 }
 
 /// The control flow of a template, which the grouping pass makes of the written tree
 /// and the emitter walks: the tree holds a `v-if` chain as siblings, and a directive as
@@ -744,14 +744,14 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource) -> VyxGroup {
 }
 
 /// One `props` or `params` entry, `name: Type`.
-export to "./vyx.editor" type VyxProp = { name: VyxSpan, ty: VyxSpan }
+export to "./vyx.editor" type VyxProp = { export name: VyxSpan, export ty: VyxSpan }
 
 /// The parsed `<script>` section: its `props` (or a page's `params`) entries and the
 /// file line of that block's word, 0 for none; its imports and functions, as the
 /// compiler reads them; and every other non-blank line, a helper line, from its first
 /// byte. `errs` holds a block fault.
 export to "./vyx.editor" type VyxScript = {
-    props: Array<VyxProp>,
+    export props: Array<VyxProp>,
     blockLine: Int64,
     imports: Array<VyxImport>,
     fns: Array<VyxFn>,
@@ -1130,7 +1130,7 @@ fn vyxIfUsesChildren(bodies: Array<VyxBody>, els: VyxBody, has: Bool) -> Bool {
 /// The parsed `<template>` of a `.vyx` source: its top-level nodes in the tree
 /// `std/vyx.syntax` writes, and in `err` the sentence of the row that stopped the
 /// parse, or `""`.
-export type VyxTemplate = { nodes: Array<vx.VyxNode>, err: String }
+export type VyxTemplate = { export nodes: Array<vx.VyxNode>, export err: String }
 
 /// Parses the `<template>` section of the `.vyx` text `source` into its tree, for a
 /// generator or a checker such as `std/vyx-hints`. It reads no props or imports,
@@ -2689,7 +2689,7 @@ gen fn vyxComponentsIn(dir: String, themed: Bool, theme: String) -> Code {
 /// arrays), its loader, the loader's return-type spelling,
 /// and whether it opts out of the layout with `layout="none"`. `err` is the
 /// message of a params or loader fault at the generator call, `""` for none.
-type VyxPageShape = { paramNames: Array<String>, paramTypes: Array<String>, hasLoad: Bool, loadHasParams: Bool, loadLazy: Bool, loadRet: String, layoutNone: Bool, err: String }
+type VyxPageShape = { export paramNames: Array<String>, export paramTypes: Array<String>, export hasLoad: Bool, export loadHasParams: Bool, export loadLazy: Bool, export loadRet: String, export layoutNone: Bool, export err: String }
 
 // `head` and `data` are members of the `std/ui:Page` contract. A `.vyx` page
 // is compiled into a module, so the accessors are read from source text, but

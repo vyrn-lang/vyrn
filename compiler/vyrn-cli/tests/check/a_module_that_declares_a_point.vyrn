@@ -1,5 +1,5 @@
 // The module that declares `Point`: its impl block's functions attach to it.
-export type Point = { x: Int64, y: Int64 }
+export type Point = { export x: Int64, export y: Int64 }
 
 impl Point {
     fn norm(self) -> Int64 {

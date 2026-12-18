@@ -1,0 +1,2 @@
+a_private_field_is_neither_built_nor_written_outside_its_module.vyrn:6:12: `Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot build it: mark the field `export`, or call a function `Tally`'s module exports
+a_private_field_is_neither_built_nor_written_outside_its_module.vyrn:11:0: `Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot write it: mark the field `export`, or call a function `Tally`'s module exports

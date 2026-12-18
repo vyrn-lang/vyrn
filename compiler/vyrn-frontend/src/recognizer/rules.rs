@@ -2646,6 +2646,7 @@ impl Recognizer<'_> {
                     || { me.back(p0); false }
                 })
             ); true })
+                && ({ let _ = me.eat(&Tok::Export); true })
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                 && ((

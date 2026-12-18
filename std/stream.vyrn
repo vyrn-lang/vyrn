@@ -13,7 +13,7 @@ import { Slots, Handle, newSlots, insert, remove } from "std/slots"
 
 /// A producer's cursor: a slot of this module's slab and the generation that was
 /// live when the stream took it.
-export type Cursor = { slot: Int64, gen: Int64 }
+export type Cursor = { export slot: Int64, export gen: Int64 }
 
 /// The `Int64` a step reads and writes, and the address of the boxed stream a
 /// wrapper put behind it (`0` when there is none). Both are scalars, so the slab

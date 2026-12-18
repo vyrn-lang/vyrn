@@ -47,7 +47,7 @@ export fn sleep(ms: Int64) {
 }
 
 /// The results of the two tasks of a `both`, in argument order.
-export type Both<A, B> = { first: A, second: B }
+export type Both<A, B> = { export first: A, export second: B }
 
 /// The task of a `race` that returned first, and its result.
 export type Race<A, B> = enum { First(A), Second(B) }

@@ -788,6 +788,7 @@ mod tests {
                 type_params: vec![],
                 is_enum: true,
                 predicate: None,
+                private_fields: Vec::new(),
                 members: Vec::new(),
                 annotations: Vec::new(),
                 measure: None,

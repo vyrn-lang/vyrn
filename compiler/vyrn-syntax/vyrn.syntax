@@ -362,7 +362,7 @@ TypeName = Ident
 // Only the outermost record of a `type` declaration may refine a field.
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)
 RecordBody = '{' (Alone / list Field sep ',' until '}') '}'
-Field = (?named Annotation* / &'@' ^AnnotationAnonymous)? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
+Field = (?named Annotation* / &'@' ^AnnotationAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
                   / Type (w:'where' Expr (?named / ^WhereAnonymous@w))? )
 
 // ------------------------------------------------------------- statements

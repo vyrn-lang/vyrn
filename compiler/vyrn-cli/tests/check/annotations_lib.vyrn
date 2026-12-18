@@ -1,5 +1,5 @@
 /// A flag's short name.
-export type Opt = { short: String, hidden: Bool, rank: Int64 }
+export type Opt = { export short: String, export hidden: Bool, export rank: Int64 }
 
 export type Skip = {}
 

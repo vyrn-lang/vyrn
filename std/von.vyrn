@@ -17,7 +17,7 @@ import { panic, assertEq } from "std/assert"
 
 /// One `name: value` field of a record literal. `line` is the field name's
 /// 1-based source line, which duplicate-field errors and origin maps use.
-export type VonField = { name: String, value: Von, line: Int64 }
+export type VonField = { export name: String, export value: Von, export line: Int64 }
 
 /// One `"key": value` entry of a map literal.
 export type VonEntry = { key: String, value: Von, line: Int64 }
@@ -35,9 +35,9 @@ export type Von = enum {
     VBool(Bool) }
 
 /// One `import type { A, B } from "spec"` line of a document header.
-export type VonImport = { names: Array<String>, module: String }
+export type VonImport = { export names: Array<String>, module: String }
 
-export type VonDoc = { imports: Array<VonImport>, value: Von }
+export type VonDoc = { export imports: Array<VonImport>, export value: Von }
 
 /// A hand-written copy: `Von` reaches itself, so the structural copy has no
 /// bottom and is refused. As `std/json`'s `impl Copy for Json`.
