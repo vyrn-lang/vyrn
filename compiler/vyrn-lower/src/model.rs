@@ -5708,3 +5708,25 @@ impl Logic {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two oracles' values stay two: a slice keeps each write of the test slot
+    /// that a needed name reads, so `x == y` of two values the model takes as
+    /// any is no goal the cut rows show. Cutting those writes left every read
+    /// of the slot one value, fixed for the run, and closed the goal.
+    #[test]
+    fn a_slice_keeps_each_oracle_write_a_needed_name_reads() {
+        let test = 9;
+        let read = |x| [Stmt::Set(test, any(None)), Stmt::Set(x, Ex::Var(test))];
+        let mut ss: Vec<Stmt> = read(1).into_iter().chain(read(2)).collect();
+        let equal = Poly::var(1, 1).plus(&Poly::var(2, 1), -1);
+        ss.push(Stmt::Check(
+            vec![equal.clone(), equal.scale(-1)],
+            Raises::Where,
+        ));
+        assert_eq!(sliced(ss.clone(), test), ss);
+    }
+}
