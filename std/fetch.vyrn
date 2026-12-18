@@ -13,7 +13,7 @@ import { parseInt64 } from "std/num"
 intrinsic fn hostFetch(request: String) -> String effects net
 
 /// An outbound request. `url` is absolute, `http://` or `https://`.
-export type FetchRequest = { method: String, url: String, headers: Map<String, String>, body: String }
+export type FetchRequest = { export method: String, export url: String, export headers: Map<String, String>, export body: String }
 
 /// Why a request has no response.
 ///

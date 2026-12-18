@@ -1,0 +1,26 @@
+// A caller in another module reads a shelf's clause through its public field,
+// and a locker's through the public predicate that stands for its private one.
+import { Shelf, Locker, holds, emptyShelf, emptyLocker } from "./containers/lockers"
+import { LawfulEq } from "std/lawful"
+
+type Point = { x: Int64 }
+
+impl Eq for Point {}
+impl Hashable for Point {}
+impl LawfulEq for Point {}
+
+fn onShelf<V>(s: Shelf<V>, k: Int64 where s.items.has(value)) -> Int64 {
+    return k
+}
+
+fn inLocker<V>(l: Locker<V>, k: Int64 where holds(l, value)) -> Int64 {
+    return k
+}
+
+fn main() -> Int64 {
+    let mut s: Shelf<Point> = emptyShelf()
+    s.put(3, Point { x: 1 })
+    let mut l: Locker<Point> = emptyLocker()
+    l.put(4, Point { x: 2 })
+    return onShelf(s, 3) + inLocker(l, 4) - 7
+}

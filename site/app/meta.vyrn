@@ -1,6 +1,6 @@
 import { assert, assertEq } from "std/assert"
 
-export type PageMeta = { path: String, title: String, blurb: String }
+export type PageMeta = { export path: String, export title: String, export blurb: String }
 
 export fn pageMetas() -> Array<PageMeta> {
     return [

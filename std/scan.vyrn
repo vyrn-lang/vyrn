@@ -12,7 +12,7 @@ import { panic, assert, assertEq } from "std/assert"
 /// A cursor over `src`, with 1-based `line`/`col` and its lexical config.
 export type Scanner = {
     src: String,
-    pos: Int64,
+    export pos: Int64,
     line: Int64,
     col: Int64,
     // The line-comment marker ("//", "#", ...); "" disables line comments.

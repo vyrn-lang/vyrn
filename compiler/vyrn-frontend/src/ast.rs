@@ -610,6 +610,11 @@ pub struct Program {
     /// The modules the manifest's `proved` key names, by module key (`None`
     /// for the root). Every check of a body in one must be proved.
     pub proved: std::collections::BTreeSet<Option<Name>>,
+    /// The impls the project's `vyrn.lock` records its proved modules
+    /// proved ([`crate::proved::ROW`]), as the protocol and the linked type
+    /// key, for the types this program declares: a module the program does
+    /// not load still meets a clause's bound by them.
+    pub proved_impls: std::collections::BTreeSet<(String, String)>,
     /// The session of the host that analyses this program. The loader stamps
     /// the load's; a parsed program has none.
     pub session: crate::session::SessionRef,
@@ -1000,6 +1005,10 @@ pub struct TypeDecl {
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
+    /// The fields of its outermost record that are not marked `export`: only
+    /// its own module reads, writes or builds them. A declaration the
+    /// compiler writes (a schema's, a codec's) has none.
+    pub private_fields: Private,
     /// The part of a value that `x.length` reads in a clause: the one its
     /// `impl Length` member's result clause states the length equals, so
     /// `where value == self.data.length` gives `data.length`. `None` without
@@ -1010,6 +1019,56 @@ pub struct TypeDecl {
     /// value the prover cannot show holds it is refused.
     pub proved: bool,
     pub line: usize,
+}
+
+/// The positions of a record's fields not marked `export`: the first 64 as
+/// bits, so a declaration holds nothing on the heap for them, and any past
+/// those by name.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Private {
+    bits: u64,
+    rest: Vec<String>,
+}
+
+impl Private {
+    /// Marks the field at `at`, written `name`, private.
+    pub fn mark(&mut self, at: usize, name: &str) {
+        match at {
+            0..64 => self.bits |= 1 << at,
+            _ => self.rest.push(name.to_string()),
+        }
+    }
+
+    /// Whether the field at `at`, written `name`, is private.
+    pub fn holds(&self, at: usize, name: &str) -> bool {
+        match at {
+            0..64 => self.bits & (1 << at) != 0,
+            _ => self.rest.iter().any(|n| n == name),
+        }
+    }
+}
+
+impl TypeDecl {
+    /// Whether field `field` of the declaration's record is private to its
+    /// module.
+    pub fn private_field(&self, field: &str) -> bool {
+        let Type::Record(fs) = &self.base else {
+            return false;
+        };
+        (fs.iter().position(|f| f.name == field))
+            .is_some_and(|i| self.private_fields.holds(i, field))
+    }
+
+    /// The first field of the declaration's record that is private to its
+    /// module, if any.
+    pub fn first_private_field(&self) -> Option<&str> {
+        let Type::Record(fs) = &self.base else {
+            return None;
+        };
+        (fs.iter().enumerate())
+            .find(|(i, f)| self.private_fields.holds(*i, &f.name))
+            .map(|(_, f)| f.name.as_str())
+    }
 }
 
 /// `intrinsic type Name<T> { field: T, .. }`: a type the compiler supplies,
@@ -1502,6 +1561,10 @@ pub struct Function {
     /// and the `read` parameters, which a check at every return states and
     /// every direct caller assumes ([`crate::core::check::ensures`]).
     pub ret_clause: Option<Expr>,
+    /// The bounds `where K: LawfulHash => ..` puts on the clause: it holds,
+    /// and a caller assumes it, only where each parameter meets its bounds.
+    /// Empty for a clause that holds at every call.
+    pub clause_bounds: Bounds,
     pub body: Body,
     pub line: usize,
     /// 1-based column of the NAME, in Unicode scalar values; `0` for a
@@ -1660,6 +1723,7 @@ impl Function {
             params,
             ret,
             ret_clause: None,
+            clause_bounds: Bounds::default(),
             body: Body::Written(Block { id: Id::NEW, stmts }),
             line: 0,
             col: 0,
@@ -1915,6 +1979,10 @@ pub enum Intrinsic {
     /// characterized by lane count and width, and Vyrn has no const generics for
     /// a `Mask<N>`.
     Mask64x2,
+    /// `Prop`: the type of a claim, the logic's sort of propositions. A
+    /// function returning one is a logic function, whose body is a claim;
+    /// no run-time value has it, as no run-time value has a std/logic type.
+    Prop,
 }
 
 /// An argument of a [`Type::App`]: a type, an integer constant such as the
@@ -2266,6 +2334,7 @@ impl Intrinsic {
             Intrinsic::F64x2 => "F64x2",
             Intrinsic::Mask32x4 => "Mask32x4",
             Intrinsic::Mask64x2 => "Mask64x2",
+            Intrinsic::Prop => "Prop",
         }
     }
 
@@ -2295,7 +2364,8 @@ impl Intrinsic {
             | Intrinsic::SmallArray
             | Intrinsic::Map
             | Intrinsic::Stream
-            | Intrinsic::Task => return None,
+            | Intrinsic::Task
+            | Intrinsic::Prop => return None,
         })
     }
 }
@@ -2314,6 +2384,7 @@ impl Type {
     pub const F64X2: Type = Type::App(Head::Intrinsic(Intrinsic::F64x2), Vec::new());
     pub const MASK32X4: Type = Type::App(Head::Intrinsic(Intrinsic::Mask32x4), Vec::new());
     pub const MASK64X2: Type = Type::App(Head::Intrinsic(Intrinsic::Mask64x2), Vec::new());
+    pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Vec::new());
 }
 
 /// The body of [`Type::children`] and [`Type::children_mut`], which differ
@@ -3594,9 +3665,14 @@ impl Program {
     /// The name of the std/logic type `ty` holds, if any: a value of it exists
     /// only in proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
-        self.logic.as_ref()?;
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
+            if found.is_none() && *t == Type::PROP {
+                found = Some(Intrinsic::Prop.name().to_string());
+            }
+            if self.logic.is_none() {
+                return;
+            }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
                 let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
                 if self.type_decls.iter().any(logic) {
@@ -3610,11 +3686,10 @@ impl Program {
     /// Whether `f` is a logic function: std/logic's, or one whose signature
     /// holds a type of it. Only the logic reads its body.
     pub fn is_logic(&self, f: &Function) -> bool {
-        self.logic.is_some()
-            && (self.logic_only(&f.module)
-                || std::iter::once(&f.ret)
-                    .chain(f.params.iter().map(|p| &p.ty))
-                    .any(|t| self.logic_type(t).is_some()))
+        (self.logic.is_some() && self.logic_only(&f.module))
+            || std::iter::once(&f.ret)
+                .chain(f.params.iter().map(|p| &p.ty))
+                .any(|t| self.logic_type(t).is_some())
     }
 
     /// The `intrinsic fn` declarations a call resolves to: the ones the link

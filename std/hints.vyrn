@@ -49,7 +49,7 @@ export type HintPolicy = { codes: Array<String>, levels: Array<String> }
 /// One rule's finding in an input file: the rule's `code`, its severity when
 /// the project sets none, the 1-based `line` and `col` it anchors at, and what
 /// is wrong.
-export type Finding = { code: String, dflt: Severity, line: Int64, col: Int64, message: String }
+export type Finding = { export code: String, export dflt: Severity, export line: Int64, export col: Int64, export message: String }
 
 /// The empty policy: no override, every rule at its default severity.
 export fn noPolicy() -> HintPolicy {

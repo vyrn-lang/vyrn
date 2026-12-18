@@ -1,0 +1,29 @@
+// A `Prop` function states a claim, which only proofs read; a run-time
+// body asks the `Bool` function a theorem shows agrees with it.
+import { LawfulEq } from "std/lawful"
+
+/// `n` is zero: a claim.
+fn zero(n: Int64) -> Prop {
+    return n == 0
+}
+
+/// The decision of `zero`, which a run-time body calls.
+fn isZero(n: Int64) -> Bool {
+    return n == 0
+}
+
+/// The decision agrees with the claim, both ways.
+theorem isZeroSound(n: Int64) where isZero(n) == true ==> zero(n) {
+    simp(isZero, zero)
+}
+
+theorem isZeroComplete(n: Int64) where zero(n) ==> isZero(n) == true {
+    simp(isZero, zero)
+}
+
+fn main() -> Int64 {
+    if isZero(0) {
+        return 0
+    }
+    return 1
+}

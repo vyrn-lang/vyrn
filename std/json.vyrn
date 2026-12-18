@@ -10,7 +10,7 @@
 
 import { panic, assertEq } from "std/assert"
 
-export type JsonField = { key: String, value: Json }
+export type JsonField = { export key: String, export value: Json }
 
 /// A JSON value. `JNum` holds the raw, validated number text, never a float,
 /// so emit -> parse -> emit is byte-stable.
@@ -537,7 +537,7 @@ gen fn jsonVariant(t: TypeArg, m: TypeMember) -> Code {
 /// declared here so that `fromJson`'s generated decoders can name it. `depth`
 /// counts the arrays and objects open at `pos`; `err` is the refusal, `""`
 /// while there is none.
-export type JsonReader = { src: String, n: Int64, pos: Int64, depth: Int64, err: String }
+export type JsonReader = { export src: String, export n: Int64, export pos: Int64, export depth: Int64, export err: String }
 
 test "emits compact JSON with correct escaping" {
     assertEq(emit(JNull), "null")

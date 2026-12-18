@@ -1,7 +1,7 @@
 import { Opt } from "./annotations_lib"
 
 /// A note `describe` lists.
-export type Tag = { text: String }
+export type Tag = { export text: String }
 
 /// Writes `describe<Name>(v) -> String`: the tag, the fields and the annotations.
 export gen fn describe(t: TypeCode, iface: ModuleInterface, tag: String) -> Code {

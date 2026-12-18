@@ -9,10 +9,10 @@ export type Root = String where value.byteLength > 0
 /// Serve a directory over HTTP.
 @cli
 export type Serve = {
-    port: Port,
-    root: Root,
+    export port: Port,
+    export root: Root,
     @Opt { short: "H" }
-    host: Option<String>,
-    verbose: Bool,
-    files: Array<String>,
+    export host: Option<String>,
+    export verbose: Bool,
+    export files: Array<String>,
 }

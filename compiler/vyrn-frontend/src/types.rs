@@ -1936,6 +1936,10 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     if from == to {
         return true;
     }
+    // A `Bool` is a claim: that it is `true`.
+    if width && *from == Type::Bool && *to == Type::PROP {
+        return true;
+    }
     // `Err` is a recovered failure; it fits anything so it causes no second
     // diagnostic.
     if matches!(from, Type::Err) || matches!(to, Type::Err) {

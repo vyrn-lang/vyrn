@@ -12,7 +12,8 @@ use vyrn_frontend::ast::BinOp;
 use vyrn_frontend::ast::{FnId, Program};
 use vyrn_frontend::core::check::{Guard, Why};
 use vyrn_frontend::core::{
-    rows, Body, BorrowKind, Callee, Copied, Ctor, Lit, Made, Name, NameInfo, Op, Rhs, Span, St, Val,
+    rows, Body, BorrowKind, Callee, Copied, Ctor, Lit, Made, Name, NameInfo, Op, Place, Rhs, Span,
+    St, Val,
 };
 
 use vyrn_frontend::symbols::{ContractNote, CostItem, CostLine, FnCost};
@@ -72,6 +73,10 @@ pub enum Kind {
     /// A `=~` over a pattern no DFA matches, which runs `std/regex`'s
     /// backtracking search ([`crate::verdict::backtracks`]).
     Backtracks,
+    /// A call or a store whose callee's result clause holds only under a
+    /// bound (`where K: LawfulHash => ..`) the call's types do not meet: the
+    /// callee as spelled, and the bound and the type no impl gives it.
+    Unstated(String, String),
 }
 
 /// What a fact does, in the order a reader asks: what is copied, what is
@@ -93,6 +98,9 @@ pub enum Verb {
     Erases,
     /// A `=~` that backtracks.
     Backtracks,
+    /// A call whose result clause holds only under a bound its types do not
+    /// meet, so it states nothing here.
+    Unstated,
 }
 
 impl Verb {
@@ -109,6 +117,7 @@ impl Verb {
             Verb::Proves => "check proved",
             Verb::Erases => "call erased",
             Verb::Backtracks => "backtracks",
+            Verb::Unstated => "clause unstated",
         }
     }
 
@@ -129,6 +138,7 @@ impl Verb {
                 | Verb::Proves
                 | Verb::Erases
                 | Verb::Backtracks
+                | Verb::Unstated
         )
     }
 }
@@ -144,6 +154,7 @@ impl Kind {
             Kind::Grows(_) => Some(Verb::Grows),
             Kind::Stays(..) => Some(Verb::Stays),
             Kind::Backtracks => Some(Verb::Backtracks),
+            Kind::Unstated(..) => Some(Verb::Unstated),
             Kind::Check { kept, refused, .. } => match (kept, refused) {
                 (_, true) => Some(Verb::Refuses),
                 (true, false) => Some(Verb::Keeps),
@@ -156,19 +167,28 @@ impl Kind {
 /// Every fact of the frame `body`, ordered by line and then by the row's
 /// position. A row with no source line (line 0) carries none. A lifted
 /// lambda is a frame of its own ([`root`] joins it to its function).
-pub fn facts(body: &Body, world: &World, erased: &Erased) -> Vec<Fact> {
+pub fn facts(program: &Program, body: &Body, world: &World, erased: &Erased) -> Vec<Fact> {
     let mut out: Vec<Fact> = Vec::new();
     for (s, depth) in rows(&body.stmts) {
+        let span = || match s {
+            St::Check(c) => c.span,
+            s => s.span(&body.names),
+        };
         if let Some((line, kind)) = row(s, body, world, erased) {
-            let span = match s {
-                St::Check(c) => c.span,
-                s => s.span(&body.names),
-            };
             out.push(Fact {
                 line,
                 ordinal: 0,
                 depth,
-                span,
+                span: span(),
+                kind,
+            });
+        }
+        if let Some((line, kind, at)) = unstated(program, s, body, world) {
+            out.push(Fact {
+                line,
+                ordinal: 0,
+                depth,
+                span: at.unwrap_or_else(span),
                 kind,
             });
         }
@@ -222,6 +242,63 @@ pub fn row(s: &St, body: &Body, world: &World, erased: &Erased) -> Option<(u32, 
         _ => return None,
     };
     kind.filter(|_| line > 0).map(|k| (line as u32, k))
+}
+
+/// Where the row `s` of `body` calls a function, or stores into a map, whose
+/// result clause holds only under a bound the call's types do not meet: the
+/// line, the callee with the missing impl ([`Kind::Unstated`]), and for a
+/// store, which spans no expression, the span of the name it writes through.
+fn unstated(
+    program: &Program,
+    s: &St,
+    body: &Body,
+    world: &World,
+) -> Option<(u32, Kind, Option<Span>)> {
+    let missing = |ty: &vyrn_frontend::ast::Type, b: &str| {
+        format!("it holds only where `{ty}: {b}`, and no impl gives `{ty}` that")
+    };
+    let mut at = None;
+    let (line, callee, why) = match s {
+        St::Let(n, rhs @ Rhs::Call { callee, .. }) => {
+            let (ty, b) = world
+                .body_at(world.summaries().runs(rhs)?)?
+                .unmet
+                .as_ref()?;
+            let line = body.names[n.index()].line;
+            (line, body.spelled(callee).to_string(), missing(ty, b))
+        }
+        St::Do {
+            rhs: rhs @ Rhs::Call { callee, .. },
+            line,
+            ..
+        } => {
+            let (ty, b) = world
+                .body_at(world.summaries().runs(rhs)?)?
+                .unmet
+                .as_ref()?;
+            (*line, body.spelled(callee).to_string(), missing(ty, b))
+        }
+        St::Store {
+            place: Place::Key(m, _),
+            line,
+            col,
+            ..
+        } => {
+            let Place::Name(m) = &**m else { return None };
+            let name = &body.names[m.index()];
+            let (callee, ty, b) = crate::fact_flow::store_unmet(program, &name.ty)?;
+            if *col > 0 {
+                let end = (*line, col + body.spoken(*m).len());
+                at = Some(Span {
+                    start: (*line, *col),
+                    end,
+                });
+            }
+            (*line, callee, missing(&ty, &b))
+        }
+        _ => return None,
+    };
+    (line > 0).then(|| (line as u32, Kind::Unstated(callee, why), at))
 }
 
 /// What `guard` protects, in the words the hints use.
@@ -390,7 +467,7 @@ pub fn root(program: &Program, world: &World) -> Vec<(FnId, Vec<Fact>)> {
     let erased = crate::verdict::erased(program, world);
     let mut out: Vec<(FnId, Vec<Fact>)> = Vec::new();
     for (s, body) in root_frames(program, world) {
-        let facts = facts(body, world, &erased);
+        let facts = facts(program, body, world, &erased);
         match out.iter_mut().find(|r| r.0 == s) {
             Some(r) => r.1.extend(facts),
             None => out.push((s, facts)),
@@ -526,6 +603,7 @@ impl CostRow {
             Verb::Proves => format!("{nouns} proved"),
             Verb::Erases => format!("{nouns} erased"),
             Verb::Backtracks => format!("{nouns} backtracks"),
+            Verb::Unstated => format!("{nouns} clause not stated"),
         }
     }
 
@@ -551,6 +629,7 @@ impl CostRow {
             Verb::Proves => (|n| format!("{n} check proved"), ""),
             Verb::Erases => (|n| format!("`{n}(..)` erased"), ""),
             Verb::Backtracks => (|n| format!("`{n}` backtracks"), ": "),
+            Verb::Unstated => (|n| format!("`{n}(..)` states no clause"), ": "),
         };
         (self.whats.iter())
             .map(|(noun, why, at)| CostItem {
@@ -584,7 +663,7 @@ impl CostRow {
             Verb::Keeps | Verb::Refuses => items.join("; "),
             Verb::Stays => format!("call kept: {}", items.join("; ")),
             Verb::Proves | Verb::Erases => items.join("; "),
-            Verb::Backtracks => items.join("; "),
+            Verb::Backtracks | Verb::Unstated => items.join("; "),
         }
     }
 }
@@ -629,6 +708,7 @@ pub fn table(
                 Kind::Stays(c, why) => (None, (c.clone(), why.clone())),
                 Kind::Erased(c) => (None, (c.clone(), String::new())),
                 Kind::Backtracks => (None, ("=~".to_string(), BACKTRACKS.to_string())),
+                Kind::Unstated(c, why) => (None, (c.clone(), why.clone())),
             };
             if let Some(slot) = slot {
                 tally[slot].0 += 1;

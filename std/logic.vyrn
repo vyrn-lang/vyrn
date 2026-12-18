@@ -4,6 +4,12 @@
 /// member is the export's definition of the same name, which the kernel
 /// checks against the body here.
 
+/// A proposition: the type of a claim. A function returning one states a
+/// relation, and its body is a claim, as a theorem's `where` is; a proof of
+/// one is a theorem. No run-time value is a `Prop`: a run-time check of one
+/// is a `Bool` function with a theorem that it agrees with the `Prop`.
+export intrinsic type Prop
+
 /// A natural number: zero, or the successor of one. An integer literal
 /// expected as a `Nat` builds one.
 export type Nat = enum { Zero, Succ(Nat) }

@@ -2763,6 +2763,80 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Types a claim, where a `Prop` is expected: a quantifier, an
+    /// implication, a connective of claims, or an equality of any two values
+    /// of one type, which is the logic's and needs no `Eq` impl. `None` for
+    /// any other form, which is typed as a value, a `Bool` one a claim.
+    fn claim(
+        &self,
+        expr: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let prop = Some(&Type::PROP);
+        match expr {
+            Expr::Forall {
+                var,
+                ty,
+                body,
+                line,
+                ..
+            } => {
+                self.ensure_type_exists(ty, *line)?;
+                let mut inner = Scope {
+                    frames: scope.frames.clone(),
+                    globals: scope.globals,
+                };
+                inner.push(HashMap::new());
+                self.bind(&mut inner, var, ty.clone(), false, (*line, 0));
+                self.expr(body, &inner, prop, fn_ret)?;
+            }
+            Expr::Bounded {
+                var,
+                lo,
+                hi,
+                body,
+                line,
+                ..
+            } => {
+                self.expr(lo, scope, Some(&Type::Int), fn_ret)?;
+                self.expr(hi, scope, Some(&Type::Int), fn_ret)?;
+                let mut inner = Scope {
+                    frames: scope.frames.clone(),
+                    globals: scope.globals,
+                };
+                inner.push(HashMap::new());
+                self.bind(&mut inner, var, Type::Int, false, (*line, 0));
+                self.expr(body, &inner, prop, fn_ret)?;
+            }
+            Expr::Binary {
+                op, lhs, rhs, line, ..
+            } => match op {
+                BinOp::Implies | BinOp::And | BinOp::Or => {
+                    self.expr(lhs, scope, prop, fn_ret)?;
+                    self.expr(rhs, scope, prop, fn_ret)?;
+                }
+                BinOp::Eq | BinOp::NotEq => {
+                    let lt = self.expr(lhs, scope, None, fn_ret)?;
+                    let rt = self.expr(rhs, scope, Some(&lt), fn_ret)?;
+                    if !self.assignable(&rt, &lt) && !self.assignable(&lt, &rt) {
+                        return Err(cerr!(*line, EqualityOperands, l = lt, r = rt));
+                    }
+                }
+                _ => return Ok(None),
+            },
+            Expr::Unary {
+                op: UnOp::Not,
+                expr: operand,
+                ..
+            } => {
+                self.expr(operand, scope, prop, fn_ret)?;
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(Type::PROP))
+    }
+
     fn assignable(&self, from: &Type, to: &Type) -> bool {
         crate::types::assignable(from, to, self)
     }
@@ -3244,6 +3318,98 @@ impl<'a> Checker<'a> {
 
     /// Refuses a constructor parameter with no bound: the bound's impl
     /// says which argument of a value's constructor is the hole.
+    /// Refuses a clause's bound that no call can meet: one on a name that is
+    /// no type parameter, or naming no protocol.
+    /// A public function's clauses name only what its callers may read: a
+    /// private field of a parameter, or of the result, is refused. An impl's
+    /// member is public wherever its type reaches.
+    fn check_clause_fields(&self, f: &Function) -> Result<(), Diagnostic> {
+        let public =
+            f.exported || !f.export_to.is_empty() || crate::ast::owner_of(&f.name).is_some();
+        if !public {
+            return Ok(());
+        }
+        let ty_of = |n: &str, value: &Type| match n {
+            "value" => Some(value.clone()),
+            _ => f
+                .params
+                .iter()
+                .find(|p| p.name.as_str() == n)
+                .map(|p| p.ty.clone()),
+        };
+        let clauses = (f.params.iter())
+            .filter_map(|p| p.clause.as_ref().map(|c| (c, &p.ty)))
+            .chain(f.ret_clause.as_ref().map(|c| (c, &f.ret)));
+        for (clause, value) in clauses {
+            let mut found = None;
+            crate::ast::each_expr_in(clause, &mut |e| {
+                if let Expr::Field { expr, field, .. } = e {
+                    if let Expr::Var { name, .. } = &**expr {
+                        let ty = ty_of(name, value).map(|t| self.base_named(&t));
+                        if let Some(Some(d)) = ty.map(|t| t.and_then(|n| self.decl(&n))) {
+                            // A root's declaration is read by no other module.
+                            let private = d.module.is_some() && d.private_field(field);
+                            if found.is_none() && private {
+                                found = Some((field.clone(), d.name.clone()));
+                            }
+                        }
+                    }
+                }
+                true
+            });
+            if let Some((field, ty)) = found {
+                let name = self.spellings.written(f.name.as_str());
+                let ty = ty
+                    .rsplit_once('$')
+                    .map_or(ty.as_str(), |(_, t)| t)
+                    .to_string();
+                return Err(cerr_at!(
+                    f.line,
+                    f.name_span(self.spellings),
+                    ClausePrivateField,
+                    name,
+                    field,
+                    ty
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The declaration `t` names, if it names one.
+    fn base_named(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Named(n) | Type::App(Head::Decl(n), _) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
+    fn check_clause_bounds(&self, f: &Function) -> Result<(), Diagnostic> {
+        let name = self.spellings.written(f.name.as_str());
+        for (tp, bs) in f.clause_bounds.iter() {
+            if !f.type_params.iter().any(|p| p.name == *tp) {
+                return Err(cerr_at!(
+                    f.line,
+                    f.name_span(self.spellings),
+                    ClauseBoundNotParam,
+                    name,
+                    tp
+                ));
+            }
+            let known = |b: &String| self.is_protocol(b) || crate::proved::std_protocol(b);
+            if let Some(b) = bs.iter().find(|b| !known(b)) {
+                return Err(cerr_at!(
+                    f.line,
+                    f.name_span(self.spellings),
+                    ClauseBoundUnknown,
+                    name,
+                    b
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_ctor_bounds(
         &self,
         tps: &[TypeParam],
@@ -3983,6 +4149,8 @@ impl<'a> Checker<'a> {
         let r = (|| -> Result<(), Diagnostic> {
             self.check_type_params(&f.name, &f.type_params, f.line)?;
             self.check_ctor_bounds(&f.type_params, &f.type_bounds, f.line)?;
+            self.check_clause_bounds(f)?;
+            self.check_clause_fields(f)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
@@ -4467,6 +4635,7 @@ impl<'a> Checker<'a> {
                 let bty = tys[tys.len() - 1].clone();
                 match leaf {
                     Step::Field(field) => {
+                        self.field_visible(&bty, field, "write", *line)?;
                         let ruled = matches!(&bty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
                             fs.iter().find(|f| &f.name == field).map(|f| f.ty.clone())
@@ -4723,6 +4892,9 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Option<Type>, Diagnostic> {
         let unjudged = |t: Type| Ok((t != Type::Err).then_some(t));
+        if let Step::Field(field) = step {
+            self.field_visible(ty, field, "write", line)?;
+        }
         match step {
             Step::Field(field) => match self.base(ty) {
                 Type::Record(fields) => match fields.iter().find(|f| &f.name == field) {
@@ -4961,6 +5133,11 @@ impl<'a> Checker<'a> {
                     }
                     _ => {}
                 }
+            }
+        }
+        if expected == Some(&Type::PROP) {
+            if let Some(t) = self.claim(expr, scope, fn_ret)? {
+                return Ok(t);
             }
         }
         match expr {
@@ -5268,6 +5445,7 @@ impl<'a> Checker<'a> {
                 expr, field, line, ..
             } => {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
+                self.field_visible(&ety, field, "read", *line)?;
                 // `x.length` on a type with an `impl Length` calls its member,
                 // and the type has no field of that name (`LengthFieldAndImpl`).
                 let length = Role::Length;
@@ -5438,6 +5616,33 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Refuses `verb` on field `field` of `ty` where the field is private and
+    /// this module is not the one that declares `ty`. Code a generator wrote
+    /// reads as its own module, which a banner names.
+    fn field_visible(
+        &self,
+        ty: &Type,
+        field: &str,
+        verb: &str,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let (Type::Named(n) | Type::App(Head::Decl(n), _)) = ty else {
+            return Ok(());
+        };
+        let Some(d) = self.decl(n).filter(|d| d.private_field(field)) else {
+            return Ok(());
+        };
+        let here = self.frame.borrow().here.clone();
+        let written = |m: &Option<Name>| m.as_deref().is_some_and(|m| m.contains("generated by "));
+        // A declaration with no module is the root's, which no module reads,
+        // or the prelude's, whose fields every module reads.
+        if d.module.is_none() || here == d.module || written(&here) || written(&d.module) {
+            return Ok(());
+        }
+        let ty = d.name.rsplit_once('$').map_or(d.name.as_str(), |(_, t)| t);
+        Err(cerr!(line, FieldPrivate, field, ty, verb))
+    }
+
     /// Checks `Name { field: expr, ... }`, solving a generic record's
     /// parameters. An unknown or non-record type, or a field unknown, repeated
     /// or missing, is [`Checker::judged`].
@@ -5452,6 +5657,9 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let decl = self.decl(name);
+        if let Some(f) = decl.and_then(|d| d.first_private_field()) {
+            self.field_visible(&Type::Named(name.into()), f, "build", line)?;
+        }
         // A generation record has no declaration; `types::record_fields` states its
         // fields. A synthesized decoder builds one in generation code
         // (`vyrn_genwasm`'s `Decoders::materialize`).

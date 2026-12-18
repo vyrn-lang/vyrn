@@ -6,24 +6,24 @@ import { columns } from "std/columns"
 /// One body of `nbody`.
 @columns
 export type Body = {
-    x: Float64,
-    y: Float64,
-    z: Float64,
-    vx: Float64,
-    vy: Float64,
-    vz: Float64,
-    mass: Float64,
+    export x: Float64,
+    export y: Float64,
+    export z: Float64,
+    export vx: Float64,
+    export vy: Float64,
+    export vz: Float64,
+    export mass: Float64,
 }
 
 /// A 64-byte row, so a walk over one field touches one byte in eight.
 @columns
 export type Particle = {
-    x: Float64,
-    y: Float64,
-    z: Float64,
-    vx: Float64,
-    vy: Float64,
-    vz: Float64,
-    mass: Float64,
-    id: Int64,
+    export x: Float64,
+    export y: Float64,
+    export z: Float64,
+    export vx: Float64,
+    export vy: Float64,
+    export vz: Float64,
+    export mass: Float64,
+    export id: Int64,
 }

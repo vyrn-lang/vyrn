@@ -1,0 +1,7 @@
+// A public member's clause names only what its callers may read: a private
+// field stands behind a public predicate of its module.
+import { Locker } from "./containers/badlocker"
+
+fn main() -> Int64 {
+    return 0
+}

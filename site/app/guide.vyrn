@@ -31,11 +31,11 @@ import { blurbFrom, stripTags } from "./meta"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type Block = { id: String, lines: Array<String>, output: String, play: String, source: String }
+export type Block = { id: String, lines: Array<String>, export output: String, play: String, source: String }
 
-export type Section = { anchor: String, heading: String, prose: Array<String>, blocks: Array<String>, specs: String }
+export type Section = { export anchor: String, export heading: String, export prose: Array<String>, export blocks: Array<String>, specs: String }
 
-export type Chapter = { area: String, group: String, slug: String, title: String, lede: String, sections: Array<Section> }
+export type Chapter = { area: String, group: String, export slug: String, export title: String, export lede: String, export sections: Array<Section> }
 
 fn blockOutput(id: String) -> String {
     if id == "arrays" { return gArrays.demo() }
@@ -601,7 +601,7 @@ export fn chapterHref(slug: String) -> String {
 }
 
 /// A route that moved: a reader of `from` is sent to `to`.
-export type Redirect = { from: String, to: String }
+export type Redirect = { export from: String, export to: String }
 
 export fn movedChapters() -> Array<Redirect> {
     return [Redirect { from: "/guide/testing", to: "/tooling/testing" }, Redirect { from: "/guide/web", to: "/web/views" }]

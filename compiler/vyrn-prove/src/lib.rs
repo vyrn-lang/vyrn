@@ -301,6 +301,68 @@ pub fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, 
     }
 }
 
+/// The function `e` applies, read without allocating.
+fn bare_head(st: &vyrn_logic::Store, mut e: ExprId) -> ExprId {
+    while let Expr::App(f, _) = st.node(e) {
+        e = f;
+    }
+    e
+}
+
+/// The two sides of `e` where it is an equation, read without allocating.
+fn eq_parts(st: &vyrn_logic::Store, eq: Name, e: ExprId) -> Option<(ExprId, ExprId)> {
+    let Expr::App(l, b) = st.node(e) else {
+        return None;
+    };
+    let Expr::App(l, a) = st.node(l) else {
+        return None;
+    };
+    let Expr::App(h, _) = st.node(l) else {
+        return None;
+    };
+    matches!(st.node(h), Expr::Const(n, _) if n == eq).then_some((a, b))
+}
+
+/// A value as its constructor writes it: a literal, or a constructor's
+/// application. Read without allocating or reducing.
+#[derive(Clone, Copy, PartialEq)]
+enum Written {
+    /// A `Nat` literal: `Succ` of the one below where true, else `Zero`.
+    Lit(bool),
+    Ctor(Name),
+}
+
+fn written_ctor(env: &vyrn_logic::Env, e: ExprId) -> Option<Written> {
+    let st = &env.store;
+    if let Expr::Nat(i) = st.node(e) {
+        return Some(Written::Lit(st.nat_value(i).bits() != 0));
+    }
+    match st.node(bare_head(st, e)) {
+        Expr::Const(n, _) => matches!(env.get(n).map(|c| &c.kind), Some(Kind::Ctor { .. }))
+            .then_some(Written::Ctor(n)),
+        _ => None,
+    }
+}
+
+/// Whether two written values may be of one constructor: a literal and a
+/// constructor's application are compared by a reduction later.
+fn may_match(a: Written, b: Written) -> bool {
+    match (a, b) {
+        (Written::Ctor(c), Written::Ctor(d)) => c == d,
+        (Written::Lit(x), Written::Lit(y)) => x == y,
+        _ => true,
+    }
+}
+
+/// Whether two written values may be of different constructors.
+fn may_differ(a: Written, b: Written) -> bool {
+    match (a, b) {
+        (Written::Ctor(c), Written::Ctor(d)) => c != d,
+        (Written::Lit(x), Written::Lit(y)) => x != y,
+        _ => true,
+    }
+}
+
 /// Whether `e` holds the constant `n` anywhere, read without allocating.
 fn holds_const(st: &vyrn_logic::Store, e: ExprId, n: Name) -> bool {
     match st.node(e) {
@@ -656,8 +718,11 @@ impl Prover<'_> {
                 .fold(p, |p, head| s.store().app(*head, p))
         };
         let closed = match self.eq_sides(target) {
-            Some((_, _, a, b)) if a == b || defeq => self.refl(g, target)?,
-            Some(_) => None,
+            Some((_, _, a, b)) if a == b || defeq => match self.refl(g, target)? {
+                Some(p) => Some(p),
+                None => self.absurd(g, target)?,
+            },
+            Some(_) => self.absurd(g, target)?,
             None => match self.both(g, target)? {
                 Some(p) => Some(p),
                 None => self.absurd(g, target)?,
@@ -699,7 +764,29 @@ impl Prover<'_> {
             return Ok((*x, Vec::new()));
         }
         let n = self.s.store().name(name);
+        if self.s.env().get(n).is_none() {
+            if let Some(c) = self.ctor_named(g, name)? {
+                return self.constant(g, c);
+            }
+        }
         self.constant(g, n)
+    }
+
+    /// The constructor `name` of the inductive the goal is of: `apply intro`
+    /// proves `p && q` from `p` and `q`, and `apply inl` proves `p || q`
+    /// from `p`, as `cases` names their arms.
+    fn ctor_named(&mut self, g: &Goal, name: &str) -> Res<Option<Name>> {
+        let t = self.s.whnf(g.target);
+        let t = self.kernel(g, t)?;
+        let Some((ind, _)) = self.s.store().head_const(t) else {
+            return Ok(None);
+        };
+        let ctors: Vec<Name> = match self.s.env().get(ind).map(|c| &c.kind) {
+            Some(Kind::Inductive { ctors, .. }) => ctors.to_vec(),
+            _ => return Ok(None),
+        };
+        let c = self.s.store().name_str(ind, name);
+        Ok(ctors.contains(&c).then_some(c))
     }
 
     /// The constant `n` at fresh universe levels, which a match solves.
@@ -759,7 +846,13 @@ impl Prover<'_> {
     fn apply(&mut self, h: usize, g: &Goal, t: &Term) -> Res<Vec<(usize, Goal)>> {
         let (e, levels) = self.term(g, t)?;
         let ty = self.s.infer(e);
-        let ty = self.kernel(g, ty)?;
+        let mut ty = self.kernel(g, ty)?;
+        // `h: a != b` applies as the implication `a == b ==> False` it is.
+        let not = self.s.store().name("Not");
+        if self.s.store().head_const(ty).is_some_and(|(n, _)| n == not) {
+            let t = self.s.whnf(ty);
+            ty = self.kernel(g, t)?;
+        }
         let (all, _) = self.open_pis(ty, usize::MAX);
         for k in (0..=all.len()).rev() {
             let (mv, concl) = self.open_pis(ty, k);
@@ -771,6 +864,78 @@ impl Prover<'_> {
             let ok = self.s.is_def_eq(concl, g.target);
             if !self.kernel(g, ok)? {
                 continue;
+            }
+            // An argument the conclusion fixes fixes the arguments and
+            // universes its type names: `r: fn(V, V) -> Bool` fixes `V` by
+            // the type of `r`'s value, and `V` its universe. Only where the
+            // conclusion left an argument unknown.
+            if mv.iter().any(|x| m.get(*x).is_none()) {
+                for _ in 0..2 {
+                    for &y in &mv {
+                        let Some(v) = m.get(y) else {
+                            continue;
+                        };
+                        let want = self.s.local_type(y);
+                        let want = m.subst(self.s.store(), want);
+                        let got = self.s.infer(v);
+                        let got = self.kernel(g, got)?;
+                        let mut tried = m.clone();
+                        if tried.matches(self.s.store(), want, got) {
+                            m = tried;
+                        }
+                    }
+                }
+            }
+            // A premise that names an argument the conclusion leaves unknown
+            // fixes it by the hypothesis it matches: `apply extendedSnoc`
+            // with `h: extended(d, t, xs, v)`.
+            for &x in &mv {
+                if m.get(x).is_some() {
+                    continue;
+                }
+                let want = self.s.local_type(x);
+                let want = m.subst(self.s.store(), want);
+                if !mv
+                    .iter()
+                    .any(|y| m.get(*y).is_none() && *y != x && self.mentions(want, *y))
+                {
+                    continue;
+                }
+                for &(_, hx) in &g.hyps {
+                    let t = self.s.infer(hx);
+                    let t = self.kernel(g, t)?;
+                    let mut tried = m.clone();
+                    if tried.matches(self.s.store(), want, t) {
+                        m = tried;
+                        break;
+                    }
+                }
+            }
+            // An instance the conclusion leaves unknown, such as `K`'s
+            // decision of `==`, is the hypothesis of its type.
+            for &x in &mv {
+                if m.get(x).is_some() {
+                    continue;
+                }
+                let at = self.s.local_type(x);
+                let at = m.subst(self.s.store(), at);
+                if mv.iter().any(|y| self.mentions(at, *y)) {
+                    continue;
+                }
+                let sort = self.sort_of(g, at)?;
+                if self.s.store().level_is_zero(sort) {
+                    continue;
+                }
+                for &(_, hx) in &g.hyps {
+                    let t = self.s.infer(hx);
+                    if self.kernel(g, t)? == at {
+                        let mut tried = m.clone();
+                        if tried.matches(self.s.store(), x, hx) {
+                            m = tried;
+                        }
+                        break;
+                    }
+                }
             }
             let e = m.subst(self.s.store(), e);
             let mut opened = Vec::new();
@@ -875,17 +1040,117 @@ impl Prover<'_> {
     /// proof carries `True` along the premise through the function that is
     /// `True` at `a`'s constructor and `p` at every other.
     fn absurd(&mut self, g: &Goal, target: ExprId) -> Res<Option<ExprId>> {
-        let Expr::Pi(dom, body) = self.s.store().node(target) else {
+        // `a != b` is `Not (a == b)`, the implication to `False`.
+        let not = self.s.store().name("Not");
+        let target = match self.s.store().head_const(target) {
+            Some((h, _)) if h == not => {
+                let t = self.s.whnf(target);
+                self.kernel(g, t)?
+            }
+            _ => target,
+        };
+        if let Expr::Pi(dom, body) = self.s.store().node(target) {
+            let h = self.s.local(dom);
+            let p = self.s.store().instantiate(body, &[h]);
+            if !self.mentions(p, h) {
+                if let Some(proof) = self.refuted(g, dom, h, p)? {
+                    return Ok(Some(self.s.bind(false, &[h], proof)));
+                }
+                if let Some(proof) = self.denied(g, dom, h, p)? {
+                    return Ok(Some(self.s.bind(false, &[h], proof)));
+                }
+            }
+        }
+        // A hypothesis `n: Not q` beside one of `q` proves any goal.
+        let not = self.s.store().name("Not");
+        for &(_, n) in &g.hyps {
+            let t = self.s.infer(n);
+            let t = self.kernel(g, t)?;
+            let st = self.s.store();
+            if !st.head_const(t).is_some_and(|(h, _)| h == not) {
+                continue;
+            }
+            let q = st.spine(t).1[0];
+            if let Some(r) = self.refl(g, q)? {
+                let st = self.s.store();
+                let falsity = st.app(n, r);
+                let zero = st.zero();
+                let rec = self.cnst("False.rec", &[zero]);
+                let f = self.cnst("False", &[]);
+                let x = self.s.local(f);
+                let motive = self.s.bind(false, &[x], target);
+                return Ok(Some(self.s.store().apps(rec, &[motive, falsity])));
+            }
+            for &(_, a) in &g.hyps {
+                let ta = self.s.infer(a);
+                if self.kernel(g, ta)? != q {
+                    continue;
+                }
+                let st = self.s.store();
+                let falsity = st.app(n, a);
+                let zero = st.zero();
+                let rec = self.cnst("False.rec", &[zero]);
+                let f = self.cnst("False", &[]);
+                let x = self.s.local(f);
+                let motive = self.s.bind(false, &[x], target);
+                return Ok(Some(self.s.store().apps(rec, &[motive, falsity])));
+            }
+        }
+        // A hypothesis of two constructors' equality refutes itself, so it
+        // proves any goal.
+        for &(_, x) in &g.hyps {
+            let t = self.s.infer(x);
+            let t = self.kernel(g, t)?;
+            let env = self.s.env();
+            // One side as written is a constructor's; the other may reduce
+            // to one, which `refuted` reads.
+            let differ = eq_parts(&env.store, env.eq(), t).is_some_and(|(a, b)| {
+                match (written_ctor(env, a), written_ctor(env, b)) {
+                    (Some(c), Some(d)) => may_differ(c, d),
+                    (c, d) => c.is_some() || d.is_some(),
+                }
+            });
+            if !differ {
+                continue;
+            }
+            if let Some(proof) = self.refuted(g, t, x, target)? {
+                return Ok(Some(proof));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A proof of `p` from `h`, a proof of `dom`, where `dom` equates values
+    /// of different constructors.
+    /// A proof of `p` from `h : Not q` where reflexivity proves `q`: the
+    /// premise denies what holds, so `False.rec` gives any goal.
+    fn denied(&mut self, g: &Goal, dom: ExprId, h: ExprId, p: ExprId) -> Res<Option<ExprId>> {
+        let st = self.s.store();
+        let not = st.name("Not");
+        let q = match st.head_const(dom) {
+            Some((n, _)) if n == not => match st.spine(dom).1.as_slice() {
+                [q] => *q,
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(r) = self.refl(g, q)? else {
             return Ok(None);
         };
+        let st = self.s.store();
+        let falsity = st.app(h, r);
+        let zero = st.zero();
+        let rec = self.cnst("False.rec", &[zero]);
+        let f = self.cnst("False", &[]);
+        let x = self.s.local(f);
+        let motive = self.s.bind(false, &[x], p);
+        Ok(Some(self.s.store().apps(rec, &[motive, falsity])))
+    }
+
+    fn refuted(&mut self, g: &Goal, dom: ExprId, h: ExprId, p: ExprId) -> Res<Option<ExprId>> {
         let Some((u, ty, a, b)) = self.eq_sides(dom) else {
             return Ok(None);
         };
-        let h = self.s.local(dom);
-        let p = self.s.store().instantiate(body, &[h]);
-        if self.mentions(p, h) {
-            return Ok(None);
-        }
         let (Some(ca), Some(cb)) = (self.ctor_of(g, a)?, self.ctor_of(g, b)?) else {
             return Ok(None);
         };
@@ -962,7 +1227,226 @@ impl Prover<'_> {
         let mpr = st.name("Eq.mpr");
         let mpr = st.cnst(mpr, &[zero]);
         let proof = st.apps(mpr, &[db, da, congr, intro]);
-        Ok(Some(self.s.bind(false, &[h], proof)))
+        Ok(Some(proof))
+    }
+
+    /// `C(as) == C(bs) ==> p` as `a1 == b1 ==> .. ==> p`, with the function
+    /// from a proof of that to one of the target: a constructor is
+    /// injective. Each `ai == bi` is `congrArg` of the function that reads
+    /// field `i` of a `C` and is `ai` at every other constructor, which
+    /// reduces to `ai` at `C(as)` and `bi` at `C(bs)`.
+    fn inject(&mut self, g: &Goal, target: ExprId) -> Res<Option<(ExprId, ExprId)>> {
+        let Expr::Pi(dom, body) = self.s.store().node(target) else {
+            return Ok(None);
+        };
+        let env = self.s.env();
+        let same = eq_parts(&env.store, env.eq(), dom).is_some_and(|(a, b)| {
+            matches!((written_ctor(env, a), written_ctor(env, b)), (Some(c), Some(d)) if may_match(c, d))
+        });
+        if !same {
+            return Ok(None);
+        }
+        let h = self.s.local(dom);
+        let p = self.s.store().instantiate(body, &[h]);
+        if self.mentions(p, h) {
+            return Ok(None);
+        }
+        let Some(eqs) = self.field_eqs(g, dom, h)? else {
+            return Ok(None);
+        };
+        let es: Vec<ExprId> = eqs.iter().map(|(t, _)| self.s.local(*t)).collect();
+        let next = self.s.bind(true, &es, p);
+        let q = self.s.local(next);
+        let st = self.s.store();
+        let proofs: Vec<ExprId> = eqs.iter().map(|(_, p)| *p).collect();
+        let applied = st.apps(q, &proofs);
+        let of_h = self.s.bind(false, &[h], applied);
+        let head = self.s.bind(false, &[q], of_h);
+        Ok(Some((next, head)))
+    }
+
+    /// The equations of the fields of `C(as) == C(bs)`, `h` its proof: each
+    /// `ai == bi` with its proof, `congrArg` of the function that reads
+    /// field `i` of a `C` and is `ai` at every other constructor. `None`
+    /// where `dom` equates no two values of one constructor with fields.
+    fn field_eqs(
+        &mut self,
+        g: &Goal,
+        dom: ExprId,
+        h: ExprId,
+    ) -> Res<Option<Vec<(ExprId, ExprId)>>> {
+        let Some((u, ty, a, b)) = self.eq_sides(dom) else {
+            return Ok(None);
+        };
+        let (Some((ca, fa)), Some((cb, fb))) = (self.fields_of(a), self.fields_of(b)) else {
+            return Ok(None);
+        };
+        if ca != cb || fa.is_empty() || fa.len() != fb.len() {
+            return Ok(None);
+        }
+        let ty = self.s.whnf(ty);
+        let ty = self.kernel(g, ty)?;
+        let st = self.s.store();
+        let (ihead, iargs) = st.spine(ty);
+        let Some((ind, ils)) = st.head_const(ihead) else {
+            return Ok(None);
+        };
+        let ils = st.levels(ils).to_vec();
+        let rec_name = st.name_str(ind, "rec");
+        let np = match self.s.env().get(rec_name).map(|c| &c.kind) {
+            Some(Kind::Rec(r)) if r.num_motives == 1 && r.num_indices == 0 => r.num_params as usize,
+            _ => return Ok(None),
+        };
+        let ctors: Vec<Name> = match self.s.env().get(ind).map(|c| &c.kind) {
+            Some(Kind::Inductive { ctors, .. }) => ctors.to_vec(),
+            _ => return Ok(None),
+        };
+        let mut eqs = Vec::new();
+        for (i, (&ai, &bi)) in fa.iter().zip(&fb).enumerate() {
+            let fty = self.s.infer(ai);
+            let fty = self.kernel(g, fty)?;
+            let v = self.sort_of(g, fty)?;
+            let st = self.s.store();
+            let mut levels = ils.clone();
+            levels.insert(0, v);
+            let rec = st.cnst(rec_name, &levels);
+            let x = self.s.local(ty);
+            let motive = self.s.bind(false, &[x], fty);
+            let rty = self.s.infer(rec);
+            let mut rty = self.kernel(g, rty)?;
+            let mut args: Vec<ExprId> = iargs[..np].to_vec();
+            args.push(motive);
+            for &arg in &args {
+                let Expr::Pi(_, b) = self.s.store().node(rty) else {
+                    return Ok(None);
+                };
+                rty = self.s.store().instantiate(b, &[arg]);
+            }
+            for &k in &ctors {
+                let Expr::Pi(minor, b) = self.s.store().node(rty) else {
+                    return Ok(None);
+                };
+                let dummy = self.s.local(minor);
+                rty = self.s.store().instantiate(b, &[dummy]);
+                let (xs, _) = self.open_pis(minor, usize::MAX);
+                let value = match k == ca {
+                    true => *xs
+                        .get(i)
+                        .ok_or_else(|| self.fail(g, "a field past its constructor's"))?,
+                    false => ai,
+                };
+                args.push(self.s.bind(false, &xs, value));
+            }
+            args.push(x);
+            let at = self.s.store().apps(rec, &args);
+            let read = self.s.bind(false, &[x], at);
+            let st = self.s.store();
+            let congr = st.name("congrArg");
+            let congr = st.cnst(congr, &[u, v]);
+            let proof = st.apps(congr, &[ty, fty, a, b, read, h]);
+            let eq = self.s.env().eq();
+            let st = self.s.store();
+            let eq = st.cnst(eq, &[v]);
+            let stated = st.apps(eq, &[fty, ai, bi]);
+            // The proof's own type reads the field through `read`; `Eq.mpr`
+            // by reflexivity states it as `ai == bi`, which it reduces to.
+            let (zero, one) = (st.zero(), st.succ(st.zero()));
+            let prop = st.sort(zero);
+            let read_ty = self.s.infer(proof);
+            let read_ty = self.kernel(g, read_ty)?;
+            let st = self.s.store();
+            let refl = st.name("Eq.refl");
+            let refl = st.cnst(refl, &[one]);
+            let refl = st.apps(refl, &[prop, stated]);
+            let mpr = st.name("Eq.mpr");
+            let mpr = st.cnst(mpr, &[zero]);
+            let proof = st.apps(mpr, &[stated, read_ty, refl, proof]);
+            eqs.push((stated, proof));
+        }
+        Ok(Some(eqs))
+    }
+
+    /// `C(as) == C(bs)` where the two differ in one field `i` alone, as
+    /// `ai == bi`, with the function from a proof of that to one of the
+    /// target: `congrArg` of `C` with that field open.
+    fn congruence(&mut self, g: &Goal, target: ExprId) -> Res<Option<(ExprId, ExprId)>> {
+        let env = self.s.env();
+        let same = eq_parts(&env.store, env.eq(), target).is_some_and(|(a, b)| {
+            let st = &env.store;
+            a != b
+                && bare_head(st, a) == bare_head(st, b)
+                && matches!(written_ctor(env, a), Some(Written::Ctor(_)))
+        });
+        if !same {
+            return Ok(None);
+        }
+        let Some((u, ty, a, b)) = self.eq_sides(target) else {
+            return Ok(None);
+        };
+        let st = self.s.store();
+        let (ha, xa) = st.spine(a);
+        let (hb, xb) = st.spine(b);
+        let ctor = match (st.head_const(ha), st.head_const(hb)) {
+            (Some((n, _)), Some((m, _))) if n == m && ha == hb => n,
+            _ => return Ok(None),
+        };
+        let np = match self.s.env().get(ctor).map(|c| &c.kind) {
+            Some(Kind::Ctor { num_params, .. }) => *num_params as usize,
+            _ => return Ok(None),
+        };
+        if xa.len() != xb.len() || xa[..np.min(xa.len())] != xb[..np.min(xb.len())] {
+            return Ok(None);
+        }
+        let differ: Vec<usize> = (np..xa.len()).filter(|&i| xa[i] != xb[i]).collect();
+        let &[i] = &differ[..] else {
+            return Ok(None);
+        };
+        let fty = self.s.infer(xa[i]);
+        let fty = self.kernel(g, fty)?;
+        let v = self.sort_of(g, fty)?;
+        let y = self.s.local(fty);
+        let mut args = xa.clone();
+        args[i] = y;
+        let at = self.s.store().apps(ha, &args);
+        let open = self.s.bind(false, &[y], at);
+        let eq = self.s.env().eq();
+        let st = self.s.store();
+        let eq = st.cnst(eq, &[v]);
+        let next = st.apps(eq, &[fty, xa[i], xb[i]]);
+        let q = self.s.local(next);
+        let st = self.s.store();
+        let congr = st.name("congrArg");
+        let congr = st.cnst(congr, &[v, u]);
+        let proof = st.apps(congr, &[fty, ty, xa[i], xb[i], open, q]);
+        let head = self.s.bind(false, &[q], proof);
+        Ok(Some((next, head)))
+    }
+
+    /// The constructor `e` is a value of and its fields, read after
+    /// reducing it; a literal is `Zero` or the successor of the one below.
+    fn fields_of(&mut self, e: ExprId) -> Option<(Name, Vec<ExprId>)> {
+        // A constructor as written keeps its fields as written: `Succ(Zero)`
+        // gives `Zero`, never the literal its reduction spells. Nothing is
+        // reduced: `simp` unfolds what reduces first.
+        let st = self.s.store();
+        if let Expr::Nat(i) = st.node(e) {
+            let n = st.nat_value(i).clone();
+            let [_, z, s] = vyrn_logic::NAT;
+            if n.bits() == 0 {
+                return Some((st.name(z), Vec::new()));
+            }
+            let below = st.nat_lit(n - 1u32);
+            return Some((st.name(s), vec![below]));
+        }
+        let (head, args) = st.spine(e);
+        let (n, _) = st.head_const(head)?;
+        match self.s.env().get(n).map(|c| &c.kind) {
+            Some(Kind::Ctor { num_params, .. }) => {
+                let np = *num_params as usize;
+                args.get(np..).map(|fs| (n, fs.to_vec()))
+            }
+            _ => None,
+        }
     }
 
     /// The constructor `e` is a value of, read after reducing it.
@@ -1178,6 +1662,16 @@ impl Prover<'_> {
                             parts.extend([((r, Vec::new()), q), ((l, Vec::new()), p)]);
                             continue;
                         }
+                        // An equation of two values of one constructor gives
+                        // its fields' equations: `h: Succ(a) == Succ(b)`
+                        // gives `a == b`.
+                        if te.1.is_empty() {
+                            if let Some(fields) = self.field_eqs(g, ty, te.0)? {
+                                let fields = fields.into_iter().rev();
+                                parts.extend(fields.map(|(t, p)| ((p, Vec::new()), t)));
+                                continue;
+                            }
+                        }
                         let mut concl = ty;
                         while let Expr::Pi(_, b) = self.s.store().node(concl) {
                             concl = b;
@@ -1216,6 +1710,14 @@ impl Prover<'_> {
             }
             target = self.project(target);
             while let Some((next, head)) = self.decided(g, target, &facts)? {
+                heads.push(head);
+                target = next;
+            }
+            while let Some((next, head)) = self.inject(g, target)? {
+                heads.push(head);
+                target = next;
+            }
+            while let Some((next, head)) = self.congruence(g, target)? {
                 heads.push(head);
                 target = next;
             }

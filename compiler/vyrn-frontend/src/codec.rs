@@ -367,6 +367,7 @@ mod tests {
             predicate: None,
             members: Vec::new(),
             annotations: Vec::new(),
+            private_fields: Default::default(),
             measure: None,
             line: 0,
         };
@@ -513,6 +514,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                private_fields: Default::default(),
                 measure: None,
                 line: 0,
             },
@@ -551,6 +553,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                private_fields: Default::default(),
                 measure: None,
                 line: 0,
             },

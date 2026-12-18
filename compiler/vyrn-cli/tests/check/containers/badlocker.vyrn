@@ -1,0 +1,12 @@
+// A public clause that names a private field, which its callers cannot read.
+
+import { LawfulEq } from "std/lawful"
+
+/// A locker: its map is its module's own.
+export type Locker<V> = { items: Map<Int64, V> }
+
+impl<V> Locker<V> {
+    fn put(modify self, k: Int64, v: consume V) where V: LawfulEq => self.items.has(k) {
+        self.items[k] = v
+    }
+}

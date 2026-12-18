@@ -2166,6 +2166,7 @@ fn load_modules(
                     orders: Default::default(),
                     param_orders: Default::default(),
                     proved: Default::default(),
+                    proved_impls: Default::default(),
                     given: Default::default(),
                     session: Default::default(),
                     lazy: None,
@@ -8015,6 +8016,9 @@ fn link(
             .filter(|m| opts.proved.holds(m.as_deref().unwrap_or(root_key)))
             .cloned()
             .collect();
+        let text = std::fs::read_to_string(opts.proved.book().path).unwrap_or_default();
+        let rel = |m: &Option<Name>| opts.proved.relative(m.as_deref().unwrap_or(root_key));
+        program.proved_impls = crate::proved::project_impls(&program, &text, &rel);
     }
     match &opts.nest.gen {
         Some(gen) => keep_reached(&mut program, gen, in_std(root_key, opts)),

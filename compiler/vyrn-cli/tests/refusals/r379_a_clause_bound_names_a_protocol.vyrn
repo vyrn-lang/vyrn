@@ -1,0 +1,8 @@
+// No type meets a bound that names no protocol.
+fn count<T: Eq>(xs: Array<T>) -> Int64 where T: Sortable => value >= 0 {
+    return xs.length
+}
+
+fn main() -> Int64 {
+    return 0
+}

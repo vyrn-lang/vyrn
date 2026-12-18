@@ -4352,7 +4352,7 @@ mod tests {
     #[test]
     fn an_imported_impl_binds_nothing_in_the_root() {
         use crate::loader::{LoadOptions, MapResolver};
-        let api = "export type Box = { n: Int64 }\n\
+        let api = "export type Box = { export n: Int64 }\n\
                    protocol Size {\n\
                    fn size(self) -> Int64\n\
                    }\n\
@@ -4376,7 +4376,7 @@ mod tests {
     #[test]
     fn a_types_impl_completes_hovers_and_jumps_after_the_type_and_a_value() {
         use crate::loader::{LoadOptions, MapResolver};
-        let api = "export type Box = { n: Int64 }\n\
+        let api = "export type Box = { export n: Int64 }\n\
                    impl Box {\n\
                    fn area(self) -> Int64 { return self.n }\n\
                    }";
@@ -4428,7 +4428,7 @@ mod tests {
         use crate::loader::{LoadOptions, MapResolver};
         let files: std::collections::HashMap<String, String> = [(
             "api.vyrn".to_string(),
-            "export type User = { id: Int64 }\n\
+            "export type User = { export id: Int64 }\n\
              export fn getUser(id: Int64) -> User { return User { id: id } }"
                 .to_string(),
         )]
@@ -4905,7 +4905,7 @@ fn main() -> Int64 {
     fn a_member_token_hover_and_classify_answer_for_the_field_not_a_local() {
         // `u.age` is a field access although a local `age` shadows the name, so
         // hover and classification answer for the field.
-        let src = "type User = { age: Int64 }\n\
+        let src = "type User = { export age: Int64 }\n\
                    fn f(u: User) -> Int64 {\n\
                    \x20   let age = 3\n\
                    \x20   return u.age\n\
@@ -4935,7 +4935,7 @@ fn main() -> Int64 {
     /// field too: the test is that the preceding token is a dot.
     #[test]
     fn a_spaced_member_access_is_still_member_position() {
-        let src = "type User = { age: Int64 }\n\
+        let src = "type User = { export age: Int64 }\n\
                    fn f(u: User) -> Int64 {\n\
                    \x20   let age = 3\n\
                    \x20   return u . age\n\

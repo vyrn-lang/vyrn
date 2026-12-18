@@ -1,0 +1,14 @@
+lawful	LawfulEq	Nat	reflexive sound
+lawful	LawfulEq	Int	reflexive sound
+lawful	LawfulEq	List	reflexive sound
+lawful	LawfulEq	Int8	reflexive sound
+lawful	LawfulEq	Int16	reflexive sound
+lawful	LawfulEq	Int32	reflexive sound
+lawful	LawfulEq	Int64	reflexive sound
+lawful	LawfulEq	UInt8	reflexive sound
+lawful	LawfulEq	UInt16	reflexive sound
+lawful	LawfulEq	UInt32	reflexive sound
+lawful	LawfulEq	UInt64	reflexive sound
+lawful	LawfulHash	Int64	respects
+lawful	LawfulEq	String	reflexive sound
+lawful	LawfulHash	String	respects

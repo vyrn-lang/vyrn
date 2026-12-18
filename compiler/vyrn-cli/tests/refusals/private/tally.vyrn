@@ -1,0 +1,9 @@
+// A type whose module keeps its count private, for the field-visibility refusal.
+
+/// A tally: `total` is public, `count` is the module's own.
+export type Tally = { export total: Int64, count: Int64 }
+
+/// An empty tally.
+export fn tally() -> Tally {
+    return Tally { total: 0, count: 0 }
+}

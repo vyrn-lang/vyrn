@@ -5,35 +5,35 @@
 /// A book as the UI shows it: the store fields flattened for a template, plus the
 /// per-row delete-confirm flag (client-only view state).
 export type BookView = {
-    id: Int64,
-    title: String,
-    url: String,
-    rating: Int64,
-    tagsText: String,
-    confirming: Bool,
-    detailHref: String,
+    export id: Int64,
+    export title: String,
+    export url: String,
+    export rating: Int64,
+    export tagsText: String,
+    export confirming: Bool,
+    export detailHref: String,
 }
 
 /// One tag histogram entry (the client turns the wire `Map<String,Int64>` into a
 /// list of these so a `v-for` can render it). `cls` is a precomputed class
 /// string ("tag" / "tag active") because a `.vyx` `:class` needs a String.
-export type TagCount = { name: String, label: String, count: Int64, cls: String }
+export type TagCount = { export name: String, export label: String, export count: Int64, export cls: String }
 
 /// Every localized label the widgets need, resolved once in the client root and
 /// passed down as one record prop.
 export type Labels = {
-    add: String,
-    title: String,
-    url: String,
-    tags: String,
-    save: String,
-    rate: String,
-    del: String,
-    confirm: String,
-    cancel: String,
-    unrated: String,
-    empty: String,
-    tagsHdr: String,
-    filterAll: String,
-    lang: String,
+    export add: String,
+    export title: String,
+    export url: String,
+    export tags: String,
+    export save: String,
+    export rate: String,
+    export del: String,
+    export confirm: String,
+    export cancel: String,
+    export unrated: String,
+    export empty: String,
+    export tagsHdr: String,
+    export filterAll: String,
+    export lang: String,
 }
