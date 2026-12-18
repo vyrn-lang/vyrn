@@ -2009,6 +2009,24 @@ pub fn obligations(
     Ok(any_obligation(&ss).then(|| sliced(ss, slots.test)))
 }
 
+/// The value of `e`, where it reads only literals, as arithmetic on them
+/// computes it, before any wrapping.
+fn constant(e: &Ex) -> Option<i128> {
+    match e {
+        Ex::Lit(c) => Some(*c),
+        Ex::Op("Vyrn.Ex.neg", xs) if xs.len() == 1 => constant(&xs[0])?.checked_neg(),
+        Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul"), xs) if xs.len() == 2 => {
+            let (a, b) = (constant(&xs[0])?, constant(&xs[1])?);
+            match *op {
+                "Vyrn.Ex.add" => a.checked_add(b),
+                "Vyrn.Ex.sub" => a.checked_sub(b),
+                _ => a.checked_mul(b),
+            }
+        }
+        _ => None,
+    }
+}
+
 /// `ss` with each check but an invariant's assumed, each trap a run's end,
 /// and no loop's own invariant: what is left shows the invariants alone.
 fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
@@ -3375,6 +3393,11 @@ impl Arrays<'_> {
         let (lo, hi) = (INT64.0, INT64.0 + INT64.1 as i128 - 1);
         let wrapped = Stmt::Set(x, any(Some((lo, hi + 1))));
         let Ex::Op(op, args) = e else { return None };
+        // Literals alone make one value, which wraps or does not.
+        if let Some(c) = constant(e) {
+            let c = (c - lo).rem_euclid(INT64.1 as i128) + lo;
+            return Some(Stmt::Set(x, Ex::Lit(c)));
+        }
         let step = match (*op, &args[..]) {
             ("Vyrn.Ex.add", [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => Some((a, *c)),
             ("Vyrn.Ex.sub", [a, Ex::Lit(c)]) => Some((a, -*c)),
