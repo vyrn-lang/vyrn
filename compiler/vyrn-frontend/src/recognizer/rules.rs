@@ -1415,6 +1415,7 @@ impl Recognizer<'_> {
                 })
                 || me._p_let()?
                 || me._p_theorem()?
+                || me._p_derive()?
                 || me._p_method()?
             ) || (me.committed(p0) && me.expected("Fn")?)))
             || { me.back(p0); false }
@@ -1433,6 +1434,41 @@ impl Recognizer<'_> {
                 && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
                 && (me.eat(&Tok::Where) || (me.committed(p0) && me.expected("Where")?))
                 && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = me.eat(&Tok::Semi); true }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _p_derive(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "derive") && matches!(me.ahead(1), Tok::Ident(_)))
+                && (me.word("derive") || (me.committed(p0) && me.expected("\"derive\"")?))
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
+                && (me.word("start") || (me.committed(p0) && me.expected("\"start\"")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && (me.word("field") || (me.committed(p0) && me.expected("\"field\"")?))
+                && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ loop { let p = me.cur; if !({
+                let p0 = me.save();
+                (me.eat(&Tok::Comma)
+                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }) || me.cur == p { break; } } true })
+                && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.word("apart")
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
+                && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?))
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });

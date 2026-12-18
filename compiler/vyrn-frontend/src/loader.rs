@@ -8600,6 +8600,9 @@ fn parse_reached(
         for d in contracts.filter_map(|m| m.default()) {
             crate::ast::expr_spelled(d, &mut names);
         }
+        for d in m.program.derivations() {
+            d.spelled(&mut names);
+        }
         let imports = m.program.imports.iter().flat_map(|imp| &imp.names);
         let imported = imports.map(|n| n.original.as_str());
         names.extend(imported.filter(|n| !generators.contains(*n)));
@@ -9026,6 +9029,9 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
     let defaults = (program.contracts.iter().flat_map(|c| &c.members)).filter_map(|m| m.default());
     for d in defaults {
         crate::ast::expr_spelled(d, &mut work);
+    }
+    for d in program.derivations() {
+        d.spelled(&mut work);
     }
     for m in (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places)) {
         if let Some(b) = m.body.written() {

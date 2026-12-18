@@ -1,0 +1,65 @@
+/// Derived impls: a memberless impl asks the protocol to derive its members
+/// over the type's fields, as each protocol declares.
+///
+/// `Eq` compares field by field (variant, then payload, for an enum), and
+/// `Hashable` folds each field's hash with FNV-1a's mix. A user protocol
+/// declares its own derivation the same way: `Describe` below writes each
+/// field's name and description.
+import { print } from "std/io"
+
+protocol Describe {
+    fn describe(self) -> String
+    derive describe {
+        start ""
+        field(text, x, name) => text + name + "=" + x.describe() + ";"
+    }
+}
+
+impl Describe for Int64 {
+    fn describe(self) -> String {
+        return self.toString()
+    }
+}
+
+impl Describe for String {
+    fn describe(self) -> String {
+        return "'" + self + "'"
+    }
+}
+
+type Point = { x: Int64, name: String }
+
+impl Eq for Point {}
+
+impl Hashable for Point {}
+
+impl Describe for Point {}
+
+type Shape = enum { Dot, Circle(Int64), Pair(Int64, String) }
+
+impl Eq for Shape {}
+
+impl Hashable for Shape {}
+
+fn main() -> Int64 {
+    let a = Point { x: 1, name: "a" }
+    let b = Point { x: 1, name: "a" }
+    let c = Point { x: 2, name: "a" }
+    print(a == b)
+    print(a == c)
+    print(a.hash() == b.hash())
+    print(a.hash() == c.hash())
+    print(Circle(3) == Circle(3))
+    print(Circle(3) == Dot)
+    print(Pair(1, "x") == Pair(1, "y"))
+    print(Dot.hash() == Circle(0).hash())
+    let mut seen: Map<Point, Int64> = [:]
+    seen[a] = 5
+    print(seen[b] ?? 0)
+    print(seen[c] ?? 0)
+    let mut kinds: Map<Shape, String> = [:]
+    kinds[Pair(1, "x")] = "pair"
+    print(kinds[Pair(1, "x")] ?? "none")
+    print(c.describe())
+    return 0
+}

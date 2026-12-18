@@ -1,0 +1,1 @@
+a_derived_member_needs_each_fields_impl.vyrn:5:0: Float64 does not implement protocol `Hashable` (needed for `.hash(..)`)

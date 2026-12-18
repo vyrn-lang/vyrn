@@ -1402,6 +1402,7 @@ impl<'a> Build<'a> {
         let mut assoc: Vec<String> = Vec::new();
         let mut consts = Vec::new();
         let mut theorems = Vec::new();
+        let mut derives = Vec::new();
         loop {
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
@@ -1409,6 +1410,11 @@ impl<'a> Build<'a> {
             }
             if self.at_word("theorem") {
                 theorems.push(self.theorem(doc));
+                self.eat_semi();
+                continue;
+            }
+            if self.at_word("derive") {
+                derives.push(self.derive());
                 self.eat_semi();
                 continue;
             }
@@ -1498,6 +1504,40 @@ impl<'a> Build<'a> {
             consts,
             methods,
             theorems,
+            derives,
+            line,
+        }
+    }
+
+    /// `derive m { start s  field(acc, a, b) => step  apart d }` in a
+    /// protocol body ([`crate::ast::Derive`]).
+    fn derive(&mut self) -> crate::ast::Derive {
+        let line = self.line();
+        self.at += 1;
+        let member = self.ident();
+        self.eat(&Tok::LBrace);
+        self.at += 1; // `start`
+        let start = self.expr();
+        self.at += 1; // `field`
+        self.eat(&Tok::LParen);
+        let mut binders = vec![self.ident()];
+        while self.eat(&Tok::Comma) {
+            binders.push(self.ident());
+        }
+        self.eat(&Tok::RParen);
+        self.eat(&Tok::FatArrow);
+        let step = self.expr();
+        let apart = self.at_word("apart").then(|| {
+            self.at += 1;
+            self.expr()
+        });
+        self.eat(&Tok::RBrace);
+        crate::ast::Derive {
+            member,
+            start,
+            binders,
+            step,
+            apart,
             line,
         }
     }

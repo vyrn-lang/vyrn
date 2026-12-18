@@ -205,6 +205,18 @@ impl Ty {
 /// The prelude's protocols; `tests::the_protocol_table_is_fresh` writes it.
 pub use protocols::PROTOCOLS;
 
+/// The derivations the prelude protocol `name` states ([`crate::ast::Derive`]),
+/// from a parse of the prelude on the first ask: only a program with an impl
+/// that writes no members asks.
+pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
+    static PARSED: OnceLock<Vec<ProtocolDecl>> = OnceLock::new();
+    let parsed = PARSED.get_or_init(|| {
+        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+        crate::parser::parse_bare(tokens).0.protocols
+    });
+    (parsed.iter().find(|p| p.name == name)).map_or(&[], |p| &p.derives[..])
+}
+
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
 /// ask, so a compile builds only the protocols its program names and parses
 /// none.
@@ -254,6 +266,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             consts: Vec::new(),
             methods,
             theorems: Vec::new(),
+            derives: Vec::new(),
             line: p.line,
         }
     })
@@ -2916,6 +2929,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             p.methods
                 .iter_mut()
                 .for_each(|m| (m.clause, m.names) = (None, Vec::new()));
+            // Nor a derivation: [`derives`] parses those when a type asks.
+            p.derives.clear();
             assert_eq!(protocol(i), &p);
         }
         use Role::*;

@@ -1106,7 +1106,38 @@ pub struct ProtocolDecl {
     /// The theorems each impl proves, stated over `Self`; their tactics
     /// are empty.
     pub theorems: Vec<Theorem>,
+    /// How members derive over a type's fields, for an impl that writes
+    /// none: `impl Eq for P {}`.
+    pub derives: Vec<Derive>,
     pub line: usize,
+}
+
+/// `derive m { start s  field(acc, a, b, name) => step  apart d }` in a
+/// protocol: the member `m` of a record folds `step` over its fields from
+/// `s`, `acc` the value so far, `a` the receiver's field, `b` the other
+/// operand's for a member that takes one of `Self`'s type, and `name` the
+/// field's name as a String; the binders after `acc` are optional from the
+/// end. An enum's member matches the variant, folds its tag in as the first
+/// field of a member that takes no other operand, then its payload; two
+/// different variants give `d`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Derive {
+    pub member: String,
+    pub start: Expr,
+    pub binders: Vec<String>,
+    pub step: Expr,
+    pub apart: Option<Expr>,
+    pub line: usize,
+}
+
+impl Derive {
+    /// Adds every name the derivation's expressions spell to `out`: a derived
+    /// member calls them, though no module spells its body.
+    pub fn spelled<'a>(&'a self, out: &mut Vec<&'a str>) {
+        for e in [&self.start, &self.step].into_iter().chain(&self.apart) {
+            expr_spelled(e, out);
+        }
+    }
 }
 
 /// One method signature in a [`ProtocolDecl`]. `params` exclude the `self`
@@ -3484,6 +3515,18 @@ impl Binder {
 }
 
 impl Program {
+    /// Each derivation a member of this program may be spelled from: its own
+    /// protocols' (an importer's memberless impl may ask for one), and a
+    /// prelude protocol's where a memberless impl here asks for it.
+    pub fn derivations(&self) -> impl Iterator<Item = &Derive> {
+        let own = self.protocols.iter().flat_map(|p| &p.derives);
+        let asked = (self.impls.iter())
+            .filter(|i| i.methods.is_empty() && i.places.is_empty())
+            .filter(|i| !self.protocols.iter().any(|p| p.name == i.protocol))
+            .flat_map(|i| crate::prelude::derives(&i.protocol));
+        own.chain(asked)
+    }
+
     /// The protocol `id` names: the program's own below `protocols.len()`,
     /// and past it the prelude's at that offset in `prelude::PROTOCOLS`.
     pub fn protocol_of(&self, id: MethodId) -> &ProtocolDecl {
@@ -3893,6 +3936,42 @@ impl Expr {
             | Expr::Forall { line, .. }
             | Expr::Bounded { line, .. }
             | Expr::Lambda { line, .. } => *line,
+        }
+    }
+
+    /// Moves the expression, not its parts, to `line`, with no column or
+    /// node id: text written elsewhere, such as a protocol's derivation, then
+    /// reports where it is spelled out.
+    pub fn move_to(&mut self, to: usize) {
+        *slot!(self, &mut) = Id::NEW;
+        if let Some(l) = self.line_mut() {
+            *l = to;
+        }
+    }
+
+    fn line_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Expr::Int(_, _)
+            | Expr::Byte(_, _)
+            | Expr::Float(_, _)
+            | Expr::Bool(_, _)
+            | Expr::Str(_, _) => None,
+            Expr::Var { line, .. }
+            | Expr::Unary { line, .. }
+            | Expr::Binary { line, .. }
+            | Expr::Call { line, .. }
+            | Expr::Match { line, .. }
+            | Expr::IfExpr { line, .. }
+            | Expr::Try { line, .. }
+            | Expr::StructLit { line, .. }
+            | Expr::Field { line, .. }
+            | Expr::TryConstruct { line, .. }
+            | Expr::ArrayLit { line, .. }
+            | Expr::MapLit { line, .. }
+            | Expr::Consume { line, .. }
+            | Expr::Forall { line, .. }
+            | Expr::Bounded { line, .. }
+            | Expr::Lambda { line, .. } => Some(line),
         }
     }
 }

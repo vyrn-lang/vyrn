@@ -73,6 +73,7 @@ compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_2.v
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_3.vyrn	0	cbf29ce484222325	20	16	adbdff6de3bf2cc2
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_4.vyrn	0	cbf29ce484222325	20	18	d54639c2d0d9310a
 compiler/vyrn-cli/tests/check/a_default_must_have_the_members_declared_type.vyrn	0	cbf29ce484222325	20	19	1685a97b0ad899c7
+compiler/vyrn-cli/tests/check/a_derived_member_needs_each_fields_impl.vyrn	0	cbf29ce484222325	20	19	3add6162ac08ca49
 compiler/vyrn-cli/tests/check/a_derived_record_cannot_have_a_where_clause.vyrn	0	cbf29ce484222325	20	19	196b7910d61c0950
 compiler/vyrn-cli/tests/check/a_derived_type_chain_past_its_depth_limit_does_not_resolve.vyrn	0	cbf29ce484222325	20	19	b7c97365f503504e
 compiler/vyrn-cli/tests/check/a_dot_call_both_an_impl_and_a_protocol_answer_is_refused.vyrn	0	cbf29ce484222325	20	18	36ad6763058c8696
@@ -262,7 +263,7 @@ compiler/vyrn-cli/tests/check/a_predicate_of_the_programs_own_gets_facts_by_its_
 compiler/vyrn-cli/tests/check/a_predicate_without_a_law_of_pops_loses_its_fact_at_a_pop.vyrn	0	cbf29ce484222325	20	16	df434588436f18af
 compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_binds_no_other_type.vyrn	0	cbf29ce484222325	20	17	6ae0d2f6357baa94
 compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_declares_no_other_method.vyrn	0	cbf29ce484222325	20	15	5b92cb9bcfddaf30
-compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_provides_every_method.vyrn	0	cbf29ce484222325	20	15	f4bc0eb6635ec70f
+compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_provides_every_method.vyrn	0	cbf29ce484222325	20	15	f09bd6659c2b4fab
 compiler/vyrn-cli/tests/check/a_prelude_protocol_method_and_a_function_of_one_name_do_not_clash.vyrn	0	cbf29ce484222325	20	18	cb96c64de7d58aed
 compiler/vyrn-cli/tests/check/a_prelude_protocol_method_keeps_its_types.vyrn	0	cbf29ce484222325	20	15	be728b02e96e6def
 compiler/vyrn-cli/tests/check/a_private_helper_that_sorts_needs_no_clause.vyrn	0	cbf29ce484222325	20	19	e975c33bb5cc4a3f
@@ -1543,6 +1544,7 @@ examples/ctorprotocols.vyrn	0	cbf29ce484222325	20	20	85d888ba70c849e4
 examples/ctorstatic.vyrn	0	cbf29ce484222325	20	17	b6fb45b51d9309ba
 examples/ctorstd.vyrn	0	cbf29ce484222325	20	19	546d685308b58c8c
 examples/derive.vyrn	0	cbf29ce484222325	20	19	44e554ccbf6481ca
+examples/derived.vyrn	0	cbf29ce484222325	20	19	21ddec8eda1e769c
 examples/domdemo.vyrn	0	cbf29ce484222325	20	19	c7fb490a7c642c02
 examples/dot_call_through_a_local_fn_value.vyrn	0	cbf29ce484222325	20	19	81ef8a41a329db35
 examples/dotsize.vyrn	0	cbf29ce484222325	20	17	4dd4cf40ac763386
