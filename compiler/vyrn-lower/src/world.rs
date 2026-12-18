@@ -618,16 +618,12 @@ impl World {
                     mentions(&n.ty, types, &mut mentioned);
                 }
                 let decls = (mentioned.into_iter())
-                    .filter(|d| kept.of.contains_key(d))
-                    .map(Item::Invariant);
+                    .filter_map(|d| Some((kept.of.get(&d)?.clone(), d)))
+                    .flat_map(|(fs, d)| fs.into_iter().map(move |f| Item::Invariant(d.clone(), f)));
                 let mut shows: Vec<Item> = decls.collect();
                 let mut assumes = shows.clone();
-                if kept.pre.contains_key(&id) {
-                    assumes.push(Item::Entry(id));
-                }
-                if kept.post.contains_key(&id) {
-                    shows.push(Item::Post(id));
-                }
+                assumes.extend(Item::entries(kept, id));
+                shows.extend(Item::posts(kept, id));
                 for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
                     if let St::Let(
                         _,
@@ -645,18 +641,19 @@ impl World {
                         ..
                     } = st
                     {
-                        if kept.pre.contains_key(g) && !shows.contains(&Item::Entry(*g)) {
-                            shows.push(Item::Entry(*g));
+                        for item in Item::entries(kept, *g) {
+                            if !shows.contains(&item) {
+                                shows.push(item);
+                            }
                         }
                         let within = kept
                             .group
                             .get(g)
                             .is_some_and(|k| kept.group.get(&id) == Some(k));
-                        if kept.post.contains_key(g)
-                            && !within
-                            && !assumes.contains(&Item::Post(*g))
-                        {
-                            assumes.push(Item::Post(*g));
+                        for item in Item::posts(kept, *g).filter(|_| !within) {
+                            if !assumes.contains(&item) {
+                                assumes.push(item);
+                            }
                         }
                     }
                 }
@@ -767,36 +764,45 @@ impl World {
                 .collect();
             callers.sort_by_key(|f| f.index());
             let callers: Vec<String> = callers.into_iter().map(name).collect();
-            out.push(
-                match (kept.pre.contains_key(&id), kept.broken_pre.get(&id)) {
-                    (true, _) => format!(
-                        "requires {} (inferred); every caller shows it: {}",
-                        text(pre),
-                        callers.join(", ")
-                    ),
-                    (false, Some(c)) => format!(
+            let (shown, unshown) = split(pre, kept.pre.get(&id));
+            if !shown.is_empty() {
+                out.push(format!(
+                    "requires {} (inferred); every caller shows it: {}",
+                    text(&shown),
+                    callers.join(", ")
+                ));
+            }
+            if !unshown.is_empty() {
+                out.push(match kept.broken_pre.get(&id) {
+                    Some(c) => format!(
                         "requires {} (inferred), unproved: caller {} does not show it",
-                        text(pre),
+                        text(&unshown),
                         name(*c)
                     ),
-                    (false, None) => format!("requires {} (inferred), unproved", text(pre)),
-                },
-            );
+                    None => format!("requires {} (inferred), unproved", text(&unshown)),
+                });
+            }
         }
         if let Some((post, when)) = first.post.get(&id) {
-            let shown = kept.post.contains_key(&id);
-            let say = |what: String| match shown {
-                true => format!("{what} (inferred); each return shows it"),
-                false => format!("{what} (inferred), unproved: a return does not show it"),
-            };
-            if !post.is_empty() {
-                out.push(say(format!("ensures {}", text(post))));
-            }
-            if !when.is_empty() {
-                out.push(say(format!(
-                    "ensures {} where the result is at least 0",
-                    text(when)
-                )));
+            let held = kept.post.get(&id);
+            let where0 = " where the result is at least 0";
+            for (fs, held, at) in [
+                (post, held.map(|h| &h.0), ""),
+                (when, held.map(|h| &h.1), where0),
+            ] {
+                let (shown, unshown) = split(fs, held);
+                if !shown.is_empty() {
+                    out.push(format!(
+                        "ensures {}{at} (inferred); each return shows it",
+                        text(&shown)
+                    ));
+                }
+                if !unshown.is_empty() {
+                    out.push(format!(
+                        "ensures {}{at} (inferred), unproved: a return does not show it",
+                        text(&unshown)
+                    ));
+                }
             }
         }
         out
@@ -847,16 +853,29 @@ impl World {
                 _ => "a bound".into(),
             })
         };
-        let all = invs.iter().map(text).collect::<Vec<_>>().join(" and ");
-        let name = |f: &FnId| format!("`{}`", self.spoken(*f));
-        vec![match (kept.of.contains_key(decl), kept.broken.get(decl)) {
-            (true, _) => format!("invariant {all} (inferred); every body that writes one shows it"),
-            (false, Some(f)) => format!(
-                "invariant {all} (inferred), unproved: {} does not show it",
-                name(f)
-            ),
-            (false, None) => format!("invariant {all} (inferred), unproved"),
-        }]
+        let held = kept.of.get(decl).map(Vec::as_slice).unwrap_or_default();
+        let (shown, unshown): (Vec<_>, Vec<_>) = invs.iter().partition(|i| held.contains(i));
+        let join = |is: &[&crate::model::Invariant]| {
+            is.iter().map(|i| text(i)).collect::<Vec<_>>().join(" and ")
+        };
+        let mut out = Vec::new();
+        if !shown.is_empty() {
+            out.push(format!(
+                "invariant {} (inferred); every body that writes one shows it",
+                join(&shown)
+            ));
+        }
+        if !unshown.is_empty() {
+            out.push(match kept.broken.get(decl) {
+                Some(f) => format!(
+                    "invariant {} (inferred), unproved: `{}` does not show it",
+                    join(&unshown),
+                    self.spoken(*f)
+                ),
+                None => format!("invariant {} (inferred), unproved", join(&unshown)),
+            });
+        }
+        out
     }
 
     /// The name function `id` was written under, without its module's.
@@ -1359,6 +1378,15 @@ fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
         .collect()
 }
 
+/// Of the facts `fs`, those `held` keeps and those it dropped.
+fn split(
+    fs: &[crate::facts::Lin],
+    held: Option<&Vec<crate::facts::Lin>>,
+) -> (Vec<crate::facts::Lin>, Vec<crate::facts::Lin>) {
+    let held = held.map(Vec::as_slice).unwrap_or_default();
+    fs.iter().cloned().partition(|l| held.contains(l))
+}
+
 /// The type of the field a flat name `path` (`a.b`) names in record
 /// declaration `decl`.
 fn field_type(decl: &str, path: &str, types: &crate::model::Types) -> Option<Type> {
@@ -1386,40 +1414,86 @@ fn length_word(ty: Option<&Type>) -> &'static str {
     }
 }
 
-/// A contract of [`World::contracts`].
+/// A contract of [`World::contracts`]: one fact of a record type's
+/// invariants, of a body's entry facts, or of its result facts (those of
+/// every return, or where `when`, of every return at least zero).
 #[derive(Clone, PartialEq, Eq)]
 enum Item {
-    Invariant(String),
-    Entry(FnId),
-    Post(FnId),
+    Invariant(String, crate::model::Invariant),
+    Entry(FnId, crate::facts::Lin),
+    Post(FnId, bool, crate::facts::Lin),
 }
 
 impl Item {
+    /// Each of `f`'s entry facts `kept` holds.
+    fn entries(kept: &Contracts, f: FnId) -> impl Iterator<Item = Item> + '_ {
+        (kept.pre.get(&f).into_iter().flatten()).map(move |l| Item::Entry(f, l.clone()))
+    }
+
+    /// Each of `f`'s result facts `kept` holds.
+    fn posts(kept: &Contracts, f: FnId) -> impl Iterator<Item = Item> + '_ {
+        (kept.post.get(&f).into_iter()).flat_map(move |(post, when)| {
+            (post.iter().map(move |l| Item::Post(f, false, l.clone())))
+                .chain(when.iter().map(move |l| Item::Post(f, true, l.clone())))
+        })
+    }
+
     /// `kept` with this contract alone.
     fn only(&self, kept: &Contracts) -> Contracts {
-        let mut only = kept.clone();
-        only.of
-            .retain(|d, _| matches!(self, Item::Invariant(e) if e == d));
-        only.pre
-            .retain(|f, _| matches!(self, Item::Entry(g) if g == f));
-        only.post
-            .retain(|f, _| matches!(self, Item::Post(g) if g == f));
+        let mut only = Contracts {
+            group: kept.group.clone(),
+            ..Contracts::default()
+        };
+        match self {
+            Item::Invariant(d, i) => {
+                only.of.insert(d.clone(), vec![i.clone()]);
+            }
+            Item::Entry(f, l) => {
+                only.pre.insert(*f, vec![l.clone()]);
+            }
+            Item::Post(f, when, l) => {
+                let one = vec![l.clone()];
+                let both = match when {
+                    false => (one, Vec::new()),
+                    true => (Vec::new(), one),
+                };
+                only.post.insert(*f, both);
+            }
+        }
         only
     }
 
     /// Drops this contract from `kept`, which body `by` failed to show.
     fn drop(&self, kept: &mut Contracts, by: FnId) {
         match self {
-            Item::Invariant(d) => {
-                kept.of.remove(d);
+            Item::Invariant(d, i) => {
+                if let Some(fs) = kept.of.get_mut(d) {
+                    fs.retain(|f| f != i);
+                    if fs.is_empty() {
+                        kept.of.remove(d);
+                    }
+                }
                 kept.broken.entry(d.clone()).or_insert(by);
             }
-            Item::Entry(f) => {
-                kept.pre.remove(f);
+            Item::Entry(f, l) => {
+                if let Some(fs) = kept.pre.get_mut(f) {
+                    fs.retain(|x| x != l);
+                    if fs.is_empty() {
+                        kept.pre.remove(f);
+                    }
+                }
                 kept.broken_pre.entry(*f).or_insert(by);
             }
-            Item::Post(f) => {
-                kept.post.remove(f);
+            Item::Post(f, when, l) => {
+                if let Some((post, w)) = kept.post.get_mut(f) {
+                    match when {
+                        false => post.retain(|x| x != l),
+                        true => w.retain(|x| x != l),
+                    }
+                    if post.is_empty() && w.is_empty() {
+                        kept.post.remove(f);
+                    }
+                }
                 kept.broken_post.insert(*f);
             }
         }
@@ -1432,15 +1506,10 @@ fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
     let mut out = kept.clone();
     for item in gone {
         match item {
-            Item::Invariant(d) => {
-                out.of.insert(d.clone(), Vec::new());
-            }
-            Item::Entry(f) => {
-                out.pre.insert(*f, Vec::new());
-            }
-            Item::Post(f) => {
-                out.post.insert(*f, Default::default());
-            }
+            Item::Invariant(d, i) => out.of.entry(d.clone()).or_default().push(i.clone()),
+            Item::Entry(f, l) => out.pre.entry(*f).or_default().push(l.clone()),
+            Item::Post(f, false, l) => out.post.entry(*f).or_default().0.push(l.clone()),
+            Item::Post(f, true, l) => out.post.entry(*f).or_default().1.push(l.clone()),
         }
     }
     out
