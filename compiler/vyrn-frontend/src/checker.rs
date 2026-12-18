@@ -5126,14 +5126,20 @@ impl<'a> Checker<'a> {
                 if *op == BinOp::Implies {
                     return Err(cerr!(*line, ImpliesOutside));
                 }
-                let mut lt = self.expr(lhs, scope, None, fn_ret)?;
-                let mut rt = self.expr(rhs, scope, None, fn_ret)?;
-                // A literal operand builds the other operand's `FromNat` type.
-                if matches!(**lhs, Expr::Int(..)) && self.from_nat(&rt) {
-                    lt = self.expr(lhs, scope, Some(&rt), fn_ret)?;
-                } else if matches!(**rhs, Expr::Int(..)) && self.from_nat(&lt) {
-                    rt = self.expr(rhs, scope, Some(&lt), fn_ret)?;
-                }
+                // A literal operand takes the other operand's sized or
+                // `FromNat` type, so the other is read first: `h ^
+                // 14695981039346656037` is a `UInt64` where `h` is one.
+                let (lt, rt) = match (&**lhs, &**rhs) {
+                    (Expr::Int(..), r) if !matches!(r, Expr::Int(..)) => {
+                        let rt = self.expr(rhs, scope, None, fn_ret)?;
+                        (self.literal(lhs, &rt, scope, fn_ret)?, rt)
+                    }
+                    _ => {
+                        let lt = self.expr(lhs, scope, None, fn_ret)?;
+                        let rt = self.literal(rhs, &lt, scope, fn_ret)?;
+                        (lt, rt)
+                    }
+                };
                 // An operator on a user type calls its `Eq`, `Ord`, `Add` or
                 // `Mul` member; `add` and `mul` answer the operands' type.
                 if let Some((role, ..)) = crate::prelude::operator_role(*op) {
@@ -5867,6 +5873,20 @@ impl<'a> Checker<'a> {
     /// against its declared rule, and a union declares none.
     fn union(&self, a: &Type, b: &Type) -> Option<Type> {
         crate::types::canonical_union(&[a.clone(), b.clone()], self).ok()
+    }
+
+    /// The type of the operand `e` beside one of type `other`: a literal
+    /// takes `other` where it is sized or has a `FromNat` impl.
+    fn literal(
+        &self,
+        e: &Expr,
+        other: &Type,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let sized = || matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other);
+        let expected = (matches!(e, Expr::Int(..)) && sized()).then_some(other);
+        self.expr(e, scope, expected, fn_ret)
     }
 
     fn binop_type(&self, op: BinOp, l: Type, r: Type, line: usize) -> Result<Type, Diagnostic> {
