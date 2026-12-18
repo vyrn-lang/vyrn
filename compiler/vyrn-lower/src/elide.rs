@@ -2925,6 +2925,31 @@ fn entered<'a>(
 }
 
 /// The function or lambda a target names.
+/// `l >= 0` as a comparison with the smaller side first, each term as
+/// `atom` spells it: `i < xs.length`, `n >= 1`.
+pub(crate) fn compare_text(l: &Lin, atom: impl Fn(Term) -> String) -> String {
+    // The constant in `i128`, so negating `i64::MIN` cannot overflow.
+    let sum = |ts: &[&(Term, i64)], c: i128| -> String {
+        let mut out: Vec<String> = (ts.iter())
+            .map(|(t, k)| match k.unsigned_abs() {
+                1 => atom(*t),
+                k => format!("{k} * {}", atom(*t)),
+            })
+            .collect();
+        if c != 0 || out.is_empty() {
+            out.push(c.to_string());
+        }
+        out.join(" + ")
+    };
+    let (pos, neg) = (l.terms.iter()).partition::<Vec<&(Term, i64)>, _>(|(_, k)| *k > 0);
+    match (pos.is_empty(), neg.is_empty(), i128::from(l.c)) {
+        (_, true, c) => format!("{} >= {}", sum(&pos, 0), -c),
+        (true, false, c) => format!("{} <= {c}", sum(&neg, 0)),
+        (false, false, c) if c < 0 => format!("{} < {}", sum(&neg, -c - 1), sum(&pos, 0)),
+        (false, false, c) => format!("{} <= {}", sum(&neg, 0), sum(&pos, c)),
+    }
+}
+
 fn spelling(t: &Target) -> Option<&str> {
     match t {
         Target::Fn(n) | Target::Value(n) | Target::Lambda(n, ..) => Some(n),
@@ -7657,26 +7682,7 @@ impl<'a> Walk<'a> {
                 Term::Ghost(..) => "a bound".into(),
             }
         };
-        // The constant in `i128`, so negating `i64::MIN` cannot overflow.
-        let sum = |ts: &[&(Term, i64)], c: i128| -> String {
-            let mut out: Vec<String> = (ts.iter())
-                .map(|(t, k)| match k.unsigned_abs() {
-                    1 => atom(*t),
-                    k => format!("{k} * {}", atom(*t)),
-                })
-                .collect();
-            if c != 0 || out.is_empty() {
-                out.push(c.to_string());
-            }
-            out.join(" + ")
-        };
-        let (pos, neg) = (l.terms.iter()).partition::<Vec<&(Term, i64)>, _>(|(_, k)| *k > 0);
-        match (pos.is_empty(), neg.is_empty(), i128::from(l.c)) {
-            (_, true, c) => format!("{} >= {}", sum(&pos, 0), -c),
-            (true, false, c) => format!("{} <= {c}", sum(&neg, 0)),
-            (false, false, c) if c < 0 => format!("{} < {}", sum(&neg, -c - 1), sum(&pos, 0)),
-            (false, false, c) => format!("{} <= {}", sum(&neg, 0), sum(&pos, c)),
-        }
+        compare_text(l, atom)
     }
 }
 

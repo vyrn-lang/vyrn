@@ -9,4 +9,5 @@ summary: allocating rows 3 (0 in loops), growing rows 0 (0 in loops), copies 0 (
   at: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
   sum: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
   fromInput: trap-free: no, it keeps a where clause check at line 23; kernel: no, its effect set is alloc, read-input
+    requires b.length >= 1 (inferred); every caller shows it: `main`
   main: trap-free: no, it calls `fromInput` at line 28, which is not trap-free; kernel: no, its effect set is alloc, read-input, write-output

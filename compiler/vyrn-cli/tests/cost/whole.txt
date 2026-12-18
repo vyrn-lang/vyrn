@@ -11,4 +11,5 @@ summary: allocating rows 5 (0 in loops), growing rows 0 (0 in loops), copies 0 (
   lastPositive: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
   middle: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: yes, emulated Int64
   half: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: yes, emulated Int64
+    ensures result <= n and result >= 0 (inferred); each return shows it
   main: trap-free: yes; kernel: no, its effect set is alloc, write-output

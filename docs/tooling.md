@@ -367,7 +367,15 @@ compile, except `--contract`.
   fact the elision infers of every value of its type (`at <= text.length`),
   where the record comes from a parameter, a call or an element: the
   compiler proves it holds wherever any body hands such a record on, and
-  drops the type's invariants if one body does not. `kernel:` says
+  drops the type's invariants if one body does not. It may read a private
+  function's entry facts, which the elision infers from its callers, and
+  each caller then proves them at its call; and a callee's result facts,
+  which each of the callee's returns proves, read at a call outside the
+  callee's recursion only. A line below the function states each such
+  contract and what shows it, as ``requires i < xs.length (inferred); every
+  caller shows it: `main` ``, or the body that does not, as ``unproved:
+  caller `main` does not show it``, and a line per record type states its
+  invariant. `kernel:` says
   whether a GPU could run it, by these rules in this order: its effect set
   is empty; it is trap-free; it is in no cycle of the call graph; every
   parameter, local and result is an integer or `Bool`, or a `read` array of
@@ -668,7 +676,11 @@ the buffer, each hint also reads the blocks that run made there
 glyph with the count), and the request
 `vyrn/costLenses` answers one lens per function with an allocating row, such
 as `last run: 171 blocks`. If the buffer differs, the hints show no counts and
-one lens reads `profile stale`. With no profile there is no lens. The facts
+one lens reads `profile stale`. With no profile there is no such lens. Each
+inferred entry or result fact a function's whole-body proof may read also has
+a lens above it, worded as the line `why --cost` prints below the function.
+The editor does not infer record invariants: it builds only the document's
+own bodies, and an invariant needs every body that writes the type. The facts
 come from the analysis that makes the diagnostics, and exist only while the
 document has no error. They cost about 9 ms of a 230 ms keystroke on
 `site/export.vyrn`. The client's `costHints` initialization option turns them

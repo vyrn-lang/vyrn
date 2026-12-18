@@ -5,4 +5,5 @@ fn main() -> Int64
    18           allocates `String`: rendering a value as text
 summary: allocating rows 2 (0 in loops), growing rows 1 (1 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
   third: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
+    requires i < xs.length and i >= 1 and xs.length >= 1 (inferred); every caller shows it: `main`
   main: trap-free: yes; kernel: no, its effect set is alloc, write-output
